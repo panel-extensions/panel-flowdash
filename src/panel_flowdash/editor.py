@@ -1834,6 +1834,9 @@ class FlowDash(Viewer):
         self._canvas_host: str | None = None
         self._tile_selection_follows = True
         self._rebuilding_grid = False
+        # Open holds of the grid's rebuilds and whether one is waiting, see `_holding_tile_grid`.
+        self._grid_holds = 0
+        self._grid_rebuild_held = False
         self._inspected_id: str | None = None
         self._span_view = None
         self._how_made_shown: tuple[str, str | None] | None = None
@@ -4559,6 +4562,15 @@ class FlowDash(Viewer):
         finally:
             self._ask_aside = False
 
+    def end_ask_aside(self):
+        """Let view mode keep Ask as it shows now, once what `set_ask_aside` made room for is gone.
+
+        E.g. the host's assistant closed in view mode without editing: Ask
+        stays off, and edit mode ending later does not bring it back.
+        """
+        if not self.editable:
+            self._view_ask = self.ask
+
     @param.depends("ask", "editable", watch=True)
     def _remember_ask(self):
         """Give view mode back the Ask it had as edit mode ends, see `ask`.
@@ -5645,8 +5657,30 @@ class FlowDash(Viewer):
         rest = [o for o in self._workspace_area if not any(o is p for p in placed)]
         self._workspace_area[:] = [*controls.layout(self._tile_grid), *rest]
 
+    @contextmanager
+    def _holding_tile_grid(self):
+        """Rebuild the tile grid once as the edits made inside end, rather than after each of them.
+
+        Each rebuild lays out every tile on screen again, so a batch of edits
+        that each change the tiles, such as Explore's Add, would otherwise
+        rebuild the grid once per added node and per layout change. Only for
+        edits made without yielding to the event loop: the grid is not
+        rebuilt until the last hold ends.
+        """
+        self._grid_holds += 1
+        try:
+            yield
+        finally:
+            self._grid_holds -= 1
+            if not self._grid_holds and self._grid_rebuild_held:
+                self._grid_rebuild_held = False
+                self._rebuild_tile_grid()
+
     @pn.io.hold()
     def _rebuild_tile_grid(self):
+        if self._grid_holds:
+            self._grid_rebuild_held = True
+            return
         # Capture the layout keyed by instance id before the objects change, so it
         # can be realigned with the tiles that remain.
         layout = self._pending_tile_layout or self.layout
@@ -5739,6 +5773,9 @@ class FlowDash(Viewer):
 
         One entry per tile, keyed by the tile's ``instance_id``.
         """
+        if self._grid_rebuild_held and self._pending_tile_layout:
+            # The layout the held rebuild applies.
+            return self._placed_layout(self._pending_tile_layout)
         if self._grid_populated:
             grid_layout = self._deferred_grid_layout
             if grid_layout is None:

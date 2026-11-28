@@ -213,3 +213,26 @@ async def test_below_1600_px_opening_one_folds_the_other(session):
     assert inspector.collapsed
     drawer.open = False
     assert not inspector.collapsed
+
+
+async def test_the_drawer_closed_in_view_mode_leaves_ask_off_after_editing(session):
+    editor, drawer = session.app._editor, session.drawer
+    editor.param.update(editable=False, ask=True)
+    drawer.open = True
+    assert not editor.ask
+    drawer.open = False
+    assert not editor.ask
+    editor.editable = True
+    editor.editable = False
+    assert not editor.ask and not drawer.open
+
+
+async def test_view_mode_gets_ask_back_after_the_assistant_edits_from_the_drawer(session):
+    editor, drawer = session.app._editor, session.drawer
+    editor.param.update(editable=False, ask=True)
+    drawer.open = True
+    # The assistant's first edit starts edit mode with the drawer as Ask.
+    editor.editable = True
+    assert editor.ask and drawer.open
+    editor.editable = False
+    assert editor.ask and not drawer.open

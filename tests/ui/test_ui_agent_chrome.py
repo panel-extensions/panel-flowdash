@@ -151,3 +151,34 @@ def test_in_a_wide_window_the_drawer_opens_beside_the_sidecar(page):
     page.get_by_role("button", name="Split").click()
     wait_until(lambda: editor.mode == "split" and inspector.collapsed, page, timeout=10000)
     assert drawer.open
+
+
+def test_asking_from_the_palette_in_view_mode_leaves_ask_off_after_editing(page):
+    store, (dash,) = _store_with("Plant")
+    apps = []
+    _serve_app(page, store, f"/dash/{dash}", apps, agent=_agent())
+    page.get_by_text("note tile").first.wait_for()
+    ask_button(page).click()
+    expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
+    expect(page.locator(".flowdash-explore")).to_be_visible()
+
+    # The drawer takes the docked feed's place, and closing it leaves Ask off.
+    page.keyboard.press("Control+k")
+    page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially("why is this tile empty")
+    page.keyboard.press("Enter")
+    drawer = apps[0]._agent_session.drawer
+    wait_until(lambda: drawer.open, page, timeout=10000)
+    expect(page.get_by_text("why is this tile empty", exact=True)).to_be_visible(timeout=20000)
+    page.get_by_role("button", name="Close", exact=True).click()
+    wait_until(lambda: not drawer.open, page, timeout=10000)
+    expect(ask_button(page)).to_have_attribute("aria-pressed", "false")
+    expect(page.locator(".flowdash-explore")).to_be_hidden()
+
+    # Editing and leaving edit mode without asking keeps it off.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    done = page.get_by_role("button", name="Done", exact=True).filter(visible=True)
+    done.click()
+    page.get_by_role("button", name="Edit", exact=True).wait_for()
+    expect(ask_button(page)).to_have_attribute("aria-pressed", "false")
+    expect(page.locator(".flowdash-explore")).to_be_hidden()
+    assert not apps[0]._editor.ask_docked and not drawer.open
