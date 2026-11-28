@@ -8,6 +8,7 @@ import panel as pn
 import panel_material_ui as pmui
 
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.warning_note import WarningNote
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,6 +32,8 @@ _TILE_CSS = """
   border: 1px solid transparent;
   border-radius: 12px;
   box-sizing: border-box;
+  /* A warning note shows its label only on a tile wide enough for it. */
+  container-type: inline-size;
 }
 :host(.flowdash-tile-framed) {
   background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
@@ -67,6 +70,11 @@ _TILE_CSS = """
 }
 :host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
   right: calc(6px + var(--fd-tile-notes-width, 0px));
+}
+@container (max-width: 239.98px) {
+  :host(.flowdash-tile-floating.flowdash-tile-noted) .flowdash-tile-header {
+    right: calc(6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px)));
+  }
 }
 /* Shown over the view's top-left corner while its result does not match its spec in the code panel. */
 .flowdash-tile-stale-mark {
@@ -118,11 +126,8 @@ _NOTE_SX = {
     },
     "& .MuiChip-icon": {"fontSize": 18, "color": "text.secondary", "m": 0},
 }
-# A warning, e.g. that a row limit cut the numbers, keeps the quiet icon in the warning color.
-_WARNING_NOTE_SX = {
-    **_NOTE_SX,
-    "& .MuiChip-icon": {**_NOTE_SX["& .MuiChip-icon"], "color": "warning.main"},
-}
+# The notes take their own width beside a tile's title, not the stretched width of a row.
+_NOTES_CSS = ":host { width: auto !important; }"
 # A flex wrapper, so the chip is not laid out on a text line taller than itself.
 _NOTE_CSS = ".chip { display: flex; }"
 
@@ -217,8 +222,9 @@ class Tile(pn.Column):
         self._show_in_editor = False
         self._how_made = False
         self._node_actions: tuple[tuple[str, str, str | None], ...] = ()
-        self._provenance: t.Any = None
+        self._provenance: t.Any = (None, None)
         self._provenance_chip: Viewable | None = None
+        self._warning_note: WarningNote | None = None
         self._arranging = False
         self._framed = True
         self._titled = False
@@ -308,6 +314,7 @@ class Tile(pn.Column):
             align="center",
             visible=False,
             styles={"flex": "none"},
+            stylesheets=[_NOTES_CSS],
             css_classes=["flowdash-tile-filters"],
         )
         self._filter_notes: tuple = ((), "", "")
@@ -393,9 +400,21 @@ class Tile(pn.Column):
         if not titled:
             classes.append("flowdash-tile-notes-float")
         self.css_classes = classes
-        count = len(self.filter_notes.objects)
-        width = count * _NOTE_SIZE + max(0, count - 1) * _NOTE_GAP + 4 if noted else 0
-        styles = {**(self.styles or {}), "--fd-tile-notes-width": f"{width}px"}
+        icons = len(self.filter_notes.objects)
+        warning = self._warning_note if noted else None
+        if warning is not None:
+            icons -= 1
+        width = icons * _NOTE_SIZE + max(0, icons - 1) * _NOTE_GAP + 4 if noted else 0
+        wide = narrow = f"{width}px"
+        if warning is not None:
+            gap = _NOTE_GAP if icons else 0
+            wide = f"calc({width + gap}px + {warning.estimated_width})"
+            narrow = f"{width + gap + 24}px"
+        styles = {
+            **(self.styles or {}),
+            "--fd-tile-notes-width": wide,
+            "--fd-tile-notes-narrow-width": narrow,
+        }
         if styles != self.styles:
             self.styles = styles
 
@@ -452,26 +471,36 @@ class Tile(pn.Column):
         if classes != self.css_classes:
             self.css_classes = classes
 
-    def set_provenance(self, provenance: t.Any, shown: bool = True):
-        """Show where the view's numbers come from as a quiet chip before its filter notes, or none.
+    def set_provenance(self, provenance: t.Any, warning: t.Any = None):
+        """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
 
-        *provenance* is a :class:`~panel_flowdash.node_actions.Provenance`
-        or None, and *shown* whether it is shown now (in edit mode, for a
-        warning, or as the editor's ``provenance_labels`` says).
+        *provenance* is the :class:`~panel_flowdash.node_actions.Provenance`
+        label shown now (in edit mode, or as the editor's
+        ``provenance_labels`` says) or None, and *warning* the warning about
+        the numbers, which is always shown, as a :class:`WarningNote`, or None.
         """
-        provenance = provenance if shown else None
-        if provenance == self._provenance:
+        if (provenance, warning) == self._provenance:
             return
-        self._provenance = provenance
+        self._provenance = (provenance, warning)
         if provenance is None:
             self._provenance_chip = None
         else:
             from panel_flowdash.ui.provenance import provenance_chip
 
             self._provenance_chip = provenance_chip(
-                provenance,
-                sx=_WARNING_NOTE_SX if provenance.warning else _NOTE_SX,
-                stylesheets=[_NOTE_CSS],
+                provenance, sx=_NOTE_SX, stylesheets=[_NOTE_CSS]
+            )
+        if warning is None:
+            self._warning_note = None
+        else:
+            kind = (warning.kind or "other").replace(" ", "-")
+            self._warning_note = WarningNote(
+                label=warning.label,
+                detail=warning.detail,
+                icon=warning.icon or "warning",
+                margin=0,
+                align="center",
+                css_classes=["flowdash-provenance-warning", f"flowdash-provenance-{kind}"],
             )
         self._render_notes()
 
@@ -491,7 +520,7 @@ class Tile(pn.Column):
 
     def _render_notes(self):
         chips, hint, detail = self._filter_notes
-        objects = [] if self._provenance_chip is None else [self._provenance_chip]
+        objects = [o for o in (self._provenance_chip, self._warning_note) if o is not None]
         if chips:
             titles = ", ".join(title for _, title in chips)
             objects.append(

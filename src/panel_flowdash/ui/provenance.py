@@ -161,6 +161,23 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     )
 
 
+#: The quiet look of a warning's chip outside tiles: its icon in the warning color, its label as text.
+WARNING_CHIP_SX = {
+    "border": "none",
+    "backgroundColor": "transparent",
+    "color": "text.secondary",
+    "cursor": "default",
+    "& .MuiChip-label": {"px": 0},
+    "& .MuiChip-icon": {"color": "warning.main", "ml": 0, "mr": "4px"},
+}
+
+
+def warning_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
+    """Return the chip of a provenance that warns about the numbers, e.g. a row limit, in the warning color."""
+    params.setdefault("sx", WARNING_CHIP_SX)
+    return provenance_chip(provenance, **params)
+
+
 def provenance_line(provenance: Provenance) -> Viewable:
     """Return the provenance of a node's numbers as a chip with its detail, for "How was this made?"."""
     objects: list[Viewable] = [provenance_chip(provenance)]
