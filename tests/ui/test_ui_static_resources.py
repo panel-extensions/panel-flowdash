@@ -61,10 +61,12 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=AssertionError,
     reason=(
-        "Panel 1.11 requests the stylesheets of tiles rendered after an in-app route "
-        "change relative to the new route, e.g. /dash/static/extensions/..., which "
-        "`flowdash serve` answers with a catch-all static route; drop that route once this passes"
+        "A dashboard opened from home requests some stylesheets relative to the new "
+        "route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not "
+        "narrowed down yet. `flowdash serve` answers them with a catch-all static "
+        "route; drop that route once this passes"
     ),
 )
 def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):

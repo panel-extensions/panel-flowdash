@@ -494,8 +494,10 @@ class Serve(_PanelServe):
 
     def customize_kwargs(self, args, server_kwargs):
         kwargs = super().customize_kwargs(args, server_kwargs)
-        # Tiles rendered after an in-app route change, e.g. from home to a dashboard,
-        # request their stylesheets relative to the new route, still in Panel 1.11.
+        # A dashboard opened from home requests some stylesheets relative to its
+        # route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not
+        # narrowed down yet. Drop this route with the xfail on
+        # test_opening_a_dashboard_from_home_loads_its_resources_from_the_root.
         kwargs["extra_patterns"].append(
             (r"/.+/static/extensions/(.*)", MultiRootStaticHandler, dict(root=extension_dirs))
         )

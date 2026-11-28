@@ -111,6 +111,7 @@ def test_the_view_of_a_spec_node_draws_its_chart(page):
 
 @pytest.mark.xfail(
     strict=True,
+    raises=TimeoutError,
     reason=(
         "Panel 1.11's Vega pane misses a narrowing container when a layout pass "
         "updated its box first, so ViewFrame still dispatches window resizes; "

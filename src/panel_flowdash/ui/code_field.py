@@ -462,8 +462,6 @@ class AceTools(JSComponent):
 
     target_class = param.String(doc="The CSS class of the CodeEditor to extend.")
 
-    options = param.Dict(default={})
-
     diagnostics = param.List(default=[])
 
     completions = param.List(default=[])
@@ -634,7 +632,7 @@ class AceTools(JSComponent):
           style.textContent = STYLE
           ;(root.head || root).appendChild(style)
         }
-        try { editor.setOptions({...model.options, enableLiveAutocompletion: true}) } catch (e) { console.warn(e) }
+        try { editor.setOptions({enableLiveAutocompletion: true}) } catch (e) { console.warn(e) }
         // scroll_margin is read once here, so it is fixed when the editor is attached.
         if (model.scroll_margin) {
           // Ace scrolls the cursor flush with the bottom edge; keep the margin below it too.
@@ -690,7 +688,6 @@ class AceTools(JSComponent):
       model.on("replacement", () => editor && replace())
       model.on("diagnostics", () => editor && diagnose())
       model.on("completions", () => editor && complete())
-      model.on("options", () => editor && editor.setOptions(model.options))
       model.on("focus", () => editor && (editor.focus(), editor.navigateFileEnd()))
       model.on("closing", () => editor && editor.completer && editor.completer.detach())
       model.on("remove", () => {
