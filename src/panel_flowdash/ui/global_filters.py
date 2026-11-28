@@ -252,8 +252,9 @@ class GlobalFilters(param.Parameterized):
     def summarizes(self, instance_id: str) -> bool:
         """Return whether a view shows numbers worked out upstream, e.g. a KPI, rather than rows.
 
-        Such a view has a number at one of its inputs and no DataFrame at any:
-        a global filter cannot reach the rows the number came from.
+        Such a view has a number arriving along an edge at one of its inputs, and no
+        DataFrame at any: a global filter cannot reach the rows the number came
+        from. A number set on the view itself is not worked out from rows.
         """
         editor = self.editor
         instance = editor._component_instances.get(instance_id)
@@ -261,7 +262,8 @@ class GlobalFilters(param.Parameterized):
             return False
         item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
         spec = editor._component_specs.get(item["component_id"]) if item else None
-        state = editor._dataflow_graph.get_state(instance_id)
+        graph = editor._dataflow_graph
+        state = graph.get_state(instance_id)
         if spec is None or state is None:
             return False
         found = False
@@ -273,6 +275,7 @@ class GlobalFilters(param.Parameterized):
                 value is not None
                 and normalize_port_type(port.type) in _NUMBER_TYPES
                 and not isinstance(value, param.ReactiveError)
+                and graph.is_wired(instance_id, port.name)
             ):
                 found = True
         return found

@@ -54,7 +54,7 @@ from panel_flowdash.transforms import (
     parse_transform,
 )
 from panel_flowdash.util import ReactiveError, is_failure
-from panel_flowdash.value_text import error_text
+from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT, error_text, is_restricted
 
 logger = logging.getLogger("panel_flowdash")
 
@@ -115,7 +115,12 @@ def failure_text(error: param.ReactiveError) -> str:
 
 
 def exception_text(exc: BaseException) -> str:
-    """Describe an exception as ``Type: message``."""
+    """Describe an exception as ``Type: message``, or a refusal (see ``is_restricted``) neutrally.
+
+    The neutral text names nothing the viewer may not see; the server log keeps the error.
+    """
+    if is_restricted(exc):
+        return RESTRICTED_ERROR_TEXT
     message = error_text(exc)
     return f"{type(exc).__name__}: {message}" if message else type(exc).__name__
 

@@ -9,6 +9,7 @@ import param
 
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.util import _blocking_ports, missing_inputs
+from panel_flowdash.value_text import is_restricted
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -23,6 +24,14 @@ def worst(statuses: t.Iterable[str]) -> str:
     return max(statuses, key=_SEVERITY.__getitem__, default=OK)
 
 
+def _held(failures) -> dict:
+    """Return the failures a node holds, none when any is a refusal: its tile says Restricted."""
+    held = failures.failed if failures is not None else {}
+    if any(is_restricted(failure.error) for failure in held.values()):
+        return {}
+    return held
+
+
 def _count(n: int, noun: str) -> str:
     return f"{n} {noun}{'' if n == 1 else 's'}"
 
@@ -32,8 +41,9 @@ class DashboardHealth(param.Parameterized):
 
     A tile *failed* while one of its inputs holds a failure carried from
     upstream (see ``FlowDash.propagate_failures``), and *waits* while a
-    required, blocking input is unset. :meth:`track` follows the nodes on the
-    canvas; call it whenever components are added or removed.
+    required, blocking input is unset. One whose failure is a refusal of access
+    (see ``is_restricted``) does not count as failed. :meth:`track` follows the
+    nodes on the canvas; call it whenever components are added or removed.
     """
 
     failed = param.List(default=[], doc="Instance ids of the tiles that failed.")
@@ -111,8 +121,7 @@ class DashboardHealth(param.Parameterized):
         tiles, failed, waiting, origins = [], [], [], []
         for item, spec in self._nodes():
             instance_id = item["instance_id"]
-            failures = graph.get_failures(instance_id)
-            held = failures.failed if failures is not None else {}
+            held = _held(graph.get_failures(instance_id))
             for failure in held.values():
                 if failure.source_id not in origins:
                     origins.append(failure.source_id)
@@ -147,8 +156,7 @@ class DashboardHealth(param.Parameterized):
         if instance_id in self.waiting:
             return WAITING
         graph = self._editor._dataflow_graph
-        failures = graph.get_failures(instance_id)
-        if failures is not None and failures.failed:
+        if _held(graph.get_failures(instance_id)):
             return FAILED
         spec = next(
             (spec for item, spec in self._nodes() if item["instance_id"] == instance_id), None

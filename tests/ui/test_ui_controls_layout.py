@@ -105,8 +105,37 @@ def test_switching_to_left_in_the_split_keeps_the_controls(page):
     expect(page.get_by_role("combobox").first).to_be_visible()
 
 
-def test_left_panel_starts_collapsed_on_a_phone(page):
+# Counts the frames in which the sidebar's panel is painted, from the first
+# one, so a panel open for a round trip before it collapses is seen.
+_PANEL_PROBE = """
+window.__fdPanelFrames = 0
+const panels = (root, found = []) => {
+  for (const el of root.querySelectorAll("*")) {
+    if (el.classList.contains("fd-controls-panel")) { found.push(el) }
+    if (el.shadowRoot) { panels(el.shadowRoot, found) }
+  }
+  return found
+}
+const probe = () => {
+  if (window.__fdProbing === false) { return }
+  if (panels(document).some((el) => el.getBoundingClientRect().width > 0)) {
+    window.__fdPanelFrames += 1
+  }
+  requestAnimationFrame(probe)
+}
+requestAnimationFrame(probe)
+"""
+
+
+def _expanded(button) -> str | None:
+    return button.evaluate(
+        "el => (el.matches('button') ? el : el.querySelector('button')).getAttribute('aria-expanded')"
+    )
+
+
+def test_left_panel_starts_collapsed_on_a_phone(page, tmp_path):
     page.set_viewport_size({"width": 390, "height": 844})
+    page.add_init_script(_PANEL_PROBE)
     editor = _editor(editable=False)
     serve_component(page, editor)
     show = page.get_by_role("button", name="Show sidebar")
@@ -117,6 +146,9 @@ def test_left_panel_starts_collapsed_on_a_phone(page):
     # Beside the 48 px strip the grid keeps most of the screen.
     grid = page.locator(".fd-controls-grid")
     wait_until(lambda: grid.bounding_box()["width"] > 300, page, timeout=8000)
+    page.evaluate("window.__fdProbing = false")
+    assert page.evaluate("window.__fdPanelFrames") == 0
+    assert _expanded(show) == "false"
 
     show.click()
     panel = page.locator(".fd-controls-panel")
@@ -126,8 +158,41 @@ def test_left_panel_starts_collapsed_on_a_phone(page):
     box = panel.bounding_box()
     assert box["x"] <= 1 and box["width"] <= 390 * 0.85 + 1
     wait_until(lambda: grid.bounding_box()["width"] > 300, page, timeout=8000)
-    page.screenshot(path="/tmp/w3-P-phone-open.png")
+    hide = page.get_by_role("button", name="Hide sidebar")
+    assert _expanded(hide) == "true"
+    expect(hide).to_be_focused()
+    page.screenshot(path=tmp_path / "phone-open.png")
 
-    page.get_by_role("button", name="Hide sidebar").click()
+    hide.click()
     expect(panel).to_be_hidden()
     expect(show).to_be_visible()
+    expect(show).to_be_focused()
+
+    # Like a drawer, Escape or a tap beside it closes it.
+    show.click()
+    expect(panel).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(show).to_be_focused()
+
+    show.click()
+    expect(panel).to_be_visible()
+    # A tap inside, here on a select and its menu, leaves it open.
+    page.get_by_role("combobox").first.click()
+    page.get_by_role("option", name="CA").click()
+    expect(page.locator(".MuiPopover-root")).to_have_count(0)
+    expect(panel).to_be_visible()
+    page.mouse.click(380, 600)
+    expect(panel).to_be_hidden()
+
+
+def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    editor = _editor(editable=False)
+    serve_component(page, editor)
+    panel = page.locator(".fd-controls-panel")
+    expect(panel).to_be_visible()
+    page.keyboard.press("Escape")
+    page.mouse.click(1200, 600)
+    page.wait_for_timeout(300)
+    expect(panel).to_be_visible()

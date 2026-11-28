@@ -10,7 +10,9 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
+from panel_flowdash.agent.preview import node_health, output_failures, preview_editor, sample_value
 from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.failure_overlay import (
     RESTRICTED_TEXT,
@@ -20,6 +22,7 @@ from panel_flowdash.failure_overlay import (
     restricted_placeholder,
     with_failure_overlay,
 )
+from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.inspect_sheet import (
     MAX_COLUMNS,
     MAX_ROWS,
@@ -29,9 +32,11 @@ from panel_flowdash.ui.inspect_sheet import (
     reserve_space,
     short_dtype,
 )
+from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile import Tile
 from panel_flowdash.ui.waiting import WaitingPlaceholder, join_labels
+from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
 FRAME = pd.DataFrame({f"c{i}": range(40) for i in range(12)}).assign(
     name=[f"n{i}" for i in range(40)]
@@ -113,6 +118,14 @@ def editor():
 
 def _texts(viewable):
     return [str(pane.object) for pane in viewable.select(pn.pane.base.PaneBase)]
+
+
+def _all_texts(viewable):
+    return [
+        str(obj.object)
+        for obj in viewable.select()
+        if isinstance(getattr(obj, "object", None), str)
+    ]
 
 
 def _view_tiles(editor):
@@ -477,6 +490,32 @@ class TestRestricted:
         assert not is_restricted(ValueError("no"))
         assert not is_restricted(None)
 
+    def test_an_error_raised_with_its_context_suppressed_is_not_restricted(self):
+        try:
+            try:
+                raise PermissionError("no")
+            except PermissionError:
+                raise ValueError("a bug") from None
+        except ValueError as suppressed:
+            assert not is_restricted(suppressed)
+        try:
+            try:
+                raise PermissionError("no")
+            except PermissionError:
+                raise ValueError("a bug while handling it")  # noqa: B904
+        except ValueError as unsuppressed:
+            assert is_restricted(unsuppressed)
+
+    def test_a_permission_error_of_the_os_is_not_restricted(self, tmp_path):
+        assert not is_restricted(PermissionError(13, "Permission denied", "/etc/secret"))
+        try:
+            raise ValueError("could not read") from PermissionError(13, "Permission denied")
+        except ValueError as wrapped:
+            assert not is_restricted(wrapped)
+        assert exception_text(PermissionError(13, "Permission denied")).startswith(
+            "PermissionError"
+        )
+
     def test_overlay_says_restricted_without_names_or_details(self):
         failures = self._failure(PermissionError("You do not have permission to access 'x'."))
         described = []
@@ -537,6 +576,51 @@ class TestRestricted:
 
         editor.graph.get_state(src).allowed = True
         assert not overlay.objects[1].visible
+
+    def _refused(self):
+        editor = FlowDash(
+            {**COMPONENTS, "Test/guarded": Guarded},
+            notifications=False,
+            include_builtin_components=False,
+            propagate_failures=True,
+        )
+        src = editor.add_component("Test/guarded")
+        dst = editor.add_component("Test/inverse")
+        editor.connect(src, "age", dst, "value")
+        editor.graph.get_state(src).allowed = False
+        return editor, src, dst
+
+    @pytest.mark.failures
+    def test_the_agent_is_told_restricted_without_the_resource_name(self):
+        editor, src, dst = self._refused()
+        value = editor.graph.get_state(src).age
+
+        assert output_failures(editor, src) == {"age": RESTRICTED_ERROR_TEXT}
+        status, message = node_health(editor, dst)
+        assert status == "failed" and RESTRICTED_ERROR_TEXT in message
+        assert sample_value(value) == {"type": "failure", "error": RESTRICTED_ERROR_TEXT}
+        previewed = str(preview_editor(editor, {src: "age", dst: "inverse"}))
+        assert "fleet_age" not in previewed and "permission" not in previewed.lower()
+
+    @pytest.mark.failures
+    def test_the_inspector_and_port_popup_say_restricted_without_the_resource_name(self):
+        editor, src, _ = self._refused()
+        value = editor.graph.get_state(src).age
+
+        for shown in [*value_preview(editor, value), editor._value_preview(value)]:
+            texts = " ".join(_all_texts(shown)).replace("\\", "")
+            assert RESTRICTED_ERROR_TEXT in texts
+            assert "fleet_age" not in texts
+
+    @pytest.mark.failures
+    def test_a_restricted_tile_does_not_count_as_failed(self):
+        editor, _, dst = self._refused()
+        health = DashboardHealth(editor)
+        health.track()
+
+        assert health.failed == [] and health.origins == []
+        assert health.status(dst) == "ok"
+        assert "failed" not in health.summary()
 
 
 class TestInspectSheet:

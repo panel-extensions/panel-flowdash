@@ -264,7 +264,7 @@ def test_failed_tile_explains_in_plain_language(page):
 
 
 @pytest.mark.failures
-def test_refused_tile_says_restricted_without_the_error(page):
+def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
     editor = _editor(propagate_failures=True)
     source = editor.add_component("Test/guarded")
     target = editor.add_component("Test/divider")
@@ -281,4 +281,7 @@ def test_refused_tile_says_restricted_without_the_error(page):
     expect(overlay).not_to_contain_text("Fleet age")
     expect(overlay.get_by_role("button", name="Details")).to_be_hidden()
     expect(page.locator(".flowdash-tile-status").nth(1)).to_be_hidden()
-    page.screenshot(path="/tmp/w3-P-restricted.png")
+    expect(
+        page.get_by_role("button", name="1 failed. Show the pipeline and any issues.")
+    ).to_have_count(0)
+    page.screenshot(path=tmp_path / "restricted.png")

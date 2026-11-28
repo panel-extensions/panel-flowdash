@@ -7,9 +7,9 @@ from dataclasses import dataclass, field
 
 import panel as pn
 import panel_material_ui as pmui
-import param
 
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.value_text import is_restricted
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -80,27 +80,6 @@ RESTRICTED_TEXT = "You do not have access to the data behind this tile."
 _RESTRICTED = FailureMessage(restricted=True)
 
 
-def is_restricted(error: BaseException | param.ReactiveError | None) -> bool:
-    """Return whether *error* is a refusal of access: a ``PermissionError``, or one caused by it.
-
-    Takes the ``param.ReactiveError`` a failed output carries too. A component
-    that wraps a failure of its input in an error of its own keeps the refusal
-    recognisable by raising it ``from`` the original.
-    """
-    if isinstance(error, param.ReactiveError):
-        error = error.exception
-    seen = set()
-    while error is not None and id(error) not in seen:
-        if isinstance(error, PermissionError):
-            return True
-        seen.add(id(error))
-        if isinstance(error, param.ReactiveError):
-            error = error.exception
-        else:
-            error = error.__cause__ or error.__context__
-    return False
-
-
 def _sentence(sources: list[str]) -> str:
     if not sources:
         return "An upstream step failed, so this shows its last result."
@@ -165,7 +144,9 @@ class FailureOverlay(pn.Column):
     extra buttons shown next to the Details toggle, e.g. a way to the editor.
     A failure that :func:`is_restricted` turns the message into a neutral
     "Restricted" one, without the names of the failed components or details,
-    over an opaque scrim, whatever *describe* says.
+    over an opaque scrim, whatever *describe* says. One refused input is
+    enough: a genuine failure of another input then stays behind the neutral
+    message, which fails closed.
     """
 
     def __init__(

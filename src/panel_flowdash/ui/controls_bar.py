@@ -22,9 +22,15 @@ _PANEL_WIDTH = 320
 # keep about 70 px.
 NARROW_BREAKPOINT = 768
 
-# The rule belongs to the row holding the panel, see hide_on_phone.
+# The rules belong to the row holding the panel. Until the window has been
+# found narrow (the row then carries _NARROW_KNOWN) the panel is not painted
+# there, as it would be open for a round trip before it collapses.
+_NARROW_KNOWN = "fd-narrow-known"
 _NARROW_CSS = f"""
 @media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{
+  :host(:not(.{_NARROW_KNOWN})) .fd-controls-panel {{
+    display: none !important;
+  }}
   .fd-controls-panel {{
     position: absolute !important;
     top: 0;
@@ -36,6 +42,75 @@ _NARROW_CSS = f"""
   }}
 }}
 """
+
+
+class NarrowQuery(PhoneQuery):
+    """Reports a window narrower than ``breakpoint``, where the open sidebar lies over the grid.
+
+    There Escape, or a tap outside the elements marked with the class ``area``,
+    sets ``open`` to False, as for a drawer. :meth:`focus_toggle` moves the
+    focus to the sidebar's toggle.
+    """
+
+    area = param.String(default="", doc="The CSS class of the sidebar's elements.")
+
+    open = param.Boolean(default=False, doc="Whether the sidebar is open.")
+
+    _esm = """
+    // A select's menu opens in a popover outside the sidebar.
+    const POPUPS = ["MuiPopover-root", "MuiPopper-root", "MuiModal-root"]
+
+    const find = (root, selector, found = []) => {
+      for (const node of root.querySelectorAll("*")) {
+        if (node.matches(selector)) { found.push(node) }
+        if (node.shadowRoot) { find(node.shadowRoot, selector, found) }
+      }
+      return found
+    }
+
+    export function render({ model, el }) {
+      const query = window.matchMedia(`(max-width: ${model.breakpoint - 0.05}px)`)
+      const sync = () => {
+        if (model.phone !== query.matches) { model.phone = query.matches }
+      }
+      // The toggle the sidebar shows once it has re-rendered: Hide while open, Show while not.
+      const focusToggle = (tries = 30) => {
+        const row = el.getRootNode().host?.getRootNode() ?? document
+        const selector = `button[aria-expanded="${model.open}"]`
+        const button = [...row.querySelectorAll(`.${model.area}`)]
+          .flatMap((area) => find(area.shadowRoot ?? area, selector))
+          .find((node) => node.getClientRects().length > 0)
+        if (button) { button.focus() } else if (tries > 0) {
+          requestAnimationFrame(() => focusToggle(tries - 1))
+        }
+      }
+      const within = (event, classes) => event.composedPath().some(
+        (node) => node.classList && classes.some((name) => node.classList.contains(name))
+      )
+      // Escape from inside the sidebar closes it too, but not when it closes a menu.
+      const dismiss = (event, inside) => {
+        if (!model.open || !query.matches || within(event, inside)) { return }
+        model.open = false
+      }
+      const onKey = (event) => { if (event.key === "Escape") { dismiss(event, POPUPS) } }
+      const onTap = (event) => dismiss(event, [model.area, ...POPUPS])
+      model.on("msg:custom", (msg) => { if (msg.focus) { focusToggle() } })
+      sync()
+      query.addEventListener("change", sync)
+      document.addEventListener("keydown", onKey)
+      document.addEventListener("pointerdown", onTap)
+      model.on("remove", () => {
+        query.removeEventListener("change", sync)
+        document.removeEventListener("keydown", onKey)
+        document.removeEventListener("pointerdown", onTap)
+      })
+    }
+    """
+
+    def focus_toggle(self):
+        """Focus the sidebar's toggle once it shows, as the one pressed hides on its click."""
+        self._send_msg({"focus": True})
+
 
 # Views are laid out for a tile, which most fill with stretch_both. Inside the
 # bar there is no height to fill, so the stretched view (and the wrapper, which
@@ -251,15 +326,34 @@ class ControlsBar(Viewer):
             stylesheets=[_STICKY_CSS],
         )
         self._hide = pmui.IconButton(
-            icon="chevron_left", description="Hide sidebar", size="small", margin=0
+            icon="chevron_left",
+            description="Hide sidebar",
+            size="small",
+            margin=0,
+            # Each button shows only in its state: Hide while open, Show while collapsed.
+            aria_expanded=True,
         )
-        self._hide.on_click(lambda _event: setattr(self, "collapsed", True))
+        self._hide.on_click(lambda _event: self._toggle(collapsed=True))
         self._show = pmui.IconButton(
-            icon="tune", description="Show sidebar", size="small", margin=0
+            icon="tune",
+            description="Show sidebar",
+            size="small",
+            margin=0,
+            aria_expanded=False,
         )
-        self._show.on_click(lambda _event: setattr(self, "collapsed", False))
-        self._narrow_query = PhoneQuery(breakpoint=NARROW_BREAKPOINT, width=0, height=0, margin=0)
+        self._show.on_click(lambda _event: self._toggle(collapsed=False))
+        self._narrow_query = NarrowQuery(
+            breakpoint=NARROW_BREAKPOINT,
+            area=f"fd-area-sidebar-{self._uid}",
+            open=not self.collapsed,
+            width=0,
+            height=0,
+            margin=0,
+        )
         self._narrow_query.param.watch(self._on_narrow, "phone")
+        self._narrow_query.param.watch(
+            lambda event: event.new or self._toggle(collapsed=True), "open"
+        )
         panel_sx = {
             "borderRadius": 0,
             "borderRight": 1,
@@ -316,6 +410,23 @@ class ControlsBar(Viewer):
         # Only on narrowing: a sidebar opened on a phone stays open when it turns.
         if event.new:
             self.collapsed = True
+            if _NARROW_KNOWN not in self._left_row.css_classes:
+                self._left_row.css_classes = [*self._left_row.css_classes, _NARROW_KNOWN]
+
+    def _toggle(self, collapsed: bool):
+        """Open or close the sidebar from one of its buttons, which hides that button.
+
+        Focus moves to the button that takes its place rather than to the page. The
+        buttons' own ``focus`` misses as their tooltip takes the ref it uses.
+        """
+        if self.collapsed == collapsed:
+            return
+        self.collapsed = collapsed
+        self._narrow_query.focus_toggle()
+
+    @param.depends("collapsed", watch=True)
+    def _sync_open(self):
+        self._narrow_query.open = not self.collapsed
 
     @property
     def uid(self) -> str:

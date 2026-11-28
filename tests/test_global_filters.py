@@ -319,6 +319,15 @@ class TestSummaryViews:
         kpi.editor.set_filters([{"column": "state", "value": ["TX"]}])
         assert notes(kpi, "capacity")[1] == ""
 
+    def test_a_kpi_given_its_number_directly_has_no_hint(self, kpi):
+        editor = kpi.editor
+        kpi.add_node("Widgets/KPI", {"label": "Share"}, name="share")
+        iid = kpi._instance("share")
+        editor.graph.set_literal(iid, "value", 0.5)
+        assert editor.graph.get_state(iid).value == 0.5
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert notes(kpi, "share")[1] == ""
+
     def test_the_hint_comes_with_the_number(self, kpi):
         editor = kpi.editor
         editor.mode = "dashboard"
