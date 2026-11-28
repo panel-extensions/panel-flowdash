@@ -10,9 +10,19 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
+from panel_flowdash.agent.preview import node_health, output_failures, preview_editor, sample_value
 from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.failure_overlay import FailureMessage, FailureOverlay, with_failure_overlay
+from panel_flowdash.failure_overlay import (
+    RESTRICTED_TEXT,
+    FailureMessage,
+    FailureOverlay,
+    is_restricted,
+    restricted_placeholder,
+    with_failure_overlay,
+)
+from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.inspect_sheet import (
     MAX_COLUMNS,
     MAX_ROWS,
@@ -22,9 +32,11 @@ from panel_flowdash.ui.inspect_sheet import (
     reserve_space,
     short_dtype,
 )
+from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile import Tile
 from panel_flowdash.ui.waiting import WaitingPlaceholder, join_labels
+from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
 FRAME = pd.DataFrame({f"c{i}": range(40) for i in range(12)}).assign(
     name=[f"n{i}" for i in range(40)]
@@ -79,6 +91,32 @@ class Inverse(Viewer):
         return pn.pane.Markdown(str(self.value))
 
 
+@register(page=False, component=True, title="Fleet age")
+class Guarded(Viewer):
+    allowed = param.Boolean(default=True)
+
+    @param.output(param.Number)
+    @param.depends("allowed")
+    def age(self):
+        if not self.allowed:
+            raise PermissionError("You do not have permission to access metric 'fleet_age'.")
+        return 12.0
+
+    def __panel__(self):
+        return pn.pane.Markdown("guarded")
+
+
+@register(page=False, component=True, title="Refusing view")
+class RefusingView(Viewer):
+    """Draws once, then refuses, as a view that checks access when it is shown again."""
+
+    def __panel__(self):
+        if not getattr(self, "_drawn", False):
+            self._drawn = True
+            return pn.pane.Markdown("salaries")
+        raise PermissionError("You do not have permission to access table 'salaries'.")
+
+
 COMPONENTS = {"Test/source": Source, "Test/table": Table, "Test/inverse": Inverse}
 
 
@@ -91,6 +129,14 @@ def editor():
 
 def _texts(viewable):
     return [str(pane.object) for pane in viewable.select(pn.pane.base.PaneBase)]
+
+
+def _all_texts(viewable):
+    return [
+        str(obj.object)
+        for obj in viewable.select()
+        if isinstance(getattr(obj, "object", None), str)
+    ]
 
 
 def _view_tiles(editor):
@@ -432,6 +478,224 @@ class TestFailureOverlay:
         editor.editable = True
 
         assert not button.visible
+
+
+class TestRestricted:
+    def _failure(self, exc):
+        from panel_flowdash.dataflow_engine import InputFailure, InputFailures
+
+        return InputFailures(
+            failed={"value": InputFailure("src", "out", param.ReactiveError(exc))}
+        )
+
+    def test_a_permission_error_is_restricted_also_behind_another_error(self):
+        assert is_restricted(PermissionError("no"))
+        assert is_restricted(param.ReactiveError(PermissionError("no")))
+        try:
+            try:
+                raise PermissionError("no")
+            except PermissionError as exc:
+                raise ValueError("The input failed") from exc
+        except ValueError as wrapped:
+            assert is_restricted(wrapped)
+        assert not is_restricted(ValueError("no"))
+        assert not is_restricted(None)
+
+    def test_an_error_raised_with_its_context_suppressed_is_not_restricted(self):
+        try:
+            try:
+                raise PermissionError("no")
+            except PermissionError:
+                raise ValueError("a bug") from None
+        except ValueError as suppressed:
+            assert not is_restricted(suppressed)
+        try:
+            try:
+                raise PermissionError("no")
+            except PermissionError:
+                raise ValueError("a bug while handling it")  # noqa: B904
+        except ValueError as unsuppressed:
+            assert is_restricted(unsuppressed)
+
+    def test_a_permission_error_of_the_os_is_not_restricted(self, tmp_path):
+        assert not is_restricted(PermissionError(13, "Permission denied", "/etc/secret"))
+        try:
+            raise ValueError("could not read") from PermissionError(13, "Permission denied")
+        except ValueError as wrapped:
+            assert not is_restricted(wrapped)
+        assert exception_text(PermissionError(13, "Permission denied")).startswith(
+            "PermissionError"
+        )
+
+    def test_a_permission_error_with_a_status_code_for_an_errno_is_restricted(self):
+        assert is_restricted(PermissionError(403, "Forbidden"))
+        assert exception_text(PermissionError(403, "Forbidden")) == RESTRICTED_ERROR_TEXT
+
+    def test_a_refusal_in_an_exception_group_is_restricted(self):
+        group = ExceptionGroup("two failed", [ValueError("boom"), PermissionError("no")])
+        assert is_restricted(group)
+        nested = ExceptionGroup("outer", [ValueError("a"), ExceptionGroup("inner", [group])])
+        assert is_restricted(nested)
+        assert not is_restricted(ExceptionGroup("failed", [ValueError("boom")]))
+        assert not is_restricted(
+            ExceptionGroup("os", [PermissionError(13, "Permission denied", "/etc/secret")])
+        )
+        assert exception_text(group) == RESTRICTED_ERROR_TEXT
+
+    def test_overlay_says_restricted_without_names_or_details(self):
+        failures = self._failure(PermissionError("You do not have permission to access 'x'."))
+        described = []
+        overlay = with_failure_overlay(
+            pn.pane.Markdown("chart"),
+            failures,
+            lambda failed: described.append(failed) or FailureMessage(["Secret metric"], "boom"),
+        )
+        (scrim,) = [c for c in overlay.select(pn.Column) if "flowdash-failure" in c.css_classes]
+
+        assert scrim.visible
+        assert "flowdash-restricted" in scrim.css_classes
+        texts = " ".join(_texts(scrim))
+        assert "Restricted" in texts
+        assert overlay.summary.object == RESTRICTED_TEXT
+        assert "Secret metric" not in texts and "permission" not in texts and "x" not in texts
+        assert not overlay.details_toggle.visible and not overlay.actions.visible
+        assert described == []
+
+    def test_overlay_turns_back_to_a_failure(self):
+        failures = self._failure(PermissionError("no"))
+        overlay = with_failure_overlay(
+            pn.pane.Markdown("chart"), failures, lambda failed: FailureMessage(["Inverse"], "boom")
+        )
+        failures.failed = {}
+        failures.failed = self._failure(ValueError("boom")).failed
+
+        (scrim,) = [c for c in overlay.select(pn.Column) if "flowdash-failure" in c.css_classes]
+        assert "flowdash-restricted" not in scrim.css_classes
+        assert "This tile could not update" in _texts(scrim)
+        assert overlay.details_toggle.visible
+
+    def test_placeholder(self):
+        placeholder = restricted_placeholder(sizing_mode="fixed", height=100)
+        assert placeholder.height == 100
+        assert "Restricted" in _texts(placeholder)
+        assert RESTRICTED_TEXT in _texts(placeholder)
+
+    @pytest.mark.failures
+    def test_a_tile_fed_by_a_refused_node_shows_restricted_without_a_failed_chip(self):
+        editor = FlowDash(
+            {**COMPONENTS, "Test/guarded": Guarded},
+            notifications=False,
+            include_builtin_components=False,
+            propagate_failures=True,
+        )
+        src = editor.add_component("Test/guarded")
+        dst = editor.add_component("Test/inverse")
+        editor.connect(src, "age", dst, "value")
+        tile = _view_tiles(editor)[editor._tile_objects[1]]
+        overlay = tile.view
+
+        editor.graph.get_state(src).allowed = False
+
+        assert overlay.summary.object == RESTRICTED_TEXT
+        assert "fleet_age" not in " ".join(_texts(overlay.objects[1]))
+        assert not tile.status.visible
+
+        editor.graph.get_state(src).allowed = True
+        assert not overlay.objects[1].visible
+
+    def _refused(self):
+        editor = FlowDash(
+            {**COMPONENTS, "Test/guarded": Guarded},
+            notifications=False,
+            include_builtin_components=False,
+            propagate_failures=True,
+        )
+        src = editor.add_component("Test/guarded")
+        dst = editor.add_component("Test/inverse")
+        editor.connect(src, "age", dst, "value")
+        editor.graph.get_state(src).allowed = False
+        return editor, src, dst
+
+    @pytest.mark.failures
+    def test_the_agent_is_told_restricted_without_the_resource_name(self):
+        editor, src, dst = self._refused()
+        value = editor.graph.get_state(src).age
+
+        assert output_failures(editor, src) == {"age": RESTRICTED_ERROR_TEXT}
+        status, message = node_health(editor, dst)
+        assert status == "failed" and RESTRICTED_ERROR_TEXT in message
+        assert sample_value(value) == {"type": "failure", "error": RESTRICTED_ERROR_TEXT}
+        previewed = str(preview_editor(editor, {src: "age", dst: "inverse"}))
+        assert "fleet_age" not in previewed and "permission" not in previewed.lower()
+
+    @pytest.mark.failures
+    def test_the_inspector_and_port_popup_say_restricted_without_the_resource_name(self):
+        editor, src, _ = self._refused()
+        value = editor.graph.get_state(src).age
+
+        for shown in [*value_preview(editor, value), editor._value_preview(value)]:
+            texts = " ".join(_all_texts(shown)).replace("\\", "")
+            assert RESTRICTED_ERROR_TEXT in texts
+            assert "fleet_age" not in texts
+
+    @pytest.mark.failures
+    def test_a_restricted_tile_does_not_count_as_failed(self):
+        editor, _, dst = self._refused()
+        health = DashboardHealth(editor)
+        health.track()
+
+        assert health.failed == [] and health.origins == []
+        assert health.status(dst) == "ok"
+        assert "failed" not in health.summary()
+
+    @pytest.mark.failures
+    def test_the_code_panel_says_restricted_while_the_output_keeps_its_last_value(self):
+        editor = FlowDash(
+            {**COMPONENTS, "Test/guarded": Guarded},
+            notifications=False,
+            include_builtin_components=False,
+        )
+        src = editor.add_component("Test/guarded")
+        editor.graph.get_state(src).allowed = False
+        assert editor.open_code_panel(src)
+        panel = editor.code_panel
+        panel._show_result()
+
+        assert panel._failed
+        texts = " ".join(_all_texts(panel._result_body)).replace("\\", "")
+        assert RESTRICTED_ERROR_TEXT in texts
+        assert "fleet_age" not in texts and "PermissionError" not in texts
+
+    def test_the_wiring_error_toast_says_restricted(self, monkeypatch):
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        toasts = []
+        monkeypatch.setattr(
+            editor, "_notify", lambda severity, message, **_: toasts.append(message)
+        )
+        refusal = PermissionError("You do not have permission to access metric 'fleet_age'.")
+
+        editor._on_wiring_error("a", "out", "b", "value", refusal)
+        editor._on_wiring_error("a", "out", "b", "value", ValueError("bad value"))
+
+        assert RESTRICTED_ERROR_TEXT in toasts[0] and "fleet_age" not in toasts[0]
+        assert "bad value" in toasts[1]
+
+    async def test_the_agent_preview_check_says_restricted_when_a_view_refuses(self):
+        from panel_flowdash.agent import DashboardOps
+        from panel_flowdash.agent.yaml_format import dashboard_to_dict
+
+        editor = FlowDash(
+            {**COMPONENTS, "Test/refusing": RefusingView},
+            notifications=False,
+            include_builtin_components=False,
+        )
+        ops = DashboardOps(editor)
+        ops.add_node("Test/refusing", {}, name="secret")
+        ops.add_node("Test/inverse", {}, name="inverse")
+
+        problems = await ops.view_problems_async(dashboard_to_dict(editor), ["secret", "inverse"])
+
+        assert problems == {"secret": RESTRICTED_ERROR_TEXT}
 
 
 class TestInspectSheet:

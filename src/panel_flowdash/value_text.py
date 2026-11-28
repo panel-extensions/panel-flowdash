@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import enum
+import errno
 import fractions
 import numbers
 import pathlib
@@ -20,6 +21,9 @@ import typing as t
 import uuid
 
 import param
+
+# param.ReactiveError arrived in param 2.5.
+_REACTIVE_ERROR = getattr(param, "ReactiveError", ())
 
 _PLAIN_TYPES = (
     str,
@@ -118,6 +122,45 @@ def held_table_names(value: t.Any) -> list[str] | None:
 def error_text(exc: BaseException) -> str:
     """Return an exception's message with its credentials masked, to show a user or an agent."""
     return redact_secrets(str(exc))
+
+
+# What a refused failure reads as anywhere it is described: naming the
+# resource, or quoting the error, would tell the viewer what they may not see.
+RESTRICTED_ERROR_TEXT = "Restricted: you do not have access to this data."
+
+
+def is_restricted(error: BaseException | None) -> bool:
+    """Return whether *error* is a refusal of access: a ``PermissionError``, or one caused by it.
+
+    Takes the ``param.ReactiveError`` a failed output carries too. A component
+    that wraps a failure of its input in an error of its own keeps the refusal
+    recognisable by raising it ``from`` the original; an error raised while
+    handling one with the context suppressed (``raise ... from None``) is not a
+    refusal. A ``PermissionError`` the OS raised, whose ``errno`` is a real OS
+    error number (``EACCES``, ``EPERM``), is a fault of the deployment, such as
+    an unreadable file, and not a refusal either; one whose first argument is
+    some other number, e.g. ``PermissionError(403, "Forbidden")``, is a refusal.
+    An exception group is a refusal when any of its members is.
+    """
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, _REACTIVE_ERROR):
+            error = error.exception
+            continue
+        if isinstance(error, PermissionError):
+            return error.errno not in errno.errorcode
+        if isinstance(error, BaseExceptionGroup) and any(
+            is_restricted(member) for member in error.exceptions
+        ):
+            return True
+        if error.__cause__ is not None:
+            error = error.__cause__
+        elif not error.__suppress_context__:
+            error = error.__context__
+        else:
+            error = None
+    return False
 
 
 def redact_secrets(text: str) -> str:

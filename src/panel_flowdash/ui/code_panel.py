@@ -49,7 +49,7 @@ from panel_splitjs import HSplit, VSplit
 
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.config_choices import node_choices, node_completions, spec_fields
-from panel_flowdash.dataflow_engine import failure_text
+from panel_flowdash.dataflow_engine import exception_text, failure_text
 from panel_flowdash.spec_settings import (
     SpecPathError,
     declared_settings,
@@ -1853,9 +1853,7 @@ class CodePanel(Viewer):
         if failed:
             objects.append(
                 text_alert(
-                    failure_text(value)
-                    if is_failure(value)
-                    else f"{type(error).__name__}: {error_text(error)}",
+                    failure_text(value) if is_failure(value) else exception_text(error),
                     severity="error",
                     title="The last run failed, showing the last good result",
                     margin=(8, 12),

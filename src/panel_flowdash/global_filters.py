@@ -622,6 +622,8 @@ EXCLUDED = "excluded"
 MISMATCHED = "mismatched"
 # The view itself reported it could not apply the filter, see FilterTarget.
 SKIPPED = "skipped"
+# The view shows a number worked out upstream, e.g. a KPI, which has no rows to filter.
+SUMMARY = "summary"
 
 
 def resolve_view(
@@ -631,6 +633,7 @@ def resolve_view(
     columns: Collection[str] | None,
     mismatched: Mapping[str, str] | None = None,
     reported: Mapping[str, str] | None = None,
+    summary: bool = False,
 ) -> tuple[dict[str, Predicate], dict[str, str]]:
     """Return the predicates that reach the view *node*, and why each other active filter does not.
 
@@ -639,7 +642,8 @@ def resolve_view(
     out of is ``excluded``, one on a column it lacks is ``missing``, and one
     whose values its column cannot be compared with, as *mismatched* says by
     column, is ``mismatched``. One the view itself could not apply, as
-    *reported* says by column, is ``skipped``.
+    *reported* says by column, is ``skipped``. Every filter a *summary* view,
+    one showing numbers worked out upstream, does not opt out of is ``summary``.
     """
     mismatched = mismatched or {}
     reported = reported or {}
@@ -651,6 +655,8 @@ def resolve_view(
             continue
         if node in entry.get("exclude", ()):
             skipped[column] = EXCLUDED
+        elif summary:
+            skipped[column] = SUMMARY
         elif columns is None or column not in columns:
             skipped[column] = MISSING
         elif column in mismatched:
@@ -688,4 +694,8 @@ def hint_detail(
         elif reason == SKIPPED:
             why = (reported or {}).get(entry["column"], "could not be applied")
             reasons.append(f"{filter_label(entry)}: {why}")
+        elif reason == SUMMARY:
+            reasons.append(
+                f"{filter_label(entry)}: this view shows a number worked out before the filters"
+            )
     return "; ".join(reasons)

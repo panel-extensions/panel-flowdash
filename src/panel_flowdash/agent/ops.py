@@ -1193,7 +1193,7 @@ class DashboardOps:
         """
         import pandas as pd
 
-        from panel_flowdash.value_text import error_text
+        from panel_flowdash.dataflow_engine import exception_text
 
         scratch = self._scratch_editor()
         problems: dict[str, str] = {}
@@ -1219,7 +1219,7 @@ class DashboardOps:
                 try:
                     instance.__panel__()
                 except Exception as exc:
-                    problems[name] = f"{type(exc).__name__}: {error_text(exc)}"
+                    problems[name] = exception_text(exc)
         finally:
             scratch.dispose()
         return problems
