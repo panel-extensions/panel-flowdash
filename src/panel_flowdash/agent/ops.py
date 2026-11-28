@@ -1155,7 +1155,9 @@ class DashboardOps:
         scratch = self._scratch_editor()
         try:
             scratch.import_dashboard(data)
-            return self._preview(scratch, rows, self._canvas_problems(scratch))
+            return self._preview(
+                scratch, rows, self._canvas_problems(scratch), self._changed_nodes(scratch)
+            )
         finally:
             scratch.dispose()
 
@@ -1176,7 +1178,7 @@ class DashboardOps:
             model = scratch._imported_model(data)
             await self._within(scratch.load_model_async(model), timeout)
             invalid = await self._canvas_problems_async(scratch)
-            return self._preview(scratch, rows, invalid)
+            return self._preview(scratch, rows, invalid, self._changed_nodes(scratch))
         finally:
             scratch.dispose()
 
@@ -1243,8 +1245,34 @@ class DashboardOps:
                 f"Loading the dashboard's components took longer than {timeout:g} seconds."
             ) from exc
 
+    def _changed_nodes(self, scratch: FlowDash) -> set[str]:
+        """Name the nodes of *scratch* that are new or differ from the canvas's, inputs included."""
+
+        def nodes(doc: dict) -> dict[str, tuple]:
+            edges: dict[str, list] = {}
+            for edge in doc.get("edges") or []:
+                edges.setdefault(edge["to"].split(".")[0], []).append(edge)
+            return {
+                name: (
+                    *(node.get(key) for key in ("component", "config", "inputs")),
+                    edges.get(name, []),
+                )
+                for name, node in (doc.get("nodes") or {}).items()
+            }
+
+        before = nodes(dashboard_to_dict(self.editor))
+        return {
+            name
+            for name, node in nodes(dashboard_to_dict(scratch)).items()
+            if before.get(name) != node
+        }
+
     def _preview(
-        self, editor: FlowDash, rows: int, invalid: dict[str, list[str]] | None = None
+        self,
+        editor: FlowDash,
+        rows: int,
+        invalid: dict[str, list[str]] | None = None,
+        keep: t.Collection[str] | None = None,
     ) -> dict[str, t.Any]:
         names = node_names(editor.export_dashboard()["items"])
         if not self._source_visible():
@@ -1254,7 +1282,7 @@ class DashboardOps:
                 "message": "This dashboard hides its definition from viewers.",
             }
         return preview_editor(
-            editor, names, samples=self._can_sample(), rows=rows, invalid=invalid
+            editor, names, samples=self._can_sample(), rows=rows, invalid=invalid, keep=keep
         )
 
     def _scratch_editor(self, cls: type | None = None) -> FlowDash:

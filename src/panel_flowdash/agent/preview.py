@@ -144,6 +144,7 @@ def preview_editor(
     samples: bool = True,
     rows: int = 5,
     invalid: t.Mapping[str, t.Sequence[str]] | None = None,
+    keep: t.Collection[str] | None = None,
 ) -> dict[str, t.Any]:
     """Report the health and output samples of every node placed in *editor*.
 
@@ -158,11 +159,16 @@ def preview_editor(
         for someone the dashboard hides its outputs from.
     rows
         How many rows or items each sample shows, at most 20. A DataFrame
-        shows at most 50 columns, and samples are left out once the report
-        grows past about 20,000 characters.
+        shows at most 50 columns, and once the report grows past about
+        20,000 characters samples are left out, oldest node first, sparing
+        the nodes in *keep* until last; the newest of those always keeps its
+        sample.
     invalid
         Problems the config checks of the components found, by instance id.
         Such a node keeps running and is reported ``invalid``.
+    keep
+        Names of the nodes whose samples matter most, e.g. the ones a
+        previewed YAML adds or changes. By default the newest node.
 
     Returns
     -------
@@ -209,7 +215,12 @@ def preview_editor(
     order = ["ok", "waiting", "missing", "restricted", "invalid", "failed", "error"]
     status = max((n["status"] for n in nodes.values()), key=order.index, default="ok")
     size = len(json.dumps(nodes, default=str))
-    for entry in reversed(list(nodes.values())):
+    # The nodes to keep are the ones the agent is asking about, so the others' samples
+    # go first, oldest first, and the newest node to keep always keeps its own.
+    kept = [name for name in nodes if name in keep] if keep else []
+    kept = kept or list(nodes)[-1:]
+    trimmed = [name for name in nodes if name not in kept] + kept[:-1]
+    for entry in (nodes[name] for name in trimmed):
         if size <= _MAX_REPORT:
             break
         if "outputs" in entry:

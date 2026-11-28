@@ -438,7 +438,7 @@ class CommandPaletteController:
             {
                 "id": "action:home",
                 "title": "All dashboards",
-                "subtitle": "Go to the home page",
+                "subtitle": "Open the dashboard launcher",
                 "icon": "home",
                 "keywords": "home launcher",
             }
@@ -639,7 +639,7 @@ class CommandPaletteController:
         if action == "theme":
             app._page.dark_theme = not app._page.dark_theme
         elif action == "home":
-            self._navigate("/")
+            self._navigate(app._launcher_path())
         elif dashboard is None:
             return
         elif action == "refresh":
