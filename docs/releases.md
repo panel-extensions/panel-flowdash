@@ -202,6 +202,7 @@ Serving and API:
 - A setup wizard at `/admin/setup` opens after the admin link claims a new project: Data (listing the project's data files, but not the dashboard store), AI, Theme and People steps, then a Review of the YAML to be written, with nothing written until Finish; it is skipped or reopened from General, and extensions add steps through `ProjectSection.wizard_view`
 - The assistant makes independent edits as parallel tool calls and looks up components in one `list_components` call (which takes a `components` list), so building a dashboard takes fewer model turns, and each dashboard tool may fail three times per run before it ends the run (`create_agent(tool_retries=...)`). Its change outlines are patched instead of redrawn after each edit and sit on the tile's visible edge
 - The `wind_energy` example is an offline showcase project with three dashboards, two pages and 20 components built on the US Wind Turbine Database. Its charts, map and tables update in place, and its port types are registered in the project `__init__.py` so its components connect before any source is placed
+- The `energy_transition` example is an offline project on Our World in Data's CO₂ and energy data for 223 countries, with three dashboards (one from its own dashboard template, one built by the assistant), linked selections between a world map, a ranking and charts, a global filter, parameters and a report whose prose is filled from the dashboard's tables
 
 ### Sharing and permissions
 

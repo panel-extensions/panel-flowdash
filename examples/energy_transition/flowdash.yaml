@@ -1,0 +1,36 @@
+general:
+  edit_workspace: split
+  live_values: hover
+  explore: ask
+  agent_palette: true
+  provenance: true
+  tile_cards: true
+  controls_position: left
+  history: true
+  history_coalesce: 3
+
+theme:
+  color_scheme: light
+  primary_color: "#1B7F5B"
+  font_family: Inter
+  border_radius: 8
+  title: Energy Transition Tracker
+  logo: logo.svg
+
+ai:
+  default: openrouter:openai/gpt-6-luna
+  providers:
+    openrouter:
+      api_key: ${OPENROUTER_API_KEY}
+  models:
+    - id: openrouter:openai/gpt-6-luna
+      label: Luna
+      offered_to: [assistant, explore]
+      monthly_limit: 5
+
+permissions:
+  assistant_groups: [analysts]
+
+components:
+  Views/country_table:
+    placed_by: [analysts]

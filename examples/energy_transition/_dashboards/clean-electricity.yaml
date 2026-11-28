@@ -1,0 +1,101 @@
+flowdash: 1
+title: Clean Electricity
+settings:
+  description: Explore low-carbon electricity shares and carbon intensity by year, alongside the world
+    electricity mix over time.
+  refresh_period: 0.0
+  controls_position: left
+  header_layout: compact
+  node_previews: false
+  tile_cards: true
+  tile_titles: false
+  viewers_can_inspect: false
+turns:
+  - id: ta670c34c
+    actor: agent
+    at: '2026-11-28T20:22:30Z'
+    run: run-6bc2d7a9ba374610
+    question: 'Build a new dashboard called Clean Electricity: a year slider, a world map coloured by
+      the low-carbon share of electricity in that year, a ranking of the countries with the lowest carbon
+      intensity of electricity, and the electricity mix of the whole world over time as shares. Group
+      the nodes on the canvas.'
+    summary: Removed table. Removed the country filter. Added year_slider. Added year_snapshot. Added
+      low_carbon_map. Added cleanest_ranking. Added world_electricity_mix. Connected data to year_snapshot.
+      And 12 more changes.
+groups:
+  clean_electricity_by_year:
+    label: Clean electricity by year
+nodes:
+  data:
+    component: Sources/owid
+    group: clean_electricity_by_year
+    position: [0.0, 0.0]
+  year_snapshot:
+    component: Transforms/snapshot
+    origin: ta670c34c
+    group: clean_electricity_by_year
+    position: [380.0, -107.0]
+  low_carbon_map:
+    component: Views/world_map
+    origin: ta670c34c
+    group: clean_electricity_by_year
+    inputs:
+      metric: low_carbon_share_elec
+    position: [760.0, -192.0]
+  cleanest_ranking:
+    component: Views/ranking
+    origin: ta670c34c
+    group: clean_electricity_by_year
+    config:
+      top: 15
+      ascending: true
+      min_population: 1000000
+    inputs:
+      metric: carbon_intensity_elec
+    position: [760.0, 0.0]
+  world_electricity_mix:
+    component: Views/mix
+    origin: ta670c34c
+    group: clean_electricity_by_year
+    config:
+      share: true
+      title: World electricity mix
+    position: [380.0, 107.0]
+  year_control:
+    component: Controls/year
+    origin: ta670c34c
+    group: clean_electricity_by_year
+    config:
+      initial_year: 2023
+    position: [0.0, 148.0]
+edges:
+  - from: data.countries
+    to: year_snapshot.countries
+  - from: year_snapshot.snapshot
+    to: low_carbon_map.snapshot
+  - from: year_snapshot.snapshot
+    to: cleanest_ranking.snapshot
+  - from: data.countries
+    to: world_electricity_mix.countries
+  - from: year_control.year
+    to: year_snapshot.year
+layout:
+  tiles:
+    - node: low_carbon_map
+      width: 50.0
+      height: 440
+    - node: cleanest_ranking
+      width: 50.0
+      height: 440
+    - node: world_electricity_mix
+      width: 100.0
+      height: 360
+    - node: data
+      width: 100
+      height: 300
+      visible: false
+    - node: year_snapshot
+      width: 26.67
+      height: 120
+      visible: false
+  breakpoints: [768, 1200]

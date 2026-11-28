@@ -1,0 +1,213 @@
+flowdash: 1
+title: Global Overview
+settings:
+  description: Where the world's CO₂ comes from, who is cutting it and how clean each country's electricity is. Pick a year and a metric on the left, click countries on the map to chart them.
+  tile_titles: false
+parameters:
+  first_year:
+    node: owid
+    field: first_year
+    type: integer
+    description: The first year of data every view reads.
+  year:
+    node: year
+    field: initial_year
+    type: integer
+    description: The year the dashboard opens on.
+groups:
+  headline: {label: Headline numbers}
+  geography: {label: Map and ranking}
+  drill: {label: Selected countries}
+  movers: {label: Biggest cuts since 2010}
+nodes:
+  year:
+    component: Controls/year
+    position: [0, 0]
+    config: {initial_year: 2023}
+  metric:
+    component: Controls/metric
+    position: [0, 140]
+    config: {initial_metric: co2_per_capita}
+  owid:
+    component: Sources/owid
+    position: [0, 320]
+    config: {first_year: 2000}
+  snap:
+    component: Transforms/snapshot
+    group: geography
+    position: [380, 160]
+  totals_now:
+    component: Transforms/world_totals
+    group: headline
+    position: [760, -260]
+  totals_prev:
+    component: Transforms/world_totals
+    group: headline
+    position: [760, -120]
+  kpi_co2:
+    component: Widgets/KPI
+    group: headline
+    position: [1140, -380]
+    config: {label: CO₂ emissions, format: ",.0f", suffix: " Mt", increase_is_good: false, caption: vs year before}
+  kpi_per_capita:
+    component: Widgets/KPI
+    group: headline
+    position: [1140, -250]
+    config: {label: CO₂ per person, format: ",.2f", suffix: " t", increase_is_good: false, caption: vs year before}
+  kpi_low_carbon:
+    component: Widgets/KPI
+    group: headline
+    position: [1140, -120]
+    config: {label: Low-carbon electricity, format: ".1f", suffix: "%", delta: absolute, caption: points vs year before}
+  kpi_countries:
+    component: Widgets/KPI
+    group: headline
+    position: [1140, 10]
+    config: {label: Countries reporting, delta: none}
+  map:
+    component: Views/world_map
+    group: geography
+    position: [760, 160]
+  ranking:
+    component: Views/ranking
+    group: geography
+    position: [760, 420]
+    config: {top: 15}
+  map_pick:
+    component: Data/FilterBySelection
+    group: drill
+    position: [1140, 200]
+  rank_pick:
+    component: Data/FilterBySelection
+    group: drill
+    position: [1140, 460]
+  trend:
+    component: Views/trend
+    group: drill
+    position: [1520, 200]
+    config: {top: 8}
+  mix:
+    component: Views/mix
+    group: drill
+    position: [1520, 460]
+    config: {share: true, title: Electricity mix of the selected countries}
+  changes:
+    component: Transforms/change
+    group: movers
+    position: [380, 700]
+    config: {base_year: 2010, min_value: 20}
+    inputs: {metric: co2}
+  movers_table:
+    component: Views/country_table
+    group: movers
+    position: [760, 700]
+    config:
+      title: Largest cuts in CO₂ since 2010
+      columns: [country, continent, before, after, change, change_pct]
+edges:
+  - {from: owid.countries, to: snap.countries}
+  - {from: year.year, to: snap.year}
+  - {from: snap.snapshot, to: totals_now.countries}
+  - {from: snap.previous, to: totals_prev.countries}
+  - from: totals_now.totals
+    to: kpi_co2.value
+    transform: [{op: column, column: co2}, {op: aggregate, how: last}]
+  - from: totals_prev.totals
+    to: kpi_co2.reference
+    transform: [{op: column, column: co2}, {op: aggregate, how: last}]
+  - from: totals_now.totals
+    to: kpi_per_capita.value
+    transform: [{op: column, column: co2_per_capita}, {op: aggregate, how: last}]
+  - from: totals_prev.totals
+    to: kpi_per_capita.reference
+    transform: [{op: column, column: co2_per_capita}, {op: aggregate, how: last}]
+  - from: totals_now.totals
+    to: kpi_low_carbon.value
+    transform: [{op: column, column: low_carbon_share_elec}, {op: aggregate, how: last}]
+  - from: totals_prev.totals
+    to: kpi_low_carbon.reference
+    transform: [{op: column, column: low_carbon_share_elec}, {op: aggregate, how: last}]
+  - from: snap.snapshot
+    to: kpi_countries.value
+    transform: [{op: column, column: co2}, {op: aggregate, how: count}]
+  - {from: snap.snapshot, to: map.snapshot}
+  - {from: metric.metric, to: map.metric}
+  - {from: snap.snapshot, to: ranking.snapshot}
+  - {from: metric.metric, to: ranking.metric}
+  - {from: owid.countries, to: map_pick.data}
+  - {from: map.selection, to: map_pick.selection}
+  - {from: map_pick.filtered, to: trend.countries}
+  - {from: metric.metric, to: trend.metric}
+  - {from: owid.countries, to: rank_pick.data}
+  - {from: ranking.selection, to: rank_pick.selection}
+  - {from: rank_pick.filtered, to: mix.countries}
+  - {from: owid.countries, to: changes.countries}
+  - {from: year.year, to: changes.year}
+  - {from: changes.changes, to: movers_table.rows}
+filters:
+  - column: continent
+    label: Continent
+    widget: select
+layout:
+  tiles:
+    - {node: year, area: sidebar}
+    - {node: metric, area: sidebar}
+    - {node: kpi_co2, width: 25, height: 130}
+    - {node: kpi_per_capita, width: 25, height: 130}
+    - {node: kpi_low_carbon, width: 25, height: 130}
+    - {node: kpi_countries, width: 25, height: 130}
+    - {node: map, width: 62, height: 440}
+    - {node: ranking, width: 38, height: 440}
+    - {node: trend, width: 50, height: 360}
+    - {node: mix, width: 50, height: 360}
+    - {node: movers_table, width: 100, height: 400}
+    - {node: owid, visible: false}
+    - {node: snap, visible: false}
+    - {node: totals_now, visible: false}
+    - {node: totals_prev, visible: false}
+    - {node: map_pick, visible: false}
+    - {node: rank_pick, visible: false}
+    - {node: changes, visible: false}
+  reference_width: 1200
+  breakpoints: [768, 1200]
+  responsive:
+    "768":
+      - {node: kpi_co2, width: 50, height: 120}
+      - {node: kpi_per_capita, width: 50, height: 120}
+      - {node: kpi_low_carbon, width: 50, height: 120}
+      - {node: kpi_countries, width: 50, height: 120}
+      - {node: map, width: 100, height: 320}
+      - {node: ranking, width: 100, height: 440}
+      - {node: trend, width: 100, height: 320}
+      - {node: mix, width: 100, height: 320}
+      - {node: movers_table, width: 100, height: 420}
+report:
+  title: The state of the energy transition
+  blocks:
+    - heading: Headline
+    - text: |
+        In {{ totals_now.totals.year }}, the {{ totals_now.totals.countries }} countries in the data emitted
+        **{{ totals_now.totals.co2:,.0f }} Mt of CO₂**, against {{ totals_prev.totals.co2:,.0f }} Mt the year
+        before: {{ totals_now.totals.co2_per_capita:.2f }} tonnes per person. Low-carbon sources (nuclear,
+        hydro, wind, solar and other renewables) made **{{ totals_now.totals.low_carbon_share_elec:.1f }}%**
+        of their electricity.
+    - group: headline
+    - heading: Where emissions come from
+    - node: map
+    - node: ranking
+      page_break: true
+    - heading: Who cut the most since 2010
+    - text: |
+        The five countries whose CO₂ emissions fell the most between 2010 and {{ totals_now.totals.year }}:
+
+        {{#each changes.changes limit=5}}
+        - **{{ .country }}** ({{ .continent }}): {{ .before:,.0f }} Mt to {{ .after:,.0f }} Mt, {{ .change_pct:+.0f }}%
+        {{/each}}
+    - node: movers_table
+      show: table
+      caption: Every country above 20 Mt in 2010, largest cut first
+    - heading: Selected countries
+    - node: trend
+    - node: mix
+    - text: |
+        Source: Our World in Data (CC BY 4.0), country totals without international aviation and shipping.
