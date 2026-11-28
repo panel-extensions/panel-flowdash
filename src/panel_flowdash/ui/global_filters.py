@@ -27,6 +27,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
@@ -49,12 +50,16 @@ from panel_flowdash.global_filters import (
     skipped_filters,
     widget_for,
 )
+from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.selection import Predicate
 from panel_flowdash.ui.controls_bar import compact_inputs
 
 logger = logging.getLogger(__name__)
 
 _FILTER_WIDTH = 240
+
+# The port types of a number worked out upstream, such as a KPI shows.
+_NUMBER_TYPES = ("number", "int")
 
 # The remove button sits on the filter's top-right corner, so it reads as the filter's own.
 _REMOVE_CSS = """
@@ -245,6 +250,37 @@ class GlobalFilters(param.Parameterized):
             return None
         return frame_columns(frames)
 
+    def summarizes(self, instance_id: str) -> bool:
+        """Return whether a view shows numbers worked out upstream, e.g. a KPI, rather than rows.
+
+        Such a view has a number arriving along an edge at one of its inputs, and no
+        DataFrame at any: a global filter cannot reach the rows the number came
+        from. A number set on the view itself is not worked out from rows.
+        """
+        editor = self.editor
+        instance = editor._component_instances.get(instance_id)
+        if instance is None or accepts_filters(instance):
+            return False
+        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        spec = editor._component_specs.get(item["component_id"]) if item else None
+        graph = editor._dataflow_graph
+        state = graph.get_state(instance_id)
+        if spec is None or state is None:
+            return False
+        found = False
+        for port in spec.inputs:
+            value = getattr(state, port.name, None) if port.name in state.param else None
+            if isinstance(value, pd.DataFrame):
+                return False
+            if (
+                value is not None
+                and normalize_port_type(port.type) in _NUMBER_TYPES
+                and not isinstance(value, param.ReactiveError)
+                and graph.is_wired(instance_id, port.name)
+            ):
+                found = True
+        return found
+
     def frames(self) -> list[pd.DataFrame]:
         """Return the DataFrames arriving at the views, unfiltered, to offer filter choices from."""
         frames = []
@@ -360,9 +396,14 @@ class GlobalFilters(param.Parameterized):
                 self.refresh(instance_id)
             return
         state = self.editor._dataflow_graph.get_state(instance_id)
-        if state is None or not any(
-            isinstance(getattr(state, n, None), pd.DataFrame) for n in names
-        ):
+        if state is None:
+            return
+        if not any(isinstance(getattr(state, n, None), pd.DataFrame) for n in names):
+            # A number arriving at a KPI may give it the hint, or take it away.
+            if instance_id in self._targets and (
+                instance_id in self._notes or self.summarizes(instance_id)
+            ):
+                self._sync_notes(instance_id)
             return
         self.revision += 1
         if instance_id in self._targets:
@@ -452,7 +493,7 @@ class GlobalFilters(param.Parameterized):
                 skipped = skipped_filters(result, predicates)
             except Exception as exc:
                 logger.error("Applying the global filters to %r failed: %s", instance_id, exc)
-                skipped = dict.fromkeys(predicates, f"failed: {exc}")
+                skipped = dict.fromkeys(predicates, f"failed: {exception_text(exc)}")
             if skipped:
                 self._reported[instance_id] = skipped
             else:
@@ -548,11 +589,18 @@ class GlobalFilters(param.Parameterized):
         if instance_id in self._targets:
             columns = self.columns(instance_id)
             instance = self.editor._component_instances.get(instance_id)
-            if columns is not None or accepts_filters(instance):
+            summary = columns is None and self.summarizes(instance_id)
+            if columns is not None or summary or accepts_filters(instance):
                 mismatched = self.mismatched(instance_id)
                 reported = self._reported.get(instance_id, {})
                 _, skipped = resolve_view(
-                    self.filters, self._active, instance_id, columns, mismatched, reported
+                    self.filters,
+                    self._active,
+                    instance_id,
+                    columns,
+                    mismatched,
+                    reported,
+                    summary=summary,
                 )
                 hint = hint_text(self.filters, skipped)
                 detail = hint_detail(self.filters, skipped, mismatched, reported)
