@@ -1,0 +1,113 @@
+flowdash: 1
+title: "[[title]]"
+settings:
+  description: One country at a time, picked on the left. Its electricity mix, how [[measure:label]] changed and the rows behind it.
+x-template:
+  name: Country profile
+  description: A country picker, headline numbers, the electricity mix and the trend of one metric for the picked country, with its rows in a table.
+  slots:
+    data:
+      kind: data
+      label: Country data
+      description: A table with one row per country and year, with country, iso_code and year columns, e.g. Country Energy & CO₂.
+    measure:
+      kind: column
+      of: data
+      type: number
+      label: Headline metric
+      description: The number the trend chart and the first headline figure show, e.g. co2_per_capita.
+    title:
+      kind: text
+      label: Title
+      default: Country profile
+groups:
+  pick: {label: Pick a country}
+  profile: {label: Profile}
+nodes:
+  data:
+    component: flowdash:slot
+    position: [0, 200]
+  country:
+    component: Controls/country
+    group: pick
+    position: [380, 0]
+  rows:
+    component: Transforms/pick_country
+    group: pick
+    position: [760, 200]
+  kpi_measure:
+    component: Widgets/KPI
+    group: profile
+    position: [1140, -100]
+    config: {label: "[[measure:label]]", format: ",.2f", increase_is_good: false, caption: vs year before}
+  kpi_low_carbon:
+    component: Widgets/KPI
+    group: profile
+    position: [1140, 40]
+    config: {label: Low-carbon electricity, format: ".1f", suffix: "%", delta: absolute, caption: points vs year before}
+  kpi_intensity:
+    component: Widgets/KPI
+    group: profile
+    position: [1140, 180]
+    config: {label: Carbon intensity of electricity, format: ",.0f", suffix: " g/kWh", delta: none}
+  mix:
+    component: Views/mix
+    group: profile
+    position: [1140, 320]
+    config: {share: false, title: Electricity generation by source}
+  trend:
+    component: Views/trend
+    group: profile
+    position: [1140, 520]
+    config: {top: 1, title: "[[measure:label]] over time"}
+    inputs: {metric: "[[measure]]"}
+  table:
+    component: Views/country_table
+    group: profile
+    position: [1520, 320]
+    config:
+      title: Rows
+      columns: [year, "[[measure]]", co2, low_carbon_share_elec, carbon_intensity_elec, electricity_generation]
+edges:
+  - {from: data.table, to: country.countries}
+  - {from: data.table, to: rows.countries}
+  - {from: country.country, to: rows.country}
+  - from: rows.rows
+    to: kpi_measure.value
+    transform: [{op: filter, column: year, comparison: "<=", value: 2024}, {op: column, column: "[[measure]]"}, {op: aggregate, how: last}]
+  - from: rows.rows
+    to: kpi_measure.reference
+    transform: [{op: filter, column: year, comparison: "<=", value: 2023}, {op: column, column: "[[measure]]"}, {op: aggregate, how: last}]
+  - from: rows.rows
+    to: kpi_low_carbon.value
+    transform: [{op: filter, column: year, comparison: "<=", value: 2023}, {op: column, column: low_carbon_share_elec}, {op: aggregate, how: last}]
+  - from: rows.rows
+    to: kpi_low_carbon.reference
+    transform: [{op: filter, column: year, comparison: "<=", value: 2022}, {op: column, column: low_carbon_share_elec}, {op: aggregate, how: last}]
+  - from: rows.rows
+    to: kpi_intensity.value
+    transform: [{op: filter, column: year, comparison: "<=", value: 2023}, {op: column, column: carbon_intensity_elec}, {op: aggregate, how: last}]
+  - {from: rows.rows, to: mix.countries}
+  - {from: rows.rows, to: trend.countries}
+  - {from: rows.rows, to: table.rows}
+layout:
+  tiles:
+    - {node: country, area: sidebar}
+    - {node: kpi_measure, width: 33.33, height: 130}
+    - {node: kpi_low_carbon, width: 33.33, height: 130}
+    - {node: kpi_intensity, width: 33.34, height: 130}
+    - {node: mix, width: 55, height: 380}
+    - {node: trend, width: 45, height: 380}
+    - {node: table, width: 100, height: 380}
+    - {node: data, visible: false}
+    - {node: rows, visible: false}
+  reference_width: 1200
+  breakpoints: [768, 1200]
+  responsive:
+    "768":
+      - {node: kpi_measure, width: 100, height: 110}
+      - {node: kpi_low_carbon, width: 50, height: 110}
+      - {node: kpi_intensity, width: 50, height: 110}
+      - {node: mix, width: 100, height: 320}
+      - {node: trend, width: 100, height: 300}
+      - {node: table, width: 100, height: 400}
