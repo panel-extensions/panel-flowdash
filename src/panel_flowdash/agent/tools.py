@@ -40,6 +40,7 @@ from .ops import (
     OutputUnavailable,
     read_revision,
 )
+from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
 from .yaml_format import DashboardYAMLError, dashboard_to_dict, dashboard_to_yaml, parse_yaml
 
 logger = logging.getLogger(__name__)
@@ -131,7 +132,7 @@ class AgentEditLock:
                     await asyncio.wait_for(freed.wait(), remaining)
                 except TimeoutError:
                     return (
-                        f"Not available: the dashboard is busy with {held[1]}, which did not "
+                        f"{NOT_AVAILABLE} the dashboard is busy with {held[1]}, which did not "
                         f"finish within {_duration(self.timeout)}. Nothing was "
                         "changed; tell the user to ask again once it is done."
                     )
@@ -262,7 +263,7 @@ class FlowDashDeps:
             self._abandoned = True
         if self._abandoned:
             return (
-                "Refused: the user switched to another dashboard during this request. Stop and "
+                f"{REFUSED} the user switched to another dashboard during this request. Stop and "
                 "ask the user what to do with the dashboard they are looking at now."
             )
         return None
@@ -573,13 +574,13 @@ def _guarded(
                         abort()
                     raise
         except NotApplied as exc:
-            return f"Not applied: {error_text(exc)}"
+            return f"{NOT_APPLIED} {error_text(exc)}"
         except OperationError as exc:
             raise ModelRetry(error_text(exc)) from exc
         except PermissionError as exc:
-            return f"Refused: {error_text(exc)}"
+            return f"{REFUSED} {error_text(exc)}"
         except (OutputUnavailable, NothingChanged) as exc:
-            prefix = "Not available: " if isinstance(exc, OutputUnavailable) else ""
+            prefix = f"{NOT_AVAILABLE} " if isinstance(exc, OutputUnavailable) else ""
             return f"{prefix}{error_text(exc)}"
         finally:
             _LOCAL_FILTER.reset(route)
@@ -1072,7 +1073,7 @@ async def add_filter(
             else "No tool here builds one: tell the user, and offer the filter bar instead."
         )
         return (
-            "Refused: add_filter only adds filters to the dashboard's filter bar "
+            f"{REFUSED} add_filter only adds filters to the dashboard's filter bar "
             "(scope='global'), which filters every view with the column. A local filter, a "
             f"control linked to some views through a Filter node, is not built by it. {instead}"
         )
@@ -1297,7 +1298,7 @@ async def export_report(
     try:
         file = await ops.export_report(format, include_pending=include_pending)
     except ExportUnavailable as exc:
-        return f"Not available: {exc}"
+        return f"{NOT_AVAILABLE} {error_text(exc)}"
     size = f"{len(file.data) / 1024:,.0f} KB"
     left_out = sum(isinstance(b, Placeholder) for b in file.document.walk())
     message = f"Exported the report as {file.filename} ({size})"
@@ -1384,7 +1385,7 @@ def delete_dashboard(ctx: RunContext[FlowDashDeps], dashboard_id: str, title: st
     """
     ops = ctx.deps.ops
     if not isinstance(ops, LiveDashboardOps):
-        return "Refused: dashboards can only be deleted from the app."
+        return f"{REFUSED} dashboards can only be deleted from the app."
     _check_title(ops, dashboard_id, title)
     ops.delete_dashboard(dashboard_id)
     return f"Deleted {title!r}."
@@ -1416,7 +1417,7 @@ def share_dashboard(
     """
     ops = ctx.deps.ops
     if not isinstance(ops, LiveDashboardOps):
-        return "Refused: sharing can only be changed from the app."
+        return f"{REFUSED} sharing can only be changed from the app."
     _check_title(ops, dashboard_id, title)
     access = ops.share_dashboard(
         dashboard_id,
@@ -1468,7 +1469,7 @@ async def new_dashboard_from_template(
     deps = ctx.deps
     if deps._templated:
         return (
-            "Refused: a request makes at most one dashboard from a template. Change the one "
+            f"{REFUSED} a request makes at most one dashboard from a template. Change the one "
             "you made, or ask the user before making another."
         )
     ops = deps.ops

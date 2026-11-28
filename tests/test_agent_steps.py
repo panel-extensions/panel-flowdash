@@ -1,5 +1,9 @@
 """Refused, failed and retried steps: how the chat shows them and what the model is told."""
 
+import gc
+import json
+import weakref
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -51,8 +55,10 @@ def test_a_reason_is_its_first_sentence_cut_short():
     assert len(long) == 200 and long.endswith("…")
 
 
-def _call(state, call_id, tool, run="run-1"):
+def _call(state, call_id, tool, run="run-1", **args):
     state.apply(ev.ToolCallStart(tool_call_id=call_id, tool_name=tool, run_id=run))
+    if args:
+        state.apply(ev.ToolCallArgs(tool_call_id=call_id, delta=json.dumps(args)))
     state.apply(ev.ToolCallEnd(tool_call_id=call_id, run_id=run))
 
 
@@ -139,6 +145,83 @@ def test_a_state_marked_after_its_calls_ran_is_marked_too():
     assert state.tool_calls["a"].error == f"Refused: no.\n{RETRIED}"
 
 
+def test_a_state_marked_after_its_calls_ran_links_only_earlier_calls():
+    state = RunState(flush_interval=0)
+    _call(state, "a", "set_config")
+    _result(state, "a", "Refused: no.")
+    _call(state, "b", "set_config")
+    _result(state, "b", "bad args", is_error=True)
+    mark_refusals(state)
+    assert state.tool_calls["a"].error == f"Refused: no.\n{RETRY_FAILED}"
+    assert state.tool_calls["b"].error == "bad args"
+
+
+def _replay(state, events):
+    state.reset()
+    state.apply_many(events)
+
+
+def test_a_retry_is_still_noted_after_the_chat_is_rebuilt():
+    events = []
+    state = _state()
+    state.subscribe(events.append)
+    _call(state, "a", "set_config", name="chart_1")
+    _result(state, "a", "Refused: no.")
+    _call(state, "b", "set_config", name="chart_1")
+    _result(state, "b", "Changed chart_1.")
+    old = state.tool_calls["a"]
+    # As ExploreFeed._rebuild and clearing the drawer do: the calls are made again, with the same ids.
+    _replay(state, list(events))
+    assert state.tool_calls["a"] is not old
+    assert state.tool_calls["a"].error == f"Refused: no.\n{RETRIED}"
+    assert state.tool_calls["b"].status == "success"
+
+
+def test_the_calls_of_a_rebuilt_chat_are_not_kept_alive():
+    events = []
+    state = _state()
+    state.subscribe(events.append)
+    _call(state, "a", "set_config")
+    _result(state, "a", "Refused: no.")
+    _call(state, "b", "set_config")
+    old = weakref.ref(state.tool_calls["a"])
+    _replay(state, list(events))
+    gc.collect()
+    assert old() is None
+
+
+def test_a_call_on_another_target_is_not_a_retry():
+    state = _state()
+    _call(state, "a", "remove_node", name="chart_1")
+    _result(state, "a", "Refused: chart_1 is locked.")
+    _call(state, "b", "remove_node", name="table_2")
+    _result(state, "b", "Removed table_2.")
+    assert state.tool_calls["a"].error == "Refused: chart_1 is locked."
+    # The same target is: its retry may change the other arguments.
+    _call(state, "c", "remove_node", name="chart_1")
+    _result(state, "c", "Removed chart_1.")
+    assert state.tool_calls["a"].error == f"Refused: chart_1 is locked.\n{RETRIED}"
+
+
+def test_a_refusal_reason_has_its_credentials_masked():
+    state = _state()
+    _call(state, "a", "run_sql")
+    _result(state, "a", "Refused: cannot reach postgresql://admin:hunter2@db.example.com/sales.")
+    _call(state, "b", "run_sql")
+    _result(state, "b", "Could not connect with password=hunter2", is_error=True)
+    assert "hunter2" not in state.tool_calls["a"].error
+    assert "postgresql://admin:***@db.example.com/sales" in state.tool_calls["a"].error
+    assert "hunter2" not in state.tool_calls["b"].error
+    text = failure_instructions(
+        _turn(
+            ToolReturnPart(
+                "run_sql", "Refused: no access to postgresql://u:pw@h/db.", tool_call_id="a"
+            )
+        )
+    )
+    assert "pw@" not in text and "postgresql://u:***@h/db" in text
+
+
 def _turn(*parts):
     return [ModelRequest(parts=[UserPromptPart("do it")]), ModelRequest(parts=list(parts))]
 
@@ -154,6 +237,22 @@ def test_unresolved_failures_are_those_not_redone():
         ("set_config", "Refused: no."),
         ("connect", "Failed: No port 'valu'."),
     ]
+
+
+def test_a_step_on_another_target_stays_unresolved():
+    messages = [
+        ModelRequest(parts=[UserPromptPart("tidy up")]),
+        ModelResponse(parts=[ToolCallPart("remove_node", {"name": "chart_1"}, tool_call_id="a")]),
+        ModelRequest(parts=[ToolReturnPart("remove_node", "Refused: locked.", tool_call_id="a")]),
+        ModelResponse(parts=[ToolCallPart("remove_node", {"name": "table_2"}, tool_call_id="b")]),
+        ModelRequest(parts=[ToolReturnPart("remove_node", "Removed table_2.", tool_call_id="b")]),
+    ]
+    assert unresolved_failures(messages) == [("remove_node(name='chart_1')", "Refused: locked.")]
+    messages += [
+        ModelResponse(parts=[ToolCallPart("remove_node", {"name": "chart_1"}, tool_call_id="c")]),
+        ModelRequest(parts=[ToolReturnPart("remove_node", "Removed chart_1.", tool_call_id="c")]),
+    ]
+    assert unresolved_failures(messages) == []
 
 
 def test_failures_of_an_earlier_request_are_not_named():
@@ -196,8 +295,11 @@ async def test_the_agent_is_told_of_steps_that_were_refused_or_failed(ops):  # n
     agent = create_agent(FunctionModel(model), catalogue="none")
     await agent.run("tidy up", deps=FlowDashDeps(ops))
     assert "refused or failed" not in seen[0]
-    assert "delete_dashboard (Refused: dashboards can only be deleted from the app.)" in seen[1]
-    assert "remove_node (Failed:" in seen[1]
+    assert (
+        "delete_dashboard(dashboard_id='x') (Refused: dashboards can only be deleted from the app.)"
+        in seen[1]
+    )
+    assert "remove_node(name='nope') (Failed:" in seen[1]
 
 
 def test_hosts_register_labels_for_their_tools(monkeypatch):
