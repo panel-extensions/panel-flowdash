@@ -103,3 +103,31 @@ def test_switching_to_left_in_the_split_keeps_the_controls(page):
     expect(page.locator(".fd-controls-bar")).to_be_visible()
     expect(page.get_by_role("combobox")).to_have_count(2)
     expect(page.get_by_role("combobox").first).to_be_visible()
+
+
+def test_left_panel_starts_collapsed_on_a_phone(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    editor = _editor(editable=False)
+    serve_component(page, editor)
+    show = page.get_by_role("button", name="Show sidebar")
+    expect(show).to_be_visible()
+    expect(page.locator(".fd-controls-panel")).to_be_hidden()
+    tile = page.get_by_text("note tile")
+    expect(tile).to_be_visible()
+    # Beside the 48 px strip the grid keeps most of the screen.
+    grid = page.locator(".fd-controls-grid")
+    wait_until(lambda: grid.bounding_box()["width"] > 300, page, timeout=8000)
+
+    show.click()
+    panel = page.locator(".fd-controls-panel")
+    expect(panel).to_be_visible()
+    expect(page.get_by_role("combobox")).to_have_count(2)
+    # Open, the panel lies over the grid instead of squeezing it.
+    box = panel.bounding_box()
+    assert box["x"] <= 1 and box["width"] <= 390 * 0.85 + 1
+    wait_until(lambda: grid.bounding_box()["width"] > 300, page, timeout=8000)
+    page.screenshot(path="/tmp/w3-P-phone-open.png")
+
+    page.get_by_role("button", name="Hide sidebar").click()
+    expect(panel).to_be_hidden()
+    expect(show).to_be_visible()

@@ -55,9 +55,29 @@ class Divider(Viewer):
         return pn.pane.Markdown(f"divisor {self.divisor}", width=360, height=120)
 
 
+@register(page=False, component=True, title="Fleet age")
+class Guarded(Viewer):
+    allowed = param.Boolean(default=True)
+
+    @param.output(param.Number)
+    @param.depends("allowed")
+    def age(self):
+        if not self.allowed:
+            raise PermissionError("You do not have permission to access metric 'fleet_age'.")
+        return 12.0
+
+    def __panel__(self):
+        return pn.pane.Markdown("guarded", width=360, height=120)
+
+
 def _editor(**params):
     editor = FlowDash(
-        {"Test/turbines": Turbines, "Test/report": Report, "Test/divider": Divider},
+        {
+            "Test/turbines": Turbines,
+            "Test/report": Report,
+            "Test/divider": Divider,
+            "Test/guarded": Guarded,
+        },
         notifications=False,
         include_builtin_components=False,
         **params,
@@ -241,3 +261,24 @@ def test_failed_tile_explains_in_plain_language(page):
 
     overlay.get_by_role("button", name="Show in editor").click()
     wait_until(lambda: shown == [target], page=page)
+
+
+@pytest.mark.failures
+def test_refused_tile_says_restricted_without_the_error(page):
+    editor = _editor(propagate_failures=True)
+    source = editor.add_component("Test/guarded")
+    target = editor.add_component("Test/divider")
+    assert editor.connect(source, "age", target, "divisor") is True
+    editor.graph.get_state(source).allowed = False
+    editor.editable = False
+    serve_component(page, editor)
+
+    overlay = page.locator(".flowdash-restricted")
+    expect(overlay).to_be_visible()
+    expect(overlay.get_by_text("Restricted", exact=True)).to_be_visible()
+    expect(overlay).to_contain_text("You do not have access to the data behind this tile.")
+    expect(overlay).not_to_contain_text("fleet_age")
+    expect(overlay).not_to_contain_text("Fleet age")
+    expect(overlay.get_by_role("button", name="Details")).to_be_hidden()
+    expect(page.locator(".flowdash-tile-status").nth(1)).to_be_hidden()
+    page.screenshot(path="/tmp/w3-P-restricted.png")

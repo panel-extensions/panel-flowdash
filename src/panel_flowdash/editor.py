@@ -69,7 +69,12 @@ from panel_flowdash.dataflow_engine import (
     connection_type,
     failure_text,
 )
-from panel_flowdash.failure_overlay import FailureMessage, FailureOverlay, with_failure_overlay
+from panel_flowdash.failure_overlay import (
+    FailureMessage,
+    FailureOverlay,
+    restricted_failures,
+    with_failure_overlay,
+)
 from panel_flowdash.global_filters import (
     check_filters,
     map_filters,
@@ -3462,7 +3467,10 @@ class FlowDash(Viewer):
         inputs = [p.name for p in (spec.inputs if spec else []) if state and p.name in state.param]
 
         def update_status(*_):
-            if failures is not None and failures.failed:
+            if failures is not None and restricted_failures(failures.failed):
+                # The overlay says the data is restricted; a red chip would call it a fault.
+                tile.set_status(None)
+            elif failures is not None and failures.failed:
                 tile.set_status("failed")
             elif spec is not None and state is not None and missing_inputs(state, spec.inputs):
                 tile.set_status("waiting")

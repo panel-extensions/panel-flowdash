@@ -10,10 +10,32 @@ import param
 from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
+from panel_flowdash.ui.dashboard_bar import PhoneQuery
+
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
+
+# Below this window width the sidebar starts collapsed and, opened, lies over
+# the grid instead of squeezing it: beside a 320 px panel a phone's grid would
+# keep about 70 px.
+NARROW_BREAKPOINT = 768
+
+# The rule belongs to the row holding the panel, see hide_on_phone.
+_NARROW_CSS = f"""
+@media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{
+  .fd-controls-panel {{
+    position: absolute !important;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 5;
+    max-width: 85vw;
+    box-shadow: var(--mui-shadows-8, 0 4px 16px rgba(0, 0, 0, 0.24));
+  }}
+}}
+"""
 
 # Views are laid out for a tile, which most fill with stretch_both. Inside the
 # bar there is no height to fill, so the stretched view (and the wrapper, which
@@ -236,6 +258,8 @@ class ControlsBar(Viewer):
             icon="tune", description="Show sidebar", size="small", margin=0
         )
         self._show.on_click(lambda _event: setattr(self, "collapsed", False))
+        self._narrow_query = PhoneQuery(breakpoint=NARROW_BREAKPOINT, width=0, height=0, margin=0)
+        self._narrow_query.param.watch(self._on_narrow, "phone")
         panel_sx = {
             "borderRadius": 0,
             "borderRight": 1,
@@ -271,13 +295,27 @@ class ControlsBar(Viewer):
         )
         # Built once: a new Row on every layout would re-render the grid and all its tiles.
         # The grid scrolls beside the sidebar, which so stays in view.
-        self._grid_slot = pn.Column(margin=0, sizing_mode="stretch_both", scroll="y-auto")
+        self._grid_slot = pn.Column(
+            margin=0, sizing_mode="stretch_both", scroll="y-auto", css_classes=["fd-controls-grid"]
+        )
         self._left_row = pn.Row(
-            self._panel, self._strip, self._grid_slot, margin=0, sizing_mode="stretch_both"
+            self._panel,
+            self._strip,
+            self._grid_slot,
+            self._narrow_query,
+            margin=0,
+            sizing_mode="stretch_both",
+            styles={"position": "relative"},
+            stylesheets=[_NARROW_CSS],
         )
         self._side = False
         self._shown: list[pn.Column] = []
         self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
+
+    def _on_narrow(self, event):
+        # Only on narrowing: a sidebar opened on a phone stays open when it turns.
+        if event.new:
+            self.collapsed = True
 
     @property
     def uid(self) -> str:

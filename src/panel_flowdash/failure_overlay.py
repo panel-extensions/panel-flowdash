@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 
 import panel as pn
 import panel_material_ui as pmui
+import param
 
 from panel_flowdash.ui.text import escape_markdown
 
@@ -30,6 +31,10 @@ _SCRIM_STYLES = {
         "var(--panel-background-color, #fff)) 82%, transparent)"
     ),
     "overflow": "auto",
+}
+
+_OPAQUE = {
+    "background": "var(--mui-palette-background-paper, var(--panel-background-color, #fff))"
 }
 
 _ICON_SX = {
@@ -65,6 +70,35 @@ class FailureMessage:
 
     sources: list[str] = field(default_factory=list)
     details: str = ""
+    restricted: bool = False
+
+
+# A refusal says only that the viewer may not see the data: naming the
+# resource, or quoting the error, would tell them what they may not see.
+RESTRICTED_TITLE = "Restricted"
+RESTRICTED_TEXT = "You do not have access to the data behind this tile."
+_RESTRICTED = FailureMessage(restricted=True)
+
+
+def is_restricted(error: BaseException | param.ReactiveError | None) -> bool:
+    """Return whether *error* is a refusal of access: a ``PermissionError``, or one caused by it.
+
+    Takes the ``param.ReactiveError`` a failed output carries too. A component
+    that wraps a failure of its input in an error of its own keeps the refusal
+    recognisable by raising it ``from`` the original.
+    """
+    if isinstance(error, param.ReactiveError):
+        error = error.exception
+    seen = set()
+    while error is not None and id(error) not in seen:
+        if isinstance(error, PermissionError):
+            return True
+        seen.add(id(error))
+        if isinstance(error, param.ReactiveError):
+            error = error.exception
+        else:
+            error = error.__cause__ or error.__context__
+    return False
 
 
 def _sentence(sources: list[str]) -> str:
@@ -85,12 +119,53 @@ def icon_badge(icon: str, color: str = "error.main") -> pmui.Typography:
     )
 
 
+def restricted_failures(failed: dict[str, InputFailure]) -> bool:
+    """Return whether any of the failed inputs *failed* was refused access, see :func:`is_restricted`."""
+    return any(is_restricted(getattr(failure, "error", None)) for failure in failed.values())
+
+
+def restricted_placeholder(**params) -> pn.Column:
+    """Return the neutral message a tile shows in place of data the viewer may not access.
+
+    For a component that receives failures itself (``handles_failures``) and
+    finds one :func:`is_restricted`, so it looks like the tiles FlowDash covers.
+    """
+    return pn.Column(
+        pn.layout.VSpacer(),
+        icon_badge("lock", "text.secondary"),
+        pmui.Typography(
+            RESTRICTED_TITLE,
+            variant="subtitle1",
+            align="center",
+            margin=(0, 16, 4, 16),
+            sx={"fontWeight": 500, "textAlign": "center"},
+        ),
+        pmui.Typography(
+            RESTRICTED_TEXT,
+            variant="body2",
+            align="center",
+            margin=(0, 16),
+            sx={"color": "text.secondary", "textAlign": "center"},
+        ),
+        pn.layout.VSpacer(),
+        **{
+            "css_classes": ["flowdash-restricted"],
+            "margin": 0,
+            "sizing_mode": "stretch_both",
+            **params,
+        },
+    )
+
+
 class FailureOverlay(pn.Column):
     """A view with a message that covers it while any of its inputs is failed.
 
     ``objects`` stays ``[view, overlay]``; the overlay is a sibling that is
     only visible while the failures are non-empty. ``actions`` is a row of
     extra buttons shown next to the Details toggle, e.g. a way to the editor.
+    A failure that :func:`is_restricted` turns the message into a neutral
+    "Restricted" one, without the names of the failed components or details,
+    over an opaque scrim, whatever *describe* says.
     """
 
     def __init__(
@@ -100,11 +175,10 @@ class FailureOverlay(pn.Column):
         describe: Callable[[dict[str, InputFailure]], FailureMessage | str],
         **params,
     ):
-        message = failures.param.failed.rx.pipe(
-            lambda failed: _as_message(describe(failed)) if failed else FailureMessage()
-        )
+        message = failures.param.failed.rx.pipe(_describe, describe)
+        restricted = message.rx.pipe(lambda m: m.restricted)
         self.summary = pmui.Typography(
-            message.rx.pipe(lambda m: _sentence(m.sources)),
+            message.rx.pipe(lambda m: RESTRICTED_TEXT if m.restricted else _sentence(m.sources)),
             variant="body2",
             align="center",
             margin=(0, 16),
@@ -133,14 +207,30 @@ class FailureOverlay(pn.Column):
             size="small",
             variant="text",
             margin=(0, 4),
+            visible=restricted.rx.not_(),
         )
         self.details_toggle.on_click(self._toggle_details)
-        self.actions = pn.Row(margin=0, align="center")
+        restricted.rx.watch(self._hide_details)
+        self.actions = pn.Row(margin=0, align="center", visible=restricted.rx.not_())
         overlay = pn.Column(
             pn.layout.VSpacer(),
-            icon_badge("error_outline"),
             pmui.Typography(
-                "This tile could not update",
+                restricted.rx.pipe(
+                    lambda r: (
+                        '<span class="material-icons" aria-hidden="true">'
+                        f"{'lock' if r else 'error_outline'}</span>"
+                    )
+                ),
+                align="center",
+                margin=(0, 0, 8, 0),
+                sx=restricted.rx.pipe(
+                    lambda r: {**_ICON_SX, "color": "text.secondary" if r else "error.main"}
+                ),
+            ),
+            pmui.Typography(
+                restricted.rx.pipe(
+                    lambda r: RESTRICTED_TITLE if r else "This tile could not update"
+                ),
                 variant="subtitle1",
                 align="center",
                 margin=(0, 16, 4, 16),
@@ -150,16 +240,27 @@ class FailureOverlay(pn.Column):
             pn.Row(self.actions, self.details_toggle, align="center", margin=(8, 0, 0, 0)),
             self.details,
             pn.layout.VSpacer(),
-            css_classes=["flowdash-failure"],
+            css_classes=restricted.rx.pipe(
+                lambda r: (
+                    ["flowdash-failure", "flowdash-restricted"] if r else ["flowdash-failure"]
+                )
+            ),
             margin=0,
             sizing_mode="stretch_both",
-            styles=_SCRIM_STYLES,
+            # Opaque when restricted: what shows through may be what the viewer may not see.
+            styles=restricted.rx.pipe(
+                lambda r: {**_SCRIM_STYLES, **_OPAQUE} if r else _SCRIM_STYLES
+            ),
             visible=failures.param.failed.rx.len() > 0,
         )
         sizing = {name: getattr(view, name) for name in _SIZING_PARAMS}
         super().__init__(
             view, overlay, margin=0, styles={"position": "relative"}, **{**sizing, **params}
         )
+
+    def _hide_details(self, restricted: bool):
+        if restricted and self.details.visible:
+            self._toggle_details()
 
     def _toggle_details(self, _event=None):
         shown = not self.details.visible
@@ -168,6 +269,17 @@ class FailureOverlay(pn.Column):
             label="Hide details" if shown else "Details",
             icon="expand_less" if shown else "expand_more",
         )
+
+
+def _describe(
+    failed: dict[str, InputFailure],
+    describe: Callable[[dict[str, InputFailure]], FailureMessage | str],
+) -> FailureMessage:
+    if not failed:
+        return FailureMessage()
+    if restricted_failures(failed):
+        return _RESTRICTED
+    return _as_message(describe(failed))
 
 
 def _as_message(described: FailureMessage | str) -> FailureMessage:

@@ -274,6 +274,64 @@ class TestOptOutAndHints:
         assert editor.filters == [{"column": "state"}]
 
 
+@register(component=True, page=False, provides=[{"key": "total", "type": "Number"}])
+class Total(Viewer):
+    total = param.Number(default=None, allow_None=True)
+
+    def __panel__(self):
+        return pn.pane.Str("total")
+
+
+@pytest.fixture
+def kpi():
+    editor = FlowDash({**COMPONENTS, "T/Total": Total}, notifications=False)
+    ops = DashboardOps(editor)
+    ops.add_node("T/Fleet", {}, name="fleet")
+    ops.add_node("T/Table", {}, name="by_state")
+    ops.connect("fleet.data", "by_state.table")
+    ops.add_node("T/Total", {}, name="total")
+    ops.add_node("Widgets/KPI", {"label": "Capacity"}, name="capacity")
+    ops.connect("total.total", "capacity.value")
+    yield ops
+    editor.dispose()
+
+
+class TestSummaryViews:
+    def test_a_kpi_says_a_filter_does_not_reach_it(self, kpi):
+        editor = kpi.editor
+        editor._component_instances[kpi._instance("total")].total = 15.0
+        editor.set_filters([{"column": "state", "label": "State"}])
+        assert notes(kpi, "capacity")[1] == ""
+        editor.set_filter_value("state", ["TX"])
+        _, hint, detail = notes(kpi, "capacity")
+        assert hint == "Not filtered by State"
+        assert "worked out before the filters" in detail
+        assert notes(kpi, "by_state")[1] == ""
+
+    def test_an_opted_out_kpi_says_so(self, kpi):
+        editor = kpi.editor
+        editor._component_instances[kpi._instance("total")].total = 15.0
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        editor.exclude_from_filter("state", kpi._instance("capacity"))
+        assert "opts out" in notes(kpi, "capacity")[2]
+
+    def test_a_kpi_without_a_number_has_no_hint(self, kpi):
+        kpi.editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert notes(kpi, "capacity")[1] == ""
+
+    def test_the_hint_comes_with_the_number(self, kpi):
+        editor = kpi.editor
+        editor.mode = "dashboard"
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        tile = editor._inspect_tiles[kpi._instance("capacity")]
+        assert not tile.filter_notes.visible
+        editor._component_instances[kpi._instance("total")].total = 15.0
+        assert tile.filter_notes.visible
+        assert [o.label for o in tile.filter_notes] == ["Not filtered by state"]
+        editor._component_instances[kpi._instance("total")].total = None
+        assert not tile.filter_notes.visible
+
+
 class TestLocalFilters:
     def test_global_and_local_filters_combine(self, ops):
         ops.editor.set_filters([{"column": "state", "value": ["TX"]}])
@@ -426,6 +484,13 @@ class TestPure:
         assert predicate({"column": "y", "widget": "range"}, [None, None]) is None
         dated = predicate({"column": "d", "widget": "range"}, ["2020-01-01", None])
         assert str(dated) == "d >= 2020-01-01"
+
+    def test_resolve_view_of_a_summary(self):
+        filters = [{"column": "a"}, {"column": "b", "exclude": ["v"]}]
+        active = {c: Predicate(c, "in", (1,)) for c in ("a", "b")}
+        applied, skipped = resolve_view(filters, active, "v", None, summary=True)
+        assert applied == {}
+        assert skipped == {"a": "summary", "b": "excluded"}
 
     def test_resolve_view(self):
         filters = [{"column": "a"}, {"column": "b", "exclude": ["v"]}, {"column": "c"}]
