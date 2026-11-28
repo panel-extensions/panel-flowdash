@@ -2,9 +2,8 @@
 
 import pandas as pd
 import panel as pn
-import panel_material_ui as pmui
 import param
-from _energy import MIX
+from _energy import MIX, heading
 
 from panel_flowdash import register
 
@@ -70,7 +69,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Totals per year", variant="subtitle2", margin=(4, 10, 0, 10)),
+            heading("Totals per year"),
             pn.pane.Markdown(
                 pn.bind(
                     lambda df: (

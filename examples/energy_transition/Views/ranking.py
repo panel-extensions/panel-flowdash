@@ -58,16 +58,16 @@ class app(pn.viewable.Viewer):
         )
         self._link = link_selection(self, self._pane)
 
-    def _rows(self, df, key, top, ascending):
+    def _rows(self, df, key, top, ascending, min_population):
         if is_empty(df) or key not in df:
             return None
-        big = df["population"].astype(float).fillna(0) >= self.min_population
+        big = df["population"].astype(float).fillna(0) >= min_population
         rows = df[big].dropna(subset=[key])
         rows = rows.nsmallest(top, key) if ascending else rows.nlargest(top, key)
         return rows[["iso_code", "country", "continent", key]].rename(columns={key: "value"})
 
-    def _spec(self, df, key, top, ascending, min_population=None):
-        rows = self._rows(df, key, top, ascending)
+    def _spec(self, df, key, top, ascending, min_population):
+        rows = self._rows(df, key, top, ascending, min_population)
         if rows is None or rows.empty:
             return None
         info = metric(key)
@@ -91,7 +91,12 @@ class app(pn.viewable.Viewer):
                     "field": "continent",
                     "type": "nominal",
                     "title": None,
-                    "legend": {"orient": "bottom", "columns": 3, "labelLimit": 120},
+                    "legend": {
+                        "orient": "bottom",
+                        "columns": 2,
+                        "labelLimit": 120,
+                        "values": [c for c in CONTINENTS if c in set(rows["continent"])],
+                    },
                     "scale": {"domain": list(CONTINENTS), "range": list(CONTINENTS.values())},
                 },
                 "opacity": {"condition": {"param": "pick", "value": 1}, "value": 0.35},
@@ -109,7 +114,8 @@ class app(pn.viewable.Viewer):
 
     def __export__(self, ctx):
         spec = export_spec(
-            self._spec(self.snapshot, self.metric, self.top, self.ascending), height=360
+            self._spec(self.snapshot, self.metric, self.top, self.ascending, self.min_population),
+            height=360,
         )
         if spec is None:
             return None

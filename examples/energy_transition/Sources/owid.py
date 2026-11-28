@@ -1,9 +1,8 @@
 """Our World in Data's country CO2 and energy figures, bundled as a compressed CSV."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from _energy import FIRST_YEAR, LAST_YEAR, SOURCE_DETAIL, SOURCE_LABEL, load_countries
+from _energy import FIRST_YEAR, LAST_YEAR, SOURCE_DETAIL, SOURCE_LABEL, heading, load_countries
 
 from panel_flowdash import Provenance, register
 
@@ -58,7 +57,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Country Energy & CO₂", variant="subtitle2", margin=(4, 10, 0, 10)),
+            heading("Country Energy & CO₂"),
             pn.pane.Markdown(
                 pn.bind(self._summary, self.param.first_year, self.param.continents),
                 margin=(0, 10),

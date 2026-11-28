@@ -1,9 +1,8 @@
 """How each country's metric changed between a base year and the chosen year."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from _energy import FIRST_YEAR, LAST_YEAR, metric
+from _energy import DEFAULT_YEAR, FIRST_YEAR, LAST_YEAR, heading, metric
 
 from panel_flowdash import Provenance, register
 
@@ -27,7 +26,9 @@ class app(pn.viewable.Viewer):
         default=None, allow_None=True, doc="Country rows over several years."
     )
 
-    year = param.Integer(default=2023, bounds=(FIRST_YEAR, LAST_YEAR), doc="The later year.")
+    year = param.Integer(
+        default=DEFAULT_YEAR, bounds=(FIRST_YEAR, LAST_YEAR), doc="The later year."
+    )
 
     metric = param.String(default="co2", doc="The column to compare.")
 
@@ -73,7 +74,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Change between years", variant="subtitle2", margin=(4, 10, 0, 10)),
+            heading("Change between years"),
             pn.pane.Markdown(
                 pn.bind(
                     lambda df, year, metric, base: (

@@ -145,14 +145,15 @@ class app(pn.viewable.Viewer):
             ],
         }
 
-    def _caption(self, df, key):
+    def _data_caption(self, df, key):
         if is_empty(df):
             return ""
-        info = metric(key)
         year = int(df["year"].iat[0]) if "year" in df else ""
-        return (
-            f"{info.label} by country, {year}. Click a country to select it, shift-click for more."
-        )
+        return f"{metric(key).label} by country, {year}."
+
+    def _caption(self, df, key):
+        caption = self._data_caption(df, key)
+        return f"{caption} Click a country to select it, shift-click for more." if caption else ""
 
     def __export__(self, ctx):
         spec = export_spec(
@@ -163,7 +164,7 @@ class app(pn.viewable.Viewer):
         return ctx.chart(
             spec,
             title=f"{metric(self.metric).label} by country",
-            caption=self._caption(self.snapshot, self.metric).split(". Click")[0] + ".",
+            caption=self._data_caption(self.snapshot, self.metric),
         )
 
     def __panel__(self):

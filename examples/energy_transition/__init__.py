@@ -7,7 +7,7 @@ from pathlib import Path
 import panel as pn
 
 from panel_flowdash import DashboardModel, DashboardStore, register_port_type, resolve_identity
-from panel_flowdash.agent.yaml_format import dashboard_from_yaml
+from panel_flowdash.agent import dashboard_from_yaml
 
 pn.extension("tabulator", "vega")
 

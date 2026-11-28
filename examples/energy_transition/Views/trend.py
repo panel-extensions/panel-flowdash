@@ -60,10 +60,10 @@ class app(pn.viewable.Viewer):
         )
         self._link = link_selection(self, self._pane)
 
-    def _rows(self, df, key, top):
+    def _rows(self, df, key, top, min_population):
         if is_empty(df) or key not in df:
             return None
-        big = df["population"].astype(float).fillna(0) >= self.min_population
+        big = df["population"].astype(float).fillna(0) >= min_population
         rows = df[big].dropna(subset=[key])
         if rows.empty:
             return None
@@ -73,8 +73,8 @@ class app(pn.viewable.Viewer):
             columns={key: "value"}
         )
 
-    def _spec(self, df, key, top, min_population=None):
-        rows = self._rows(df, key, top)
+    def _spec(self, df, key, top, min_population):
+        rows = self._rows(df, key, top, min_population)
         if rows is None:
             return None
         info = metric(key)
@@ -112,15 +112,15 @@ class app(pn.viewable.Viewer):
     def _heading(self, key, title):
         return title or f"{metric(key).label} over time"
 
-    def _caption(self, df, key, top):
-        rows = self._rows(df, key, top)
+    def _caption(self, df, key, top, min_population):
+        rows = self._rows(df, key, top, min_population)
         if rows is None:
             return ""
         n = rows["country"].nunique()
         return f"The {n} largest in {int(rows['year'].max())}. Drag to select years."
 
     def __export__(self, ctx):
-        spec = export_spec(self._spec(self.countries, self.metric, self.top))
+        spec = export_spec(self._spec(self.countries, self.metric, self.top, self.min_population))
         if spec is None:
             return None
         return ctx.chart(spec, title=self._heading(self.metric, self.title))
@@ -129,7 +129,13 @@ class app(pn.viewable.Viewer):
         return pn.Column(
             heading(
                 pn.bind(self._heading, self.param.metric, self.param.title),
-                pn.bind(self._caption, self.param.countries, self.param.metric, self.param.top),
+                pn.bind(
+                    self._caption,
+                    self.param.countries,
+                    self.param.metric,
+                    self.param.top,
+                    self.param.min_population,
+                ),
             ),
             self._pane,
             message("No rows to chart.", visible=pn.bind(is_empty, self.param.countries)),

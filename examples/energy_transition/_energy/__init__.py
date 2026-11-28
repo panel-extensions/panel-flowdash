@@ -148,12 +148,18 @@ def full_spec(spec, width="container", height="container"):
 
 
 class Vega(pn.pane.Vega):
-    """``pn.pane.Vega`` whose point selections survive a new spec.
+    """``pn.pane.Vega`` that clears point selections to ``[]`` when the spec changes.
 
-    Panel 1.11 clears the selections of a new spec by setting each to None,
-    which the list parameter of a point selection refuses, so a chart with a
-    point selection raises whenever its data changes. Point selections are
-    cleared to an empty list here instead.
+    When a new spec declares the same selections as the old one, Panel 1.11
+    (``panel/pane/vega.py``, ``Vega._update_selections``) keeps the Selection
+    object and resets every selection to None. Point selections are
+    ``param.List`` parameters that refuse None, so a chart with a point
+    selection raises ``ValueError: List parameter 'Selection.pick' must be a
+    list`` whenever its data changes. Interval selections are ``param.Dict``
+    and take None. This override resets point selections to ``[]`` and leaves
+    the rest to Panel. It relies on Panel's private ``_update_selections`` and
+    ``_selections``; drop it, and use ``pn.pane.Vega``, once the Panel floor
+    resets point selections to ``[]`` instead of None.
     """
 
     def _update_selections(self, *args):

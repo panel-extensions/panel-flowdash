@@ -1,9 +1,8 @@
 """One row per country for the chosen year, plus the year before for comparisons."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
-from _energy import FIRST_YEAR, LAST_YEAR
+from _energy import DEFAULT_YEAR, FIRST_YEAR, LAST_YEAR, heading
 
 from panel_flowdash import register
 
@@ -26,7 +25,9 @@ class app(pn.viewable.Viewer):
         default=None, allow_None=True, doc="Country rows over several years."
     )
 
-    year = param.Integer(default=2023, bounds=(FIRST_YEAR, LAST_YEAR), doc="The year to keep.")
+    year = param.Integer(
+        default=DEFAULT_YEAR, bounds=(FIRST_YEAR, LAST_YEAR), doc="The year to keep."
+    )
 
     def _rows(self, year):
         df = self.countries
@@ -46,7 +47,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Year snapshot", variant="subtitle2", margin=(4, 10, 0, 10)),
+            heading("Year snapshot"),
             pn.pane.Markdown(
                 pn.bind(
                     lambda df, year: (

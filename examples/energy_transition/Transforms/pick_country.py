@@ -1,8 +1,8 @@
 """Keeps the rows of one country: a Filter node driven by a picker."""
 
 import panel as pn
-import panel_material_ui as pmui
 import param
+from _energy import heading
 
 from panel_flowdash import register
 
@@ -33,7 +33,7 @@ class app(pn.viewable.Viewer):
 
     def __panel__(self):
         return pn.Column(
-            pmui.Typography("Pick country", variant="subtitle2", margin=(4, 10, 0, 10)),
+            heading("Pick country"),
             pn.pane.Markdown(
                 pn.bind(
                     lambda df, country: (

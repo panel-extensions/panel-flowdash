@@ -8,7 +8,7 @@ import panel as pn
 import pytest
 
 from panel_flowdash import FlowDash, MemoryDashboardStore, Predicate, Selection
-from panel_flowdash.agent.yaml_format import dashboard_from_yaml
+from panel_flowdash.agent import dashboard_from_yaml
 from panel_flowdash.export import export_report
 from panel_flowdash.registry import build_registry
 from panel_flowdash.templates import DataBinding, fill_template, find_templates

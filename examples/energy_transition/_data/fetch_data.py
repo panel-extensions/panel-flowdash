@@ -7,6 +7,10 @@ and Natural Earth's 1:110m country outlines, then writes ``countries.csv.gz``
 (one row per country and year) and ``world.geojson.gz`` (outlines keyed by ISO
 code) next to this script. With ``--raw DIR`` the four files are read from DIR
 instead, under the names in ``SOURCES``.
+
+The bundled files were retrieved on 2026-11-28 (owid/co2-data at 22d9a01321,
+owid/energy-data at f8de88a4f6). The URLs follow ``master``, so a rerun picks
+up newer figures and the values the tests check change with them.
 """
 
 import argparse

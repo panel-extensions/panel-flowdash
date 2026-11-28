@@ -112,6 +112,12 @@ energy_transition/
 outlines. `python examples/energy_transition/_data/fetch_data.py` downloads
 the sources and rebuilds both.
 
+The bundled files were retrieved on 28 November 2026, when the `master`
+branches of owid/co2-data and owid/energy-data were at `22d9a01321` and
+`f8de88a4f6`. The script downloads the latest data, so a rerun changes the
+figures, and the tests, which check values from this snapshot, need updating
+with it.
+
 **Our World in Data, CO₂ and greenhouse gas emissions.**
 <https://github.com/owid/co2-data>. Emissions by country and fuel, population
 and GDP, from the Global Carbon Budget and other sources. CC BY 4.0.
