@@ -27,6 +27,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
@@ -492,7 +493,7 @@ class GlobalFilters(param.Parameterized):
                 skipped = skipped_filters(result, predicates)
             except Exception as exc:
                 logger.error("Applying the global filters to %r failed: %s", instance_id, exc)
-                skipped = dict.fromkeys(predicates, f"failed: {exc}")
+                skipped = dict.fromkeys(predicates, f"failed: {exception_text(exc)}")
             if skipped:
                 self._reported[instance_id] = skipped
             else:

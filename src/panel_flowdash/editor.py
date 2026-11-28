@@ -67,6 +67,7 @@ from panel_flowdash.dataflow_engine import (
     InputFailure,
     _release_refs,
     connection_type,
+    exception_text,
     failure_text,
 )
 from panel_flowdash.failure_overlay import (
@@ -2225,7 +2226,7 @@ class FlowDash(Viewer):
         )
         self._notify(
             "error",
-            f"Runtime wiring error ({source_port} → {target_port}): {error_text(exc)}",
+            f"Runtime wiring error ({source_port} → {target_port}): {exception_text(exc)}",
             duration=5000,
         )
 

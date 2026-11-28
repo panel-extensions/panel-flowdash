@@ -106,6 +106,17 @@ class Guarded(Viewer):
         return pn.pane.Markdown("guarded")
 
 
+@register(page=False, component=True, title="Refusing view")
+class RefusingView(Viewer):
+    """Draws once, then refuses, as a view that checks access when it is shown again."""
+
+    def __panel__(self):
+        if not getattr(self, "_drawn", False):
+            self._drawn = True
+            return pn.pane.Markdown("salaries")
+        raise PermissionError("You do not have permission to access table 'salaries'.")
+
+
 COMPONENTS = {"Test/source": Source, "Test/table": Table, "Test/inverse": Inverse}
 
 
@@ -516,6 +527,21 @@ class TestRestricted:
             "PermissionError"
         )
 
+    def test_a_permission_error_with_a_status_code_for_an_errno_is_restricted(self):
+        assert is_restricted(PermissionError(403, "Forbidden"))
+        assert exception_text(PermissionError(403, "Forbidden")) == RESTRICTED_ERROR_TEXT
+
+    def test_a_refusal_in_an_exception_group_is_restricted(self):
+        group = ExceptionGroup("two failed", [ValueError("boom"), PermissionError("no")])
+        assert is_restricted(group)
+        nested = ExceptionGroup("outer", [ValueError("a"), ExceptionGroup("inner", [group])])
+        assert is_restricted(nested)
+        assert not is_restricted(ExceptionGroup("failed", [ValueError("boom")]))
+        assert not is_restricted(
+            ExceptionGroup("os", [PermissionError(13, "Permission denied", "/etc/secret")])
+        )
+        assert exception_text(group) == RESTRICTED_ERROR_TEXT
+
     def test_overlay_says_restricted_without_names_or_details(self):
         failures = self._failure(PermissionError("You do not have permission to access 'x'."))
         described = []
@@ -621,6 +647,55 @@ class TestRestricted:
         assert health.failed == [] and health.origins == []
         assert health.status(dst) == "ok"
         assert "failed" not in health.summary()
+
+    @pytest.mark.failures
+    def test_the_code_panel_says_restricted_while_the_output_keeps_its_last_value(self):
+        editor = FlowDash(
+            {**COMPONENTS, "Test/guarded": Guarded},
+            notifications=False,
+            include_builtin_components=False,
+        )
+        src = editor.add_component("Test/guarded")
+        editor.graph.get_state(src).allowed = False
+        assert editor.open_code_panel(src)
+        panel = editor.code_panel
+        panel._show_result()
+
+        assert panel._failed
+        texts = " ".join(_all_texts(panel._result_body)).replace("\\", "")
+        assert RESTRICTED_ERROR_TEXT in texts
+        assert "fleet_age" not in texts and "PermissionError" not in texts
+
+    def test_the_wiring_error_toast_says_restricted(self, monkeypatch):
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        toasts = []
+        monkeypatch.setattr(
+            editor, "_notify", lambda severity, message, **_: toasts.append(message)
+        )
+        refusal = PermissionError("You do not have permission to access metric 'fleet_age'.")
+
+        editor._on_wiring_error("a", "out", "b", "value", refusal)
+        editor._on_wiring_error("a", "out", "b", "value", ValueError("bad value"))
+
+        assert RESTRICTED_ERROR_TEXT in toasts[0] and "fleet_age" not in toasts[0]
+        assert "bad value" in toasts[1]
+
+    async def test_the_agent_preview_check_says_restricted_when_a_view_refuses(self):
+        from panel_flowdash.agent import DashboardOps
+        from panel_flowdash.agent.yaml_format import dashboard_to_dict
+
+        editor = FlowDash(
+            {**COMPONENTS, "Test/refusing": RefusingView},
+            notifications=False,
+            include_builtin_components=False,
+        )
+        ops = DashboardOps(editor)
+        ops.add_node("Test/refusing", {}, name="secret")
+        ops.add_node("Test/inverse", {}, name="inverse")
+
+        problems = await ops.view_problems_async(dashboard_to_dict(editor), ["secret", "inverse"])
+
+        assert problems == {"secret": RESTRICTED_ERROR_TEXT}
 
 
 class TestInspectSheet:

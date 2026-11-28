@@ -33,6 +33,7 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.json_store import JSONFolderDashboardStore
 from panel_flowdash.turns import change_labels
+from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
 FLEET = pd.DataFrame(
     {
@@ -136,6 +137,8 @@ class LateQuery(Viewer):
         self.received = [*self.received, dict(filters)]
         if self.unsupported == {"raise": True}:
             raise RuntimeError("the query is broken")
+        if self.unsupported == {"refuse": True}:
+            raise PermissionError("You do not have permission to access table 'salaries'.")
         return {c: r for c, r in self.unsupported.items() if c in filters}
 
     def __panel__(self):
@@ -454,6 +457,15 @@ class TestReportedSkips:
         _, hint, detail = notes(late, "late")
         assert hint == "Not filtered by State"
         assert "the query is broken" in detail
+
+    def test_a_refusal_shows_as_restricted_without_naming_the_resource(self, late):
+        query = instance(late, "late")
+        query.unsupported = {"refuse": True}
+        instance(late, "spec").spec = {"columns": ["state"]}
+        _, hint, detail = notes(late, "late")
+        assert hint == "Not filtered by State"
+        assert RESTRICTED_ERROR_TEXT in detail
+        assert "salaries" not in detail and "permission" not in detail
 
     def test_skipped_filters_takes_a_mapping_or_pairs(self):
         assert skipped_filters(None, {"a"}) == {}

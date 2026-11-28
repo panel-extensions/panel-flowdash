@@ -48,8 +48,9 @@ class NarrowQuery(PhoneQuery):
     """Reports a window narrower than ``breakpoint``, where the open sidebar lies over the grid.
 
     There Escape, or a tap outside the elements marked with the class ``area``,
-    sets ``open`` to False, as for a drawer. :meth:`focus_toggle` moves the
-    focus to the sidebar's toggle.
+    sets ``open`` to False, as for a drawer. Escape then moves the focus to the
+    toggle that reopens it, a tap leaves it where the tap put it.
+    :meth:`focus_toggle` moves the focus to the sidebar's toggle.
     """
 
     area = param.String(default="", doc="The CSS class of the sidebar's elements.")
@@ -87,20 +88,35 @@ class NarrowQuery(PhoneQuery):
       const within = (event, classes) => event.composedPath().some(
         (node) => node.classList && classes.some((name) => node.classList.contains(name))
       )
-      // Escape from inside the sidebar closes it too, but not when it closes a menu.
       const dismiss = (event, inside) => {
-        if (!model.open || !query.matches || within(event, inside)) { return }
+        if (!model.open || !query.matches || within(event, inside)) { return false }
         model.open = false
+        return true
       }
-      const onKey = (event) => { if (event.key === "Escape") { dismiss(event, POPUPS) } }
+      // An autocomplete's list is open while its combobox says so. Seen before
+      // MUI handles the key, which closes the list and prevents the default.
+      let listOpen = false
+      const onKeyDown = (event) => {
+        listOpen = event.key === "Escape" && event.composedPath().some(
+          (node) => node.matches?.('[role="combobox"][aria-expanded="true"]')
+        )
+      }
+      // Escape from inside the sidebar closes it too, but not when it closes a menu or a list.
+      const onKey = (event) => {
+        if (event.key !== "Escape" || event.defaultPrevented || listOpen) { return }
+        // The round trip re-renders the sidebar before the Show toggle appears.
+        if (dismiss(event, POPUPS)) { focusToggle(120) }
+      }
       const onTap = (event) => dismiss(event, [model.area, ...POPUPS])
       model.on("msg:custom", (msg) => { if (msg.focus) { focusToggle() } })
       sync()
       query.addEventListener("change", sync)
+      document.addEventListener("keydown", onKeyDown, true)
       document.addEventListener("keydown", onKey)
       document.addEventListener("pointerdown", onTap)
       model.on("remove", () => {
         query.removeEventListener("change", sync)
+        document.removeEventListener("keydown", onKeyDown, true)
         document.removeEventListener("keydown", onKey)
         document.removeEventListener("pointerdown", onTap)
       })
@@ -351,8 +367,9 @@ class ControlsBar(Viewer):
             margin=0,
         )
         self._narrow_query.param.watch(self._on_narrow, "phone")
+        # Closed by Escape or a tap; the browser moves the focus for Escape itself.
         self._narrow_query.param.watch(
-            lambda event: event.new or self._toggle(collapsed=True), "open"
+            lambda event: event.new or setattr(self, "collapsed", True), "open"
         )
         panel_sx = {
             "borderRadius": 0,

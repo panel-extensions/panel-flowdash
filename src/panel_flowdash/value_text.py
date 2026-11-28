@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as dt
 import decimal
 import enum
+import errno
 import fractions
 import numbers
 import pathlib
@@ -135,8 +136,11 @@ def is_restricted(error: BaseException | None) -> bool:
     that wraps a failure of its input in an error of its own keeps the refusal
     recognisable by raising it ``from`` the original; an error raised while
     handling one with the context suppressed (``raise ... from None``) is not a
-    refusal. A ``PermissionError`` the OS raised, which has an ``errno``, is a
-    fault of the deployment, such as an unreadable file, and not a refusal either.
+    refusal. A ``PermissionError`` the OS raised, whose ``errno`` is a real OS
+    error number (``EACCES``, ``EPERM``), is a fault of the deployment, such as
+    an unreadable file, and not a refusal either; one whose first argument is
+    some other number, e.g. ``PermissionError(403, "Forbidden")``, is a refusal.
+    An exception group is a refusal when any of its members is.
     """
     seen = set()
     while error is not None and id(error) not in seen:
@@ -145,7 +149,11 @@ def is_restricted(error: BaseException | None) -> bool:
             error = error.exception
             continue
         if isinstance(error, PermissionError):
-            return error.errno is None
+            return error.errno not in errno.errorcode
+        if isinstance(error, BaseExceptionGroup) and any(
+            is_restricted(member) for member in error.exceptions
+        ):
+            return True
         if error.__cause__ is not None:
             error = error.__cause__
         elif not error.__suppress_context__:

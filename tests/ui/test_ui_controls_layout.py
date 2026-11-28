@@ -33,18 +33,31 @@ def note(config):
     return "note tile"
 
 
+@register(page=False, component=True, title="Comment")
+def comment_input(config):
+    return pmui.TextInput(label="Comment", sizing_mode="stretch_width")
+
+
+@register(page=False, component=True, sidebar=True, title="City")
+def city_autocomplete(config):
+    return pmui.AutocompleteInput(
+        label="City", options=["Austin", "Boston"], min_characters=0, sizing_mode="stretch_both"
+    )
+
+
 COMPONENTS = {"Test/state": state_select, "Test/project": project_select, "Test/note": note}
 
 
-def _editor(**params):
+def _editor(extra=None, **params):
+    components = {**COMPONENTS, **(extra or {})}
     editor = FlowDash(
-        COMPONENTS,
+        components,
         notifications=False,
         include_builtin_components=False,
         controls_position="left",
         **params,
     )
-    for component in COMPONENTS:
+    for component in components:
         editor.add_component(component)
     return editor
 
@@ -136,7 +149,7 @@ def _expanded(button) -> str | None:
 def test_left_panel_starts_collapsed_on_a_phone(page, tmp_path):
     page.set_viewport_size({"width": 390, "height": 844})
     page.add_init_script(_PANEL_PROBE)
-    editor = _editor(editable=False)
+    editor = _editor({"Test/comment": comment_input}, editable=False)
     serve_component(page, editor)
     show = page.get_by_role("button", name="Show sidebar")
     expect(show).to_be_visible()
@@ -184,6 +197,39 @@ def test_left_panel_starts_collapsed_on_a_phone(page, tmp_path):
     expect(panel).to_be_visible()
     page.mouse.click(380, 600)
     expect(panel).to_be_hidden()
+
+    # A tap on an input beside the sidebar closes it and leaves the focus in the input.
+    show.click()
+    expect(panel).to_be_visible()
+    comment = page.get_by_role("textbox", name="Comment")
+    box = comment.bounding_box()
+    assert box["x"] + box["width"] > panel.bounding_box()["width"] + 20
+    page.mouse.click(box["x"] + box["width"] - 10, box["y"] + box["height"] / 2)
+    expect(panel).to_be_hidden()
+    expect(comment).to_be_focused()
+    page.wait_for_timeout(500)
+    expect(comment).to_be_focused()
+
+
+def test_escape_in_an_autocomplete_closes_only_its_list(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    editor = _editor({"Test/city": city_autocomplete}, editable=False)
+    serve_component(page, editor)
+    page.get_by_role("button", name="Show sidebar").click()
+    panel = page.locator(".fd-controls-panel")
+    expect(panel).to_be_visible()
+    city = page.get_by_role("combobox", name="City")
+    city.click()
+    expect(page.get_by_role("option", name="Austin")).to_be_visible()
+
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("option", name="Austin")).to_have_count(0)
+    page.wait_for_timeout(500)
+    expect(panel).to_be_visible()
+
+    page.keyboard.press("Escape")
+    expect(panel).to_be_hidden()
+    expect(page.get_by_role("button", name="Show sidebar")).to_be_focused()
 
 
 def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
