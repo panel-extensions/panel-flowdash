@@ -1379,8 +1379,8 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
         logger.exception("Could not tell whether the dashboard has unsaved changes")
         return ""
     return (
-        f"The dashboard you created, {current.title!r}, has unsaved changes: only the filled-in "
-        "template is stored. Say so in your answer and offer to save it."
+        f"The dashboard you created, {current.title!r}, has unsaved changes. Say so in your "
+        "answer and offer to save it."
     )
 
 

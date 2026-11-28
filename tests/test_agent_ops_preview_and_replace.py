@@ -161,6 +161,20 @@ def test_an_overlong_report_drops_the_oldest_samples_and_keeps_the_newest():
     assert kept == list(outputs)[-len(kept) :]
 
 
+def test_an_overlong_report_keeps_the_sample_of_the_node_the_yaml_adds():
+    editor = _extra_editor()
+    editor.new_dashboard("x")
+    ops = DashboardOps(editor)
+    old = "".join(f"  w{i}: {{component: T/wide}}\n" for i in range(3))
+    revision = ops.get_dashboard().splitlines()[0]
+    ops.replace_yaml(f"{revision}\nflowdash: 1\nnodes:\n{old}")
+    report = ops.preview(f"flowdash: 1\nnodes:\n  fresh: {{component: T/wide}}\n{old}", rows=20)
+    outputs = {name: node["outputs"] for name, node in report["nodes"].items()}
+    assert next(iter(outputs)) == "fresh"
+    assert isinstance(outputs["fresh"], dict) and "df" in outputs["fresh"]
+    assert isinstance(outputs["w0"], str) and outputs["w0"].startswith("omitted")
+
+
 def test_preview_keeps_the_hosts_unknown_component_rule():
     editor = _editor(import_unknown_components=False)
     editor.new_dashboard("x")
