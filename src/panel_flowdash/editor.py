@@ -4559,6 +4559,15 @@ class FlowDash(Viewer):
         finally:
             self._ask_aside = False
 
+    def end_ask_aside(self):
+        """Let view mode keep Ask as it shows now, once what `set_ask_aside` made room for is gone.
+
+        E.g. the host's assistant closed in view mode without editing: Ask
+        stays off, and edit mode ending later does not bring it back.
+        """
+        if not self.editable:
+            self._view_ask = self.ask
+
     @param.depends("ask", "editable", watch=True)
     def _remember_ask(self):
         """Give view mode back the Ask it had as edit mode ends, see `ask`.

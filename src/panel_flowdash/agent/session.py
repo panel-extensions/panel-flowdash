@@ -424,6 +424,8 @@ class AgentSession:
                 editor.ask = event.new
         elif event.new and editor.ask:
             editor.set_ask_aside()
+        elif not event.new:
+            editor.end_ask_aside()
 
     def _fit_drawer(self, *_events):
         """Open the drawer at the width last dragged to, no wider than half the window beside the page.
