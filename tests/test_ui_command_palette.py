@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import panel as pn
 import pytest
 
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.dashboard_store import DashboardStore
 from panel_flowdash.ui.command_palette import (
     PLACEHOLDER,
@@ -340,6 +340,14 @@ class TestRun:
         _open(app)
         app._command_palette.run("action:home")
         assert navigations == ["/"]
+
+    async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(
+        self, app, navigations
+    ):
+        _open(app)
+        app.home_dashboard = "Plant"
+        app._command_palette.run("action:home")
+        assert navigations == [LAUNCHER_ROUTE]
 
     async def test_edit_and_back_to_view(self, app):
         _open(app)

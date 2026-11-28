@@ -595,7 +595,7 @@ class AppShell:
 
     def _active(self) -> str:
         path = self._path
-        if path.startswith(app_module.DASH_ROUTE_PREFIX):
+        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path == app_module.LAUNCHER_ROUTE:
             return "dashboards"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
@@ -912,11 +912,16 @@ class AppShell:
         path = self._path
         home = Crumb("Home", "/")
         if path.startswith(app_module.DASH_ROUTE_PREFIX):
-            return [Crumb("Dashboards", "/"), Crumb(self._dashboard_title())]
+            return [
+                Crumb("Dashboards", self._app._launcher_path()),
+                Crumb(self._dashboard_title()),
+            ]
         if path == "/":
             if self._app._current_dashboard is not None:
                 return [Crumb(self._dashboard_title())]
             return []
+        if path == app_module.LAUNCHER_ROUTE:
+            return [home, Crumb("Dashboards")]
         if path == app_module.COMPONENTS_ROUTE:
             return [home, Crumb("Components")]
         if self._is_admin_route() and self._app._is_admin:
@@ -971,7 +976,11 @@ class AppShell:
                     label=crumb.label,
                     # The full title, should the crumb be truncated.
                     description=crumb.label,
-                    items=[*self._dashboard_items(), None, _ALL_DASHBOARDS],
+                    items=[
+                        *self._dashboard_items(),
+                        None,
+                        {**_ALL_DASHBOARDS, "path": self._app._launcher_path()},
+                    ],
                 )
                 parts.append(self.dashboard_switcher)
                 continue
@@ -1031,4 +1040,4 @@ class AppShell:
             self._navigate(item["path"])
 
 
-_ALL_DASHBOARDS = {"label": "All dashboards", "icon": "apps", "path": "/"}
+_ALL_DASHBOARDS = {"label": "All dashboards", "icon": "apps"}

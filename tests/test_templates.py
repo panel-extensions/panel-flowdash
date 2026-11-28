@@ -776,6 +776,48 @@ class TestAgentRules:
         deps.start_request("again")
         assert deps._templated is False
 
+    async def test_the_model_is_told_its_new_dashboard_is_unsaved(self, app, monkeypatch):
+        from types import SimpleNamespace
+
+        from panel_flowdash.agent.live import LiveDashboardOps
+        from panel_flowdash.agent.tools import (
+            FlowDashDeps,
+            new_dashboard_from_template,
+            unsaved_instructions,
+        )
+
+        ops = LiveDashboardOps(app)
+
+        async def open_now(dashboard_id):
+            app._load_dashboard_sync(dashboard_id, edit=True)
+
+        monkeypatch.setattr(ops, "open_dashboard_async", open_now)
+        deps = FlowDashDeps(ops)
+        deps.start_request("make one")
+        await new_dashboard_from_template(
+            SimpleNamespace(deps=deps, run_id="r1"),
+            "package:table-explorer",
+            {"data": "Data/sales"},
+            "Sales",
+        )
+        assert unsaved_instructions(deps) == ""
+        ops.set_title("Sales by region")
+        line = unsaved_instructions(deps)
+        assert "'Sales by region', has unsaved changes" in line and "offer to save it" in line
+        deps.end_request()
+        deps.start_request("save it")
+        assert unsaved_instructions(deps) == line
+        ops.save()
+        assert unsaved_instructions(deps) == ""
+
+    async def test_another_dashboard_is_not_called_unsaved(self):
+        from panel_flowdash.agent.tools import FlowDashDeps, unsaved_instructions
+
+        editor = _editor()
+        ops = DashboardOps(editor)
+        ops.add_node("Data/sales")
+        assert unsaved_instructions(FlowDashDeps(ops)) == ""
+
     async def test_viewers_are_refused(self):
         editor = _editor()
         editor.read_only = True

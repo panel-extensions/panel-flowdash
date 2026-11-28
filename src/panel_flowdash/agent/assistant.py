@@ -12,7 +12,7 @@ from pydantic_ai import Agent, RunContext
 from .models import MODEL_ENV, default_model
 from .ops import DashboardOps
 from .steps import failure_instructions
-from .tools import FlowDashDeps, dashboard_toolset
+from .tools import FlowDashDeps, dashboard_toolset, unsaved_instructions
 
 _GENERAL = """\
 You help people build and change FlowDash dashboards in the app they are using.
@@ -373,6 +373,10 @@ def create_agent(
     @agent.instructions
     def failures(ctx: RunContext[FlowDashDeps]) -> str:
         return failure_instructions(ctx.messages)
+
+    @agent.instructions
+    def unsaved(ctx: RunContext[FlowDashDeps]) -> str:
+        return unsaved_instructions(ctx.deps)
 
     return agent
 
