@@ -21,6 +21,10 @@ class Measured(Viewer):
 
     label = param.String(default="Metric: capacity")
 
+    icon = param.String(default=None, allow_None=True)
+
+    level = param.String(default=None, allow_None=True)
+
     @param.output(param.Number)
     def value(self):
         return 1.0
@@ -28,10 +32,32 @@ class Measured(Viewer):
     def __flowdash_provenance__(self):
         if not self.label:
             return None
-        return {"label": self.label, "detail": "Installed capacity", "kind": "metric"}
+        return {
+            "label": self.label,
+            "detail": "Installed capacity",
+            "kind": "metric",
+            "icon": self.icon,
+            "level": self.level,
+        }
 
     def __panel__(self):
         return "measured"
+
+
+class Aggregated(Viewer):
+    """Derives a number from upstream and labels it, as an aggregate does."""
+
+    value = param.Number(default=0)
+
+    @param.output(param.Number)
+    def total(self):
+        return self.value
+
+    def __flowdash_provenance__(self):
+        return {"label": "Derived", "detail": "Summed from its input", "kind": "ad hoc"}
+
+    def __panel__(self):
+        return "aggregated"
 
 
 class Card(Viewer):
@@ -182,6 +208,136 @@ def test_tiles_show_the_provenance_chip_in_edit_mode_and_in_view_mode_only_when_
     assert _chip_labels(tile) == ["Metric: capacity"]
 
 
+def _warning(tile):
+    note = tile._warning_note
+    return None if note is None or note not in tile.filter_notes.objects else note
+
+
+def test_a_warning_provenance_is_shown_in_view_mode_without_provenance_labels(editor):
+    editor._rebuild_tile_grid()
+    tile = editor._inspect_tiles["card"]
+    editor.editable = False
+    assert not editor.provenance_labels
+    assert _chip_labels(tile) == [] and _warning(tile) is None
+    source = editor._component_instances["source"]
+    source.param.update(label="First 100,000 rows", level="warning")
+    editor.refresh_provenance(["source"])
+    note = _warning(tile)
+    assert (note.label, note.detail, note.icon) == (
+        "First 100,000 rows",
+        "Installed capacity",
+        "warning",
+    )
+    assert "flowdash-provenance-warning" in note.css_classes
+    assert "flowdash-provenance-metric" in note.css_classes
+    # The warning is shown once, as the note, not also as the label chip.
+    editor.editable = True
+    assert _chip_labels(tile) == [] and _warning(tile) is note
+    source.param.update(label="Metric: capacity", level=None)
+    editor.refresh_provenance(["source"])
+    assert _chip_labels(tile) == ["Metric: capacity"] and _warning(tile) is None
+
+
+def test_a_warning_shows_past_a_nearer_plain_label():
+    editor = FlowDash(
+        {"T/measured": Measured, "T/aggregated": Aggregated, "T/card": Card},
+        include_builtin_components=False,
+        notifications=False,
+    )
+    editor.new_dashboard("Chain")
+    editor.add_component("T/measured", instance_id="analysis")
+    editor.add_component("T/aggregated", instance_id="aggregate")
+    editor.add_component("T/card", instance_id="chart")
+    editor.connect("analysis", "value", "aggregate", "value")
+    editor.connect("aggregate", "total", "chart", "value")
+    editor._component_instances["analysis"].param.update(
+        label="First 100,000 rows", level="warning"
+    )
+    editor.refresh_provenance()
+    assert editor.node_provenance("chart")[0].label == "Derived"
+    warning = editor.provenance_warning("chart")
+    assert warning.label == "First 100,000 rows" and warning.warning
+    editor._rebuild_tile_grid()
+    tile = editor._inspect_tiles["chart"]
+    # While editing the chart shows its own label and the warning beside it, in view mode the warning.
+    assert _chip_labels(tile) == ["Derived"] and _warning(tile).label == "First 100,000 rows"
+    editor.editable = False
+    assert _chip_labels(tile) == [] and _warning(tile).label == "First 100,000 rows"
+    editor._component_instances["analysis"].level = None
+    editor.refresh_provenance(["analysis"])
+    assert editor.provenance_warning("chart") is None and _warning(tile) is None
+    editor.dispose()
+
+
+def test_the_provenance_walk_ends_on_a_cycle(editor, monkeypatch):
+    graph = editor._dataflow_graph
+    edges = [*graph.edges, {**graph.edges[0], "source": "card", "target": "source"}]
+    monkeypatch.setattr(type(graph), "edges", property(lambda self: edges))
+    assert [node for _, node in editor._provenances("card")] == ["source"]
+    assert editor.provenance_warning("card") is None
+
+
+def test_the_provenance_walk_scans_the_edges_once_and_calls_each_hook_once(monkeypatch):
+    editor = FlowDash(
+        {"T/measured": Measured, "T/aggregated": Aggregated},
+        include_builtin_components=False,
+        notifications=False,
+    )
+    editor.new_dashboard("Chain")
+    editor.add_component("T/measured", instance_id="n0")
+    for i in range(1, 60):
+        editor.add_component("T/aggregated", instance_id=f"n{i}")
+        port = "value" if i == 1 else "total"
+        editor.connect(f"n{i - 1}", port, f"n{i}", "value")
+    calls = []
+    monkeypatch.setattr(
+        Aggregated, "__flowdash_provenance__", lambda self: calls.append(self) or None
+    )
+    scans = []
+
+    class Edges(list):
+        def __iter__(self):
+            scans.append(1)
+            return super().__iter__()
+
+    graph = editor._dataflow_graph
+    edges = Edges(graph.edges)
+    monkeypatch.setattr(type(graph), "edges", property(lambda self: edges))
+    assert editor.provenance_warning("n59") is None
+    assert len(calls) == 59 and len(set(map(id, calls))) == 59
+    assert len(scans) == 1
+    editor.dispose()
+
+
+def test_the_level_makes_a_provenance_a_warning():
+    capped = Provenance("First 10 rows", level="warning")
+    assert capped.warning and capped.icon == "warning"
+    assert Provenance("First 10 rows", level="warning", icon="content_cut").icon == "content_cut"
+    assert not Provenance("First 10 rows", icon="warning").warning
+    assert not Provenance("Metric: capacity", kind="metric").warning
+    with pytest.raises(ValueError, match="level"):
+        Provenance("Odd", level="loud")
+    assert Provenance("First 10 rows.", "More were left out.").note == (
+        "First 10 rows. More were left out."
+    )
+    assert Provenance("First 10 rows").note == "First 10 rows"
+
+
+def test_a_dict_provenance_takes_its_level():
+    class Capped:
+        level = "warning"
+
+        def __flowdash_provenance__(self):
+            return {"label": "First 10 rows", "level": self.level}
+
+    hook = Capped()
+    assert call_provenance_hook(hook) == Provenance("First 10 rows", level="warning")
+    hook.level = None
+    assert not call_provenance_hook(hook).warning
+    hook.level = "loud"
+    assert call_provenance_hook(hook) is None
+
+
 def test_the_sidecar_shows_the_provenance_under_its_header_and_follows_edits(editor):
     inspector = editor._inspector
     objects = inspector._node_view("card")
@@ -222,6 +378,10 @@ def test_a_kpi_in_the_top_bar_shows_its_provenance_while_editing():
     assert note.visible and note[0].label == "Metric: capacity"
     editor.editable = False
     assert not note.visible
+    editor._component_instances["source"].param.update(label="First 10 rows", level="warning")
+    editor.refresh_provenance(["source"])
+    assert note.visible and [chip.label for chip in note] == ["First 10 rows"]
+    assert note[0].sx["& .MuiChip-icon"]["color"] == "warning.main"
     editor.dispose()
 
 

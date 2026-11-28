@@ -397,6 +397,9 @@ FILL_HEIGHT = 360
 
 _HEIGHT_SIZING = ("stretch_both", "stretch_height", "scale_both", "scale_height")
 
+# How many edges up a node's inputs the editor looks for the provenance of its numbers.
+_PROVENANCE_DEPTH = 64
+
 
 def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
     """Whether *view* takes its height from its tile rather than giving the tile one.
@@ -1632,7 +1635,8 @@ class FlowDash(Viewer):
         Whether the views of nodes that report their provenance (see
         :mod:`panel_flowdash.node_actions`), e.g. "Metric: capacity" or "Ad
         hoc", show it as a chip in view mode too. While the dashboard is
-        edited the chip is always shown.""",
+        edited the chip is always shown, and so is a warning (a provenance
+        whose level is "warning", e.g. that a row limit cut the numbers).""",
     )
 
     agent_state = param.ClassSelector(
@@ -3214,7 +3218,29 @@ class FlowDash(Viewer):
         hook told the edges between it and this node (``via``), see
         :mod:`panel_flowdash.node_actions`. None when no node reports one.
         """
-        edges = self._dataflow_graph.edges
+        return next(self._provenances(instance_id), None)
+
+    def provenance_warning(self, instance_id: str) -> Provenance | None:
+        """Return the nearest warning about a node's numbers, which tiles, reports and exports show.
+
+        Unlike :meth:`node_provenance` it looks past nearer provenance that
+        is no warning, e.g. a capped analysis read through a node labelled
+        "Derived": a label says what the nearest source is, a warning holds
+        for everything computed from the numbers it is about. The walk
+        stops :data:`_PROVENANCE_DEPTH` (64) edges up, so a warning further
+        up than that is not found.
+        """
+        return next((p for p, _ in self._provenances(instance_id) if p.warning), None)
+
+    def _provenances(self, instance_id: str) -> t.Iterator[tuple[Provenance, str]]:
+        """Yield the provenance each node reports, with its id, this node's first, then up its inputs breadth first.
+
+        Each node is visited once, so a cycle ends the walk, and no further
+        than :data:`_PROVENANCE_DEPTH` edges up.
+        """
+        inputs: dict[str, list[dict[str, t.Any]]] = {}
+        for edge in self._dataflow_graph.edges:
+            inputs.setdefault(edge["target"], []).append(edge)
         # The edge each node was reached by, from which `via` is built for the nodes with a hook.
         reached: dict[str, dict[str, t.Any] | None] = {instance_id: None}
 
@@ -3226,22 +3252,39 @@ class FlowDash(Viewer):
             return path
 
         frontier = [instance_id]
-        while frontier:
+        for _depth in range(_PROVENANCE_DEPTH + 1):
             for node in frontier:
                 instance = self._component_instances.get(node)
                 if getattr(instance, PROVENANCE_HOOK, None) is None:
                     continue
                 found = call_provenance_hook(instance, via(node))
                 if found is not None:
-                    return found, node
+                    yield found, node
             upstream = []
             for node in frontier:
-                for edge in edges:
-                    if edge["target"] == node and edge["source"] not in reached:
+                for edge in inputs.get(node, ()):
+                    if edge["source"] not in reached:
                         reached[edge["source"]] = edge
                         upstream.append(edge["source"])
+            if not upstream:
+                return
             frontier = upstream
-        return None
+
+    def _provenance_notes(self, instance_id: str) -> tuple[Provenance | None, Provenance | None]:
+        """Return the label a node's view shows now, if any, and the warning it shows, if any.
+
+        The label is None when it is the warning itself, which is shown once.
+        """
+        label = warning = None
+        for found, _node in self._provenances(instance_id):
+            if label is None:
+                label = found
+            if found.warning:
+                warning = found
+                break
+        if label is warning or not self._provenance_shown():
+            label = None
+        return label, warning
 
     def _provenance_edge(self, edge: dict[str, t.Any]) -> dict[str, t.Any]:
         names = self._node_name
@@ -3252,6 +3295,7 @@ class FlowDash(Viewer):
         }
 
     def _provenance_shown(self) -> bool:
+        """Whether views show provenance labels now, in edit mode or as ``provenance_labels`` says; warnings always."""
         return self._action_mode() == "edit" or self.provenance_labels
 
     def later_turns(self, instance_id: str) -> list[DashboardTurn]:
@@ -3501,8 +3545,7 @@ class FlowDash(Viewer):
                 (a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)
             ],
         )
-        found = self.node_provenance(instance_id)
-        tile.set_provenance(found and found[0], self._provenance_shown())
+        tile.set_provenance(*self._provenance_notes(instance_id))
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor

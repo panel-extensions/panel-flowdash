@@ -143,6 +143,12 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     """Return a quiet chip with a node's provenance label, e.g. "Metric: capacity", and its detail on hover."""
     icon = provenance.icon or ("functions" if provenance.kind == "metric" else "calculate")
     params.setdefault("margin", 0)
+    classes = [
+        "flowdash-provenance-chip",
+        f"flowdash-provenance-{(provenance.kind or 'other').replace(' ', '-')}",
+    ]
+    if provenance.warning:
+        classes.append("flowdash-provenance-warning")
     return pmui.Chip(
         label=provenance.label,
         icon=icon,
@@ -150,12 +156,26 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
         size="small",
         variant="outlined",
         description=provenance.detail or None,
-        css_classes=[
-            "flowdash-provenance-chip",
-            f"flowdash-provenance-{(provenance.kind or 'other').replace(' ', '-')}",
-        ],
+        css_classes=classes,
         **params,
     )
+
+
+#: The quiet look of a warning's chip outside tiles: its icon in the warning color, its label as text.
+WARNING_CHIP_SX = {
+    "border": "none",
+    "backgroundColor": "transparent",
+    "color": "text.secondary",
+    "cursor": "default",
+    "& .MuiChip-label": {"px": 0},
+    "& .MuiChip-icon": {"color": "warning.main", "ml": 0, "mr": "4px"},
+}
+
+
+def warning_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
+    """Return the chip of a provenance that warns about the numbers, e.g. a row limit, in the warning color."""
+    params.setdefault("sx", WARNING_CHIP_SX)
+    return provenance_chip(provenance, **params)
 
 
 def provenance_line(provenance: Provenance) -> Viewable:

@@ -15,7 +15,11 @@ A component reports where its numbers come from by defining
 or through others, shows the nearest one's label: a chip on its tile while
 the dashboard is edited (and in view mode when the editor's
 ``provenance_labels`` is on), under the sidecar's header and first in "How
-was this made?".
+was this made?". A provenance whose ``level`` is ``"warning"``, e.g. one
+saying a row limit cut the numbers, is a warning: every view downstream of
+it shows it, past nearer labels, in view mode too whatever
+``provenance_labels`` says, and reports and their exports add it to the
+node's caption.
 
 ``via`` holds the edges the numbers travel along from the reporting node
 to the view asking, nearest the reporting node first, each ``{"from",
@@ -52,7 +56,11 @@ PROVENANCE_HOOK = "__flowdash_provenance__"
 #: edited (editable, not read only, not previewed), ``"view"`` otherwise.
 MODES = ("edit", "view")
 
+#: The levels of a :class:`Provenance`: ``"warning"`` is shown to every viewer.
+LEVELS = ("info", "warning")
+
 __all__ = [
+    "LEVELS",
     "MODES",
     "PROVENANCE_HOOK",
     "NodeAction",
@@ -77,7 +85,27 @@ class Provenance:
     kind: str = ""
     """What kind of provenance it is, e.g. "metric" or "ad hoc", for styling and tests."""
     icon: str | None = None
-    """A Material icon name for the chip."""
+    """A Material icon name for the chip, ``"warning"`` by default for a warning."""
+    level: t.Literal["info", "warning"] = "info"
+    """``"warning"`` if it warns about the numbers, e.g. that a row limit cut them, which every viewer is shown."""
+
+    def __post_init__(self):  # noqa: D105
+        if self.level not in LEVELS:
+            raise ValueError(f"level must be one of {LEVELS}, got {self.level!r}")
+        if self.level == "warning" and not self.icon:
+            object.__setattr__(self, "icon", "warning")
+
+    @property
+    def warning(self) -> bool:
+        """Whether it warns about the numbers, see :attr:`level`."""
+        return self.level == "warning"
+
+    @property
+    def note(self) -> str:
+        """The label and detail as one line of text, e.g. for a caption in an export."""
+        if not self.detail:
+            return self.label
+        return f"{self.label.rstrip('.')}. {self.detail}"
 
 
 @dataclass(frozen=True)
@@ -410,11 +438,15 @@ def call_provenance_hook(
     if value is None or isinstance(value, Provenance):
         return value
     if isinstance(value, dict) and isinstance(value.get("label"), str):
-        return Provenance(
-            label=value["label"],
-            detail=str(value.get("detail") or ""),
-            kind=str(value.get("kind") or ""),
-            icon=value.get("icon"),
-        )
+        try:
+            return Provenance(
+                label=value["label"],
+                detail=str(value.get("detail") or ""),
+                kind=str(value.get("kind") or ""),
+                icon=value.get("icon"),
+                level=value.get("level") or "info",
+            )
+        except ValueError:
+            pass
     logger.warning("The provenance hook of %s returned %r", type(instance).__name__, value)
     return None

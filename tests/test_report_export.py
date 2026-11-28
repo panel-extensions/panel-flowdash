@@ -32,6 +32,7 @@ from panel_flowdash.export import (
     write,
 )
 from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
+from panel_flowdash.node_actions import Provenance
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -138,7 +139,36 @@ def vault(config):
     return "vault"
 
 
+@register(
+    page=False,
+    component=True,
+    title="Capped",
+    provides=[{"key": "frame", "type": "DataFrame"}],
+)
+class capped(pn.viewable.Viewer):
+    """Rows that a run may cut at a row limit, which it then warns about."""
+
+    cut = param.Boolean(default=False)
+
+    @param.output(param.DataFrame)
+    def frame(self):
+        return pd.DataFrame({"region": ["R0", "R1"], "amount": [1.0, 2.0]})
+
+    def __flowdash_provenance__(self):
+        if not self.cut:
+            return None
+        return {
+            "label": "First 2 rows",
+            "detail": "The run kept only the first 2 rows.",
+            "level": "warning",
+        }
+
+    def __panel__(self):
+        return pn.pane.Markdown("capped")
+
+
 COMPONENTS = {
+    "E/capped": capped,
     "E/sales": sales,
     "E/bars": bars,
     "E/leak": leak,
@@ -324,6 +354,114 @@ class TestDocument:
         file = await export_report_async(editor, "md", timeout=2)
         assert file.filename == "Sales_review.md"
         assert file.data.decode().startswith("# Sales review")
+
+
+CAPPED = Provenance(
+    "First 100,000 rows",
+    "The analysis ran on only the first 100,000 rows of its input.",
+    "capped",
+    level="warning",
+)
+
+CAPPED_DOC = """\
+flowdash: 1
+title: Capped
+nodes:
+  rows: {component: E/capped, position: [0, 0]}
+  bars: {component: E/bars, position: [300, 0]}
+edges:
+- {from: rows.frame, to: bars.frame}
+layout:
+  tiles:
+  - {node: bars}
+report:
+  title: Capped review
+  blocks:
+  - node: bars
+"""
+
+
+def _report_warnings(editor):
+    return [
+        o
+        for o in editor.report_view._blocks.select()
+        if "fd-report-provenance-warning" in getattr(o, "css_classes", [])
+    ]
+
+
+@pytest.fixture
+def capped(editor, monkeypatch):
+    """The dashboard, with the bars' numbers cut at a row limit and the KPI's from a metric."""
+    found = {"bars": CAPPED, "kpi": Provenance("Metric: revenue", "Revenue", "metric")}
+    monkeypatch.setattr(
+        editor, "_provenances", lambda iid: iter([(found[iid], iid)] if iid in found else [])
+    )
+    return editor
+
+
+class TestWarningProvenance:
+    NOTE = "Warning: First 100,000 rows. The analysis ran on only the first 100,000 rows"
+
+    def test_a_warning_joins_the_caption_and_other_provenance_does_not(self, capped):
+        document = build_document(capped)
+        chart = next(b for b in document.walk() if isinstance(b, Chart))
+        assert chart.caption.startswith("The first five regions. " + self.NOTE)
+        assert not any("Metric: revenue" in getattr(b, "markdown", "") for b in document.walk())
+
+    def test_html_and_markdown_exports_say_it(self, capped):
+        assert self.NOTE in export_report(capped, "html").data.decode()
+        assert self.NOTE in export_report(capped, "md").data.decode()
+
+    def test_the_report_view_captions_it(self, capped):
+        capped.editable = False
+        capped.surface = "report"
+        warnings = [
+            o
+            for o in capped.report_view._blocks.select()
+            if "fd-report-provenance-warning" in getattr(o, "css_classes", [])
+        ]
+        assert len(warnings) == 1
+        chip, detail = warnings[0].objects
+        assert chip.label == "First 100,000 rows" and chip.icon == "warning"
+        assert chip.sx["& .MuiChip-icon"]["color"] == "warning.main"
+        assert "first 100,000 rows of its input" in detail.object
+
+    @pytest.fixture
+    def cut(self):
+        editor = _editor()
+        editor.new_dashboard("Capped")
+        editor.import_dashboard(CAPPED_DOC)
+        editor.editable = False
+        editor.surface = "report"
+        yield editor
+        editor.dispose()
+
+    def test_the_report_rebuilds_when_a_run_comes_to_warn(self, cut, monkeypatch):
+        view = cut.report_view
+        assert _report_warnings(cut) == []
+        syncs = []
+        sync = view.sync
+        monkeypatch.setattr(view, "sync", lambda: (syncs.append(1), sync())[1])
+        # A refresh that changes no warning leaves the report as it is.
+        cut.refresh_provenance(["rows"])
+        assert syncs == []
+        cut._component_instances["rows"].cut = True
+        cut.refresh_provenance(["rows"])
+        assert len(syncs) == 1
+        (warning,) = _report_warnings(cut)
+        assert warning.objects[0].label == "First 2 rows"
+        cut.refresh_provenance()
+        assert len(syncs) == 1
+        assert "Warning: First 2 rows. The run kept only the first 2 rows." in (
+            export_report(cut, "md").data.decode()
+        )
+
+    def test_a_restricted_node_shows_no_warning(self, cut, monkeypatch):
+        cut._component_instances["rows"].cut = True
+        monkeypatch.setattr(type(cut), "_node_restricted", lambda self, iid: iid == "bars")
+        cut.report_view.sync()
+        assert _report_warnings(cut) == []
+        assert "First 2 rows" not in export_report(cut, "md").data.decode()
 
 
 class TestHelpers:

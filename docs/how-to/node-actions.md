@@ -110,9 +110,47 @@ A view shows the label of the nearest node up its inputs that reports one:
 as a chip on its tile and above it in the top bar or sidebar while the
 dashboard is edited, under the sidecar's header, and first in "How was this
 made?". The `detail` shows on hover. View mode and preview show no chip
-unless the editor's `provenance_labels` is on. A node that returns None
-passes the question on to its own inputs, so return None where your label
-would be noise, e.g. on rows a chart reads rather than a single number.
+unless the editor's `provenance_labels` is on or the label is a warning
+(see below). A node that returns None passes the question on to its own
+inputs, so return None where your label would be noise, e.g. on rows a
+chart reads rather than a single number.
+
+### Warnings
+
+A label that warns about the numbers, e.g. that a row limit cut them, has
+the `"warning"` level:
+
+```python
+Provenance(
+    "First 100,000 rows",
+    "The analysis ran on only the first 100,000 rows of its input.",
+    kind="capped",
+    level="warning",
+)
+```
+
+A hook that returns a dict sets `"level": "warning"` in it. A warning's
+icon is `"warning"` unless you give another one.
+
+A warning is shown to everyone who sees the view, so view mode shows it
+too, whatever `provenance_labels` says. A label holds only up to the next
+node that reports one, but a warning holds for everything computed from
+the numbers it is about, so every view downstream shows the nearest
+warning up its inputs even when a nearer node reports a plain label, e.g.
+a chart of an aggregate labelled "Derived" of a capped analysis. While the
+dashboard is edited such a view shows both.
+
+On a tile the warning shows its icon and short label in the warning color,
+cut short with an ellipsis, or only the icon on a tile narrower than 240
+pixels; a click or tap, keyboard focus or hover shows the `detail`, and
+screen readers announce it as "Warning: <label>". Keep the label short.
+A report adds it to the node's caption, and so do its HTML, Markdown, Word,
+notebook and PDF exports. Only the level makes a label a warning; `kind`
+and `icon` stay free for your own styling and tests (the note has the
+classes `flowdash-provenance-warning` and `flowdash-provenance-<kind>`).
+Return a warning only while it holds, and call the editor's
+`refresh_provenance()` when that changes outside a dashboard edit, e.g.
+after a run.
 
 ### Labels through edges
 

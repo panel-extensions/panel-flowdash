@@ -61,6 +61,7 @@ from panel_flowdash.ui.report_editing import (
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.node_actions import Provenance
     from panel_flowdash.turns import DashboardTurn
 
 logger = logging.getLogger(__name__)
@@ -499,6 +500,8 @@ class ReportView(Viewer):
         # The wrappers of node views, kept while they show the same view, so a rebuild
         # does not render them again.
         self._wrappers: dict[tuple, Viewable] = {}
+        # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
+        self._warnings: dict[str, Provenance | None] = {}
         self._control_wrappers: dict[str, pn.Column] = {}
         # Text blocks and the filters line, refilled when an output they read changes.
         self._texts: list[tuple[pn.pane.HTML, str]] = []
@@ -711,6 +714,9 @@ class ReportView(Viewer):
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
+        # A node's provenance can come to warn about its numbers after a run, which its caption
+        # says. The view lives as long as the editor, so the listener is never removed.
+        editor._provenance_listeners.append(self._on_provenance)
 
     def __panel__(self):
         """Render the view."""
@@ -756,6 +762,22 @@ class ReportView(Viewer):
             self.sync()
 
         doc.add_timeout_callback(run, _COALESCE_MS)
+
+    def _on_provenance(self, only: set[str] | None):
+        """Rebuild the report if the warning of a node it shows changed, e.g. after a run."""
+        if not self.shown:
+            return
+        nodes = self._warnings if only is None else [n for n in only if n in self._warnings]
+        if any(self._node_warning(n) != self._warnings[n] for n in nodes):
+            self.schedule()
+
+    def _node_warning(self, instance_id: str) -> Provenance | None:
+        """Return the warning a node's caption shows: none under a placeholder, as in the export."""
+        editor = self.editor
+        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or "placeholder" in item or editor._node_restricted(instance_id):
+            return None
+        return editor.provenance_warning(instance_id)
 
     def _schedule_values(self, *_events):
         if not self.shown:
@@ -816,6 +838,7 @@ class ReportView(Viewer):
         self._contents_items: list[dict] = []
         self._anchor = 0
         self._used: set[str] = set()
+        self._warnings = {}
         self._refs: list[tuple[str, str]] = []
         items = {item["instance_id"]: item for item in editor._tile_items}
         body_nodes = {b["node"] for b in resolved.blocks if "node" in b}
@@ -1078,6 +1101,7 @@ class ReportView(Viewer):
             return None
         self._used.add(instance_id)
         caption = block.get("caption")
+        warning = self._warnings[instance_id] = self._node_warning(instance_id)
         kind = editor._tile_box(item).kind
         table = self._shows_table(item, block)
         framed = (
@@ -1094,6 +1118,7 @@ class ReportView(Viewer):
             table,
             framed,
             caption,
+            warning,
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
         )
@@ -1109,6 +1134,8 @@ class ReportView(Viewer):
             objects.append(
                 text_typography(caption, variant="body2", margin=0, sx={"color": "text.secondary"})
             )
+        if warning is not None:
+            objects.append(self._warning(warning))
         classes = ["fd-report-node", f"fd-report-{kind}"]
         if framed:
             wrapper = pmui.Paper(
@@ -1125,6 +1152,24 @@ class ReportView(Viewer):
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
         return wrapper
+
+    def _warning(self, provenance: Provenance) -> Viewable:
+        """Return the caption line of a node whose provenance warns about its numbers, e.g. a row limit."""
+        from panel_flowdash.ui.provenance import warning_chip
+
+        objects: list[Viewable] = [warning_chip(provenance)]
+        if provenance.detail:
+            objects.append(
+                text_typography(
+                    provenance.detail, variant="body2", margin=0, sx={"color": "text.secondary"}
+                )
+            )
+        return pn.Column(
+            *objects,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["fd-report-provenance-warning"],
+        )
 
     def _node_body(self, item: dict, block: dict, kind: str, table: bool) -> tuple[Viewable, str]:
         editor = self.editor

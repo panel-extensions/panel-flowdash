@@ -487,7 +487,7 @@ class ControlsBar(Viewer):
             note = pn.Row(
                 margin=(0, 0, 0, 10), visible=False, css_classes=["fd-control-provenance"]
             )
-            self._provenance[instance_id] = (None, note)
+            self._provenance[instance_id] = ((None, None), note)
             wrapper = pn.Column(
                 self._handle(key),
                 note,
@@ -502,19 +502,21 @@ class ControlsBar(Viewer):
         return wrapper
 
     def _sync_note(self, instance_id: str):
-        from panel_flowdash.ui.provenance import provenance_chip
+        from panel_flowdash.ui.provenance import provenance_chip, warning_chip
 
         shown, note = self._provenance.get(instance_id, (None, None))
         if note is None:
             return
-        editor = self.editor
-        found = editor.node_provenance(instance_id) if editor._provenance_shown() else None
-        provenance = found[0] if found is not None else None
-        if provenance == shown:
+        notes = self.editor._provenance_notes(instance_id)
+        if notes == shown:
             return
-        self._provenance[instance_id] = (provenance, note)
-        note[:] = [] if provenance is None else [provenance_chip(provenance)]
-        note.visible = provenance is not None
+        self._provenance[instance_id] = (notes, note)
+        label, warning = notes
+        chips = [] if label is None else [provenance_chip(label)]
+        if warning is not None:
+            chips.append(warning_chip(warning))
+        note[:] = chips
+        note.visible = bool(chips)
 
     def sync_provenance(self, only: t.Collection[str] | None = None):
         """Show or hide each component's provenance chip, or those of *only*, after an edit or a change of mode."""
