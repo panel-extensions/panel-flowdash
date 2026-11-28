@@ -136,6 +136,34 @@ def test_a_recorded_run_replaces_its_projection_and_streams(editor):
     assert feed.state.runs["run-2"].status == "finished"
 
 
+def test_a_refused_step_keeps_its_retry_note_when_the_feed_is_rebuilt(editor):
+    from panel_flowdash.agent.steps import RETRIED
+
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    assert feed.chat is not None
+    runner.state.apply_many(
+        [
+            ev.RunStarted(run_id="run-2", agent_name="Assistant"),
+            ev.ToolCallStart(tool_call_id="c1", tool_name="remove_node", run_id="run-2"),
+            ev.ToolCallArgs(tool_call_id="c1", delta='{"name": "double"}', run_id="run-2"),
+            ev.ToolCallEnd(tool_call_id="c1", run_id="run-2"),
+            ev.ToolCallResult(tool_call_id="c1", content="Refused: not yet.", run_id="run-2"),
+            ev.ToolCallStart(tool_call_id="c2", tool_name="remove_node", run_id="run-2"),
+            ev.ToolCallArgs(tool_call_id="c2", delta='{"name": "double"}', run_id="run-2"),
+            ev.ToolCallEnd(tool_call_id="c2", run_id="run-2"),
+            ev.ToolCallResult(tool_call_id="c2", content="Removed double.", run_id="run-2"),
+            ev.RunFinished(run_id="run-2"),
+        ]
+    )
+    assert feed.state.tool_calls["c1"].error == f"Refused: not yet.\n{RETRIED}"
+    old = feed.state.tool_calls["c1"]
+    feed._rebuild(*feed.project())
+    assert feed.state.tool_calls["c1"] is not old
+    assert feed.state.tool_calls["c1"].error == f"Refused: not yet.\n{RETRIED}"
+    assert feed.state.tool_calls["c2"].status == "success"
+
+
 def test_runs_recorded_while_hidden_show_once_the_feed_is(editor):
     runner = _Runner()
     feed = editor.explore_feed

@@ -50,6 +50,8 @@ from panel_flowdash.mcp import (
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.value_text import error_text
 
+from .steps import REFUSED
+
 logger = logging.getLogger(__name__)
 
 
@@ -124,7 +126,7 @@ class _AuthorizedWrapperToolset(WrapperToolset[t.Any]):
         tool: ToolsetTool[t.Any],
     ) -> t.Any:
         if not _safe_authorize(self.authorize, name):
-            return f"Refused: you are not authorized to use tool {name!r}."
+            return f"{REFUSED} you are not authorized to use tool {name!r}."
         inner_tool = replace(tool, toolset=self.wrapped)
         return await self.wrapped.call_tool(name, tool_args, ctx, inner_tool)
 
@@ -365,7 +367,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
         tool: ToolsetTool[t.Any],
     ) -> t.Any:
         if self._authorize is not None and not _safe_authorize(self._authorize, name):
-            return f"Refused: you are not authorized to use tool {name!r}."
+            return f"{REFUSED} you are not authorized to use tool {name!r}."
         if self._unavailable is not None or self._wrapped is None:
             return f"MCP server {self.config.name!r} is unavailable: {self._unavailable}"
         parsed = parse_mcp_tool_name(name)
