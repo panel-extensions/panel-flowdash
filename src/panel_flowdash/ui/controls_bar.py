@@ -277,7 +277,7 @@ class ControlsBar(Viewer):
         )
         self._side = False
         self._shown: list[pn.Column] = []
-        self.editor.param.watch(lambda _event: self.sync(), ["controls_bar", "fullscreen"])
+        self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
 
     @property
     def uid(self) -> str:

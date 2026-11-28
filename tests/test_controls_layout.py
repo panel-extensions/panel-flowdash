@@ -84,3 +84,13 @@ def test_tiles_keep_their_models_across_mode_changes(position):
     ):
         editor.param.update(**change)
         assert models() == before, change
+
+
+def test_the_controls_follow_controls_bar_and_fullscreen_changed_in_one_update():
+    editor = _editor(mode="dashboard")
+    controls = editor._view_controls
+    assert controls.visible
+    editor.param.update(controls_bar=False, fullscreen=False)
+    assert not controls.visible
+    editor.param.update(controls_bar=True, fullscreen=True)
+    assert controls.visible
