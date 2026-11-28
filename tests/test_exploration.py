@@ -1222,3 +1222,53 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
     assert len(editor.edit_history.versions) == versions + 1
     assert "a3:" in editor.edit_history.versions[-1].value
     assert editor.undo() and _nodes(editor) == before
+
+
+@pytest.mark.parametrize("viewing", [False, True], ids=["layout-tab", "view-mode"])
+async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout(
+    store, monkeypatch, viewing
+):
+    from contextlib import nullcontext
+
+    from panel_flowdash.editor import FlowDash
+
+    calls = [("add_node", {"component": "T/doubler", "name": "a0"})]
+    calls.append(("connect", {"source": "d28.doubled", "target": "a0.value"}))
+    for i in range(1, 4):
+        calls.append(("add_node", {"component": "T/doubler", "name": f"a{i}"}))
+        calls.append(("connect", {"source": f"a{i - 1}.doubled", "target": f"a{i}.value"}))
+    rebuild = FlowDash._rebuild_tile_grid
+
+    async def add(held):
+        app, _ = _large(store, monkeypatch, _agent(*calls), nodes=30, tiles=10, edits=5)
+        session, editor = app._agent_session, app._editor
+        await session.explore_runner.run("Deeper")
+        editor.mode = "dashboard"
+        if viewing:
+            editor.editable = False
+        if not held:
+            monkeypatch.setattr(editor, "_holding_tile_grid", nullcontext)
+        rebuilds = []
+
+        def counted(self):
+            if not self._grid_holds:
+                rebuilds.append(self)
+            return rebuild(self)
+
+        monkeypatch.setattr(FlowDash, "_rebuild_tile_grid", counted)
+        if viewing:
+            await editor.explore_feed._add_to_dashboard(
+                exploration=session.explore_runner.run_id, node="a3"
+            )
+        else:
+            await session.add_answer(session.explore_runner.run_id, "a3")
+        monkeypatch.setattr(FlowDash, "_rebuild_tile_grid", rebuild)
+        assert editor.editable and _nodes(editor)[-4:] == ["a0", "a1", "a2", "a3"]
+        return len(rebuilds), editor.layout, editor._tile_grid.layout
+
+    count, layout, grid = await add(held=True)
+    unheld, *expected = await add(held=False)
+    # One rebuild per added node, one as the waiting tiles are laid out and one as the answer's tile shows.
+    assert unheld >= 6
+    assert count == 1
+    assert [layout, grid] == expected

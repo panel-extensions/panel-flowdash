@@ -911,7 +911,8 @@ class ExplorationOps(DashboardOps):
             # The writes do not yield, so the version is taken once, when the turn ends.
             with editor._history.batched():
                 try:
-                    with agent_edits(run, question):
+                    # The tile grid too is rebuilt once, as the writes end, within the turn.
+                    with agent_edits(run, question), editor._holding_tile_grid():
                         name = self._write(exploration, plan, node, dashboard_id)
                 except BaseException:
                     if _open_id(editor) == dashboard_id:
