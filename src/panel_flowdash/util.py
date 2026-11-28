@@ -52,10 +52,11 @@ def is_failure(value: t.Any) -> bool:
 _dialogs: weakref.WeakKeyDictionary[Document, pmui.Dialog] = weakref.WeakKeyDictionary()
 # Under threaded Panel two callbacks of one session may ask for the dialog at once.
 _dialogs_lock = threading.Lock()
-# The ``open`` watcher of the confirmation a dialog shows, until it is answered or replaced.
-_confirmations: weakref.WeakKeyDictionary[pmui.Dialog, param.parameterized.Watcher] = (
-    weakref.WeakKeyDictionary()
-)
+# The ``open`` watcher of the confirmation a dialog shows, until it is answered or replaced,
+# and the function that cancels it when another dialog replaces it.
+_confirmations: weakref.WeakKeyDictionary[
+    pmui.Dialog, tuple[param.parameterized.Watcher, Callable[[], None]]
+] = weakref.WeakKeyDictionary()
 
 
 def is_async_gen(obj: t.Any) -> bool:
@@ -348,10 +349,20 @@ def notify(
 def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
     with _dialogs_lock:
         current = _confirmations.get(dialog)
-        if current is None or (watcher is not None and current is not watcher):
+        if current is None or (watcher is not None and current[0] is not watcher):
             return
         del _confirmations[dialog]
-    dialog.param.unwatch(current)
+    dialog.param.unwatch(current[0])
+
+
+def _replace_confirmation(dialog: pmui.Dialog) -> None:
+    """Cancel the confirmation *dialog* shows, if any, because something replaces it."""
+    with _dialogs_lock:
+        current = _confirmations.pop(dialog, None)
+    if current is not None:
+        watcher, withdraw = current
+        dialog.param.unwatch(watcher)
+        withdraw()
 
 
 def page_dialog() -> pmui.Dialog | None:
@@ -414,7 +425,7 @@ def open_dialog(
     dialog = _session_dialog(title)
     if dialog is None:
         return
-    _forget_confirmation(dialog)
+    _replace_confirmation(dialog)
     dialog.param.update(
         title=title,
         objects=[content],
@@ -458,7 +469,8 @@ def confirm(
     and ``on_cancel`` is called with the change event of the dialog's ``open``.
 
     Replacing the dialog (another :func:`open_dialog` or :func:`confirm`) before
-    the user answers drops the question without calling either handler.
+    the user answers also counts as *Cancel*: ``on_cancel`` is called with
+    ``None``, and the dialog keeps showing what replaced it.
 
     Outside a served session a warning is logged and neither handler runs.
 
@@ -471,8 +483,9 @@ def confirm(
     on_confirm
         Called with the click event after the dialog has closed.
     on_cancel
-        Called with the click event after the dialog has closed, or with the
-        ``open`` event when it closed without an answer.
+        Called with the click event after the dialog has closed, with the
+        ``open`` event when it closed without an answer, or with ``None`` when
+        another dialog replaced it.
     confirm_label, cancel_label
         Button labels.
     width
@@ -488,36 +501,48 @@ def confirm(
     answered = threading.Lock()
     watcher = None
 
-    def claim() -> bool:
+    def claim(close: bool) -> bool:
         if not answered.acquire(blocking=False):
             return False
         _forget_confirmation(dialog, watcher)
-        dialog.open = False
+        # A scheduled answer to a close runs later, when the dialog may show something else.
+        if close:
+            dialog.open = False
         return True
 
-    def answer_with(handler, when=lambda _event: True):
+    def answer_with(handler, when=lambda _event: True, close=True):
         # Panel only schedules a watcher that is itself a coroutine function.
         if handler is not None and is_coroutine(handler):
 
             async def answer(event):
-                if when(event) and claim():
+                if when(event) and claim(close):
                     await handler(event)
 
         else:
 
             def answer(event):
-                if when(event) and claim() and handler is not None:
+                if when(event) and claim(close) and handler is not None:
                     handler(event)
 
         return answer
 
+    def withdraw():
+        if not answered.acquire(blocking=False) or on_cancel is None:
+            return
+        if is_coroutine(on_cancel):
+            param.parameterized.async_executor(partial(on_cancel, None))
+        else:
+            on_cancel(None)
+
     cancel.on_click(answer_with(on_cancel))
     accept.on_click(answer_with(on_confirm))
 
-    _forget_confirmation(dialog)
-    watcher = dialog.param.watch(answer_with(on_cancel, lambda event: not event.new), "open")
+    _replace_confirmation(dialog)
+    watcher = dialog.param.watch(
+        answer_with(on_cancel, lambda event: not event.new, close=False), "open"
+    )
     with _dialogs_lock:
-        _confirmations[dialog] = watcher
+        _confirmations[dialog] = (watcher, withdraw)
     dialog.param.update(
         title=title,
         objects=[] if content is None else [content],

@@ -250,23 +250,100 @@ class TestConfirm:
 
         assert len(seen) == 1
 
-    def test_replacing_an_open_confirmation_drops_the_question(self, doc):
+    def test_replacing_an_open_confirmation_cancels_it(self, doc):
         seen = []
         confirm("Save?", on_confirm=seen.append, on_cancel=seen.append)
         open_dialog("Details", "body")
 
-        assert page_dialog().title == "Details"
+        dialog = page_dialog()
+        assert seen == [None]
+        assert (dialog.title, dialog.open) == ("Details", True)
         close_dialog()
-        assert seen == []
+        assert seen == [None]
 
     def test_a_replaced_confirmation_cannot_cancel_its_successor(self, doc):
         seen = []
         confirm("Save?", on_confirm=seen.append, on_cancel=lambda _event: seen.append("first"))
         confirm("Apply?", on_confirm=seen.append, on_cancel=lambda _event: seen.append("second"))
+        assert seen == ["first"]
+        assert page_dialog().open is True
 
         close_dialog()
 
-        assert seen == ["second"]
+        assert seen == ["first", "second"]
+
+    def test_a_replaced_confirmation_ignores_its_buttons(self, doc):
+        seen = []
+        confirm("Save?", on_confirm=lambda _event: seen.append("confirm"), on_cancel=seen.append)
+        old = _button(page_dialog(), "Confirm")
+        open_dialog("Details", "body")
+
+        _click(old)
+
+        assert seen == [None]
+        assert page_dialog().open is True
+
+    async def test_a_replaced_confirmation_schedules_a_coroutine_cancel(self, doc):
+        seen = []
+        dialog = page_dialog()
+
+        async def on_cancel(event):
+            seen.append((event, dialog.title, dialog.open))
+
+        confirm("Save?", on_confirm=lambda _event: None, on_cancel=on_cancel)
+        open_dialog("Details", "body")
+        await async_wait_until(lambda: bool(seen))
+
+        assert seen == [(None, "Details", True)]
+        assert dialog.open is True
+
+    async def test_a_waiting_apply_is_answered_when_replaced(self, doc):
+        """Code awaiting the answer, as the history's "Apply version N?" does, does not hang."""
+        answer = asyncio.get_running_loop().create_future()
+        confirm(
+            "Apply version 1?",
+            on_confirm=lambda _event: answer.set_result(True),
+            on_cancel=lambda _event: answer.set_result(False),
+        )
+        open_dialog("Details", "body")
+
+        assert await asyncio.wait_for(answer, 1) is False
+
+    async def test_a_coroutine_cancel_does_not_close_a_dialog_opened_in_the_same_tick(self, doc):
+        seen = []
+        dialog = page_dialog()
+
+        async def on_cancel(event):
+            seen.append(event)
+
+        confirm("Save?", on_confirm=lambda _event: None, on_cancel=on_cancel)
+        close_dialog()
+        open_dialog("Details", "body")
+        await async_wait_until(lambda: bool(seen))
+        await asyncio.sleep(0.05)
+
+        assert len(seen) == 1
+        assert (dialog.title, dialog.open) == ("Details", True)
+
+    async def test_a_coroutine_cancel_does_not_close_a_confirmation_opened_in_the_same_tick(
+        self, doc
+    ):
+        seen = []
+        dialog = page_dialog()
+
+        async def on_cancel(event):
+            seen.append("first")
+
+        confirm("Save?", on_confirm=lambda _event: None, on_cancel=on_cancel)
+        close_dialog()
+        confirm("Apply?", on_confirm=seen.append, on_cancel=lambda _event: seen.append("second"))
+        await async_wait_until(lambda: bool(seen))
+        await asyncio.sleep(0.05)
+
+        assert seen == ["first"]
+        assert (dialog.title, dialog.open) == ("Apply?", True)
+        close_dialog()
+        assert seen == ["first", "second"]
 
     def test_a_handler_may_open_the_next_dialog(self, doc):
         confirm("Save?", on_confirm=lambda _event: open_dialog("Saved", "done"))
