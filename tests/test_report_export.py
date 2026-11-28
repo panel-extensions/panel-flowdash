@@ -32,6 +32,7 @@ from panel_flowdash.export import (
     write,
 )
 from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
+from panel_flowdash.node_actions import Provenance
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -324,6 +325,51 @@ class TestDocument:
         file = await export_report_async(editor, "md", timeout=2)
         assert file.filename == "Sales_review.md"
         assert file.data.decode().startswith("# Sales review")
+
+
+CAPPED = Provenance(
+    "First 100,000 rows",
+    "The analysis ran on only the first 100,000 rows of its input.",
+    "capped",
+    "warning",
+)
+
+
+@pytest.fixture
+def capped(editor, monkeypatch):
+    """The dashboard, with the bars' numbers cut at a row limit and the KPI's from a metric."""
+    found = {"bars": CAPPED, "kpi": Provenance("Metric: revenue", "Revenue", "metric")}
+    monkeypatch.setattr(
+        editor, "node_provenance", lambda iid: (found[iid], iid) if iid in found else None
+    )
+    return editor
+
+
+class TestWarningProvenance:
+    NOTE = "Warning: First 100,000 rows. The analysis ran on only the first 100,000 rows"
+
+    def test_a_warning_joins_the_caption_and_other_provenance_does_not(self, capped):
+        document = build_document(capped)
+        chart = next(b for b in document.walk() if isinstance(b, Chart))
+        assert chart.caption.startswith("The first five regions. " + self.NOTE)
+        assert not any("Metric: revenue" in getattr(b, "markdown", "") for b in document.walk())
+
+    def test_html_and_markdown_exports_say_it(self, capped):
+        assert self.NOTE in export_report(capped, "html").data.decode()
+        assert self.NOTE in export_report(capped, "md").data.decode()
+
+    def test_the_report_view_captions_it(self, capped):
+        capped.editable = False
+        capped.surface = "report"
+        warnings = [
+            o
+            for o in capped.report_view._blocks.select()
+            if "fd-report-provenance-warning" in getattr(o, "css_classes", [])
+        ]
+        assert len(warnings) == 1
+        chip, detail = warnings[0].objects
+        assert chip.label == "First 100,000 rows" and chip.icon == "warning"
+        assert "first 100,000 rows of its input" in detail.object
 
 
 class TestHelpers:

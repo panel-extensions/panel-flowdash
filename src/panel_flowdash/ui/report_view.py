@@ -61,9 +61,20 @@ from panel_flowdash.ui.report_editing import (
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.node_actions import Provenance
     from panel_flowdash.turns import DashboardTurn
 
 logger = logging.getLogger(__name__)
+
+# The label of a provenance that warns about a node's numbers, as quiet as its caption.
+_WARNING_CHIP_SX = {
+    "border": "none",
+    "backgroundColor": "transparent",
+    "color": "text.secondary",
+    "cursor": "default",
+    "& .MuiChip-label": {"px": 0},
+    "& .MuiChip-icon": {"color": "warning.main", "ml": 0, "mr": "4px"},
+}
 
 #: The width of the document column, in pixels.
 COLUMN_WIDTH = 780
@@ -711,6 +722,8 @@ class ReportView(Viewer):
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
+        # A node's provenance can come to warn about its numbers after a run, which its caption says.
+        editor._provenance_listeners.append(self.schedule)
 
     def __panel__(self):
         """Render the view."""
@@ -1078,6 +1091,7 @@ class ReportView(Viewer):
             return None
         self._used.add(instance_id)
         caption = block.get("caption")
+        warning = editor.provenance_warning(instance_id)
         kind = editor._tile_box(item).kind
         table = self._shows_table(item, block)
         framed = (
@@ -1094,6 +1108,7 @@ class ReportView(Viewer):
             table,
             framed,
             caption,
+            warning,
             block.get("height"),
             tile_layout.tile_entry(editor, instance_id).get("height"),
         )
@@ -1109,6 +1124,8 @@ class ReportView(Viewer):
             objects.append(
                 text_typography(caption, variant="body2", margin=0, sx={"color": "text.secondary"})
             )
+        if warning is not None:
+            objects.append(self._warning(warning))
         classes = ["fd-report-node", f"fd-report-{kind}"]
         if framed:
             wrapper = pmui.Paper(
@@ -1125,6 +1142,24 @@ class ReportView(Viewer):
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
         return wrapper
+
+    def _warning(self, provenance: Provenance) -> Viewable:
+        """Return the caption line of a node whose provenance warns about its numbers, e.g. a row limit."""
+        from panel_flowdash.ui.provenance import provenance_chip
+
+        objects: list[Viewable] = [provenance_chip(provenance, sx=_WARNING_CHIP_SX)]
+        if provenance.detail:
+            objects.append(
+                text_typography(
+                    provenance.detail, variant="body2", margin=0, sx={"color": "text.secondary"}
+                )
+            )
+        return pn.Column(
+            *objects,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["fd-report-provenance-warning"],
+        )
 
     def _node_body(self, item: dict, block: dict, kind: str, table: bool) -> tuple[Viewable, str]:
         editor = self.editor

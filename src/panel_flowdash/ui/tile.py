@@ -118,6 +118,11 @@ _NOTE_SX = {
     },
     "& .MuiChip-icon": {"fontSize": 18, "color": "text.secondary", "m": 0},
 }
+# A warning, e.g. that a row limit cut the numbers, keeps the quiet icon in the warning color.
+_WARNING_NOTE_SX = {
+    **_NOTE_SX,
+    "& .MuiChip-icon": {**_NOTE_SX["& .MuiChip-icon"], "color": "warning.main"},
+}
 # A flex wrapper, so the chip is not laid out on a text line taller than itself.
 _NOTE_CSS = ".chip { display: flex; }"
 
@@ -451,8 +456,8 @@ class Tile(pn.Column):
         """Show where the view's numbers come from as a quiet chip before its filter notes, or none.
 
         *provenance* is a :class:`~panel_flowdash.node_actions.Provenance`
-        or None, and *shown* whether it is shown now (in edit mode, or as
-        the editor's ``provenance_labels`` says).
+        or None, and *shown* whether it is shown now (in edit mode, for a
+        warning, or as the editor's ``provenance_labels`` says).
         """
         provenance = provenance if shown else None
         if provenance == self._provenance:
@@ -464,7 +469,9 @@ class Tile(pn.Column):
             from panel_flowdash.ui.provenance import provenance_chip
 
             self._provenance_chip = provenance_chip(
-                provenance, sx=_NOTE_SX, stylesheets=[_NOTE_CSS]
+                provenance,
+                sx=_WARNING_NOTE_SX if provenance.warning else _NOTE_SX,
+                stylesheets=[_NOTE_CSS],
             )
         self._render_notes()
 

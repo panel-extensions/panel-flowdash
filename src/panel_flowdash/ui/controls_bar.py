@@ -342,8 +342,10 @@ class ControlsBar(Viewer):
         if note is None:
             return
         editor = self.editor
-        found = editor.node_provenance(instance_id) if editor._provenance_shown() else None
+        found = editor.node_provenance(instance_id)
         provenance = found[0] if found is not None else None
+        if not editor._provenance_shown(provenance):
+            provenance = None
         if provenance == shown:
             return
         self._provenance[instance_id] = (provenance, note)

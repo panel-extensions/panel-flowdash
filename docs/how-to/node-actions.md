@@ -110,9 +110,34 @@ A view shows the label of the nearest node up its inputs that reports one:
 as a chip on its tile and above it in the top bar or sidebar while the
 dashboard is edited, under the sidecar's header, and first in "How was this
 made?". The `detail` shows on hover. View mode and preview show no chip
-unless the editor's `provenance_labels` is on. A node that returns None
-passes the question on to its own inputs, so return None where your label
-would be noise, e.g. on rows a chart reads rather than a single number.
+unless the editor's `provenance_labels` is on or the label is a warning
+(see below). A node that returns None passes the question on to its own
+inputs, so return None where your label would be noise, e.g. on rows a
+chart reads rather than a single number.
+
+### Warnings
+
+A label that warns about the numbers, e.g. that a row limit cut them, uses
+the `"warning"` icon:
+
+```python
+Provenance(
+    "First 100,000 rows",
+    "The analysis ran on only the first 100,000 rows of its input.",
+    kind="capped",
+    icon="warning",
+)
+```
+
+A warning is shown to everyone who sees the view, so view mode shows it
+too, whatever `provenance_labels` says, with its icon in the warning color.
+A report adds it to the node's caption, and so do its HTML, Markdown, Word,
+notebook and PDF exports. Only the icon makes a label a warning; `kind`
+stays free for your own styling and tests (the chip has the class
+`flowdash-provenance-<kind>`, and a warning also `flowdash-provenance-warning`).
+Return a warning only while it holds, and call the editor's
+`refresh_provenance()` when that changes outside a dashboard edit, e.g.
+after a run.
 
 ### Labels through edges
 

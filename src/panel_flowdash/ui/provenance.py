@@ -143,6 +143,12 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     """Return a quiet chip with a node's provenance label, e.g. "Metric: capacity", and its detail on hover."""
     icon = provenance.icon or ("functions" if provenance.kind == "metric" else "calculate")
     params.setdefault("margin", 0)
+    classes = [
+        "flowdash-provenance-chip",
+        f"flowdash-provenance-{(provenance.kind or 'other').replace(' ', '-')}",
+    ]
+    if provenance.warning:
+        classes.append("flowdash-provenance-warning")
     return pmui.Chip(
         label=provenance.label,
         icon=icon,
@@ -150,10 +156,7 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
         size="small",
         variant="outlined",
         description=provenance.detail or None,
-        css_classes=[
-            "flowdash-provenance-chip",
-            f"flowdash-provenance-{(provenance.kind or 'other').replace(' ', '-')}",
-        ],
+        css_classes=classes,
         **params,
     )
 

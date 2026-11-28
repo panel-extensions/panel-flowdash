@@ -15,7 +15,10 @@ A component reports where its numbers come from by defining
 or through others, shows the nearest one's label: a chip on its tile while
 the dashboard is edited (and in view mode when the editor's
 ``provenance_labels`` is on), under the sidecar's header and first in "How
-was this made?".
+was this made?". A provenance whose ``icon`` is ``"warning"``, e.g. one
+saying a row limit cut the numbers, is shown in view mode too, whatever
+``provenance_labels`` says, and in reports and their exports as part of
+the node's caption.
 
 ``via`` holds the edges the numbers travel along from the reporting node
 to the view asking, nearest the reporting node first, each ``{"from",
@@ -77,7 +80,19 @@ class Provenance:
     kind: str = ""
     """What kind of provenance it is, e.g. "metric" or "ad hoc", for styling and tests."""
     icon: str | None = None
-    """A Material icon name for the chip."""
+    """A Material icon name for the chip; ``"warning"`` marks a :attr:`warning`."""
+
+    @property
+    def warning(self) -> bool:
+        """Whether it warns about the numbers, e.g. that a row limit cut them, which every viewer is shown."""
+        return self.icon == "warning"
+
+    @property
+    def note(self) -> str:
+        """The label and detail as one line of text, e.g. for a caption in an export."""
+        if not self.detail:
+            return self.label
+        return f"{self.label.rstrip('.')}. {self.detail}"
 
 
 @dataclass(frozen=True)

@@ -21,6 +21,8 @@ class Measured(Viewer):
 
     label = param.String(default="Metric: capacity")
 
+    icon = param.String(default=None, allow_None=True)
+
     @param.output(param.Number)
     def value(self):
         return 1.0
@@ -28,7 +30,12 @@ class Measured(Viewer):
     def __flowdash_provenance__(self):
         if not self.label:
             return None
-        return {"label": self.label, "detail": "Installed capacity", "kind": "metric"}
+        return {
+            "label": self.label,
+            "detail": "Installed capacity",
+            "kind": "metric",
+            "icon": self.icon,
+        }
 
     def __panel__(self):
         return "measured"
@@ -180,6 +187,36 @@ def test_tiles_show_the_provenance_chip_in_edit_mode_and_in_view_mode_only_when_
     assert _chip_labels(tile) == []
     editor.provenance_labels = True
     assert _chip_labels(tile) == ["Metric: capacity"]
+
+
+def test_a_warning_provenance_is_shown_in_view_mode_without_provenance_labels(editor):
+    editor._rebuild_tile_grid()
+    tile = editor._inspect_tiles["card"]
+    editor.editable = False
+    assert not editor.provenance_labels
+    assert _chip_labels(tile) == []
+    source = editor._component_instances["source"]
+    source.param.update(label="First 100,000 rows", icon="warning")
+    editor.refresh_provenance(["source"])
+    assert _chip_labels(tile) == ["First 100,000 rows"]
+    chip = next(
+        o for o in tile.filter_notes.objects if "flowdash-provenance-chip" in o.css_classes
+    )
+    assert "flowdash-provenance-warning" in chip.css_classes
+    assert chip.description == "Installed capacity"
+    source.param.update(label="Metric: capacity", icon=None)
+    editor.refresh_provenance(["source"])
+    assert _chip_labels(tile) == []
+
+
+def test_only_the_warning_icon_makes_a_provenance_a_warning():
+    assert Provenance("First 10 rows", icon="warning").warning
+    assert not Provenance("Metric: capacity", kind="metric").warning
+    assert not Provenance("Odd", kind="warning", icon="error").warning
+    assert Provenance("First 10 rows.", "More were left out.").note == (
+        "First 10 rows. More were left out."
+    )
+    assert Provenance("First 10 rows").note == "First 10 rows"
 
 
 def test_the_sidecar_shows_the_provenance_under_its_header_and_follows_edits(editor):

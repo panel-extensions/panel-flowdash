@@ -78,3 +78,29 @@ def test_a_view_shows_the_provenance_chip_and_its_detail_while_laid_out(page):
     expect(chip).to_contain_text("Metric: capacity")
     chip.hover()
     expect(page.get_by_role("tooltip")).to_contain_text("Installed capacity")
+
+
+def test_a_view_shows_a_warning_provenance_in_view_mode(page):
+    def app():
+        editor = FlowDash({"T/measured": Measured}, notifications=False)
+        editor.add_component("T/measured", instance_id="capped", position=(0, 0))
+        editor.add_component("T/measured", instance_id="metric", position=(0, 200))
+        editor.add_component("Widgets/KPI", instance_id="cut", position=(320, 0))
+        editor.add_component("Widgets/KPI", instance_id="whole", position=(320, 200))
+        editor.connect("capped", "value", "cut", "value")
+        editor.connect("metric", "value", "whole", "value")
+        editor._component_instances["capped"].param.update(
+            label="First 100,000 rows", icon="warning"
+        )
+        editor.editable = False
+        return editor
+
+    serve_component(page, app)
+    # The capped node's own tile and the KPI it feeds; the metric's tiles show nothing.
+    warnings = page.locator(".flowdash-tile .flowdash-provenance-warning")
+    expect(warnings).to_have_count(2)
+    expect(page.locator(".flowdash-tile .flowdash-provenance-chip")).to_have_count(2)
+    warning = warnings.first
+    expect(warning).to_be_visible()
+    warning.hover()
+    expect(page.get_by_role("tooltip")).to_contain_text("Installed capacity")

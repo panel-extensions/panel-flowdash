@@ -1626,7 +1626,8 @@ class FlowDash(Viewer):
         Whether the views of nodes that report their provenance (see
         :mod:`panel_flowdash.node_actions`), e.g. "Metric: capacity" or "Ad
         hoc", show it as a chip in view mode too. While the dashboard is
-        edited the chip is always shown.""",
+        edited the chip is always shown, and so is a warning (a provenance
+        whose icon is "warning", e.g. that a row limit cut the numbers).""",
     )
 
     agent_state = param.ClassSelector(
@@ -3237,6 +3238,11 @@ class FlowDash(Viewer):
             frontier = upstream
         return None
 
+    def provenance_warning(self, instance_id: str) -> Provenance | None:
+        """Return the provenance of a node's numbers if it is a warning, which reports and exports caption."""
+        found = self.node_provenance(instance_id)
+        return found[0] if found is not None and found[0].warning else None
+
     def _provenance_edge(self, edge: dict[str, t.Any]) -> dict[str, t.Any]:
         names = self._node_name
         return {
@@ -3245,7 +3251,14 @@ class FlowDash(Viewer):
             "transform": copy.deepcopy(edge.get("transform") or []),
         }
 
-    def _provenance_shown(self) -> bool:
+    def _provenance_shown(self, provenance: Provenance | None = None) -> bool:
+        """Whether a tile shows *provenance* now.
+
+        In edit mode it does, and in view mode a warning does, and the rest as
+        ``provenance_labels`` says.
+        """
+        if provenance is not None and provenance.warning:
+            return True
         return self._action_mode() == "edit" or self.provenance_labels
 
     def later_turns(self, instance_id: str) -> list[DashboardTurn]:
@@ -3492,8 +3505,8 @@ class FlowDash(Viewer):
                 (a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)
             ],
         )
-        found = self.node_provenance(instance_id)
-        tile.set_provenance(found and found[0], self._provenance_shown())
+        provenance = found[0] if (found := self.node_provenance(instance_id)) else None
+        tile.set_provenance(provenance, self._provenance_shown(provenance))
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor

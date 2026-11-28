@@ -602,6 +602,11 @@ class _Builder:
         for b in blocks:
             if getattr(b, "node", None) is None and hasattr(b, "node"):
                 b.node = name
+        if (warning := editor.provenance_warning(instance_id)) is not None:
+            caption = caption.rstrip()
+            if caption and not caption.endswith((".", "!", "?")):
+                caption += "."
+            caption = " ".join(filter(None, [caption, f"Warning: {warning.note}"]))
         if caption:
             last = blocks[-1] if blocks else None
             if isinstance(last, (Chart, Table, Image)) and not last.caption:
