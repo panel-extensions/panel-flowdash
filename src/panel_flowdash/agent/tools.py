@@ -179,6 +179,8 @@ class FlowDashDeps:
     _question: str | None = field(default=None, repr=False)
     # Whether this request already made a dashboard from a template; one per request.
     _templated: bool = field(default=False, repr=False)
+    # The dashboards this agent made from a template, kept across requests.
+    _created: set[str] = field(default_factory=set, repr=False)
     #: Shared with the session's other agent, so only one request at a time edits a dashboard.
     edit_lock: AgentEditLock | None = field(default=None, repr=False)
     #: What this agent's requests are, for a request waiting on one, e.g. "the assistant's edit".
@@ -1361,6 +1363,27 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     return lines
 
 
+def unsaved_instructions(deps: FlowDashDeps) -> str:
+    """Return the line telling the model that a dashboard it created is not saved yet, or ``""``.
+
+    Making a dashboard from a template stores only the filled-in template;
+    the edits after it are unsaved changes, as on any dashboard.
+    """
+    current = deps.ops.editor.dashboard
+    if current is None or current.dashboard_id not in deps._created:
+        return ""
+    try:
+        if not unsaved_changes(deps.ops):
+            return ""
+    except Exception:
+        logger.exception("Could not tell whether the dashboard has unsaved changes")
+        return ""
+    return (
+        f"The dashboard you created, {current.title!r}, has unsaved changes. Say so in your "
+        "answer and offer to save it."
+    )
+
+
 async def _describe_save(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition:
@@ -1487,6 +1510,8 @@ async def new_dashboard_from_template(
     ops = deps.ops
     message = await ops.new_dashboard_from_template_async(template, bindings, title)
     deps._templated = True
+    if (created := _open_id(ops)) is not None:
+        deps._created.add(created)
     # The request goes on with the new dashboard: its pin and its edit lock move there.
     deps.repin()
     if deps.edit_lock is not None:

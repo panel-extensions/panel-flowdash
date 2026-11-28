@@ -68,7 +68,12 @@ def _serve_app(page, store, suffix, apps=None, **params):
             apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
+    routes = {
+        "/": factory,
+        "/components": factory,
+        "/dashboards": factory,
+        "/dash/[^/]+": factory,
+    }
     serve_component(page, routes, suffix=suffix)
 
 
@@ -137,6 +142,21 @@ def test_rail_navigates_and_marks_the_route(page):
     page.get_by_text("Building blocks for dashboards").wait_for()
     page.get_by_role("button", name="Home", exact=True).last.click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
+
+
+def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
+    store, _ = _store_with("Plant", "Depot")
+    _serve_app(page, store, "/", home_dashboard="Plant")
+
+    page.get_by_text("note tile").wait_for()
+    page.get_by_role("button", name="Dashboards", exact=True).first.click()
+
+    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    page.get_by_role("button", name="New dashboard").first.wait_for()
+    page.get_by_text("Depot").first.wait_for()
+    page.get_by_role("button", name="Home", exact=True).first.click()
+    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    page.get_by_text("note tile").wait_for()
 
 
 def test_launcher_has_no_empty_sidebar_toggle(page):
