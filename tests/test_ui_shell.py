@@ -399,6 +399,24 @@ class TestAppShell:
         assert app._shell._rail_buttons == buttons
         assert list(app._shell.rail) == objects
 
+    async def test_refresh_updates_menu_items_in_place(self, app):
+        reports = [SidebarItem(title="Q1", url="/reports/q1")]
+        app.add_section(
+            SidebarSection(
+                id="reports",
+                label="Reports",
+                icon="assessment",
+                items=lambda _ctx: list(reports),
+            )
+        )
+        buttons = dict(app._shell._rail_buttons)
+        objects = list(app._shell.rail)
+        reports.append(SidebarItem(title="Q2", url="/reports/q2"))
+        app.refresh_sections("reports")
+        assert app._shell._rail_buttons == buttons
+        assert list(app._shell.rail) == objects
+        assert [i["label"] for i in buttons["reports"].items] == ["Q1", "Q2"]
+
     async def test_refresh_rebuilds_the_rail_when_its_destinations_change(self, app):
         buttons = dict(app._shell._rail_buttons)
         _open(app)
