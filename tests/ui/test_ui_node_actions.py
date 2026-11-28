@@ -1,8 +1,13 @@
 """UI tests of node actions a library adds to the node menus, and the provenance chip of a view."""
 
+import param
 import pytest
 from panel.tests.util import wait_until
 
+from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.auth import resolve_identity
+from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.node_actions import NodeAction, register_node_action, unregister_node_action
 from tests.test_node_actions import Measured
@@ -101,13 +106,10 @@ def test_a_view_shows_a_warning_provenance_in_view_mode(page):
     expect(page.locator(".flowdash-tile .flowdash-provenance-chip")).to_have_count(0)
     note = page.get_by_role("button", name="Warning: First 100,000 rows").first
     expect(note).to_be_visible()
-    # Its label is text on the tile, in the warning color, and the icon is not announced.
+    # Its label is text on the tile and the icon is not announced.
     label = note.locator(".label")
     expect(label).to_be_visible()
     expect(label).to_have_text("First 100,000 rows")
-    assert note.evaluate("el => getComputedStyle(el).color") == note.locator(".mi").evaluate(
-        "el => getComputedStyle(el).color"
-    )
     expect(note.locator(".mi")).to_have_attribute("aria-hidden", "true")
     box = note.bounding_box()
     assert box["width"] >= 24 and box["height"] >= 24
@@ -155,3 +157,125 @@ def test_a_titled_tile_keeps_its_title_beside_a_warning(page):
     title = tile.locator(".flowdash-tile-header h6").first
     expect(title).to_have_text("KPI")
     assert title.bounding_box()["width"] >= 20
+
+
+# The contrast of an element's text against the background it is drawn on,
+# compositing translucent text and backgrounds up through shadow roots.
+_CONTRAST = """el => {
+  const rgba = (c) => {
+    const [r, g, b, a = 1] = c.match(/[\\d.]+/g).map(Number)
+    return [r, g, b, a]
+  }
+  const over = ([r, g, b, a], [R, G, B]) => [r * a + R * (1 - a), g * a + G * (1 - a), b * a + B * (1 - a)]
+  const layers = []
+  let node = el
+  while (node) {
+    if (node.nodeType === 1) {
+      const bg = rgba(getComputedStyle(node).backgroundColor)
+      if (bg[3] > 0) { layers.push(bg) }
+      if (bg[3] === 1) { break }
+    }
+    node = node.parentNode || node.host
+  }
+  let bg = [255, 255, 255]
+  for (const layer of layers.reverse()) { bg = over(layer, bg) }
+  const fg = over(rgba(getComputedStyle(el).color), bg)
+  const lum = (c) => {
+    const [r, g, b] = c.map((v) => {
+      v /= 255
+      return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
+    })
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+  }
+  const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x)
+  return (hi + 0.05) / (lo + 0.05)
+}"""
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+def test_a_warnings_label_reads_against_the_tile(page, dark):
+    import panel_material_ui as pmui
+
+    serve_component(page, lambda: pmui.Page(main=[_warning_app()], dark_theme=dark))
+    note = page.get_by_role("button", name="Warning: First 100,000 rows").first
+    label = note.locator(".label")
+    expect(label).to_be_visible()
+    assert label.evaluate(_CONTRAST) >= 4.5
+    # The icon keeps the warning color, which needs 3:1 as a graphic.
+    assert note.locator(".mi").evaluate(_CONTRAST) >= 3
+
+
+def test_a_second_click_closes_a_warning_while_hovering(page):
+    serve_component(page, _warning_app)
+    note = page.get_by_role("button", name="Warning: First 100,000 rows").first
+    tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
+    note.hover()
+    expect(tooltip).to_be_visible()
+    note.click()
+    expect(note).to_have_attribute("aria-expanded", "true")
+    note.click()
+    expect(tooltip).to_be_hidden()
+    expect(note).to_have_attribute("aria-expanded", "false")
+    # Pinned by a click it stays open once the pointer leaves.
+    note.click()
+    page.mouse.move(5, 5)
+    expect(tooltip).to_be_visible()
+
+
+def test_opening_a_warning_closes_the_one_open(page):
+    serve_component(page, _warning_app)
+    notes = page.get_by_role("button", name="Warning: First 100,000 rows")
+    expect(notes).to_have_count(2)
+    first, second = notes.nth(0), notes.nth(1)
+    first.click()
+    expect(first).to_have_attribute("aria-expanded", "true")
+    # Keyboard focus opens the next one, which closes the pinned one.
+    second.focus()
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Tab")
+    expect(second).to_have_attribute("aria-expanded", "true")
+    expect(first).to_have_attribute("aria-expanded", "false")
+    expect(page.get_by_role("tooltip").filter(has_text="Installed capacity")).to_have_count(1)
+
+
+class _Capped(Measured):
+    label = param.String(default="First 100,000 rows")
+
+    level = param.String(default="warning", allow_None=True)
+
+
+def test_escape_closes_a_pinned_warning_and_stays_in_edit_mode(page):
+    store = MemoryDashboardStore()
+    model = store.create_dashboard(resolve_identity().user, "Plant")
+    model.items = [DashboardItem(instance_id="capped", component_id="T/capped", x=0, y=0)]
+    store.save_dashboard(model)
+    apps = []
+
+    def factory():
+        app = FlowDashApp(
+            registry=normalize_components({"T/capped": _Capped}), store=store, notifications=False
+        )
+        apps.append(app)
+        return app
+
+    routes = {"/": factory, "/dash/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/dash/{model.dashboard_id}?edit=true")
+    page.get_by_role("button", name="Done").wait_for()
+    page.get_by_role("button", name="Layout").click()
+    page.locator(".flowdash-tile").first.get_by_text("measured").click()
+    editor = apps[0]._editor
+    wait_until(lambda: editor._flow.selection["nodes"] == ["capped"], page, timeout=10000)
+    note = page.get_by_role("button", name="Warning: First 100,000 rows").first
+    tooltip = page.get_by_role("tooltip").filter(has_text="Installed capacity")
+    note.click()
+    expect(tooltip).to_be_visible()
+    # Escape closes it with the focus elsewhere too, and goes no further.
+    note.evaluate("el => el.blur()")
+    page.keyboard.press("Escape")
+    expect(tooltip).to_be_hidden()
+    page.wait_for_timeout(500)
+    assert "edit=true" in page.url and editor.editable
+    assert editor._flow.selection["nodes"] == ["capped"]
+    # With no note open Escape clears the selection as before.
+    page.keyboard.press("Escape")
+    wait_until(lambda: editor._flow.selection["nodes"] == [], page, timeout=10000)

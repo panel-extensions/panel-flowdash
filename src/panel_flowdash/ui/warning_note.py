@@ -18,7 +18,9 @@ class WarningNote(JSComponent):
 
     It is a button named "Warning: <label>", described by the detail, which
     opens on hover, on keyboard focus and on a click or tap, and closes on
-    a second click, Escape or a click elsewhere. Its label is ellipsised at
+    a second click, Escape or a click elsewhere. One note is open at a
+    time, and an Escape that closes one goes no further, so it does not
+    also leave edit mode. Its label is ellipsised at
     half the tile's width and hidden on a tile narrower than
     :data:`NARROW_TILE_WIDTH`, which the tile's container query tells.
     """
@@ -31,6 +33,8 @@ class WarningNote(JSComponent):
 
     _esm = """
 let counter = 0
+// The close function of the note open now, so that opening another closes it.
+let current = null
 
 function render({ model, el }) {
   const id = `fd-warning-detail-${++counter}`
@@ -66,6 +70,13 @@ function render({ model, el }) {
     detail.style.top = `${top}px`
   }
 
+  function escape(event) {
+    if (event.key === "Escape" && detail.matches(":popover-open")) {
+      event.stopPropagation()
+      close()
+    }
+  }
+
   function update() {
     const open = Boolean(model.detail) && (pinned || hovered || focused)
     button.setAttribute("aria-expanded", open ? "true" : "false")
@@ -74,10 +85,15 @@ function render({ model, el }) {
       return
     }
     if (open) {
+      if (current && current !== close) { current() }
+      current = close
       detail.showPopover()
       place()
+      document.addEventListener("keydown", escape, true)
     } else {
+      if (current === close) { current = null }
       detail.hidePopover()
+      document.removeEventListener("keydown", escape, true)
     }
   }
 
@@ -101,7 +117,14 @@ function render({ model, el }) {
 
   button.addEventListener("click", (event) => {
     event.stopPropagation()
-    pinned = !pinned
+    // Safari does not focus a button on click.
+    button.focus({preventScroll: true})
+    // The first click keeps a note open that hover or focus opened, the second closes it.
+    if (pinned) {
+      pinned = hovered = focused = false
+    } else {
+      pinned = true
+    }
     update()
   })
   button.addEventListener("pointerenter", (event) => {
@@ -114,9 +137,6 @@ function render({ model, el }) {
     if (button.matches(":focus-visible")) { focused = true; update() }
   })
   button.addEventListener("blur", () => { focused = false; update() })
-  button.addEventListener("keydown", (event) => {
-    if (event.key === "Escape") { close() }
-  })
   function outside(event) {
     if (!event.composedPath().includes(el)) { close() }
   }
@@ -127,6 +147,8 @@ function render({ model, el }) {
   window.addEventListener("scroll", moved, true)
   window.addEventListener("resize", moved)
   model.on("remove", () => {
+    if (current === close) { current = null }
+    document.removeEventListener("keydown", escape, true)
     document.removeEventListener("pointerdown", outside, true)
     window.removeEventListener("scroll", moved, true)
     window.removeEventListener("resize", moved)
@@ -143,7 +165,7 @@ export default { render }
 :host {{ display: flex; min-width: 0; }}
 .note {{
   align-items: center; background: transparent; border: none; border-radius: 4px;
-  box-sizing: border-box; color: var(--mui-palette-warning-main, #ed6c02); cursor: pointer;
+  box-sizing: border-box; color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6)); cursor: pointer;
   display: inline-flex; font: inherit; font-size: 13px; gap: 4px; line-height: 1;
   margin: 0; min-height: 24px; min-width: 24px; padding: 0 3px;
 }}
@@ -151,7 +173,7 @@ export default { render }
 .note:focus {{ outline: none; }}
 .note:focus-visible {{ outline: 2px solid var(--mui-palette-warning-main, #ed6c02); outline-offset: 0; }}
 .mi {{
-  flex: none; font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 18px;
+  color: var(--mui-palette-warning-main, #ed6c02); flex: none; font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 18px;
   line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;
   -webkit-font-smoothing: antialiased; font-feature-settings: 'liga';
 }}

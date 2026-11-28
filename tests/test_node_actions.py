@@ -277,6 +277,38 @@ def test_the_provenance_walk_ends_on_a_cycle(editor, monkeypatch):
     assert editor.provenance_warning("card") is None
 
 
+def test_the_provenance_walk_scans_the_edges_once_and_calls_each_hook_once(monkeypatch):
+    editor = FlowDash(
+        {"T/measured": Measured, "T/aggregated": Aggregated},
+        include_builtin_components=False,
+        notifications=False,
+    )
+    editor.new_dashboard("Chain")
+    editor.add_component("T/measured", instance_id="n0")
+    for i in range(1, 60):
+        editor.add_component("T/aggregated", instance_id=f"n{i}")
+        port = "value" if i == 1 else "total"
+        editor.connect(f"n{i - 1}", port, f"n{i}", "value")
+    calls = []
+    monkeypatch.setattr(
+        Aggregated, "__flowdash_provenance__", lambda self: calls.append(self) or None
+    )
+    scans = []
+
+    class Edges(list):
+        def __iter__(self):
+            scans.append(1)
+            return super().__iter__()
+
+    graph = editor._dataflow_graph
+    edges = Edges(graph.edges)
+    monkeypatch.setattr(type(graph), "edges", property(lambda self: edges))
+    assert editor.provenance_warning("n59") is None
+    assert len(calls) == 59 and len(set(map(id, calls))) == 59
+    assert len(scans) == 1
+    editor.dispose()
+
+
 def test_the_level_makes_a_provenance_a_warning():
     capped = Provenance("First 10 rows", level="warning")
     assert capped.warning and capped.icon == "warning"

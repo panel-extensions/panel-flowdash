@@ -3226,7 +3226,9 @@ class FlowDash(Viewer):
         Unlike :meth:`node_provenance` it looks past nearer provenance that
         is no warning, e.g. a capped analysis read through a node labelled
         "Derived": a label says what the nearest source is, a warning holds
-        for everything computed from the numbers it is about.
+        for everything computed from the numbers it is about. The walk
+        stops :data:`_PROVENANCE_DEPTH` (64) edges up, so a warning further
+        up than that is not found.
         """
         return next((p for p, _ in self._provenances(instance_id) if p.warning), None)
 
@@ -3236,7 +3238,9 @@ class FlowDash(Viewer):
         Each node is visited once, so a cycle ends the walk, and no further
         than :data:`_PROVENANCE_DEPTH` edges up.
         """
-        edges = self._dataflow_graph.edges
+        inputs: dict[str, list[dict[str, t.Any]]] = {}
+        for edge in self._dataflow_graph.edges:
+            inputs.setdefault(edge["target"], []).append(edge)
         # The edge each node was reached by, from which `via` is built for the nodes with a hook.
         reached: dict[str, dict[str, t.Any] | None] = {instance_id: None}
 
@@ -3258,8 +3262,8 @@ class FlowDash(Viewer):
                     yield found, node
             upstream = []
             for node in frontier:
-                for edge in edges:
-                    if edge["target"] == node and edge["source"] not in reached:
+                for edge in inputs.get(node, ()):
+                    if edge["source"] not in reached:
                         reached[edge["source"]] = edge
                         upstream.append(edge["source"])
             if not upstream:
