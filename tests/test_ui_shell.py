@@ -9,7 +9,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.auth import Identity
 from panel_flowdash.dashboard_store import DashboardStore, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
@@ -379,11 +379,14 @@ class TestAppShell:
         assert [i["label"] for i in items["pages"]["items"]] == ["Overview"]
         assert items["help"]["href"] == DOCS_URL
 
-    async def test_dashboards_become_a_menu_with_a_home_dashboard(self, app):
+    async def test_dashboards_open_the_launcher_route_with_a_home_dashboard(self, app):
+        items = {item["key"]: item for item in app._shell.rail_items()}
+        assert items["dashboards"]["path"] == "/"
         _open(app)
         app.home_dashboard = "Plant"
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert [i["label"] for i in items["dashboards"]["items"]] == ["Plant"]
+        assert items["dashboards"]["path"] == LAUNCHER_ROUTE
+        assert items["home"]["path"] == "/"
 
     async def test_refresh_keeps_the_rail_buttons(self, app):
         _open(app)
@@ -395,8 +398,6 @@ class TestAppShell:
         app._refresh_sidebar_dashboards()
         assert app._shell._rail_buttons == buttons
         assert list(app._shell.rail) == objects
-        labels = [i["label"] for i in buttons["dashboards"].items]
-        assert labels == ["Depot", "Plant"]
 
     async def test_refresh_rebuilds_the_rail_when_its_destinations_change(self, app):
         buttons = dict(app._shell._rail_buttons)
@@ -404,7 +405,6 @@ class TestAppShell:
         app.home_dashboard = "Plant"
         app._shell.refresh()
         assert app._shell._rail_buttons["dashboards"] is not buttons["dashboards"]
-        assert app._shell._rail_buttons["dashboards"].items[0]["label"] == "Plant"
 
     @pytest.mark.parametrize(
         ("path", "active"),
@@ -426,6 +426,18 @@ class TestAppShell:
         labels = [i["label"] for i in shell.dashboard_switcher.items if i]
         assert labels == ["Depot", "Plant", "All dashboards"]
         assert model.dashboard_id in shell.dashboard_switcher.items[1]["path"]
+        assert shell.dashboard_switcher.items[-1]["path"] == "/"
+
+    async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(self, app):
+        model = _open(app, "Plant")
+        app.home_dashboard = "Plant"
+        shell = app._shell
+        shell.sync(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
+        assert shell.crumbs() == [Crumb("Dashboards", LAUNCHER_ROUTE), Crumb("Plant")]
+        assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
+        shell.sync(LAUNCHER_ROUTE)
+        assert shell._active() == "dashboards"
+        assert shell.crumbs() == [Crumb("Home", "/"), Crumb("Dashboards")]
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")

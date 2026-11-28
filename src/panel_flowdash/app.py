@@ -135,6 +135,9 @@ if t.TYPE_CHECKING:
 ACCESS_DENIED_ROUTE = "/access-denied"
 COMPONENTS_ROUTE = "/components"
 DASH_ROUTE_PREFIX = "/dash/"
+#: The launcher, with every dashboard, New dashboard and Import. ``/`` shows it too,
+#: unless the app has a home dashboard.
+LAUNCHER_ROUTE = "/dashboards"
 #: Opens a dashboard in the full screen layout, e.g. for a wall display.
 KIOSK_QUERY = "kiosk=1"
 
@@ -1306,7 +1309,7 @@ class FlowDashApp(Viewer):
             icon="space_dashboard",
             order=0,
             items=self._list_dashboard_items,
-            path=lambda ctx: None if ctx.app.home_dashboard else "/",
+            path=lambda ctx: ctx.app._launcher_path(),
         )
 
     @staticmethod
@@ -1325,6 +1328,11 @@ class FlowDashApp(Viewer):
             if not section.route:
                 continue
             top = section.route.split("/", 1)[0]
+            if top == LAUNCHER_ROUTE.strip("/"):
+                raise ValueError(
+                    f"SidebarSection {section.id!r} route {section.route!r} clashes with "
+                    f"the dashboards launcher at {LAUNCHER_ROUTE!r}."
+                )
             if top in page_prefixes:
                 raise ValueError(
                     f"SidebarSection {section.id!r} route {section.route!r} clashes with "
@@ -1788,7 +1796,7 @@ class FlowDashApp(Viewer):
             dashboard_id,
             similar_dashboards(dashboard_id, accessible),
             on_open=lambda did: self._request_navigation(f"{DASH_ROUTE_PREFIX}{did}"),
-            on_all=partial(self._request_navigation, "/"),
+            on_all=partial(self._request_navigation, self._launcher_path()),
         )
 
     def _route_state_view(self, pathname: str):
@@ -2408,7 +2416,7 @@ class FlowDashApp(Viewer):
 
         if was_current:
             self._navigate_to("/")
-        elif pn.state.location is not None and pn.state.location.pathname == "/":
+        elif self._on_launcher():
             self._page.main = [
                 self._nav_content(self._build_launcher()),
                 self._dialog,
@@ -2452,9 +2460,21 @@ class FlowDashApp(Viewer):
         if self._shell is not None:
             self._shell.refresh("dashboards")
         self._editor._dashboard_bar.sync()
-        location = pn.state.location
-        if self._launcher is not None and location is not None and location.pathname == "/":
+        if self._launcher is not None and self._on_launcher():
             self._launcher.refresh()
+
+    def _launcher_path(self) -> str:
+        """Return where the launcher is: ``/``, unless that shows the home dashboard."""
+        return LAUNCHER_ROUTE if self.home_dashboard else "/"
+
+    def _on_launcher(self) -> bool:
+        """Whether the launcher is the page shown now."""
+        location = pn.state.location
+        return (
+            location is not None
+            and location.pathname in ("/", LAUNCHER_ROUTE)
+            and self._current_dashboard is None
+        )
 
     def _build_launcher(self):
         """Return the launcher page, refreshed from the store; one instance per session."""
@@ -2531,8 +2551,12 @@ class FlowDashApp(Viewer):
             ]
             return
 
-        if pathname == "/":
-            if self.home_dashboard and await self._show_home_dashboard(generation):
+        if pathname in ("/", LAUNCHER_ROUTE):
+            if (
+                pathname == "/"
+                and self.home_dashboard
+                and await self._show_home_dashboard(generation)
+            ):
                 return
             if not self._is_current_navigation(generation):
                 return
@@ -3771,6 +3795,7 @@ class FlowDashApp(Viewer):
             "/": factory,
             ACCESS_DENIED_ROUTE: factory,
             COMPONENTS_ROUTE: factory,
+            LAUNCHER_ROUTE: factory,
             ADMIN_ROUTE: factory,
             f"{ADMIN_ROUTE}/[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,

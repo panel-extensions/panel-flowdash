@@ -18,7 +18,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.dashboard_store import DashboardItem, DashboardStore
 
 
@@ -249,6 +249,40 @@ def _shows_progress(app):
         if isinstance(main, pn.layout.Panel)
         for obj in main.select(pn.Column)
     )
+
+
+class TestLauncherRoute:
+    """With a home dashboard on ``/``, the launcher keeps a route of its own."""
+
+    async def test_home_on_root_and_the_launcher_on_its_route(self, app):
+        home = _dashboard(app, "Plant", "Analytics/chart")
+        app.home_dashboard = "Plant"
+        await _goto(app, "/")
+        assert app._current_dashboard.dashboard_id == home.dashboard_id
+        assert app._launcher_path() == LAUNCHER_ROUTE
+        await _goto(app, LAUNCHER_ROUTE)
+        assert app._current_dashboard is None
+        assert app._on_launcher()
+        assert app._launcher is not None
+        await _goto(app, "/")
+        assert app._current_dashboard.dashboard_id == home.dashboard_id
+        assert not app._on_launcher()
+
+    async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
+        assert app._launcher_path() == "/"
+        for path in ("/", LAUNCHER_ROUTE):
+            await _goto(app, path)
+            assert app._current_dashboard is None and app._on_launcher()
+
+    def test_the_route_is_served_and_reserved(self, tmp_path):
+        from panel_flowdash import SidebarSection
+
+        assert LAUNCHER_ROUTE in FlowDashApp.build_routes(project_dir=tmp_path)
+        section = SidebarSection(
+            id="d", label="D", icon="x", route="dashboards", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="dashboards launcher"):
+            FlowDashApp._validate_section_routes([section], {})
 
 
 class TestStaleNavigation:
