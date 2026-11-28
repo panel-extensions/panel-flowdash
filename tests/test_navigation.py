@@ -268,6 +268,16 @@ class TestLauncherRoute:
         assert app._current_dashboard.dashboard_id == home.dashboard_id
         assert not app._on_launcher()
 
+    async def test_deleting_another_dashboard_keeps_the_home_dashboard_shown(self, app):
+        home = _dashboard(app, "Plant", "Analytics/chart")
+        other = _dashboard(app, "Depot", "Analytics/chart")
+        app.home_dashboard = "Plant"
+        await _goto(app, "/")
+        shown = list(app._page.main)
+        assert app._delete_dashboard(other.dashboard_id)
+        assert app._current_dashboard.dashboard_id == home.dashboard_id
+        assert list(app._page.main) == shown
+
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
         assert app._launcher_path() == "/"
         for path in ("/", LAUNCHER_ROUTE):
