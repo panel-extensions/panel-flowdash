@@ -158,8 +158,9 @@ def preview_editor(
         for someone the dashboard hides its outputs from.
     rows
         How many rows or items each sample shows, at most 20. A DataFrame
-        shows at most 50 columns, and samples are left out once the report
-        grows past about 20,000 characters.
+        shows at most 50 columns, and once the report grows past about
+        20,000 characters samples are left out, oldest node first; the
+        newest node always keeps its sample.
     invalid
         Problems the config checks of the components found, by instance id.
         Such a node keeps running and is reported ``invalid``.
@@ -209,7 +210,9 @@ def preview_editor(
     order = ["ok", "waiting", "missing", "restricted", "invalid", "failed", "error"]
     status = max((n["status"] for n in nodes.values()), key=order.index, default="ok")
     size = len(json.dumps(nodes, default=str))
-    for entry in reversed(list(nodes.values())):
+    # The newest node is usually the one the agent just added and is asking about, so
+    # samples go oldest first and the newest node always keeps its own.
+    for entry in list(nodes.values())[:-1]:
         if size <= _MAX_REPORT:
             break
         if "outputs" in entry:

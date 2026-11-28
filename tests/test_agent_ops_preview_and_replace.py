@@ -148,6 +148,19 @@ def test_the_report_and_its_messages_stay_small():
     assert all(len(n.get("message", "")) <= 201 for n in report["nodes"].values())
 
 
+def test_an_overlong_report_drops_the_oldest_samples_and_keeps_the_newest():
+    editor = _extra_editor()
+    editor.new_dashboard("x")
+    nodes = "".join(f"  w{i}: {{component: T/wide}}\n" for i in range(4))
+    report = DashboardOps(editor).preview(f"flowdash: 1\nnodes:\n{nodes}", rows=20)
+    outputs = {name: node["outputs"] for name, node in report["nodes"].items()}
+    assert list(outputs) == ["w0", "w1", "w2", "w3"]
+    assert isinstance(outputs["w3"], dict) and "df" in outputs["w3"]
+    assert isinstance(outputs["w0"], str) and outputs["w0"].startswith("omitted")
+    kept = [name for name, value in outputs.items() if isinstance(value, dict)]
+    assert kept == list(outputs)[-len(kept) :]
+
+
 def test_preview_keeps_the_hosts_unknown_component_rule():
     editor = _editor(import_unknown_components=False)
     editor.new_dashboard("x")
