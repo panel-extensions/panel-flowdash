@@ -355,14 +355,20 @@ def _forget_confirmation(dialog: pmui.Dialog, watcher=None) -> None:
     dialog.param.unwatch(current[0])
 
 
-def _replace_confirmation(dialog: pmui.Dialog) -> None:
-    """Cancel the confirmation *dialog* shows, if any, because something replaces it."""
+def _replace_confirmation(dialog: pmui.Dialog) -> Callable[[], None]:
+    """Detach the confirmation *dialog* shows, if any, because something replaces it.
+
+    Returns the function that cancels it. The caller runs it once the replacement
+    is registered and shown, so an ``on_cancel`` that opens a dialog of its own
+    replaces the replacement cleanly instead of being overwritten by it.
+    """
     with _dialogs_lock:
         current = _confirmations.pop(dialog, None)
-    if current is not None:
-        watcher, withdraw = current
-        dialog.param.unwatch(watcher)
-        withdraw()
+    if current is None:
+        return lambda: None
+    watcher, withdraw = current
+    dialog.param.unwatch(watcher)
+    return withdraw
 
 
 def page_dialog() -> pmui.Dialog | None:
@@ -425,7 +431,7 @@ def open_dialog(
     dialog = _session_dialog(title)
     if dialog is None:
         return
-    _replace_confirmation(dialog)
+    withdraw_replaced = _replace_confirmation(dialog)
     dialog.param.update(
         title=title,
         objects=[content],
@@ -437,6 +443,7 @@ def open_dialog(
         width_option=width,
         sizing_mode="stretch_width" if full_width else None,
     )
+    withdraw_replaced()
 
 
 def close_dialog() -> None:
@@ -470,7 +477,9 @@ def confirm(
 
     Replacing the dialog (another :func:`open_dialog` or :func:`confirm`) before
     the user answers also counts as *Cancel*: ``on_cancel`` is called with
-    ``None``, and the dialog keeps showing what replaced it.
+    ``None`` once the replacement is shown, so a dialog it opens in turn replaces
+    that one. An exception it raises is logged rather than passed to the code
+    that replaced it.
 
     Outside a served session a warning is logged and neither handler runs.
 
@@ -531,13 +540,16 @@ def confirm(
             return
         if is_coroutine(on_cancel):
             param.parameterized.async_executor(partial(on_cancel, None))
-        else:
+            return
+        try:
             on_cancel(None)
+        except Exception:
+            logger.exception("on_cancel of the replaced confirmation %r failed", title)
 
     cancel.on_click(answer_with(on_cancel))
     accept.on_click(answer_with(on_confirm))
 
-    _replace_confirmation(dialog)
+    withdraw_replaced = _replace_confirmation(dialog)
     watcher = dialog.param.watch(
         answer_with(on_cancel, lambda event: not event.new, close=False), "open"
     )
@@ -553,3 +565,4 @@ def confirm(
         show_close_button=False,
         width_option=width,
     )
+    withdraw_replaced()

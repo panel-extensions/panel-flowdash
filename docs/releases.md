@@ -167,7 +167,7 @@ Serving and API:
 - The KPI's Format is a dropdown of named formats with examples, or a custom format spec, and its Thresholds are rows of an "Up to" limit and a color. Both are stored as before
 - The Split tab shows the dashboard at its pane's width, as the dashboard would look at that width, and the Layout tab keeps a row of a heading and a KPI together below 1600 px. Requires panel-tiles 0.6.0b2 or later
 - Download a dashboard as JSON from the editor and drop the file onto the canvas to recreate it; `FlowDash.export_dashboard()` and `FlowDash.import_dashboard()` do the same from Python
-- `open_dialog`, `close_dialog` and `confirm` in `panel_flowdash.util` show a modal from any component in one dialog per session, which `FlowDashApp` and `FlowDash` lay out for you; `confirm` closes the dialog before calling `on_confirm` or `on_cancel`, and either may be a coroutine function. Escape does not dismiss a confirmation, and one closed without an answer, e.g. by `close_dialog()`, calls `on_cancel`. `FlowDash(include_page_dialog=False)` leaves the placement of `page_dialog()` to the embedder
+- `open_dialog`, `close_dialog` and `confirm` in `panel_flowdash.util` show a modal from any component in one dialog per session, which `FlowDashApp` and `FlowDash` lay out for you; `confirm` closes the dialog before calling `on_confirm` or `on_cancel`, and either may be a coroutine function. Escape does not dismiss a confirmation, one closed without an answer, e.g. by `close_dialog()`, calls `on_cancel`, and one replaced by another dialog calls `on_cancel(None)`. `FlowDash(include_page_dialog=False)` leaves the placement of `page_dialog()` to the embedder
 
 ### Dashboards in view mode
 
