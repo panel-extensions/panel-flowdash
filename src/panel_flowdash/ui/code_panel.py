@@ -62,7 +62,6 @@ from panel_flowdash.spec_settings import (
 )
 from panel_flowdash.ui.choice_widgets import setting_choices
 from panel_flowdash.ui.code_field import (
-    ACE_OPTIONS,
     ACE_THEME_CSS,
     AceTools,
     code_formatter,
@@ -241,12 +240,11 @@ def _output_label(port: t.Any) -> str:
 class ViewFrame(JSComponent):
     """Holds a node's own view and tells it the size it gets.
 
-    A chart sized to its container, e.g. a Vega-Lite spec with
-    ``"container"`` dimensions, measures the container when it is embedded
-    and again only on a window resize. Embedded before the code panel's
-    result side is laid out, it keeps a height of zero, so the frame
-    dispatches a window resize whenever its own size changes, as the tile
-    grid and the splitter do.
+    Panel 1.11's Vega pane observes its container, but misses one that
+    narrows after a layout pass already updated its box, e.g. when the code
+    panel's split is dragged. So the frame still dispatches a window resize
+    whenever its own size changes; drop that once
+    ``test_the_chart_follows_its_container_without_window_resizes`` passes.
     """
 
     object = Child()
@@ -468,6 +466,8 @@ class CodePanel(Viewer):
             value_input="",
             language="text",
             on_keyup=False,
+            keyboard_accessible=True,
+            soft_wrap=True,
             sizing_mode="stretch_both",
             min_height=80,
             margin=0,
@@ -477,7 +477,6 @@ class CodePanel(Viewer):
         self.code.param.watch(self._typed, "value_input")
         self.tools = AceTools(
             target_class=_EDITOR_CLASS,
-            options=ACE_OPTIONS,
             on_run=self.run,
             on_format=self.format,
             scroll_margin=8,
@@ -500,7 +499,6 @@ class CodePanel(Viewer):
         self.spec_editor.param.watch(self._spec_mode_set, "mode")
         self.spec_tools = AceTools(
             target_class=_SPEC_TEXT_CLASS,
-            options={**ACE_OPTIONS, "wrap": False, "tabSize": 2},
             on_run=self.run,
             on_format=self.format,
             scroll_margin=8,
