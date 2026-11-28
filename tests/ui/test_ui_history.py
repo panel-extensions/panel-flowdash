@@ -3,6 +3,7 @@
 import re
 
 import pytest
+from panel.io.state import set_curdoc
 from panel.tests.util import wait_until
 
 pytest.importorskip("playwright")
@@ -12,6 +13,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+from panel_flowdash.util import _dialogs, open_dialog
 
 from ..test_agent_tools import scripted
 from .test_ui_shell import _serve_app, _store_with
@@ -313,3 +315,54 @@ def test_escape_does_not_dismiss_the_overwrite_question(page):
     # The apply is answered, so its button stops spinning and the canvas keeps the edit.
     expect(page.locator(".MuiButton-loading")).to_have_count(0)
     assert len(editor._tile_items) == 4
+
+
+def test_replacing_the_overwrite_question_cancels_the_apply(page):
+    """Another dialog replacing "Apply version N?" answers it with Keep, so the apply ends."""
+    store, (dash,) = _store_with("Plant")
+    agent = Agent(
+        scripted(("add_node", {"component": "Test/note"})),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    apps = []
+    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, editor_options={"history": False})
+
+    page.get_by_text("note tile").first.wait_for()
+    open_assistant(page)
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.fill("Add another note")
+    chat.press("Enter")
+    editor = apps[0]._editor
+    wait_until(lambda: len(editor._tile_items) == 2, page, timeout=20000)
+    session = apps[0]._agent_session
+    wait_until(lambda: not session.runner.state.running, page, timeout=20000)
+    editor.add_component("Test/note")
+    chat.fill("Thanks")
+    chat.press("Enter")
+    state = session.runner.state
+    wait_until(lambda: len(state.runs) == 2 and not state.running, page, timeout=20000)
+    editor.add_component("Test/note")
+    wait_until(lambda: len(editor._tile_items) == 4, page, timeout=20000)
+
+    page.get_by_role("button", name="Artifacts").click()
+    page.get_by_role("button", name="Undo", exact=True).click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog.get_by_text("Apply version 1?")).to_be_visible()
+
+    doc = next(d for d, shown in list(_dialogs.items()) if shown.title == "Apply version 1?")
+
+    def replace():
+        with set_curdoc(doc):
+            open_dialog("Details", "Something else to read")
+
+    doc.add_next_tick_callback(replace)
+
+    expect(dialog.get_by_text("Something else to read")).to_be_visible()
+    expect(dialog.get_by_text("Apply version 1?")).to_have_count(0)
+    # The apply is answered, so its button stops spinning and the canvas keeps the edit.
+    expect(page.locator(".MuiButton-loading")).to_have_count(0)
+    assert len(editor._tile_items) == 4
+    # The replacement stays open: the cancel did not close it.
+    page.wait_for_timeout(300)
+    expect(dialog.get_by_text("Something else to read")).to_be_visible()
