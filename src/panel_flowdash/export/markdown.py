@@ -181,7 +181,9 @@ def _plain(text: str) -> str:
 
 
 def _cell(text: str) -> str:
-    return _plain(text).replace("|", "\\|")
+    from panel_flowdash.export.build import markdown_text
+
+    return markdown_text(" ".join((text or "").split()), line_start=False)
 
 
 def _image(alt: str, mime: str, data: bytes) -> str:

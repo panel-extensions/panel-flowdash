@@ -37,12 +37,12 @@ from panel_flowdash.global_filters import filter_label
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.report import (
     block_kind,
+    control_text,
     dashboard_nodes,
     group_members,
     insert_block,
     move_block,
     placeholder_refs,
-    placeholder_text,
     remove_block,
     render_report_text,
     report_blocks,
@@ -919,9 +919,7 @@ class ReportView(Viewer):
             if editor._node_restricted(iid):
                 continue
             port = self._first_output(iid)
-            state = editor.graph.get_state(iid)
-            value = getattr(state, port, None) if state is not None and port else None
-            text = placeholder_text(value)
+            text = control_text(editor, iid, port) if port else ""
             if not text or len(text) > 60:
                 continue
             title = self._node_title(items[iid])
@@ -1857,8 +1855,21 @@ class ReportView(Viewer):
         report = self.editor.report
         if report is None or not self._editing():
             return
-        if 0 <= index < len(report["blocks"]) and 0 <= to < len(report["blocks"]):
-            self._edit(move_block(report, index, to), "Moved a block in the report")
+        blocks = report["blocks"]
+        if not (0 <= index < len(blocks) and 0 <= to < len(blocks)):
+            return
+        moved = move_block(report, index, to)
+        if self._edit(moved, "Moved a block in the report"):
+            self._drag.announce(self._move_text(moved["blocks"], to))
+
+    def _move_text(self, blocks: list[dict], to: int) -> str:
+        """Return how a move reads to a screen reader: where the block at *to* now is."""
+        name = self._block_label(blocks[to])
+        if to > 0:
+            return f"Moved {name} below {self._block_label(blocks[to - 1])}"
+        if len(blocks) > 1:
+            return f"Moved {name} above {self._block_label(blocks[1])}"
+        return f"Moved {name}"
 
     def _on_heading(self, item: _EditItem, event):
         if item.updating or not self._editing():

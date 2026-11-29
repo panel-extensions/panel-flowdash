@@ -574,6 +574,38 @@ def placeholder_text(value: t.Any, spec: str = "") -> str:
     return format_value(value, spec)
 
 
+def control_text(editor: FlowDash, instance_id: str, port: str) -> str:
+    """Return the value a control node's *port* holds as a report writes it, by its option's label.
+
+    A Selector whose options are labelled, ``{"CO₂ per person": "co2_per_capita"}``,
+    gives the label the control shows rather than the value it outputs.
+    """
+    state = editor.graph.get_state(instance_id)
+    value = getattr(state, port, None) if state is not None else None
+    instance = editor._component_instances.get(instance_id)
+    params = getattr(instance, "param", None)
+    parameter = params[port] if params is not None and port in params else None
+    names = getattr(parameter, "names", None)
+    if isinstance(names, dict) and names:
+        labels = {_option_key(v): label for label, v in names.items()}
+        if type(value) in (list, tuple):
+            found = [labels.get(_option_key(v)) for v in value]
+            if found and all(isinstance(f, str) for f in found):
+                return ", ".join(found)
+        elif isinstance(labels.get(_option_key(value)), str):
+            return labels[_option_key(value)]
+    return placeholder_text(value)
+
+
+def _option_key(value: t.Any) -> t.Any:
+    value = _unwrap(value)
+    try:
+        hash(value)
+    except TypeError:
+        return id(value)
+    return (type(value), value)
+
+
 def _scalar(value: t.Any) -> bool:
     return value is not None and type(value) not in (list, tuple, dict)
 

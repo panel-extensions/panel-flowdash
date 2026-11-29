@@ -837,3 +837,91 @@ class TestTablePlaceholders:
             ("a", "data"),
             ("b", "out"),
         }
+
+
+@register(
+    page=False,
+    component=True,
+    title="Metric",
+    tags=["widget"],
+    config=["first_year"],
+)
+class metric_picker(pn.viewable.Viewer):
+    """A control whose options are labelled, as the person reads them."""
+
+    first_year = param.Integer(default=1990)
+
+    metric = param.Selector(
+        default="co2_per_capita",
+        objects={"CO₂ per person": "co2_per_capita", "Total CO₂": "co2"},
+        metadata={"flowdash": {"output": True, "label": "Metric"}},
+    )
+
+    def __panel__(self):
+        return pmui.Select.from_param(self.param.metric, label="Metric")
+
+
+METRIC_DOC = """\
+flowdash: 1
+title: Energy
+nodes:
+  metric: {component: E/metric, position: [0, 0]}
+layout:
+  tiles:
+  - {node: metric}
+"""
+
+
+@pytest.fixture
+def energy():
+    editor = FlowDash(
+        components={"E/metric": metric_picker}, notifications=False, history_coalesce=0
+    )
+    editor.import_dashboard(METRIC_DOC)
+    yield editor
+    editor.dispose()
+
+
+class TestControlsAndParameters:
+    def test_a_selector_control_is_listed_by_its_label(self, energy):
+        assert ("Metric", "CO₂ per person") in build_document(energy).provenance.filters
+        energy._component_instances["metric"].metric = "co2"
+        assert ("Metric", "Total CO₂") in build_document(energy).provenance.filters
+
+    def test_the_report_view_lists_the_label(self, energy):
+        energy.surface = "report"
+        energy.report_view.sync()
+        assert "Metric: CO₂ per person" in energy.report_view._meta.object
+
+    def test_a_parameter_left_at_its_default_shows_the_default(self, energy):
+        energy.declare_parameter("first_year", "metric", "first_year", type="integer")
+        assert build_document(energy).provenance.parameters == [("first_year", "1990")]
+
+
+class TestLumenCharts:
+    def test_a_dataframe_in_the_spec_is_drawn(self):
+        pytest.importorskip("vl_convert")
+        frame = pd.DataFrame(
+            {"region": ["A", "B"], "day": pd.to_datetime(["2026-01-01", "2026-01-02"])}
+        )
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "data": {"values": frame},
+            "mark": "bar",
+            "encoding": {"x": {"field": "region", "type": "nominal"}},
+        }
+        chart = render_chart(spec, "html")
+        assert isinstance(chart, Chart) and chart.svg
+        assert isinstance(spec["data"]["values"], pd.DataFrame)
+
+
+class TestMarkdownTables:
+    def test_cells_are_not_escaped_as_line_starts(self):
+        from panel_flowdash.export.markdown import _table
+
+        block = Table(
+            columns=["1. a", "b|c"], rows=[["829.79", "-740.41"], ["# x", "+1"]], total_rows=2
+        )
+        lines = _table(block).splitlines()
+        assert lines[0] == "| 1. a | b\\|c |"
+        assert lines[2:] == ["| 829.79 | -740.41 |", "| # x | +1 |"]

@@ -509,6 +509,32 @@ def test_reorder_by_drag_and_by_menu(page):
     expect(report.locator(".fd-report-handle button").nth(1)).to_be_focused()
 
 
+def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    _shown_in_order(page, ["heading", "text", "turn", "turn"])
+    report.locator(".fd-report-handle button").first.focus()
+    # The second press lands while the first move is still re-rendering the blocks.
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    wait_until(lambda: _kinds(editor) == ["text", "turn", "heading", "turn"], page)
+    _shown_in_order(page, ["text", "turn", "heading", "turn"])
+    expect(report.locator(".fd-report-handle button").nth(2)).to_be_focused()
+    status = page.locator(".fd-report-move-status")
+    expect(status).to_have_attribute("aria-live", "polite")
+    expect(status).to_have_text(
+        "Moved heading Summary below question How much does the plant make?"
+    )
+
+    page.keyboard.press("ArrowUp")
+    wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
+    expect(status).to_have_text(
+        "Moved heading Summary below text The plant runs at {{ level.selected }} t"
+    )
+
+
 def test_edit_prose_and_insert_a_value(page):
     editor = _author()
     serve_component(page, editor)
