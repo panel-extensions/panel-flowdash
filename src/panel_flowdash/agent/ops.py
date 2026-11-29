@@ -470,6 +470,17 @@ class DashboardOps:
     def _item(self, instance_id: str) -> dict:
         return next(i for i in self.editor._tile_items if i["instance_id"] == instance_id)
 
+    def instance_id(self, name: str) -> str:
+        """Return the instance id of the node called *name*, raising `OperationError` if there is none.
+
+        The error suggests the nearest node name, as the tools' errors do.
+        """
+        return self._instance(name)
+
+    def tile_item(self, instance_id: str) -> dict:
+        """Return the editor's tile item of the node *instance_id*, e.g. for `ui.tile_layout.area_of`."""
+        return self._item(instance_id)
+
     def _changeable(self, name: str) -> tuple[str, dict]:
         """Return the instance id and item of a node whose component the user may use."""
         instance_id = self._instance(name)
@@ -1954,7 +1965,7 @@ class DashboardOps:
                 editor._record_edit(
                     "Changed the tile layout",
                     op="layout",
-                    args={"name": editor._node_name(instance_id), "keys": keys},
+                    args={"name": editor.node_name(instance_id), "keys": keys},
                 )
         self._note_hidden(name, instance_id, visible, sized or index is not None)
         return {

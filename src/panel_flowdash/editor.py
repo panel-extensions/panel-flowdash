@@ -1779,7 +1779,7 @@ class FlowDash(Viewer):
         params["settings"] = params.get("settings_class", type(self).settings_class)()
         # A tab the host asked for wins over the one remembered by the browser.
         self._restore_split = "mode" not in params
-        # The canvas's node names with the ids they are for, see `_node_names`.
+        # The canvas's node names with the ids they are for, see `node_names`.
         self._names_cache: tuple[frozenset[str], dict[str, str]] | None = None
         # What each tile's actions and provenance were last offered for, see `_sync_edited_tiles`.
         self._tile_signatures: dict[str, tuple] | None = None
@@ -1988,6 +1988,11 @@ class FlowDash(Viewer):
             self._init_dashboard(dashboard)
         else:
             self._history.opened()
+        # As with `fullscreen`, `explore=True` or a surface given here is applied by hand.
+        if self.explore and self.surface != "explore":
+            self.surface = "explore"
+        elif self.surface != "workspace":
+            self._show_surface()
 
         # Without a session, Panel would register the callback for every future
         # session instead. An editor built inside a session is tied to it, so one
@@ -2511,7 +2516,7 @@ class FlowDash(Viewer):
             if node_id:
                 self._forget_node(node_id)
                 self._dispose_component(node_id)
-                name = self._node_name(node_id)
+                name = self.node_name(node_id)
                 self._record_edit(f"Removed {name}", op="remove_node", args={"name": name})
                 self._sync_placed()
 
@@ -2816,7 +2821,7 @@ class FlowDash(Viewer):
         for edge in self._dataflow_graph.edges:
             if edge["target"] == instance_id:
                 incoming.setdefault(edge["target_port"], []).append(
-                    f"{self._node_name(edge['source'])}.{edge['source_port']}"
+                    f"{self.node_name(edge['source'])}.{edge['source_port']}"
                 )
         item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
         literals = (item.get("inputs") or {}) if item is not None else {}
@@ -2884,7 +2889,7 @@ class FlowDash(Viewer):
                 status_bar.sync_collapse_toggle()
         if self.read_only or "preview_output" not in changes:
             return
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         output = changes["preview_output"]
         self._record_edit(
             f"Previewed {name}.{output}",
@@ -3304,7 +3309,7 @@ class FlowDash(Viewer):
         return label, warning
 
     def _provenance_edge(self, edge: dict[str, t.Any]) -> dict[str, t.Any]:
-        names = self._node_name
+        names = self.node_name
         return {
             "from": f"{names(edge['source'])}.{edge['source_port']}",
             "to": f"{names(edge['target'])}.{edge['target_port']}",
@@ -3606,7 +3611,7 @@ class FlowDash(Viewer):
         """
         only = None
         if nodes is not None:
-            ids = {name: iid for iid, name in self._node_names().items()}
+            ids = {name: iid for iid, name in self.node_names().items()}
             only = self._downstream(
                 n if n in self._component_instances else ids.get(n, n) for n in nodes
             )
@@ -3902,7 +3907,7 @@ class FlowDash(Viewer):
         applied = self._set_config_state(node_id, patch) if patch else {}
         if not applied and not changed:
             return
-        name = self._node_name(node_id)
+        name = self.node_name(node_id)
         if not applied:
             labels = ", ".join(changed.values())
             label = f"Set {labels} of {name}"
@@ -6249,7 +6254,7 @@ class FlowDash(Viewer):
                 raise ValueError(f"No component {instance_id!r} on the canvas.")
             if (current := self.group_of(instance_id)) is not None:
                 raise ValueError(
-                    f"{self._node_name(instance_id)!r} is already in group {current!r}; "
+                    f"{self.node_name(instance_id)!r} is already in group {current!r}; "
                     "ungroup it first."
                 )
         label = (label or "").strip()[:MAX_LABEL_LENGTH] or self._next_group_label()
@@ -6265,7 +6270,7 @@ class FlowDash(Viewer):
         self._record_edit(
             f"Grouped {len(ids)} component{'s' * (len(ids) != 1)} as {group.title}",
             op="group_nodes",
-            args={"name": group_id, "nodes": [self._node_name(i) for i in ids]},
+            args={"name": group_id, "nodes": [self.node_name(i) for i in ids]},
         )
         return group_id
 
@@ -6665,7 +6670,7 @@ class FlowDash(Viewer):
             self._restore_parameter(name, *before)
             raise
         self._record_edit(
-            f"Declared parameter {name} on {self._node_name(node)}",
+            f"Declared parameter {name} on {self.node_name(node)}",
             op="declare_parameter",
             args={"name": name},
         )
@@ -6897,7 +6902,7 @@ class FlowDash(Viewer):
                 for done in [*applied, instance_id]:
                     self._set_config_state(done, before[done])
                 raise ParameterError(
-                    "value", f"The config of '{self._node_name(instance_id)}' refused the values."
+                    "value", f"The config of '{self.node_name(instance_id)}' refused the values."
                 )
             applied.append(instance_id)
         self._record_edit(
@@ -7256,7 +7261,7 @@ class FlowDash(Viewer):
     def _port_ref(self, instance_id: str, port: str) -> str:
         """Name a port as the YAML does; a restricted node's port is left out, as its YAML hides it."""
         placeholder = self._placeholders().get(instance_id)
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         return name if placeholder is not None and placeholder.private else f"{name}.{port}"
 
     def _edge_args(self, source_id, source_port, target_id, target_port) -> dict[str, str]:
@@ -7265,19 +7270,22 @@ class FlowDash(Viewer):
             "target": self._port_ref(target_id, target_port),
         }
 
-    def _node_name(self, instance_id: str) -> str:
-        """Return the name a node has in the dashboard YAML, for a turn's summary."""
+    def node_name(self, instance_id: str) -> str:
+        """Return the name the node *instance_id* has in the dashboard YAML, e.g. ``"sales_chart"``."""
         from panel_flowdash.agent.yaml_format import node_names
 
-        names = self._node_names()
+        names = self.node_names()
         if instance_id in names:
             return names[instance_id]
         items = [{"instance_id": iid} for iid in names]
         items.append({"instance_id": instance_id})
         return node_names(items)[instance_id]
 
-    def _node_names(self) -> dict[str, str]:
-        """Return the YAML names of the canvas's nodes, worked out again only when its nodes change."""
+    def node_names(self) -> dict[str, str]:
+        """Return the YAML names of the canvas's nodes, by instance id.
+
+        They are worked out again only when the nodes change.
+        """
         from panel_flowdash.agent.yaml_format import node_names
 
         ids = frozenset(item["instance_id"] for item in self._tile_items)
@@ -7290,7 +7298,44 @@ class FlowDash(Viewer):
         # Only the nodes: a summary is shown to everyone who may read the
         # dashboard, including people from whom a restricted node's ports are hidden.
         joiner = "from" if verb == "Disconnected" else "to"
-        return f"{verb} {self._node_name(source_id)} {joiner} {self._node_name(target_id)}"
+        return f"{verb} {self.node_name(source_id)} {joiner} {self.node_name(target_id)}"
+
+    _node_name = node_name
+    _node_names = node_names
+
+    def node_component(self, instance_id: str) -> t.Any:
+        """Return the live component of the node *instance_id*, or None.
+
+        None for a function component, which has no instance, and for an id
+        that is not on the canvas. The reverse of :meth:`node_id`.
+        """
+        return self._component_instances.get(instance_id)
+
+    def node_inputs(self, instance_id: str, port: str | None = None) -> list[dict[str, t.Any]]:
+        """Return the edges into the node *instance_id*, or only those into its input *port*.
+
+        Each is a dict with the ``source`` node's instance id, its
+        ``source_port``, the ``target`` (*instance_id*), the ``target_port``
+        and the edge's ``transform`` steps, in the order they were connected.
+        Changing the dicts changes nothing on the canvas.
+        """
+        return [
+            edge
+            for edge in self._dataflow_graph.edges
+            if edge["target"] == instance_id and (port is None or edge["target_port"] == port)
+        ]
+
+    def keep_tile_placement(self, instance_id: str) -> None:
+        """Keep the tile of the node *instance_id* where it is when the agent's request ends.
+
+        While a request runs, tiles it adds are laid out only when it ends
+        (all at once). A host that places the tile itself during the request
+        calls this, so the layout at the end does not move it again.
+        """
+        if self._deferred_tiles is not None:
+            self._deferred_tiles.discard(instance_id)
+        for pending in self._deferred_by_run.values():
+            pending.discard(instance_id)
 
     def node_id(self, component: t.Any) -> str | None:
         """Return the id of the node *component* was created for, or None if it is not one of this editor's.
@@ -7404,7 +7449,7 @@ class FlowDash(Viewer):
     def _record_default(self, instance_id: str, keys: list[str]):
         if self._dataflow_graph.get_config_state(instance_id) is None:
             return
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         self._record_edit(
             f"Changed the config of {name}", op="set_config", args={"name": name, "keys": keys}
         )
@@ -7487,7 +7532,7 @@ class FlowDash(Viewer):
             self._floating_nodes.add(instance_id)
             self._settle_nodes()
             self._place_new_tiles([instance_id])
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         self._record_edit(
             f"Added {name}",
             op="add_node",
@@ -7577,7 +7622,7 @@ class FlowDash(Viewer):
             return
         self._popout_request = request = object()
         open_dialog(
-            self._node_name(instance_id),
+            self.node_name(instance_id),
             pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
             width="lg",
             full_width=True,
@@ -7591,7 +7636,7 @@ class FlowDash(Viewer):
 
     def _show_card_popout(self, instance_id: str, spec, result: tuple[str | None, t.Any]):
         port_name, value = result
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         title = f"{name}.{port_name}" if port_name else name
         caption = ""
         body: Viewable
@@ -8217,7 +8262,7 @@ class FlowDash(Viewer):
             self._deferred_rearrange = True
         elif rearrange:
             self._arrange_tiles()
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         self._record_edit(f"Removed {name}", op="remove_node", args={"name": name})
         self._sync_placed()
 
@@ -9376,7 +9421,7 @@ class FlowDash(Viewer):
         changed = self._set_input_values(instance_id, values)
         if not changed:
             return
-        name = self._node_name(instance_id)
+        name = self.node_name(instance_id)
         labels = ", ".join(changed.values())
         cleared = all(values.get(port) is None for port in changed)
         self._record_edit(

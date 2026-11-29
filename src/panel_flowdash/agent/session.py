@@ -145,7 +145,7 @@ class AgentSession:
             agent,
             editor.edit_history.state if editor.history else RunState(),
             deps=deps,
-            approval_policy=self._approval_policy(),
+            approval_policy=self.approval_policy(),
             run_kwargs={
                 "toolsets": [ActionToolset(self.actions)] if app.agent_palette else [],
                 **settings,
@@ -166,7 +166,7 @@ class AgentSession:
                 explore_agent,
                 RunState(),
                 deps=FlowDashDeps(self.explorations),
-                approval_policy=self._approval_policy(),
+                approval_policy=self.approval_policy(),
                 run_kwargs=dict(settings),
             )
             self.explore_runner.state.subscribe(self._note_run)
@@ -277,7 +277,13 @@ class AgentSession:
         """The session's runners: the drawer's, then the Explore view's if it has an agent."""
         return [self.runner] + ([self.explore_runner] if self.explore_runner is not None else [])
 
-    def _approval_policy(self):
+    def approval_policy(self):
+        """Return a new approval policy for the session's runners, from the app's rules as they are now.
+
+        It holds back the calls the app's settings, permissions and MCP
+        servers ask approval for, e.g. placing a sensitive component. A host
+        that changes those rules sets it on each of `runners` again.
+        """
         from panel_flowdash.agent.mcp import mcp_approval_rules
         from panel_flowdash.permissions import approval_rules
 
@@ -296,6 +302,8 @@ class AgentSession:
             sensitive_components=sensitive,
             ops=self.ops,
         )
+
+    _approval_policy = approval_policy
 
     def _mcp_toolsets(self, surface: str) -> list:
         """Build resilient MCP toolsets for *surface* using current config and dynamic auth."""
@@ -747,7 +755,7 @@ class _SessionRunner(AgentRunner):
             app._notify("error", "You no longer have access to the assistant.", duration=8000)
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
-        self.approval_policy = self._session._approval_policy()
+        self.approval_policy = self._session.approval_policy()
         mcp_toolsets = self._session._mcp_toolsets(self._surface)
         if mcp_toolsets:
             base_toolsets = list(self.run_kwargs.get("toolsets") or ())

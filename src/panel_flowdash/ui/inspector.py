@@ -53,6 +53,7 @@ from panel_flowdash.ui.node_preview import (
     CHART_CSS,
     PREVIEW_HOOK,
     PREVIEW_KIND_KEY,
+    PreviewCaller,
     call_preview_hook,
     chart_svg,
     describe_object,
@@ -512,9 +513,11 @@ def wants_preview_hook(value: t.Any, instance: t.Any) -> bool:
     return not (value is None or is_failure(value) or _is_table(value))
 
 
-def hooked_preview(value: t.Any, instance: t.Any, port_name: str) -> tuple[t.Any, bool]:
+def hooked_preview(
+    value: t.Any, instance: t.Any, port_name: str, caller: PreviewCaller = "inspector"
+) -> tuple[t.Any, bool]:
     """Return the component's own preview of *port_name*, or *value* when it gives none."""
-    hooked = call_preview_hook(instance, output=port_name)
+    hooked = call_preview_hook(instance, output=port_name, caller=caller)
     if hooked is None or (isinstance(hooked, str) and not hooked.strip()):
         return value, False
     return hooked, True
@@ -1512,7 +1515,7 @@ class Inspector(Viewer):
         from panel_flowdash.agent.yaml_format import NAME_PATTERN
         from panel_flowdash.editor import MAX_NAME_LENGTH
 
-        stem = f"{self.editor._node_name(instance_id)[: MAX_NAME_LENGTH - 8]}_copy"
+        stem = f"{self.editor.node_name(instance_id)[: MAX_NAME_LENGTH - 8]}_copy"
         if "__" in stem or not NAME_PATTERN.match(stem):
             return None
         _, taken = self.editor._taken_names()
@@ -1580,7 +1583,7 @@ class Inspector(Viewer):
     def _group_view(self, group_id: str) -> list[Viewable]:
         editor = self.editor
         group = editor._groups[group_id]
-        names = {i["instance_id"]: editor._node_name(i["instance_id"]) for i in editor._tile_items}
+        names = {i["instance_id"]: editor.node_name(i["instance_id"]) for i in editor._tile_items}
         inputs, outputs = editor._group_ports(group)
         label = pmui.TextInput(
             label="Label",
@@ -1682,7 +1685,7 @@ class Inspector(Viewer):
             edit = (icon, label, partial(editor.edit_spec, instance_id))
         header = self._header(
             component_icon(spec),
-            editor._node_name(instance_id),
+            editor.node_name(instance_id),
             spec.description,
             subtitle=spec.title,
             menu_items=menu_items,

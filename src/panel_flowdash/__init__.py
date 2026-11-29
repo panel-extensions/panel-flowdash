@@ -87,6 +87,7 @@ from panel_flowdash.sidebar import (
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.transforms import Transform
 from panel_flowdash.turns import DashboardTurn, agent_edits
+from panel_flowdash.ui.node_preview import PreviewCaller, preview_context
 
 try:
     __version__ = importlib.metadata.version(__name__)
@@ -132,6 +133,7 @@ __all__: list[str] = [
     "Permission",
     "PlacementReason",
     "Predicate",
+    "PreviewCaller",
     "Provenance",
     "RegistryEntry",
     "Selection",
@@ -165,6 +167,7 @@ __all__: list[str] = [
     "placement_context",
     "port_type_color",
     "port_types_compatible",
+    "preview_context",
     "register",
     "register_node_action",
     "register_port_type",

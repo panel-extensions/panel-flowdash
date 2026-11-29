@@ -1135,7 +1135,7 @@ def node_preview_value(
     selected = select_preview_output(spec, state, output) if spec.outputs else None
     out_name = selected.name if selected is not None else output
     if instance is not None:
-        hooked = call_preview_hook(instance, output=out_name)
+        hooked = call_preview_hook(instance, output=out_name, caller="card")
         if hooked is not None and not (isinstance(hooked, str) and not hooked.strip()):
             return out_name, hooked
     if selected is not None:

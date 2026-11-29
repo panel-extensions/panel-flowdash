@@ -39,6 +39,7 @@ from panel_flowdash.admin.wizard import SETUP_SECTION, SetupWizard, project_is_n
 from panel_flowdash.ai import UsageLedger, ledger_for
 from panel_flowdash.auth import (
     AuthConfig,
+    Identity,
     Permission,
     entry_authorized,
     is_authorized,
@@ -67,7 +68,6 @@ from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
     ProjectError,
-    _parse as parse_project_data,
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -126,6 +126,7 @@ from panel_flowdash.widgets import BUILTIN_COMPONENTS
 logger = logging.getLogger("panel_flowdash")
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.agent.session import AgentSession
 
     class _DASHBOARD_ACTION_TYPE(t.TypedDict):
         label: str
@@ -164,11 +165,10 @@ def _unloaded_project(path: pathlib.Path, context: dict) -> Project | None:
     wrong is reported where it is used rather than stopping the app.
     """
     try:
-        data, positions = parse_project_data(path.read_text(encoding="utf-8"), str(path))
-    except (OSError, UnicodeDecodeError, ProjectError) as exc:
+        return load_project(path, context, lazy=True)
+    except ProjectError as exc:
         logger.warning("Not reading the project file %s: %s", path, exc)
         return None
-    return Project(str(path), data, positions, context)
 
 
 def _is_kiosk(search: str | None) -> bool:
@@ -1154,6 +1154,50 @@ class FlowDashApp(Viewer):
         saves on its own asks this before every save.
         """
         return self._still_admin()
+
+    @property
+    def editor(self) -> FlowDash | None:
+        """The session's dashboard editor, None until the app has built it."""
+        return getattr(self, "_editor", None)
+
+    @property
+    def identity(self) -> Identity | None:
+        """Who the session is signed in as (see `auth_config`), None until the app has resolved it."""
+        return getattr(self, "_identity", None)
+
+    @property
+    def agent_session(self) -> AgentSession | None:
+        """The session's assistant: its runners, drawer and approval policy; None without an agent."""
+        return getattr(self, "_agent_session", None)
+
+    @property
+    def default_allow(self) -> bool:
+        """Whether pages, components and data without access rules are open to everyone."""
+        return self._default_allow()
+
+    def notify(self, severity: str, message: str, duration: int = 3000) -> None:
+        """Show *message* to the person, e.g. ``notify("success", "Saved.")``, or log it.
+
+        *severity* is ``"success"``, ``"info"``, ``"warning"`` or ``"error"``.
+        Without notifications (`notifications`) the message is logged.
+        """
+        self._notify(severity, message, duration=duration)
+
+    def navigate(self, url: str) -> None:
+        """Go to *url*: a route of the app in place, an ``http(s)://`` link in the browser."""
+        self._navigate_url(url)
+
+    def settings_project(self) -> Project:
+        """Return the project the admin view writes: `project`, or the project directory's file.
+
+        Without a project file it is ``flowdash.yaml`` in the project
+        directory, created on the first save.
+        """
+        return self._settings_project()
+
+    def assistant_allowed(self) -> bool:
+        """Whether the person still gets the assistant, with the permissions read again."""
+        return self._assistant_still_allowed()
 
     def _authorize_admin(self, *, fresh: bool = False) -> bool:
         """Whether this session is an admin: as found when it started, or with *fresh* as now.

@@ -15,6 +15,7 @@ see :func:`hook_preview`.
 from __future__ import annotations
 
 import concurrent.futures
+import contextvars
 import datetime as dt
 import heapq
 import html
@@ -27,6 +28,7 @@ import threading
 import typing as t
 import weakref
 from collections import defaultdict
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from html.parser import HTMLParser
@@ -42,6 +44,16 @@ logger = logging.getLogger(__name__)
 PREVIEW_HOOK = "__flowdash_preview__"
 DEFINITION_HOOK = "__flowdash_definition__"
 PREVIEW_KIND_KEY = "__flowdash_preview_kind__"
+
+#: Who asks a component's preview or definition hook: the node's card on the
+#: wiring canvas, the inspector's Data tab or the code panel's preview and
+#: definition. The inspector and the code panel call the hook off the event
+#: loop on a worker thread and wait for it; a card asks on the event loop.
+PreviewCaller = t.Literal["card", "inspector", "code_panel"]
+
+_PREVIEW_CALLER: contextvars.ContextVar[PreviewCaller | None] = contextvars.ContextVar(
+    "flowdash_preview_caller", default=None
+)
 
 #: The colour of chart marks, in the card thumbnails and the pop-out alike.
 CHART_COLOR = "#2a9d8f"
@@ -1421,34 +1433,66 @@ def _hook_accepts_output(hook: t.Callable) -> bool:
     return False
 
 
-def call_preview_hook(instance: t.Any, output: str | None = None) -> t.Any:
-    """Invoke ``instance.__flowdash_preview__``, passing ``output=`` if accepted."""
+def preview_context() -> PreviewCaller | None:
+    """Return who is asking for the preview or definition, from inside a component's hook.
+
+    ``"card"``, ``"inspector"`` or ``"code_panel"`` (see `PreviewCaller`)
+    while FlowDash runs ``__flowdash_preview__`` or
+    ``__flowdash_definition__`` for one of them, None anywhere else, e.g.
+    when a host or a test calls the hook itself. A hook can use it to do
+    slow work, such as a query, only where the caller waits for it off the
+    event loop.
+    """
+    return _PREVIEW_CALLER.get()
+
+
+@contextmanager
+def _asked_by(caller: PreviewCaller | None):
+    token = _PREVIEW_CALLER.set(caller)
+    try:
+        yield
+    finally:
+        _PREVIEW_CALLER.reset(token)
+
+
+def call_preview_hook(
+    instance: t.Any, output: str | None = None, caller: PreviewCaller | None = None
+) -> t.Any:
+    """Invoke ``instance.__flowdash_preview__``, passing ``output=`` if accepted.
+
+    While it runs, `preview_context` returns *caller*.
+    """
     hook = getattr(instance, PREVIEW_HOOK, None)
     if hook is None or not callable(hook):
         return None
     try:
-        if _hook_accepts_output(hook):
-            return hook(output=output)
-        return hook()
+        with _asked_by(caller):
+            if _hook_accepts_output(hook):
+                return hook(output=output)
+            return hook()
     except Exception:
         logger.exception("The preview hook of %s failed", type(instance).__name__)
         return None
 
 
-def call_definition_hook(instance: t.Any) -> tuple[str, str] | None:
+def call_definition_hook(
+    instance: t.Any, caller: PreviewCaller | None = "code_panel"
+) -> tuple[str, str] | None:
     """Return ``(language, text)`` from ``instance.__flowdash_definition__``, or None.
 
     A component without code or a spec to edit may define the hook to show
     what defines it, e.g. a data source's spec as YAML, read only in the code
     panel. The language is an Ace mode such as ``"yaml"``, ``"json"`` or
     ``"sql"``. The hook returns None to show nothing, and one that fails or
-    returns anything but two strings is logged and shows nothing.
+    returns anything but two strings is logged and shows nothing. While it
+    runs, `preview_context` returns *caller*.
     """
     hook = getattr(instance, DEFINITION_HOOK, None)
     if hook is None or not callable(hook):
         return None
     try:
-        definition = hook()
+        with _asked_by(caller):
+            definition = hook()
     except Exception:
         logger.exception("The definition hook of %s failed", type(instance).__name__)
         return None
@@ -1468,7 +1512,12 @@ def call_definition_hook(instance: t.Any) -> tuple[str, str] | None:
     return None
 
 
-def hook_preview(instance: t.Any, label: str = "", output: str | None = None) -> Preview | None:
+def hook_preview(
+    instance: t.Any,
+    label: str = "",
+    output: str | None = None,
+    caller: PreviewCaller | None = "card",
+) -> Preview | None:
     """Ask a component for its own preview through ``__flowdash_preview__``.
 
     If the hook accepts an ``output`` keyword argument, *output* is passed so
@@ -1477,7 +1526,7 @@ def hook_preview(instance: t.Any, label: str = "", output: str | None = None) ->
     shown as plain text (up to three lines, never as HTML or Markdown), or any
     other value, which is previewed like an output value.
     """
-    value = call_preview_hook(instance, output=output)
+    value = call_preview_hook(instance, output=output, caller=caller)
     if value is None or (isinstance(value, str) and not value.strip()):
         return None
     if isinstance(value, str):
