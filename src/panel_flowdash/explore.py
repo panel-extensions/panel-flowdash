@@ -325,11 +325,10 @@ class ExploreFeed(Viewer):
                 placeholder="Ask a question about this dashboard…",
                 **self._chat_params,
             )
-        if "user_placement" in AgentChat.param:
-            # As in the assistant's chat: questions as bubbles on the right, no avatars or names.
-            params.update(
-                user_placement="right", message_params={"show_avatar": False, "show_user": False}
-            )
+        # As in the assistant's chat: questions as bubbles on the right, no avatars or names.
+        params.update(
+            user_placement="right", message_params={"show_avatar": False, "show_user": False}
+        )
         from panel_flowdash.agent.chrome import TOOL_LABELS
         from panel_flowdash.agent.steps import mark_refusals
 
@@ -344,7 +343,7 @@ class ExploreFeed(Viewer):
             # rendered entries that shifts as one is added re-renders the feed and
             # loses the reader's place.
             feed_params={"load_buffer": FEED_LOAD_BUFFER},
-            **({"avatars": {EARLIER_AGENT: "📊"}} if "avatars" in AgentChat.param else {}),
+            avatars={EARLIER_AGENT: "📊"},
             inline_artifacts=lambda artifact: (
                 artifact.kind in NODE_KINDS.values() or artifact.kind == EARLIER_KIND
             ),

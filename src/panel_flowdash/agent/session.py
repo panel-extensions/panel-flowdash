@@ -172,18 +172,14 @@ class AgentSession:
             self.explore_runner.state.subscribe(self._note_run)
         # Background checks of restored versions, kept so they are not collected while they run.
         self._checks: set[asyncio.Task] = set()
-        # A single model is named in the chat, with panel-agents versions that show one; there is
+        # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
         chat_params = {"models": list(models), "model_id": model} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
         preferences = editor._split_view.preferences
-        # Resized within the same bounds as Ask's panel in view mode, where panel-agents can.
-        bounds = (
-            {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
-            if "max_resize_ratio" in AgentDrawer.param
-            else {}
-        )
+        # Resized within the same bounds as Ask's panel in view mode.
+        bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
         self.drawer = AgentDrawer(
             self.runner,
             title="Assistant",

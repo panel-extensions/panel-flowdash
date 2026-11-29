@@ -8,7 +8,7 @@ from panel_agents.components.approval import ApprovalCard
 from panel_flowdash import register
 from panel_flowdash.dashboard_store import DashboardItem, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.explore import EARLIER_KIND, ExploreFeed
+from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
 
 from .test_agent_ops import COMPONENTS, _editor
@@ -134,6 +134,13 @@ def test_a_recorded_run_replaces_its_projection_and_streams(editor):
     assert f"turn-{_turn(editor, 'scaled')}" not in feed.state.runs
     assert list(feed.state.runs)[-1] == "run-2"
     assert feed.state.runs["run-2"].status == "finished"
+
+
+def test_questions_show_as_bubbles_without_avatars(editor):
+    chat = _feed(editor, _Runner()).chat
+    assert chat.user_placement == "right"
+    assert chat.message_params == {"show_avatar": False, "show_user": False}
+    assert chat.avatars == {EARLIER_AGENT: "📊"}
 
 
 def test_a_refused_step_keeps_its_retry_note_when_the_feed_is_rebuilt(editor):

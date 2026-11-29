@@ -11,6 +11,7 @@ from panel_flowdash import MemoryDashboardStore
 from panel_flowdash.agent.assistant import INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 
 from .test_agent_tools import _app, responses, scripted
 
@@ -291,6 +292,13 @@ async def test_the_drawer_docks_beside_every_page(store, monkeypatch):
     assert drawer.toggle in app._shell.search_slot
     page = app._nav_content("content")
     assert page is drawer and drawer.main is not None
+
+
+async def test_the_drawer_resizes_within_asks_bounds(store, monkeypatch):
+    monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "test")
+    drawer = _app(store, monkeypatch)._agent_session.drawer
+    assert drawer.resizable
+    assert (drawer.min_resize_width, drawer.max_resize_ratio) == (ASK_MIN_WIDTH, ASK_MAX_RATIO)
 
 
 async def test_without_an_agent_pages_are_unchanged(store, monkeypatch):

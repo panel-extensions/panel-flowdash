@@ -11,7 +11,6 @@ pytest.importorskip("playwright")
 pytest.importorskip("pydantic_ai")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from panel_agents import AgentChat
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
@@ -28,7 +27,6 @@ from .util import AGENT_RUN_TIMEOUT, DASHBOARD_LOAD_TIMEOUT, ask_button, serve_c
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
-MENTIONS = "mentions" in AgentChat.param
 QUESTION = "Ask a question about this dashboard…"
 PHONE = 390
 # Screenshots for review, when FLOWDASH_ASK_SHOTS names a folder.
@@ -164,17 +162,16 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     drawer_left = assistant.bounding_box()["x"]
     box = notice.bounding_box()
     assert box["x"] + box["width"] < drawer_left
-    if MENTIONS:
-        mention = page.locator(".agent-chat-mention")
-        expect(mention).to_contain_text("memo")
-        _shot(page, f"desktop-handover-{scheme}")
-        assistant.fill("make it wider")
-        assistant.press("Enter")
-        expect(page.get_by_text("@memo make it wider", exact=True)).to_be_visible(
-            timeout=AGENT_RUN_TIMEOUT
-        )
-        wait_until(lambda: any(p.endswith("@memo make it wider") for p in prompts), page)
-        expect(mention).to_have_count(0)
+    mention = page.locator(".agent-chat-mention")
+    expect(mention).to_contain_text("memo")
+    _shot(page, f"desktop-handover-{scheme}")
+    assistant.fill("make it wider")
+    assistant.press("Enter")
+    expect(page.get_by_text("@memo make it wider", exact=True)).to_be_visible(
+        timeout=AGENT_RUN_TIMEOUT
+    )
+    wait_until(lambda: any(p.endswith("@memo make it wider") for p in prompts), page)
+    expect(mention).to_have_count(0)
 
     # Done brings Ask back beside the dashboard, where the card says where the answer went.
     page.get_by_role("button", name="Done").first.click()
@@ -210,7 +207,7 @@ def test_undo_takes_the_answer_back_and_returns_to_the_docked_feed(page):
     assert not editor.editable and not editor.dirty
     assert "memo" not in [i["instance_id"] for i in editor._tile_items]
     expect(_notice(page)).to_be_hidden()
-    assert getattr(apps[0]._agent_session.drawer.chat, "mentions", []) == []
+    assert apps[0]._agent_session.drawer.chat.mentions == []
 
 
 LONG_NAME = "monthly_revenue_by_region_and_segment"
@@ -252,8 +249,7 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
     expect(assistant).to_be_visible()
     # The notice makes way for the drawer, whose input it would cover.
     expect(notice).to_be_hidden()
-    if MENTIONS:
-        expect(page.locator(".agent-chat-mention")).to_contain_text(name)
+    expect(page.locator(".agent-chat-mention")).to_contain_text(name)
     if name != LONG_NAME:
         _shot(page, f"phone-assistant-{scheme}")
 
