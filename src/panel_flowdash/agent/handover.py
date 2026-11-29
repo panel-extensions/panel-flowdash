@@ -14,6 +14,7 @@ import typing as t
 
 import panel as pn
 import panel_material_ui as pmui
+from panel_agents import Mention
 
 from panel_flowdash.history import HistoryBusy
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
@@ -237,13 +238,8 @@ class AddHandover:
         self.notice.styles = {**self.notice.styles, "left": f"calc((100vw - {width}px) / 2)"}
 
     def _mention(self, name: str):
-        chat = self.session.drawer.chat
-        # panel-agents' mentions are newer than its oldest supported release.
-        if "mentions" in chat.param:
-            from panel_agents import Mention
-
-            self._mentioned = name
-            chat.mentions = [Mention(name, icon=self._icon(name))]
+        self._mentioned = name
+        self.session.drawer.chat.mentions = [Mention(name, icon=self._icon(name))]
 
     def _forget_mention(self, name: str):
         chat = self.session.drawer.chat

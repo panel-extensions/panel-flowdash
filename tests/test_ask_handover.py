@@ -6,7 +6,6 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from panel_agents import AgentChat
 from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
@@ -16,10 +15,6 @@ from panel_flowdash.agent.highlight import TILE_CLASSES
 
 from .test_exploration import _agent, _exploring, _open as _seeded
 from .test_explore_runner import _adding, _gated, _open, _until
-
-needs_mentions = pytest.mark.skipif(
-    "mentions" not in AgentChat.param, reason="panel-agents has no mentions yet"
-)
 
 
 @pytest.fixture(autouse=True)
@@ -38,7 +33,7 @@ def _nodes(editor):
 
 
 def _mentions(session):
-    return [m.label for m in getattr(session.drawer.chat, "mentions", [])]
+    return [m.label for m in session.drawer.chat.mentions]
 
 
 async def _ask(app, **view):
@@ -92,7 +87,6 @@ async def test_an_answer_added_from_the_dock_is_handed_to_the_assistant_beside_i
     assert editor.surface == "workspace" and editor.ask_docked and not editor.editable
 
 
-@needs_mentions
 async def test_the_assistant_is_handed_the_new_node_as_a_mention(store, monkeypatch):
     prompts = []
 
@@ -153,8 +147,7 @@ async def test_another_edit_withdraws_the_undo_and_keeps_the_mention(store, monk
     assert not handover.notice.visible and handover.name is None
     handover.undo()
     assert "explored" in _nodes(editor) and editor.editable
-    if "mentions" in AgentChat.param:
-        assert _mentions(session) == ["explored"]
+    assert _mentions(session) == ["explored"]
     # The mention goes with edit mode.
     app._on_dashboard_bar_mode("view")
     assert _mentions(session) == []
