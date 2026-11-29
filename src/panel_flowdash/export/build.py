@@ -302,16 +302,29 @@ def _sized(spec: dict) -> dict:
 
 
 def _inline_frames(value: t.Any) -> t.Any:
-    """Return *value* with each DataFrame in it as the records vl-convert reads, as Lumen's charts hold them."""
+    """Return *value* with each DataFrame in it as the records vl-convert reads, as Lumen's charts hold them.
+
+    Polars, Arrow and other frames that convert themselves to pandas are
+    read too. Dates become ISO strings, missing values null, and any other
+    object its text.
+    """
     import json
 
     if isinstance(value, dict):
         return {k: _inline_frames(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_inline_frames(v) for v in value]
-    if callable(getattr(value, "to_json", None)) and hasattr(value, "columns"):
-        return json.loads(value.to_json(orient="records", date_format="iso"))
-    return value
+    if not hasattr(value, "columns"):
+        return value
+    try:
+        import pandas as pd
+    except ImportError:
+        return value
+    if not isinstance(value, pd.DataFrame) and callable(getattr(value, "to_pandas", None)):
+        value = value.to_pandas()
+    if not isinstance(value, pd.DataFrame):
+        return value
+    return json.loads(value.to_json(orient="records", date_format="iso", default_handler=str))
 
 
 def _is_vega(spec: dict) -> bool:
@@ -332,10 +345,10 @@ def render_chart(
         return Placeholder(NO_CHARTS_TEXT, title=title)
     if not isinstance(spec, dict) or _fetches(spec):
         return Placeholder(REMOTE_DATA_TEXT, title=title)
-    spec = _sized(_inline_frames(spec))
-    vega = _is_vega(spec)
     svg = png = None
     try:
+        spec = _sized(_inline_frames(spec))
+        vega = _is_vega(spec)
         if format in (None, "html", "pdf"):
             svg = _convert(vlc.vega_to_svg if vega else vlc.vegalite_to_svg, spec)
         if format not in ("html", "pdf"):
