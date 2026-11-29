@@ -101,7 +101,7 @@ def update_tile(
         editor._record_edit(
             "Changed the tile layout",
             op="layout",
-            args={"name": editor._node_name(instance_id), "keys": sorted(patch)},
+            args={"name": editor.node_name(instance_id), "keys": sorted(patch)},
         )
 
 
@@ -201,7 +201,7 @@ def move_tile(editor, instance_id: str, index: int, *, record: bool = True):
     editor._rebuild_tile_grid()
     if record:
         editor._record_edit(
-            "Changed the tile layout", op="layout", args={"name": editor._node_name(instance_id)}
+            "Changed the tile layout", op="layout", args={"name": editor.node_name(instance_id)}
         )
 
 
@@ -388,7 +388,7 @@ def move_to_area(
     editor._auto_tiles.clear()
     editor._pending_tile_layout = [*by_id.values(), *(e for e in layout if "instance_id" not in e)]
     editor._rebuild_tile_grid()
-    name = editor._node_name(instance_id)
+    name = editor.node_name(instance_id)
     if record:
         editor._record_edit(
             f"Moved {name} to the {AREA_NAMES[area]}",

@@ -20,6 +20,7 @@ factory of its admin settings tab.
 
 from __future__ import annotations
 
+import copy
 import importlib.metadata
 import io
 import logging
@@ -43,6 +44,7 @@ from panel_flowdash.value_text import error_text
 
 __all__ = [
     "ENTRY_POINT_GROUP",
+    "FILE_LOCK",
     "KEY",
     "PROJECT_FILE",
     "Problem",
@@ -51,12 +53,14 @@ __all__ = [
     "ProjectSection",
     "Section",
     "SectionError",
+    "current_raw_section",
     "current_section",
     "expand_env",
     "find_project",
     "load_entry_points",
     "load_project",
     "parse_project",
+    "parse_project_data",
     "register_section",
     "sections",
     "unregister_section",
@@ -170,7 +174,9 @@ _entry_points_loading = False
 # Serializes reads and the read-modify-write of project files within the
 # process: on Windows a file another handle has open cannot be replaced.
 # Reentrant, since a section loader run inside Project.set may load a project file.
-_FILE_LOCK = threading.RLock()
+# Hold it around a read-modify-write of your own, or use `Project.update`.
+FILE_LOCK = threading.RLock()
+_FILE_LOCK = FILE_LOCK
 
 # How long a Windows sharing violation is retried, e.g. while another process
 # or a virus scanner has the file open.
@@ -403,12 +409,12 @@ class Project:
         """
         section = sections().get(name)
         data = section.dump(value) if section is not None and section.dump is not None else value
-        with _FILE_LOCK:
+        with FILE_LOCK:
             target = Path(self.path).resolve() if self.path is not None else None
             text = _read(target) if target is not None else _dump(self.data)
-            old_data, old_positions = _parse(text, self.path)
+            old_data, old_positions = parse_project_data(text, self.path)
             new_text = _replace_section(text, old_data, old_positions, name, data, self.path)
-            new_data, new_positions = _parse(new_text, self.path)
+            new_data, new_positions = parse_project_data(new_text, self.path)
             _check_written(name, data, old_data, new_data, self.path)
             candidate = Project(self.path, new_data, new_positions, self.context)
             if section is not None:
@@ -437,7 +443,26 @@ class Project:
                 self.problem((name,), f"Section {name!r}: {error_text(exc)}", key=True)
             )
 
-    def _load_all(self) -> None:
+    def update(self, name: str, change: Callable[[Any], Any]) -> Any:
+        """Change section ``name`` from its raw data as the file has it now, and write it.
+
+        ``change`` is called with a copy of the section's raw YAML data, read
+        again from the file (None when the file has no such section), and
+        returns the new value, which is written as `set` writes it. The read,
+        ``change`` and the write happen under `FILE_LOCK`, so no other write
+        from this process comes in between. An exception from ``change``
+        leaves the file alone. Returns the value written.
+        """
+        with FILE_LOCK:
+            value = change(current_raw_section(self, name))
+            self.set(name, value)
+        return value
+
+    def load_all(self) -> None:
+        """Load every section a loader is registered for, warning about the others.
+
+        Raises ``ProjectError`` with every problem the loaders found.
+        """
         problems: list[Problem] = []
         registered = sections()
         for name in self.data:
@@ -455,6 +480,8 @@ class Project:
             self._load(name, section, problems)
         if problems:
             raise ProjectError(problems)
+
+    _load_all = load_all
 
 
 def _problem(
@@ -501,7 +528,16 @@ def _build(yaml: YAML, node: Node, path: tuple, positions: dict, problems: list,
     return constructor.construct_object(node, deep=True)
 
 
-def _parse(text: str, source: str | None) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
+def parse_project_data(
+    text: str, source: str | None = None
+) -> tuple[dict[str, Any], dict[tuple, tuple[int, int]]]:
+    """Parse the project file in ``text`` into its raw data and the positions of its values.
+
+    Nothing is loaded: the data is the YAML as written, and the positions map
+    each value's path (see `Project.positions`) to its 1-based line and
+    column. ``source`` names the file in problems. Raises ``ProjectError``
+    for invalid YAML, a file that is not a mapping or a key given twice.
+    """
     yaml = YAML(typ="safe", pure=True)
     positions: dict[tuple, tuple[int, int]] = {}
     problems: list[Problem] = []
@@ -520,6 +556,9 @@ def _parse(text: str, source: str | None) -> tuple[dict[str, Any], dict[tuple, t
     if problems:
         raise ProjectError(problems)
     return data, positions
+
+
+_parse = parse_project_data
 
 
 # Text a YAML 1.1 reader resolves to a boolean, null or sexagesimal number.
@@ -567,7 +606,7 @@ def _rewrite(text: str, data: dict, name: str, value: Any, source: str | None) -
         buffer = io.StringIO()
         yaml.dump(document, buffer)
         new_text = buffer.getvalue()
-        kept = _parse(new_text, source)[0] == expected
+        kept = parse_project_data(new_text, source)[0] == expected
     except (YAMLError, ProjectError, TypeError):
         kept = False
     if not kept:
@@ -710,7 +749,11 @@ def _write_atomically(target: Path, text: str) -> None:
 
 
 def parse_project(
-    text: str, path: str | os.PathLike | None = None, context: Mapping[str, Any] | None = None
+    text: str,
+    path: str | os.PathLike | None = None,
+    context: Mapping[str, Any] | None = None,
+    *,
+    lazy: bool = False,
 ) -> Project:
     """Parse the project file in ``text`` and load each registered section.
 
@@ -719,19 +762,26 @@ def parse_project(
     not a mapping, a key given twice or a section its loader rejects.
     Unknown sections and loader warnings are logged and kept in
     ``Project.warnings``.
+
+    With ``lazy``, no section is loaded now: each is loaded when first asked
+    for with `Project.get`, so a section the file gets wrong is reported
+    where it is used rather than stopping whoever reads the file.
     """
     name = str(path) if path is not None else None
-    data, positions = _parse(text, name)
+    data, positions = parse_project_data(text, name)
     project = Project(name, data, positions, dict(context or {}))
-    project._load_all()
+    if not lazy:
+        project.load_all()
     return project
 
 
-def load_project(path: str | os.PathLike, context: Mapping[str, Any] | None = None) -> Project:
+def load_project(
+    path: str | os.PathLike, context: Mapping[str, Any] | None = None, *, lazy: bool = False
+) -> Project:
     """Read and parse the project file at ``path``, see ``parse_project``."""
     path = Path(path)
     try:
-        with _FILE_LOCK:
+        with FILE_LOCK:
             text = _retry_sharing(lambda: path.read_text(encoding="utf-8"))
     except OSError as exc:
         raise ProjectError(
@@ -741,7 +791,7 @@ def load_project(path: str | os.PathLike, context: Mapping[str, Any] | None = No
         raise ProjectError(
             [Problem(f"The project file is not UTF-8 text: {exc.reason}", str(path))]
         ) from None
-    return parse_project(text, path, context)
+    return parse_project(text, path, context, lazy=lazy)
 
 
 def find_project(places: Iterable[Any] = (), cwd: str | os.PathLike | None = None) -> Path | None:
@@ -776,10 +826,37 @@ def current_section(project: Project, name: str) -> Any:
     section = sections().get(name)
     if path is not None and path.is_file() and section is not None:
         try:
-            data, _ = _parse(path.read_text(encoding="utf-8"), str(path))
+            data, _ = parse_project_data(path.read_text(encoding="utf-8"), str(path))
             if name not in data:
                 return None
             return section.loader(Section(name, data[name], project))
         except (OSError, UnicodeDecodeError, ProjectError, SectionError, TypeError, ValueError):
             logger.warning("Could not read %s again; using the loaded values.", path)
     return project.get(name)
+
+
+def current_raw_section(project: Project, name: str, default: Any = None) -> Any:
+    """Return a copy of the raw YAML data of section *name* as the project file has it now.
+
+    The file is read again under `FILE_LOCK`, so what another process wrote
+    since the project was loaded counts; without a file it is the project's
+    own data. *default* when the section is not there. Raises
+    ``ProjectError`` when the file cannot be read or parsed.
+    """
+    path = Path(project.path).resolve() if project.path else None
+    if path is not None and path.is_file():
+        with FILE_LOCK:
+            try:
+                text = _retry_sharing(lambda: path.read_text(encoding="utf-8"))
+            except OSError as exc:
+                raise ProjectError(
+                    [Problem(f"Cannot read the project file: {exc.strerror or exc}", str(path))]
+                ) from None
+            except UnicodeDecodeError as exc:
+                raise ProjectError(
+                    [Problem(f"The project file is not UTF-8 text: {exc.reason}", str(path))]
+                ) from None
+        data, _ = parse_project_data(text, project.path)
+    else:
+        data = project.data
+    return copy.deepcopy(data[name]) if name in data else default

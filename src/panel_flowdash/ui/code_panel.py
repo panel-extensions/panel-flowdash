@@ -1097,7 +1097,9 @@ class CodePanel(Viewer):
         editor = self._flowdash
         empty = editor is not None and self.instance_id is not None and self._kind() is None
         instance = editor._component_instances.get(self.instance_id) if empty else None
-        definition = call_definition_hook(instance) if instance is not None else None
+        definition = (
+            call_definition_hook(instance, caller="code_panel") if instance is not None else None
+        )
         if definition is None:
             if self.definition.visible:
                 self.definition.visible = False
@@ -1296,7 +1298,7 @@ class CodePanel(Viewer):
         sources = []
         for edge in editor._dataflow_graph.edges if editor else []:
             if edge["target"] == self.instance_id:
-                sources.append(f"{editor._node_name(edge['source'])}.{edge['source_port']}")
+                sources.append(f"{editor.node_name(edge['source'])}.{edge['source_port']}")
         label = (
             (field_label(parameter) or self.field) if parameter is not None else "Nothing to edit"
         )
@@ -1318,7 +1320,7 @@ class CodePanel(Viewer):
 
     def _title_html(self, spec: ComponentSpec) -> str:
         editor = self._flowdash
-        name = editor._node_name(self.instance_id) if editor else self.instance_id
+        name = editor.node_name(self.instance_id) if editor else self.instance_id
         icon = html.escape(spec.icon or "code") if spec.icon and " " not in spec.icon else "code"
         status = "error" if self._failed or self._result else ""
         return (
@@ -1923,7 +1925,7 @@ class CodePanel(Viewer):
         if not wants_preview_hook(value, instance):
             holder[:] = _previewed(editor, value)
             return holder
-        work = partial(hooked_preview, value, instance, name)
+        work = partial(hooked_preview, value, instance, name, caller="code_panel")
         doc = pn.state.curdoc
         if doc is None or doc.session_context is None:
             holder[:] = _previewed(editor, *work())

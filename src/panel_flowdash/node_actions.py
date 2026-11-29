@@ -220,7 +220,7 @@ class NodeActionContext:
         #: The dashboard's :class:`NodeActionOps`, to read and change it.
         self.ops = NodeActionOps(self._ops)
         #: The name of the node the action was picked on.
-        self.node: str = editor._node_name(instance_id)
+        self.node: str = editor.node_name(instance_id)
 
     # Reading
 
@@ -272,7 +272,7 @@ class NodeActionContext:
 
     def _edges(self, side: str, name: str | None) -> list[dict[str, t.Any]]:
         instance_id = self._id(name)
-        names = self._editor._node_name
+        names = self._editor.node_name
         return [
             {
                 "from": f"{names(e['source'])}.{e['source_port']}",
