@@ -1,6 +1,9 @@
 """Tests for plot selections: the value, the Vega and HoloViews adapters and linking an output."""
 
 import datetime as dt
+import gc
+import time
+import weakref
 from types import SimpleNamespace
 
 import pandas as pd
@@ -20,6 +23,7 @@ from panel_flowdash import (
     from_vega,
     link_selection,
     register,
+    selection as selection_module,
 )
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.selection import DEBOUNCE, EMPTY
@@ -585,6 +589,77 @@ def test_link_selection_takes_an_explicit_source():
     link_selection(holder, pane, source=lambda: "chart_1")
     pane.selection.param.update(brush={"category": ["A"]})
     assert holder.selection.source == "chart_1"
+
+
+def _freed(ref, attempts=10):
+    # An executor thread may briefly hold an argument, so collect a few times.
+    for _ in range(attempts):
+        gc.collect()
+        if ref() is None:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@register(
+    component=True,
+    page=False,
+    title="Sourced chart",
+    provides=[{"key": "selection", "type": SELECTION_TYPE}],
+)
+class SourcedChart(Viewer):
+    """Links like Lumen's chart nodes, with a bound method as the source."""
+
+    selection = param.ClassSelector(class_=Selection, default=EMPTY)
+
+    def __init__(self, **params):
+        super().__init__(**params)
+        self.pane = pn.pane.Vega(BRUSH)
+        link_selection(self, self.pane, source=self.node_id)
+
+    def node_id(self):
+        return "chart_1"
+
+    def __panel__(self):
+        return self.pane
+
+
+def test_a_dropped_dashboard_frees_its_linked_chart():
+    editor = FlowDash(
+        {"Test/SourcedChart": SourcedChart, "Test/SelectionSink": SelectionSink},
+        include_builtin_components=False,
+        notifications=False,
+    )
+    chart_id = editor.add_component("Test/SourcedChart")
+    sink_id = editor.add_component("Test/SelectionSink")
+    editor.connect(chart_id, "selection", sink_id, "selection")
+    chart = weakref.ref(editor._component_instances[chart_id])
+    dashboard = weakref.ref(editor)
+    assert chart() in selection_module._LINKS
+    del editor
+
+    assert _freed(dashboard)
+    assert _freed(chart)
+
+
+def test_a_dropped_component_frees_a_link_whose_source_is_its_bound_method():
+    chart = SourcedChart()
+    chart.pane.selection.param.update(brush={"category": ["A"]})
+    assert chart.selection.source == "chart_1"
+    ref = weakref.ref(chart)
+    del chart
+
+    assert _freed(ref)
+
+
+def test_release_links_still_unlinks_explicitly():
+    chart = SourcedChart()
+    selection_module.release_links(chart)
+    chart.pane.selection.param.update(brush={"category": ["A"]})
+    assert chart.selection.empty
+    assert chart not in selection_module._LINKS
+    selection_module.release_links(chart)
+    selection_module.release_links(object())
 
 
 def test_current_node_id_outside_creation_is_none():
