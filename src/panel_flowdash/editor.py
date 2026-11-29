@@ -2464,6 +2464,7 @@ class FlowDash(Viewer):
             else:
                 result = "Connection requires source and target ports."
             if result is True:
+                self._pending.refresh()
                 edge_id = edge.get("id", "")
                 if edge_id:
                     mapping = (src_id, src_handle, tgt_id, tgt_handle)
@@ -2504,6 +2505,7 @@ class FlowDash(Viewer):
             self._drop_edge_editor(edge_id)
             if mapping:
                 self._dataflow_graph.remove_edge(*mapping)
+                self._pending.refresh()
                 self._sync_card_connections(mapping[2])
                 self._record_edit(
                     self._connect_label("Disconnected", *mapping),
@@ -2690,6 +2692,7 @@ class FlowDash(Viewer):
         starts with a fresh tile rather than the removed one's.
         """
         self._dataflow_graph.remove_node(node_id)
+        self._pending.refresh()
         self._node_outlines.pop(node_id, None)
         self._forget_layout(node_id)
         self._drop_from_groups(node_id)
@@ -8331,6 +8334,7 @@ class FlowDash(Viewer):
         )
         if result is not True:
             return result
+        self._pending.refresh()
         self._edge_count += 1
         edge_id = f"e{self._edge_count}"
         self._edge_id_map[edge_id] = (source_id, source_port, target_id, target_port)
@@ -8486,6 +8490,7 @@ class FlowDash(Viewer):
 
     def _remove_edge(self, mapping: tuple[str, str, str, str]):
         self._dataflow_graph.remove_edge(*mapping)
+        self._pending.refresh()
         for edge_id, existing in list(self._edge_id_map.items()):
             if existing == mapping:
                 del self._edge_id_map[edge_id]

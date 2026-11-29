@@ -701,15 +701,19 @@ async def preview_dashboard(
     return _text(await ops.preview_async(dashboard_yaml))
 
 
-async def _settle(ops: DashboardOps, message: str = "") -> str:
+async def _settle(ops: DashboardOps, message: str = "", name: str | None = None) -> str:
     """Wait for the async outputs an edit started, adding to *message* which are still computing.
 
-    Their nodes are reported ``pending``, so the model reads no value that
-    has not arrived yet as the edit's result.
+    An edit of the node *name* waits for it and the nodes downstream of it,
+    an edit without one for the whole dashboard. The nodes still computing
+    are reported ``pending``, so the model reads no value that has not
+    arrived yet as the edit's result.
     """
-    if await ops.settled():
+    names = None if name is None else [name]
+    if await ops.settled(names=names, downstream=True):
         return message
-    pending = "; ".join(f"'{name}': {text}" for name, text in ops.pending().items())
+    pending = ops.pending(names, downstream=True)
+    pending = "; ".join(f"'{node}': {text}" for node, text in pending.items())
     if not pending:
         return message
     return (
@@ -745,7 +749,7 @@ async def add_node(
     ops = ctx.deps.ops
     name = await ops.add_node_async(component, config, name=name)
     checked = ops.last_check
-    message = await _settle(ops, _checked(f"Added node '{name}'.", name, checked))
+    message = await _settle(ops, _checked(f"Added node '{name}'.", name, checked), name)
     return _artifact(ops, message)
 
 
@@ -789,7 +793,7 @@ async def set_config(
     else:
         await ops.set_inputs_async(name, inputs)
     message = _checked(f"Updated the {changed} of '{name}'.", name, ops.last_check)
-    return _artifact(ops, await _settle(ops, message))
+    return _artifact(ops, await _settle(ops, message, name))
 
 
 async def connect(
@@ -808,7 +812,7 @@ async def connect(
     ops = ctx.deps.ops
     checked = await ops.connect_async(source, target, transform)
     message = _checked(f"Connected {source} to {target}.", _node(target), checked)
-    return _artifact(ops, await _settle(ops, message))
+    return _artifact(ops, await _settle(ops, message, _node(target)))
 
 
 async def disconnect(ctx: RunContext[FlowDashDeps], source: str, target: str) -> t.Any:
@@ -820,9 +824,8 @@ async def disconnect(ctx: RunContext[FlowDashDeps], source: str, target: str) ->
     """
     ops = ctx.deps.ops
     checked = await ops.disconnect_async(source, target)
-    return _artifact(
-        ops, _checked(f"Disconnected {source} from {target}.", _node(target), checked)
-    )
+    message = _checked(f"Disconnected {source} from {target}.", _node(target), checked)
+    return _artifact(ops, await _settle(ops, message, _node(target)))
 
 
 def _node(port: str) -> str:
@@ -1164,7 +1167,7 @@ async def replace_dashboard(ctx: RunContext[FlowDashDeps], dashboard_yaml: str) 
         message += "\nThe config checks of these nodes failed; fix their config:\n" + "\n".join(
             f"- {e}" for e in errors
         )
-    return _artifact(ops, message)
+    return _artifact(ops, await _settle(ops, message))
 
 
 # --------------------------------------------------------------------------

@@ -80,11 +80,15 @@ class PendingOutputs:
             return {node_id: sorted(ports)} if ports else {}
         return {node: sorted(ports) for node, ports in self._running.items() if ports}
 
-    def _upstream(self, node_ids: t.Iterable[str]) -> set[str]:
-        """Return *node_ids* and every node upstream of them."""
+    def _sources(self) -> dict[str, set[str]]:
+        """Return the nodes feeding each node, by target."""
         sources: dict[str, set[str]] = {}
         for source, target in self._links():
             sources.setdefault(target, set()).add(source)
+        return sources
+
+    @staticmethod
+    def _reach(node_ids: t.Iterable[str], neighbours: dict[str, set[str]]) -> set[str]:
         seen: set[str] = set()
         todo = list(node_ids)
         while todo:
@@ -92,24 +96,40 @@ class PendingOutputs:
             if node in seen:
                 continue
             seen.add(node)
-            todo.extend(sources.get(node, ()))
+            todo.extend(neighbours.get(node, ()))
         return seen
 
-    def busy(self, node_ids: t.Iterable[str] | None = None) -> list[str]:
-        """Return the nodes with a running output, among *node_ids* and their upstream, or all."""
+    def downstream(self, node_ids: t.Iterable[str]) -> set[str]:
+        """Return *node_ids* and every node downstream of them."""
+        targets: dict[str, set[str]] = {}
+        for source, target in self._links():
+            targets.setdefault(source, set()).add(target)
+        return self._reach(node_ids, targets)
+
+    def busy(
+        self,
+        node_ids: t.Iterable[str] | None = None,
+        sources: dict[str, set[str]] | None = None,
+    ) -> list[str]:
+        """Return the nodes with a running output, among *node_ids* and their upstream, or all.
+
+        *sources* are the edges by target, when already worked out.
+        """
         running = [node for node, ports in self._running.items() if ports]
         if node_ids is None or not running:
             return sorted(running)
-        upstream = self._upstream(node_ids)
+        upstream = self._reach(node_ids, self._sources() if sources is None else sources)
         return sorted(node for node in running if node in upstream)
 
-    def message(self, node_id: str) -> str | None:
+    def message(self, node_id: str, sources: dict[str, set[str]] | None = None) -> str | None:
         """Say why *node_id* is pending, or return None when it is not."""
         own = self._running.get(node_id)
         if own:
             ports = ", ".join(f"'{port}'" for port in sorted(own))
             return f"Updating {ports}."
-        upstream = [node for node in self.busy([node_id]) if node != node_id]
+        if not self._running:
+            return None
+        upstream = [node for node in self.busy([node_id], sources) if node != node_id]
         if upstream:
             names = ", ".join(f"'{self._names(node)}'" for node in upstream)
             return f"Waiting for {names} to finish."
@@ -123,8 +143,9 @@ class PendingOutputs:
         return pending
 
     def refresh(self):
-        """Work out again which nodes are pending, e.g. once the edges changed."""
-        self._refresh()
+        """Work out again which nodes are pending, once the edges changed."""
+        if self._running or any(pending.message for pending in list(self._nodes.values())):
+            self._refresh()
 
     def _set(self, node_id: str, port: str, running: bool):
         ports = self._running.setdefault(node_id, set())
@@ -139,8 +160,9 @@ class PendingOutputs:
         self._refresh()
 
     def _refresh(self):
+        sources = self._sources() if self._running else {}
         for node_id, pending in list(self._nodes.items()):
-            message = self.message(node_id)
+            message = self.message(node_id, sources)
             if pending.message != message:
                 try:
                     pending.message = message

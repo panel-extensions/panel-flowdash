@@ -16,7 +16,6 @@ from panel_flowdash import register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import OutputUnavailable
 from panel_flowdash.agent.preview import node_health
-from panel_flowdash.agent.tools import _settle
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.status_bar import canvas_issues, select_on_canvas, updating_cards
 
@@ -178,6 +177,34 @@ class TestPendingStatus:
 
         assert await ops.settled(2)
         assert ops.node_output("sink.echo") == 30
+
+    async def test_connecting_to_a_running_output_makes_the_target_pending_at_once(self, chain):
+        editor, ops = chain
+        assert await ops.settled(2)
+        ops.add_node("T/sink", name="late")
+        late = editor._pending.node(ops.instance_id("late"))
+        ops.set_inputs("slow", {"delay": 0.3})
+        assert late.message is None
+
+        ops.connect("slow.out", "late.n")
+
+        assert late.message == "Waiting for 'slow' to finish."
+        ops.disconnect("slow.out", "late.n")
+        assert late.message is None
+        assert await ops.settled(2)
+
+    async def test_downstream_scopes_the_wait_to_what_an_edit_reruns(self, chain):
+        _editor, ops = chain
+        assert await ops.settled(2)
+        ops.add_node("T/slow", name="other")
+        assert await ops.settled(2)
+        ops.set_inputs("other", {"delay": 0.3})
+
+        assert await ops.settled(0.2, names=["src"], downstream=False)
+        assert await ops.settled(0.2, names=["src"], downstream=True)
+        assert ops.pending(["src"], downstream=True) == {}
+        assert ops.pending(["other"], downstream=True) == {"other": "Updating 'out'."}
+        assert await ops.settled(2)
 
     async def test_settled_times_out_and_names_scope_the_wait(self, chain):
         _editor, ops = chain
@@ -350,6 +377,14 @@ class TestReruns:
         editor.dispose()
 
 
+@pytest.fixture
+def settle():
+    pytest.importorskip("pydantic_ai")
+    from panel_flowdash.agent.tools import _settle
+
+    return _settle
+
+
 class TestPreviewAndTools:
     async def test_previewing_yaml_waits_for_its_async_outputs(self, chain):
         _editor, ops = chain
@@ -361,20 +396,33 @@ class TestPreviewAndTools:
         assert report["status"] == "ok"
         assert report["nodes"]["sink"]["outputs"]["echo"]["value"] == 0
 
-    async def test_an_edit_reports_outputs_still_computing(self, chain):
+    async def test_an_edit_reports_outputs_still_computing(self, chain, settle):
         _editor, ops = chain
         assert await ops.settled(2)
         ops.settle_timeout = 0.05
         ops.set_inputs("slow", {"delay": 0.3})
 
-        message = await _settle(ops, "Updated.")
+        message = await settle(ops, "Updated.", "slow")
 
         assert message.startswith("Updated. Still computing after 0.05 seconds,")
         assert "'slow': Updating 'out'." in message
         assert "'sink': Waiting for 'slow' to finish." in message
+        assert "'src'" not in message
 
         ops.settle_timeout = 2
-        assert await _settle(ops, "Updated.") == "Updated."
+        assert await settle(ops, "Updated.") == "Updated."
+
+    async def test_an_edit_does_not_wait_for_an_unrelated_node(self, chain, settle):
+        _editor, ops = chain
+        ops.add_node("T/sink", name="other")
+        assert await ops.settled(2)
+        ops.settle_timeout = 5
+        ops.set_inputs("slow", {"delay": 1.0})
+
+        started = time.monotonic()
+        assert await settle(ops, "Updated.", "other") == "Updated."
+        assert time.monotonic() - started < 0.5
+        assert await ops.settled(5)
 
 
 class TestPendingViews:

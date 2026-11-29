@@ -241,9 +241,10 @@ with `OutputUnavailable(status="pending")`. To wait until everything has
 settled, for example in a test or a tool, await `DashboardOps.settled`:
 
 ```python
-ops.set_inputs("prices", {"ticker": "MSFT"})
-assert await ops.settled(timeout=10)
-frame = ops.node_output("prices.filtered_data")
+async def msft_prices(ops):
+    ops.set_inputs("prices", {"ticker": "MSFT"})
+    assert await ops.settled(timeout=10)
+    return ops.node_output("prices.filtered_data")
 ```
 
 It returns False instead of raising when the timeout passes first, and

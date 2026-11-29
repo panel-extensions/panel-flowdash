@@ -130,7 +130,8 @@ def connection_title(editor, mapping) -> str:
 def canvas_issues(editor) -> list[Issue]:
     """List the components that failed, wait for input or are unavailable, then broken edges.
 
-    A component still computing is not an issue, see :func:`updating_cards`. An edge is broken when the transform being edited on it has a failing step
+    A component still computing is not an issue, see :func:`updating_cards`.
+    An edge is broken when the transform being edited on it has a failing step
     or is refused by its target, or when it could not be restored.
     """
     issues = [
