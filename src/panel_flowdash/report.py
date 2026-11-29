@@ -429,6 +429,29 @@ def turn_outputs(editor: FlowDash, turn_id: str) -> list[str]:
     return sorted(leaves, key=lambda iid: order.get(iid, len(order)))
 
 
+def shows_table(editor: FlowDash, item: dict, block: Mapping) -> bool:
+    """Whether a node block shows its first output's value rather than the node's view.
+
+    It does when the block asks for a table, and for a data node, whose
+    table is what a report reader wants, as in the Explore view.
+    """
+    from panel_flowdash.port_types import port_types_compatible
+    from panel_flowdash.ui.node_preview import describe_object
+
+    spec = editor._component_specs.get(item["component_id"])
+    if spec is None or not spec.outputs or "placeholder" in item:
+        return False
+    if block.get("show") == "table":
+        return True
+    if editor._node_role(item["component_id"]) in ("view", "widget"):
+        return False
+    if not port_types_compatible(spec.outputs[0].type, "DataFrame"):
+        return False
+    # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
+    state = editor.graph.get_state(item["instance_id"])
+    return describe_object(getattr(state, spec.outputs[0].name, None)) is None
+
+
 def report_blocks(editor: FlowDash) -> ResolvedReport:
     """Return the report *editor*'s dashboard reads as, authored or derived.
 

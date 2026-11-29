@@ -58,6 +58,7 @@ from panel_flowdash.ui.node_preview import (
     chart_svg,
     describe_object,
     format_value,
+    holoviews_pane,
     run_off_loop,
 )
 from panel_flowdash.ui.provenance import provenance_chip
@@ -125,6 +126,8 @@ _DATA_COLUMNS = 50
 PREVIEW_REVISION = "_preview_rev"
 _MAX_CELL_WIDTH = 220
 _MAX_TEXT = 2000
+# The height of a HoloViews chart drawn in the Data tab.
+_CHART_HEIGHT = 260
 
 # Columns sized to their content, scrolling sideways inside the table only. Every
 # rule starts at :host to override the Material design's own table styles.
@@ -556,6 +559,11 @@ def value_preview(editor: t.Any, value: t.Any, hooked: bool = False) -> list[Vie
     if isinstance(value, t.Mapping) and value.get(PREVIEW_KIND_KEY) == "chart":
         return _chart_preview(value)
     summary = summarize_value(value)
+    if (
+        getattr(editor, "value_repr", None) is None
+        and (chart := holoviews_pane(value, height=_CHART_HEIGHT)) is not None
+    ):
+        return [_caption(summary, margin=(0, 0, 4, 0)), chart]
     if isinstance(value, (pn.viewable.Viewable, Viewer)):
         # A live object, which may be on the dashboard already, has no copy to show here.
         return [_caption(f"{summary}. This component gives no preview of it.", margin=0)]

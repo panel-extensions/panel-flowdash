@@ -1282,12 +1282,16 @@ def describe_object(value: t.Any) -> str | None:
     module = type(value).__module__.split(".")[0]
     name = type(value).__name__
     if module == "holoviews":
+        if name == "DynamicMap" and not value.kdims:
+            # e.g. a rasterized QuadMesh, named after what it drew last.
+            frame = getattr(value, "last", None)
+            return describe_object(frame) if frame is not None else f"HoloViews {name}"
         kdims = [d.name for d in getattr(value, "kdims", [])][:2]
         vdims = [d.name for d in getattr(value, "vdims", [])][:2]
         if vdims and kdims:
             return f"HoloViews {name} of {', '.join(vdims)} over {', '.join(kdims)}"
         if hasattr(value, "keys") and not kdims:
-            return f"HoloViews {name} of {len(value.keys()):,} items"
+            return f"HoloViews {name} of {_plural(len(value.keys()), 'item')}"
         return f"HoloViews {name}"
     if module == "bokeh":
         return "Bokeh figure" if name == "figure" else f"Bokeh {name}"
@@ -1300,6 +1304,45 @@ def describe_object(value: t.Any) -> str | None:
     if module in ("panel", "panel_material_ui"):
         return f"Panel {name}"
     return None
+
+
+def detached_holoviews(value: t.Any) -> t.Any:
+    """Return a HoloViews object with each stream-driven ``DynamicMap`` frozen at its last frame.
+
+    Every plot of a ``DynamicMap`` subscribes to the same streams, so zooming
+    one plot of a rasterized image would draw the other at its ranges too.
+    """
+    from holoviews.core.spaces import DynamicMap, get_nested_streams
+
+    def freeze(dmap):
+        if not get_nested_streams(dmap):
+            return dmap
+        if dmap.last is None and not dmap.kdims:
+            try:
+                dmap[()]
+            except Exception:
+                return dmap
+        return dmap if dmap.last is None else dmap.last
+
+    if isinstance(value, DynamicMap):
+        return freeze(value)
+    if hasattr(value, "traverse") and value.traverse(lambda e: e, [DynamicMap]):
+        return value.map(freeze, [DynamicMap])
+    return value
+
+
+def holoviews_pane(value: t.Any, **params) -> pn.pane.HoloViews | None:
+    """Return a new pane drawing a HoloViews object, or None for any other value.
+
+    A HoloViews element can be drawn again wherever it is shown, unlike a
+    Panel or Bokeh object, which is shown in one place at a time. A
+    stream-driven ``DynamicMap`` is drawn as a static copy of its last frame.
+    """
+    if type(value).__module__.split(".")[0] != "holoviews":
+        return None
+    return pn.pane.HoloViews(
+        detached_holoviews(value), **{"sizing_mode": "stretch_width", "margin": 0, **params}
+    )
 
 
 def _plural(count: int, singular: str, plural: str | None = None) -> str:
@@ -1323,6 +1366,10 @@ def summarize_value(value: t.Any, limit: int = 60) -> str:
         if val is not None:
             return format_value(val, limit)
         return getattr(value, "title", "") or type(value).__name__
+    # A chart, e.g. a HoloViews image, has the shape and columns of its data, but is no table.
+    described = describe_object(value)
+    if described is not None:
+        return described
     shape = getattr(value, "shape", None)
     if isinstance(shape, tuple) and len(shape) == 2 and hasattr(value, "columns"):
         return f"{_plural(shape[0], 'row')}, {_plural(shape[1], 'column')}"
@@ -1337,9 +1384,6 @@ def summarize_value(value: t.Any, limit: int = 60) -> str:
         return text or "Empty"
     if isinstance(value, dict):
         return _plural(len(value), "entry", "entries")
-    described = describe_object(value)
-    if described is not None:
-        return described
     return _text(value, limit)
 
 
