@@ -876,16 +876,24 @@ class SelectionLink(param.Parameterized):
         return self
 
 
-# The links of each component, released when the editor disposes of the component.
-_LINKS: weakref.WeakKeyDictionary[t.Any, list[SelectionLink]] = weakref.WeakKeyDictionary()
+# A component's links live on the component itself: a link reaches back to
+# its component (through the pane's watchers or a ``source`` bound method),
+# so holding them in a module-level mapping kept every linked component alive.
+# ``_LINKS`` only remembers, weakly, which components have links.
+_LINKS_ATTR = "_flowdash_selection_links"
+_LINKS: weakref.WeakSet[t.Any] = weakref.WeakSet()
 
 
 def release_links(component: t.Any) -> None:
     """Unlink every link :func:`link_selection` made for *component*."""
-    try:
-        links = _LINKS.pop(component, [])
-    except TypeError:
+    links = getattr(component, _LINKS_ATTR, None)
+    if not links:
         return
+    try:
+        delattr(component, _LINKS_ATTR)
+    except AttributeError:
+        pass
+    _LINKS.discard(component)
     for link in links:
         link.unlink()
 
@@ -939,7 +947,12 @@ def link_selection(
 
         link = SelectionLink(source=find_source, debounce=debounce)
         link.param.watch(lambda event: _set(ref, output, event.new), "value")
-        _LINKS.setdefault(component, []).append(link)
+        links = getattr(component, _LINKS_ATTR, None)
+        if links is None:
+            links = []
+            setattr(component, _LINKS_ATTR, links)
+        links.append(link)
+        _LINKS.add(component)
     else:
         link.debounce = debounce
     if isinstance(target, pn.pane.Vega):
