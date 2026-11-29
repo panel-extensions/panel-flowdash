@@ -1,4 +1,4 @@
-"""Tests that a hidden tile's view is not rendered, so it runs no queries, until it is shown."""
+"""Tests that a hidden data tile's view is not rendered, so it runs no queries, until it is shown."""
 
 import gc
 
@@ -29,17 +29,22 @@ class _Preview(param.Parameterized):
 _SOURCES: dict[str, _Preview] = {}
 
 
-@register(page=False, component=True, title="Preview")
+@register(page=False, component=True, title="Preview", tags=["source"])
 def preview(config):
     source = _SOURCES[config.name] = _Preview()
     return pn.param.ParamMethod(source.render, lazy=True)
+
+
+@register(page=False, component=True, title="Chart")
+def chart(config):
+    return pn.pane.Markdown("chart")
 
 
 @pytest.fixture(params=[False, True], ids=["", "propagate_failures"])
 def editor(request):
     _Preview.queries = 0
     editor = FlowDash(
-        components={"T/preview": preview},
+        components={"T/preview": preview, "T/chart": chart},
         propagate_failures=request.param,
         notifications=False,
         history_coalesce=0,
@@ -134,3 +139,13 @@ def test_a_hidden_tile_cannot_be_expanded(editor):
     tile = editor._inspect_tiles["hidden"]
     tile.expand()
     assert not tile.expanded
+
+
+def test_a_hidden_chart_keeps_its_view(editor):
+    editor.add_component("T/chart", instance_id="chart")
+    tile = editor._inspect_tiles["chart"]
+    view = tile.view
+    tile_layout.update_tile(editor, "chart", visible=False)
+    assert editor._inspect_tiles["chart"] is tile and tile.view is view
+    tile_layout.update_tile(editor, "chart", visible=True)
+    assert editor._inspect_tiles["chart"] is tile and tile.view is view

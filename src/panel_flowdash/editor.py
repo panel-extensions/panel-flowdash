@@ -5795,7 +5795,10 @@ class FlowDash(Viewer):
             ):
                 self._grid_areas[instance_id] = stored
             view = self._tile_objects[i] if i < len(self._tile_objects) else None
-            if _hidden_everywhere(instance_id, entries, config):
+            if (
+                _hidden_everywhere(instance_id, entries, config)
+                and self._tile_box(item).kind in auto_layout.HIDDEN_KINDS
+            ):
                 view = self._unshown_view(instance_id)
             elif view is None:
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
@@ -5821,11 +5824,13 @@ class FlowDash(Viewer):
         self._sync_tile_selection()
 
     def _unshown_view(self, instance_id: str) -> Viewable:
-        """Return what a hidden tile holds in place of its view until it is shown.
+        """Return what a hidden data tile holds in place of its view until it is shown.
 
-        The grid renders its hidden tiles too, so a view such as a table's
-        preview would run its query on every refresh nobody sees. The view
-        itself stays alive in the dataflow; only its display waits.
+        The grid renders its hidden tiles too, so a data node's preview would
+        run its query on every refresh nobody sees. The view itself stays alive
+        in the dataflow; only its display waits. Other hidden tiles keep their
+        view: rendering a view when its tile is shown lays out the whole page,
+        which scrolls the Ask feed back to its start.
         """
         tile = self._inspect_tiles.get(instance_id)
         if tile is not None and not tile.shown:
