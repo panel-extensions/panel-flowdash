@@ -1,0 +1,91 @@
+"""UI tests: a node whose async output is computing shows as updating on its card and tile."""
+
+import asyncio
+
+import panel as pn
+import panel_material_ui as pmui
+import param
+import pytest
+from panel.viewable import Viewer
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+from panel_flowdash import register
+from panel_flowdash.agent import DashboardOps
+from panel_flowdash.editor import FlowDash
+
+from .util import serve_component
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+@register(page=False, component=True, title="Counter", tags=["widget"])
+class Counter(Viewer):
+    n = param.Integer(default=0)
+
+    @param.output(param.Integer)
+    @param.depends("n")
+    def value(self):
+        return self.n
+
+    def __panel__(self):
+        button = pmui.Button(label="Bump")
+        button.on_click(lambda _event: setattr(self, "n", self.n + 1))
+        return button
+
+
+class SlowDouble(Viewer):
+    n = param.Integer(default=0)
+
+    @param.output(param.Integer)
+    @param.depends("n")
+    async def doubled(self):
+        n = self.n
+        if n:
+            await asyncio.sleep(1.5)
+        return n * 2
+
+    def __panel__(self):
+        return pn.pane.Markdown(pn.bind(lambda n: f"Doubled input {n}", self.param.n))
+
+
+class Echo(Viewer):
+    n = param.Integer(default=0)
+
+    def __panel__(self):
+        return pn.pane.Markdown(pn.bind(lambda n: f"Echo {n}", self.param.n))
+
+
+COMPONENTS = {"Test/counter": Counter, "Test/slow": SlowDouble, "Test/echo": Echo}
+
+
+def test_a_computing_node_shows_updating_on_its_card_and_tile(page):
+    editor = FlowDash(
+        COMPONENTS, notifications=False, include_builtin_components=False, mode="split"
+    )
+    editor.new_dashboard("Pending")
+    ops = DashboardOps(editor)
+    ops.add_node("Test/counter", name="counter")
+    ops.add_node("Test/slow", name="slow")
+    ops.add_node("Test/echo", name="echo")
+    ops.connect("counter.value", "slow.n")
+    ops.connect("slow.doubled", "echo.n")
+    serve_component(page, editor)
+
+    echo_card = page.locator(f'.react-flow__node[data-id="{ops.instance_id("echo")}"] .fd-card')
+    echo_tile = page.locator(".flowdash-tile").filter(has_text="Echo 0")
+    expect(echo_card).to_have_class("fd-card fd-ok")
+    expect(echo_tile.locator(".flowdash-tile-status")).to_be_hidden()
+
+    page.get_by_role("button", name="Bump").click()
+
+    expect(echo_card).to_have_class("fd-card fd-pending")
+    expect(echo_tile.locator(".flowdash-tile-status")).to_have_text("Updating")
+    expect(page.get_by_role("button", name="Updating 2 components")).to_be_visible()
+    expect(page.locator(".flowdash-tile").filter(has_text="Echo 2")).to_be_visible(timeout=5000)
+    expect(echo_card).to_have_class("fd-card fd-ok")
+    expect(page.get_by_role("button", name="All outputs up to date")).to_be_visible()
+    expect(
+        page.locator(".flowdash-tile").filter(has_text="Echo 2").locator(".flowdash-tile-status")
+    ).to_be_hidden()

@@ -383,7 +383,7 @@ async def test_an_output_skipping_its_value_is_not_a_failure(component):
     editor.new_dashboard("Pending")
     ops = DashboardOps(editor)
     text = "flowdash: 1\nnodes:\n  p: {component: T/pending}\n"
-    assert ops.preview(text)["nodes"]["p"]["status"] == "ok"
+    assert (await ops.preview_async(text))["nodes"]["p"]["status"] == "ok"
     assert await ops.replace_yaml_async(text, revision=ops.revision()) == []
     instance = editor._component_instances[ops._instance("p")]
     instance.value = 2

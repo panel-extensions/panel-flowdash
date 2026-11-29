@@ -43,6 +43,7 @@ from panel_flowdash.util import is_failure, missing_inputs
 if t.TYPE_CHECKING:
     from panel_flowdash.component_spec import ComponentSpec, InputPort, OutputPort
     from panel_flowdash.dataflow_engine import InputFailures
+    from panel_flowdash.pending import NodePending
     from panel_flowdash.placeholders import Placeholder
 
 logger = logging.getLogger(__name__)
@@ -78,6 +79,7 @@ STALE_TEXT = {
 STATUS_TEXT = {
     "ok": "Up to date",
     "waiting": "Waiting for input",
+    "pending": "Updating",
     "failed": "Failed",
     "unavailable": "Unavailable",
 }
@@ -185,6 +187,12 @@ _CARD_CSS = (
   background: var(--mui-palette-success-main, #2e7d32);
 }
 .fd-waiting .fd-dot { background: var(--mui-palette-warning-main, #ed6c02); }
+.fd-pending .fd-dot {
+  background: var(--mui-palette-info-main, #0288d1);
+  animation: fd-pulse 1.2s ease-in-out infinite;
+}
+@keyframes fd-pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .fd-pending .fd-dot { animation: none; } }
 .fd-stale-mark {
   flex: none;
   font-family: "Material Icons";
@@ -1033,9 +1041,17 @@ def _stale_mark(stale: str | None) -> str:
 
 
 def node_status(
-    spec: ComponentSpec, state: param.Parameterized, failures: InputFailures | None
+    spec: ComponentSpec,
+    state: param.Parameterized,
+    failures: InputFailures | None,
+    pending: NodePending | None = None,
 ) -> tuple[str, str]:
-    """Return a placed component's status and a sentence explaining it."""
+    """Return a placed component's status and a sentence explaining it.
+
+    A node whose async outputs, or those of a node upstream, are computing
+    is ``"pending"`` (see :class:`~panel_flowdash.pending.NodePending`),
+    unless it failed or is waiting for an input.
+    """
     failed = failures.failed if failures is not None else {}
     if failed:
         labels = {p.name: port_label(p) for p in spec.inputs}
@@ -1047,6 +1063,8 @@ def node_status(
     missing = missing_inputs(state, spec.inputs)
     if missing:
         return "waiting", f"Needs {', '.join(missing)}"
+    if pending is not None and pending.message is not None:
+        return "pending", pending.message
     return "ok", STATUS_TEXT["ok"]
 
 
@@ -1179,8 +1197,12 @@ def node_card(
     preview_output: str | None = None,
     collapsed: bool = False,
     on_layout: t.Callable[[], None] | None = None,
+    pending: NodePending | None = None,
 ) -> NodeCard:
-    """Build the card of a placed component, following its state until *wiring* is released."""
+    """Build the card of a placed component, following its state until *wiring* is released.
+
+    *pending* says while the node's value is being computed.
+    """
     title, subtitle = _display_titles(spec, instance_id)
     selected = select_preview_output(spec, state, preview_output) if spec.outputs else None
 
@@ -1203,7 +1225,7 @@ def node_card(
     card.preview_source = build_current_preview
 
     def update(*_events):
-        status, detail = node_status(spec, state, failures)
+        status, detail = node_status(spec, state, failures, pending)
         chosen = select_preview_output(spec, state, card.preview_output) if spec.outputs else None
         updated_inputs = [
             {
@@ -1231,6 +1253,15 @@ def node_card(
     if failures is not None:
         watcher = failures.param.watch(update, "failed")
         wiring.append(partial(failures.param.unwatch, watcher))
+    if pending is not None:
+
+        def update_status(*_events):
+            status, detail = node_status(spec, state, failures, pending)
+            card.param.update(status=status, status_detail=detail)
+
+        watcher = pending.param.watch(update_status, "message")
+        wiring.append(partial(pending.param.unwatch, watcher))
+        update_status()
     if instance is not None and callable(getattr(instance, PREVIEW_HOOK, None)):
         # The ports are followed through the node state already.
         ports = {p.name for p in (*spec.inputs, *spec.outputs)}

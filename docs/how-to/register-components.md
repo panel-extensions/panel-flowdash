@@ -225,6 +225,32 @@ A Parameter can also be an output. Mark it with
 instead of listed as an input. See
 [Outputs from Parameters](define-ports.md#outputs-from-parameters).
 
+### Async outputs
+
+An output method may be `async def` (or an async generator) for slow work such
+as a query. A change to its inputs while a run is still going cancels that run
+at its next `await`, and only the newest result is published. Code running in
+`asyncio.to_thread` cannot be interrupted, so it runs to the end and its result
+is dropped.
+
+While an async output runs, its node and every node downstream of it are
+*pending*: the node card and tile say "Updating", the canvas status bar counts
+them, and the agent's preview reports them `pending` rather than showing the
+previous values as current. `DashboardOps.node_output` refuses a pending output
+with `OutputUnavailable(status="pending")`. To wait until everything has
+settled, for example in a test or a tool, await `DashboardOps.settled`:
+
+```python
+async def msft_prices(ops):
+    ops.set_inputs("prices", {"ticker": "MSFT"})
+    assert await ops.settled(timeout=10)
+    return ops.node_output("prices.filtered_data")
+```
+
+It returns False instead of raising when the timeout passes first, and
+`ops.pending()` then names the nodes still computing. An async generator
+settles each time it yields, so a live feed does not keep the dashboard pending.
+
 ### Updating a view in place
 
 When a control changes, FlowDash sends the updates of every tile downstream to

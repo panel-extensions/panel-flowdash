@@ -14,6 +14,7 @@ import hashlib
 import json
 import logging
 import re
+import time
 import typing as t
 import unicodedata
 
@@ -191,15 +192,18 @@ class NothingChanged(Exception):
 class OutputUnavailable(Exception):
     """A node has no output value to read yet, or it failed, as a preview reports it.
 
-    ``status`` is ``"waiting"`` or ``"failed"``. It is not an
+    ``status`` is ``"waiting"``, ``"pending"`` or ``"failed"``. It is not an
     :class:`OperationError`, since asking again does not help until the
-    dashboard changes.
+    dashboard changes; a pending node's value arrives once it has settled,
+    see :meth:`DashboardOps.settled`.
     """
 
     def __init__(self, name: str, status: str, message: str):
-        super().__init__(
-            f"'{name}' {'has failed' if status == 'failed' else 'is waiting'}: {message}"
-        )
+        state = {
+            "failed": "has failed",
+            "pending": "is still updating, wait for the dashboard to settle",
+        }.get(status, "is waiting")
+        super().__init__(f"'{name}' {state}: {message}")
         self.name = name
         self.status = status
         self.message = message
@@ -374,6 +378,10 @@ class DashboardOps:
 
     # Seconds a component's config check may take, see ``register(check_config=)``.
     check_timeout: float = CHECK_TIMEOUT
+
+    #: Seconds the agent's tools wait for running async outputs to finish
+    #: before reporting a node's status and values, see :meth:`settled`.
+    settle_timeout: float = CHECK_TIMEOUT
 
     #: Whether the edit tools publish the dashboard as a version after each edit.
     versioned: bool = True
@@ -638,9 +646,11 @@ class DashboardOps:
         ------
         OutputUnavailable
             If the node has no value to give, as :meth:`preview` reports it:
-            ``status`` is ``"waiting"`` while a required input is missing and
-            ``"failed"`` when an input failed upstream or the output itself
-            failed. Retrying the same call does not help until the dashboard
+            ``status`` is ``"waiting"`` while a required input is missing,
+            ``"pending"`` while its async outputs, or those upstream of it,
+            are computing, so the value would be stale (await
+            :meth:`settled` first), and ``"failed"`` when an input failed
+            upstream or the output itself failed. Retrying the same call does not help until the dashboard
             changes, so it is not an :class:`OperationError`.
         OperationError
             If there is no such node or output, or the node could not be loaded.
@@ -682,6 +692,66 @@ class DashboardOps:
             raise OutputUnavailable(name, "failed", failed)
         state = self.editor.graph.get_state(instance_id)
         return getattr(state, resolved, None) if state is not None else None
+
+    async def settled(
+        self,
+        timeout: float | None = None,
+        names: t.Iterable[str] | None = None,
+        downstream: bool = False,
+    ) -> bool:
+        """Wait until no async output of the dashboard is computing.
+
+        Call it on the editor's event loop, e.g. from an agent tool or a
+        test, before reading values an edit is still computing.
+
+        Parameters
+        ----------
+        timeout
+            Seconds to wait at most, :attr:`settle_timeout` by default.
+        names
+            Wait only for these nodes and the nodes upstream of them,
+            rather than the whole dashboard.
+        downstream
+            Wait for the nodes downstream of *names* too, i.e. for
+            everything an edit of *names* re-runs.
+
+        Returns
+        -------
+        bool
+            True once settled, False if *timeout* passed first; then
+            :meth:`pending` says which nodes are still computing.
+        """
+        ids = self._settle_scope(names, downstream)
+        return await self.editor._pending.settled(
+            self.settle_timeout if timeout is None else timeout, ids
+        )
+
+    def _settle_scope(self, names: t.Iterable[str] | None, downstream: bool) -> list[str] | None:
+        if names is None:
+            return None
+        ids = [self._instance(name) for name in names]
+        return sorted(self.editor._pending.downstream(ids)) if downstream else ids
+
+    def pending(
+        self, names: t.Iterable[str] | None = None, downstream: bool = False
+    ) -> dict[str, str]:
+        """Return why each pending node is pending, by name.
+
+        A node is pending while its async outputs, or those upstream of it,
+        are computing. *names* and *downstream* limit it to those nodes, as
+        in :meth:`settled`.
+        """
+        names_by_id = self._names()
+        scope = self._settle_scope(names, downstream)
+        found = {}
+        for item in self.editor._tile_items:
+            instance_id = item["instance_id"]
+            if scope is not None and instance_id not in scope:
+                continue
+            message = self.editor._pending.message(instance_id)
+            if message is not None:
+                found[names_by_id.get(instance_id, instance_id)] = message
+        return found
 
     def _readable(self, name: str) -> tuple[str, dict]:
         """Return the instance id and item of a node whose definition the user may read."""
@@ -1178,17 +1248,22 @@ class DashboardOps:
         """Like :meth:`preview`, importing the components' modules off the event loop.
 
         *timeout* bounds the imports and async component bodies; creating a
-        component synchronously still runs on the event loop.
+        component synchronously still runs on the event loop. Previewing
+        *text* also waits for its async outputs to finish, within what is
+        left of *timeout*.
         """
         if text is None:
             invalid = await self._canvas_problems_async(self.editor)
             return self._preview(self.editor, rows, invalid)
         data = self._preview_data(text)
         scratch = self._scratch_editor()
+        deadline = time.monotonic() + timeout
         try:
             model = scratch._imported_model(data)
             await self._within(scratch.load_model_async(model), timeout)
             invalid = await self._canvas_problems_async(scratch)
+            # Whatever is still computing then is reported pending.
+            await scratch._pending.settled(max(deadline - time.monotonic(), 0))
             return self._preview(scratch, rows, invalid, self._changed_nodes(scratch))
         finally:
             scratch.dispose()
