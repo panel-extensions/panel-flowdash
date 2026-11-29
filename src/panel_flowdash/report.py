@@ -587,23 +587,36 @@ def control_text(editor: FlowDash, instance_id: str, port: str) -> str:
     parameter = params[port] if params is not None and port in params else None
     names = getattr(parameter, "names", None)
     if isinstance(names, dict) and names:
-        labels = {_option_key(v): label for label, v in names.items()}
-        if type(value) in (list, tuple):
-            found = [labels.get(_option_key(v)) for v in value]
-            if found and all(isinstance(f, str) for f in found):
+        label = _option_label(names, value)
+        if label is not None:
+            return label
+        if type(value) in (list, tuple) and value:
+            found = [_option_label(names, v) for v in value]
+            if all(f is not None for f in found):
                 return ", ".join(found)
-        elif isinstance(labels.get(_option_key(value)), str):
-            return labels[_option_key(value)]
     return placeholder_text(value)
 
 
-def _option_key(value: t.Any) -> t.Any:
+def _option_label(names: dict, value: t.Any) -> str | None:
+    """Return the label of the option *value* is, of a Selector's ``{label: value}`` options, or None.
+
+    Options are compared by type and equality, so ``1`` is not ``True`` and a
+    list option matches a copy of it.
+    """
     value = _unwrap(value)
-    try:
-        hash(value)
-    except TypeError:
-        return id(value)
-    return (type(value), value)
+    for label, option in names.items():
+        option = _unwrap(option)
+        if option is value:
+            return label if isinstance(label, str) else None
+        if type(option) is not type(value):
+            continue
+        try:
+            equal = bool(option == value)
+        except Exception:
+            continue
+        if equal:
+            return label if isinstance(label, str) else None
+    return None
 
 
 def _scalar(value: t.Any) -> bool:
