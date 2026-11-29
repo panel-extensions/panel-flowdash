@@ -108,15 +108,21 @@ class BlockDrag(JSComponent):
         clip: "rect(0 0 0 0)", whiteSpace: "nowrap", left: "0", top: "0",
       })
       document.body.appendChild(live)
+      // Emptied first, so the same words said again, after an undo, are announced again.
+      let announced = 0
       model.on("msg:custom", (msg) => {
-        if (typeof msg?.announce === "string") { live.textContent = msg.announce }
+        if (typeof msg?.announce !== "string") { return }
+        const n = ++announced
+        live.textContent = ""
+        setTimeout(() => { if (n === announced) { live.textContent = msg.announce } }, 100)
       })
 
       // The moved block's handle takes the focus back once the server has
       // re-rendered the blocks in their new order: focusing it any earlier
       // lands on the block about to move away, and the re-render drops it.
       // Until then the block's index is `focusAfter.to`, not where the stale
-      // DOM shows it, so a second quick press moves it on from there.
+      // DOM shows it, so a second quick press moves it on from there. Once the
+      // DOM shows it there, the DOM is right again, as an undo can move it on.
       let focusAfter = null
       const handleButton = (block) => find(block.shadowRoot ?? block, `.${model.handle_class}`)
         ?.shadowRoot?.querySelector("button")
@@ -127,7 +133,9 @@ class BlockDrag(JSComponent):
         if (focusAfter === null) { refocusing = false; return }
         refocusing = true
         const now = performance.now()
-        const button = blocks()[focusAfter.to] === focusAfter.block && handleButton(focusAfter.block)
+        const shown = blocks()[focusAfter.to] === focusAfter.block
+        focusAfter.settled ||= shown
+        const button = shown && handleButton(focusAfter.block)
         if (button) {
           const lost = !document.activeElement || document.activeElement === document.body
           if (focusAfter.placed === undefined || lost) {
@@ -146,6 +154,9 @@ class BlockDrag(JSComponent):
       }
 
       const onDown = (event) => {
+        // A click moves the focus on purpose: the handle no longer takes it back,
+        // and an arrow key on the page scrolls rather than moving the block.
+        focusAfter = null
         if (!model.enabled || event.button !== 0) { return }
         const handle = handleOf(event)
         if (!handle) { return }
@@ -191,8 +202,8 @@ class BlockDrag(JSComponent):
         const lost = !document.activeElement || document.activeElement === document.body
         let index, block
         if (focusAfter !== null && (handle ? owns(focusAfter.block, handle) : lost)) {
-          index = focusAfter.to
           block = focusAfter.block
+          index = focusAfter.settled ? blocks().indexOf(block) : focusAfter.to
         } else if (handle) {
           index = blockOf(handle)
           block = blocks()[index]
