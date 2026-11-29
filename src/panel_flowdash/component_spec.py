@@ -615,8 +615,7 @@ def _mark_failure_handlers(
     marked = []
     for port in inputs:
         if port.name in names:
-            # Without ReactiveError failures cannot propagate, so there is nothing to probe.
-            if port.parameter is not None and ReactiveError is not None:
+            if port.parameter is not None:
                 try:
                     port.parameter._validate(ReactiveError(Exception()))
                 except Exception as exc:

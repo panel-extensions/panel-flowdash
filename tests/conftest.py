@@ -1,15 +1,10 @@
 """Holds fixtures and configuration for the test suite."""
 
-import os
-
-import param
 import pytest
 from panel.config import panel_extension
 from panel.io.reload import _local_modules, _modules, _watched_files
 from panel.io.state import state
 from panel.theme import Design
-
-from panel_flowdash.util import ReactiveError
 
 optional_markers = {
     "ui": {
@@ -74,7 +69,7 @@ def pytest_configure(config):
 
     config.addinivalue_line("markers", "internet: mark test as requiring an internet connection")
     config.addinivalue_line(
-        "markers", "failures: needs param.ReactiveError to carry failures along edges"
+        "markers", "failures: carries failures along edges (propagate_failures)"
     )
 
 
@@ -117,17 +112,6 @@ def pytest_collection_modifyitems(config, items):
         for item in items:
             if marker in item.keywords:
                 item.add_marker(skip)
-    if ReactiveError is not None:
-        return
-    if os.environ.get("FLOWDASH_REQUIRE_FAILURES"):
-        raise pytest.UsageError(
-            "FLOWDASH_REQUIRE_FAILURES is set but param "
-            f"{param.__version__} cannot carry failures along edges (needs >= 2.5)."
-        )
-    skip = pytest.mark.skip(reason="Carrying failures along edges needs param >= 2.5.")
-    for item in items:
-        if "failures" in item.keywords:
-            item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

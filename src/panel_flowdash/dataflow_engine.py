@@ -53,7 +53,7 @@ from panel_flowdash.transforms import (
     apply_transform,
     parse_transform,
 )
-from panel_flowdash.util import ReactiveError, is_failure
+from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT, error_text, is_restricted
 
 logger = logging.getLogger("panel_flowdash")
@@ -96,14 +96,10 @@ class Edge:
     def dispose(self):
         """Detach the edge's expressions from its source port.
 
-        Called once nothing binds to the edge any more. Param releases without
-        ``rx.dispose`` only let go of the expressions once they are collected.
+        Called once nothing binds to the edge any more.
         """
-        dispose = getattr(self.expr.rx, "dispose", None)
-        if dispose is None:
-            return
         try:
-            dispose(cascade=True)
+            self.expr.rx.dispose(cascade=True)
         except RuntimeError:
             # Something outside the graph still reads the expression.
             pass
@@ -201,9 +197,6 @@ def _stack_deeper_than(depth: int) -> bool:
     return True
 
 
-_iterative_updates = getattr(param, "batch", nullcontext)
-
-
 def _rewires(method):
     """Mark the graph as wiring while *method* changes what feeds an input, see `DataflowGraph.wiring`."""
 
@@ -218,47 +211,6 @@ def _rewires(method):
     return wrapper
 
 
-# holoviz/param#1232 makes param drop these watchers itself when a reference is
-# overwritten with a plain value.
-_PARAM_RELEASES_REF_WATCHERS = hasattr(param.parameterized.Parameters, "_remove_ref")
-
-
-def _prune_ref_watchers(state: param.Parameterized):
-    """Remove the watchers a state keeps on the sources of references it no longer follows."""
-    # Param releases without holoviz/param#1232 leave them in place when a
-    # reference is overwritten with a plain value, so every source a state was
-    # once bound to keeps it alive and keeps calling into it. This reads param
-    # internals, so if their shape changes it gives up rather than break
-    # removing nodes and edges; the cost is the leak it was working around.
-    if _PARAM_RELEASES_REF_WATCHERS:
-        return
-    try:
-        private = state._param__private
-        refs = private.refs
-        kept, stale = [], []
-        for entry in private.ref_watchers:
-            names, watcher = entry
-            if any(name in refs for name in names):
-                kept.append(entry)
-            else:
-                owner = watcher.cls if watcher.inst is None else watcher.inst
-                stale.append((owner, watcher))
-    except (AttributeError, TypeError, ValueError):
-        return
-    for owner, watcher in stale:
-        try:
-            owner.param.unwatch(watcher)
-        except (AttributeError, TypeError, ValueError):
-            pass
-    private.ref_watchers = kept
-
-
-def _unbind(state: param.Parameterized, name: str, value):
-    """Set *name* to a plain value, releasing any reference it followed."""
-    setattr(state, name, value)
-    _prune_ref_watchers(state)
-
-
 def _release_refs(state: param.Parameterized):
     """Replace every reference a state follows with the value it currently resolves to."""
     # A bound input would otherwise keep firing its guard for a node the graph
@@ -267,7 +219,6 @@ def _release_refs(state: param.Parameterized):
         for name in state.param:
             if name != "name":
                 setattr(state, name, getattr(state, name))
-    _prune_ref_watchers(state)
 
 
 class _Relay(param.Parameterized):
@@ -376,10 +327,6 @@ class DataflowGraph:
         self._pending_disposals: list[Edge] = []
         self._deferred: dict[tuple[str, str], None] = {}
         self._drain_scheduled = False
-        if propagate_failures and ReactiveError is None:
-            raise RuntimeError(
-                f"propagate_failures requires param >= 2.5, found {param.__version__}."
-            )
         self._failures: dict[str, InputFailures] = {}
         # Values set on unconnected inputs, by node and port, see `set_literal`.
         self._literals: dict[str, dict[str, Any]] = {}
@@ -435,7 +382,7 @@ class DataflowGraph:
             else:
                 # Releases the binding to the removed node but keeps its last value.
                 target = self._nodes[target_id]
-                _unbind(target, target_port, getattr(target, target_port))
+                setattr(target, target_port, getattr(target, target_port))
 
         state = self._nodes.pop(instance_id, None)
         self._failures.pop(instance_id, None)
@@ -755,10 +702,9 @@ class DataflowGraph:
     async def _drain_deferred(self):
         self._drain_scheduled = False
         deferred, self._deferred = list(self._deferred), {}
-        # param.batch (param >= 2.5) runs the watchers a cascade triggers one
-        # after another instead of nested, so the rest of the chain cannot
-        # run out of stack again.
-        with _iterative_updates():
+        # param.batch runs the watchers a cascade triggers one after another
+        # instead of nested, so the rest of the chain cannot run out of stack again.
+        with param.batch():
             for target_id, target_port in deferred:
                 if target_id not in self._nodes:
                     continue
@@ -836,7 +782,7 @@ class DataflowGraph:
             if target_port in self._literals.get(target_id, {}):
                 self._unbind_to_literal(target_id, target_port)
             else:
-                _unbind(target, target_port, [])
+                setattr(target, target_port, [])
             return
 
         error_source = ("", "") if is_list else next(iter(incoming))[:2]
@@ -1087,12 +1033,12 @@ class DataflowGraph:
             elif target_port in self._literals.get(target_id, {}):
                 self._unbind_to_literal(target_id, target_port)
             else:
-                _unbind(target_state, target_port, self._default(target_id, target_port))
+                setattr(target_state, target_port, self._default(target_id, target_port))
         if edge is not None:
             self._dispose_edges([edge])
 
     def _unbind_to_literal(self, instance_id: str, port: str):
-        _unbind(self._nodes[instance_id], port, copy.deepcopy(self._literals[instance_id][port]))
+        setattr(self._nodes[instance_id], port, copy.deepcopy(self._literals[instance_id][port]))
 
     def is_wired(self, instance_id: str, port: str) -> bool:
         """Whether an edge feeds the input *port* of a node."""
@@ -1141,7 +1087,7 @@ class DataflowGraph:
         if self._is_list_input(instance_id, port):
             self._bind_input(instance_id, port)
             return
-        _unbind(self._nodes[instance_id], port, self._default(instance_id, port))
+        setattr(self._nodes[instance_id], port, self._default(instance_id, port))
 
     def _default(self, instance_id: str, port: str) -> Any:
         """Return a copy of the value an unwired input without a literal goes back to.

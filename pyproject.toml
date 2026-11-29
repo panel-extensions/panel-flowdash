@@ -54,24 +54,25 @@ dependencies = [
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible;
     # 0.1.0rc1 has AgentChat's user_placement, message_params and mentions and a resizable AgentDrawer.
-    "panel-agents >=0.1.0rc1",
+    "panel-agents >=0.1.0",
     # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus.
-    "panel-material-ui >=0.17.0rc3",
+    "panel-material-ui >=0.17.0",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the
-    # canvas is remounted in another tab. A pre-release floor,
-    # so pip selects it without --pre until 0.6.0 is out.
-    "panel-reactflow >=0.6.0b9",
+    # canvas is remounted in another tab.
+    "panel-reactflow >=0.6.0",
     # collapse_threshold, which the Split tab's collapse buttons rely on, arrived in 0.4.0.
     "panel-splitjs >=0.4.0",
     # TileGrid.selected, preview_band and show_breakpoint_toolbar arrived in 0.6.0b0;
     # 0.6.0b1 adds the --tile-padding variable and clears edit-only state after editing.
-    "panel-tiles >=0.6.0b2",
-    # Parameter.metadata, read for output port declarations, arrived in 2.3.
-    "param >=2.3.0",
+    "panel-tiles >=0.6.0",
+    # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
+    # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
+    # cascading watchers, disposes rx expressions and drops a replaced reference's watchers.
+    "param >=2.5.0",
     "pyyaml",
     # Spec text is YAML 1.2, so keys like `on` stay strings, edited with its comments kept.
     "ruamel.yaml >=0.18",
@@ -87,11 +88,11 @@ Source = "https://github.com/panel-extensions/panel-flowdash"
 [project.optional-dependencies]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
-    "panel-agents[pydantic-ai]>=0.1.0rc1",
+    "panel-agents[pydantic-ai]>=0.1.0",
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    "panel-agents[pydantic-ai]>=0.1.0rc1",
+    "panel-agents[pydantic-ai]>=0.1.0",
     "pydantic-ai-slim[mcp]",
 ]
 # Provider keys entered in the admin view, stored encrypted; the key can live in the OS keyring.
