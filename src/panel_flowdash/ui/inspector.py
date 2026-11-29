@@ -107,6 +107,7 @@ _BADGE_CSS = """
 _STATUS_COLOR = {
     "ok": "success",
     "waiting": "warning",
+    "pending": "info",
     "failed": "error",
     "unavailable": "default",
     "held": "warning",
@@ -280,6 +281,7 @@ _HEADER_CSS = """
 }
 .fd-status-text-error { color: var(--mui-palette-error-main, #d32f2f); }
 .fd-status-text-warning { color: var(--mui-palette-warning-dark, #b35c00); }
+.fd-status-text-info { color: var(--mui-palette-info-dark, #01579b); }
 """
 
 _INPUT_DATA_CSS = """
@@ -1701,11 +1703,12 @@ class Inspector(Viewer):
         )
 
         inspector = weakref.ref(self)
+        running = editor._pending.node(instance_id)
 
         def update(*_events):
             if (owner := inspector()) is None or owner._data_column is None:
                 return
-            owner._set_status(*node_status(spec, state, failures))
+            owner._set_status(*node_status(spec, state, failures, running))
             owner._schedule_data()
             owner._refresh_inputs()
 
@@ -1728,6 +1731,13 @@ class Inspector(Viewer):
         if failures is not None:
             watcher = failures.param.watch(update, "failed")
             self._releases.append(partial(failures.param.unwatch, watcher))
+
+        def update_status(*_events):
+            if (owner := inspector()) is not None and owner._data_column is not None:
+                owner._set_status(*node_status(spec, state, failures, running))
+
+        watcher = running.param.watch(update_status, "message")
+        self._releases.append(partial(running.param.unwatch, watcher))
 
         pages = [
             (SETTINGS, self._settings_tab(instance_id, item, spec)),

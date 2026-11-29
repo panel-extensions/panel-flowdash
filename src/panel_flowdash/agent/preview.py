@@ -116,10 +116,12 @@ def output_failures(editor: FlowDash, instance_id: str) -> dict[str, str]:
 
 
 def node_health(editor: FlowDash, instance_id: str) -> tuple[str, str | None]:
-    """Return ``("ok", None)``, or ``("failed" | "waiting", message)`` for a placed node.
+    """Return ``("ok", None)``, or ``("failed" | "waiting" | "pending", message)`` for a placed node.
 
-    A node is failed when an input failed upstream and waiting while a
-    blocking input is still missing, as :func:`preview_editor` reports it.
+    A node is failed when an input failed upstream, waiting while a
+    blocking input is still missing and pending while one of its async
+    outputs, or one of a node upstream of it, is computing, so its values
+    are stale, as :func:`preview_editor` reports it.
     """
     graph = editor.graph
     item = next(i for i in editor._tile_items if i["instance_id"] == instance_id)
@@ -134,6 +136,9 @@ def node_health(editor: FlowDash, instance_id: str) -> tuple[str, str | None]:
     waiting = missing_inputs(state, spec.inputs) if state is not None and spec else []
     if waiting:
         return "waiting", f"Waiting for {', '.join(waiting)}."
+    pending = editor._pending.message(instance_id)
+    if pending is not None:
+        return "pending", pending
     return "ok", None
 
 
@@ -174,12 +179,14 @@ def preview_editor(
     -------
     dict
         ``status`` (the worst node status) and ``nodes``, keyed by node name,
-        each with a ``status`` of ``ok``, ``waiting``, ``invalid``,
+        each with a ``status`` of ``ok``, ``pending``, ``waiting``, ``invalid``,
         ``failed``, ``restricted``, ``missing`` or ``error``, a ``message``
         explaining any other status than ``ok`` and, with *samples*,
         ``outputs`` by port. A node is ``failed`` when an input failed
         upstream or one of its own outputs failed, and ``invalid`` when its
-        component's config check refuses its config.
+        component's config check refuses its config. A node is
+        ``pending`` while its async outputs, or those upstream of it, are
+        computing: its samples are the values from before.
     """
     graph = editor.graph
     nodes: dict[str, dict[str, t.Any]] = {}
@@ -197,7 +204,7 @@ def preview_editor(
         state = graph.get_state(instance_id)
         entry: dict[str, t.Any] = {"component": item["component_id"], "status": "ok"}
         status, message = node_health(editor, instance_id)
-        if status == "ok" and (failed := output_failures(editor, instance_id)):
+        if status in ("ok", "pending") and (failed := output_failures(editor, instance_id)):
             status = "failed"
             message = "; ".join(f"output '{port}' failed: {text}" for port, text in failed.items())
         problems = (invalid or {}).get(instance_id)
@@ -212,7 +219,7 @@ def preview_editor(
                 for port in spec.outputs
             }
         nodes[name] = entry
-    order = ["ok", "waiting", "missing", "restricted", "invalid", "failed", "error"]
+    order = ["ok", "pending", "waiting", "missing", "restricted", "invalid", "failed", "error"]
     status = max((n["status"] for n in nodes.values()), key=order.index, default="ok")
     size = len(json.dumps(nodes, default=str))
     # The nodes to keep are the ones the agent is asking about, so the others' samples

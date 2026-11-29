@@ -121,6 +121,7 @@ from panel_flowdash.parameters import (
     parameters_schema,
     suggest_name,
 )
+from panel_flowdash.pending import PendingOutputs
 from panel_flowdash.placeholders import (
     PLACEHOLDER_NODE_TYPE,
     Placeholder,
@@ -1954,6 +1955,16 @@ class FlowDash(Viewer):
             propagate_failures=self.propagate_failures,
             hold=pn.io.hold,
         )
+        graph = self._dataflow_graph
+        self._pending = PendingOutputs(lambda: [(key[0], key[2]) for key in graph._edges])
+        editor_ref = weakref.ref(self)
+        self._pending.set_namer(
+            lambda node_id: (
+                owner.node_names().get(node_id, node_id)
+                if (owner := editor_ref()) is not None
+                else node_id
+            )
+        )
         self._component_instances: dict[str, Viewer] = {}
         self._component_wiring: dict[str, list[t.Callable[[], None]]] = {}
         # The exception of each output whose latest run failed, by instance id and port.
@@ -3526,6 +3537,7 @@ class FlowDash(Viewer):
             self._dataflow_graph.get_failures(instance_id) if self.propagate_failures else None
         )
         inputs = [p.name for p in (spec.inputs if spec else []) if state and p.name in state.param]
+        pending = self._pending.node(instance_id)
 
         def update_status(*_):
             if failures is not None and restricted_failures(failures.failed):
@@ -3535,6 +3547,8 @@ class FlowDash(Viewer):
                 tile.set_status("failed")
             elif spec is not None and state is not None and missing_inputs(state, spec.inputs):
                 tile.set_status("waiting")
+            elif pending.message is not None:
+                tile.set_status("pending")
             else:
                 tile.set_status(None)
 
@@ -3546,6 +3560,8 @@ class FlowDash(Viewer):
         if failures is not None:
             watcher = failures.param.watch(update_status, "failed")
             wiring.append(partial(failures.param.unwatch, watcher))
+        watcher = pending.param.watch(update_status, "message")
+        wiring.append(partial(pending.param.unwatch, watcher))
         return tile
 
     def _offer_overlay_actions(self, instance_id: str, view: Viewable):
@@ -4132,6 +4148,7 @@ class FlowDash(Viewer):
                 outlet = _Outlet(name=f"{node_id}_{name}")
                 outlet.value = ref
                 ref = outlet.param.value
+                wiring.append(self._pending.track(node_id, name, outlet))
                 # Overwriting the reference cancels a pending or still yielding output.
                 wiring.append(partial(_release_refs, outlet))
             setattr(node_state, name, ref)
@@ -7791,6 +7808,7 @@ class FlowDash(Viewer):
             node_state,
             failures,
             self._component_wiring.setdefault(instance_id, []),
+            pending=self._pending.node(instance_id),
             instance=self._component_instances.get(instance_id),
             show_preview=getattr(self, "_node_previews_shown", self.settings.node_previews),
             instance_id=instance_id,

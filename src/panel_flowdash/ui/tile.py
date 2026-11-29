@@ -95,6 +95,7 @@ _TILE_CSS = """
 _STATUS = {
     "failed": ("Failed", "error"),
     "waiting": ("Waiting", "warning"),
+    "pending": ("Updating", "info"),
 }
 
 # The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
@@ -461,7 +462,7 @@ class Tile(pn.Column):
         self._sync_menu()
 
     def set_status(self, status: str | None):
-        """Show the 'failed' or 'waiting' chip, or none."""
+        """Show the 'failed', 'waiting' or 'pending' chip, or none."""
         if status is None:
             self.status.visible = False
             return

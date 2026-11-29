@@ -695,7 +695,27 @@ async def preview_dashboard(
         dashboard_yaml: A whole dashboard to try out, leaving the open one unchanged.
             Without it, the open dashboard is previewed.
     """
-    return _text(await ctx.deps.ops.preview_async(dashboard_yaml))
+    ops = ctx.deps.ops
+    if dashboard_yaml is None:
+        await _settle(ops)
+    return _text(await ops.preview_async(dashboard_yaml))
+
+
+async def _settle(ops: DashboardOps, message: str = "") -> str:
+    """Wait for the async outputs an edit started, adding to *message* which are still computing.
+
+    Their nodes are reported ``pending``, so the model reads no value that
+    has not arrived yet as the edit's result.
+    """
+    if await ops.settled():
+        return message
+    pending = "; ".join(f"'{name}': {text}" for name, text in ops.pending().items())
+    if not pending:
+        return message
+    return (
+        f"{message} Still computing after {ops.settle_timeout:g} seconds, {pending} "
+        "Preview the dashboard before reading these nodes' values."
+    ).strip()
 
 
 # --------------------------------------------------------------------------
@@ -724,7 +744,9 @@ async def add_node(
     """
     ops = ctx.deps.ops
     name = await ops.add_node_async(component, config, name=name)
-    return _artifact(ops, _checked(f"Added node '{name}'.", name, ops.last_check))
+    checked = ops.last_check
+    message = await _settle(ops, _checked(f"Added node '{name}'.", name, checked))
+    return _artifact(ops, message)
 
 
 def remove_node(ctx: RunContext[FlowDashDeps], name: str) -> t.Any:
@@ -766,7 +788,8 @@ async def set_config(
         await ops.set_config_async(name, config, inputs)
     else:
         await ops.set_inputs_async(name, inputs)
-    return _artifact(ops, _checked(f"Updated the {changed} of '{name}'.", name, ops.last_check))
+    message = _checked(f"Updated the {changed} of '{name}'.", name, ops.last_check)
+    return _artifact(ops, await _settle(ops, message))
 
 
 async def connect(
@@ -784,7 +807,8 @@ async def connect(
     """
     ops = ctx.deps.ops
     checked = await ops.connect_async(source, target, transform)
-    return _artifact(ops, _checked(f"Connected {source} to {target}.", _node(target), checked))
+    message = _checked(f"Connected {source} to {target}.", _node(target), checked)
+    return _artifact(ops, await _settle(ops, message))
 
 
 async def disconnect(ctx: RunContext[FlowDashDeps], source: str, target: str) -> t.Any:

@@ -130,13 +130,13 @@ def connection_title(editor, mapping) -> str:
 def canvas_issues(editor) -> list[Issue]:
     """List the components that failed, wait for input or are unavailable, then broken edges.
 
-    An edge is broken when the transform being edited on it has a failing step
+    A component still computing is not an issue, see :func:`updating_cards`. An edge is broken when the transform being edited on it has a failing step
     or is refused by its target, or when it could not be restored.
     """
     issues = [
         Issue(node["id"], card.title, card.status, card.status_detail)
         for node in editor._flow.nodes
-        if isinstance(card := node.get("view"), NodeCard) and card.status != "ok"
+        if isinstance(card := node.get("view"), NodeCard) and card.status not in ("ok", "pending")
     ]
     issues += [
         Issue(
@@ -154,6 +154,15 @@ def canvas_issues(editor) -> list[Issue]:
         for unresolved in editor._unresolved_edges
     ]
     return issues
+
+
+def updating_cards(editor) -> int:
+    """Count the components whose outputs, or those upstream of them, are computing."""
+    return sum(
+        1
+        for node in editor._flow.nodes
+        if isinstance(card := node.get("view"), NodeCard) and card.status == "pending"
+    )
 
 
 def select_on_canvas(flow, node_id: str | None = None, edge_id: str | None = None):
@@ -486,6 +495,12 @@ class StatusBar(Viewer):
                 label=label,
                 icon="error_outline",
                 color="error" if any(i.status == "failed" for i in issues) else "warning",
+            )
+        elif updating := updating_cards(editor):
+            self.issues_button.param.update(
+                label=f"Updating {updating} component{'' if updating == 1 else 's'}",
+                icon="sync",
+                color="info",
             )
         else:
             self.issues_button.param.update(
