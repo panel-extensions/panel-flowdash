@@ -53,7 +53,7 @@ dependencies = [
     # RunState undo and redo and drop_artifact_versions, which the edit history builds on;
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible.
-    "panel-agents >=0.1.0b13",
+    "panel-agents >=0.1.0rc1",
     # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus.
@@ -86,11 +86,11 @@ Source = "https://github.com/panel-extensions/panel-flowdash"
 [project.optional-dependencies]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
-    "panel-agents[pydantic-ai]>=0.1.0b13",
+    "panel-agents[pydantic-ai]>=0.1.0rc1",
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    "panel-agents[pydantic-ai]>=0.1.0b13",
+    "panel-agents[pydantic-ai]>=0.1.0rc1",
     "pydantic-ai-slim[mcp]",
 ]
 # Provider keys entered in the admin view, stored encrypted; the key can live in the OS keyring.
