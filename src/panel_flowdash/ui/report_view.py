@@ -59,6 +59,7 @@ from panel_flowdash.ui.controls_bar import (
     _ROW_GAP,
     _row_width,
 )
+from panel_flowdash.ui.node_preview import describe_object
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     BlockDrag,
@@ -1186,7 +1187,11 @@ class ReportView(Viewer):
             return True
         if editor._node_role(item["component_id"]) in ("view", "widget"):
             return False
-        return port_types_compatible(spec.outputs[0].type, "DataFrame")
+        if not port_types_compatible(spec.outputs[0].type, "DataFrame"):
+            return False
+        # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
+        state = editor.graph.get_state(item["instance_id"])
+        return describe_object(getattr(state, spec.outputs[0].name, None)) is None
 
     def _node(self, instance_id: str, block: dict | None = None) -> Viewable | None:
         """Return a node's live output in the report: its tile's view, or its value as a table."""

@@ -194,6 +194,7 @@ from panel_flowdash.ui.node_preview import (
     DEFINITION_HOOK,
     PREVIEW_KIND_KEY,
     _is_table,
+    holoviews_pane,
     run_off_loop,
     sanitize_svg,
     summarize_value,
@@ -426,7 +427,9 @@ def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
     tall and draw nothing. A layout fills its tile if one of its views does,
     and a pane that renders another object, e.g. a ``ParamMethod``, if what it
     rendered does. Those panes are appended to *lazy*, since what they render
-    can change. Text and spacers have a height of their own.
+    can change, as is a HoloViews pane that cannot tell yet whether its plot is
+    responsive, e.g. a rasterized image that has drawn nothing yet. Text and
+    spacers have a height of their own.
     """
     if not isinstance(view, Layoutable) or view.height is not None or view.min_height is not None:
         return False
@@ -440,6 +443,12 @@ def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
         return False
     if view.sizing_mode in _HEIGHT_SIZING:
         return True
+    if isinstance(view, pn.pane.HoloViews):
+        # The pane takes the sizing mode of a responsive plot only once it renders it.
+        responsive = getattr(view, "_height_responsive", False)
+        if responsive is None and lazy is not None:
+            lazy.append(view)
+        return bool(responsive)
     if isinstance(view, pn.pane.Vega):
         spec = view.object
         height = spec.get("height") if isinstance(spec, dict) else getattr(spec, "height", None)
@@ -2981,6 +2990,8 @@ class FlowDash(Viewer):
             pass
         if isinstance(value, (pn.viewable.Viewable, Viewer)):
             return value
+        if (chart := holoviews_pane(value, height=320)) is not None:
+            return chart
         try:
             # The pane only serializes the value once rendered, where a failure would blank it.
             json.dumps(value)
@@ -5128,7 +5139,7 @@ class FlowDash(Viewer):
         """Apply the size hints of the tiles on the grid to its positional *layout*."""
         items = {item["instance_id"]: item for item in self._tile_items}
         specs = [self._tile_spec(items[i]) if i in items else None for i in self._grid_ids]
-        lazy: list[ReplacementPane] = []
+        lazy: list[Viewable] = []
         fills = []
         for instance_id in self._grid_ids:
             tile = self._inspect_tiles.get(instance_id)
@@ -5136,7 +5147,10 @@ class FlowDash(Viewer):
         for pane in lazy:
             if pane not in self._fill_watched:
                 self._fill_watched.add(pane)
-                pane._inner_layout.param.watch(self._refill_tiles, "objects")
+                if isinstance(pane, ReplacementPane):
+                    pane._inner_layout.param.watch(self._refill_tiles, "objects")
+                else:
+                    pane.param.watch(self._refill_tiles_later, "sizing_mode")
         grid = self._tile_grid
         width = reference_width(grid.reference_width, grid.breakpoints)
         hinted = _size_layout(layout, specs, width)
@@ -5157,6 +5171,14 @@ class FlowDash(Viewer):
         sized = self._sized_layout(layout)
         if sized != layout:
             self._set_grid_layout(sized)
+
+    def _refill_tiles_later(self, *_events):
+        """Size the tiles again after the render in which a HoloViews pane found its plot responsive."""
+        doc = pn.state.curdoc
+        if doc is None or doc.session_context is None:
+            self._refill_tiles()
+        else:
+            doc.add_next_tick_callback(self._refill_tiles)
 
     def _without_fill_heights(self, keyed: list[dict]) -> list[dict]:
         """Drop the heights the editor gave tiles that fill them and nobody resized."""

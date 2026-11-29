@@ -72,6 +72,11 @@ NO_CHARTS_TEXT = (
     "A chart is left out: rendering charts needs vl-convert-python "
     "(pip install 'panel-flowdash[export]')."
 )
+NO_MATPLOTLIB_TEXT = (
+    "A chart is left out: drawing a HoloViews chart for an export needs matplotlib "
+    "(pip install matplotlib)."
+)
+UNDRAWN_TEXT = "This chart could not be drawn, so it is not included."
 REMOTE_DATA_TEXT = (
     "A chart that loads data or images from a URL is left out: exports fetch no URLs."
 )
@@ -355,7 +360,7 @@ def render_chart(
             png = _convert(vlc.vega_to_png if vega else vlc.vegalite_to_png, spec, scale=2)
     except Exception as exc:
         logger.warning("Could not draw a chart for an export: %s", redact_secrets(str(exc)))
-        return Placeholder("This chart could not be drawn, so it is not included.", title=title)
+        return Placeholder(UNDRAWN_TEXT, title=title)
     return Chart(svg=svg, png=png, title=title, caption=caption)
 
 
@@ -445,6 +450,9 @@ class _ViewReader:
         if isinstance(obj, pn.pane.Matplotlib):
             self.add(self._matplotlib(obj.object))
             return
+        if isinstance(obj, pn.pane.HoloViews):
+            self.add(self._holoviews(obj.object))
+            return
         if isinstance(obj, pn.pane.image.ImageBase):
             self.add(self._image(obj))
             return
@@ -515,7 +523,7 @@ class _ViewReader:
         return Placeholder("An image is left out: exports read no local files.")
 
     @staticmethod
-    def _matplotlib(figure: t.Any) -> Block:
+    def _matplotlib(figure: t.Any, title: str = "") -> Block:
         import io
 
         if figure is None:
@@ -524,8 +532,38 @@ class _ViewReader:
             buffer = io.BytesIO()
             figure.savefig(buffer, format="png", dpi=144, bbox_inches="tight")
         except Exception:
-            return Placeholder("This chart could not be drawn, so it is not included.")
+            return Placeholder(UNDRAWN_TEXT, title=title)
         return Chart(png=buffer.getvalue())
+
+    @classmethod
+    def _holoviews(cls, plot: t.Any) -> Block:
+        """Draw a HoloViews object, e.g. a rasterized image, with matplotlib, as Bokeh needs a browser."""
+        from panel_flowdash.ui.node_preview import describe_object
+
+        if plot is None:
+            return Placeholder(EMPTY_TEXT)
+        title = describe_object(plot) or ""
+        try:
+            import holoviews as hv
+            import holoviews.plotting.mpl
+        except ImportError:
+            return Placeholder(NO_MATPLOTLIB_TEXT, title=title)
+        try:
+            # A raster's colors mean nothing without their scale.
+            colorbars = [
+                getattr(hv.opts, kind)(colorbar=True, backend="matplotlib")
+                for kind in ("Image", "QuadMesh", "Raster", "HeatMap")
+            ]
+            figure = hv.render(plot.opts(*colorbars, clone=True), backend="matplotlib")
+        except Exception as exc:
+            logger.warning("Could not draw a chart for an export: %s", redact_secrets(str(exc)))
+            return Placeholder(UNDRAWN_TEXT, title=title)
+        try:
+            return cls._matplotlib(figure, title)
+        finally:
+            from matplotlib import pyplot
+
+            pyplot.close(figure)
 
 
 def _kpi_from(blocks: list[Block]) -> list[Block]:
@@ -649,6 +687,7 @@ class _Builder:
 
     def _shows_table(self, item: dict, block: t.Mapping) -> bool:
         from panel_flowdash.port_types import port_types_compatible
+        from panel_flowdash.ui.node_preview import describe_object
 
         editor = self.editor
         spec = editor._component_specs.get(item["component_id"])
@@ -658,7 +697,11 @@ class _Builder:
             return True
         if editor._node_role(item["component_id"]) in ("view", "widget"):
             return False
-        return port_types_compatible(spec.outputs[0].type, "DataFrame")
+        if not port_types_compatible(spec.outputs[0].type, "DataFrame"):
+            return False
+        # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
+        state = editor.graph.get_state(item["instance_id"])
+        return describe_object(getattr(state, spec.outputs[0].name, None)) is None
 
     def _view(self, instance_id: str):
         editor = self.editor

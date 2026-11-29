@@ -62,6 +62,8 @@ nbformat = "*"
 python-docx = "*"
 vl-convert-python = "*"
 weasyprint = "*"
+# Gridded HoloViews views (Image, QuadMesh) in tiles, previews and reports.
+holoviews = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"
