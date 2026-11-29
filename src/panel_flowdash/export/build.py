@@ -223,12 +223,18 @@ _MD_ORDERED = re.compile(r"^(\d+)([.)])", re.MULTILINE)
 _MATH_SPAN = re.compile(r"<span>&#(36|92);</span>")
 
 
-def markdown_text(text: t.Any) -> str:
-    """Escape plain *text* so Markdown shows it as written, without raw HTML."""
+def markdown_text(text: t.Any, line_start: bool = True) -> str:
+    """Escape plain *text* so Markdown shows it as written, without raw HTML.
+
+    *line_start* False leaves the start of a line as it is, for text that
+    cannot start a block, such as a table cell.
+    """
     import html
 
     lines = "\n".join(line.strip() for line in str("" if text is None else text).splitlines())
     escaped = _MD_INLINE.sub(r"\\\1", html.escape(lines, quote=False))
+    if not line_start:
+        return escaped
     return _MD_ORDERED.sub(r"\1\\\2", _MD_BLOCK.sub(r"\\\1", escaped))
 
 
@@ -295,6 +301,32 @@ def _sized(spec: dict) -> dict:
     return spec
 
 
+def _inline_frames(value: t.Any) -> t.Any:
+    """Return *value* with each DataFrame in it as the records vl-convert reads, as Lumen's charts hold them.
+
+    Polars, Arrow and other frames that convert themselves to pandas are
+    read too. Dates become ISO strings, missing values null, and any other
+    object its text.
+    """
+    import json
+
+    if isinstance(value, dict):
+        return {k: _inline_frames(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_inline_frames(v) for v in value]
+    if not hasattr(value, "columns"):
+        return value
+    try:
+        import pandas as pd
+    except ImportError:
+        return value
+    if not isinstance(value, pd.DataFrame) and callable(getattr(value, "to_pandas", None)):
+        value = value.to_pandas()
+    if not isinstance(value, pd.DataFrame):
+        return value
+    return json.loads(value.to_json(orient="records", date_format="iso", default_handler=str))
+
+
 def _is_vega(spec: dict) -> bool:
     schema = str(spec.get("$schema", ""))
     return "/vega/" in schema and "vega-lite" not in schema
@@ -313,10 +345,10 @@ def render_chart(
         return Placeholder(NO_CHARTS_TEXT, title=title)
     if not isinstance(spec, dict) or _fetches(spec):
         return Placeholder(REMOTE_DATA_TEXT, title=title)
-    spec = _sized(spec)
-    vega = _is_vega(spec)
     svg = png = None
     try:
+        spec = _sized(_inline_frames(spec))
+        vega = _is_vega(spec)
         if format in (None, "html", "pdf"):
             svg = _convert(vlc.vega_to_svg if vega else vlc.vegalite_to_svg, spec)
         if format not in ("html", "pdf"):
@@ -710,7 +742,7 @@ class _Builder:
     def provenance(self, filters: list[str]) -> Provenance:
         import panel_flowdash
         from panel_flowdash.global_filters import filter_label
-        from panel_flowdash.report import placeholder_text
+        from panel_flowdash.report import control_text, placeholder_text
         from panel_flowdash.ui.tile_layout import tile_title
 
         editor = self.editor
@@ -723,7 +755,7 @@ class _Builder:
             state = editor.graph.get_state(iid)
             if spec is None or not spec.outputs or state is None:
                 continue
-            text = placeholder_text(getattr(state, spec.outputs[0].name, None))
+            text = control_text(editor, iid, spec.outputs[0].name)
             if text:
                 label = (item.get("config") or {}).get("label")
                 title = label.strip() if isinstance(label, str) and label.strip() else None
@@ -741,7 +773,7 @@ class _Builder:
             item = self.items.get(parameter.node)
             if item is None or editor._node_restricted(parameter.node):
                 continue
-            value = (item.get("config") or {}).get(parameter.field)
+            value = _parameter_value(editor, item, parameter.field)
             text = redact_secrets(placeholder_text(value))
             parameters.append((name, text))
         current = editor.dashboard
@@ -752,6 +784,24 @@ class _Builder:
             parameters=parameters,
             filters=applied,
         )
+
+
+def _parameter_value(editor: FlowDash, item: dict, path: str) -> t.Any:
+    """Return the value at a parameter's *path* in a node's config, a field left at its default as it is live."""
+    from panel_flowdash.config_check import node_config
+    from panel_flowdash.parameters import ParameterError, get_field
+
+    try:
+        return get_field(item.get("config") or {}, path)
+    except ParameterError:
+        pass
+    spec = editor._component_specs.get(item["component_id"])
+    if spec is None:
+        return None
+    try:
+        return get_field(node_config(editor, item["instance_id"], spec), path)
+    except ParameterError:
+        return None
 
 
 def build_document(

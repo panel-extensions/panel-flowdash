@@ -574,6 +574,51 @@ def placeholder_text(value: t.Any, spec: str = "") -> str:
     return format_value(value, spec)
 
 
+def control_text(editor: FlowDash, instance_id: str, port: str) -> str:
+    """Return the value a control node's *port* holds as a report writes it, by its option's label.
+
+    A Selector whose options are labelled, ``{"CO₂ per person": "co2_per_capita"}``,
+    gives the label the control shows rather than the value it outputs.
+    """
+    state = editor.graph.get_state(instance_id)
+    value = getattr(state, port, None) if state is not None else None
+    instance = editor._component_instances.get(instance_id)
+    params = getattr(instance, "param", None)
+    parameter = params[port] if params is not None and port in params else None
+    names = getattr(parameter, "names", None)
+    if isinstance(names, dict) and names:
+        label = _option_label(names, value)
+        if label is not None:
+            return label
+        if type(value) in (list, tuple) and value:
+            found = [_option_label(names, v) for v in value]
+            if all(f is not None for f in found):
+                return ", ".join(found)
+    return placeholder_text(value)
+
+
+def _option_label(names: dict, value: t.Any) -> str | None:
+    """Return the label of the option *value* is, of a Selector's ``{label: value}`` options, or None.
+
+    Options are compared by type and equality, so ``1`` is not ``True`` and a
+    list option matches a copy of it.
+    """
+    value = _unwrap(value)
+    for label, option in names.items():
+        option = _unwrap(option)
+        if option is value:
+            return label if isinstance(label, str) else None
+        if type(option) is not type(value):
+            continue
+        try:
+            equal = bool(option == value)
+        except Exception:
+            continue
+        if equal:
+            return label if isinstance(label, str) else None
+    return None
+
+
 def _scalar(value: t.Any) -> bool:
     return value is not None and type(value) not in (list, tuple, dict)
 

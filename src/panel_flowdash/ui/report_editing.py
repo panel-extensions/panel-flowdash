@@ -98,16 +98,44 @@ class BlockDrag(JSComponent):
       })
       document.body.appendChild(line)
 
+      // Moves are announced to screen readers through a polite live region.
+      const live = document.createElement("div")
+      live.className = "fd-report-move-status"
+      live.setAttribute("role", "status")
+      live.setAttribute("aria-live", "polite")
+      Object.assign(live.style, {
+        position: "fixed", width: "1px", height: "1px", overflow: "hidden",
+        clip: "rect(0 0 0 0)", whiteSpace: "nowrap", left: "0", top: "0",
+      })
+      document.body.appendChild(live)
+      // Emptied first, so the same words said again, after an undo, are announced again.
+      let announced = 0
+      model.on("msg:custom", (msg) => {
+        if (typeof msg?.announce !== "string") { return }
+        const n = ++announced
+        live.textContent = ""
+        setTimeout(() => { if (n === announced) { live.textContent = msg.announce } }, 100)
+      })
+
       // The moved block's handle takes the focus back once the server has
       // re-rendered the blocks in their new order: focusing it any earlier
       // lands on the block about to move away, and the re-render drops it.
+      // Until then the block's index is `focusAfter.to`, not where the stale
+      // DOM shows it, so a second quick press moves it on from there. Once the
+      // DOM shows it there, the DOM is right again, as an undo can move it on.
       let focusAfter = null
       const handleButton = (block) => find(block.shadowRoot ?? block, `.${model.handle_class}`)
         ?.shadowRoot?.querySelector("button")
+      const owns = (block, handle) => block === handle || block.shadowRoot?.contains(handle) ||
+        find(block.shadowRoot ?? block, `.${model.handle_class}`) === handle
+      let refocusing = false
       const refocus = (started = performance.now()) => {
-        if (focusAfter === null) { return }
+        if (focusAfter === null) { refocusing = false; return }
+        refocusing = true
         const now = performance.now()
-        const button = blocks()[focusAfter.to] === focusAfter.block && handleButton(focusAfter.block)
+        const shown = blocks()[focusAfter.to] === focusAfter.block
+        focusAfter.settled ||= shown
+        const button = shown && handleButton(focusAfter.block)
         if (button) {
           const lost = !document.activeElement || document.activeElement === document.body
           if (focusAfter.placed === undefined || lost) {
@@ -115,16 +143,20 @@ class BlockDrag(JSComponent):
             focusAfter.placed ??= now
           }
           // Keep it for a moment, as the last re-render can still replace the button.
-          if (now - focusAfter.placed > 300) { focusAfter = null; return }
+          if (now - focusAfter.placed > 300) { focusAfter = null; refocusing = false; return }
         }
         if (now - started < 10000) {
           requestAnimationFrame(() => refocus(started))
         } else {
           focusAfter = null
+          refocusing = false
         }
       }
 
       const onDown = (event) => {
+        // A click moves the focus on purpose: the handle no longer takes it back,
+        // and an arrow key on the page scrolls rather than moving the block.
+        focusAfter = null
         if (!model.enabled || event.button !== 0) { return }
         const handle = handleOf(event)
         if (!handle) { return }
@@ -167,14 +199,23 @@ class BlockDrag(JSComponent):
       const onKey = (event) => {
         if (!model.enabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return }
         const handle = handleOf(event)
-        if (!handle) { return }
-        const index = blockOf(handle)
+        const lost = !document.activeElement || document.activeElement === document.body
+        let index, block
+        if (focusAfter !== null && (handle ? owns(focusAfter.block, handle) : lost)) {
+          block = focusAfter.block
+          index = focusAfter.settled ? blocks().indexOf(block) : focusAfter.to
+        } else if (handle) {
+          index = blockOf(handle)
+          block = blocks()[index]
+        } else {
+          return
+        }
         const to = index + (event.key === "ArrowUp" ? -1 : 1)
         if (index < 0 || to < 0 || to >= blocks().length) { return }
         event.preventDefault()
-        focusAfter = { block: blocks()[index], to }
+        focusAfter = { block, to }
         model.send_msg({ index, to })
-        refocus()
+        if (!refocusing) { refocus() }
       }
       document.addEventListener("pointerdown", onDown, true)
       document.addEventListener("keydown", onKey, true)
@@ -182,6 +223,7 @@ class BlockDrag(JSComponent):
         document.removeEventListener("pointerdown", onDown, true)
         document.removeEventListener("keydown", onKey, true)
         line.remove()
+        live.remove()
       })
     }
     """
@@ -201,6 +243,10 @@ class BlockDrag(JSComponent):
         index, to = msg.get("index"), msg.get("to")
         if all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (index, to)):
             self._on_move(index, to)
+
+    def announce(self, text: str):
+        """Tell screen readers about a move, e.g. "Moved Sales below Revenue"."""
+        self._send_msg({"announce": text})
 
 
 class MarkdownArea(JSComponent):

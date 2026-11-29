@@ -37,8 +37,9 @@ def _inline_text(text: str) -> str:
     return _INLINE_ESCAPE.sub(r"\\\1", text.replace("&", "&amp;"))
 
 
-def _destination(url: str) -> str:
-    return "<" + re.sub(r"[<>\s]", lambda m: f"%{ord(m.group(0)):02X}", url) + ">"
+def _destination(url: str, cell: bool = False) -> str:
+    unsafe = r"[<>|\s]" if cell else r"[<>\s]"
+    return "<" + re.sub(unsafe, lambda m: f"%{ord(m.group(0)):02X}", url) + ">"
 
 
 def _ticks(content: str, least: int = 1) -> str:
@@ -46,7 +47,8 @@ def _ticks(content: str, least: int = 1) -> str:
     return "`" * max(least, longest + 1)
 
 
-def _inline(tokens) -> str:
+def _inline(tokens, cell: bool = False) -> str:
+    """Return inline *tokens* as Markdown; in a table *cell*, a ``|`` is escaped wherever it is."""
     parts: list[str] = []
     links: list[str] = []
     for token in tokens or []:
@@ -66,17 +68,18 @@ def _inline(tokens) -> str:
         elif kind == "code_inline":
             ticks = _ticks(token.content)
             pad = " " if token.content.startswith("`") or token.content.endswith("`") else ""
-            parts.append(f"{ticks}{pad}{token.content}{pad}{ticks}")
+            code = token.content.replace("|", "\\|") if cell else token.content
+            parts.append(f"{ticks}{pad}{code}{pad}{ticks}")
         elif kind == "link_open":
             links.append(str(token.attrGet("href") or ""))
             parts.append("[")
         elif kind == "link_close":
             href = links.pop() if links else ""
-            parts.append(f"]({_destination(href)})" if href else "]")
+            parts.append(f"]({_destination(href, cell)})" if href else "]")
         elif kind == "image":
             src = safe_url(str(token.attrGet("src") or ""))
             alt = _inline_text(token.content)
-            parts.append(f"![{alt}]({_destination(src)})" if src else alt)
+            parts.append(f"![{alt}]({_destination(src, cell)})" if src else alt)
         else:
             # Raw HTML and anything else is shown as the text it is.
             parts.append(_inline_text(token.content))
@@ -155,9 +158,9 @@ def safe_markdown(text: str) -> str:
             emit("\n".join(lines))
             table = None
         elif kind == "inline":
-            content = _inline(token.children)
+            content = _inline(token.children, cell=bool(table))
             if table is not None and table:
-                table[-1].append(content.replace("\n", " ").replace("|", "\\|"))
+                table[-1].append(content.replace("\n", " "))
             elif heading:
                 emit(heading + _block_text(content.replace("\n", " ")))
                 heading = ""
@@ -181,7 +184,9 @@ def _plain(text: str) -> str:
 
 
 def _cell(text: str) -> str:
-    return _plain(text).replace("|", "\\|")
+    from panel_flowdash.export.build import markdown_text
+
+    return markdown_text(" ".join((text or "").split()), line_start=False)
 
 
 def _image(alt: str, mime: str, data: bytes) -> str:
