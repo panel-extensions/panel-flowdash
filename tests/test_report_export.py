@@ -844,12 +844,14 @@ class TestTablePlaceholders:
     component=True,
     title="Metric",
     tags=["widget"],
-    config=["first_year"],
+    config=["first_year", "source"],
 )
 class metric_picker(pn.viewable.Viewer):
     """A control whose options are labelled, as the person reads them."""
 
     first_year = param.Integer(default=1990)
+
+    source = param.String(default=f"postgresql://bob:{SECRET}@db/energy")
 
     metric = param.Selector(
         default="co2_per_capita",
@@ -897,6 +899,35 @@ class TestControlsAndParameters:
         energy.declare_parameter("first_year", "metric", "first_year", type="integer")
         assert build_document(energy).provenance.parameters == [("first_year", "1990")]
 
+    def test_a_default_parameter_is_masked_and_a_restricted_one_left_out(
+        self, energy, monkeypatch
+    ):
+        energy.declare_parameter("source", "metric", "source", type="uri")
+        parameters = build_document(energy).provenance.parameters
+        assert parameters == [("source", "postgresql://bob:***@db/energy")]
+        monkeypatch.setattr(type(energy), "_node_restricted", lambda self, iid: True)
+        assert build_document(energy).provenance.parameters == []
+
+    def test_option_labels_match_by_type_and_equality(self):
+        from panel_flowdash.report import _option_label
+
+        names = {"Last week": [0, 7], "Last month": (0, 30), "All": None, "One": 1}
+        assert _option_label(names, [0, 7]) == "Last week"
+        assert _option_label(names, (0, 30)) == "Last month"
+        assert _option_label(names, None) == "All"
+        assert _option_label(names, 1) == "One"
+        assert _option_label(names, True) is None
+        assert _option_label(names, {"a": 1}) is None
+        assert _option_label({"Frame": pd.DataFrame({"a": [1]})}, pd.DataFrame({"a": [1]})) is None
+
+    def test_a_tuple_option_is_named_by_its_label_not_its_items(self, energy):
+        from panel_flowdash.report import control_text
+
+        instance = energy._component_instances["metric"]
+        instance.param.metric.objects = {"Both": ("co2", "co2_per_capita"), "Total CO₂": "co2"}
+        instance.metric = ("co2", "co2_per_capita")
+        assert control_text(energy, "metric", "metric") == "Both"
+
 
 class TestLumenCharts:
     def test_a_dataframe_in_the_spec_is_drawn(self):
@@ -914,6 +945,40 @@ class TestLumenCharts:
         assert isinstance(chart, Chart) and chart.svg
         assert isinstance(spec["data"]["values"], pd.DataFrame)
 
+    def test_frames_become_json_records(self):
+        import polars as pl
+
+        from panel_flowdash.export.build import _inline_frames
+
+        frame = pd.DataFrame(
+            {
+                "x": [1.5, float("nan")],
+                "day": pd.to_datetime(["2026-01-01", None]),
+                "kind": pd.Categorical(["a", None]),
+                0: [1, 2],
+                "month": pd.period_range("2026-01", periods=2, freq="M"),
+            }
+        )
+        records = _inline_frames(
+            {"datasets": {"d": frame}, "layer": [{"data": {"values": frame}}]}
+        )
+        expected = [
+            {"x": 1.5, "day": "2026-01-01T00:00:00.000", "kind": "a", "0": 1, "month": "2026-01"},
+            {"x": None, "day": None, "kind": None, "0": 2, "month": "2026-02"},
+        ]
+        assert records["datasets"]["d"] == expected
+        assert records["layer"][0]["data"]["values"] == expected
+        assert _inline_frames(pl.DataFrame({"a": ["x"]})) == [{"a": "x"}]
+
+    def test_a_frame_that_cannot_be_read_is_left_out_not_raised(self):
+        pytest.importorskip("vl_convert")
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "data": {"values": pd.DataFrame([[1, 2]], columns=["a", "a"])},
+            "mark": "bar",
+        }
+        assert isinstance(render_chart(spec, "html"), Placeholder)
+
 
 class TestMarkdownTables:
     def test_cells_are_not_escaped_as_line_starts(self):
@@ -925,3 +990,27 @@ class TestMarkdownTables:
         lines = _table(block).splitlines()
         assert lines[0] == "| 1. a | b\\|c |"
         assert lines[2:] == ["| 829.79 | -740.41 |", "| # x | +1 |"]
+
+    def test_cells_cannot_inject_markup_or_break_the_row(self):
+        from panel_flowdash.export.markdown import _table
+        from panel_flowdash.text_components import _MARKDOWN
+
+        cells = ["a | b", "x\ny", "# h", "<b>x</b>", "\\|", "- l", "![i](javascript:x)"]
+        html = _MARKDOWN.render(
+            _table(Table(columns=["h"], rows=[[c] for c in cells], total_rows=7))
+        )
+        assert html.count("<td>") == 7 and "<h1" not in html and "<b>" not in html
+        assert "<img" not in html and "<li" not in html
+        for text in ["a | b", "x y", "# h", "&lt;b&gt;x&lt;/b&gt;", "\\|", "- l"]:
+            assert f"<td>{text}</td>" in html
+
+    def test_report_text_tables_keep_escaped_pipes(self):
+        from panel_flowdash.export.markdown import safe_markdown
+        from panel_flowdash.text_components import _MARKDOWN
+
+        text = "| a | b |\n|---|---|\n| x \\| y | `p\\|q` |\n| [l](https://e.com/a\\|b) | 2 |"
+        markdown = safe_markdown(text)
+        assert "| x \\| y | `p\\|q` |" in markdown
+        html = _MARKDOWN.render(markdown)
+        assert "<td>x | y</td>" in html and "<td><code>p|q</code></td>" in html
+        assert '<td><a href="https://e.com/a%7Cb">l</a></td>' in html and html.count("<td>") == 4

@@ -535,6 +535,56 @@ def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
     )
 
 
+def test_a_move_after_an_undo_moves_the_focused_block_and_is_announced_again(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    _shown_in_order(page, ["heading", "text", "turn", "turn"])
+    page.evaluate(
+        """() => {
+          window.fdSaid = []
+          const live = document.querySelector(".fd-report-move-status")
+          new MutationObserver(() => {
+            if (live.textContent) { window.fdSaid.push(live.textContent) }
+          }).observe(live, { childList: true, characterData: true, subtree: true })
+        }"""
+    )
+    report.locator(".fd-report-handle button").first.focus()
+    page.keyboard.press("ArrowDown")
+    wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
+    wait_until(lambda: len(page.evaluate("window.fdSaid")) == 1, page)
+    assert editor.undo()
+    _shown_in_order(page, ["heading", "text", "turn", "turn"])
+    report.locator(".fd-report-handle button").first.focus()
+    page.keyboard.press("ArrowDown")
+    wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
+    wait_until(lambda: len(page.evaluate("window.fdSaid")) == 2, page)
+    said = page.evaluate("window.fdSaid")
+    assert (
+        said[0]
+        == said[1]
+        == "Moved heading Summary below text The plant runs at {{ level.selected }} t"
+    )
+
+
+def test_an_arrow_key_after_a_click_elsewhere_does_not_move_a_block(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    _shown_in_order(page, ["heading", "text", "turn", "turn"])
+    report.locator(".fd-report-handle button").first.focus()
+    page.keyboard.press("ArrowDown")
+    # Clicking the page before the move settles leaves the focus on the page.
+    page.mouse.click(5, 5)
+    page.evaluate("document.activeElement.blur()")
+    page.keyboard.press("ArrowDown")
+    _shown_in_order(page, ["text", "heading", "turn", "turn"])
+    page.wait_for_timeout(500)
+    assert _kinds(editor) == ["text", "heading", "turn", "turn"]
+
+
 def test_edit_prose_and_insert_a_value(page):
     editor = _author()
     serve_component(page, editor)
