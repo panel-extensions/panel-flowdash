@@ -1179,7 +1179,8 @@ class FlowDashApp(Viewer):
         """Show *message* to the person, e.g. ``notify("success", "Saved.")``, or log it.
 
         *severity* is ``"success"``, ``"info"``, ``"warning"`` or ``"error"``.
-        Without notifications (`notifications`) the message is logged.
+        Without a notification area, e.g. in a session that has none, the
+        message is logged; with `notifications` off it is dropped.
         """
         self._notify(severity, message, duration=duration)
 

@@ -1111,7 +1111,10 @@ def node_preview(
     """Preview a placed component: its own preview, its selected output, or a view's input."""
     selected = select_preview_output(spec, state, output) if spec.outputs else None
     out_name = selected.name if selected is not None else output
-    if instance is not None and (preview := hook_preview(instance, output=out_name)) is not None:
+    if (
+        instance is not None
+        and (preview := hook_preview(instance, output=out_name, caller="card")) is not None
+    ):
         return preview
     if selected is not None:
         value = getattr(state, selected.name, None)
@@ -1135,7 +1138,7 @@ def node_preview_value(
     selected = select_preview_output(spec, state, output) if spec.outputs else None
     out_name = selected.name if selected is not None else output
     if instance is not None:
-        hooked = call_preview_hook(instance, output=out_name, caller="card")
+        hooked = call_preview_hook(instance, output=out_name, caller="popout")
         if hooked is not None and not (isinstance(hooked, str) and not hooked.strip()):
             return out_name, hooked
     if selected is not None:

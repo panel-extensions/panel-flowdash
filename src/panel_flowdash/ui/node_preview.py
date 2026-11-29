@@ -46,13 +46,18 @@ DEFINITION_HOOK = "__flowdash_definition__"
 PREVIEW_KIND_KEY = "__flowdash_preview_kind__"
 
 #: Who asks a component's preview or definition hook: the node's card on the
-#: wiring canvas, the inspector's Data tab or the code panel's preview and
-#: definition. The inspector and the code panel call the hook off the event
-#: loop on a worker thread and wait for it; a card asks on the event loop.
-PreviewCaller = t.Literal["card", "inspector", "code_panel"]
+#: wiring canvas, the card's pop-out, the inspector's Data tab or the code
+#: panel's preview and definition. Which caller asks says nothing about the
+#: thread it asks on; `preview_off_loop` says that. The agent never calls these
+#: hooks.
+PreviewCaller = t.Literal["card", "popout", "inspector", "code_panel"]
 
 _PREVIEW_CALLER: contextvars.ContextVar[PreviewCaller | None] = contextvars.ContextVar(
     "flowdash_preview_caller", default=None
+)
+
+_OFF_LOOP: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "flowdash_preview_off_loop", default=False
 )
 
 #: The colour of chart marks, in the card thumbnails and the pop-out alike.
@@ -1436,14 +1441,25 @@ def _hook_accepts_output(hook: t.Callable) -> bool:
 def preview_context() -> PreviewCaller | None:
     """Return who is asking for the preview or definition, from inside a component's hook.
 
-    ``"card"``, ``"inspector"`` or ``"code_panel"`` (see `PreviewCaller`)
-    while FlowDash runs ``__flowdash_preview__`` or
+    ``"card"``, ``"popout"``, ``"inspector"`` or ``"code_panel"`` (see
+    `PreviewCaller`) while FlowDash runs ``__flowdash_preview__`` or
     ``__flowdash_definition__`` for one of them, None anywhere else, e.g.
-    when a host or a test calls the hook itself. A hook can use it to do
-    slow work, such as a query, only where the caller waits for it off the
-    event loop.
+    when a host or a test calls the hook itself. The agent never calls these
+    hooks. To decide whether slow work, such as a query, may run, ask
+    `preview_off_loop` instead: the same caller may ask on or off the event
+    loop.
     """
     return _PREVIEW_CALLER.get()
+
+
+def preview_off_loop() -> bool:
+    """Whether the current code runs on FlowDash's preview worker, off the event loop.
+
+    True inside work FlowDash hands to its preview threads (`run_off_loop`),
+    where a preview or definition hook may block for a short query without
+    freezing the session; False on the event loop and anywhere else.
+    """
+    return _OFF_LOOP.get()
 
 
 @contextmanager
@@ -1476,7 +1492,7 @@ def call_preview_hook(
 
 
 def call_definition_hook(
-    instance: t.Any, caller: PreviewCaller | None = "code_panel"
+    instance: t.Any, caller: PreviewCaller | None = None
 ) -> tuple[str, str] | None:
     """Return ``(language, text)`` from ``instance.__flowdash_definition__``, or None.
 
@@ -1516,7 +1532,7 @@ def hook_preview(
     instance: t.Any,
     label: str = "",
     output: str | None = None,
-    caller: PreviewCaller | None = "card",
+    caller: PreviewCaller | None = None,
 ) -> Preview | None:
     """Ask a component for its own preview through ``__flowdash_preview__``.
 
@@ -1524,7 +1540,8 @@ def hook_preview(
     multi-output components can return a preview for the selected output port.
     Returns None (or a blank string) to keep the default preview, a ``str``
     shown as plain text (up to three lines, never as HTML or Markdown), or any
-    other value, which is previewed like an output value.
+    other value, which is previewed like an output value. While it runs,
+    `preview_context` returns *caller*.
     """
     value = call_preview_hook(instance, output=output, caller=caller)
     if value is None or (isinstance(value, str) and not value.strip()):
@@ -1556,8 +1573,16 @@ def run_off_loop(work: t.Callable[[], t.Any], then: t.Callable[[t.Any], None], d
     """Call *work* on a worker thread, then pass its result to *then* on *doc*'s event loop.
 
     *work* should catch its own errors; one it raises is logged and *then* is
-    not called. Nothing is delivered once the session has ended.
+    not called. Nothing is delivered once the session has ended. While *work*
+    runs, `preview_off_loop` returns True.
     """
+
+    def off_loop():
+        token = _OFF_LOOP.set(True)
+        try:
+            return work()
+        finally:
+            _OFF_LOOP.reset(token)
 
     def done(future: concurrent.futures.Future):
         try:
@@ -1571,7 +1596,7 @@ def run_off_loop(work: t.Callable[[], t.Any], then: t.Callable[[t.Any], None], d
             # The session is being torn down, so there is nothing left to update.
             pass
 
-    _executor().submit(work).add_done_callback(done)
+    _executor().submit(off_loop).add_done_callback(done)
 
 
 def _deliver(then: t.Callable[[t.Any], None], result: t.Any, doc):

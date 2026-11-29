@@ -1097,7 +1097,9 @@ class CodePanel(Viewer):
         editor = self._flowdash
         empty = editor is not None and self.instance_id is not None and self._kind() is None
         instance = editor._component_instances.get(self.instance_id) if empty else None
-        definition = call_definition_hook(instance) if instance is not None else None
+        definition = (
+            call_definition_hook(instance, caller="code_panel") if instance is not None else None
+        )
         if definition is None:
             if self.definition.visible:
                 self.definition.visible = False

@@ -7,7 +7,13 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, preview_context, project as project_module, register
+from panel_flowdash import (
+    FlowDash,
+    preview_context,
+    preview_off_loop,
+    project as project_module,
+    register,
+)
 from panel_flowdash.agent.ops import DashboardOps, OperationError
 from panel_flowdash.project import (
     FILE_LOCK,
@@ -22,10 +28,12 @@ from panel_flowdash.project import (
 )
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.inspector import hooked_preview
+from panel_flowdash.ui.node_card import node_preview_value
 from panel_flowdash.ui.node_preview import (
     call_definition_hook,
     call_preview_hook,
     hook_preview,
+    run_off_loop,
 )
 
 from .test_agent_ops import COMPONENTS
@@ -297,11 +305,13 @@ class Hooked:
 def test_preview_context_names_the_caller_inside_the_hook():
     hooked = Hooked()
     call_preview_hook(hooked, output="out", caller="inspector")
-    hook_preview(hooked, output="out")
-    call_definition_hook(hooked)
+    hook_preview(hooked, output="out", caller="card")
+    call_definition_hook(hooked, caller="code_panel")
     hooked_preview(1, hooked, "out")
     hooked_preview(1, hooked, "out", caller="code_panel")
     call_preview_hook(hooked)
+    hook_preview(hooked)
+    call_definition_hook(hooked)
     assert hooked.seen == [
         ("preview", "inspector", "out"),
         ("preview", "card", "out"),
@@ -309,6 +319,8 @@ def test_preview_context_names_the_caller_inside_the_hook():
         ("preview", "inspector", "out"),
         ("preview", "code_panel", "out"),
         ("preview", None, None),
+        ("preview", None, None),
+        ("definition", None),
     ]
     assert preview_context() is None
 
@@ -338,6 +350,49 @@ def test_preview_context_is_per_thread():
     assert seen == {"w": "inspector", threading.current_thread().name: "card"}
 
 
+class ImmediateDoc:
+    def add_next_tick_callback(self, callback):
+        callback()
+
+
+def test_work_run_off_the_loop_is_marked_off_loop():
+    delivered = threading.Event()
+    results = []
+
+    def work():
+        return call_preview_hook(OffLoop(), caller="inspector")
+
+    class OffLoop:
+        def __flowdash_preview__(self):
+            return (preview_context(), preview_off_loop())
+
+    def then(result):
+        results.append(result)
+        delivered.set()
+
+    run_off_loop(work, then, ImmediateDoc())
+    assert delivered.wait(5)
+    assert results == [("inspector", True)]
+    assert preview_off_loop() is False
+
+
+def test_the_card_pop_out_asks_the_hook_as_the_popout(editor):
+    seen = []
+
+    class PopOut:
+        def __flowdash_preview__(self, output=None):
+            seen.append((preview_context(), preview_off_loop()))
+            return "text"
+
+    ops = DashboardOps(editor)
+    ops.add_node("T/number", name="base")
+    instance = ops.instance_id("base")
+    spec = editor._component_specs[editor._component_id_for_instance(instance)]
+    state = editor._dataflow_graph.get_state(instance)
+    assert node_preview_value(spec, state, PopOut())[1] == "text"
+    assert seen == [("popout", False)]
+
+
 # The app and its agent session
 
 
@@ -362,7 +417,85 @@ def test_app_exposes_its_session_objects(tmp_path, registry):
     assert app.default_allow is False
     assert app.settings_project() is app._settings_project()
     assert app.assistant_allowed() == app._assistant_still_allowed()
-    app.notify("info", "Hello")
+
+
+@pytest.fixture
+def app(tmp_path, registry):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.component_library import normalize_components
+    from panel_flowdash.dashboard_store import MemoryDashboardStore
+
+    (tmp_path / "flowdash.yaml").write_text("general: {}\n", encoding="utf-8")
+    app = FlowDashApp(
+        registry=normalize_components(COMPONENTS),
+        project_dir=tmp_path,
+        store=MemoryDashboardStore(),
+        include_builtin_components=False,
+    )
+    return app
+
+
+class NotificationRecorder:
+    def __init__(self):
+        self.shown = []
+
+    def warning(self, message, duration):
+        self.shown.append(("warning", message, duration))
+
+
+def test_notify_shows_the_message_in_the_notification_area(app, monkeypatch):
+    import panel as pn
+
+    area = NotificationRecorder()
+    monkeypatch.setattr(pn.state, "_notification", area)
+    app.notify("warning", "Saved elsewhere", duration=500)
+    assert area.shown == [("warning", "Saved elsewhere", 500)]
+
+
+def test_notify_without_a_notification_area_logs_the_message(app, monkeypatch, caplog):
+    import panel as pn
+
+    monkeypatch.setattr(pn.state, "_notification", None)
+    with caplog.at_level("WARNING", logger="panel_flowdash"):
+        app.notify("warning", "Saved elsewhere")
+    assert "Saved elsewhere" in caplog.text
+
+
+def test_notify_with_notifications_off_shows_nothing(app, monkeypatch, caplog):
+    import panel as pn
+
+    area = NotificationRecorder()
+    monkeypatch.setattr(pn.state, "_notification", area)
+    app.notifications = False
+    with caplog.at_level("DEBUG", logger="panel_flowdash"):
+        app.notify("warning", "Saved elsewhere")
+    assert area.shown == [] and "Saved elsewhere" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "url, external, route",
+    [
+        ("https://example.com/a", "https://example.com/a", None),
+        ("http://example.com", "http://example.com", None),
+        ("/page?x=1", None, ("/page", "?x=1")),
+        ("page/", None, ("/page", "")),
+        ("javascript:alert(1)", None, ("/javascript:alert(1)", "")),
+    ],
+)
+def test_navigate_opens_links_externally_and_routes_in_app(app, monkeypatch, url, external, route):
+    from types import SimpleNamespace
+
+    import panel as pn
+
+    opened, routed = [], []
+    monkeypatch.setattr(app, "_open_external_url", opened.append)
+    monkeypatch.setattr(
+        app, "_request_navigation", lambda path, search="": routed.append((path, search))
+    )
+    monkeypatch.setattr(pn.state, "_location", SimpleNamespace(pathname="/", search=""))
+    app.navigate(url)
+    assert opened == ([external] if external else [])
+    assert routed == ([route] if route else [])
 
 
 def test_agent_session_approval_policy_is_public(tmp_path, registry):

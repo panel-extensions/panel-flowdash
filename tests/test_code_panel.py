@@ -13,7 +13,13 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import CheckDiagnostic, FlowDash, register
+from panel_flowdash import (
+    CheckDiagnostic,
+    FlowDash,
+    preview_context,
+    preview_off_loop,
+    register,
+)
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.status_bar import select_on_canvas
 
@@ -826,6 +832,22 @@ class TestFollowsSelection:
         editor.open_code_panel(defined)
         panel = editor.code_panel
         assert not panel.definition.visible and panel._empty.visible
+
+    def test_the_definition_hook_is_asked_by_the_code_panel_on_the_event_loop(
+        self, setup, monkeypatch
+    ):
+        editor, _query = setup
+        defined = editor.add_component("D/defined", position=(0, 300))
+        instance = editor._component_instances[defined]
+        seen = []
+
+        def definition():
+            seen.append((preview_context(), preview_off_loop()))
+            return ("yaml", "a: 1")
+
+        monkeypatch.setattr(instance, "__flowdash_definition__", definition)
+        editor.open_code_panel(defined)
+        assert seen and set(seen) == {("code_panel", False)}
 
     def test_drafts_are_kept_per_node(self, setup):
         editor, query = setup
