@@ -946,8 +946,6 @@ class TestLumenCharts:
         assert isinstance(spec["data"]["values"], pd.DataFrame)
 
     def test_frames_become_json_records(self):
-        import polars as pl
-
         from panel_flowdash.export.build import _inline_frames
 
         frame = pd.DataFrame(
@@ -968,6 +966,11 @@ class TestLumenCharts:
         ]
         assert records["datasets"]["d"] == expected
         assert records["layer"][0]["data"]["values"] == expected
+
+    def test_a_polars_frame_becomes_json_records(self):
+        pl = pytest.importorskip("polars")
+        from panel_flowdash.export.build import _inline_frames
+
         assert _inline_frames(pl.DataFrame({"a": ["x"]})) == [{"a": "x"}]
 
     def test_a_frame_that_cannot_be_read_is_left_out_not_raised(self):
