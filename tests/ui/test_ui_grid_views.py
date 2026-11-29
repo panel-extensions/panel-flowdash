@@ -5,7 +5,6 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
-from playwright.sync_api import expect
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
@@ -13,7 +12,7 @@ from panel_flowdash.ui.tile_layout import update_tile
 
 from .util import serve_component
 
-pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
 hv = pytest.importorskip("holoviews")
 # Drawn with Bokeh, as hvPlot sets up on import.
 hv.extension("bokeh")
