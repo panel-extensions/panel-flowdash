@@ -110,6 +110,16 @@ _HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important
 _LAYOUT_CSS = """
 :host {
   background: var(--mui-palette-background-default, #fafafa);
+  overflow: hidden;
+}
+"""
+
+# The document scrolls below the controls. Its height bounds the contents list beside it.
+_SCROLL_CSS = """
+:host {
+  flex: 1 1 auto;
+  min-height: 0;
+  container-type: size;
 }
 """
 
@@ -166,6 +176,16 @@ _SIDE_CSS = f"""
 {_HIDE_WHEN_NARROW}
 @container (max-width: {WIDE_BREAKPOINT - RAIL_WIDTH - 2 * BODY_PADDING - 0.05}px) {{
   :host {{ display: none !important; }}
+}}
+"""
+
+# The contents list stays in view beside the document as it scrolls, and scrolls itself if longer.
+_CONTENTS_SIDE_CSS = f"""
+:host {{
+  position: sticky;
+  top: {BODY_PADDING}px;
+  max-height: calc(100cqh - {2 * BODY_PADDING}px);
+  overflow-y: auto;
 }}
 """
 
@@ -332,15 +352,47 @@ class ReportContents(JSComponent):
         if (anchors === null || anchors.some((a) => a === null || !a.isConnected)) {
           anchors = model.items.map((item) => anchor(item.key))
         }
+        const top = scroller ? scroller.getBoundingClientRect().top : 0
         let active = 0
         anchors.forEach((target, i) => {
-          if (target && target.getBoundingClientRect().top < 160) { active = i }
+          if (target && target.getBoundingClientRect().top - top < 100) { active = i }
         })
+        // The last sections may never reach the top: at the end, the last one is being read.
+        if (scroller && scroller.scrollTop > 0 &&
+            scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2) {
+          active = links.length - 1
+        }
         links.forEach((link, i) => link.classList.toggle("fd-active", i === active))
+        // A list longer than the space beside the report scrolls to keep the marked section in view.
+        if (side && side.scrollHeight > side.clientHeight) {
+          const box = side.getBoundingClientRect()
+          const item = links[active].getBoundingClientRect()
+          if (item.top < box.top) { side.scrollTop -= box.top - item.top }
+          else if (item.bottom > box.bottom) { side.scrollTop += item.bottom - box.bottom }
+        }
       }
       const onScroll = () => { if (frame === null) { frame = requestAnimationFrame(follow) } }
-      document.addEventListener("scroll", onScroll, true)
-      model.on("remove", () => document.removeEventListener("scroll", onScroll, true))
+      // A scroll event does not leave the shadow root of the element scrolled, so the
+      // listener goes on the report's scroll container, found once the list is on the page.
+      let scroller = null
+      let side = null
+      const attach = () => {
+        if (model.variant !== "list" || !el.isConnected) { return }
+        let node = el
+        while (node) {
+          node = node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentNode
+          if (!(node instanceof HTMLElement)) { continue }
+          if (node.classList.contains("fd-report-side")) { side = node }
+          if (node.classList.contains("fd-report-scroll")) { break }
+        }
+        if (node === scroller) { return }
+        if (scroller) { scroller.removeEventListener("scroll", onScroll) }
+        scroller = node || null
+        if (scroller) { scroller.addEventListener("scroll", onScroll, { passive: true }) }
+      }
+      model.on("after_layout", attach)
+      requestAnimationFrame(attach)
+      model.on("remove", () => { if (scroller) { scroller.removeEventListener("scroll", onScroll) } })
     }
     """
 
@@ -688,7 +740,12 @@ class ReportView(Viewer):
             stylesheets=[_ARTICLE_CSS],
         )
         self._body = pn.FlexBox(
-            pn.Column(self._contents, margin=0, stylesheets=[_SIDE_CSS]),
+            pn.Column(
+                self._contents,
+                margin=0,
+                css_classes=["fd-report-side"],
+                stylesheets=[_SIDE_CSS, _CONTENTS_SIDE_CSS],
+            ),
             self._article,
             pn.Spacer(margin=0, stylesheets=[_SIDE_CSS]),
             flex_wrap="nowrap",
@@ -701,11 +758,17 @@ class ReportView(Viewer):
         )
         self._layout = pn.Column(
             self._controls_row,
-            self._phone_row,
-            self._body,
-            self._drag,
+            pn.Column(
+                self._phone_row,
+                self._body,
+                self._drag,
+                margin=0,
+                scroll="y-auto",
+                sizing_mode="stretch_both",
+                css_classes=["fd-report-scroll"],
+                stylesheets=[_SCROLL_CSS],
+            ),
             margin=0,
-            scroll="y-auto",
             sizing_mode="stretch_both",
             css_classes=["flowdash-report"],
             stylesheets=[_LAYOUT_CSS],
