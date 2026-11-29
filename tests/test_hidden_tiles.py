@@ -1,5 +1,7 @@
 """Tests that a hidden tile's view is not rendered, so it runs no queries, until it is shown."""
 
+import gc
+
 import panel as pn
 import param
 import pytest
@@ -8,6 +10,7 @@ from bokeh.document import Document
 from panel_flowdash import FlowDash, register
 from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.tile import Tile
 
 
 class _Preview(param.Parameterized):
@@ -32,11 +35,12 @@ def preview(config):
     return pn.param.ParamMethod(source.render, lazy=True)
 
 
-@pytest.fixture
-def editor():
+@pytest.fixture(params=[False, True], ids=["", "propagate_failures"])
+def editor(request):
     _Preview.queries = 0
     editor = FlowDash(
         components={"T/preview": preview},
+        propagate_failures=request.param,
         notifications=False,
         history_coalesce=0,
         store=MemoryDashboardStore(),
@@ -81,3 +85,52 @@ def test_a_hidden_tile_keeps_its_stand_in_across_rebuilds(editor):
     tile = editor._inspect_tiles["hidden"]
     editor._rebuild_tile_grid()
     assert editor._inspect_tiles["hidden"] is tile
+
+
+def _failure_watchers(editor):
+    failures = editor._dataflow_graph.get_failures("hidden")
+    if failures is None:
+        return 0
+    return len(failures.param.watchers.get("failed", {}).get("value", []))
+
+
+def test_hiding_and_showing_a_tile_keeps_its_frame_and_watchers(editor):
+    tile = editor._inspect_tiles["hidden"]
+    wiring = len(editor._component_wiring["hidden"])
+    failure_watchers = _failure_watchers(editor)
+    gc.collect()
+    tiles = sum(isinstance(o, Tile) for o in gc.get_objects())
+    for _ in range(5):
+        tile_layout.update_tile(editor, "hidden", visible=True)
+        assert editor._inspect_tiles["hidden"] is tile and tile.shown
+        tile_layout.update_tile(editor, "hidden", visible=False)
+        assert editor._inspect_tiles["hidden"] is tile and not tile.shown
+    assert len(editor._component_wiring["hidden"]) == wiring
+    if editor.propagate_failures:
+        assert _failure_watchers(editor) == failure_watchers
+    gc.collect()
+    assert sum(isinstance(o, Tile) for o in gc.get_objects()) == tiles
+
+
+def test_a_tile_hidden_on_the_base_layout_only_renders_its_view(editor):
+    layout = [dict(e) for e in tile_layout._layout(editor)]
+    editor._pending_grid_config = {
+        **editor._grid_config(),
+        "responsive_layouts": {"xs": [{"instance_id": "hidden", "visible": True}]},
+    }
+    editor._pending_tile_layout = layout
+    editor._rebuild_tile_grid()
+    assert editor._inspect_tiles["hidden"].shown
+    editor._pending_grid_config = {
+        **editor._grid_config(),
+        "responsive_layouts": {"xs": [{"instance_id": "hidden", "visible": False}]},
+    }
+    editor._pending_tile_layout = layout
+    editor._rebuild_tile_grid()
+    assert not editor._inspect_tiles["hidden"].shown
+
+
+def test_a_hidden_tile_cannot_be_expanded(editor):
+    tile = editor._inspect_tiles["hidden"]
+    tile.expand()
+    assert not tile.expanded

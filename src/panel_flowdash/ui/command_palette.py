@@ -273,7 +273,7 @@ class CommandPaletteController:
         return items
 
     def _tile_items(self) -> list[dict]:
-        """Inspect and Expand for each tile in view mode, where the tile offers them."""
+        """Inspect and Expand for each shown tile in view mode, where the tile offers them."""
         editor = self._editor
         if self._dashboard() is None or editor.editable:
             return []
@@ -281,7 +281,7 @@ class CommandPaletteController:
         for item in editor._tile_items:
             instance_id = item["instance_id"]
             tile = editor._inspect_tiles.get(instance_id)
-            if tile is None:
+            if tile is None or not getattr(tile, "shown", True):
                 continue
             title = self._tile_title(item)
             if self._can_inspect(item):

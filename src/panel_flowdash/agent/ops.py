@@ -1856,6 +1856,7 @@ class DashboardOps:
         current = tile_layout.area_of(editor, item)
         placed = area or current
         sized = any(v is not None for v in (width, height, visible, frame))
+        moved_note = None
         if placed not in (None, tile_layout.GRID, current) and sized:
             dropped = [
                 key
@@ -1869,7 +1870,7 @@ class DashboardOps:
             ]
             width = height = visible = frame = None
             sized = False
-            self.layout_notes.append(
+            moved_note = (
                 f"Moved '{name}' to the {tile_layout.AREA_NAMES[placed]}; "
                 f"left out {', '.join(dropped)}: width, height, visible and frame apply on "
                 "the grid only."
@@ -1911,6 +1912,8 @@ class DashboardOps:
                 patch["framed"] = _FRAMES[frame]
             if area is not None or (placed not in (None, tile_layout.GRID) and index is not None):
                 tile_layout.move_to_area(editor, instance_id, placed, index=index, record=False)
+                if moved_note is not None:
+                    self.layout_notes.append(moved_note)
             elif index is not None:
                 tile_layout.move_tile(editor, instance_id, index, record=False)
             if patch:

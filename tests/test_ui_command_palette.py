@@ -215,6 +215,18 @@ class TestItems:
         controller.run(f"expand:{instance_id}")
         assert expanded == [1]
 
+    async def test_no_tile_items_for_a_hidden_tile(self, app):
+        from panel_flowdash.ui import tile_layout
+
+        _open(app, components=[SELECTOR, CHART])
+        editor = app._editor
+        editor.inspect_outputs = True
+        hidden = next(i for i in editor._tile_items if i["component_id"] == SELECTOR)
+        tile_layout.update_tile(editor, hidden["instance_id"], visible=False)
+        assert not editor._inspect_tiles[hidden["instance_id"]].shown
+        ids = _ids(app._command_palette, "On this dashboard")
+        assert ids and not [i for i in ids if i.endswith(hidden["instance_id"])]
+
     async def test_no_tile_items_in_edit_mode(self, app):
         _open(app, edit=True, components=[SELECTOR])
         editor = app._editor
