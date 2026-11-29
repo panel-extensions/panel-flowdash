@@ -538,7 +538,7 @@ class _ViewReader:
     @classmethod
     def _holoviews(cls, plot: t.Any) -> Block:
         """Draw a HoloViews object, e.g. a rasterized image, with matplotlib, as Bokeh needs a browser."""
-        from panel_flowdash.ui.node_preview import describe_object
+        from panel_flowdash.ui.node_preview import describe_object, detached_holoviews
 
         if plot is None:
             return Placeholder(EMPTY_TEXT)
@@ -548,6 +548,9 @@ class _ViewReader:
             import holoviews.plotting.mpl
         except ImportError:
             return Placeholder(NO_MATPLOTLIB_TEXT, title=title)
+        plot = detached_holoviews(plot)
+        if plot.traverse(lambda e: e, [_fetches_urls]):
+            return Placeholder(REMOTE_DATA_TEXT, title=title)
         try:
             # A raster's colors mean nothing without their scale.
             colorbars = [
@@ -564,6 +567,15 @@ class _ViewReader:
             from matplotlib import pyplot
 
             pyplot.close(figure)
+
+
+# Elements drawn from downloads: web map tiles, and GeoViews features, which
+# cartopy fetches from Natural Earth.
+_REMOTE_ELEMENTS = {"Tiles", "WMTS", "Feature"}
+
+
+def _fetches_urls(element: t.Any) -> bool:
+    return any(cls.__name__ in _REMOTE_ELEMENTS for cls in type(element).__mro__)
 
 
 def _kpi_from(blocks: list[Block]) -> list[Block]:
@@ -686,22 +698,9 @@ class _Builder:
         return blocks
 
     def _shows_table(self, item: dict, block: t.Mapping) -> bool:
-        from panel_flowdash.port_types import port_types_compatible
-        from panel_flowdash.ui.node_preview import describe_object
+        from panel_flowdash.report import shows_table
 
-        editor = self.editor
-        spec = editor._component_specs.get(item["component_id"])
-        if spec is None or not spec.outputs:
-            return False
-        if block.get("show") == "table":
-            return True
-        if editor._node_role(item["component_id"]) in ("view", "widget"):
-            return False
-        if not port_types_compatible(spec.outputs[0].type, "DataFrame"):
-            return False
-        # A chart on an untyped output, e.g. a HoloViews image, is shown as the view draws it.
-        state = editor.graph.get_state(item["instance_id"])
-        return describe_object(getattr(state, spec.outputs[0].name, None)) is None
+        return shows_table(self.editor, item, block)
 
     def _view(self, instance_id: str):
         editor = self.editor

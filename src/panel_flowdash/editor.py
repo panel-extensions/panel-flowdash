@@ -427,9 +427,10 @@ def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
     tall and draw nothing. A layout fills its tile if one of its views does,
     and a pane that renders another object, e.g. a ``ParamMethod``, if what it
     rendered does. Those panes are appended to *lazy*, since what they render
-    can change, as is a HoloViews pane that cannot tell yet whether its plot is
-    responsive, e.g. a rasterized image that has drawn nothing yet. Text and
-    spacers have a height of their own.
+    can change, as is a HoloViews pane whose plot has not said it is
+    responsive, e.g. a rasterized image that has drawn nothing yet, or any
+    plot that leaves ``responsive`` unset. Text and spacers have a height of
+    their own.
     """
     if not isinstance(view, Layoutable) or view.height is not None or view.min_height is not None:
         return False
@@ -445,6 +446,7 @@ def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
         return True
     if isinstance(view, pn.pane.HoloViews):
         # The pane takes the sizing mode of a responsive plot only once it renders it.
+        # It reads None, not False, for any plot that leaves responsive unset.
         responsive = getattr(view, "_height_responsive", False)
         if responsive is None and lazy is not None:
             lazy.append(view)

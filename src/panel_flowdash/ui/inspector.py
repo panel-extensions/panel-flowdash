@@ -556,7 +556,10 @@ def value_preview(editor: t.Any, value: t.Any, hooked: bool = False) -> list[Vie
     if isinstance(value, t.Mapping) and value.get(PREVIEW_KIND_KEY) == "chart":
         return _chart_preview(value)
     summary = summarize_value(value)
-    if (chart := holoviews_pane(value, height=_CHART_HEIGHT)) is not None:
+    if (
+        getattr(editor, "value_repr", None) is None
+        and (chart := holoviews_pane(value, height=_CHART_HEIGHT)) is not None
+    ):
         return [_caption(summary, margin=(0, 0, 4, 0)), chart]
     if isinstance(value, (pn.viewable.Viewable, Viewer)):
         # A live object, which may be on the dashboard already, has no copy to show here.

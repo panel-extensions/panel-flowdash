@@ -11,7 +11,12 @@ from panel.viewable import Viewer
 from panel_flowdash import FlowDash, register
 from panel_flowdash.editor import _fills_tile
 from panel_flowdash.export import Chart, Placeholder, Table, build_document, write
-from panel_flowdash.export.build import NO_MATPLOTLIB_TEXT, UNDRAWN_TEXT
+from panel_flowdash.export.build import (
+    NO_MATPLOTLIB_TEXT,
+    REMOTE_DATA_TEXT,
+    UNDRAWN_TEXT,
+    _ViewReader,
+)
 from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.node_preview import (
     build_preview,
@@ -22,8 +27,8 @@ from panel_flowdash.ui.node_preview import (
 from panel_flowdash.ui.report_view import ReportView
 
 hv = pytest.importorskip("holoviews")
-# Drawn with Bokeh, as hvPlot sets up on import.
-hv.extension("bokeh")
+# Drawn with Bokeh, as with hvPlot, without hv.extension's notebook setup.
+import holoviews.plotting.bokeh  # noqa: F401
 
 XS, YS = np.linspace(-180, 180, 24), np.linspace(-90, 90, 12)
 GRID = np.sin(XS[None, :] / 40) * np.cos(YS[:, None] / 30)
@@ -34,9 +39,12 @@ def _image():
 
 
 def _rasterized_mesh():
-    # What rasterize(QuadMesh) returns: a DynamicMap drawing an Image of the mesh.
+    # What rasterize(QuadMesh) returns: a DynamicMap drawing an Image of the mesh at the plot's ranges.
     mesh = hv.QuadMesh((XS, YS, GRID), ["lon", "lat"], "temp")
-    return hv.DynamicMap(lambda: hv.Image(mesh.data, ["lon", "lat"], "temp"))
+    return hv.DynamicMap(
+        lambda x_range, y_range: hv.Image(mesh.data, ["lon", "lat"], "temp"),
+        streams=[hv.streams.RangeXY()],
+    )
 
 
 @register(page=False, component=True, title="Grid image")
@@ -125,6 +133,20 @@ class TestLiveViews:
         assert objects[-1].height and objects[-1].sizing_mode == "stretch_width"
         assert "HoloViews Image of temp over lon, lat" in objects[0].object
 
+    def test_a_rasterized_mesh_is_drawn_again_as_a_static_frame(self, editor):
+        mesh = _rasterized_mesh()
+        (stream,) = mesh.streams
+        for pane in (editor._value_preview(mesh), value_preview(editor, mesh)[-1]):
+            assert isinstance(pane.object, hv.Image) and pane.object is mesh.last
+            pane.get_root()
+        # The copies share no streams with the tile's plot, so zooming one leaves the tile alone.
+        assert not stream.subscribers
+
+    def test_an_embedders_repr_comes_before_the_chart(self, editor):
+        editor.value_repr = lambda value: "custom"
+        objects = value_preview(editor, _image())
+        assert not any(isinstance(o, pn.pane.HoloViews) for o in objects)
+
     def test_a_popped_out_chart_value_is_drawn_again(self, editor):
         chart = _image()
         pane = editor._value_preview(chart)
@@ -177,8 +199,20 @@ class TestExport:
         assert [p.reason for p in placeholders] == [UNDRAWN_TEXT] * 3
         assert placeholders[0].title == "HoloViews Image of temp over lon, lat"
 
-    def test_a_chart_output_asked_for_as_a_table_is_still_one(self, editor):
+    def test_a_chart_output_asked_for_as_a_table_is_left_out_as_not_a_table(self, editor):
         editor.set_report({"title": "Grids", "blocks": [{"node": "plot", "show": "table"}]})
         document = build_document(editor, "markdown")
         blocks = list(_all_blocks(document.blocks))
         assert not any(isinstance(b, Chart) for b in blocks)
+        reasons = [b.reason for b in blocks if isinstance(b, Placeholder)]
+        assert reasons == ["A Image is not a table, so it is not included."]
+
+    @pytest.mark.parametrize("dynamic", [False, True], ids=["overlay", "dynamic"])
+    def test_a_chart_over_map_tiles_is_left_out(self, dynamic):
+        pytest.importorskip("matplotlib")
+        tiles = hv.Tiles("https://tiles.example/{Z}/{X}/{Y}.png")
+        plot = tiles * _image()
+        if dynamic:
+            plot = hv.DynamicMap(lambda x_range: tiles * _image(), streams=[hv.streams.RangeX()])
+        block = _ViewReader._holoviews(plot)
+        assert isinstance(block, Placeholder) and block.reason == REMOTE_DATA_TEXT

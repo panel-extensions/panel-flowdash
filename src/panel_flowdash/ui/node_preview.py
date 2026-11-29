@@ -1289,15 +1289,43 @@ def describe_object(value: t.Any) -> str | None:
     return None
 
 
+def detached_holoviews(value: t.Any) -> t.Any:
+    """Return a HoloViews object with each stream-driven ``DynamicMap`` frozen at its last frame.
+
+    Every plot of a ``DynamicMap`` subscribes to the same streams, so zooming
+    one plot of a rasterized image would draw the other at its ranges too.
+    """
+    from holoviews.core.spaces import DynamicMap, get_nested_streams
+
+    def freeze(dmap):
+        if not get_nested_streams(dmap):
+            return dmap
+        if dmap.last is None and not dmap.kdims:
+            try:
+                dmap[()]
+            except Exception:
+                return dmap
+        return dmap if dmap.last is None else dmap.last
+
+    if isinstance(value, DynamicMap):
+        return freeze(value)
+    if hasattr(value, "traverse") and value.traverse(lambda e: e, [DynamicMap]):
+        return value.map(freeze, [DynamicMap])
+    return value
+
+
 def holoviews_pane(value: t.Any, **params) -> pn.pane.HoloViews | None:
     """Return a new pane drawing a HoloViews object, or None for any other value.
 
-    A HoloViews object can be drawn again wherever it is shown, unlike a
-    Panel or Bokeh object, which is shown in one place at a time.
+    A HoloViews element can be drawn again wherever it is shown, unlike a
+    Panel or Bokeh object, which is shown in one place at a time. A
+    stream-driven ``DynamicMap`` is drawn as a static copy of its last frame.
     """
     if type(value).__module__.split(".")[0] != "holoviews":
         return None
-    return pn.pane.HoloViews(value, **{"sizing_mode": "stretch_width", "margin": 0, **params})
+    return pn.pane.HoloViews(
+        detached_holoviews(value), **{"sizing_mode": "stretch_width", "margin": 0, **params}
+    )
 
 
 def _plural(count: int, singular: str, plural: str | None = None) -> str:

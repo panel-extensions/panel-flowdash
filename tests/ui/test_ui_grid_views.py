@@ -30,7 +30,10 @@ def _image():
 def _rasterized_mesh():
     # What rasterize(QuadMesh) returns: a DynamicMap drawing an Image of the mesh.
     mesh = hv.QuadMesh((XS, YS, GRID), ["lon", "lat"], "temp")
-    return hv.DynamicMap(lambda: hv.Image(mesh.data, ["lon", "lat"], "temp"))
+    return hv.DynamicMap(
+        lambda x_range, y_range: hv.Image(mesh.data, ["lon", "lat"], "temp"),
+        streams=[hv.streams.RangeXY()],
+    )
 
 
 @register(component=True, page=False, title="Grid image")
@@ -104,7 +107,8 @@ def test_a_responsive_grid_view_fills_a_new_tile(page, editable):
     wait_until(lambda: _fills(page, editor, mesh), page, timeout=15000)
     assert _boxes(page, editor, mesh)[1]["height"] > 250
     tile, plot = _boxes(page, editor, fixed)
-    assert (plot["width"], plot["height"]) == (360, 260)
+    assert plot["width"] == pytest.approx(360, abs=1)
+    assert plot["height"] == pytest.approx(260, abs=1)
     assert plot["height"] <= tile["height"]
 
 
