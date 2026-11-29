@@ -174,6 +174,32 @@ _NOTCHED_LABEL = """
 }
 """
 
+# The filter bar and the controls are each a flex box of their own, but on the
+# page their widgets share one row, which wraps as a whole: the boxes give way
+# to their children in the row they are in.
+_INLINE = """
+:host, [id^="flexbox-"] {
+  display: contents !important;
+}
+"""
+
+# Inputs, switches and sliders differ in height. Aligned at the bottom, a
+# slider's track lines up with the middle of the inputs beside it, where
+# centred they would sit halfway down the slider's label and value. A control
+# shorter than an input with its margins, such as a switch, is centred in that
+# height, so it too sits on the inputs' middle.
+_ROW_ALIGN = "flex-end"
+_ON_LINE = """
+:host {
+  min-height: 50px;
+  justify-content: center;
+}
+"""
+
+# The widgets' own margins space them as far apart as the tiles across the
+# row; the rows a narrow window wraps it into get as much room between them.
+_ROW_GAP = "6px 0px"
+
 POSITIONS = ("top", "left")
 
 
@@ -195,6 +221,12 @@ def _row_width(view) -> int:
     else:
         sides = margin[1] + margin[3]
     return max(_CONTROL_WIDTH, minimum + sides)
+
+
+def _on_line(stylesheets: list, on: bool) -> list:
+    """Return *stylesheets* with or without :data:`_ON_LINE`."""
+    rest = [sheet for sheet in stylesheets if sheet != _ON_LINE]
+    return [*rest, _ON_LINE] if on else rest
 
 
 def compact_inputs(view):
@@ -311,15 +343,7 @@ class ControlsBar(Viewer):
         self.keys: dict[str, str] = {}
         self._uid = f"fd{id(self):x}"
         self._key_count = 0
-        self._controls = pn.FlexBox(
-            # Inputs, switches and sliders differ in height, so they share a centre line.
-            align_items="center",
-            flex_wrap="wrap",
-            margin=0,
-            sizing_mode="stretch_width",
-            # The widgets' own margins space them as far apart as the tiles.
-            gap="0px",
-        )
+        self._controls = pn.FlexBox(margin=0, stylesheets=[_INLINE])
         from panel_flowdash.ui.global_filters import FilterBar
 
         # The dashboard's global filters, first in the row.
@@ -330,9 +354,12 @@ class ControlsBar(Viewer):
             lambda event: setattr(self._filter_bar, "editable", event.new), "editable"
         )
         self._filter_bar.param.watch(lambda _event: self.sync(), "has_content")
-        self._row = pn.Column(
+        self._row = pn.FlexBox(
             self._filter_bar,
             self._controls,
+            align_items=_ROW_ALIGN,
+            flex_wrap="wrap",
+            gap=_ROW_GAP,
             # Widgets keep a 10px margin of their own, so the outlines start
             # where the tiles do.
             margin=(4, 16, 0, 0),
@@ -552,9 +579,17 @@ class ControlsBar(Viewer):
         )
         for wrapper in top:
             # In the row a control takes about a select's width, or more where it needs it.
-            wrapper.param.update(width=_row_width(wrapper[-1]), sizing_mode="fixed")
+            wrapper.param.update(
+                width=_row_width(wrapper[-1]),
+                sizing_mode="fixed",
+                stylesheets=_on_line(wrapper.stylesheets, True),
+            )
         for wrapper in side:
-            wrapper.param.update(width=None, sizing_mode="stretch_width")
+            wrapper.param.update(
+                width=None,
+                sizing_mode="stretch_width",
+                stylesheets=_on_line(wrapper.stylesheets, False),
+            )
         if list(self._controls) != top:
             self._controls[:] = top
         self._row.visible = bool(top) or (shown and self._filter_bar.has_content)

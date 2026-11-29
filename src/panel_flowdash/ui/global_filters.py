@@ -52,7 +52,7 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.selection import Predicate
-from panel_flowdash.ui.controls_bar import compact_inputs
+from panel_flowdash.ui.controls_bar import _INLINE, compact_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -66,7 +66,7 @@ _REMOVE_CSS = """
 :host {
   position: absolute;
   right: 0;
-  top: 0;
+  top: -5px;
   z-index: 2;
   background: var(--mui-palette-background-default, #fff);
   border-radius: 50%;
@@ -645,13 +645,11 @@ class FilterBar(Viewer):
             css_classes=["fd-filter-add"],
         )
         self._add.on_click(self._on_add)
+        # Its widgets are laid out in the row of controls the bar is shown in.
         self._row = pn.FlexBox(
-            align_items="center",
-            flex_wrap="wrap",
-            gap="0px",
             margin=0,
-            sizing_mode="stretch_width",
             css_classes=["fd-filter-bar"],
+            stylesheets=[_INLINE],
         )
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
         self.filters.param.watch(self._on_values, "values")
@@ -787,7 +785,8 @@ class FilterBar(Viewer):
                 placeholder="All",
                 max_items=MAX_OPTIONS,
                 width=_FILTER_WIDTH,
-                margin=(10, 10),
+                # Material UI's own margin, as the selects among the controls have.
+                margin=(5, 10),
                 visual_size="small",
             )
             widget.param.watch(lambda event: self._on_widget(column, event), "value")

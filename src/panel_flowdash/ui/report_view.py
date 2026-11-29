@@ -51,7 +51,14 @@ from panel_flowdash.report import (
     update_block,
 )
 from panel_flowdash.ui import tile_layout
-from panel_flowdash.ui.controls_bar import _FIT_CONTENT, _row_width
+from panel_flowdash.ui.controls_bar import (
+    _FIT_CONTENT,
+    _INLINE,
+    _ON_LINE,
+    _ROW_ALIGN,
+    _ROW_GAP,
+    _row_width,
+)
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     BlockDrag,
@@ -508,19 +515,15 @@ class ReportView(Viewer):
         self._watchers: list[tuple[t.Any, t.Any]] = []
         self._filters: list[str] = []
 
-        self._controls = pn.FlexBox(
-            align_items="center",
-            flex_wrap="wrap",
-            gap="0px",
-            margin=0,
-            sizing_mode="stretch_width",
-        )
+        self._controls = pn.FlexBox(margin=0, stylesheets=[_INLINE])
+        # After the last widget, on the line of its input, and right-aligned where there is room.
         self._controls_hint = pmui.Typography(
             "The dashboard's controls. Changing one updates the report.",
             variant="caption",
-            margin=(0, 8),
-            align="center",
-            sx={"color": "text.secondary"},
+            margin=(5, 8),
+            styles={"margin-left": "auto"},
+            # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
+            sx={"color": "text.secondary", "lineHeight": "34px", "display": "block"},
             stylesheets=[_HIDE_WHEN_NARROW],
         )
         from panel_flowdash.ui.global_filters import FilterBar
@@ -529,9 +532,13 @@ class ReportView(Viewer):
         self._filter_bar = FilterBar(filters=editor._global_filters)
         self._filter_bar.param.watch(lambda _event: self._sync_controls(), "has_content")
         editor._global_filters.param.watch(self._schedule_values, ["filters", "values"])
-        self._controls_row = pn.Row(
-            pn.Column(self._filter_bar, self._controls, margin=0, sizing_mode="stretch_width"),
+        self._controls_row = pn.FlexBox(
+            self._filter_bar,
+            self._controls,
             self._controls_hint,
+            align_items=_ROW_ALIGN,
+            flex_wrap="wrap",
+            gap=_ROW_GAP,
             margin=0,
             sizing_mode="stretch_width",
             styles={"padding": "8px 24px 4px 22px"},
@@ -956,7 +963,10 @@ class ReportView(Viewer):
                     margin=0,
                     width=_row_width(view),
                     styles={"max-width": "100%"},
-                    stylesheets=[] if getattr(view, "height", None) else [_FIT_CONTENT],
+                    stylesheets=[
+                        *([] if getattr(view, "height", None) else [_FIT_CONTENT]),
+                        _ON_LINE,
+                    ],
                     css_classes=["fd-report-control"],
                 )
             views.append(wrapper)
