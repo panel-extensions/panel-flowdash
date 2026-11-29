@@ -230,7 +230,7 @@ from panel_flowdash.ui.text import (
     text_alert,
     text_typography,
 )
-from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, resolve_framed
+from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
 from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
 from panel_flowdash.ui.tile_drag import TileDrag
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
@@ -399,6 +399,23 @@ _HEIGHT_SIZING = ("stretch_both", "stretch_height", "scale_both", "scale_height"
 
 # How many edges up a node's inputs the editor looks for the provenance of its numbers.
 _PROVENANCE_DEPTH = 64
+
+
+def _hidden_everywhere(instance_id: str, entries: dict, config: dict | None) -> bool:
+    """Whether a tile is hidden in the base layout and in every band's own layout.
+
+    TileGrid shows a band's layout in place of the base one, and a tile
+    without an entry there is shown.
+    """
+    if entries.get(instance_id, {}).get("visible") is not False:
+        return False
+    for layout in ((config or {}).get("responsive_layouts") or {}).values():
+        if not layout:
+            continue
+        entry = next((e for e in layout if e.get("instance_id") == instance_id), None)
+        if entry is None or entry.get("visible") is not False:
+            return False
+    return True
 
 
 def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
@@ -3494,16 +3511,7 @@ class FlowDash(Viewer):
             **bounds,
         )
         tile.on_inspect = partial(self._on_inspect_clicked, instance_id, tile)
-        if isinstance(view, FailureOverlay):
-            button = pmui.Button(
-                label="Show in editor",
-                icon="account_tree",
-                size="small",
-                variant="text",
-                margin=(0, 4),
-            )
-            button.on_click(lambda _event: self._on_show_in_editor(instance_id))
-            view.actions[:] = [button]
+        self._offer_overlay_actions(instance_id, view)
 
         state = self._dataflow_graph.get_state(instance_id)
         failures = (
@@ -3531,6 +3539,20 @@ class FlowDash(Viewer):
             watcher = failures.param.watch(update_status, "failed")
             wiring.append(partial(failures.param.unwatch, watcher))
         return tile
+
+    def _offer_overlay_actions(self, instance_id: str, view: Viewable):
+        """Give a failure overlay a button that shows its node in the editor."""
+        if not isinstance(view, FailureOverlay) or view.actions:
+            return
+        button = pmui.Button(
+            label="Show in editor",
+            icon="account_tree",
+            size="small",
+            variant="text",
+            margin=(0, 4),
+        )
+        button.on_click(lambda _event: self._on_show_in_editor(instance_id))
+        view.actions[:] = [button]
 
     def _sync_tile(
         self, instance_id: str, tile: Tile, spec: ComponentSpec | None, admin: bool | None = None
@@ -3669,7 +3691,15 @@ class FlowDash(Viewer):
             if size and "width" in size
         }
         tile = self._inspect_tiles.get(instance_id)
-        if tile is None or tile.view is not view:
+        if (
+            tile is not None
+            and tile.view is not view
+            and (not tile.shown or isinstance(view, UnshownView))
+        ):
+            # Hiding or showing a tile keeps its frame, and the watchers that frame holds.
+            self._offer_overlay_actions(instance_id, view)
+            tile.set_view(view)
+        elif tile is None or tile.view is not view:
             tile = self._inspect_tiles[instance_id] = self._make_tile(item, spec, view, bounds)
         tile.set_chrome(not self._tile_grid.editable)
         tile.set_style(framed=self._tile_framed(item), titled=self.settings.tile_titles)
@@ -5765,7 +5795,12 @@ class FlowDash(Viewer):
             ):
                 self._grid_areas[instance_id] = stored
             view = self._tile_objects[i] if i < len(self._tile_objects) else None
-            if view is None:
+            if (
+                _hidden_everywhere(instance_id, entries, config)
+                and self._tile_box(item).kind in auto_layout.HIDDEN_KINDS
+            ):
+                view = self._unshown_view(instance_id)
+            elif view is None:
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
             grid_views.append(self._grid_view(item, view))
             grid_ids.append(item["instance_id"])
@@ -5787,6 +5822,20 @@ class FlowDash(Viewer):
         self._set_grid_layout(self._sized_layout(_align_layout(layout, grid_ids)), changed)
         self._pending_tile_layout = []
         self._sync_tile_selection()
+
+    def _unshown_view(self, instance_id: str) -> Viewable:
+        """Return what a hidden data tile holds in place of its view until it is shown.
+
+        The grid renders its hidden tiles too, so a data node's preview would
+        run its query on every refresh nobody sees. The view itself stays alive
+        in the dataflow; only its display waits. Other hidden tiles keep their
+        view: rendering a view when its tile is shown lays out the whole page,
+        which scrolls the Ask feed back to its start.
+        """
+        tile = self._inspect_tiles.get(instance_id)
+        if tile is not None and not tile.shown:
+            return tile.view
+        return UnshownView(height=0, margin=0)
 
     def _set_grid_layout(self, layout: list[dict], changed: bool = False):
         """Give the grid its positional *layout*, after its objects when they *changed*.

@@ -180,6 +180,10 @@ def status_chip_sx(color: str) -> dict:
     }
 
 
+class UnshownView(pn.layout.Spacer):
+    """The stand-in for the view of a hidden tile until it is shown, see ``FlowDash._unshown_view``."""
+
+
 class Tile(pn.Column):
     """A component's view in a frame with a title bar.
 
@@ -353,6 +357,11 @@ class Tile(pn.Column):
     @property
     def expanded(self) -> bool:
         return self.expand_dialog.open
+
+    @property
+    def shown(self) -> bool:
+        """Whether the tile wraps its view rather than the stand-in of a hidden tile."""
+        return not isinstance(self.view, UnshownView)
 
     @property
     def framed(self) -> bool:
@@ -567,10 +576,19 @@ class Tile(pn.Column):
 
     def expand(self, _event=None):
         """Show the tile's view in a full-screen dialog until the dialog closes."""
-        if self.expanded:
+        if self.expanded or not self.shown:
             return
         self.body[:] = [self._expanded_note]
         self.expand_dialog.param.update(objects=[self.view], open=True)
+
+    def set_view(self, view: Viewable):
+        """Wrap *view* in place of the current view, e.g. a hidden tile's once it is shown."""
+        if view is self.view:
+            return
+        if self.expanded:
+            self.expand_dialog.open = False
+        self.view = view
+        self.body[:] = [view]
 
     def _on_dialog_open(self, event):
         if event.new:

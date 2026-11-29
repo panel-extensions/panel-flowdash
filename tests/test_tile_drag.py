@@ -319,6 +319,32 @@ class TestAgent:
         tiles = {t["node"]: t for t in doc["layout"]["tiles"]}
         assert tiles["kpi"]["area"] == "sidebar" and tiles["region"]["area"] == "grid"
 
+    def test_place_tile_moves_a_sized_grid_tile_out_of_the_grid(self, ops, editor):
+        assert area_of(editor, _item(editor, "kpi")) == GRID
+        entry = ops.place_tile("kpi", area="top", width=33, height=200)
+        assert entry["area"] == "top"
+        assert area_of(editor, _item(editor, "kpi")) == TOP
+        assert ops.layout_notes == [
+            "Moved 'kpi' to the top bar; left out width, height: width, height, visible "
+            "and frame apply on the grid only."
+        ]
+
+    def test_place_tile_moves_a_hidden_framed_grid_tile_to_the_sidebar(self, ops, editor):
+        entry = ops.place_tile("kpi", area="sidebar", visible=False, frame="unframed")
+        assert entry["area"] == "sidebar"
+        assert "visible" not in entry and "framed" not in entry
+        assert area_of(editor, _item(editor, "kpi")) == SIDEBAR
+        assert ops.layout_notes == [
+            "Moved 'kpi' to the sidebar; left out visible, frame: width, height, visible "
+            "and frame apply on the grid only."
+        ]
+
+    def test_place_tile_notes_no_move_it_refuses(self, ops, editor):
+        with pytest.raises(OperationError, match="not in the sidebar"):
+            ops.place_tile("kpi", area="sidebar", width=50, before="chart")
+        assert ops.layout_notes == []
+        assert area_of(editor, _item(editor, "kpi")) == GRID
+
     def test_place_tile_refuses_charts_and_sizes_beside_the_grid(self, ops):
         with pytest.raises(OperationError, match="needs the room of a tile"):
             ops.place_tile("chart", area="top")
