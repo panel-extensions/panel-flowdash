@@ -387,8 +387,6 @@ def test_card_popout_table_never_shows_secrets(editor, monkeypatch):
 
 def test_failed_output_message_never_shows_secrets(editor):
     node = editor.add_component(NODE)
-    if ReactiveError is None:
-        pytest.skip("this param has no ReactiveError")
     error = ReactiveError(ConnectionError("no route to postgresql://u:hunter2@h/db"))
     _assert_no_secrets(_all_text(editor._value_preview(error)))
     report = preview_editor(editor, {node: "secret"})

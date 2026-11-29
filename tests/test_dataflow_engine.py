@@ -563,39 +563,11 @@ class TestEdgeDisposal:
         baseline = _watcher_count(self.source)
         for i in range(20):
             self.graph.set_edge_transform("s", "val", "t", "val", [{"op": "head", "n": i % 3 + 1}])
-        # Where param can dispose an expression, a replaced edge is detached
-        # right away rather than whenever the cyclic collector runs.
-        if not hasattr(param.rx(0).rx, "dispose"):
-            gc.collect()
 
         self.source.val = [1, 2, 3]
 
         assert _watcher_count(self.source) == baseline
         assert target.val == [1, 2]
-
-    @pytest.mark.skipif(
-        dataflow_engine._PARAM_RELEASES_REF_WATCHERS,
-        reason="param releases ref watchers itself and reads the same structure",
-    )
-    @pytest.mark.parametrize(
-        "ref_watchers",
-        [[("val", "watcher", "extra")], [None], 5],
-        ids=["wider-entries", "non-tuple-entries", "not-iterable"],
-    )
-    async def test_removal_survives_unexpected_param_internals(self, monkeypatch, ref_watchers):
-        target = self.graph.add_node("t", "tgt")
-        other = self.graph.add_node("u", "tgt")
-        self.graph.add_edge("s", "val", "t", "val")
-        self.graph.add_edge("s", "val", "u", "val")
-        for state in (self.source, target, other):
-            monkeypatch.setattr(state._param__private, "ref_watchers", ref_watchers)
-
-        self.graph.remove_edge("s", "val", "t", "val")
-        self.graph.remove_node("u")
-
-        assert self.graph.edges == []
-        assert self.graph.get_state("u") is None
-        assert target.val is None
 
 
 class TestViewerComponents:
@@ -1323,12 +1295,6 @@ def failing_graph():
     return graph
 
 
-@pytest.mark.skipif(hasattr(param, "ReactiveError"), reason="param carries failures from 2.5")
-def test_propagate_failures_needs_a_param_that_can_carry_them():
-    with pytest.raises(RuntimeError, match=r"propagate_failures requires param >= 2\.5"):
-        DataflowGraph(_failure_specs(), propagate_failures=True)
-
-
 @pytest.mark.failures
 async def test_failure_reaches_the_end_of_a_deep_chain():
     import asyncio
@@ -1552,11 +1518,6 @@ class TestFailurePropagation:
         failing_graph.add_node("t", "typed")
         source.val = 2.6
         failing_graph.add_edge("s", "val", "t", "n", ROUND)
-        if (
-            getattr(failing_graph.get_edge_expression("s", "val", "t", "n").rx, "dispose", None)
-            is None
-        ):
-            pytest.skip("param releases rx expressions only once they are collected")
         watchers = failing_graph.get_failures("s")._param__private.watchers
 
         failing_graph.remove_edge("s", "val", "t", "n")

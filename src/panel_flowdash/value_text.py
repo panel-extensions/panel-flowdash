@@ -22,9 +22,6 @@ import uuid
 
 import param
 
-# param.ReactiveError arrived in param 2.5.
-_REACTIVE_ERROR = getattr(param, "ReactiveError", ())
-
 _PLAIN_TYPES = (
     str,
     bytes,
@@ -145,7 +142,7 @@ def is_restricted(error: BaseException | None) -> bool:
     seen = set()
     while error is not None and id(error) not in seen:
         seen.add(id(error))
-        if isinstance(error, _REACTIVE_ERROR):
+        if isinstance(error, param.ReactiveError):
             error = error.exception
             continue
         if isinstance(error, PermissionError):

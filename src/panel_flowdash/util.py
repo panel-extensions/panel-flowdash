@@ -36,14 +36,12 @@ _LOG_LEVELS = {
     "error": logging.ERROR,
 }
 
-# param.ReactiveError, rx(error_mode=...) and bind(process_failures=...) arrived
-# together in param 2.5, so failures can only be carried along edges from there.
-ReactiveError: type[Exception] | None = getattr(param, "ReactiveError", None)
+ReactiveError = param.ReactiveError
 
 
 def is_failure(value: t.Any) -> bool:
     """Whether *value* is a failure carried along an edge as a ``param.ReactiveError``."""
-    return ReactiveError is not None and isinstance(value, ReactiveError)
+    return isinstance(value, ReactiveError)
 
 
 # One dialog per served session. Once rendered, the dialog's models reference their

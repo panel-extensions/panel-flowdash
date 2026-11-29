@@ -305,8 +305,6 @@ class TestNodeInputs:
         assert node_inputs(editor, query, spec) == {"limit": 5}
 
     async def test_failures_are_left_out(self, editor):
-        if ReactiveError is None:
-            pytest.skip("needs param.ReactiveError")
         query = editor.add_component(QUERY)
         editor.graph.get_state(query).limit = ReactiveError(ValueError("upstream"))
         assert node_inputs(editor, query, _spec(editor, QUERY)) == {}

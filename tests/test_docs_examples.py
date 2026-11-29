@@ -11,7 +11,6 @@ import pytest
 
 from panel_flowdash import DashboardEdge, FlowDash, MemoryDashboardStore, register
 from panel_flowdash.transforms import TRANSFORMS, parse_transform
-from panel_flowdash.util import ReactiveError
 
 ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
@@ -193,12 +192,9 @@ async def test_flowdash_app_examples(tmp_path, monkeypatch):
         code
         for page in pages
         for code in snippets(DOCS / page)
-        if "FlowDashApp(" in code
-        and "\napp = " in code
-        # Failure propagation needs Param 2.5.
-        and (ReactiveError is not None or "propagate_failures" not in code)
+        if "FlowDashApp(" in code and "\napp = " in code
     ]
-    assert len(examples) >= (3 if ReactiveError is None else 4)
+    assert len(examples) >= 4
     for code in examples:
         namespace = run(
             code, {"__name__": "docs_example", "components": [ticker], "summarize": repr}
