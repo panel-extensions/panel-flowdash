@@ -258,6 +258,41 @@ def test_phone_width_is_one_column_with_chips(page):
     wait_until(lambda: 0 <= pending.bounding_box()["y"] < 844, page, timeout=5000)
 
 
+_HIT_AT_CENTER = """(el) => {
+  const box = el.getBoundingClientRect()
+  const x = box.left + box.width / 2, y = box.top + box.height / 2
+  let root = document, hit = null
+  while (root) {
+    const found = root.elementFromPoint(x, y)
+    if (!found || found === hit) { break }
+    hit = found
+    root = found.shadowRoot
+  }
+  return hit !== null && (hit === el || el.contains(hit))
+}"""
+
+
+def test_phone_contents_chip_opens_its_whole_list(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    editor = _editor()
+    serve_component(page, editor)
+    editor.surface = "report"
+    report = _report(page)
+    report.locator(".fd-contents-chip > button").click()
+    items = report.locator(".fd-contents-chip .fd-contents-item")
+    expect(items.last).to_be_visible()
+    chip = report.locator(".fd-contents-chip > button").bounding_box()
+    listing = report.locator(".fd-contents-chip .fd-contents-list").bounding_box()
+    assert listing["y"] >= chip["y"] + chip["height"]
+    assert listing["height"] >= items.count() * 30
+    # The row the chip sits in scrolls sideways, which must not clip the list to its height:
+    # each item is what the page hits at its center, without scrolling anything into view.
+    for i in range(items.count()):
+        assert items.nth(i).evaluate(_HIT_AT_CENTER)
+    items.last.click()
+    expect(report.locator(".fd-contents-chip .fd-contents-list")).to_be_hidden()
+
+
 def test_a_narrow_window_keeps_report_in_the_switcher_only_while_shown(page):
     page.set_viewport_size({"width": 1000, "height": 800})
     editor = _editor()

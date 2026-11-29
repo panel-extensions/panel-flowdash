@@ -319,6 +319,16 @@ class TestAgent:
         tiles = {t["node"]: t for t in doc["layout"]["tiles"]}
         assert tiles["kpi"]["area"] == "sidebar" and tiles["region"]["area"] == "grid"
 
+    def test_place_tile_moves_a_sized_grid_tile_out_of_the_grid(self, ops, editor):
+        assert area_of(editor, _item(editor, "kpi")) == GRID
+        entry = ops.place_tile("kpi", area="top", width=33, height=200)
+        assert entry["area"] == "top"
+        assert area_of(editor, _item(editor, "kpi")) == TOP
+        assert ops.layout_notes == [
+            "Moved 'kpi' to the top bar; left out width, height: width, height, visible "
+            "and frame apply on the grid only."
+        ]
+
     def test_place_tile_refuses_charts_and_sizes_beside_the_grid(self, ops):
         with pytest.raises(OperationError, match="needs the room of a tile"):
             ops.place_tile("chart", area="top")

@@ -401,6 +401,10 @@ _HEIGHT_SIZING = ("stretch_both", "stretch_height", "scale_both", "scale_height"
 _PROVENANCE_DEPTH = 64
 
 
+class _UnshownView(Spacer):
+    """The stand-in for the view of a hidden tile, see ``FlowDash._unshown_view``."""
+
+
 def _fills_tile(view: t.Any, lazy: list | None = None) -> bool:
     """Whether *view* takes its height from its tile rather than giving the tile one.
 
@@ -5765,7 +5769,9 @@ class FlowDash(Viewer):
             ):
                 self._grid_areas[instance_id] = stored
             view = self._tile_objects[i] if i < len(self._tile_objects) else None
-            if view is None:
+            if entries.get(instance_id, {}).get("visible") is False:
+                view = self._unshown_view(instance_id)
+            elif view is None:
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
             grid_views.append(self._grid_view(item, view))
             grid_ids.append(item["instance_id"])
@@ -5787,6 +5793,18 @@ class FlowDash(Viewer):
         self._set_grid_layout(self._sized_layout(_align_layout(layout, grid_ids)), changed)
         self._pending_tile_layout = []
         self._sync_tile_selection()
+
+    def _unshown_view(self, instance_id: str) -> Viewable:
+        """Return what a hidden tile holds in place of its view until it is shown.
+
+        The grid renders its hidden tiles too, so a view such as a table's
+        preview would run its query on every refresh nobody sees. The view
+        itself stays alive in the dataflow; only its display waits.
+        """
+        tile = self._inspect_tiles.get(instance_id)
+        if tile is not None and isinstance(tile.view, _UnshownView):
+            return tile.view
+        return _UnshownView(height=0, margin=0)
 
     def _set_grid_layout(self, layout: list[dict], changed: bool = False):
         """Give the grid its positional *layout*, after its objects when they *changed*.

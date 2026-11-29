@@ -304,10 +304,33 @@ class ReportContents(JSComponent):
 
       const list = document.createElement("div")
       list.className = "fd-contents-list"
+      // The chip's row scrolls sideways, which would clip a list hanging below it, so the
+      // list is a fixed popup placed under the chip and kept there while it is open.
+      let placing = null
+      let origin = null
+      const place = () => {
+        placing = null
+        if (!open || !chip || !chip.isConnected) { return }
+        if (origin === null) {
+          // A transformed or contained ancestor, not the viewport, may place a fixed element.
+          list.style.left = "0px"
+          list.style.top = "0px"
+          const at = list.getBoundingClientRect()
+          origin = { left: at.left, top: at.top }
+        }
+        const box = chip.getBoundingClientRect()
+        const left = Math.max(8, Math.min(box.left, window.innerWidth - list.offsetWidth - 8))
+        list.style.left = `${left - origin.left}px`
+        list.style.top = `${box.bottom + 6 - origin.top}px`
+        placing = requestAnimationFrame(place)
+      }
       const toggle = (value) => {
         open = value
         list.hidden = !open
         if (chip) { chip.setAttribute("aria-expanded", String(open)) }
+        if (placing !== null) { cancelAnimationFrame(placing); placing = null }
+        origin = null
+        if (open && chip) { place() }
       }
       let chip = null
       if (model.variant === "chip") {
@@ -399,7 +422,10 @@ class ReportContents(JSComponent):
       }
       model.on("after_layout", attach)
       requestAnimationFrame(attach)
-      model.on("remove", () => { if (scroller) { scroller.removeEventListener("scroll", onScroll) } })
+      model.on("remove", () => {
+        if (scroller) { scroller.removeEventListener("scroll", onScroll) }
+        if (placing !== null) { cancelAnimationFrame(placing) }
+      })
     }
     """
 
@@ -431,7 +457,8 @@ class ReportContents(JSComponent):
       border: 1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.4);
     }
     .fd-contents-chip .fd-contents-list {
-      position: absolute; z-index: 10; margin-top: 6px; min-width: 240px; max-width: calc(100vw - 32px);
+      position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
+      max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
       background: var(--mui-palette-background-paper, #fff); border-radius: 4px; padding: 4px 0;
       box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
     }

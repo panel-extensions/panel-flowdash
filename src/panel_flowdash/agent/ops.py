@@ -1841,7 +1841,8 @@ class DashboardOps:
         ------
         NotApplied
             If the node does not fit in *area*, or is sized while beside the
-            grid.
+            grid. Sizes passed with a move out of the grid are left out and
+            noted in :attr:`layout_notes`.
         """
         self._check_edit()
         instance_id = self._instance(name)
@@ -1852,8 +1853,27 @@ class DashboardOps:
             raise OperationError(f"area is one of {', '.join(tile_layout.AREAS)}, got {area!r}.")
         if area not in (None, tile_layout.GRID) and not tile_layout.fits_beside(editor, item):
             raise NotApplied(tile_layout.refusal(editor, item, area) + self._kept_place(name))
-        placed = area or tile_layout.area_of(editor, item)
+        current = tile_layout.area_of(editor, item)
+        placed = area or current
         sized = any(v is not None for v in (width, height, visible, frame))
+        if placed not in (None, tile_layout.GRID, current) and sized:
+            dropped = [
+                key
+                for key, value in (
+                    ("width", width),
+                    ("height", height),
+                    ("visible", visible),
+                    ("frame", frame),
+                )
+                if value is not None
+            ]
+            width = height = visible = frame = None
+            sized = False
+            self.layout_notes.append(
+                f"Moved '{name}' to the {tile_layout.AREA_NAMES[placed]}; "
+                f"left out {', '.join(dropped)}: width, height, visible and frame apply on "
+                "the grid only."
+            )
         if placed not in (None, tile_layout.GRID) and sized:
             raise NotApplied(
                 f"'{name}' is in the {tile_layout.AREA_NAMES[placed]}, not a tile on the grid; "
