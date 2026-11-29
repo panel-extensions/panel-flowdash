@@ -95,7 +95,9 @@ class _Marker:
     # Keyed by the call objects, not their ids: resetting the state and applying
     # its events again (e.g. when a chat is rebuilt) makes new calls with the same ids.
     def __init__(self, state: RunState):
-        self.state = state
+        # Weakly: _MARKED holds the marker, and a value that kept its key alive would keep
+        # every state, and the dashboards subscribed to it, alive for the life of the process.
+        self._state = weakref.ref(state)
         # The failed call each retry follows up, weakly too, so neither keeps the other alive.
         self.retry_of: weakref.WeakKeyDictionary[ToolCallState, weakref.ref[ToolCallState]] = (
             weakref.WeakKeyDictionary()
@@ -107,7 +109,8 @@ class _Marker:
         self.errors: weakref.WeakKeyDictionary[ToolCallState, str] = weakref.WeakKeyDictionary()
 
     def on_event(self, event: t.Any) -> None:
-        call = self.state.tool_calls.get(getattr(event, "tool_call_id", None) or "")
+        state = self._state()
+        call = state.tool_calls.get(getattr(event, "tool_call_id", None) or "") if state else None
         if call is None:
             return
         if event.type == "TOOL_CALL_END":
@@ -120,7 +123,8 @@ class _Marker:
         if call in self.linked or call.status == "pending":
             return
         self.linked.add(call)
-        calls = [c for c in self.state.tool_calls.values() if c.run_id == call.run_id]
+        state = self._state()
+        calls = [c for c in state.tool_calls.values() if c.run_id == call.run_id] if state else []
         if call not in calls:
             return
         for earlier in reversed(calls[: calls.index(call)]):

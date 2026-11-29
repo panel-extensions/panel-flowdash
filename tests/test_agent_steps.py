@@ -190,6 +190,16 @@ def test_the_calls_of_a_rebuilt_chat_are_not_kept_alive():
     assert old() is None
 
 
+def test_a_marked_state_is_not_kept_alive():
+    state = _state()
+    _call(state, "a", "set_config")
+    _result(state, "a", "Refused: no.")
+    ref = weakref.ref(state)
+    del state
+    gc.collect()
+    assert ref() is None
+
+
 def test_a_call_on_another_target_is_not_a_retry():
     state = _state()
     _call(state, "a", "remove_node", name="chart_1")
