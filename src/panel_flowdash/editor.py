@@ -2060,6 +2060,9 @@ class FlowDash(Viewer):
             pn.state.execute(partial(self._await_dispose, instance_id, result), schedule=True)
 
     def _release_wiring(self, instance_id: str):
+        # The tile's status watchers are part of the wiring, so a grid rebuild
+        # must frame the node's next view in a new tile rather than reuse this one.
+        self._inspect_tiles.pop(instance_id, None)
         releases = self._component_wiring.pop(instance_id, [])
         for release in releases:
             try:

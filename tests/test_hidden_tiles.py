@@ -149,3 +149,51 @@ def test_a_hidden_chart_keeps_its_view(editor):
     assert editor._inspect_tiles["chart"] is tile and tile.view is view
     tile_layout.update_tile(editor, "chart", visible=True)
     assert editor._inspect_tiles["chart"] is tile and tile.view is view
+
+
+@register(page=False, component=True, title="Count", provides=[{"key": "x", "type": "int"}])
+def count(config):
+    config.x = 1
+    return "count"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Needs",
+    tags=["source"],
+    requires=[{"key": "x", "type": "int"}],
+)
+def needs(config):
+    return pn.pane.Markdown("needs")
+
+
+@pytest.mark.parametrize("propagate_failures", [False, True], ids=["", "propagate_failures"])
+def test_a_hidden_tile_whose_wiring_was_released_gets_a_new_frame(propagate_failures):
+    editor = FlowDash(
+        components={"T/count": count, "T/needs": needs},
+        include_builtin_components=False,
+        propagate_failures=propagate_failures,
+        notifications=False,
+        history_coalesce=0,
+        store=MemoryDashboardStore(),
+        user="alice",
+    )
+    try:
+        editor.new_dashboard("Rewired")
+        editor.add_component("T/count", instance_id="count")
+        editor.add_component("T/needs", instance_id="needs")
+        editor.mode = "dashboard"
+        tile_layout.update_tile(editor, "needs", visible=False)
+        tile = editor._inspect_tiles["needs"]
+        assert not tile.shown
+        editor._dispose_component("needs")
+        editor._rebuild_tile_grid()
+        tile_layout.update_tile(editor, "needs", visible=True)
+        shown = editor._inspect_tiles["needs"]
+        assert shown is not tile and shown.shown
+        assert shown.status.visible and shown.status.object == "Waiting"
+        editor.connect("count", "x", "needs", "x")
+        assert not shown.status.visible
+    finally:
+        editor.dispose()
