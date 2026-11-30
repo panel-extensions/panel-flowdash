@@ -395,9 +395,23 @@ def check_bound_text(value: t.Any, path: str) -> str:
     return value
 
 
+#: Words a label keeps upper case, so ``co2_per_capita`` reads "CO2 per capita".
+ACRONYMS = frozenset(
+    {
+        "api", "cpu", "co2", "eur", "gbp", "gdp", "gpu", "id", "ip", "kpi", "nox",
+        "pm10", "pm25", "roi", "sku", "sql", "uk", "url", "usa", "usd", "utc", "vat",
+    }
+)  # fmt: skip
+
+
 def label_text(value: str) -> str:
-    """Return a column name as a label: separators become spaces and the first letter a capital."""
+    """Return a column name as a label.
+
+    Separators become spaces, words in :data:`ACRONYMS` upper case and the
+    first letter a capital.
+    """
     words = _LABEL_SEPARATORS.sub(" ", value).strip() or value
+    words = " ".join(w.upper() if w.lower() in ACRONYMS else w for w in words.split(" "))
     return words[:1].upper() + words[1:]
 
 
@@ -749,19 +763,18 @@ _YEAR = re.compile(r"(^|[_\W])(year|yr)s?($|[_\W])", re.IGNORECASE)
 def column_fits(dtype: str, column_type: str, name: str = "") -> bool:
     """Whether a column *name* of *dtype* suits a column slot of *column_type*.
 
-    A date slot takes dates and integer columns named like a year; a
-    category slot takes text, booleans and categoricals, never numbers such
-    as integer ids.
+    A date slot takes dates and integer columns named like a year, and a
+    number slot, a measure, takes every other number; a category slot takes
+    text, booleans and categoricals, never numbers such as integer ids.
     """
     kind = column_kind(dtype)
     if column_type == "any":
         return True
+    year = dtype.lower().startswith(("int", "uint")) and bool(_YEAR.search(str(name)))
     if column_type == "number":
-        return kind == "number"
+        return kind == "number" and not year
     if column_type == "date":
-        return kind == "date" or (
-            dtype.lower().startswith(("int", "uint")) and bool(_YEAR.search(str(name)))
-        )
+        return kind == "date" or year
     return kind == "category"
 
 
@@ -837,6 +850,14 @@ def check_bindings(
                     listed = ", ".join(list(known)[:50]) or "none"
                     raise TemplateError(
                         path, f"{text!r} is not a column; the columns are {listed}."
+                    )
+                if (
+                    slot.type == "number"
+                    and column_kind(known[text]) == "number"
+                    and column_fits(known[text], "date", text)
+                ):
+                    raise TemplateError(
+                        path, f"{text!r} holds years, which suit a date column, not a number one."
                     )
                 if not column_fits(known[text], slot.type, text):
                     raise TemplateError(

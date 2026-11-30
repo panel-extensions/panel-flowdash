@@ -72,6 +72,8 @@ def test_a_question_asked_in_ask_shows_its_answer_and_output(page):
     # The dashboard stays beside the feed, and its tile's view stays on it: a view is
     # on screen only once, so the feed's card says where it is.
     expect(page.get_by_text("note tile")).to_have_count(1)
+    # Outputs saved in the file without a request read as the file's, not as lost requests.
+    expect(page.get_by_text("1 output from the dashboard file", exact=False)).to_be_visible()
     page.get_by_role("button", name="Show earlier requests and edits").click()
     page.locator(".explore-earlier-toggle").first.click()
     cell = page.locator(".artifact-cell").first
