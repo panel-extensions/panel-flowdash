@@ -27,6 +27,7 @@ from pydantic_ai.tools import ToolDefinition
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
+from panel_flowdash.home import DataChip, chat_scope
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.value_text import error_text
@@ -151,6 +152,18 @@ class AgentEditLock:
                     freed.set()
 
 
+def open_model(ops: t.Any) -> t.Any:
+    """Return the model of the dashboard or chat open in the session *ops* work on.
+
+    An Explore agent's ops work on an exploration, a copy of the open
+    dashboard (``ops.dashboard`` is the session's own ops), so the model
+    is read from the session's editor.
+    """
+    source = getattr(ops, "dashboard", None)
+    editor = getattr(source if source is not None else ops, "editor", None)
+    return getattr(editor, "dashboard", None)
+
+
 @dataclass
 class FlowDashDeps:
     """What the dashboard tools run against: the operations of one user's session.
@@ -188,6 +201,15 @@ class FlowDashDeps:
     #: Called with what a request waits for while it waits to edit, then with None.
     on_edit_wait: t.Callable[[str | None], None] | None = field(default=None, repr=False)
     _locked: str | None = field(default=None, repr=False)
+
+    @property
+    def scope(self) -> list[DataChip]:
+        """The data chips the open chat is scoped to; none when it is not, or for a dashboard.
+
+        A chat started on the Ask home keeps the chips picked there. FlowDash
+        only tells the agent; a host's tools keep it to them.
+        """
+        return chat_scope(open_model(self.ops))
 
     async def wait_to_edit(self, run_id: str | None = None) -> str | None:
         """Take the open dashboard for this request's edits; None once taken, else why not.

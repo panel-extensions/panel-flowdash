@@ -131,9 +131,54 @@ and an error is logged asking you to configure the dashboard by id, so that
 nobody can replace the homepage by creating a dashboard with the same title.
 Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
-launcher grid. With a home dashboard, the launcher grid, with New dashboard and
-Import, moves to `/dashboards`, which the Dashboards rail entry and "All
-dashboards" in the breadcrumb open.
+launcher grid. With a home dashboard, the launcher grid, Browse, with New
+dashboard and Import, moves to `/browse`, which the Browse rail entry and the
+breadcrumb open. `/dashboards` shows it too, so older links keep working.
+
+---
+
+## Ask on the homepage
+
+`FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
+homepage a place to ask about the project's data. A switch at the top reads
+**Ask | Browse**: Ask shows a composer with the Explore view's model picker,
+the data as chips, suggested questions and the person's recent chats, and
+Browse shows the launcher, which stays at `/browse`. The choice each person
+made last is remembered in the project's usage ledger, so someone who mostly
+browses lands on Browse. `home="explore"` turns on [chats](#sidebar-sections).
+
+Asking makes a chat named after the question and continues on its Explore view
+at `/dash/<id>`, where the question is asked. Two hooks fill the page; without
+them it shows no chips and no suggestions:
+
+```python
+# my_project/__init__.py
+from panel_flowdash import DataAction, DataChip
+
+home = "explore"
+
+def data_chips(identity):
+    return [DataChip("duckdb:turbines", "turbines", group="Wind"),
+            {"id": "csv:prices", "label": "prices"}]
+
+async def suggest_questions(chips):
+    names = [chip.label for chip in chips] or ["turbines"]
+    return [f"How has {names[0]} changed over time?"]
+
+add_data = DataAction("Add a file", "/upload")
+```
+
+`data_chips` is called with the session's `Identity` and returns
+`DataChip`s or mappings with `id`, `label` and an optional `group`; chips of a
+group are shown together. `suggest_questions` is called with the chips picked
+(empty when none is, which means all of the data) whenever they change, and
+returns a few questions, or an awaitable of them. `add_data` is an action shown
+after the chips: a route or URL, or a callable given the app.
+
+The chips picked when asking are stored on the chat (in its settings, under
+`data_scope`) as the chat's scope. The default Explore agent is told the scope,
+and tools read it as `ctx.deps.scope`. FlowDash does not keep the agent to it:
+a host whose tools reach the data does that.
 
 ---
 
@@ -197,13 +242,17 @@ missing or set to `None` keeps its default.
 | Name | Type | Description |
 |------|------|-------------|
 | `store` | `BaseDashboardStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
+| `add_data` | `DataAction` | The Ask homepage's "add data" action, see [Ask on the homepage](#ask-on-the-homepage). |
 | `breakpoints` | `list` | Responsive breakpoints of the tile grid. Default `[768, 1200]`. |
+| `chats` | `bool` | List each person's chats in the rail and at `/chats`, see [Sidebar sections](#sidebar-sections). |
 | `component_libraries` | `list` | Installed libraries whose components the editor offers, see [Components from an installed library](register-components.md#components-from-an-installed-library). `--component-library` adds to it. |
 | `configure_layout` | callable | Per-page sidebar and contextbar hook, see [Page-aware sidebar and contextbar](#page-aware-sidebar-and-contextbar). |
 | `controls_position` | `str` | Where `sidebar=True` components go: `"top"` (default) in a row above the tiles or `"left"` in a collapsible panel, see [Layout & sizing](layout-and-sizing.md#controls). Dashboards can override it in their settings. |
+| `data_chips` | callable | The data the Ask homepage offers as chips, see [Ask on the homepage](#ask-on-the-homepage). |
 | `editor_class` | `FlowDash` subclass | The editor class the app instantiates. |
 | `editor_options` | `dict` | Extra keyword arguments for the editor, see [Embed the Editor](embed-the-editor.md#configuring-the-editor-inside-flowdashapp). |
 | `header_layout` | `str` | `"compact"` (default) puts a dashboard's title, health and actions in the top bar, `"full"` in a row of their own under it, see [Navigation](#navigation). Dashboards can override it in their settings. |
+| `home` | `str` | `"launcher"` (default) or `"explore"`, see [Ask on the homepage](#ask-on-the-homepage). |
 | `home_dashboard` | `str` | Dashboard id or title shown on the homepage. Overridden by `--home-dashboard`. |
 | `include_builtin_components` | `bool` | Offer the built-in widget components in the editor. Default `True`. |
 | `admin_link` | `bool` | Whether the admin link printed at startup can claim the admin view. Default `True`, see [The admin view](#the-admin-view). |
@@ -214,6 +263,7 @@ missing or set to `None` keeps its default.
 | `propagate_failures` | `bool` | Carry failures downstream, see [Wire Dataflow](wire-dataflow.md#carry-failures-downstream). |
 | `sections` | `list[SidebarSection]` | Extra navigation sections shown in the rail and narrow-screen drawer (`nav_variant="rail"` only), see [Sidebar sections](#sidebar-sections). |
 | `settings_class` | `DashboardSettings` subclass | Dashboard-wide settings, see [Dashboard Settings](dashboard-settings.md#add-your-own-settings). |
+| `suggest_questions` | callable | Questions the Ask homepage suggests, see [Ask on the homepage](#ask-on-the-homepage). |
 | `title` | `str` | Application title in the browser tab. Overridden by `--title`. |
 
 The authorization names `group_claims`, `user_groups`, `resolve_groups`,
@@ -415,10 +465,10 @@ package="catalogue")`.
 ## Navigation
 
 By default (`nav_variant="rail"`) the app shows a navigation rail on the left
-with **Home**, **Dashboards**, **Components**, **Pages** (a menu of the code
+with **Home**, **Browse** (the launcher), **Components**, **Pages** (a menu of the code
 pages the user may open) and **Help**, the item for the current route
 highlighted. The top bar shows where you are as a breadcrumb, for example
-*Dashboards › Sales*, where the dashboard title opens a switcher listing every
+*Browse › Sales*, where the dashboard title opens a switcher listing every
 dashboard the user can see, or *Home › Components* on other routes. On screens
 narrower than 600 px the rail moves into the page's side drawer, which the
 menu button in the top bar opens, above any sidebar content of the page.
@@ -581,7 +631,7 @@ or `static` (or that contain a `static/` segment), as Bokeh/Panel reserves
 those endpoints and cannot reload them directly.
 
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Dashboards. It lists the signed-in person's chats, newest first
+Home and before Browse. It lists the signed-in person's chats, newest first
 with when each last changed, and links to `/chats`, which lists them with
 Rename and Delete. A chat opens at `/dash/<id>` on the Explore view. Chats are
 private to their owner and never shared, see

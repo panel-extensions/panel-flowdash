@@ -71,6 +71,7 @@ def _serve_app(page, store, suffix, apps=None, **params):
     routes = {
         "/": factory,
         "/components": factory,
+        "/browse": factory,
         "/dashboards": factory,
         "/dash/[^/]+": factory,
     }
@@ -149,9 +150,9 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     _serve_app(page, store, "/", home_dashboard="Plant")
 
     page.get_by_text("note tile").wait_for()
-    page.get_by_role("button", name="Dashboards", exact=True).first.click()
+    page.get_by_role("button", name="Browse", exact=True).first.click()
 
-    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    wait_until(lambda: _path(page) == "/browse", page, timeout=10000)
     page.get_by_role("button", name="New dashboard").first.wait_for()
     page.get_by_text("Depot").first.wait_for()
     page.get_by_role("button", name="Home", exact=True).first.click()

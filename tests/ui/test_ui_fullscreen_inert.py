@@ -117,7 +117,7 @@ def test_screen_readers_only_see_the_dashboard(page):
     roles = {role for role, _ in tree}
     names = {name for _, name in tree}
     assert not roles & {"banner", "navigation"}
-    assert "Dashboards" not in names
+    assert "Browse" not in names
     assert {"Tile button", "Pick", "Exit full screen"} <= names
 
     page.get_by_role("button", name="Exit full screen").click()

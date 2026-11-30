@@ -44,6 +44,7 @@ from panel_flowdash.editor import (
     placement_context,
 )
 from panel_flowdash.global_filters import FilterTarget, request_filters
+from panel_flowdash.home import DataAction, DataChip
 from panel_flowdash.json_store import JSONFolderDashboardStore
 from panel_flowdash.node_actions import (
     NodeAction,
@@ -117,6 +118,8 @@ __all__: list[str] = [
     "DashboardStore",
     "DashboardStoreError",
     "DashboardTurn",
+    "DataAction",
+    "DataChip",
     "DataflowGraph",
     "FilterTarget",
     "FlowDash",

@@ -186,9 +186,7 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
     expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     stable_box(title, page)
 
-    crumb = page.locator(".MuiAppBar-root").first.get_by_role(
-        "button", name="Dashboards", exact=True
-    )
+    crumb = page.locator(".MuiAppBar-root").first.get_by_role("button", name="Browse", exact=True)
     expect(crumb).to_be_hidden()
     assert title.evaluate("el => el.scrollWidth <= el.clientWidth")
 

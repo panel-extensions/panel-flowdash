@@ -595,7 +595,7 @@ class AppShell:
 
     def _active(self) -> str:
         path = self._path
-        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path == app_module.LAUNCHER_ROUTE:
+        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
             return "dashboards"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
@@ -913,15 +913,15 @@ class AppShell:
         home = Crumb("Home", "/")
         if path.startswith(app_module.DASH_ROUTE_PREFIX):
             return [
-                Crumb("Dashboards", self._app._launcher_path()),
+                Crumb("Browse", self._app._launcher_path()),
                 Crumb(self._dashboard_title()),
             ]
         if path == "/":
             if self._app._current_dashboard is not None:
                 return [Crumb(self._dashboard_title())]
             return []
-        if path == app_module.LAUNCHER_ROUTE:
-            return [home, Crumb("Dashboards")]
+        if path in app_module.LAUNCHER_ROUTES:
+            return [home, Crumb("Browse")]
         if path == app_module.COMPONENTS_ROUTE:
             return [home, Crumb("Components")]
         if self._is_admin_route() and self._app._is_admin:

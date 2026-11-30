@@ -712,7 +712,7 @@ class Launcher(Viewer):
         return pn.FlexBox(
             pn.Column(
                 pmui.Typography(
-                    "Dashboards",
+                    "Browse",
                     variant="h5",
                     margin=0,
                     sx={"fontSize": "1.5rem", "fontWeight": 400},

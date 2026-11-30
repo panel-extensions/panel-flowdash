@@ -60,6 +60,15 @@ from panel_flowdash.dashboard_store import (
     may_view,
 )
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.home import (
+    HOME_ASK,
+    HOME_BROWSE,
+    HOME_PREFERENCE,
+    DataAction,
+    DataChip,
+    chat_title,
+    set_chat_scope,
+)
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
     auth_code_fields,
@@ -88,6 +97,7 @@ from panel_flowdash.ui.dashboard_bar import (
     tooltip_css,
 )
 from panel_flowdash.ui.gallery import ComponentGallery
+from panel_flowdash.ui.home import HomePage
 from panel_flowdash.ui.launcher import (
     Launcher,
     build_downloader,
@@ -140,9 +150,13 @@ if t.TYPE_CHECKING:
 ACCESS_DENIED_ROUTE = "/access-denied"
 COMPONENTS_ROUTE = "/components"
 DASH_ROUTE_PREFIX = "/dash/"
-#: The launcher, with every dashboard, New dashboard and Import. ``/`` shows it too,
-#: unless the app has a home dashboard.
-LAUNCHER_ROUTE = "/dashboards"
+#: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
+#: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
+LAUNCHER_ROUTE = "/browse"
+#: Older routes of the launcher, which still show it so existing links keep working.
+LAUNCHER_ALIASES = ("/dashboards",)
+#: Every route that shows the launcher.
+LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
 #: Opens a dashboard in the full screen layout, e.g. for a wall display.
 KIOSK_QUERY = "kiosk=1"
 
@@ -313,6 +327,46 @@ class FlowDashApp(Viewer):
         with Rename and Delete. A chat is a dashboard of kind ``"chat"``,
         private to its owner and left out of every dashboard listing; it
         opens on the Explore view.""",
+    )
+
+    home = param.Selector(
+        default="launcher",
+        objects=["launcher", "explore"],
+        doc="""
+        What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
+        also at ``/browse``. ``"explore"`` shows a switch between Ask, a
+        composer that starts a chat about the project's data, and Browse; the
+        choice each person made last is the one they land on. ``"explore"``
+        turns `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+    )
+
+    data_chips = param.Callable(
+        default=None,
+        doc="""
+        Lists the data the Ask home offers to ask about, as chips: called with
+        the session's :class:`~panel_flowdash.auth.Identity`, it returns
+        :class:`~panel_flowdash.home.DataChip` objects or mappings with
+        ``id``, ``label`` and an optional ``group``. The chips picked when
+        asking are stored on the chat as its scope, which the Explore agent
+        is told (``FlowDashDeps.scope``); keeping to it is up to the host's
+        tools. None offers no chips.""",
+    )
+
+    add_data = param.ClassSelector(
+        class_=DataAction,
+        default=None,
+        doc="""
+        An "add data" action shown after the Ask home's data chips, e.g.
+        uploading a file or connecting a source.""",
+    )
+
+    suggest_questions = param.Callable(
+        default=None,
+        doc="""
+        Suggests questions on the Ask home: called with the list of
+        :class:`~panel_flowdash.home.DataChip` picked (empty when none is),
+        it returns a few questions, or an awaitable of them. Called again
+        whenever the chips picked change. None suggests nothing.""",
     )
 
     agent_authorize = param.Callable(
@@ -713,6 +767,9 @@ class FlowDashApp(Viewer):
         super().__init__(**params)
         # The parameters given in code, which win over the project file's settings.
         self._explicit = frozenset(params)
+        if self.home == "explore":
+            # The Ask home starts chats, so they are listed.
+            self.chats = True
 
         if self.notifications:
             pn.config.notifications = True
@@ -817,6 +874,10 @@ class FlowDashApp(Viewer):
         self._chat_list: ChatList | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # Home with `home="explore"`, one per session, and the question a chat
+        # started from it asks once open: (chat id, question, model id).
+        self._home_page: HomePage | None = None
+        self._home_question: tuple[str, str, str | None] | None = None
         self._init_sections()
         self._shell = AppShell(self) if self.nav_variant == "rail" else None
         self.param.watch(self._on_sections_changed, "sections")
@@ -1427,7 +1488,7 @@ class FlowDashApp(Viewer):
         """Build the built-in Dashboards navigation section."""
         return SidebarSection(
             id="dashboards",
-            label="Dashboards",
+            label="Browse",
             icon="space_dashboard",
             order=0,
             items=self._list_dashboard_items,
@@ -1450,10 +1511,10 @@ class FlowDashApp(Viewer):
             if not section.route:
                 continue
             top = section.route.split("/", 1)[0]
-            if top == LAUNCHER_ROUTE.strip("/"):
+            if f"/{top}" in LAUNCHER_ROUTES:
                 raise ValueError(
                     f"SidebarSection {section.id!r} route {section.route!r} clashes with "
-                    f"the dashboards launcher at {LAUNCHER_ROUTE!r}."
+                    f"the launcher at {'/' + top!r}."
                 )
             if top in page_prefixes:
                 raise ValueError(
@@ -2417,6 +2478,7 @@ class FlowDashApp(Viewer):
             *self._page_dialogs,
         ]
         self._note_opened(dashboard_id)
+        self._ask_pending_question(dashboard_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None
         if fresh is not None and fresh[0] == dashboard_id and edit:
             self._start_asking("template", fresh[1])
@@ -2559,7 +2621,7 @@ class FlowDashApp(Viewer):
             self._navigate_to("/")
         elif self._on_launcher():
             self._page.main = [
-                self._nav_content(self._build_launcher()),
+                self._nav_content(self._home_content(pn.state.location.pathname)),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
@@ -2607,17 +2669,19 @@ class FlowDashApp(Viewer):
         self._editor._dashboard_bar.sync()
         if self._launcher is not None and self._on_launcher():
             self._launcher.refresh()
+        if self._home_page is not None and self._home_page.ask is not None:
+            self._home_page.ask.refresh_chats()
 
     def _launcher_path(self) -> str:
         """Return where the launcher is: ``/``, unless that shows the home dashboard."""
-        return LAUNCHER_ROUTE if self.home_dashboard else "/"
+        return LAUNCHER_ROUTE if self.home_dashboard or self.home == "explore" else "/"
 
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
         location = pn.state.location
         return (
             location is not None
-            and location.pathname in ("/", LAUNCHER_ROUTE)
+            and location.pathname in ("/", *LAUNCHER_ROUTES)
             and self._current_dashboard is None
         )
 
@@ -2628,6 +2692,67 @@ class FlowDashApp(Viewer):
         else:
             self._launcher.refresh()
         return self._launcher
+
+    def _home_content(self, pathname: str):
+        """Return the page *pathname*, ``/`` or a launcher route, shows: Home's switch or the launcher."""
+        if pathname != "/" or self.home != "explore":
+            return self._build_launcher()
+        if self._home_page is None:
+            self._home_page = HomePage(self)
+        else:
+            self._home_page.refresh()
+        return self._home_page
+
+    def _home_choice(self) -> str:
+        """Return the Home page the session's person chose last, Ask unless they chose Browse."""
+        try:
+            choice = self._usage_ledger().preference(self._identity.user, HOME_PREFERENCE)
+        except OSError:
+            choice = None
+        return choice if choice in (HOME_ASK, HOME_BROWSE) else HOME_ASK
+
+    def _remember_home_choice(self, choice: str):
+        """Remember *choice*, ``"ask"`` or ``"browse"``, as the Home page the person lands on."""
+        self._usage_ledger().set_preference(self._identity.user, HOME_PREFERENCE, choice)
+
+    def _ask_from_home(
+        self, question: str, chips: t.Sequence[DataChip] = (), model_id: str | None = None
+    ) -> bool:
+        """Start a chat asking *question* about *chips*, returning whether it started.
+
+        The chat is named from the question and scoped to the chips, and
+        opens on its Explore view, which asks the question with *model_id*.
+        """
+        question = question.strip()
+        if not question:
+            return False
+        try:
+            chat = self.store.create_dashboard(self._user_id, chat_title(question), kind=CHAT_KIND)
+            if chips:
+                set_chat_scope(chat, chips)
+                self.store.save_dashboard(chat)
+        except Exception as exc:
+            self._notify_store_failure("create", exc)
+            return False
+        self._home_question = (chat.dashboard_id, question, model_id)
+        self._refresh_sidebar_dashboards()
+        self._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}")
+        return True
+
+    def _ask_pending_question(self, dashboard_id: str):
+        """Ask the question a chat was started with on the Ask home, once the chat is open."""
+        pending = self._home_question
+        if pending is None or pending[0] != dashboard_id:
+            return
+        self._home_question = None
+        _, question, model_id = pending
+        feed = self._editor.explore_feed
+        if feed.runner is None or self._editor.read_only:
+            return
+        chat = feed.chat
+        if model_id and "model_id" in chat.param:
+            chat.model_id = model_id
+        pn.state.execute(partial(chat.submit, question), schedule=True)
 
     def _launcher_navigate(self, path, *_args):
         self._request_navigation(path)
@@ -2682,7 +2807,7 @@ class FlowDashApp(Viewer):
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
             # still opens what it points at.
-            if pathname in ("/", LAUNCHER_ROUTE):
+            if pathname in ("/", *LAUNCHER_ROUTES):
                 self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
                 return
         generation = self._begin_navigation()
@@ -2703,7 +2828,7 @@ class FlowDashApp(Viewer):
             ]
             return
 
-        if pathname in ("/", LAUNCHER_ROUTE):
+        if pathname in ("/", *LAUNCHER_ROUTES):
             if (
                 pathname == "/"
                 and self.home_dashboard
@@ -2715,7 +2840,7 @@ class FlowDashApp(Viewer):
             self._leave_dashboard()
             self._set_sidebar_views([])
             self._page.sidebar_open = False
-            launcher = self._build_launcher()
+            launcher = self._home_content(pathname)
             self._apply_layout_config(launcher, pathname)
             # The launcher's Share action opens the editor's settings dialog,
             # which is otherwise only mounted with the editor.
@@ -3965,12 +4090,12 @@ class FlowDashApp(Viewer):
             "/": factory,
             ACCESS_DENIED_ROUTE: factory,
             COMPONENTS_ROUTE: factory,
-            LAUNCHER_ROUTE: factory,
+            **dict.fromkeys(LAUNCHER_ROUTES, factory),
             ADMIN_ROUTE: factory,
             f"{ADMIN_ROUTE}/[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
-        if params.get("chats", cls.param.chats.default):
+        if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
             section_list.append(chats_section())
         for section in section_list:
             if section.route:

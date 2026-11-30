@@ -439,7 +439,7 @@ class TestAppShell:
         model = _open(app, "Plant")
         shell = app._shell
         assert shell._active() == "dashboards"
-        assert shell.crumbs() == [Crumb("Dashboards", "/"), Crumb("Plant")]
+        assert shell.crumbs() == [Crumb("Browse", "/"), Crumb("Plant")]
         assert shell.dashboard_switcher in shell.breadcrumb.objects
         labels = [i["label"] for i in shell.dashboard_switcher.items if i]
         assert labels == ["Depot", "Plant", "All dashboards"]
@@ -451,11 +451,11 @@ class TestAppShell:
         app.home_dashboard = "Plant"
         shell = app._shell
         shell.sync(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
-        assert shell.crumbs() == [Crumb("Dashboards", LAUNCHER_ROUTE), Crumb("Plant")]
+        assert shell.crumbs() == [Crumb("Browse", LAUNCHER_ROUTE), Crumb("Plant")]
         assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
         shell.sync(LAUNCHER_ROUTE)
         assert shell._active() == "dashboards"
-        assert shell.crumbs() == [Crumb("Home", "/"), Crumb("Dashboards")]
+        assert shell.crumbs() == [Crumb("Home", "/"), Crumb("Browse")]
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")
@@ -624,7 +624,7 @@ class TestSidebarSections:
     async def test_default_sections_is_only_dashboards_with_same_items(self, app):
         assert [section.id for section in app.sections] == ["dashboards"]
         dashboards = app.sections[0]
-        assert dashboards.label == "Dashboards"
+        assert dashboards.label == "Browse"
         assert dashboards.icon == "space_dashboard"
         assert dashboards.order == 0
 

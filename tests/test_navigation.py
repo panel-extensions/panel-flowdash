@@ -288,11 +288,12 @@ class TestLauncherRoute:
         from panel_flowdash import SidebarSection
 
         assert LAUNCHER_ROUTE in FlowDashApp.build_routes(project_dir=tmp_path)
-        section = SidebarSection(
-            id="d", label="D", icon="x", route="dashboards", view=lambda ctx, path: None
-        )
-        with pytest.raises(ValueError, match="dashboards launcher"):
-            FlowDashApp._validate_section_routes([section], {})
+        for route in ("browse", "dashboards"):
+            section = SidebarSection(
+                id="d", label="D", icon="x", route=route, view=lambda ctx, path: None
+            )
+            with pytest.raises(ValueError, match="clashes with the launcher"):
+                FlowDashApp._validate_section_routes([section], {})
 
 
 class TestStaleNavigation:

@@ -1,0 +1,208 @@
+"""What the Ask home page offers, and the data a chat started there is scoped to.
+
+With ``FlowDashApp(home="explore")`` Home asks a question about the
+project's data. The host lists that data as chips (`FlowDashApp.data_chips`)
+and may suggest questions for the chips picked
+(`FlowDashApp.suggest_questions`). Asking makes a chat, a dashboard of kind
+``"chat"``, which keeps the chips picked as its scope (see `chat_scope`) and
+continues on the Explore view. FlowDash only passes the scope on to the
+Explore agent; keeping the agent to it is the host's job, in its tools.
+"""
+
+from __future__ import annotations
+
+import inspect
+import itertools
+import logging
+import typing as t
+from dataclasses import asdict, dataclass
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.dashboard_store import DashboardModel
+
+logger = logging.getLogger(__name__)
+
+#: The key of a chat's settings that holds the data chips it is scoped to.
+SCOPE_SETTING = "data_scope"
+
+#: How many suggested questions the Ask home shows at most.
+SUGGESTION_LIMIT = 4
+
+#: How long a chat's title, taken from its first question, may be.
+CHAT_TITLE_LENGTH = 80
+
+HOME_ASK = "ask"
+HOME_BROWSE = "browse"
+
+#: The key of the usage ledger's per-person preferences that holds the Home page last chosen.
+HOME_PREFERENCE = "home"
+
+
+@dataclass(frozen=True)
+class DataChip:
+    """A piece of the project's data the Ask home offers to scope a question to.
+
+    Attributes
+    ----------
+    id
+        What the host knows the data by, e.g. ``"duckdb:turbines"``. Stored on
+        the chat and handed to the Explore agent.
+    label
+        What the chip reads, e.g. ``"turbines"``.
+    group
+        Chips of the same group are shown together under it, e.g. the source.
+    """
+
+    id: str
+    label: str
+    group: str | None = None
+
+    def __post_init__(self):  # noqa: D105
+        if not isinstance(self.id, str) or not self.id.strip():
+            raise ValueError("DataChip.id must be a non-empty string.")
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError("DataChip.label must be a non-empty string.")
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the chip as stored on a chat, without an empty group."""
+        return {k: v for k, v in asdict(self).items() if v is not None}
+
+    @classmethod
+    def coerce(cls, value: DataChip | t.Mapping[str, t.Any]) -> DataChip:
+        """Return *value*, a chip or a mapping with ``id``, ``label`` and ``group``, as a chip."""
+        if isinstance(value, DataChip):
+            return value
+        if isinstance(value, t.Mapping):
+            group = value.get("group")
+            return cls(
+                id=value.get("id"),
+                label=value.get("label") or value.get("id"),
+                group=group if isinstance(group, str) and group else None,
+            )
+        raise TypeError(
+            f"A data chip must be a DataChip or a mapping, got {type(value).__name__}."
+        )
+
+
+@dataclass(frozen=True)
+class DataAction:
+    """The Ask home's "add data" action, shown after the data chips.
+
+    Attributes
+    ----------
+    label
+        What the action reads, e.g. ``"Add a file"``.
+    action
+        A route or URL to open, or a callable given the session's
+        :class:`~panel_flowdash.app.FlowDashApp`, e.g. to open an upload dialog.
+    icon
+        Material icon name shown beside the label.
+    """
+
+    label: str
+    action: t.Callable[[FlowDashApp], t.Any] | str
+    icon: str = "add"
+
+    def __post_init__(self):  # noqa: D105
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError("DataAction.label must be a non-empty string.")
+        if isinstance(self.action, str):
+            if not self.action.strip():
+                raise ValueError("DataAction.action route must be a non-empty string.")
+        elif not callable(self.action):
+            raise TypeError(
+                "DataAction.action must be a callable or a route/URL string, "
+                f"got {type(self.action).__name__}."
+            )
+
+
+def read_chips(found: t.Any) -> list[DataChip]:
+    """Return the chips a `FlowDashApp.data_chips` hook returned, skipping and logging bad ones."""
+    if found is None:
+        return []
+    if isinstance(found, (str, bytes, t.Mapping)) or not isinstance(found, t.Iterable):
+        logger.error("The data chips hook returned %s, not a list of chips", type(found).__name__)
+        return []
+    chips: dict[str, DataChip] = {}
+    for item in found:
+        try:
+            chip = DataChip.coerce(item)
+        except (TypeError, ValueError) as exc:
+            logger.error("The data chips hook returned a chip that is not valid: %s", exc)
+            continue
+        chips.setdefault(chip.id, chip)
+    return list(chips.values())
+
+
+def read_questions(found: t.Any, limit: int = SUGGESTION_LIMIT) -> list[str]:
+    """Return at most *limit* questions a `FlowDashApp.suggest_questions` hook returned."""
+    if found is None:
+        return []
+    if isinstance(found, (str, bytes, t.Mapping)) or not isinstance(found, t.Iterable):
+        logger.error(
+            "The suggested questions hook returned %s, not a list of questions",
+            type(found).__name__,
+        )
+        return []
+    questions: list[str] = []
+    for item in itertools.islice(found, 50):
+        if isinstance(item, str) and item.strip() and item.strip() not in questions:
+            questions.append(item.strip())
+            if len(questions) == limit:
+                break
+    return questions
+
+
+async def resolve(found: t.Any) -> t.Any:
+    """Await *found* if a hook returned an awaitable."""
+    if inspect.isawaitable(found):
+        return await found
+    return found
+
+
+def chat_scope(dashboard: DashboardModel | None) -> list[DataChip]:
+    """Return the data chips *dashboard*, a chat, is scoped to; none means all of the project's data."""
+    if dashboard is None:
+        return []
+    stored = (dashboard.settings or {}).get(SCOPE_SETTING)
+    if not isinstance(stored, list):
+        return []
+    chips: list[DataChip] = []
+    for item in stored:
+        try:
+            chips.append(DataChip.coerce(item))
+        except (TypeError, ValueError):
+            continue
+    return chips
+
+
+def set_chat_scope(dashboard: DashboardModel, chips: t.Iterable[DataChip]) -> None:
+    """Scope *dashboard*, a chat, to *chips*; no chips leaves it on all of the project's data."""
+    stored = [DataChip.coerce(chip).to_dict() for chip in chips]
+    settings = dict(dashboard.settings or {})
+    if stored:
+        settings[SCOPE_SETTING] = stored
+    else:
+        settings.pop(SCOPE_SETTING, None)
+    dashboard.settings = settings
+
+
+def scope_instructions(chips: t.Sequence[DataChip]) -> str:
+    """Tell the Explore agent which data the open chat is about, if it is scoped."""
+    if not chips:
+        return ""
+    names = ", ".join(
+        f"{chip.label!r} (id {chip.id!r}{f', in {chip.group!r}' if chip.group else ''})"
+        for chip in chips
+    )
+    return f"This chat is about this data only: {names}. Answer from it and no other data."
+
+
+def chat_title(question: str, limit: int = CHAT_TITLE_LENGTH) -> str:
+    """Return a chat's title from its first *question*: its first line, cut at a word."""
+    line = " ".join(question.strip().split())
+    if len(line) <= limit:
+        return line or "Untitled chat"
+    cut = line[: limit - 1].rsplit(" ", 1)[0] or line[: limit - 1]
+    return f"{cut.rstrip(' ,.;:')}…"

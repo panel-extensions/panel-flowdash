@@ -36,6 +36,7 @@ _EXCLUDED_ARGS = ("files", "--args", "--server")
 # ``sidebar`` and ``contextbar`` are left out because module-level Panel objects
 # would be shared by every session; ``configure_layout`` sets them per session.
 PROJECT_OPTIONS = (
+    "add_data",
     "admin_hidden_sections",
     "admin_link",
     "admin_section_redirects",
@@ -48,12 +49,15 @@ PROJECT_OPTIONS = (
     "agent_sensitive_components",
     "agent_starters",
     "breakpoints",
+    "chats",
     "component_libraries",
     "configure_layout",
     "controls_position",
+    "data_chips",
     "editor_class",
     "editor_options",
     "header_layout",
+    "home",
     "home_dashboard",
     "include_builtin_components",
     "mcp_secret_env_vars",
@@ -66,6 +70,7 @@ PROJECT_OPTIONS = (
     "propagate_failures",
     "sections",
     "settings_class",
+    "suggest_questions",
     "title",
     "tool_authorize",
     "trusted_proxies",

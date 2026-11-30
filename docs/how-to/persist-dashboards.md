@@ -179,7 +179,10 @@ who see them only in Admin > Dashboards. The launcher, the command palette,
 the assistant's dashboard listing and a homepage dashboard looked up by title
 leave them out, and `FlowDashApp(chats=True)` lists a person's chats under
 Chats in the rail and at `/chats` (see
-[Sidebar sections](serve-project.md#sidebar-sections)).
+[Sidebar sections](serve-project.md#sidebar-sections)). With
+`FlowDashApp(home="explore")` asking on the homepage starts a chat, which keeps
+the data chips picked there in `settings["data_scope"]` (see
+[Ask on the homepage](serve-project.md#ask-on-the-homepage)).
 
 Every built-in store persists `kind`: the SQLite store gains a `kind` column the
 first time it opens an older database, and the JSON stores and dashboard YAML
