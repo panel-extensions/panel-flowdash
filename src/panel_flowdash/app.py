@@ -696,6 +696,7 @@ class FlowDashApp(Viewer):
     )
 
     def __init__(self, registry: dict[str, RegistryEntry] | None = None, **params):
+        self._settings_path: pathlib.Path | None = None
         super().__init__(**params)
         # The parameters given in code, which win over the project file's settings.
         self._explicit = frozenset(params)
@@ -892,8 +893,10 @@ class FlowDashApp(Viewer):
         Without a project file, the admin view writes ``flowdash.yaml`` in
         the project directory, created on the first save. Without a project
         directory either, it is the working directory, as for ``lumen serve
-        --flowdash``; the admin view shows the full path. Pass an in-memory
-        `Project` as `project` to keep settings out of any file.
+        --flowdash``; the admin view shows the full path. Every app without a
+        project directory in one process shares that file, and its context is
+        built from the first such app to read it. Pass an in-memory `Project`
+        as `project` to keep settings out of any file.
         """
         if isinstance(self.project, Project):
             if self.mcp_secret_env_vars is not None:
@@ -919,13 +922,12 @@ class FlowDashApp(Viewer):
         return project
 
     def _settings_file_path(self) -> pathlib.Path:
-        path = getattr(self, "_settings_path", None)
-        if path is None:
+        if self._settings_path is None:
             directory = (
                 self.project_dir if self.project_dir is not None else _working_settings_dir()
             )
-            path = self._settings_path = pathlib.Path(directory).resolve() / PROJECT_FILE
-        return path
+            self._settings_path = pathlib.Path(directory).resolve() / PROJECT_FILE
+        return self._settings_path
 
     def _code_setting_source(self, target: str) -> str | None:
         """Return where the parameter *target* names was given in code, or None.
@@ -1088,8 +1090,13 @@ class FlowDashApp(Viewer):
 
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
-        if self.project_dir is None and not isinstance(self.project, Project):
-            # Opening the app should not write into a directory nobody named; only saving settings does.
+        if (
+            self.project_dir is None
+            and not isinstance(self.project, Project)
+            and not self._settings_file_path().is_file()
+        ):
+            # Opening the app should not write into a directory nobody named. Once an admin has
+            # saved settings there, the ledger lives beside them so limits survive a restart.
             return ledger_for(None)
         project = self._settings_project()
         directory = project.directory if project.path else self.project_dir

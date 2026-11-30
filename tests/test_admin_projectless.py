@@ -4,7 +4,7 @@ import getpass
 
 import pytest
 
-from panel_flowdash import app as app_module
+from panel_flowdash import ai, app as app_module
 from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
@@ -26,6 +26,7 @@ def restart(monkeypatch):
 
     def restart():
         monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
+        monkeypatch.setattr(ai, "_LEDGERS", {})
 
     return restart
 
@@ -57,11 +58,27 @@ def test_a_restart_keeps_the_settings_saved_without_a_project_dir(
     assert app.title == "Saved title"
 
 
-def test_sessions_without_a_project_dir_share_their_settings():
+def test_sessions_without_a_project_dir_share_their_settings(settings_outside_the_repo):
     first, second = _app(), _app()
     first._settings_project().set("general", {"tile_titles": False})
 
-    assert second._settings_project() is first._settings_project()
+    assert second._settings_project().get("general")["tile_titles"] is False
+
+
+def test_a_restart_keeps_the_spend_and_admin_log_once_settings_are_saved(
+    settings_outside_the_repo, restart
+):
+    app = _app()
+    app._settings_project().set("general", {"tile_titles": False})
+    app._usage_ledger().add("openai:gpt-5", 1.25, user="ada")
+    app._usage_ledger().record("ada", "delete")
+    restart()
+
+    ledger = _app()._usage_ledger()
+
+    assert ledger.spent("openai:gpt-5") == 1.25
+    assert [entry["action"] for entry in ledger.admin_log()] == ["delete"]
+    assert (settings_outside_the_repo / ai.USAGE_FILE).is_file()
 
 
 def test_opening_an_app_without_a_project_dir_writes_nothing(settings_outside_the_repo):
