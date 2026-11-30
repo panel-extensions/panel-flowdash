@@ -288,6 +288,7 @@ def copy_dashboard(
     model = copy.deepcopy(source)
     model.dashboard_id, model.user_id = created.dashboard_id, created.user_id
     model.title, model.revision = created.title, created.revision
+    model.kind = created.kind
     model.permission = Permission()
     model.updated_at = None
     try:
@@ -330,6 +331,7 @@ def parse_dashboard_file(content: str | bytes, user: str) -> DashboardModel:
                 "title": title.strip() if isinstance(title, str) and title.strip() else "Untitled",
                 "permission": None,
                 "revision": None,
+                "kind": None,
             }
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:

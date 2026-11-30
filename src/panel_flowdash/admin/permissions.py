@@ -30,6 +30,7 @@ from panel_flowdash.admin.kit import (
     heading,
     lock,
 )
+from panel_flowdash.dashboard_store import DASHBOARD_KIND
 from panel_flowdash.permissions import describe_rule, load_permissions, rule_problems
 from panel_flowdash.project import Project, ProjectSection, register_section
 
@@ -372,7 +373,7 @@ class PermissionsForm(SettingsForm):
             seen = app._usage_ledger().people()
             admins = admin_names(app._configured_admins(), app._identity.oauth_user is not None)
             try:
-                dashboards = app.store.all_dashboards()
+                dashboards = app.store.all_dashboards(DASHBOARD_KIND)
             except Exception:
                 dashboards = []
             for model in dashboards:

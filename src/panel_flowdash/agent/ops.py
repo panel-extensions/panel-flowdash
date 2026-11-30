@@ -34,7 +34,7 @@ from panel_flowdash.config_check import (
     run_check,
     run_check_sync,
 )
-from panel_flowdash.dashboard_store import DashboardModel
+from panel_flowdash.dashboard_store import DASHBOARD_KIND, DashboardModel
 from panel_flowdash.editor import (
     _SESSION_EDITORS,
     FILL_HEIGHT,
@@ -572,7 +572,7 @@ class DashboardOps:
                 "description": model.settings.get("description", ""),
                 "can_edit": editor._dashboard_authorized(model, "edit"),
             }
-            for model in editor.store.all_dashboards()
+            for model in editor.store.all_dashboards(DASHBOARD_KIND)
             if editor._dashboard_authorized(model, "view")
         ]
 

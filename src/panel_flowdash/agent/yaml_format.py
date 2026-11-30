@@ -18,7 +18,7 @@ import typing as t
 import yaml
 
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
-from panel_flowdash.dashboard_store import MODEL_VERSION, DashboardModel
+from panel_flowdash.dashboard_store import DASHBOARD_KIND, KINDS, MODEL_VERSION, DashboardModel
 from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
 from panel_flowdash.parameters import DashboardParameter, ParameterError, check_name
@@ -45,6 +45,7 @@ READ_VERSIONS = (1, 2, 3, 4)
 TOP_LEVEL_KEYS = (
     "flowdash",
     "title",
+    "kind",
     "settings",
     "parameters",
     "filters",
@@ -280,6 +281,9 @@ def dashboard_to_dict(
     doc: dict[str, t.Any] = {"flowdash": FORMAT_VERSION}
     if isinstance(data.get("title"), str):
         doc["title"] = data["title"]
+    # Written only for a chat, so dashboards are written as before.
+    if data.get("kind") not in (None, DASHBOARD_KIND):
+        doc["kind"] = data["kind"]
     if data.get("settings"):
         doc["settings"] = copy.deepcopy(data["settings"])
     parameters = {}
@@ -852,6 +856,9 @@ def dashboard_from_dict(doc: dict, *, base: DashboardModel | dict | None = None)
     title = doc.get("title")
     if title is not None and not isinstance(title, str):
         _fail("title", f"must be a string, got {title!r}.")
+    kind = doc.get("kind")
+    if kind is not None and kind not in KINDS:
+        _fail("kind", f"must be one of {', '.join(KINDS)}, got {kind!r}.")
     settings = _mapping(doc.get("settings"), "settings")
     _json_value(settings, "settings")
     turns = _turns(doc.get("turns"))
@@ -1014,6 +1021,7 @@ def dashboard_from_dict(doc: dict, *, base: DashboardModel | dict | None = None)
         "groups": groups,
         **({"report": report} if report is not None else {}),
         **({"filters": filters} if filters else {}),
+        **({"kind": kind} if kind not in (None, DASHBOARD_KIND) else {}),
     }
 
 

@@ -1,0 +1,69 @@
+"""UI tests for chats: listed under Chats in the rail, never on the launcher."""
+
+from urllib.parse import urlparse
+
+import pytest
+from panel.tests.util import wait_until
+
+from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.auth import resolve_identity
+from panel_flowdash.component_library import normalize_components
+from panel_flowdash.dashboard_store import CHAT_KIND
+
+from .util import serve_component
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+@register(page=False, component=True, title="Note")
+def note(config):
+    return "note tile"
+
+
+COMPONENTS = {"Test/note": note}
+
+
+def _store():
+    store = MemoryDashboardStore()
+    user = resolve_identity().user
+    dash = store.create_dashboard(user, "Fleet overview")
+    dash.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_dashboard(dash)
+    chat = store.create_dashboard(user, "Turbine growth", kind=CHAT_KIND)
+    return store, chat
+
+
+def test_a_chat_shows_under_chats_and_not_on_the_launcher(page):
+    store, chat = _store()
+    routes = FlowDashApp.build_routes(
+        registry=normalize_components(COMPONENTS),
+        store=store,
+        notifications=False,
+        chats=True,
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes, suffix="/dashboards")
+
+    cards = page.locator(".flowdash-dashboard-card")
+    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.get_by_text("Turbine growth", exact=True)).to_have_count(0)
+
+    nav = page.get_by_role("navigation")
+    nav.get_by_role("button", name="Chats", exact=True).click()
+    expect(page.get_by_role("menuitem", name="Turbine growth")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="Fleet overview")).to_have_count(0)
+
+    page.get_by_role("menuitem", name="All chats").click()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
+    chat_list = page.locator(".flowdash-chat-list")
+    expect(chat_list.get_by_text("Turbine growth", exact=True)).to_be_visible()
+    expect(chat_list.get_by_text("just now")).to_be_visible()
+
+    chat_list.get_by_text("Turbine growth", exact=True).click()
+    wait_until(
+        lambda: urlparse(page.url).path == f"/dash/{chat.dashboard_id}", page, timeout=10000
+    )
