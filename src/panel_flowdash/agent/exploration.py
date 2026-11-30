@@ -14,7 +14,10 @@ The Explore view's agent works through :class:`ExplorationOps`, which reads
 the dashboard through the mirrors, adds and wires nodes of its own, and
 cannot change mirrors, add data sources the host does not offer as they are,
 or lay out, save or share anything. :meth:`ExplorationOps.add_to_dashboard`
-copies an answer onto the dashboard.
+copies an answer onto the dashboard. In a chat, a dashboard of kind
+``"chat"``, :meth:`ExplorationOps.add_to_other` copies one onto another
+dashboard instead, and :meth:`ExplorationOps.make_dashboard` makes a new
+dashboard from several.
 """
 
 from __future__ import annotations
@@ -33,6 +36,8 @@ import panel as pn
 import param
 
 from panel_flowdash.config_check import CheckResult
+from panel_flowdash.dashboard_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui import tile_layout
 
@@ -40,6 +45,7 @@ from .ops import DashboardOps, NothingChanged, OperationError
 from .yaml_format import node_names
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.dashboard_store import DashboardModel
     from panel_flowdash.editor import FlowDash
 
     from .tools import AgentEditLock
@@ -55,6 +61,9 @@ REPLACED = "replaced"
 
 #: What the Add to dashboard edits wait as, for a request waiting on them.
 ADD_LABEL = "an answer being added from Explore"
+
+#: How many of the person's recent dashboards a chat offers to add an answer to.
+RECENT_TARGETS = 5
 
 
 def config_hash(component: str, config: t.Any) -> str:
@@ -101,6 +110,9 @@ class Answer:
     added: str | None = None
     #: Whether the dashboard showed the answer already when it was added.
     already: bool = False
+    #: The other dashboard a chat's answer was last added to, by id, and its title.
+    added_to: str | None = None
+    added_to_title: str | None = None
 
 
 class _ExplorationEditor:
@@ -927,17 +939,28 @@ class ExplorationOps(DashboardOps):
         answer.added, answer.already = name, False
         return name
 
-    def _plan(self, exploration: Exploration, node: str) -> _Plan:
-        """Work out which nodes of an answer the dashboard has, and which to add under which names."""
-        target = self.dashboard
+    def _plan(
+        self, exploration: Exploration, node: str, target: DashboardOps | None = None
+    ) -> _Plan:
+        """Work out which nodes of an answer the dashboard has, and which to add under which names.
+
+        *target* is the operations on the dashboard to add to, by default the
+        open one. Another dashboard has none of the mirrored nodes, so they
+        are copied too.
+        """
+        target = target or self.dashboard
         source = exploration.editor
         names = node_names(source._tile_items)
         closure = [node, *exploration.upstream(node)]
-        live = {
-            iid: exploration.mirrors[iid].source
-            for iid in closure
-            if exploration.is_mirror(iid) and exploration.mirrors[iid].status == LIVE
-        }
+        live = (
+            {
+                iid: exploration.mirrors[iid].source
+                for iid in closure
+                if exploration.is_mirror(iid) and exploration.mirrors[iid].status == LIVE
+            }
+            if target is self.dashboard
+            else {}
+        )
         copied = [iid for iid in closure if iid not in live]
         incoming: dict[str, list[dict]] = {iid: [] for iid in copied}
         for edge in source.graph.edges:
@@ -993,16 +1016,23 @@ class ExplorationOps(DashboardOps):
         for (_, name), problems in zip(plan.create, results, strict=True):
             _refuse_config(f"'{name}' was not added", problems)
 
-    def _write(self, exploration: Exploration, plan: _Plan, node: str, dashboard_id: str) -> str:
+    def _write(
+        self,
+        exploration: Exploration,
+        plan: _Plan,
+        node: str,
+        dashboard_id: str,
+        target: DashboardOps | None = None,
+    ) -> str:
         """Add the nodes *plan* creates and show the answer's tile, or remove them all on failure.
 
         The config checks ran before (see :meth:`_check`), so the writes skip
         them and run without yielding to the event loop: the person cannot
         open another dashboard between them, and none waits on a slow check.
         Each still checks that *dashboard_id* is open, and nothing is taken
-        back on another one.
+        back on another one. *target* is as for :meth:`_plan`.
         """
-        target = self.dashboard
+        target = target or self.dashboard
         source = exploration.editor
         ours = exploration._items()
         written: list[str] = []
@@ -1046,6 +1076,197 @@ class ExplorationOps(DashboardOps):
                         logger.exception("Could not take back %s after a failed Add", added)
             raise
         return name
+
+    # ------------------------------------------------------------------
+    # From a chat onto other dashboards
+    # ------------------------------------------------------------------
+
+    def _chat(self) -> DashboardModel | None:
+        current = self.dashboard.editor.dashboard
+        return current if current is not None and current.kind == CHAT_KIND else None
+
+    def _may_add_to(self, model: DashboardModel) -> bool:
+        editor = self.dashboard.editor
+        return (
+            model.kind == DASHBOARD_KIND
+            and editor._dashboard_authorized(model, "view")
+            and editor._dashboard_authorized(model, "edit")
+        )
+
+    def add_targets(self, limit: int = RECENT_TARGETS) -> list[DashboardModel]:
+        """Return the dashboards the open chat offers to add an answer to.
+
+        These are the person's most recently changed dashboards they may
+        edit, at most *limit*, with the one the chat last added to first.
+        """
+        store = self.dashboard.editor.store
+        chat = self._chat()
+        if store is None or chat is None:
+            return []
+        models = [m for m in store.all_dashboards(DASHBOARD_KIND) if self._may_add_to(m)]
+        last = chat.settings.get(ADD_TARGET_SETTING)
+        models.sort(key=lambda m: m.dashboard_id != last)
+        return models[:limit]
+
+    def last_target(self) -> str | None:
+        """Return the dashboard the open chat last added an answer to, while it is a target."""
+        chat = self._chat()
+        last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
+        return last if last in {m.dashboard_id for m in self.add_targets()} else None
+
+    def made_dashboards(self) -> list[DashboardModel]:
+        """Return the dashboards made from the open chat that are still there to open."""
+        chat = self._chat()
+        store = self.dashboard.editor.store
+        if chat is None or store is None:
+            return []
+        editor = self.dashboard.editor
+        found = []
+        for dashboard_id in chat.settings.get(MADE_SETTING) or []:
+            model = store._load_any(dashboard_id)
+            if model is not None and editor._dashboard_authorized(model, "view"):
+                found.append(model)
+        return found
+
+    def chat_answers(self) -> list[Answer]:
+        """Return the open chat's answers that can still be added, oldest first."""
+        chat = self._chat()
+        if chat is None:
+            return []
+        exploration = self._explorations.get(chat.dashboard_id)
+        if exploration is None:
+            return []
+        items = exploration._items()
+        return [a for a in self._answers.get(chat.dashboard_id, {}).values() if a.node in items]
+
+    async def add_to_other(
+        self,
+        run: str,
+        node: str,
+        dashboard_id: str | None = None,
+        *,
+        title: str | None = None,
+    ) -> tuple[DashboardModel, str]:
+        """Copy the answer *node* of run *run* in the open chat onto a dashboard and save it.
+
+        *dashboard_id* names a dashboard the person may edit, or None makes a
+        new one titled *title*, by default the answer's question. The copy is
+        the one :meth:`add_to_dashboard` makes, with the mirrored nodes it
+        reads copied too, and the dashboard is saved at once. The chat
+        remembers the dashboard as the one to offer first next time.
+
+        Returns the dashboard as saved and the answer's node name on it.
+
+        Raises
+        ------
+        OperationError
+            If no chat is open or the answer is gone.
+        PermissionError
+            If the person may not edit the dashboard.
+        """
+        chat = self._chat()
+        if chat is None:
+            raise OperationError("Only a chat's answers are added to another dashboard.")
+        answer = self._chat_answer(chat, run, node)
+        model, (name,) = await self._copy_onto(
+            chat, [answer], dashboard_id, title or answer.question or answer.title
+        )
+        note_on_chat(self.dashboard.editor, ADD_TARGET_SETTING, model.dashboard_id)
+        return model, name
+
+    async def make_dashboard(
+        self, answers: t.Sequence[tuple[str, str]], title: str | None = None
+    ) -> DashboardModel:
+        """Make a new dashboard from the open chat's *answers*, given as (run, node) pairs.
+
+        The dashboard is titled *title*, by default the chat's, holds a copy
+        of each answer, with the nodes they share copied once, and is laid
+        out like the agent lays out a dashboard. The chat stays as it is and
+        lists the dashboard as made from it.
+        """
+        chat = self._chat()
+        if chat is None:
+            raise OperationError("Only a chat makes a dashboard from its answers.")
+        if not answers:
+            raise OperationError("Pick at least one answer to make a dashboard from.")
+        records = [self._chat_answer(chat, run, node) for run, node in answers]
+        model, _ = await self._copy_onto(chat, records, None, title or chat.title, arrange=True)
+        made = [d for d in chat.settings.get(MADE_SETTING) or [] if d != model.dashboard_id]
+        note_on_chat(self.dashboard.editor, MADE_SETTING, [*made, model.dashboard_id])
+        return model
+
+    def _chat_answer(self, chat: DashboardModel, run: str, node: str) -> Answer:
+        exploration = self._explorations.get(chat.dashboard_id)
+        answer = self.answer(chat.dashboard_id, run, node)
+        if exploration is None or node not in exploration._items():
+            if answer is not None:
+                raise OperationError(
+                    "This answer is no longer available; ask the question again to rebuild it."
+                )
+            raise OperationError(f"No answer '{node}' in this chat.")
+        if exploration.is_mirror(node):
+            raise OperationError(f"'{node}' is a node of the chat, not an answer.")
+        if answer is None:
+            answer = self._answers.setdefault(chat.dashboard_id, {})[(run, node)] = Answer(
+                run, node, node, exploration._items()[node]["component_id"]
+            )
+        return answer
+
+    async def _copy_onto(
+        self,
+        chat: DashboardModel,
+        answers: list[Answer],
+        dashboard_id: str | None,
+        title: str,
+        arrange: bool = False,
+    ) -> tuple[DashboardModel, list[str]]:
+        """Copy *answers* of *chat* onto dashboard *dashboard_id*, or a new one titled *title*, and save it.
+
+        The dashboard is loaded into a scratch editor nobody sees, the
+        answers are written there as :meth:`add_to_dashboard` writes them,
+        each as one turn of its run, and the result is saved, so a failure
+        leaves the stored dashboard as it was and a new one is not kept.
+        With *arrange* the tiles are laid out anew, for a new dashboard.
+        """
+        editor = self.dashboard.editor
+        store = editor.store
+        if store is None:
+            raise OperationError("Dashboards are not stored here, so nothing can be added to one.")
+        exploration = self._explorations[chat.dashboard_id]
+        created = dashboard_id is None
+        if created:
+            title = " ".join((title or "").split()) or "Untitled"
+            model = store.create_dashboard(editor.user, _free_title(store, editor.user, title))
+        else:
+            model = store._load_any(dashboard_id)
+            if model is None or not self._may_add_to(model):
+                raise PermissionError("You may not edit that dashboard, so nothing was added to it.")
+        scratch = self.dashboard._scratch_editor()
+        scratch.store = store
+        try:
+            await scratch.load_model_async(model)
+            target = DashboardOps(scratch)
+            names = []
+            for answer in answers:
+                plan = self._plan(exploration, answer.node, target)
+                await self._check(exploration, plan)
+                with agent_edits(answer.run, answer.question):
+                    names.append(
+                        self._write(exploration, plan, answer.node, model.dashboard_id, target)
+                    )
+                scratch.end_agent_turns(answer.run)
+            if arrange:
+                target.arrange_tiles()
+            saved = scratch.save()
+        except BaseException:
+            if created:
+                store.delete_dashboard(model.user_id, model.dashboard_id)
+            raise
+        finally:
+            scratch.dispose()
+        for answer, name in zip(answers, names, strict=True):
+            answer.added_to, answer.added_to_title = saved.dashboard_id, saved.title
+        return saved, names
 
     @staticmethod
     def _same_node(
@@ -1116,6 +1337,15 @@ def _placed(editor: FlowDash, instance_id: str) -> bool:
     if tile_layout.area_of(editor, item) in (tile_layout.TOP, tile_layout.SIDEBAR):
         return True
     return any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
+
+
+def _free_title(store, user: str, title: str) -> str:
+    if not store.title_exists(user, title):
+        return title
+    n = 2
+    while store.title_exists(user, f"{title} ({n})"):
+        n += 1
+    return f"{title} ({n})"
 
 
 def _free_name(name: str, taken: t.Collection[str]) -> str:

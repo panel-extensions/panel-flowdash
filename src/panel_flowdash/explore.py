@@ -23,7 +23,10 @@ recorded turn are listed, collapsed, in a leading cell.
 The answers of the runs asked in this session are not on the dashboard: they
 are nodes of the session's exploration of it (see
 :mod:`panel_flowdash.agent.exploration`), and each card shows one live from
-there, with "Add to dashboard" copying it onto the dashboard.
+there, with "Add to dashboard" copying it onto the dashboard. In a chat, a
+dashboard of kind ``"chat"``, "Add to dashboard" asks which dashboard to
+copy it onto instead, and "Make a dashboard" makes a new one from the
+answers picked (see :mod:`panel_flowdash.ui.chat_dashboards`).
 """
 
 from __future__ import annotations
@@ -40,8 +43,10 @@ from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
+from panel_flowdash.dashboard_store import CHAT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
@@ -185,11 +190,14 @@ class ExploreFeed(Viewer):
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
         self.actions.add(self._show_on_dashboard, name="show_on_dashboard")
+        self.actions.add(self._open_added, name="open_added")
         # The session's explorations, where the Explore view's answers are built, and how to add one.
         self.explorations = None
         self._add: t.Callable[[str, str], t.Awaitable[str]] | None = None
         self._show: t.Callable[[str], None] | None = None
         self._handover: t.Callable[[str, str, str | None], None] | None = None
+        self._open_dashboard: t.Callable[[str], None] | None = None
+        self._copied: t.Callable[[], None] | None = None
         self._recorded: dict[str, list[ev.Event]] = {}
         self._roots: dict[str, str] = {}
         # The dashboard open when each recorded run started; a run shows in that dashboard's feed only.
@@ -249,6 +257,32 @@ class ExploreFeed(Viewer):
             css_classes=["explore-earlier-requests"],
         )
         self._earlier.on_click(lambda _event: self.show_earlier())
+        # A chat's answers go to other dashboards, picked in these dialogs.
+        self.add_target = AddTargetDialog(
+            lambda: self.explorations, self._open_copy, on_done=self._after_copy
+        )
+        self.maker = MakeDashboardDialog(
+            lambda: self.explorations, self._open_copy, on_done=self._after_copy
+        )
+        self._make = pmui.Button(
+            label="Make a dashboard",
+            icon="dashboard_customize",
+            variant="outlined",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["explore-make-dashboard"],
+        )
+        self._make.on_click(lambda _event: self.make_dashboard())
+        self._made = pn.Row(margin=0, css_classes=["explore-made-dashboards"])
+        self._chat_bar = pn.Row(
+            self._made,
+            pn.layout.HSpacer(),
+            self._make,
+            margin=(4, 10),
+            sizing_mode="stretch_width",
+            css_classes=["explore-chat-bar"],
+        )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
 
@@ -363,6 +397,12 @@ class ExploreFeed(Viewer):
                     icon="visibility",
                     arguments=self._showable,
                 ),
+                ArtifactAction(
+                    "open_added",
+                    "Open dashboard",
+                    icon="open_in_new",
+                    arguments=self._openable,
+                ),
             ],
             **params,
         )
@@ -425,6 +465,8 @@ class ExploreFeed(Viewer):
         add: t.Callable[[str, str], t.Awaitable[str]] | None = None,
         show: t.Callable[[str], None] | None = None,
         handover: t.Callable[[str, str, str | None], None] | None = None,
+        open_dashboard: t.Callable[[str], None] | None = None,
+        copied: t.Callable[[], None] | None = None,
     ):
         """Ask the Explore view's agent *runner* (a panel-agents ``AgentRunner``) and show its runs.
 
@@ -444,8 +486,14 @@ class ExploreFeed(Viewer):
         edit mode, the surface it was added from and the revision of the
         canvas before, if it had no unsaved changes then, to show the node
         and hand it to the assistant; without it *show* shows it.
+
+        In a chat, *open_dashboard* opens a dashboard by id, one an answer
+        was copied onto, and *copied* is called after each copy, e.g. to
+        list a new dashboard.
         """
         self._foreign = foreign
+        self._open_dashboard = open_dashboard
+        self._copied = copied
         self.explorations = explorations
         self._add = add
         self._show = show
@@ -805,6 +853,8 @@ class ExploreFeed(Viewer):
             if (timeline or self._chat_key[0])
             else [self._empty]
         )
+        if self._in_chat():
+            content = [self._chat_bar, *content, self.add_target, self.maker]
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
@@ -831,6 +881,7 @@ class ExploreFeed(Viewer):
             note.param.update(**describe())
         if self._chat is not None:
             self._chat.refresh_actions()
+        self._refresh_chat_bar()
 
     # ------------------------------------------------------------------
     # The cards
@@ -1158,7 +1209,9 @@ class ExploreFeed(Viewer):
     def _added_as(self, answer: tuple[str, str]) -> str | None:
         """Return the dashboard node an answer was added as, while the dashboard still has it."""
         record = self._answer_record(answer)
-        name = record.added if record is not None else None
+        if record is None or record.added_to is not None:
+            return None
+        name = record.added
         return name if name is not None and name in self._names().values() else None
 
     def _answer_record(self, answer: tuple[str, str]):
@@ -1168,6 +1221,12 @@ class ExploreFeed(Viewer):
 
     def _placement(self, artifact: Artifact) -> dict[str, t.Any] | None:
         answer = self._answer_of(artifact)
+        if answer is not None and self._in_chat():
+            if self.explorations is None or self.editor.read_only:
+                return None
+            if not self.explorations.live(self._dashboard_id(), answer[1]):
+                return None
+            return {"exploration": answer[0], "node": answer[1]}
         if answer is not None:
             if self._add is None or self.editor.read_only or self._added_as(answer):
                 return None
@@ -1196,6 +1255,9 @@ class ExploreFeed(Viewer):
 
     def _placed(self, artifact: Artifact) -> str | None:
         answer = self._answer_of(artifact)
+        if answer is not None and self._in_chat():
+            # A chat's answer may go to several dashboards, so Add to dashboard stays.
+            return None
         if answer is not None:
             name = self._added_as(answer)
             if name is None:
@@ -1221,8 +1283,13 @@ class ExploreFeed(Viewer):
         """Add an answer of the exploration to the dashboard, or show a dashboard node's output as a tile.
 
         An add from view mode, which switches to edit mode, hands the node
-        over to the assistant there, see `attach`.
+        over to the assistant there, see `attach`. In a chat it asks which
+        dashboard to add the answer to instead.
         """
+        if self._in_chat() and exploration is not None and node is not None:
+            record = self._answer_record((exploration, node))
+            self.add_target.offer(exploration, node, record.question if record else None)
+            return "Pick the dashboard to add it to."
         editor = self.editor
         viewing, surface, mode = not editor.editable, editor.surface, editor.mode
         handing_over = viewing and self._handover is not None
@@ -1258,6 +1325,75 @@ class ExploreFeed(Viewer):
             elif self._show is not None:
                 self._show(name)
         return f"Added {name} to the dashboard."
+
+    # ------------------------------------------------------------------
+    # A chat's answers on other dashboards
+    # ------------------------------------------------------------------
+
+    def _in_chat(self) -> bool:
+        """Whether the open dashboard is a chat."""
+        dashboard = self.editor.dashboard
+        return dashboard is not None and dashboard.kind == CHAT_KIND
+
+    def _openable(self, artifact: Artifact) -> dict[str, t.Any] | None:
+        answer = self._answer_of(artifact)
+        if answer is None or self._open_dashboard is None or not self._in_chat():
+            return None
+        record = self._answer_record(answer)
+        if record is None or record.added_to is None:
+            return None
+        return {"dashboard_id": record.added_to}
+
+    def _open_added(self, dashboard_id: str) -> str:
+        """Open the dashboard *dashboard_id*, which a chat's answer was added to."""
+        if self._open_dashboard is not None:
+            self._open_dashboard(dashboard_id)
+        return "Opening the dashboard."
+
+    def _open_copy(self, dashboard_id: str):
+        if self._open_dashboard is not None:
+            self._open_dashboard(dashboard_id)
+
+    def _after_copy(self):
+        self.refresh()
+        if self._copied is not None:
+            self._copied()
+
+    def make_dashboard(self):
+        """Open the dialog making a dashboard from the chat's answers."""
+        if self._in_chat() and self.explorations is not None:
+            self.maker.offer()
+
+    def _refresh_chat_bar(self):
+        in_chat = self._in_chat() and self.explorations is not None
+        self._make.visible = in_chat and not self.editor.read_only
+        made = self.explorations.made_dashboards() if in_chat else []
+        buttons = []
+        for model in made:
+            button = pmui.Button(
+                label=model.title,
+                icon="space_dashboard",
+                variant="text",
+                size="small",
+                margin=0,
+                sx={"textTransform": "none"},
+                css_classes=["explore-made-dashboard"],
+            )
+            button.on_click(
+                lambda _event, dashboard_id=model.dashboard_id: self._open_copy(dashboard_id)
+            )
+            buttons.append(button)
+        objects = (
+            [
+                pmui.Typography("Made from this chat:", variant="body2", margin=(6, 4, 0, 0)),
+                *buttons,
+            ]
+            if buttons
+            else []
+        )
+        labels = [getattr(o, "label", None) for o in self._made.objects]
+        if labels != [getattr(o, "label", None) for o in objects]:
+            self._made.objects = objects
 
     def _show_on_dashboard(self, name: str) -> str:
         """Show the tiles and point out the dashboard node *name*."""

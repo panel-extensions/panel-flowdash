@@ -184,6 +184,27 @@ The chips picked when asking are stored on the chat (in its settings, under
 and tools read it as `ctx.deps.scope`. FlowDash does not keep the agent to it:
 a host whose tools reach the data does that.
 
+### From a chat to dashboards
+
+A chat's answers are not on any dashboard until someone adds them. On a
+chat's answer, **Add to dashboard** asks where to: a new dashboard, titled
+from the question, or one of the person's most recently changed dashboards
+they may edit. The chat remembers the last dashboard picked (in its settings,
+under `add_target`) and offers it first next time. The answer is copied the
+same way Add to dashboard copies it inside a dashboard's own Explore view,
+with the nodes it is built from, reusing those the dashboard already has, and
+the dashboard is saved at once. The card then offers **Open dashboard**.
+
+**Make a dashboard**, at the top of a chat, picks some of its answers (those
+already added somewhere, else all) and makes one new dashboard from them,
+titled from the chat and laid out like the assistant lays out a dashboard.
+The chat stays as it was and links to the dashboards made from it (kept under
+`made_dashboards`). Nothing in a chat becomes visible to anyone else except
+by being copied onto a dashboard they can open.
+
+Answers are built in the session that asked them, so a chat opened again in a
+new session has no answers to add until its questions are asked again.
+
 ---
 
 ## Running as a module

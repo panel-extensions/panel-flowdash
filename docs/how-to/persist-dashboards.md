@@ -182,7 +182,10 @@ Chats in the rail and at `/chats` (see
 [Sidebar sections](serve-project.md#sidebar-sections)). With
 `FlowDashApp(home="explore")` asking on the homepage starts a chat, which keeps
 the data chips picked there in `settings["data_scope"]` (see
-[Ask on the homepage](serve-project.md#ask-on-the-homepage)).
+[Ask on the homepage](serve-project.md#ask-on-the-homepage)). A chat also keeps
+the dashboard its answers were last added to in `settings["add_target"]` and
+the dashboards made from it in `settings["made_dashboards"]` (see
+[From a chat to dashboards](serve-project.md#from-a-chat-to-dashboards)).
 
 Every built-in store persists `kind`: the SQLite store gains a `kind` column the
 first time it opens an older database, and the JSON stores and dashboard YAML
