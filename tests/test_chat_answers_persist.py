@@ -222,3 +222,104 @@ def _text(card) -> str:
     return " ".join(
         str(o.object) for o in card.select(lambda o: isinstance(getattr(o, "object", None), str))
     )
+
+
+def _asks(prefix):
+    return _agent(
+        ("add_node", {"component": "T/number", "name": prefix}),
+        ("add_node", {"component": "T/doubler", "name": "both"}),
+        ("connect", {"source": f"{prefix}.value", "target": "both.value"}),
+    )
+
+
+async def test_two_sessions_asking_in_one_chat_keep_each_others_answers(
+    store, monkeypatch, tmp_path
+):
+    _, chat_id, first = await _ask(store, monkeypatch)
+    store = _reopened(store, tmp_path)
+    app_a, _ = _open(store, monkeypatch, chat_id, _asks("from_a"))
+    app_b, _ = _open(store, monkeypatch, chat_id, _asks("from_b"))
+    runner_a = app_a._agent_session.explore_runner
+    await runner_a.run("A asks")
+    runner_b = app_b._agent_session.explore_runner
+    await runner_b.run("B asks")
+    stored = _reopened(store, tmp_path)._load_any(chat_id)
+    assert [(t.run, t.question) for t in stored.turns] == [
+        (first, "How windy is it?"),
+        (runner_a.run_id, "A asks"),
+        (runner_b.run_id, "B asks"),
+    ]
+    # Both named an answer "both"; the one stored by the other session is renamed.
+    assert _nodes(stored) == ["again", "both", "both_2", "from_a", "from_b", "n", "twice"]
+    edges = sorted((e.source, e.target) for e in stored.edges)
+    assert ("from_b", "both") in edges and ("from_a", "both_2") in edges
+    # A saving again keeps B's answers.
+    await runner_a.run("A asks again")
+    stored = store._load_any(chat_id)
+    assert {"from_a", "from_b", "twice"} <= set(_nodes(stored))
+    assert {"A asks", "B asks"} <= {t.question for t in stored.turns}
+    _, feed = _open(_reopened(store, tmp_path), monkeypatch, chat_id)
+    messages = [m.content for m in feed.state.messages.values()]
+    assert {"How windy is it?", "A asks", "B asks"} <= set(messages)
+
+
+async def test_a_chat_whose_answers_failed_to_load_never_overwrites_them(
+    store, monkeypatch, tmp_path
+):
+    _, chat_id, _ = await _ask(store, monkeypatch)
+    store = _reopened(store, tmp_path)
+    from panel_flowdash.agent.exploration import _ExplorationEditor
+
+    def broken(self, model):
+        raise RuntimeError("the store hiccuped")
+
+    monkeypatch.setattr(_ExplorationEditor, "load_model", broken, raising=False)
+    app, feed = _open(store, monkeypatch, chat_id, _asks("later"))
+    feed.project()
+    assert not app._agent_session.explorations.exploration().restored
+    await app._agent_session.explore_runner.run("And now?")
+    stored = store._load_any(chat_id)
+    assert _nodes(stored) == ["again", "n", "twice"]
+    assert [t.question for t in stored.turns] == ["How windy is it?"]
+
+
+async def test_a_chat_that_fails_to_load_from_its_store_still_shows_its_feed(
+    store, monkeypatch, tmp_path
+):
+    _, chat_id, _ = await _ask(store, monkeypatch)
+    store = _reopened(store, tmp_path)
+    app, feed = _open(store, monkeypatch, chat_id)
+    load_any = type(store)._load_any
+
+    def flaky(self, dashboard_id):
+        raise OSError("the store is unreachable")
+
+    monkeypatch.setattr(type(store), "_load_any", flaky)
+    ops = app._agent_session.explorations
+    ops._explorations.clear()
+    feed.project()
+    monkeypatch.setattr(type(store), "_load_any", load_any)
+    assert not ops.exploration().restored
+    assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]
+
+
+async def test_a_reopened_chat_preselects_the_answers_already_added(store, monkeypatch, tmp_path):
+    from panel_flowdash.ui.chat_dashboards import MakeDashboardDialog
+
+    _, chat_id, run = await _ask(store, monkeypatch)
+    store = _reopened(store, tmp_path)
+    app, _ = _open(store, monkeypatch, chat_id)
+    model, _ = await app._agent_session.explorations.add_to_other(run, "twice")
+    app, _ = _open(_reopened(store, tmp_path), monkeypatch, chat_id)
+    ops = app._agent_session.explorations
+    (added,) = [a for a in ops.chat_answers() if a.added_to is not None]
+    assert (added.node, added.added_to, added.added_to_title) == (
+        "twice",
+        model.dashboard_id,
+        model.title,
+    )
+    dialog = MakeDashboardDialog(lambda: ops)
+    dialog.offer()
+    assert dialog.picked.value == [f"{run}:twice"]
+    # The answers stored are kept when the chat notes where one went.
+    assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]

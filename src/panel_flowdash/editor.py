@@ -9216,6 +9216,13 @@ class FlowDash(Viewer):
                 model.permission = stored.permission
                 if model.kind == CHAT_KIND and not self._loads_chat_graph:
                     # A chat's answers are stored by its exploration; this editor never loaded them.
+                    if model.items:
+                        logger.debug(
+                            "Saving chat %s keeps its stored answers; the %d nodes put on its "
+                            "canvas are not stored",
+                            model.dashboard_id,
+                            len(model.items),
+                        )
                     _copy_graph(stored, model)
                 renamed = model.title != self._stored_title and self.may_rename()
                 if title is None and not renamed:
