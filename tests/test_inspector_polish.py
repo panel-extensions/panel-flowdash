@@ -19,6 +19,7 @@ class _Fields(param.Parameterized):
     row_id = param.String()
     page_size = param.Integer()
     sqlite_path = param.String()
+    co2_usd = param.Number()
     query = param.String(label="Query sql")
 
 
@@ -31,6 +32,7 @@ class _Fields(param.Parameterized):
         ("page_size", "Page size"),
         ("sqlite_path", "Sqlite path"),
         ("query", "Query sql"),
+        ("co2_usd", "CO2 USD"),
     ],
 )
 def test_field_label_capitalises_acronyms_but_keeps_explicit_labels(name, label):

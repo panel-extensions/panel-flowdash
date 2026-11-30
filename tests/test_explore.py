@@ -95,7 +95,7 @@ def test_nodes_without_a_recorded_turn_are_listed_in_a_leading_cell():
     (run_id,) = feed.state.runs
     (earlier,) = feed.state.artifacts
     assert earlier.kind == EARLIER_KIND and earlier.value == {"nodes": ["old", "older"]}
-    assert "2 outputs from the dashboard file" in _messages(feed, run_id)[0][1]
+    assert "came with 2 outputs" in _messages(feed, run_id)[0][1]
     body = feed._render(earlier)
     toggle, output = body.objects[0].objects
     assert not output.visible and output.objects == []

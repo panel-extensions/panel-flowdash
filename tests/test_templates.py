@@ -342,6 +342,9 @@ class TestFill:
     def test_a_year_column_is_a_date_not_a_measure(self):
         assert column_fits("int64", "date", "year") and not column_fits("int64", "number", "year")
         assert not column_fits("int32", "number", "fiscal_year")
+        assert not column_fits("int64", "number", "report_yr")
+        for duration in ("age_years", "years_experience", "n_years", "yrs_since_founding"):
+            assert column_fits("int64", "number", duration)
         assert column_fits("int64", "number", "population")
         assert column_fits("float64", "number", "co2_per_capita")
 
@@ -386,6 +389,10 @@ class TestBinding:
         columns["data"]["year"] = "int64"
         with pytest.raises(TemplateError, match="'year' holds years"):
             check_bindings(template, {"measure": "year"}, choices, columns)
+        columns["data"]["age_years"] = "int64"
+        assert check_bindings(template, {"measure": "age_years"}, choices, columns)["measure"] == (
+            "age_years"
+        )
 
     def test_templates_whose_components_are_disabled_are_not_offered(self):
         templates = [_template()]
