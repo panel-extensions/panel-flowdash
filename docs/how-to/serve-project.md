@@ -294,7 +294,8 @@ entirely.
 When the admin link claims a project whose file has no settings yet, the
 first admin lands in the setup wizard at `/admin/setup`, and so does an
 admin by `admin_groups` or `general.admins` the first time they open such a
-project (unless they opened an admin page directly). It walks through
+project at its home page; a link to any other page still opens that page.
+It walks through
 Welcome, Data (the served data folder, or the data sources an extension
 such as Lumen adds), AI (a provider, its key and a model), Theme (colour,
 title and logo), People (admins, `admin_groups` and `default_allow`) and

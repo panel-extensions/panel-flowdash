@@ -437,7 +437,7 @@ def test_an_admin_s_first_visit_to_a_new_project_opens_the_setup_wizard(page, tm
     expect(page.locator(".flowdash-wizard-content")).to_be_visible()
     page.goto(page.url.split("/admin")[0] + "/")
     expect(_rail(page, "Admin")).to_be_visible()
-    page.wait_for_timeout(500)
+    expect(page.get_by_text("Build your first dashboard")).to_be_visible()
     assert urlparse(page.url).path == "/"
 
 

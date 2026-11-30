@@ -2618,7 +2618,9 @@ class FlowDashApp(Viewer):
         pathname = pn.state.location.pathname
         if self._wizard_due:
             self._wizard_due = False
-            if not (pathname or "").startswith(ADMIN_ROUTE):
+            # Only the home page gives way to the wizard, so a shared link
+            # still opens what it points at.
+            if pathname in ("/", LAUNCHER_ROUTE):
                 self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
                 return
         generation = self._begin_navigation()

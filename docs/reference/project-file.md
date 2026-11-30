@@ -80,6 +80,11 @@ ai:
       fallback: anthropic:claude-haiku-5.5  # used at either limit; without one, requests are refused
 ```
 
+`person_limit` is counted per signed-in user name, so it is only as strict
+as sign-in. Without sign-in every visitor is the server's account and counts
+as one person, and with a single shared password (`--basic-auth`) anyone can
+sign in under a new name and start again; rely on `monthly_limit` there.
+
 The spend counted against `monthly_limit` and `person_limit` is kept in `.flowdash/usage.json`
 beside the project file, with who last opened the app; processes sharing
 the project update it under a file lock.

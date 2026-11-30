@@ -107,14 +107,15 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [ana]\n  autosave: false\n")
         assert not project_is_new(project)
 
+    @pytest.mark.parametrize("path", ["/", "/dashboards"])
     def test_an_admin_s_first_visit_to_a_new_project_opens_the_wizard(
-        self, tmp_path, sections, monkeypatch
+        self, tmp_path, sections, monkeypatch, path
     ):
         app = _app(tmp_path)
         assert app._is_admin and app._wizard_due
         visited = []
         app._navigate_to = visited.append
-        _at(monkeypatch, "/")
+        _at(monkeypatch, path)
         asyncio.run(app._load_page_layout())
         assert visited == ["/admin/setup"] and not app._wizard_due
 
@@ -126,13 +127,14 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("theme:\n  title: Wind\n")
         assert not _app(tmp_path)._wizard_due
 
-    def test_a_first_visit_straight_to_the_admin_view_stays_there(
-        self, tmp_path, sections, monkeypatch
+    @pytest.mark.parametrize("path", ["/admin/ai", "/dash/x", "/components", "/administration"])
+    def test_a_first_visit_through_a_link_opens_the_link(
+        self, tmp_path, sections, monkeypatch, path
     ):
         app = _app(tmp_path)
         visited = []
         app._navigate_to = visited.append
-        _at(monkeypatch, "/admin/ai")
+        _at(monkeypatch, path)
 
         class Loaded(Exception):
             pass
