@@ -293,6 +293,7 @@ class AISettings(Viewer):
             styles={
                 "padding": "10px 12px",
                 "align-items": "center",
+                "flex-wrap": "wrap",
                 "gap": "12px",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },

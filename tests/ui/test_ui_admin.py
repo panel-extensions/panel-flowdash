@@ -13,7 +13,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
 
-from .util import serve_component
+from .util import past_right_edge, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -364,3 +364,46 @@ def test_someone_who_is_not_an_admin_cannot_open_the_dashboards_section(page, tm
     _serve(page, tmp_path, suffix="/admin/dashboards", admin=False, store=store)
     expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.get_by_text("Secret plans")).to_have_count(0)
+
+
+PHONE = 390
+TABLES = ["flowdash-admin-table-body"]
+
+
+def _fits(page):
+    """Wait until nothing reaches past the window's right edge, outside the tables that scroll."""
+    try:
+        wait_until(lambda: past_right_edge(page, TABLES) == [], page)
+    except TimeoutError:
+        pass
+    assert past_right_edge(page, TABLES) == []
+
+
+@pytest.mark.parametrize(
+    "section", ["general", "theme", "ai", "permissions", "mcp", "dashboards", "components"]
+)
+def test_every_admin_section_fits_a_phone(page, tmp_path, section):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    store, _models = _dashboards(("ana", "Fleet overview across every site"), ("bo", "Old ops"))
+    _serve(page, tmp_path, suffix=f"/admin/{section}", registry=REGISTRY, store=store)
+    content = page.locator(".flowdash-admin-content")
+    expect(content).to_be_visible()
+    # The section list gives way to a select, and a wide table scrolls inside its box.
+    expect(page.get_by_label("Section")).to_be_visible()
+    _fits(page)
+    assert content.evaluate("el => el.scrollWidth <= el.clientWidth")
+    if section == "permissions":
+        page.get_by_role("tab", name="Agent").click()
+        expect(page.get_by_placeholder("Tool, e.g. run_sql")).to_be_visible()
+        _fits(page)
+
+
+def test_the_component_drawer_fits_a_phone(page, tmp_path):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix="/admin/components", registry=REGISTRY)
+    page.locator(".flowdash-admin-row-views-turbine-map").get_by_text("Turbine Map").click()
+    drawer = page.locator(".flowdash-admin-component-drawer")
+    expect(drawer).to_contain_text("Views/turbine_map")
+    _fits(page)
+    box = drawer.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE + 1
