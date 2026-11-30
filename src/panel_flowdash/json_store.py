@@ -32,6 +32,7 @@ from panel_flowdash.dashboard_store import (
     check_revision,
     decode_kind,
     decode_settings,
+    initial_permission,
 )
 from panel_flowdash.global_filters import decode_filters
 from panel_flowdash.groups import decode_groups
@@ -361,7 +362,12 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         for n in itertools.count(1):
             dashboard_id = slug if n == 1 else f"{slug}-{n}"
             dashboard = DashboardModel(
-                dashboard_id=dashboard_id, user_id=user_id, title=title, revision=1, kind=kind
+                dashboard_id=dashboard_id,
+                user_id=user_id,
+                title=title,
+                revision=1,
+                kind=kind,
+                permission=initial_permission(user_id, kind),
             )
             try:
                 self._write(dashboard, exclusive=True)

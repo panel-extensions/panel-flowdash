@@ -2525,15 +2525,18 @@ class FlowDashApp(Viewer):
         self._confirm_unsaved(partial(self._create_new_dashboard, title_str))
         return True
 
-    def _delete_dashboard(self, dashboard_id: str) -> bool:
-        """Delete a dashboard, returning whether it was deleted."""
+    def _delete_dashboard(self, dashboard_id: str, kind: str | None = None) -> bool:
+        """Delete a dashboard, returning whether it was deleted.
+
+        *kind* names it in the toast, looked up when not given.
+        """
         if not self._can_administer_dashboard(dashboard_id):
             self._notify("error", "You are not allowed to delete this dashboard.")
             return False
         was_current = bool(
             self._current_dashboard and self._current_dashboard.dashboard_id == dashboard_id
         )
-        kind = self._kind_of(dashboard_id)
+        kind = kind or self._kind_of(dashboard_id)
         try:
             owner = self.store.get_owner(dashboard_id) or self._user_id
             deleted = self.store.delete_dashboard(owner, dashboard_id)
@@ -3139,23 +3142,26 @@ class FlowDashApp(Viewer):
             self._load_dashboard(dashboard_id, edit=True, generation=generation)
         )
 
-    def _dialog_target(self, action: str, dashboard_id: str) -> dict:
+    @staticmethod
+    def _dialog_target(action: str, dashboard_id: str, kind: str) -> dict:
         """Return the dialog context for *action* on *dashboard_id*; a chat's says so."""
         context = {"action": action, "dashboard_id": dashboard_id}
-        if self._is_chat(dashboard_id):
+        if kind == CHAT_KIND:
             context["kind"] = CHAT_KIND
         return context
 
     @pn.io.hold()
     def _open_rename_dialog(self, dashboard_id: str, title: str):
-        self._reset_dialog(self._dialog_target("rename", dashboard_id), title)
-        self._dialog.title = f"Rename {self._kind_of(dashboard_id)}"
+        kind = self._kind_of(dashboard_id)
+        self._reset_dialog(self._dialog_target("rename", dashboard_id, kind), title)
+        self._dialog.title = f"Rename {kind}"
         self._nav_drawer.open = False
         self._dialog.open = True
 
     @pn.io.hold()
     def _open_delete_dialog(self, dashboard_id: str, title: str):
-        self._reset_dialog(self._dialog_target("delete", dashboard_id), title)
+        kind = self._kind_of(dashboard_id)
+        self._reset_dialog(self._dialog_target("delete", dashboard_id, kind), title)
         self._dialog_message.object = self._delete_consequence(dashboard_id)
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
@@ -3423,7 +3429,7 @@ class FlowDashApp(Viewer):
                 bool(did) and self._rename_dashboard(did, name)
             )
         elif action == "delete":
-            done = bool(did) and self._delete_dashboard(did)
+            done = bool(did) and self._delete_dashboard(did, ctx.get("kind", DASHBOARD_KIND))
         if not done:
             return
         self._dialog.open = False

@@ -81,6 +81,16 @@ def _of_kind(models: list[DashboardModel], kind: str | None) -> list[DashboardMo
     return models if kind is None else [m for m in models if m.kind == kind]
 
 
+def initial_permission(user_id: str, kind: str) -> Permission:
+    """Return the permission a new dashboard of *kind* starts with.
+
+    A chat starts allowed to its owner alone, so a store that drops ``kind``
+    turns it into a dashboard only its owner may open rather than one
+    everybody may.
+    """
+    return Permission(allow_users=frozenset({user_id})) if kind == CHAT_KIND else Permission()
+
+
 def may_view(dashboard: DashboardModel, identity: Identity, *, default_allow: bool = True) -> bool:
     """Whether *identity* may open *dashboard*.
 
@@ -546,6 +556,7 @@ class BaseDashboardStore(ABC):
             user_id=user_id,
             title=title,
             kind=decode_kind(kind),
+            permission=initial_permission(user_id, kind),
         )
         self.save_dashboard(dashboard)
         return dashboard
@@ -1035,6 +1046,8 @@ class DashboardStore(BaseDashboardStore):
     def all_dashboards(self, kind: str | None = None) -> list[DashboardModel]:
         if kind is None:
             return self._all_dashboards()
+        # Filtered in SQL rather than through _all_dashboards, so a subclass
+        # overriding _all_dashboards also overrides this to honour *kind*.
         with self._get_conn() as conn:
             rows = conn.execute(
                 "SELECT * FROM dashboards WHERE kind = ? ORDER BY updated_at DESC", (kind,)

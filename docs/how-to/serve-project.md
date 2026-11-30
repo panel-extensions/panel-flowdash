@@ -580,6 +580,14 @@ reload. Avoid subpaths whose final segment is `ws`, `metadata`, `autoload.js`
 or `static` (or that contain a `static/` segment), as Bokeh/Panel reserves
 those endpoints and cannot reload them directly.
 
+`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
+Home and before Dashboards. It lists the signed-in person's chats, newest first
+with when each last changed, and links to `/chats`, which lists them with
+Rename and Delete. A chat opens at `/dash/<id>` on the Explore view. Chats are
+private to their owner and never shared, see
+[Chats](persist-dashboards.md#chats). The section is off by default, so plain
+FlowDash shows no Chats entry.
+
 Section items are cached per refresh so navigation does not re-query on every
 route change. Call `app.refresh_sections(section_id=None)` (or `ctx.refresh()`)
 after mutating items; items also re-fetch automatically when a section's rail

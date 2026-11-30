@@ -34,10 +34,9 @@ _CHAT_ACTIONS = (
 
 def own_chats(app: FlowDashApp) -> list[DashboardModel]:
     """Return the chats of the session's identity, most recently updated first."""
-    chats = app.store.list_accessible(
+    return app.store.list_accessible(
         app._identity, default_allow=app._default_allow(), kind=CHAT_KIND
     )
-    return [c for c in chats if c.owner in app._identity.user_names]
 
 
 def chat_items(ctx: SidebarContext) -> list[SidebarItem]:
@@ -113,6 +112,7 @@ class ChatList(Viewer):
         self._list.items = [
             {
                 "label": chat.title,
+                "dashboard_id": chat.dashboard_id,
                 "secondary": relative_time(chat.updated_at),
                 "icon": "chat_bubble_outline",
                 "actions": [dict(action) for action in _CHAT_ACTIONS],
@@ -122,10 +122,8 @@ class ChatList(Viewer):
         self._empty.visible = not self._chats
 
     def _chat_at(self, item: dict) -> DashboardModel | None:
-        index = next((i for i, entry in enumerate(self._list.items) if entry is item), None)
-        if index is None or index >= len(self._chats):
-            return None
-        return self._chats[index]
+        dashboard_id = item.get("dashboard_id")
+        return next((c for c in self._chats if c.dashboard_id == dashboard_id), None)
 
     def _on_open(self, item: dict):
         from panel_flowdash.app import DASH_ROUTE_PREFIX

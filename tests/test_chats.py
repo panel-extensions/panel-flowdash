@@ -1,5 +1,6 @@
 """Tests for chats: dashboards of kind "chat", private to their owner and kept out of listings."""
 
+import dataclasses
 import json
 import sqlite3
 import sys
@@ -76,6 +77,11 @@ class TestModel:
 
 
 class TestStores:
+    def test_a_new_chat_allows_only_its_owner(self, store):
+        chat = store.create_dashboard("ana", "Q", kind=CHAT_KIND)
+        assert chat.permission == Permission(allow_users=frozenset({"ana"}))
+        assert store.create_dashboard("ana", "Fleet").permission == Permission()
+
     def test_every_store_persists_the_kind(self, store, tmp_path):
         chat = store.create_dashboard("ana", "Turbine growth", kind=CHAT_KIND)
         dash = store.create_dashboard("ana", "Fleet")
@@ -159,6 +165,18 @@ class TestAccess:
         assert not store.can_edit_model(admin, chat, frozenset({"admins"}))
         # They may still delete or hand it over from Admin > Dashboards.
         assert store.can_administer_model(admin, chat, frozenset({"admins"}))
+
+    def test_a_chat_stays_owner_only_in_a_store_that_drops_its_kind(self):
+        class KindlessStore(MemoryDashboardStore):
+            def save_dashboard(self, dashboard):
+                super().save_dashboard(dataclasses.replace(dashboard, kind=DASHBOARD_KIND))
+
+        store = KindlessStore()
+        chat = store.create_dashboard("ana", "Q", kind=CHAT_KIND)
+        assert store._load_any(chat.dashboard_id).kind == DASHBOARD_KIND
+        assert store.load_for_access(_identity("bo"), chat.dashboard_id) is None
+        assert store.load_for_access(_identity("ana"), chat.dashboard_id) is not None
+        assert store.list_accessible(_identity("bo")) == []
 
     def test_a_dashboard_is_still_shared_by_default(self, store):
         dash = store.create_dashboard("ana", "Fleet")
@@ -325,8 +343,9 @@ class TestAdmin:
         chat = store.create_dashboard("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
+        before = store._load_any(chat.dashboard_id).permission
         view.share([chat.dashboard_id], "names", ["bo"])
-        assert store._load_any(chat.dashboard_id).permission == Permission()
+        assert store._load_any(chat.dashboard_id).permission == before
 
 
 def test_chat_list_is_empty_without_chats(chats_app):
