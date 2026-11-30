@@ -195,6 +195,40 @@ def test_a_key_typed_in_the_dialog_is_stored_encrypted_and_never_sent_back(
     assert SECRET not in caplog.text
 
 
+@pytest.mark.parametrize("with_key", [False, True])
+def test_with_sign_in_a_key_is_stored_only_with_flowdash_secret_key(
+    page, tmp_path, monkeypatch, with_key
+):
+    from panel_flowdash.secret_store import KEY_ENV, fernet_key
+
+    pytest.importorskip("cryptography")
+    monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
+    monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+    if with_key:
+        monkeypatch.setenv(KEY_ENV, fernet_key())
+    else:
+        monkeypatch.delenv(KEY_ENV, raising=False)
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\n"
+        "ai:\n  models:\n    - id: openrouter:ibm/granite\n      label: Granite\n"
+    )
+    _serve(page, tmp_path, suffix="/admin/ai", admin=False)
+    card = page.locator(".flowdash-admin-provider-openrouter")
+    card.get_by_role("button", name="Set up").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Replace the OpenRouter key")
+    switch = dialog.get_by_text("Read the key from an environment variable")
+    note = dialog.get_by_text("Set FLOWDASH_SECRET_KEY to store keys encrypted")
+    if with_key:
+        expect(switch).to_be_visible()
+        expect(note).to_have_count(0)
+    else:
+        expect(note).to_be_visible()
+        expect(switch).to_be_hidden()
+        expect(dialog.get_by_label("API key")).to_be_hidden()
+        expect(dialog.get_by_role("textbox", name="Variable")).to_be_visible()
+
+
 def test_an_approval_rule_added_on_the_agent_tab_is_saved(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/permissions")
     page.get_by_role("tab", name="Agent").click()

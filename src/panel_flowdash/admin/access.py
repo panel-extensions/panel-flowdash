@@ -308,6 +308,15 @@ def is_loopback(address: str | None) -> bool:
     return ip is not None and ip.is_loopback
 
 
+def has_sign_in(identity: t.Any) -> bool:
+    """Whether *identity* signed in: OAuth or basic auth with users, not one shared password."""
+    return (
+        identity is not None
+        and getattr(identity, "oauth_user", None) is not None
+        and not shared_password_sign_in()
+    )
+
+
 def shared_password_sign_in() -> bool:
     """Whether users sign in with Panel's basic auth and one shared password.
 

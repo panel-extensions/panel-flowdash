@@ -16,6 +16,11 @@ secret is stored. Workers of one deployment share ``FLOWDASH_SECRET_KEY``.
 Each stored value names the key it was encrypted with by ``key_id``, so a
 value whose key is gone says so and asks to be entered again.
 
+When people sign in (OAuth or a users file), the keyring and the key file
+belong to the server's account rather than the deployment, so new secrets
+are stored only with ``FLOWDASH_SECRET_KEY`` set; see `storage_blocked`.
+Values stored before with the keyring or key file still decrypt.
+
 Encryption needs ``cryptography`` (``pip install 'panel-flowdash[secrets]'``).
 """
 
@@ -39,6 +44,7 @@ logger = logging.getLogger(__name__)
 __all__ = [
     "KEY_ENV",
     "KEY_FILE_ENV",
+    "SIGN_IN_HINT",
     "SecretError",
     "SecretInfo",
     "describe_secret",
@@ -47,6 +53,7 @@ __all__ = [
     "env_reference",
     "is_secret",
     "resolve_secret",
+    "storage_blocked",
 ]
 
 KEY_ENV = "FLOWDASH_SECRET_KEY"
@@ -58,6 +65,8 @@ KEYRING_SERVICE = "panel-flowdash"
 KEYRING_NAME = "secret-key"
 
 INSTALL_HINT = "Storing keys encrypted needs `pip install 'panel-flowdash[secrets]'`."
+
+SIGN_IN_HINT = f"Set {KEY_ENV} to store keys encrypted when people sign in."
 
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
 
@@ -123,6 +132,20 @@ def encryption_available() -> bool:
     except ImportError:
         return False
     return True
+
+
+def storage_blocked(signed_in: bool = False) -> str | None:
+    """Return why a new secret cannot be stored encrypted here, or None when it can.
+
+    With *signed_in* (people sign in with OAuth or a users file) a secret is
+    stored only with ``FLOWDASH_SECRET_KEY``: the keyring and the key file
+    are not offered then. Environment variable references always work.
+    """
+    if not encryption_available():
+        return INSTALL_HINT
+    if signed_in and not os.environ.get(KEY_ENV, "").strip():
+        return SIGN_IN_HINT
+    return None
 
 
 def _key_id(key: bytes) -> str:
@@ -210,12 +233,16 @@ def _fernet(keys: list[bytes]):
         ) from None
 
 
-def encrypt_secret(value: str) -> dict[str, str]:
-    """Return *value* encrypted, as the project file stores it: ``{encrypted, key_id}``."""
+def encrypt_secret(value: str, *, signed_in: bool = False) -> dict[str, str]:
+    """Return *value* encrypted, as the project file stores it: ``{encrypted, key_id}``.
+
+    Raises `SecretError` when `storage_blocked` says it may not be stored.
+    """
     if not isinstance(value, str) or not value:
         raise SecretError("The secret is empty.")
-    if not encryption_available():
-        raise SecretError(INSTALL_HINT)
+    blocked = storage_blocked(signed_in)
+    if blocked:
+        raise SecretError(blocked)
     keys = _keys(create=True)
     token = _fernet(keys[:1]).encrypt(value.encode()).decode()
     return {"encrypted": token, "key_id": _key_id(keys[0])}

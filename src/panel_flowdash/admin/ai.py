@@ -22,6 +22,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
     DRAWER_SX,
@@ -64,12 +65,11 @@ from panel_flowdash.project import (
     register_section,
 )
 from panel_flowdash.secret_store import (
-    INSTALL_HINT,
     SecretError,
     encrypt_secret,
-    encryption_available,
     env_reference,
     resolve_secret,
+    storage_blocked,
 )
 from panel_flowdash.value_text import error_text
 
@@ -1037,8 +1037,15 @@ class AISettings(Viewer):
     # The key dialog
     # ------------------------------------------------------------------
 
+    def _signed_in(self) -> bool:
+        return has_sign_in(getattr(self._app, "_identity", None))
+
+    def _storage_blocked(self) -> str | None:
+        return storage_blocked(self._signed_in())
+
     def _build_key_dialog(self):
         self._key_provider: str | None = None
+        self._key_was_stored = False
         self._key_rejected = False
         self._key_head = cell("", stylesheets=[_CARD_CSS])
         self._use_env = pmui.Switch(
@@ -1120,6 +1127,7 @@ class AISettings(Viewer):
             f'<span class="muted small">{esc(provider.blurb or "Model provider")}</span></span></div></div>'
         )
         stored = isinstance(current, dict)
+        self._key_was_stored = stored
         env = current[2:-1] if isinstance(current, str) else provider.env
         self._clear_typed_key()
         with pn.io.hold():
@@ -1141,10 +1149,10 @@ class AISettings(Viewer):
             return
         provider = PROVIDERS[name]
         local = provider.local
-        can_store = encryption_available()
+        blocked = self._storage_blocked()
+        can_store = blocked is None
         use_env = self._use_env.value or not can_store
-        self._use_env.visible = not local
-        self._use_env.disabled = not can_store
+        self._use_env.visible = not local and can_store
         self._env_name.visible = not local and use_env
         self._key.visible = not local and not use_env
         self._base_url.visible = local
@@ -1157,8 +1165,13 @@ class AISettings(Viewer):
             info = (
                 f"The key is read from `{variable or 'the variable'}` in the server's environment "
                 "for each request. It is never written to the project file or shown here."
-                + ("" if can_store else f" {INSTALL_HINT}")
+                + ("" if can_store else f" {blocked}")
             )
+            if not can_store and self._key_was_stored:
+                info += (
+                    " The key stored encrypted now keeps working until you save, which replaces "
+                    "it with this reference."
+                )
         else:
             info = (
                 f"The key is stored encrypted in the project file and is only sent to "
@@ -1186,7 +1199,7 @@ class AISettings(Viewer):
         provider = PROVIDERS[name]
         if provider.local:
             return None, None
-        if self._use_env.value or not encryption_available():
+        if self._use_env.value or self._storage_blocked():
             variable = (self._env_name.value_input or self._env_name.value or "").strip()
             reference = env_reference(variable)
             try:
@@ -1238,13 +1251,13 @@ class AISettings(Viewer):
                 url = (self._base_url.value_input or self._base_url.value or "").strip()
                 value = {"base_url": url}
                 what = "server URL"
-            elif self._use_env.value or not encryption_available():
+            elif self._use_env.value or self._storage_blocked():
                 variable = (self._env_name.value_input or self._env_name.value or "").strip()
                 value = {"api_key": env_reference(variable)}
                 what = f"key reference to {variable}"
             else:
                 typed = self._typed_key()
-                stored = encrypt_secret(typed)
+                stored = encrypt_secret(typed, signed_in=self._signed_in())
                 value = {"api_key": stored}
                 what = f"key, stored encrypted (key {stored['key_id']})"
         except SecretError as exc:

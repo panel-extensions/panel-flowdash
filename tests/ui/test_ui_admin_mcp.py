@@ -230,3 +230,19 @@ def test_permission_editor_live_preview_lockout_warning_and_save(page):
     editor.locator(".flowdash-permission-save").click()
     wait_until(lambda: len(saved) == 1, page)
     assert saved == [Permission.from_spec(allow_groups=["engineering"])]
+
+
+def test_with_sign_in_and_no_secret_key_a_token_is_not_offered_encrypted(
+    page, tmp_path, monkeypatch
+):
+    pytest.importorskip("cryptography")
+    monkeypatch.delenv(KEY_ENV, raising=False)
+    monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
+    monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+    _serve(page, tmp_path, suffix="/admin/mcp")
+    page.locator(".flowdash-mcp-add").click()
+    drawer = page.locator(".flowdash-admin-mcp-drawer")
+    expect(drawer).to_be_visible()
+    expect(drawer.get_by_text("Set FLOWDASH_SECRET_KEY to store keys encrypted")).to_be_visible()
+    expect(drawer.get_by_role("button", name="Environment var")).to_be_visible()
+    expect(drawer.get_by_role("button", name="Encrypted secret")).to_have_count(0)
