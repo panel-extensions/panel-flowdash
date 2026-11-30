@@ -675,7 +675,9 @@ class Launcher(Viewer):
 
     def _controls(self) -> set[str]:
         """Return the ids of the components registered with ``sidebar=True``."""
-        return {cid for cid, entry in self._app._component_entries.items() if entry.metadata.sidebar}
+        return {
+            cid for cid, entry in self._app._component_entries.items() if entry.metadata.sidebar
+        }
 
     def _usage_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}

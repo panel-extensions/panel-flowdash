@@ -1291,9 +1291,7 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
     assert result == expected
 
 
-def test_an_edit_that_fails_inside_a_grid_hold_still_rebuilds_the_grid_once(
-    store, monkeypatch
-):
+def test_an_edit_that_fails_inside_a_grid_hold_still_rebuilds_the_grid_once(store, monkeypatch):
     from panel_flowdash.editor import FlowDash
 
     app, _ = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
