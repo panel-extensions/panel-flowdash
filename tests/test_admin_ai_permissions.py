@@ -835,3 +835,12 @@ class TestStoredSecretsWithSignIn:
         view.close_key_dialog()
         kept = load_project(tmp_path / PROJECT_FILE).get("ai")["providers"]["openrouter"]
         assert resolve_secret(kept["api_key"]) == SECRET
+
+
+@pytest.mark.parametrize("module", ["ai", "mcp"])
+def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
+    import datetime as dt
+    import importlib
+
+    ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
+    assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
