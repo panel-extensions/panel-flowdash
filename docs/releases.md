@@ -94,6 +94,7 @@ Serving and API:
 - `DashboardOps.node_output` on a node whose async output is computing, or that is downstream of one, raises `OutputUnavailable` with `status="pending"` instead of returning the previous value; `await ops.settled()` first. The synchronous `ops.preview(yaml)` reports a scratch dashboard's async nodes as `pending` rather than `ok` with their defaults, and `ops.preview_async(yaml)` waits for them. The agent's `add_node`, `set_config`, `connect` and `disconnect` tools wait up to `DashboardOps.settle_timeout` (10 s) for the edited node and what it feeds, and `replace_dashboard` for the whole dashboard
 - `flowdash serve` no longer accepts Panel's `--server` option, since FlowDash's routes are tornado handlers that the ASGI servers it selects could not serve
 - The app follows the browser's `prefers-color-scheme` unless a scheme is set in code, the project file or `?theme=`; the admin "Colour scheme" setting defaults to "Follow the system", and "Light" pins the light scheme
+- A component class that is a plain `param.Parameterized`, neither a `Viewer` nor a Panel `Viewable`, is refused by `register` and `RegistryEntry.from_app` with an error saying to subclass `Viewer`; before, it loaded with its outputs but no inputs
 - Embedders who serve `FlowDashApp` with their own route dict instead of `FlowDashApp.build_routes` add `"/dashboards"` with the same factory as `"/"`, or the Dashboards rail entry leads to a missing page
 
 ### Components and ports
@@ -122,6 +123,8 @@ Serving and API:
 - `placement_context()` tells a component in its `__init__` or function body whether it is being created as `"new"`, on `"load"` or on `"restore"`. `FlowDash.set_default(instance_id, config)` gives a new node a starting config, filling only fields still at their default; it is saved with the dashboard and recorded with the edit that placed or connected the node, so one Undo takes both back, or as its own edit when set outside one. `FlowDash.code_panel_node` is the node shown in the code panel
 - A component can implement `__export__(ctx)` to say how a report export shows it, with `ctx.chart(spec)` and `ctx.table(frame)`; the built-in KPI, Markdown, Heading, Divider, Notes and Image do
 - Components can apply global filters themselves, e.g. in SQL, through `__flowdash_columns__()`, `__flowdash_apply_filters__(filters)` (which may return `{column: reason}` for filters it skips) and optionally `__flowdash_column_values__(column)`; `request_filters(component)` hands a component its filters again when its columns change. Without the protocol, FlowDash filters the DataFrames arriving at a Viewer's inputs
+- A Viewer or Viewable component can define `on_connect(self, port, upstream)` and return config changes, which FlowDash applies in the same history entry as an edge drawn on the canvas, a palette drop onto a port or the agent's `connect`; `upstream` is a `panel_flowdash.Upstream` with the upstream node's name, component id, port, type and value. Loading, undo and plain `FlowDash.connect` calls do not fire it unless `connect(..., adjust_target=True)`
+- A `Viewable` component's own params, such as a `JSComponent` subclass's `value = param.Number()`, are input ports like a Viewer's, while the params of the Panel classes it builds on stay out
 
 ### Dataflow
 
@@ -185,6 +188,8 @@ Serving and API:
 - Download a dashboard as JSON from the editor and drop the file onto the canvas to recreate it; `FlowDash.export_dashboard()` and `FlowDash.import_dashboard()` do the same from Python
 - `FlowDash.node_name(instance_id)`, `node_names()`, `node_component(instance_id)`, `node_inputs(instance_id, port=None)` and `keep_tile_placement(instance_id)`, and `DashboardOps.instance_id(name)` and `tile_item(instance_id)`, give embedders what they used to read from private attributes, which keep working. `FlowDash(dashboard=model, explore=True)`, or another `surface=`, opens on that view
 - `open_dialog`, `close_dialog` and `confirm` in `panel_flowdash.util` show a modal from any component in one dialog per session, which `FlowDashApp` and `FlowDash` lay out for you; `confirm` closes the dialog before calling `on_confirm` or `on_cancel`, and either may be a coroutine function. Escape does not dismiss a confirmation, one closed without an answer, e.g. by `close_dialog()`, calls `on_cancel`, and one replaced by another dialog calls `on_cancel(None)`. `FlowDash(include_page_dialog=False)` leaves the placement of `page_dialog()` to the embedder
+- In report edit mode a chart, table or data block has a handle on its bottom edge: drag it, or use the arrow keys when it is focused, to set the block's height (at least 120 px) as one undoable edit, and double-click it or pick "Reset height" to follow the tile again. Table and data blocks now honour a stored height, scrolling inside the block
+- After a request that adds or removes nodes the canvas fits the graph, and the editor's fits stop at 100% instead of zooming a lone node to 200%. Explore's Add to dashboard scrolls the new tile clear of the sticky controls bar
 
 ### Dashboards in view mode
 
@@ -200,6 +205,7 @@ Serving and API:
 - A node card marks an optional input as optional only while it is unconnected, and an agent edit that gave up waiting names a wait under a minute in seconds
 - `FlowDash.refresh` event, fired every `refresh_period` seconds and by the Refresh button in view mode, whose menu also sets the period for the session; components reach the settings and the event through `current_dashboard()`
 - With `tile_titles` on, a tile is titled by its configured title, else its chart spec's `title`, else the node name a file gave it, else the component's title, and no longer shows the registry description as a subtitle; KPI tiles stay untitled. A KPI in the top bar or sidebar shows its "Not filtered by" hint and the Filter nodes feeding it, a component the viewer may not use shows the same Restricted lock message as refused data, and a floating tile note no longer covers a narrow table's header
+- On a 390 px phone KPI tiles stay inside their grid cell with their labels wrapping, and in edit mode the provenance notes keep clear of KPI labels and pickers' floating labels
 
 ### App
 
@@ -228,6 +234,8 @@ Serving and API:
 - The `wind_energy` example is an offline showcase project with three dashboards, two pages and 20 components built on the US Wind Turbine Database. Its charts, map and tables update in place, and its port types are registered in the project `__init__.py` so its components connect before any source is placed
 - The `energy_transition` example is an offline project on Our World in Data's CO₂ and energy data for 223 countries, with three dashboards (one from its own dashboard template, one built by the assistant), linked selections between a world map, a ranking and charts, a global filter, parameters and a report whose prose is filled from the dashboard's tables
 - The app shell follows the browser's `prefers-color-scheme`, including live OS changes, until the user toggles the theme, whose pick is remembered for later visits
+- A model in Admin, AI can have a `person_limit`, a monthly amount in US dollars for each person, counted per signed-in user; at it, that person's requests use the model's fallback or are refused, and the drawer shows the top spenders and how many people are at their limit. An admin opening a project with no settings yet at its home page for the first time is taken to the setup wizard
+- Admin sections, forms and drawers fit a 390 px phone screen, with wide tables scrolling inside their card, and launcher thumbnails and template previews draw controls as a sidebar column or top strip, where the dashboard shows them
 
 ### Sharing and permissions
 
