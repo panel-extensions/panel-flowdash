@@ -9,10 +9,13 @@ import typing as t
 
 from pydantic_ai import Agent, RunContext
 
+from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.home import scope_instructions
+
 from .models import MODEL_ENV, default_model
 from .ops import DashboardOps
 from .steps import failure_instructions
-from .tools import FlowDashDeps, dashboard_toolset, unsaved_instructions
+from .tools import FlowDashDeps, dashboard_toolset, open_model, unsaved_instructions
 
 _GENERAL = """\
 You help people build and change FlowDash dashboards in the app they are using.
@@ -398,7 +401,11 @@ def create_explore_agent(
 
     @agent.instructions
     def dashboard(ctx: RunContext[FlowDashDeps]) -> str:
-        current = ctx.deps.ops.editor.dashboard
-        return f"The open dashboard is {current.title!r}." if current is not None else ""
+        current = open_model(ctx.deps.ops)
+        if current is None:
+            return ""
+        if current.kind == CHAT_KIND:
+            return f"The open chat is {current.title!r}.\n{scope_instructions(ctx.deps.scope)}".strip()
+        return f"The open dashboard is {current.title!r}."
 
     return agent

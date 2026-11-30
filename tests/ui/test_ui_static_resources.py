@@ -71,7 +71,7 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
 )
 def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):
     dash, responses = _serve(page, "/")
-    page.get_by_role("button", name="Dashboards").click()
+    page.get_by_role("button", name="Browse", exact=True).click()
     page.get_by_text(TITLE, exact=True).first.click()
     opened = len(responses)
     wait_until(lambda: page.evaluate("location.pathname") == f"/dash/{dash}", page, timeout=10000)

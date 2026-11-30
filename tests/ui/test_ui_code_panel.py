@@ -512,7 +512,7 @@ def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
     assert not editor.dirty
     expect(page.get_by_text("Edits not run")).to_be_visible(timeout=8000)
 
-    page.get_by_role("button", name="Dashboards", exact=True).last.click()
+    page.get_by_role("button", name="Browse", exact=True).last.click()
     dialog = page.get_by_role("dialog").filter(has_text="Save changes before leaving?")
     expect(dialog).to_be_visible(timeout=8000)
     expect(dialog.get_by_text("Edits in the code panel that were not run")).to_be_visible()

@@ -14,7 +14,9 @@ from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
+from panel_flowdash.dashboard_store import CHAT_KIND
 from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -595,7 +597,9 @@ class AppShell:
 
     def _active(self) -> str:
         path = self._path
-        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path == app_module.LAUNCHER_ROUTE:
+        if path.startswith(app_module.DASH_ROUTE_PREFIX) and self._on_chat():
+            return CHATS_SECTION_ID
+        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
             return "dashboards"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
@@ -912,16 +916,18 @@ class AppShell:
         path = self._path
         home = Crumb("Home", "/")
         if path.startswith(app_module.DASH_ROUTE_PREFIX):
+            if self._on_chat():
+                return [Crumb("Chats", f"/{CHATS_ROUTE}"), Crumb(self._dashboard_title())]
             return [
-                Crumb("Dashboards", self._app._launcher_path()),
+                Crumb("Browse", self._app._launcher_path()),
                 Crumb(self._dashboard_title()),
             ]
         if path == "/":
             if self._app._current_dashboard is not None:
                 return [Crumb(self._dashboard_title())]
             return []
-        if path == app_module.LAUNCHER_ROUTE:
-            return [home, Crumb("Dashboards")]
+        if path in app_module.LAUNCHER_ROUTES:
+            return [home, Crumb("Browse")]
         if path == app_module.COMPONENTS_ROUTE:
             return [home, Crumb("Components")]
         if self._is_admin_route() and self._app._is_admin:
@@ -943,6 +949,15 @@ class AppShell:
             if path.strip("/") == entry.page_path.strip("/"):
                 return [home, Crumb(entry.section.replace("_", " ")), Crumb(entry.title)]
         return [home]
+
+    def _on_chat(self) -> bool:
+        """Whether the dashboard route shows a chat, which lives under Chats rather than Browse."""
+        current = self._app._current_dashboard
+        return (
+            current is not None
+            and current.kind == CHAT_KIND
+            and self._path == (f"{app_module.DASH_ROUTE_PREFIX}{current.dashboard_id}")
+        )
 
     def _dashboard_title(self) -> str:
         current = self._app._current_dashboard

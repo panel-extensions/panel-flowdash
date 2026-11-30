@@ -1,0 +1,408 @@
+"""Tests for Home with ``home="explore"``: the Ask landing, its hooks, chats it starts and Browse."""
+
+import asyncio
+
+import panel as pn
+import pytest
+
+pytest.importorskip("pydantic_ai")
+
+from pydantic_ai import Agent
+from pydantic_ai.models.function import FunctionModel
+
+from panel_flowdash import DataAction, DataChip, MemoryDashboardStore
+from panel_flowdash.agent.assistant import create_explore_agent
+from panel_flowdash.agent.tools import FlowDashDeps
+from panel_flowdash.ai import UsageLedger
+from panel_flowdash.app import (
+    DASH_ROUTE_PREFIX,
+    LAUNCHER_ROUTE,
+    LAUNCHER_ROUTES,
+    FlowDashApp,
+)
+from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.home import (
+    HOME_PREFERENCE,
+    SCOPE_SETTING,
+    chat_scope,
+    chat_title,
+    read_chips,
+    read_questions,
+    scope_instructions,
+    set_chat_scope,
+)
+from panel_flowdash.ui.chats import CHATS_SECTION_ID
+from panel_flowdash.ui.home import AskLanding, HomePage
+from panel_flowdash.ui.launcher import Launcher
+from tests.test_agent_tools import _app
+from tests.test_navigation import FakeLocation
+
+CHIPS = [
+    DataChip("duckdb:turbines", "turbines", "Wind"),
+    {"id": "duckdb:sites", "label": "sites", "group": "Wind"},
+    {"id": "csv:prices", "label": "prices"},
+]
+
+
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def ledger(monkeypatch):
+    """A ledger of each test's own, so a Home choice made in one test is not another's."""
+    ledger = UsageLedger()
+    monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+    return ledger
+
+
+@pytest.fixture
+def location():
+    previous = pn.state._location
+    pn.state._location = FakeLocation()
+    try:
+        yield pn.state._location
+    finally:
+        pn.state._location = previous
+
+
+@pytest.fixture
+def store():
+    return MemoryDashboardStore()
+
+
+def _model(prompts: list | None = None) -> FunctionModel:
+    async def stream(messages, info):
+        if prompts is not None:
+            prompts.append(info.instructions or "")
+        yield "ok"
+
+    return FunctionModel(stream_function=stream, model_name="answering")
+
+
+def _answering(prompts: list | None = None):
+    """An Explore agent answering "ok", noting the instructions of each request in *prompts*."""
+    return create_explore_agent(_model(prompts))
+
+
+def _home_app(store, monkeypatch, **params):
+    params.setdefault("home", "explore")
+    params.setdefault("agent", Agent(_model(), deps_type=FlowDashDeps))
+    params.setdefault("explore_agent", _answering())
+    return _app(store, monkeypatch, **params)
+
+
+async def _settle():
+    for _ in range(20):
+        await asyncio.sleep(0.01)
+
+
+class TestChips:
+    def test_chips_are_read_from_chips_and_mappings_and_bad_ones_are_skipped(self, caplog):
+        chips = read_chips([*CHIPS, {"id": ""}, "turbines", CHIPS[0]])
+        assert [c.id for c in chips] == ["duckdb:turbines", "duckdb:sites", "csv:prices"]
+        assert chips[1] == DataChip("duckdb:sites", "sites", "Wind")
+        assert chips[2].group is None
+        assert "not valid" in caplog.text
+
+    def test_a_hook_returning_no_list_offers_no_chips(self, caplog):
+        assert read_chips(None) == []
+        assert read_chips("turbines") == []
+        assert "not a list of chips" in caplog.text
+
+    def test_questions_are_trimmed_deduplicated_and_limited(self):
+        assert read_questions([" A ", "A", "", 3, "B", "C", "D", "E"]) == ["A", "B", "C", "D"]
+        assert read_questions("A") == []
+
+    def test_a_data_action_needs_a_label_and_an_action(self):
+        assert DataAction("Add a file", "/upload").icon == "add"
+        with pytest.raises(ValueError):
+            DataAction("", "/upload")
+        with pytest.raises(TypeError):
+            DataAction("Add", 3)
+
+
+class TestScope:
+    def test_a_chat_keeps_its_scope_in_its_settings(self, store):
+        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        set_chat_scope(chat, [CHIPS[0], DataChip("csv:prices", "prices")])
+        store.save_dashboard(chat)
+        stored = store._load_any(chat.dashboard_id)
+        assert stored.settings[SCOPE_SETTING] == [
+            {"id": "duckdb:turbines", "label": "turbines", "group": "Wind"},
+            {"id": "csv:prices", "label": "prices"},
+        ]
+        assert chat_scope(stored) == [CHIPS[0], DataChip("csv:prices", "prices")]
+        set_chat_scope(stored, [])
+        assert SCOPE_SETTING not in stored.settings
+        assert chat_scope(stored) == []
+
+    def test_a_dashboard_or_nothing_has_no_scope(self, store):
+        assert chat_scope(None) == []
+        assert chat_scope(store.create_dashboard("alice", "Fleet")) == []
+
+    def test_the_instructions_name_the_scope_only_when_there_is_one(self):
+        assert scope_instructions([]) == ""
+        text = scope_instructions([CHIPS[0]])
+        assert "'turbines' (id 'duckdb:turbines', in 'Wind')" in text
+
+    def test_a_chat_is_titled_from_its_question(self):
+        assert chat_title("  How many\nturbines?  ") == "How many turbines?"
+        long = "word " * 40
+        title = chat_title(long)
+        assert len(title) <= 80 and title.endswith("…") and not title.endswith(" …")
+        assert chat_title("   ") == "Untitled chat"
+
+
+class TestOption:
+    def test_launcher_is_the_default_and_leaves_chats_off(self, store, monkeypatch):
+        app = _app(store, monkeypatch)
+        assert app.home == "launcher" and not app.chats
+        assert app._launcher_path() == "/"
+
+    def test_explore_turns_chats_on_and_moves_browse_off_home(self, store, monkeypatch):
+        app = _home_app(store, monkeypatch)
+        assert app.chats
+        assert CHATS_SECTION_ID in [s.id for s in app.sections]
+        assert app._launcher_path() == LAUNCHER_ROUTE
+
+    def test_explore_routes_serve_chats_and_both_launcher_routes(self):
+        routes = FlowDashApp.build_routes(
+            registry={}, store=MemoryDashboardStore(), home="explore"
+        )
+        assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
+
+    def test_the_rail_entry_is_called_browse(self, store, monkeypatch):
+        app = _app(store, monkeypatch)
+        dashboards = next(s for s in app.sections if s.id == "dashboards")
+        assert dashboards.label == "Browse"
+
+
+class TestRoutes:
+    def test_browse_is_served_with_dashboards_as_an_alias(self):
+        assert LAUNCHER_ROUTE == "/browse"
+        assert LAUNCHER_ROUTES == ("/browse", "/dashboards")
+        routes = FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore())
+        assert {"/browse", "/dashboards"} <= set(routes)
+
+    @pytest.mark.parametrize("route", ["browse", "dashboards", "browse/x"])
+    def test_a_section_route_may_not_take_either_launcher_route(self, route):
+        from panel_flowdash.sidebar import SidebarSection
+
+        section = SidebarSection(
+            id="mine", label="Mine", icon="x", route=route, view=lambda c, p: "x"
+        )
+        with pytest.raises(ValueError, match="clashes with the launcher"):
+            FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore(), sections=[section])
+
+    @pytest.mark.parametrize("path", ["/browse", "/dashboards"])
+    async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
+        app = _home_app(store, monkeypatch)
+        location.pathname = path
+        await app._load_page_layout()
+        assert app._launcher is not None and app._home_page is None
+        assert app._on_launcher()
+
+    async def test_plain_home_shows_the_launcher(self, store, monkeypatch, location):
+        app = _app(store, monkeypatch)
+        assert app._home_content("/") is app._build_launcher()
+
+    async def test_explore_home_shows_the_switch(self, store, monkeypatch, location):
+        app = _home_app(store, monkeypatch)
+        home = app._home_content("/")
+        assert isinstance(home, HomePage)
+        assert app._home_content("/") is home
+        assert isinstance(app._home_content("/browse"), Launcher)
+
+
+class TestSwitch:
+    async def test_ask_is_the_default_and_browse_shows_the_launcher(
+        self, store, monkeypatch, location
+    ):
+        app = _home_app(store, monkeypatch)
+        home = HomePage(app)
+        assert home.choice == "ask"
+        assert isinstance(home.ask, AskLanding)
+        assert home._body.objects == [home.ask.__panel__()]
+        home.switch.value = "browse"
+        assert home.choice == "browse"
+        assert home._body.objects == [app._launcher.__panel__()]
+
+    async def test_the_choice_is_remembered_per_person(self, store, monkeypatch, location, ledger):
+        app = _home_app(store, monkeypatch)
+        HomePage(app).switch.value = "browse"
+        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
+        assert HomePage(_home_app(store, monkeypatch)).choice == "browse"
+        other = _home_app(store, monkeypatch, user="bob")
+        assert HomePage(other).choice == "ask"
+
+    def test_a_visit_keeps_the_preferences(self, tmp_path):
+        ledger = UsageLedger(tmp_path / "usage.json")
+        ledger.set_preference("alice", HOME_PREFERENCE, "browse")
+        ledger.see("alice", ["staff"])
+        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
+        assert ledger.people()["alice"]["groups"] == ["staff"]
+        assert ledger.preference("bob", HOME_PREFERENCE, "ask") == "ask"
+
+
+class TestLanding:
+    async def test_no_hooks_show_no_chips_and_no_suggestions(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch))
+        assert landing.chips == [] and not landing._chip_row.visible
+        assert landing.suggestions == [] and not landing._suggestion_list.visible
+        assert not landing.composer.disabled
+
+    async def test_chips_from_the_hook_are_shown_grouped(self, store, monkeypatch, location):
+        seen = []
+
+        def chips(identity):
+            seen.append(identity.user)
+            return CHIPS
+
+        app = _home_app(
+            store, monkeypatch, data_chips=chips, add_data=DataAction("Add a file", "/upload")
+        )
+        landing = AskLanding(app)
+        assert seen == ["alice"]
+        assert [c.label for c in landing.chips] == ["turbines", "sites", "prices"]
+        labels = [getattr(o, "label", None) or o.object for o in landing._chip_row.objects]
+        assert labels == ["Wind", "turbines", "sites", "prices", "Add a file"]
+        app.data_chips = lambda _i: [CHIPS[0], CHIPS[2], DataChip("x:y", "farms", "Wind")]
+        landing.load_chips()
+        labels = [getattr(o, "label", None) or o.object for o in landing._chip_row.objects]
+        assert labels == ["Wind", "turbines", "farms", "prices", "Add a file"]
+
+    async def test_picking_chips_asks_for_suggestions_again(self, store, monkeypatch, location):
+        asked = []
+
+        def suggest(chips):
+            asked.append([c.id for c in chips])
+            return [f"About {', '.join(c.label for c in chips) or 'everything'}?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        assert landing.suggestions == ["About everything?"]
+        landing.toggle("duckdb:sites")
+        assert landing.suggestions == ["About sites?"]
+        assert landing._chip_widgets["duckdb:sites"].variant == "filled"
+        landing.toggle("duckdb:sites")
+        assert asked == [[], ["duckdb:sites"], []]
+        assert landing._chip_widgets["duckdb:sites"].variant == "outlined"
+
+    async def test_an_async_suggestion_hook_is_awaited(self, store, monkeypatch, location):
+        async def suggest(chips):
+            await asyncio.sleep(0)
+            return ["What changed?"]
+
+        landing = AskLanding(_home_app(store, monkeypatch, suggest_questions=suggest))
+        await _settle()
+        assert landing.suggestions == ["What changed?"]
+        assert [b.label for b in landing._suggestion_list.objects] == ["What changed?"]
+
+    async def test_a_failing_hook_offers_nothing(self, store, monkeypatch, location):
+        def broken(*_args):
+            raise RuntimeError("boom")
+
+        landing = AskLanding(
+            _home_app(store, monkeypatch, data_chips=broken, suggest_questions=broken)
+        )
+        assert landing.chips == [] and landing.suggestions == []
+
+    async def test_recent_chats_are_the_persons_newest_five(self, store, monkeypatch, location):
+        for i in range(6):
+            store.create_dashboard("alice", f"Chat {i}", kind=CHAT_KIND)
+        store.create_dashboard("alice", "Fleet")
+        store.create_dashboard("bob", "Theirs", kind=CHAT_KIND)
+        landing = AskLanding(_home_app(store, monkeypatch))
+        labels = [item["label"] for item in landing._recent.items]
+        assert len(labels) == 5
+        assert "Fleet" not in labels and "Theirs" not in labels
+
+    async def test_without_an_explore_agent_asking_is_off(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, explore_agent=False))
+        assert landing.composer.disabled
+        assert landing._no_model.visible
+        assert not landing.ask("Anything?")
+        assert store.list_dashboards("alice", CHAT_KIND) == []
+
+
+class TestAsking:
+    async def test_asking_makes_a_scoped_chat_and_asks_on_its_explore_view(
+        self, store, monkeypatch, location
+    ):
+        prompts: list[str] = []
+        app = _home_app(
+            store,
+            monkeypatch,
+            explore_agent=_answering(prompts),
+            data_chips=lambda _i: CHIPS,
+        )
+        landing = AskLanding(app)
+        landing.toggle("duckdb:turbines")
+        assert landing.ask("  How many turbines are there?  ")
+        (chat,) = store.list_dashboards("alice", CHAT_KIND)
+        assert chat.title == "How many turbines are there?"
+        assert chat_scope(store._load_any(chat.dashboard_id)) == [CHIPS[0]]
+        assert location.pathname == f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}"
+        await _settle()
+        app._load_dashboard_sync(chat.dashboard_id)
+        assert app._editor.explore
+        runner = app._agent_session.explore_runner
+        for _ in range(100):
+            if prompts and not runner.state.running:
+                break
+            await asyncio.sleep(0.02)
+        questions = [m.content for m in runner.state.items if getattr(m, "role", None) == "user"]
+        assert questions == ["How many turbines are there?"]
+        assert "The open chat is 'How many turbines are there?'" in prompts[0]
+        assert "'turbines' (id 'duckdb:turbines', in 'Wind')" in prompts[0]
+        assert app._home_question is None
+
+    async def test_asking_twice_before_the_page_changes_makes_one_chat(
+        self, store, monkeypatch, location
+    ):
+        app = _home_app(store, monkeypatch, suggest_questions=lambda _c: ["What changed?"])
+        page = HomePage(app)
+        landing = page.ask
+        assert landing.ask("What changed?")
+        assert not landing.ask("What changed?")
+        assert len(store.list_dashboards("alice", CHAT_KIND)) == 1
+        assert landing.composer.disabled
+        assert all(b.disabled for b in landing._suggestion_list.objects)
+        page.refresh()
+        assert not landing.composer.disabled
+        assert not any(b.disabled for b in landing._suggestion_list.objects)
+        assert landing.ask("And before?")
+        assert len(store.list_dashboards("alice", CHAT_KIND)) == 2
+
+    async def test_showing_home_again_loads_chips_added_since(self, store, monkeypatch, location):
+        chips = [CHIPS[0]]
+        page = HomePage(_home_app(store, monkeypatch, data_chips=lambda _i: list(chips)))
+        assert [c.id for c in page.ask.chips] == ["duckdb:turbines"]
+        chips.append(CHIPS[1])
+        page.refresh()
+        assert [c.id for c in page.ask.chips] == ["duckdb:turbines", "duckdb:sites"]
+
+    async def test_an_empty_question_starts_nothing(self, store, monkeypatch, location):
+        app = _home_app(store, monkeypatch)
+        assert not app._ask_from_home("   ")
+        assert store.list_dashboards("alice", CHAT_KIND) == []
+
+    async def test_a_dashboard_tells_the_agent_no_scope(self, store, monkeypatch):
+        prompts: list[str] = []
+        model = store.create_dashboard("alice", "Fleet")
+        app = _home_app(store, monkeypatch, explore_agent=_answering(prompts))
+        app._load_dashboard_sync(model.dashboard_id)
+        await app._agent_session.explore_runner.run("Anything?")
+        assert "The open dashboard is 'Fleet'." in prompts[0]
+        assert "This chat is about" not in prompts[0]
+
+    async def test_the_deps_expose_the_open_chats_scope(self, store, monkeypatch, location):
+        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        set_chat_scope(chat, [CHIPS[0]])
+        store.save_dashboard(chat)
+        app = _home_app(store, monkeypatch)
+        app._load_dashboard_sync(chat.dashboard_id)
+        assert app._agent_session.explore_runner.deps.scope == [CHIPS[0]]

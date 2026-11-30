@@ -119,7 +119,7 @@ def test_leaving_for_another_page_asks(page, entry):
     if entry == "rail":
         page.get_by_role("button", name="Components", exact=True).click()
     elif entry == "breadcrumb":
-        page.get_by_role("button", name="Dashboards", exact=True).last.click()
+        page.get_by_role("button", name="Browse", exact=True).last.click()
     else:
         _palette(page, "All dashboards").press("Enter")
 

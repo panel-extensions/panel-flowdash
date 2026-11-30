@@ -618,13 +618,42 @@ class UsageLedger:
         try:
             with self._lock():
                 data = self._read()
-                data.setdefault("people", {})[user] = {
+                people = data.setdefault("people", {})
+                known = people.get(user)
+                # The person's preferences, e.g. which Home page they last chose, stay.
+                people[user] = {
+                    **(known if isinstance(known, dict) else {}),
                     "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
                     "groups": sorted(groups),
                 }
                 self._write(data)
         except OSError as exc:
             logger.warning("Could not record a visit: %s", exc)
+
+    def preference(self, user: str, key: str, default: t.Any = None) -> t.Any:
+        """Return what *user* last chose for *key*, e.g. ``"home"``, else *default*."""
+        person = self.people().get(user)
+        preferences = person.get("preferences") if isinstance(person, dict) else None
+        if not isinstance(preferences, dict):
+            return default
+        return preferences.get(key, default)
+
+    def set_preference(self, user: str, key: str, value: t.Any) -> None:
+        """Remember *value* as what *user* chose for *key*, kept with their record of visits."""
+        try:
+            with self._lock():
+                data = self._read()
+                people = data.setdefault("people", {})
+                person = people.get(user)
+                if not isinstance(person, dict):
+                    person = people[user] = {}
+                preferences = person.get("preferences")
+                if not isinstance(preferences, dict):
+                    preferences = person["preferences"] = {}
+                preferences[key] = value
+                self._write(data)
+        except OSError as exc:
+            logger.warning("Could not remember a choice of %s: %s", user, exc)
 
     def _locked_read(self) -> dict[str, t.Any]:
         try:
