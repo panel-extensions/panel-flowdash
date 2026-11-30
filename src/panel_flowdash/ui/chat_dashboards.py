@@ -32,8 +32,8 @@ def _target_options(targets: list[DashboardModel], user: str | None) -> dict[str
     options = {"New dashboard": NEW_DASHBOARD}
     for model in targets:
         label = model.title if model.user_id == user else f"{model.title} ({model.user_id})"
-        while label in options:
-            label = f"{label} "
+        if label in options:
+            label = f"{label} [{model.dashboard_id[:8]}]"
         options[label] = model.dashboard_id
     return options
 
@@ -140,11 +140,15 @@ class _ChatDialog(Viewer):
             self._open_dashboard(self._done)
 
     async def submit(self):
+        # A second click, or Enter and a click, lands before the first copy finishes.
+        if self.confirm.loading or self._done is not None:
+            return
+        self.confirm.loading = True
         ops = self._ops()
         if ops is None:
             self._fail("Nothing can be added from here.")
+            self.confirm.loading = False
             return
-        self.confirm.loading = True
         try:
             await self._copy(ops)
         except (PermissionError, ValueError) as exc:
@@ -195,7 +199,7 @@ class AddTargetDialog(_ChatDialog):
         targets = ops.add_targets()
         user = ops.dashboard.editor.user
         options = _target_options(targets, user)
-        last = ops.last_target()
+        last = ops.last_target(targets)
         self.target.param.update(options=options, value=last or NEW_DASHBOARD)
         self.title.value = question or node
         self._on_target()
@@ -255,8 +259,8 @@ class MakeDashboardDialog(_ChatDialog):
         options = {}
         for key, answer in self._answers.items():
             label = f"{answer.title}: {answer.question}" if answer.question else answer.title
-            while label in options:
-                label = f"{label} "
+            if label in options:
+                label = f"{label} ({answer.node})"
             options[label] = key
         added = [key for key, a in self._answers.items() if a.added_to is not None]
         self.picked.param.update(options=options, value=added or list(self._answers))

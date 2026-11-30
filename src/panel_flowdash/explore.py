@@ -275,6 +275,8 @@ class ExploreFeed(Viewer):
         )
         self._make.on_click(lambda _event: self.make_dashboard())
         self._made = pn.Row(margin=0, css_classes=["explore-made-dashboards"])
+        # The dashboards made from the open chat, by its id, looked up again only after a copy.
+        self._made_models: tuple[str | None, list] | None = None
         self._chat_bar = pn.Row(
             self._made,
             pn.layout.HSpacer(),
@@ -288,6 +290,7 @@ class ExploreFeed(Viewer):
 
     def _on_dashboard(self, *_events):
         self._first = None
+        self._made_models = None
         self._schedule()
 
     def show_earlier(self):
@@ -1287,6 +1290,8 @@ class ExploreFeed(Viewer):
         dashboard to add the answer to instead.
         """
         if self._in_chat() and exploration is not None and node is not None:
+            if self.editor.read_only:
+                return "This chat is read-only here."
             record = self._answer_record((exploration, node))
             self.add_target.offer(exploration, node, record.question if record else None)
             return "Pick the dashboard to add it to."
@@ -1355,6 +1360,7 @@ class ExploreFeed(Viewer):
             self._open_dashboard(dashboard_id)
 
     def _after_copy(self):
+        self._made_models = None
         self.refresh()
         if self._copied is not None:
             self._copied()
@@ -1367,7 +1373,12 @@ class ExploreFeed(Viewer):
     def _refresh_chat_bar(self):
         in_chat = self._in_chat() and self.explorations is not None
         self._make.visible = in_chat and not self.editor.read_only
-        made = self.explorations.made_dashboards() if in_chat else []
+        made = []
+        if in_chat:
+            key = self._dashboard_id()
+            if self._made_models is None or self._made_models[0] != key:
+                self._made_models = (key, self.explorations.made_dashboards())
+            made = self._made_models[1]
         buttons = []
         for model in made:
             button = pmui.Button(

@@ -1,5 +1,7 @@
 """A chat's answers added to other dashboards, and dashboards made from a chat."""
 
+import asyncio
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -9,6 +11,7 @@ from pydantic_ai import Agent
 from panel_flowdash import MemoryDashboardStore
 from panel_flowdash.agent.exploration import OperationError
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.auth import Identity
 from panel_flowdash.dashboard_store import CHAT_KIND, DashboardItem, Permission
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING
 
@@ -56,7 +59,7 @@ def _nodes(model):
     return sorted(item.instance_id for item in model.items)
 
 
-async def test_the_targets_are_recent_editable_dashboards_with_the_last_pick_first(
+async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_first(
     store, monkeypatch
 ):
     older = store.create_dashboard("alice", "Older")
@@ -69,7 +72,7 @@ async def test_the_targets_are_recent_editable_dashboards_with_the_last_pick_fir
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
     titles = [m.title for m in ops.add_targets()]
-    assert titles[:3] == ["Newer", "Shared with me", "Older"]
+    assert titles[:3] == ["Newer", "Older", "Shared with me"]
     assert "Bob's only" not in titles and "Other chat" not in titles
     assert "Wind speeds" not in titles
     assert ops.last_target() is None
@@ -323,3 +326,54 @@ async def test_a_chat_without_answers_has_nothing_to_make_a_dashboard_from(store
     feed.shown = True
     feed.make_dashboard()
     assert feed.maker.empty.visible and feed.maker.confirm.disabled
+
+
+async def test_an_admin_is_offered_their_own_and_shared_dashboards_not_everyones(
+    store, monkeypatch
+):
+    shared = store.create_dashboard("bob", "Shared")
+    shared.permission = Permission(allow_edit_users=frozenset({"alice"}))
+    store.save_dashboard(shared)
+    bobs = store.create_dashboard("bob", "Bob's only")
+    store.create_dashboard("alice", "Mine")
+    app, run = await _chat(store, monkeypatch)
+    app._identity = Identity(user="alice", oauth_user="alice", groups=frozenset({"admins"}))
+    monkeypatch.setattr(app, "_session_admin_groups", lambda: frozenset({"admins"}))
+    ops = app._agent_session.explorations
+    assert [m.title for m in ops.add_targets()] == ["Mine", "Shared"]
+    # Picked by id, an admin may still add to any dashboard.
+    model, _ = await ops.add_to_other(run, "twice", bobs.dashboard_id)
+    assert _nodes(store._load_any(model.dashboard_id)) == ["n", "twice"]
+    # Without an identity, only the person's own dashboards are offered.
+    ops.identity = None
+    assert [m.title for m in ops.add_targets()] == ["Mine"]
+
+
+async def test_a_read_only_chat_copies_nothing(store, monkeypatch):
+    mine = store.create_dashboard("alice", "Mine")
+    app, run, feed, _ = await _feed(store, monkeypatch)
+    placement = feed._placement(_card(feed, run, "twice"))
+    app._editor.read_only = True
+    ops = app._agent_session.explorations
+    with pytest.raises(PermissionError):
+        await ops.add_to_other(run, "twice", mine.dashboard_id)
+    with pytest.raises(PermissionError):
+        await ops.make_dashboard([(run, "twice")])
+    assert await feed.actions.invoke("add_to_dashboard", placement) == (
+        "This chat is read-only here."
+    )
+    assert not feed.add_target.dialog.open
+    chat = store._load_any(app._editor.dashboard.dashboard_id)
+    assert ADD_TARGET_SETTING not in chat.settings and MADE_SETTING not in chat.settings
+    assert store._load_any(mine.dashboard_id).items == []
+
+
+async def test_a_double_click_on_add_makes_one_dashboard(store, monkeypatch):
+    _, run, feed, _ = await _feed(store, monkeypatch)
+    await feed.actions.invoke("add_to_dashboard", feed._placement(_card(feed, run, "twice")))
+    dialog = feed.add_target
+    dialog.title.value = "Gusts"
+    await asyncio.gather(dialog.submit(), dialog.submit())
+    assert [m.title for m in store.all_dashboards() if m.title.startswith("Gusts")] == ["Gusts"]
+    chat = store._load_any(feed.editor.dashboard.dashboard_id)
+    assert chat.settings[ADD_TARGET_SETTING] is not None

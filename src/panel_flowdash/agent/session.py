@@ -160,7 +160,9 @@ class AgentSession:
         self.explore_runner = None
         self.explorations = None
         if explore_agent is not None:
-            self.explorations = ExplorationOps(self.ops)
+            self.explorations = ExplorationOps(
+                self.ops, identity=lambda: getattr(app, "_identity", None)
+            )
             self.explore_runner = _ExploreRunner(
                 self,
                 explore_agent,

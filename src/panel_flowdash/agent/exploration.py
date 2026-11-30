@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 import panel as pn
 import param
 
+from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.dashboard_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
@@ -45,6 +46,7 @@ from .ops import DashboardOps, NothingChanged, OperationError
 from .yaml_format import node_names
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.auth import Identity
     from panel_flowdash.dashboard_store import DashboardModel
     from panel_flowdash.editor import FlowDash
 
@@ -464,8 +466,10 @@ class ExplorationOps(DashboardOps):
         *,
         freeze_answers: bool | None = None,
         allow_source: t.Callable[[str, dict[str, t.Any]], bool] | None = None,
+        identity: t.Callable[[], Identity | None] | None = None,
     ):
         self.dashboard = dashboard
+        self.identity = identity
         self.freeze_answers = self.FREEZE_ANSWERS if freeze_answers is None else freeze_answers
         self.allow_source = allow_source or (lambda _component, config: not config)
         self.last_check = CheckResult()
@@ -1085,6 +1089,16 @@ class ExplorationOps(DashboardOps):
         current = self.dashboard.editor.dashboard
         return current if current is not None and current.kind == CHAT_KIND else None
 
+    def _editable_chat(self) -> DashboardModel | None:
+        """Return the open chat, raising PermissionError when this session may not change it."""
+        chat = self._chat()
+        editor = self.dashboard.editor
+        if chat is not None and (
+            editor.read_only or not editor._dashboard_authorized(chat, "edit")
+        ):
+            raise PermissionError("This chat is read-only here, so nothing was copied from it.")
+        return chat
+
     def _may_add_to(self, model: DashboardModel) -> bool:
         editor = self.dashboard.editor
         return (
@@ -1093,26 +1107,57 @@ class ExplorationOps(DashboardOps):
             and editor._dashboard_authorized(model, "edit")
         )
 
+    def _own(self, model: DashboardModel) -> bool:
+        identity = self.identity() if self.identity is not None else None
+        if identity is None:
+            return model.owner == self.dashboard.editor.user
+        return model.owner in identity.user_names
+
+    def _offered(self, model: DashboardModel) -> bool:
+        """Whether a dashboard the person may add to is theirs or shared with them to edit.
+
+        A dashboard editable only through administrator rights is not
+        offered, and without an identity only the person's own dashboards are.
+        """
+        if self._own(model):
+            return True
+        identity = self.identity() if self.identity is not None else None
+        return identity is not None and can_edit(
+            model.permission, identity, model.owner, frozenset()
+        )
+
     def add_targets(self, limit: int = RECENT_TARGETS) -> list[DashboardModel]:
         """Return the dashboards the open chat offers to add an answer to.
 
-        These are the person's most recently changed dashboards they may
-        edit, at most *limit*, with the one the chat last added to first.
+        These are the person's most recently changed dashboards, then the
+        ones shared with them to edit, at most *limit*, with the one the
+        chat last added to first.
         """
         store = self.dashboard.editor.store
         chat = self._chat()
         if store is None or chat is None:
             return []
-        models = [m for m in store.all_dashboards(DASHBOARD_KIND) if self._may_add_to(m)]
+        models = [
+            m
+            for m in store.all_dashboards(DASHBOARD_KIND)
+            if self._may_add_to(m) and self._offered(m)
+        ]
         last = chat.settings.get(ADD_TARGET_SETTING)
-        models.sort(key=lambda m: m.dashboard_id != last)
+        models.sort(key=lambda m: (m.dashboard_id != last, not self._own(m)))
         return models[:limit]
 
-    def last_target(self) -> str | None:
-        """Return the dashboard the open chat last added an answer to, while it is a target."""
+    def last_target(self, targets: list[DashboardModel] | None = None) -> str | None:
+        """Return the dashboard the open chat last added an answer to, while it is a target.
+
+        *targets* are the chat's :meth:`add_targets`, if already fetched.
+        """
         chat = self._chat()
         last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
-        return last if last in {m.dashboard_id for m in self.add_targets()} else None
+        if last is None:
+            return None
+        if targets is None:
+            targets = self.add_targets()
+        return last if last in {m.dashboard_id for m in targets} else None
 
     def made_dashboards(self) -> list[DashboardModel]:
         """Return the dashboards made from the open chat that are still there to open."""
@@ -1164,7 +1209,7 @@ class ExplorationOps(DashboardOps):
         PermissionError
             If the person may not edit the dashboard.
         """
-        chat = self._chat()
+        chat = self._editable_chat()
         if chat is None:
             raise OperationError("Only a chat's answers are added to another dashboard.")
         answer = self._chat_answer(chat, run, node)
@@ -1184,7 +1229,7 @@ class ExplorationOps(DashboardOps):
         out like the agent lays out a dashboard. The chat stays as it is and
         lists the dashboard as made from it.
         """
-        chat = self._chat()
+        chat = self._editable_chat()
         if chat is None:
             raise OperationError("Only a chat makes a dashboard from its answers.")
         if not answers:
@@ -1240,7 +1285,9 @@ class ExplorationOps(DashboardOps):
         else:
             model = store._load_any(dashboard_id)
             if model is None or not self._may_add_to(model):
-                raise PermissionError("You may not edit that dashboard, so nothing was added to it.")
+                raise PermissionError(
+                    "You may not edit that dashboard, so nothing was added to it."
+                )
         scratch = self.dashboard._scratch_editor()
         scratch.store = store
         try:
@@ -1264,7 +1311,7 @@ class ExplorationOps(DashboardOps):
             raise
         finally:
             scratch.dispose()
-        for answer, name in zip(answers, names, strict=True):
+        for answer in answers:
             answer.added_to, answer.added_to_title = saved.dashboard_id, saved.title
         return saved, names
 
