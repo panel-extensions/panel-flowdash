@@ -77,7 +77,7 @@ def test_separator_and_switcher_arrow_are_centred_on_the_text(
 
     header = page.locator("header")
     switcher = header.get_by_role("button", name=title).filter(visible=True).first
-    crumb = header.get_by_role("button", name=re.compile("^Dashboards$")).filter(visible=True)
+    crumb = header.get_by_role("button", name=re.compile("^Browse$")).filter(visible=True)
     separator = header.get_by_text(
         "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}", exact=True
     ).filter(visible=True)
