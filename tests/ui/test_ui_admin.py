@@ -375,7 +375,7 @@ def _fits(page):
     try:
         wait_until(lambda: past_right_edge(page, TABLES) == [], page)
     except TimeoutError:
-        pass
+        pass  # The assert below fails with the elements that still overflow.
     assert past_right_edge(page, TABLES) == []
 
 
@@ -398,12 +398,33 @@ def test_every_admin_section_fits_a_phone(page, tmp_path, section):
         _fits(page)
 
 
-def test_the_component_drawer_fits_a_phone(page, tmp_path):
-    page.set_viewport_size({"width": PHONE, "height": 844})
-    _serve(page, tmp_path, suffix="/admin/components", registry=REGISTRY)
+def _open_component_drawer(page):
     page.locator(".flowdash-admin-row-views-turbine-map").get_by_text("Turbine Map").click()
-    drawer = page.locator(".flowdash-admin-component-drawer")
-    expect(drawer).to_contain_text("Views/turbine_map")
+
+
+@pytest.mark.parametrize(
+    "section, open_drawer, drawer_class",
+    [
+        ("components", _open_component_drawer, "flowdash-admin-component-drawer"),
+        (
+            "ai",
+            lambda page: page.get_by_role("button", name="Add model").click(),
+            "flowdash-admin-model-drawer",
+        ),
+        (
+            "mcp",
+            lambda page: page.locator(".flowdash-mcp-add").click(),
+            "flowdash-admin-mcp-drawer",
+        ),
+    ],
+    ids=["component", "model", "mcp"],
+)
+def test_every_admin_drawer_fits_a_phone(page, tmp_path, section, open_drawer, drawer_class):
+    page.set_viewport_size({"width": PHONE, "height": 844})
+    _serve(page, tmp_path, suffix=f"/admin/{section}", registry=REGISTRY)
+    open_drawer(page)
+    drawer = page.locator(f".{drawer_class}")
+    expect(drawer).to_be_visible()
     _fits(page)
     box = drawer.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE + 1

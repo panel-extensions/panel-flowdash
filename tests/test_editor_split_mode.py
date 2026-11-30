@@ -175,6 +175,17 @@ class TestFittingAfterAnAgentRequest:
         editor.end_agent_turns()
         assert fits == []
 
+    async def test_nodes_added_by_hand_before_the_request_keep_the_viewport(self, editor, fits):
+        editor.mode = "wiring"
+        editor.add_component(MAP, position=(0, 0))
+        editor.end_agent_turns()
+        fits.clear()
+        chart_id = editor.add_component(CHART, position=(400, 0))
+        editor.end_turn()
+        editor.set_default(chart_id, {})
+        editor.end_agent_turns()
+        assert fits == []
+
     async def test_with_the_grid_on_screen_the_fit_waits_for_the_canvas(self, editor, fits):
         editor.mode = "dashboard"
         editor.add_component(MAP, position=(0, 0))

@@ -125,6 +125,8 @@ def field_size(width: int) -> dict[str, t.Any]:
 
 # The narrowest a share of the table's width gets before the table scrolls inside its box.
 _MIN_FR_WIDTH = 56
+_ROW_GAP = 12
+_ROW_PAD_X = 12
 
 _HEADER_SX = {"fontWeight": 500, "fontSize": "0.875rem", "letterSpacing": "0.15px"}
 
@@ -192,15 +194,22 @@ class Table(pn.viewable.Viewer):
         )
 
     def _min_width(self) -> int:
+        """Return the width the row needs before it scrolls.
+
+        That is its px columns, each fr column at its minimum, the gaps and the
+        padding. Other widths (auto, minmax) add nothing.
+        """
         widths = [w for _, w in self._columns]
         fixed = sum(float(w[:-2]) for w in widths if w.endswith("px"))
         shares = sum(float(w[:-2]) for w in widths if w.endswith("fr"))
-        return round(fixed + shares * _MIN_FR_WIDTH + 12 * (len(widths) - 1) + 24)
+        return round(
+            fixed + shares * _MIN_FR_WIDTH + _ROW_GAP * (len(widths) - 1) + 2 * _ROW_PAD_X
+        )
 
     def _row_styles(self, header: bool = False) -> dict[str, str]:
         return {
-            "gap": "12px",
-            "padding": "10px 12px" if not header else "14px 12px",
+            "gap": f"{_ROW_GAP}px",
+            "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
             "align-items": "center",
             "border-bottom": "1px solid var(--mui-palette-divider)",
             "width": "100%",

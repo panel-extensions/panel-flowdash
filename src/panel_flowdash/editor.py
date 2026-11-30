@@ -1924,8 +1924,10 @@ class FlowDash(Viewer):
         self._tile_releases: dict[str, dict[str, t.Any]] = {}
         # Set when the editor moved nodes, so the canvas fits them once the agent's request ends.
         self._fit_pending = False
-        # The nodes on the canvas when it was last fitted or opened: a request that
-        # adds or removes nodes fits the canvas when it ends, as one that moves them does.
+        # The nodes on the canvas when the person last sent a request, or when it was
+        # last fitted or opened: a request that adds or removes nodes fits the canvas
+        # when it ends, as one that moves them does, and nodes the person added or
+        # removed by hand before the request don't count as the request's.
         self._fitted_nodes: frozenset[str] = frozenset()
         # While an agent request runs, the tiles it adds wait here to be laid out once it ends.
         self._deferred_tiles: set[str] | None = None
@@ -7035,6 +7037,7 @@ class FlowDash(Viewer):
         request form separate turns.
         """
         self._turn_log.end_user_turn()
+        self._fitted_nodes = self._canvas_node_ids()
 
     def end_agent_turns(self, run_id: str | None = None):
         """End the turns of the agent's requests, so the next request's edits start a new turn.
