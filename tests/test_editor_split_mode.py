@@ -144,9 +144,44 @@ class TestSplitTab:
         monkeypatch.setattr(editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
         editor.mode = "split"
         editor._split_view.events._handle_msg({"type": "resize"})
-        assert fits == [((), {})]
+        fit = ((), {"max_zoom": 1})
+        assert fits == [fit]
         editor._split_view.split.sizes = (40.0, 60.0)
-        assert fits == [((), {}), ((), {})]
+        assert fits == [fit, fit]
+
+
+class TestFittingAfterAnAgentRequest:
+    @pytest.fixture
+    def fits(self, editor, monkeypatch):
+        fits = []
+        monkeypatch.setattr(editor._flow, "fit_view", lambda *a, **k: fits.append((a, k)))
+        return fits
+
+    async def test_a_request_that_adds_nodes_fits_the_canvas_never_past_100_percent(
+        self, editor, fits
+    ):
+        editor.mode = "wiring"
+        editor.add_component(MAP, position=(0, 0))
+        editor.add_component(CHART, position=(400, 0))
+        editor.end_agent_turns()
+        assert fits == [((), {"max_zoom": 1})]
+
+    async def test_a_request_that_leaves_the_nodes_be_keeps_the_viewport(self, editor, fits):
+        editor.mode = "wiring"
+        map_id = editor.add_component(MAP, position=(0, 0))
+        editor.end_agent_turns()
+        fits.clear()
+        editor.set_default(map_id, {})
+        editor.end_agent_turns()
+        assert fits == []
+
+    async def test_with_the_grid_on_screen_the_fit_waits_for_the_canvas(self, editor, fits):
+        editor.mode = "dashboard"
+        editor.add_component(MAP, position=(0, 0))
+        editor.end_agent_turns()
+        assert fits == []
+        editor.mode = "wiring"
+        assert fits == [((), {"max_zoom": 1})]
 
 
 class TestRevealingTheNodeOfAClickedTile:
