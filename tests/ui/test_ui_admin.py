@@ -9,6 +9,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryDashboardStore, register
 from panel_flowdash.admin import access
+from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
@@ -428,3 +429,31 @@ def test_every_admin_drawer_fits_a_phone(page, tmp_path, section, open_drawer, d
     _fits(page)
     box = drawer.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= PHONE + 1
+
+
+def test_an_admin_s_first_visit_to_a_new_project_opens_the_setup_wizard(page, tmp_path):
+    _serve(page, tmp_path, suffix="/")
+    wait_until(lambda: urlparse(page.url).path == "/admin/setup", page)
+    expect(page.locator(".flowdash-wizard-content")).to_be_visible()
+    page.goto(page.url.split("/admin")[0] + "/")
+    expect(_rail(page, "Admin")).to_be_visible()
+    page.wait_for_timeout(500)
+    assert urlparse(page.url).path == "/"
+
+
+def test_the_model_drawer_saves_a_per_person_limit(page, tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\n"
+        "ai:\n  models:\n    - id: openai:gpt-6-luna\n      label: Luna\n"
+    )
+    ledger_for(tmp_path).add("openai:gpt-6-luna", 3.0, user="ana")
+    _serve(page, tmp_path, suffix="/admin/ai", admin=False)
+    page.locator(".flowdash-admin-model-name").get_by_text("Luna").click()
+    drawer = page.locator(".flowdash-admin-model-drawer")
+    expect(drawer).to_contain_text("most by ana ($3.00)")
+    drawer.get_by_label("Per person, monthly ($)").fill("2")
+    drawer.get_by_role("button", name="Save").click()
+    expect(drawer).not_to_be_visible()
+    expect(page.locator(".flowdash-admin-models")).to_contain_text("$2.00 per person")
+    (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
+    assert model["person_limit"] == 2.0

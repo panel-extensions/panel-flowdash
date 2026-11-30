@@ -361,14 +361,24 @@ class AgentSession:
     def plan_request(self, target: t.Any) -> tuple[str | None, dict[str, t.Any], str | None]:
         """Return the model id a request picked as *target* runs with, its run arguments and a note.
 
-        A model over its monthly limit gives way to its fallback, noted for
-        the person; the id is None when the request is refused.
+        A model over its monthly limit, or over the person's own limit on
+        it, gives way to its fallback, noted for the person; the id is None
+        when the request is refused.
         """
         picked = self.model_id(target)
         if picked is None or not self.entries:
             return picked, {}, None
-        spent = self.ledger.spent if self.ledger is not None else (lambda _model: 0.0)
-        chosen, note = select_model(self.entries, picked, spent)
+        ledger = self.ledger
+        if ledger is None:
+            chosen, note = select_model(self.entries, picked, lambda _model: 0.0)
+        else:
+            user = self.app._user_id
+            chosen, note = select_model(
+                self.entries,
+                picked,
+                ledger.spent,
+                lambda model_id: ledger.person_spent(model_id, user),
+            )
         if chosen is None:
             return None, {}, note
         kwargs: dict[str, t.Any] = {}
@@ -384,13 +394,13 @@ class AgentSession:
         return chosen, kwargs, note
 
     def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
-        """Count the cost of run *run_id* against *model_id*'s monthly spend."""
+        """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
         if model_id is None or self.ledger is None:
             return
         run = runner.state.runs.get(run_id)
         if run is None:
             return
-        self.ledger.add(model_id, run.cost_usd)
+        self.ledger.add(model_id, run.cost_usd, user=self.app._user_id)
 
     def _on_explore(self, *events):
         """Open the drawer as Ask in edit mode, close it while the feed is Ask, and bring back a pending approval."""

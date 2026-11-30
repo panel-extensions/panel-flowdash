@@ -1,10 +1,12 @@
 """Tests of the setup wizard at /admin/setup."""
 
+import asyncio
 import getpass
 import json
 import logging
 from types import SimpleNamespace
 
+import panel as pn
 import panel_material_ui as pmui
 import pytest
 
@@ -57,6 +59,11 @@ def _app(tmp_path, **params):
     return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryDashboardStore(), **params)
 
 
+def _at(monkeypatch, pathname):
+    """Make ``pn.state.location`` a browser at *pathname*."""
+    monkeypatch.setattr(type(pn.state), "location", SimpleNamespace(pathname=pathname, search=""))
+
+
 def _wizard(app) -> SetupWizard:
     return app._admin_view(f"{ADMIN_ROUTE}/setup")
 
@@ -99,6 +106,44 @@ class TestFirstVisit:
         assert project_is_new(project)
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [ana]\n  autosave: false\n")
         assert not project_is_new(project)
+
+    def test_an_admin_s_first_visit_to_a_new_project_opens_the_wizard(
+        self, tmp_path, sections, monkeypatch
+    ):
+        app = _app(tmp_path)
+        assert app._is_admin and app._wizard_due
+        visited = []
+        app._navigate_to = visited.append
+        _at(monkeypatch, "/")
+        asyncio.run(app._load_page_layout())
+        assert visited == ["/admin/setup"] and not app._wizard_due
+
+    def test_the_wizard_opens_only_on_the_first_visit(self, tmp_path, sections):
+        ai_module.ledger_for(tmp_path).see(getpass.getuser())
+        assert not _app(tmp_path)._wizard_due
+
+    def test_a_first_visit_to_a_set_up_project_opens_no_wizard(self, tmp_path, sections):
+        (tmp_path / PROJECT_FILE).write_text("theme:\n  title: Wind\n")
+        assert not _app(tmp_path)._wizard_due
+
+    def test_a_first_visit_straight_to_the_admin_view_stays_there(
+        self, tmp_path, sections, monkeypatch
+    ):
+        app = _app(tmp_path)
+        visited = []
+        app._navigate_to = visited.append
+        _at(monkeypatch, "/admin/ai")
+
+        class Loaded(Exception):
+            pass
+
+        def begin():
+            raise Loaded
+
+        monkeypatch.setattr(app, "_begin_navigation", begin)
+        with pytest.raises(Loaded):
+            asyncio.run(app._load_page_layout())
+        assert visited == [] and not app._wizard_due
 
     def test_someone_who_is_not_an_admin_gets_no_wizard(self, tmp_path, sections):
         app = _app(tmp_path, auth_config=AuthConfig())

@@ -130,6 +130,19 @@ def _dollars(amount: float) -> str:
     return f"${amount:,.2f}"
 
 
+def _people_line(people: t.Mapping[str, float], person_limit: float | None) -> str:
+    """Return the drawer's note on who spent most on a model this month, and who reached their limit."""
+    if not people:
+        return ""
+    user, amount = max(people.items(), key=lambda item: item[1])
+    line = f" · most by {esc(user)} ({_dollars(amount)})"
+    if person_limit is not None:
+        over = sum(1 for spent in people.values() if spent >= person_limit)
+        if over:
+            line += f" · {over} {'person' if over == 1 else 'people'} at their limit"
+    return line
+
+
 def _ago(when: dt.datetime) -> str:
     seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
     if seconds < 60:
@@ -537,6 +550,8 @@ class AISettings(Viewer):
             )
         else:
             spend = f'<span title="{requests} requests">{_dollars(spent)}</span>'
+        if entry.person_limit is not None:
+            spend += f'<div class="muted small">{_dollars(entry.person_limit)} per person</div>'
         return [
             radio,
             pn.Column(
@@ -655,6 +670,13 @@ class AISettings(Viewer):
             size="small",
             sizing_mode="stretch_width",
         )
+        self._person_limit = pmui.TextInput(
+            label="Per person, monthly ($)",
+            placeholder="No limit",
+            margin=0,
+            size="small",
+            sizing_mode="stretch_width",
+        )
         self._spend = cell("")
         self._fallback_on = pmui.Switch(
             label="At the limit, switch people to", value=False, margin=0
@@ -742,7 +764,13 @@ class AISettings(Viewer):
             ),
             info,
             section("Spending"),
-            self._limit,
+            pn.Row(
+                self._limit,
+                self._person_limit,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"gap": "12px"},
+            ),
             self._spend,
             pn.Row(
                 self._fallback_on,
@@ -837,13 +865,17 @@ class AISettings(Viewer):
                 widget.value = "" if value is None else f"{value:g}"
             limit = entry.monthly_limit if entry else None
             self._limit.value = "" if limit is None else f"{limit:g}"
+            person_limit = entry.person_limit if entry else None
+            self._person_limit.value = "" if person_limit is None else f"{person_limit:g}"
             if entry is not None:
-                spent, requests = self._ledger().month(entry.id)
+                ledger = self._ledger()
+                spent, requests = ledger.month(entry.id)
                 first = dt.date.today().replace(day=1).strftime("%-d %b")
                 share = f" · {spent / entry.monthly_limit:.0%}" if entry.monthly_limit else ""
+                people = _people_line(ledger.people_spent(entry.id), entry.person_limit)
                 self._spend.object = (
                     f'<div class="k"><span class="muted small">{_dollars(spent)} spent since {first} · '
-                    f"{requests:,} request{'' if requests == 1 else 's'}{share}</span></div>"
+                    f"{requests:,} request{'' if requests == 1 else 's'}{share}{people}</span></div>"
                 )
             else:
                 self._spend.object = ""
@@ -938,6 +970,11 @@ class AISettings(Viewer):
             problems.append("The monthly limit is an amount in US dollars.")
         elif limit is not None:
             data["monthly_limit"] = limit
+        person_limit, problem = _number(_text(self._person_limit), "The per-person limit", False)
+        if problem or (person_limit is not None and person_limit < 0):
+            problems.append("The per-person limit is an amount in US dollars.")
+        elif person_limit is not None:
+            data["person_limit"] = person_limit
         if self._fallback_on.value and self._fallback.value:
             data["fallback"] = self._fallback.value
         return (None if problems else data), problems

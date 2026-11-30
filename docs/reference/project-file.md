@@ -75,11 +75,12 @@ ai:
       offered_to: [assistant, explore] # the default; [] offers it nowhere
       groups: [analysts]               # only for these groups; omit for everyone
       settings: {max_tokens: 1000}     # temperature, max_tokens, timeout
-      monthly_limit: 50                # US dollars
-      fallback: anthropic:claude-haiku-5.5  # used at the limit; without one, requests are refused
+      monthly_limit: 50                # US dollars, for everyone together
+      person_limit: 5                  # US dollars, for each person
+      fallback: anthropic:claude-haiku-5.5  # used at either limit; without one, requests are refused
 ```
 
-The spend counted against `monthly_limit` is kept in `.flowdash/usage.json`
+The spend counted against `monthly_limit` and `person_limit` is kept in `.flowdash/usage.json`
 beside the project file, with who last opened the app; processes sharing
 the project update it under a file lock.
 

@@ -378,6 +378,122 @@ class TestFallback:
         assert "reached its monthly limit" in notes[0]
 
 
+class TestPersonLimit:
+    LUNA = ModelEntry("openai:luna", "Luna", person_limit=5, fallback="openai:mini")
+    MINI = ModelEntry("openai:mini", "Mini", person_limit=1)
+
+    def test_a_person_under_their_limit_uses_the_model(self):
+        mine = {"openai:luna": 4.99}.get
+        assert select_model(
+            _entries(self.LUNA, self.MINI), "openai:luna", lambda _m: 0.0, lambda m: mine(m, 0.0)
+        ) == ("openai:luna", None)
+
+    def test_a_person_at_their_limit_falls_back_and_says_so(self):
+        mine = {"openai:luna": 5.0}.get
+        model, note = select_model(
+            _entries(self.LUNA, self.MINI), "openai:luna", lambda _m: 0.0, lambda m: mine(m, 0.0)
+        )
+        assert model == "openai:mini"
+        assert note == "Luna reached your monthly limit of $5.00, so this request uses Mini."
+
+    def test_a_person_over_every_limit_is_refused(self):
+        model, note = select_model(
+            _entries(self.LUNA, self.MINI), "openai:luna", lambda _m: 0.0, lambda _m: 5.0
+        )
+        assert model is None and note.startswith("Luna reached your monthly limit of $5.00")
+
+    def test_the_model_s_own_limit_is_named_first(self):
+        luna = ModelEntry("openai:luna", "Luna", monthly_limit=50, person_limit=5)
+        _model, note = select_model(_entries(luna), "openai:luna", lambda _m: 50.0, lambda _m: 5.0)
+        assert note.startswith("Luna reached its monthly limit of $50.00")
+
+    def test_the_ledger_counts_each_person_s_spend(self, tmp_path):
+        ledger = UsageLedger(tmp_path / "usage.json")
+        ledger.add("openai:luna", 1.5, user="ana")
+        ledger.add("openai:luna", 2.0, user="ana")
+        ledger.add("openai:luna", 0.25, user="bo")
+        ledger.add("openai:luna", 1.0)
+        assert ledger.month("openai:luna") == (4.75, 4)
+        assert ledger.people_spent("openai:luna") == {"ana": 3.5, "bo": 0.25}
+        assert ledger.person_spent("openai:luna", "ana") == 3.5
+        assert ledger.person_spent("openai:luna", None) == 0.0
+        assert UsageLedger(tmp_path / "usage.json").person_spent("openai:luna", "bo") == 0.25
+
+    def test_the_file_checks_the_limit(self, sections, tmp_path):
+        text = "ai:\n  models:\n    - id: openai:luna\n      person_limit: lots\n"
+        with pytest.raises(ProjectError) as info:
+            parse_project(text, tmp_path / PROJECT_FILE)
+        (problem,) = info.value.problems
+        assert problem.keys == ("models", 0, "person_limit")
+        assert "`person_limit` is an amount" in problem.message
+
+    def test_the_drawer_saves_and_shows_the_limit(self, sections, tmp_path):
+        app = _app(tmp_path)
+        view = _section(app, "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:gpt-6"
+        view._person_limit.value = "2.5"
+        assert view.save_model()
+        (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
+        assert model == {"id": "openai:gpt-6", "person_limit": 2.5}
+        ledger = view._ledger()
+        ledger.add("openai:gpt-6", 3.0, user="ana")
+        ledger.add("openai:gpt-6", 1.0, user="bo")
+        view.open_model("openai:gpt-6")
+        assert view._person_limit.value == "2.5"
+        assert "most by ana ($3.00)" in view._spend.object
+        assert "1 person at their limit" in view._spend.object
+        view._person_limit.value = "-1"
+        assert not view.save_model()
+        assert "per-person limit" in view._drawer_alert.object
+
+    async def test_a_person_over_their_limit_runs_on_the_fallback(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents import ModelChoice
+        from pydantic_ai.models.function import FunctionModel
+
+        from panel_flowdash.agent.assistant import create_agent
+
+        calls = []
+
+        def model(name):
+            async def stream(messages, info):
+                calls.append(name)
+                yield "ok"
+
+            return FunctionModel(stream_function=stream)
+
+        main, cheap = model("main"), model("cheap")
+        text = (
+            "ai:\n  models:\n    - id: fn:main\n      person_limit: 2\n      fallback: fn:cheap\n"
+            "    - id: fn:cheap\n"
+        )
+        monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _c: Identity(user=ME))
+        app = _app(
+            tmp_path,
+            text,
+            agent=create_agent(main),
+            agent_models=[
+                ModelChoice("fn:main", model=main),
+                ModelChoice("fn:cheap", model=cheap),
+            ],
+        )
+        notes = []
+        monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+        ledger = ledger_for(tmp_path)
+        ledger.add("fn:main", 2.0, user="someone-else")
+        runner = app._agent_session.runner
+        runner.model = main
+        await runner.run("Hi")
+        assert calls == ["main"] and not notes
+        ledger.add("fn:main", 2.0, user=ME)
+        await runner.run("Again")
+        assert calls == ["main", "cheap"] and "your monthly limit" in notes[0]
+        assert ME in ledger.people_spent("fn:cheap")
+
+
 class TestPermissions:
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
         store = MemoryDashboardStore()
