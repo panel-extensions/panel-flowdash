@@ -277,7 +277,7 @@ _HANDLE_CSS = """
 
 # While tiles are arranged the top bar stays in view as the grid scrolls, so a
 # tile dragged down a long dashboard, which scrolls it, can still be dropped there.
-_STICKY = "fd-controls-sticky"
+STICKY_CLASS = "fd-controls-sticky"
 _STICKY_CSS = """
 :host(.fd-controls-sticky) {
   position: sticky;
@@ -646,8 +646,8 @@ class ControlsBar(Viewer):
         if list(self._controls) != top:
             self._controls[:] = top
         self._row.visible = bool(top) or (shown and self._filter_bar.has_content)
-        classes = [c for c in self._row.css_classes if c != _STICKY]
-        self._row.css_classes = [*classes, _STICKY] if self.editing else classes
+        classes = [c for c in self._row.css_classes if c != STICKY_CLASS]
+        self._row.css_classes = [*classes, STICKY_CLASS] if self.editing else classes
         body = side if not self.collapsed else []
         if list(self._panel)[1:] != body:
             self._panel[1:] = body
