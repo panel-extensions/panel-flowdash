@@ -3,7 +3,8 @@
 Every change they make goes through the editor (``FlowDash.set_report`` and
 the helpers of :mod:`panel_flowdash.report`), so a gesture is one version of
 the edit history and Undo takes it back. :class:`BlockDrag` moves blocks by
-their drag handles; :class:`InsertBar` offers the kinds of block to insert
+their drag handles; :class:`BlockResize` sets a block's height by the
+handle on its bottom edge; :class:`InsertBar` offers the kinds of block to insert
 between two blocks; and :class:`TextBlockEditor` edits a text block's Markdown in place, with a small
 toolbar limited to formatting that round-trips to Markdown and a picker for
 the live values a text may quote.
@@ -44,6 +45,27 @@ KIND_LABELS = {
 #: How many matches the node picker lists at most.
 MAX_PICKS = 50
 
+#: The least height, in pixels, a block can be resized to.
+MIN_BLOCK_HEIGHT = 120
+
+#: How many pixels an arrow key resizes a block by.
+RESIZE_STEP = 10
+
+# Finds the first element matching a selector, through the shadow roots below *root*.
+_FIND_JS = """
+    function find(root, selector) {
+      const found = root.querySelector(selector)
+      if (found) { return found }
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) {
+          const inner = find(el.shadowRoot, selector)
+          if (inner) { return inner }
+        }
+      }
+      return null
+    }
+"""
+
 
 class BlockDrag(JSComponent):
     """Moves the blocks of a report being edited by their handles, with the pointer or the arrow keys.
@@ -63,18 +85,9 @@ class BlockDrag(JSComponent):
 
     enabled = param.Boolean(default=False, doc="Whether blocks can be moved.")
 
-    _esm = """
-    function find(root, selector) {
-      const found = root.querySelector(selector)
-      if (found) { return found }
-      for (const el of root.querySelectorAll("*")) {
-        if (el.shadowRoot) {
-          const inner = find(el.shadowRoot, selector)
-          if (inner) { return inner }
-        }
-      }
-      return null
-    }
+    _esm = (
+        _FIND_JS
+        + """
 
     export function render({ model }) {
       const blocks = () => {
@@ -227,6 +240,7 @@ class BlockDrag(JSComponent):
       })
     }
     """
+    )
 
     _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
 
@@ -247,6 +261,162 @@ class BlockDrag(JSComponent):
     def announce(self, text: str):
         """Tell screen readers about a move, e.g. "Moved Sales below Revenue"."""
         self._send_msg({"announce": text})
+
+
+class BlockResize(JSComponent):
+    """Resizes the blocks of a report being edited by the handles on their bottom edge.
+
+    A block is a child carrying ``block_class`` of the layout carrying
+    ``list_class``; its resize handle carries ``handle_class`` and the part
+    that takes the height carries ``sized_class``. Dragging a handle
+    previews the new height in place and, on release, calls
+    ``on_resize(index, height, False)``. The up and down arrows, while the
+    handle has focus, shrink or grow the block by ``step`` pixels and call
+    ``on_resize(index, height, True)``, as a run of presses is one edit.
+    Double-clicking the handle calls ``on_resize(index, None, False)``, to
+    give the block its default height back.
+    """
+
+    list_class = param.String(default="fd-report-blocks")
+
+    block_class = param.String(default="fd-report-block")
+
+    handle_class = param.String(default="fd-report-resize")
+
+    sized_class = param.String(default="fd-report-sized")
+
+    min_height = param.Integer(default=MIN_BLOCK_HEIGHT, bounds=(1, None))
+
+    step = param.Integer(default=RESIZE_STEP, bounds=(1, None))
+
+    enabled = param.Boolean(default=False, doc="Whether blocks can be resized.")
+
+    _esm = (
+        _FIND_JS
+        + """
+    export function render({ model }) {
+      const blocks = () => {
+        const list = find(document, `.${model.list_class}`)
+        const root = list?.shadowRoot
+        return root ? [...root.children].filter((el) => el.classList.contains(model.block_class)) : []
+      }
+      const has = (cls) => (el) => el.classList?.contains(cls)
+      // The block a handle belongs to, its index and the part of it that takes the height.
+      const target = (event) => {
+        const path = event.composedPath()
+        if (!path.find(has(model.handle_class))) { return null }
+        const block = path.find(has(model.block_class))
+        const index = block ? blocks().indexOf(block) : -1
+        const sized = index < 0 ? null : find(block.shadowRoot ?? block, `.${model.sized_class}`)
+        return sized ? { block, index, sized } : null
+      }
+      // The height last asked for by a key, as the block's re-render can show an older one.
+      const asked = new WeakMap()
+      const fit = (height) => Math.max(model.min_height, Math.round(height))
+      // Bokeh sizes a fixed-height layout by its flex basis as well as its height.
+      const preview = (sized, height) => {
+        const value = height === null ? "" : `${height}px`
+        sized.style.height = value
+        sized.style.flexBasis = value
+      }
+
+      let dragging = null
+      const onDown = (event) => {
+        if (!model.enabled || event.button !== 0) { return }
+        const found = target(event)
+        if (!found) { return }
+        event.preventDefault()
+        const { block, index, sized } = found
+        asked.delete(block)
+        const start = sized.getBoundingClientRect().height
+        const y = event.clientY
+        let height = start
+        const cursor = document.body.style.cursor
+        document.body.style.cursor = "ns-resize"
+        const move = (e) => {
+          height = fit(start + e.clientY - y)
+          preview(sized, height)
+        }
+        const end = (commit) => {
+          document.removeEventListener("pointermove", move, true)
+          document.removeEventListener("pointerup", up, true)
+          document.removeEventListener("pointercancel", cancel, true)
+          document.body.style.cursor = cursor
+          dragging = null
+          if (commit && height !== start) {
+            model.send_msg({ index, height })
+          } else {
+            preview(sized, null)
+          }
+        }
+        const up = () => end(true)
+        const cancel = () => end(false)
+        dragging = cancel
+        document.addEventListener("pointermove", move, true)
+        document.addEventListener("pointerup", up, true)
+        document.addEventListener("pointercancel", cancel, true)
+      }
+      const onKey = (event) => {
+        if (event.key === "Escape" && dragging) { event.preventDefault(); dragging(); return }
+        if (!model.enabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return }
+        const found = target(event)
+        if (!found) { return }
+        event.preventDefault()
+        event.stopPropagation()
+        const { block, index, sized } = found
+        const step = event.key === "ArrowUp" ? -model.step : model.step
+        const last = asked.get(block)
+        const now = performance.now()
+        const from = last && now - last.at < 2000 ? last.height : sized.getBoundingClientRect().height
+        const height = fit(from + step)
+        asked.set(block, { height, at: now })
+        // Shown at once, so a quick second press grows the block on from there.
+        preview(sized, height)
+        model.send_msg({ index, height, key: true })
+      }
+      const onDouble = (event) => {
+        if (!model.enabled) { return }
+        const found = target(event)
+        if (!found) { return }
+        event.preventDefault()
+        asked.delete(found.block)
+        model.send_msg({ index: found.index, height: null })
+      }
+      document.addEventListener("pointerdown", onDown, true)
+      document.addEventListener("keydown", onKey, true)
+      document.addEventListener("dblclick", onDouble, true)
+      model.on("remove", () => {
+        if (dragging) { dragging() }
+        document.removeEventListener("pointerdown", onDown, true)
+        document.removeEventListener("keydown", onKey, true)
+        document.removeEventListener("dblclick", onDouble, true)
+      })
+    }
+    """
+    )
+
+    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+
+    def __init__(self, on_resize: Callable[[int, int | None, bool], None] | None = None, **params):
+        params.setdefault("margin", 0)
+        params.setdefault("width", 0)
+        params.setdefault("height", 0)
+        super().__init__(**params)
+        self._on_resize = on_resize
+
+    def _handle_msg(self, msg):
+        if not isinstance(msg, dict) or not self.enabled or self._on_resize is None:
+            return
+        index, height = msg.get("index"), msg.get("height")
+        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
+            return
+        if height is not None:
+            if isinstance(height, bool) or not isinstance(height, (int, float)):
+                return
+            if not 0 < height < float("inf"):
+                return
+            height = max(self.min_height, round(height))
+        self._on_resize(index, height, bool(msg.get("key")))
 
 
 class MarkdownArea(JSComponent):
@@ -746,4 +916,4 @@ class InsertBar(Viewer):
             self._on_ask(text)
 
 
-__all__ = ["BlockDrag", "InsertBar", "MarkdownArea", "TextBlockEditor"]
+__all__ = ["BlockDrag", "BlockResize", "InsertBar", "MarkdownArea", "TextBlockEditor"]

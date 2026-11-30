@@ -4,6 +4,7 @@ import json
 import sqlite3
 from contextlib import closing
 
+import panel as pn
 import param
 import pytest
 import yaml
@@ -30,6 +31,7 @@ from panel_flowdash.report import (
     update_block,
 )
 from panel_flowdash.turns import change_labels
+from panel_flowdash.ui.report_editing import MIN_BLOCK_HEIGHT, BlockResize
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -688,6 +690,7 @@ class TestAuthoringView:
         assert labels == [
             "Show as chart",
             "Remove caption",
+            "Reset height",
             "Remove page break",
             "Select on canvas",
             "Move up",
@@ -752,6 +755,70 @@ class TestAuthoringView:
         view._on_menu(node, {"action": "up"})
         assert _blocks(author)[index - 1]["node"] == "solo"
 
+    def _sized(self, layout):
+        return [o for o in layout.select(pn.Column) if "fd-report-sized" in o.css_classes]
+
+    def test_chart_table_and_data_blocks_get_a_resize_handle(self, author):
+        view = author.report_view
+        solo = view._edit_items[2]
+        assert solo.resize_row.visible
+        assert "300 pixels high" in solo.resize.description
+        assert [o.height for o in self._sized(solo.layout)] == [300]
+        assert all(item.resize is None for item in view._edit_items if item.kind != "node")
+
+    def test_resize_reset_and_undo(self, author):
+        view = author.report_view
+        history = author._history
+        versions = len(history.versions)
+        view._resize_block(2, 480)
+        assert _blocks(author)[2]["height"] == 480
+        assert len(history.versions) == versions + 1
+        assert author.edit_history.undo_label.endswith("Resized a block in the report")
+        solo = view._edit_items[2]
+        assert [o.height for o in self._sized(solo.layout)] == [480]
+        assert "480 pixels high" in solo.resize.description
+
+        view._resize_block(2, 40)
+        assert _blocks(author)[2]["height"] == MIN_BLOCK_HEIGHT
+
+        view._on_menu(solo, {"action": "reset_height"})
+        assert "height" not in _blocks(author)[2]
+        assert "Reset height" not in [entry["label"] for entry in solo.menu.items]
+        assert "default height" in solo.resize.description
+        assert author.undo(whole_runs=False)
+        assert _blocks(author)[2]["height"] == MIN_BLOCK_HEIGHT
+        assert author.undo(whole_runs=False)
+        assert author.undo(whole_runs=False)
+        assert _blocks(author)[2]["height"] == 300
+
+    def test_arrow_key_resizes_are_one_version(self, author):
+        view = author.report_view
+        author.history_coalesce = 60
+        author._history.flush()
+        versions = len(author._history.versions)
+        for height in (310, 320, 330):
+            view._resize._handle_msg({"index": 2, "height": height, "key": True})
+        author._history.flush()
+        assert _blocks(author)[2]["height"] == 330
+        assert len(author._history.versions) == versions + 1
+        assert author.undo(whole_runs=False)
+        assert _blocks(author)[2]["height"] == 300
+
+    def test_resizing_only_node_blocks(self, author):
+        view = author.report_view
+        before = author.report
+        view._resize_block(0, 400)
+        view._resize_block(99, 400)
+        assert author.report == before
+        author.editable = False
+        view._resize_block(2, 400)
+        assert author.report == before
+
+    def test_view_mode_keeps_the_stored_height(self, author):
+        view = author.report_view
+        author.editable = False
+        assert 300 in [o.height for o in self._sized(view._blocks)]
+
     def test_title_and_headings_edit_in_place(self, author):
         view = author.report_view
         view._title_input.value = "Revenue"
@@ -779,3 +846,28 @@ class TestAuthoringView:
         view._ask("Where next?")
         turn_id = _blocks(author)[0]["turn"]
         assert next(t for t in author.turns if t.id == turn_id).status == "pending"
+
+
+class TestBlockResize:
+    def test_messages_are_checked_and_clamped(self):
+        calls = []
+        resize = BlockResize(on_resize=lambda *args: calls.append(args))
+        resize._handle_msg({"index": 0, "height": 400})
+        assert calls == []
+        resize.enabled = True
+        for msg in (
+            None,
+            {"index": -1, "height": 400},
+            {"index": True, "height": 400},
+            {"index": "0", "height": 400},
+            {"index": 0, "height": True},
+            {"index": 0, "height": "400"},
+            {"index": 0, "height": 0},
+            {"index": 0, "height": float("inf")},
+        ):
+            resize._handle_msg(msg)
+        assert calls == []
+        resize._handle_msg({"index": 1, "height": 401.6})
+        resize._handle_msg({"index": 1, "height": 20, "key": True})
+        resize._handle_msg({"index": 2, "height": None})
+        assert calls == [(1, 402, False), (1, MIN_BLOCK_HEIGHT, True), (2, None, False)]
