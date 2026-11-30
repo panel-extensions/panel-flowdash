@@ -47,6 +47,8 @@ import typing as t
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from panel_flowdash.labels import acronym_case
+
 logger = logging.getLogger(__name__)
 
 TEMPLATE_KEY = "x-template"
@@ -396,8 +398,13 @@ def check_bound_text(value: t.Any, path: str) -> str:
 
 
 def label_text(value: str) -> str:
-    """Return a column name as a label: separators become spaces and the first letter a capital."""
+    """Return a column name as a label.
+
+    Separators become spaces, words in :data:`~panel_flowdash.labels.ACRONYMS` upper case and the
+    first letter a capital.
+    """
     words = _LABEL_SEPARATORS.sub(" ", value).strip() or value
+    words = " ".join(acronym_case(words.split(" ")))
     return words[:1].upper() + words[1:]
 
 
@@ -744,24 +751,34 @@ def column_kind(dtype: str) -> str:
 
 
 _YEAR = re.compile(r"(^|[_\W])(year|yr)s?($|[_\W])", re.IGNORECASE)
+# Only a name ending in a singular year is a point in time; ``age_years`` or
+# ``years_experience`` are durations, measures like any other number.
+_YEAR_POINT = re.compile(r"(^|[_\W])(year|yr)$", re.IGNORECASE)
+
+
+def _integer(dtype: str) -> bool:
+    return dtype.lower().startswith(("int", "uint"))
+
+
+def _year_column(dtype: str, name: str) -> bool:
+    """Whether an integer column *name* holds calendar years rather than a measure."""
+    return _integer(dtype) and bool(_YEAR_POINT.search(str(name)))
 
 
 def column_fits(dtype: str, column_type: str, name: str = "") -> bool:
     """Whether a column *name* of *dtype* suits a column slot of *column_type*.
 
-    A date slot takes dates and integer columns named like a year; a
-    category slot takes text, booleans and categoricals, never numbers such
-    as integer ids.
+    A date slot takes dates and integer columns named like a year, and a
+    number slot, a measure, takes every other number; a category slot takes
+    text, booleans and categoricals, never numbers such as integer ids.
     """
     kind = column_kind(dtype)
     if column_type == "any":
         return True
     if column_type == "number":
-        return kind == "number"
+        return kind == "number" and not _year_column(dtype, name)
     if column_type == "date":
-        return kind == "date" or (
-            dtype.lower().startswith(("int", "uint")) and bool(_YEAR.search(str(name)))
-        )
+        return kind == "date" or (_integer(dtype) and bool(_YEAR.search(str(name))))
     return kind == "category"
 
 
@@ -837,6 +854,10 @@ def check_bindings(
                     listed = ", ".join(list(known)[:50]) or "none"
                     raise TemplateError(
                         path, f"{text!r} is not a column; the columns are {listed}."
+                    )
+                if slot.type == "number" and _year_column(known[text], text):
+                    raise TemplateError(
+                        path, f"{text!r} holds years, which suit a date column, not a number one."
                     )
                 if not column_fits(known[text], slot.type, text):
                     raise TemplateError(

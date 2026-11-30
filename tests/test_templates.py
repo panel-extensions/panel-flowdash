@@ -23,6 +23,7 @@ from panel_flowdash.templates import (
     column_fits,
     fill_template,
     find_templates,
+    label_text,
     load_template_dir,
     offered_templates,
     package_templates,
@@ -338,6 +339,22 @@ class TestFill:
         assert not column_fits("datetime64[ns]", "category")
         assert column_fits("float64", "any")
 
+    def test_a_year_column_is_a_date_not_a_measure(self):
+        assert column_fits("int64", "date", "year") and not column_fits("int64", "number", "year")
+        assert not column_fits("int32", "number", "fiscal_year")
+        assert not column_fits("int64", "number", "report_yr")
+        for duration in ("age_years", "years_experience", "n_years", "yrs_since_founding"):
+            assert column_fits("int64", "number", duration)
+        assert column_fits("int64", "number", "population")
+        assert column_fits("float64", "number", "co2_per_capita")
+
+    def test_label_text_keeps_acronyms_upper_case(self):
+        assert label_text("co2_per_capita") == "CO2 per capita"
+        assert label_text("gdp-usd") == "GDP USD"
+        assert label_text("customer_id") == "Customer ID"
+        assert label_text("revenue") == "Revenue"
+        assert label_text("idle_time") == "Idle time"
+
 
 class TestBinding:
     def test_choices_are_components_the_user_may_place_with_presets(self):
@@ -369,6 +386,13 @@ class TestBinding:
             check_bindings(template, {"measure": "profit"}, choices, columns)
         with pytest.raises(TemplateError, match="does not suit a number column"):
             check_bindings(template, {"measure": "region"}, choices, columns)
+        columns["data"]["year"] = "int64"
+        with pytest.raises(TemplateError, match="'year' holds years"):
+            check_bindings(template, {"measure": "year"}, choices, columns)
+        columns["data"]["age_years"] = "int64"
+        assert check_bindings(template, {"measure": "age_years"}, choices, columns)["measure"] == (
+            "age_years"
+        )
 
     def test_templates_whose_components_are_disabled_are_not_offered(self):
         templates = [_template()]
@@ -708,7 +732,7 @@ nodes: {}
             ),
             {"data": DataBinding("Data/sales", {}, "sales"), "measure": "net_revenue-eur"},
         )
-        assert doc["nodes"]["total"]["config"]["label"] == "Total Net revenue eur"
+        assert doc["nodes"]["total"]["config"]["label"] == "Total Net revenue EUR"
 
     def test_kpi_overview_counts_rows_and_ranks_the_breakdown(self):
         template = package_templates()[0]

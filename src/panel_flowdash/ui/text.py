@@ -23,6 +23,8 @@ import panel_material_ui as pmui
 import param
 from markdown_it import MarkdownIt
 
+from panel_flowdash.labels import acronym_case
+
 # Underscores inside a word never emphasise, so names like ``wind_speed`` stay as typed.
 # ``:`` starts links (``https:``), emoji (``:smile:``) and definition list items.
 _INLINE = re.compile(r"([`*\[\]~|:]|(?<![^\W_])_|_(?![^\W_]))")
@@ -36,11 +38,6 @@ _ORDERED = re.compile(r"^([ \t]*\d+)([.)])", re.MULTILINE)
 _INDENT = re.compile(r"^[ \t]+", re.MULTILINE)
 
 
-ACRONYMS = frozenset(
-    {"api", "csv", "html", "id", "json", "kpi", "sql", "ui", "uri", "url", "utc", "xml"}
-)
-
-
 def field_label(parameter: param.Parameter) -> str:
     """Return the label a config field is shown under, with acronyms in capitals.
 
@@ -50,7 +47,7 @@ def field_label(parameter: param.Parameter) -> str:
     if parameter._label is not None:
         return parameter._label
     words = (parameter.name or "").replace("_", " ").split()
-    words = [w.upper() if w.lower() in ACRONYMS else w for w in words]
+    words = acronym_case(words)
     return " ".join(words)[:1].upper() + " ".join(words)[1:]
 
 

@@ -683,8 +683,8 @@ class ExploreFeed(Viewer):
     def _earlier_run(self, earlier: list[str], names: dict[str, str]) -> list[ev.Event]:
         count = len(earlier)
         text = (
-            f"This dashboard has {count} output{'s' * (count != 1)} made before its requests "
-            "were recorded. Open one to see it here."
+            f"This dashboard came with {count} output{'s' * (count != 1)}. "
+            "Open one to see it here."
         )
         return [
             ev.RunStarted(run_id=_EARLIER_RUN, agent_name=EARLIER_AGENT, timestamp=0.0),
@@ -701,7 +701,7 @@ class ExploreFeed(Viewer):
             )
         if nodes:
             n = len(nodes)
-            parts.append(f"{n} output{'s' * (n != 1)} made before requests were recorded")
+            parts.append(f"{n} output{'s' * (n != 1)} it came with")
         text = f"This dashboard has {' and '.join(parts)}. Show them to see each one here."
         self._summaries.add(f"{_EARLIER_RUN}-a")
         return [
@@ -927,7 +927,7 @@ class ExploreFeed(Viewer):
                 if made.get(turn_id):
                     rows.append(self._render_earlier(made[turn_id]))
             if nodes:
-                rows.append(self._caption("Made before requests were recorded:"))
+                rows.append(self._caption("Came with the dashboard:"))
                 rows.append(self._render_earlier(nodes))
             return rows
 
