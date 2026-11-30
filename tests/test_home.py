@@ -301,6 +301,76 @@ class TestLanding:
         assert landing.suggestions == ["What changed?"]
         assert [b.label for b in landing._suggestion_list.objects] == ["What changed?"]
 
+    async def test_a_superseded_call_is_dropped(self, store, monkeypatch, location):
+        released: dict[tuple, asyncio.Event] = {}
+        cancelled = []
+
+        async def suggest(chips):
+            key = tuple(c.id for c in chips)
+            released[key] = asyncio.Event()
+            try:
+                await released[key].wait()
+            except asyncio.CancelledError:
+                cancelled.append(key)
+                raise
+            return [f"About {', '.join(key) or 'everything'}?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        assert landing._suggesting_note.visible
+        landing.toggle("duckdb:sites")
+        await _settle()
+        assert cancelled == [()]
+        released[()].set()
+        released[("duckdb:sites",)].set()
+        await _settle()
+        assert landing.suggestions == ["About duckdb:sites?"]
+        assert not landing._suggesting_note.visible
+
+    async def test_an_answer_arriving_after_a_newer_call_is_dropped(
+        self, store, monkeypatch, location
+    ):
+        futures: list[asyncio.Future] = []
+
+        def suggest(chips):
+            futures.append(asyncio.get_running_loop().create_future())
+            return asyncio.shield(futures[-1])
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        landing.toggle("csv:prices")
+        await _settle()
+        first, newest = futures[-2:]
+        newest.set_result(["About prices?"])
+        await _settle()
+        first.set_result(["About everything?"])
+        await _settle()
+        assert landing.suggestions == ["About prices?"]
+        assert landing._suggestion_list.styles == {}
+
+    async def test_a_failing_call_keeps_the_last_suggestions(
+        self, store, monkeypatch, location, caplog
+    ):
+        async def suggest(chips):
+            await asyncio.sleep(0)
+            if chips:
+                raise RuntimeError("warehouse down")
+            return ["What data is there?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        assert landing.suggestions == ["What data is there?"]
+        landing.toggle("duckdb:sites")
+        assert landing._suggestion_list.styles == {"opacity": "0.6"}
+        await _settle()
+        assert landing.suggestions == ["What data is there?"]
+        assert landing._suggestion_list.styles == {}
+        assert "The suggested questions hook failed" in caplog.text
+        assert "warehouse down" in caplog.text
+
     async def test_a_failing_hook_offers_nothing(self, store, monkeypatch, location):
         def broken(*_args):
             raise RuntimeError("boom")
