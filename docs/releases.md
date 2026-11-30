@@ -95,6 +95,8 @@ Serving and API:
 - `flowdash serve` no longer accepts Panel's `--server` option, since FlowDash's routes are tornado handlers that the ASGI servers it selects could not serve
 - The app follows the browser's `prefers-color-scheme` unless a scheme is set in code, the project file or `?theme=`; the admin "Colour scheme" setting defaults to "Follow the system", and "Light" pins the light scheme
 - A component class that is a plain `param.Parameterized`, neither a `Viewer` nor a Panel `Viewable`, is refused by `register` and `RegistryEntry.from_app` with an error saying to subclass `Viewer`; before, it loaded with its outputs but no inputs
+- The launcher is called Browse in the rail, breadcrumb and page title, and is served at `/browse` with `/dashboards` kept as an alias; a `SidebarSection` may use neither route
+- With sign-in (OAuth or basic auth with a users file), a provider key or MCP secret is stored encrypted only when `FLOWDASH_SECRET_KEY` is set; the keyring and the key file are no longer offered there. Keys stored with them before keep working, and saving says when it replaces one
 - Embedders who serve `FlowDashApp` with their own route dict instead of `FlowDashApp.build_routes` add `"/dashboards"` with the same factory as `"/"`, or the Dashboards rail entry leads to a missing page
 
 ### Components and ports
@@ -236,6 +238,9 @@ Serving and API:
 - The app shell follows the browser's `prefers-color-scheme`, including live OS changes, until the user toggles the theme, whose pick is remembered for later visits
 - A model in Admin, AI can have a `person_limit`, a monthly amount in US dollars for each person, counted per signed-in user; at it, that person's requests use the model's fallback or are refused, and the drawer shows the top spenders and how many people are at their limit. An admin opening a project with no settings yet at its home page for the first time is taken to the setup wizard
 - Admin sections, forms and drawers fit a 390 px phone screen, with wide tables scrolling inside their card, and launcher thumbnails and template previews draw controls as a sidebar column or top strip, where the dashboard shows them
+- `FlowDashApp(home="explore")` opens `/` on an Ask | Browse switch, remembered per person. Ask is a composer with the Explore model picker, the project's data as chips, suggested questions and recent chats, and asking starts a chat on the Explore feed. Hosts fill it with `data_chips(identity)`, an optional `add_data` action and `suggest_questions(chips)`; the chips picked are stored on the chat as its scope and passed to the Explore agent's tools as `ctx.deps.scope`
+- Chats: `DashboardModel.kind` is `"dashboard"` or `"chat"`, persisted by every store and in YAML only for chats. Listings leave chats out by default (`all_dashboards`, `list_dashboards` and `list_accessible` take `kind=`), a chat is private to its owner and cannot be shared, and with `FlowDashApp(chats=True)` (on with `home="explore"`) a Chats section in the rail and a `/chats` page list them. Admin, Dashboards shows them with "Show chats"
+- The admin's AI and MCP sections format dates without `%-d`, which raised on Windows
 
 ### Sharing and permissions
 
