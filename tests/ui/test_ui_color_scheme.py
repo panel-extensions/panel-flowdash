@@ -77,15 +77,22 @@ def test_the_shell_follows_the_system_scheme_until_the_user_toggles(page):
     wait_until(lambda: _dark(apps) is False, page)
     _expect_body(page, LIGHT_BODY)
     page.emulate_media(color_scheme="light")
+    wait_until(lambda: apps[-1]._color_scheme.system_dark is False, page)
     page.emulate_media(color_scheme="dark")
-    page.wait_for_timeout(300)
+    wait_until(lambda: apps[-1]._color_scheme.system_dark is True, page)
     assert _dark(apps) is False
 
     # The pick is kept on the next visit.
     page.reload()
     _toggle(page).wait_for()
-    wait_until(lambda: len(apps) == 2 and apps[-1]._color_scheme.choice == "light", page)
-    page.wait_for_timeout(300)
+    wait_until(
+        lambda: (
+            len(apps) == 2
+            and apps[-1]._color_scheme.choice == "light"
+            and apps[-1]._color_scheme.system_dark is True
+        ),
+        page,
+    )
     assert _dark(apps) is False
     _expect_body(page, LIGHT_BODY)
 
@@ -94,5 +101,4 @@ def test_a_scheme_set_in_code_wins_over_the_system(page):
     page.emulate_media(color_scheme="dark")
     apps = _serve(page, page_options={"dark_theme": False})
     wait_until(lambda: apps[-1]._color_scheme.system_dark is True, page)
-    page.wait_for_timeout(300)
     assert _dark(apps) is False

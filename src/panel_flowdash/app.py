@@ -864,9 +864,9 @@ class FlowDashApp(Viewer):
             ]
         self._page_sx = {**page_kwargs.get("sx", {}), **self.page_options.get("sx", {})}
         self._page = pmui.Page(**{**page_kwargs, "sx": self._header_sx()})
-        # Without a scheme from code, the project file or ?theme=, follow the browser's.
-        explicit_scheme = "dark_theme" in page_kwargs or pn.config.theme != "default"
-        self._color_scheme = ColorSchemeFollower(page=None if explicit_scheme else self._page)
+        self._color_scheme = ColorSchemeFollower(
+            page=self._page, following=not self._explicit_color_scheme()
+        )
         self._page_dialogs.append(self._color_scheme)
         if self._shell is not None:
             self._page.param.watch(self._shell._on_drawer_open, "sidebar_open")
@@ -992,10 +992,24 @@ class FlowDashApp(Viewer):
         for name in ("logo", "dark_theme"):
             if name in self._project_page_options and name not in self.page_options:
                 updates[name] = self._project_page_options[name]
-        if "dark_theme" in updates:
+        following = not self._explicit_color_scheme()
+        if not following:
             self._color_scheme.following = False
         page.param.update(updates)
+        # Picking "Follow the system" again in the admin resumes following live.
+        self._color_scheme.following = following
         self._font_loader.href = font_href(self._project_font)
+
+    def _explicit_color_scheme(self) -> bool:
+        """Whether code, the project file or ``?theme=`` fixes the light or dark scheme.
+
+        Without one the page follows the browser's ``prefers-color-scheme``.
+        """
+        return (
+            "dark_theme" in self.page_options
+            or "dark_theme" in self._project_page_options
+            or pn.config.theme != "default"
+        )
 
     def _project_section(self, name: str) -> dict[str, t.Any]:
         """Return the project file's section *name*, or nothing when it cannot be read."""

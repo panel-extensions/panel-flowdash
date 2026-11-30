@@ -612,6 +612,41 @@ def test_serve_prints_the_admin_link_with_the_bound_address(monkeypatch):
     assert shown == ["https://[::1]:8443/fd"]
 
 
+def test_serve_prints_the_admin_link_with_the_port_a_real_server_bound(monkeypatch):
+    from bokeh.server.server import Server
+
+    shown = []
+    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    serve = Serve(argparse.ArgumentParser())
+    serve._admin_link_prefix = "/fd"
+    server = Server({}, port=0, address="127.0.0.1")
+    try:
+        serve.customize_server(server)
+        assert server.port != 0
+        assert shown == [f"http://127.0.0.1:{server.port}/fd"]
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(("certfile", "ssl"), [("cert.pem", True), (None, False)])
+def test_serve_links_with_https_when_given_a_certificate(monkeypatch, certfile, ssl):
+    monkeypatch.setattr(
+        PanelServe,
+        "customize_kwargs",
+        lambda self, args, kwargs: {**kwargs, "extra_patterns": []},
+    )
+    serve = Serve(argparse.ArgumentParser())
+    serve.customize_kwargs(argparse.Namespace(), {"ssl_certfile": certfile})
+    assert serve._ssl is ssl
+
+
+def test_serve_does_not_offer_asgi_servers():
+    parser = argparse.ArgumentParser()
+    Serve(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args([".", "--server", "fastapi"])
+
+
 @pytest.mark.parametrize(
     ("primary", "text"),
     [("#0072B5", "#59a3cf"), ("#90caf9", "#90caf9")],

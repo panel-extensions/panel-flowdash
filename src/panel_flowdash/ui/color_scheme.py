@@ -46,7 +46,7 @@ class ColorSchemeFollower(JSComponent):
     }}
     """
 
-    def __init__(self, page=None, **params):
+    def __init__(self, page=None, following=True, **params):
         params.setdefault("height", 0)
         params.setdefault("width", 0)
         params.setdefault("margin", 0)
@@ -54,9 +54,22 @@ class ColorSchemeFollower(JSComponent):
         super().__init__(**params)
         self._page = page
         self._applying = False
-        self.following = page is not None
+        self._following = False
         if page is not None:
             page.param.watch(self._on_page_theme, "dark_theme")
+        self.following = following
+
+    @property
+    def following(self) -> bool:
+        """Whether the page's scheme is kept on the system's or the user's pick."""
+        return self._following
+
+    @following.setter
+    def following(self, value: bool):
+        resumed = bool(value) and self._page is not None and not self._following
+        self._following = bool(value) and self._page is not None
+        if resumed:
+            self._apply()
 
     @param.depends("system_dark", "choice", watch=True)
     def _apply(self):

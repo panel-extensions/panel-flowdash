@@ -28,7 +28,8 @@ from panel_flowdash.registry import PackageResolutionError, build_registry
 
 log = logging.getLogger(__name__)
 
-_EXCLUDED_ARGS = ("files", "--args")
+# fd's routes are tornado handlers, so Panel's ASGI servers (--server) can't serve it.
+_EXCLUDED_ARGS = ("files", "--args", "--server")
 
 # FlowDashApp parameters a project ``__init__.py`` may set by defining a module
 # attribute of the same name. Each value is validated against the parameter.

@@ -48,6 +48,14 @@ class TestFollower:
         follower.param.update(choice="dark", system_dark=False)
         assert page.dark_theme is True
 
+    def test_following_again_applies_the_system_scheme(self):
+        page = pmui.Page()
+        follower = ColorSchemeFollower(page=page, following=False)
+        follower.system_dark = True
+        assert page.dark_theme is False
+        follower.following = True
+        assert page.dark_theme is True
+
     def test_without_a_page_it_does_nothing(self):
         follower = ColorSchemeFollower()
         follower.system_dark = True
@@ -78,3 +86,15 @@ class TestApp:
         project = project_module.Project(str(tmp_path / PROJECT_FILE))
         project._values["theme"] = {"color_scheme": "system"}
         assert project_overrides(project, lambda target: False) == {}
+
+    def test_switching_the_project_back_to_system_follows_again(self, tmp_path):
+        project_file = tmp_path / PROJECT_FILE
+        project_file.write_text("theme:\n  color_scheme: light\n")
+        app = _app(tmp_path)
+        app._color_scheme.system_dark = True
+        assert not app._color_scheme.following
+        assert app._page.dark_theme is False
+        app._settings_project()._values["theme"] = {"color_scheme": "system"}
+        app._apply_theme()
+        assert app._color_scheme.following
+        assert app._page.dark_theme is True
