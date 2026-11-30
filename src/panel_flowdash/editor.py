@@ -8706,6 +8706,7 @@ class FlowDash(Viewer):
             model.version = current.version
             model.permission = current.permission
             model.revision = current.revision
+            model.kind = current.kind
         # Keys this editor has no parameter for stay, so saving does not erase
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
@@ -9953,6 +9954,7 @@ class FlowDash(Viewer):
                     "user_id": current.user_id if current else self.user,
                     "title": current.title if current else data.get("title") or "Untitled",
                     "permission": None,
+                    "kind": current.kind if current else None,
                 }
             )
         except (AttributeError, KeyError, TypeError) as exc:

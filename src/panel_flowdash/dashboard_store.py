@@ -63,6 +63,48 @@ def decode_settings(value: Any) -> dict[str, Any]:
     return copy.deepcopy(value)
 
 
+DASHBOARD_KIND = "dashboard"
+CHAT_KIND = "chat"
+KINDS = (DASHBOARD_KIND, CHAT_KIND)
+
+
+def decode_kind(value: Any) -> str:
+    """Return the stored *value* as a dashboard kind; missing reads as a dashboard."""
+    if value is None:
+        return DASHBOARD_KIND
+    if value not in KINDS:
+        raise ValueError(f"kind must be one of {KINDS}, not {value!r}")
+    return value
+
+
+def _of_kind(models: list[DashboardModel], kind: str | None) -> list[DashboardModel]:
+    return models if kind is None else [m for m in models if m.kind == kind]
+
+
+def initial_permission(user_id: str, kind: str) -> Permission:
+    """Return the permission a new dashboard of *kind* starts with.
+
+    A chat starts allowed to its owner alone, so a store that drops ``kind``
+    turns it into a dashboard only its owner may open rather than one
+    everybody may.
+    """
+    return Permission(allow_users=frozenset({user_id})) if kind == CHAT_KIND else Permission()
+
+
+def may_view(dashboard: DashboardModel, identity: Identity, *, default_allow: bool = True) -> bool:
+    """Whether *identity* may open *dashboard*.
+
+    A chat is private to its owner: no sharing rule or default grants it to
+    anyone else. Other dashboards follow their permission, see
+    :func:`~panel_flowdash.auth.is_authorized`.
+    """
+    if dashboard.kind == CHAT_KIND:
+        return dashboard.owner in identity.user_names
+    return is_authorized(
+        dashboard.permission, identity, default_allow=default_allow, owner=dashboard.owner
+    )
+
+
 class DashboardStoreError(Exception):
     """A store refused an operation for a reason the user should see.
 
@@ -245,6 +287,9 @@ class DashboardModel:
     # When the store last wrote the dashboard (UTC), filled in by the store on
     # load. Not part of the dashboard's content, so not serialized or compared.
     updated_at: datetime | None = field(default=None, compare=False)
+    # DASHBOARD_KIND, or CHAT_KIND for a chat: kept out of dashboard listings
+    # and private to its owner, see `may_view`.
+    kind: str = DASHBOARD_KIND
 
     @property
     def owner(self) -> str:
@@ -275,6 +320,8 @@ class DashboardModel:
             data["report"] = copy.deepcopy(self.report)
         if self.filters:
             data["filters"] = copy.deepcopy(self.filters)
+        if self.kind != DASHBOARD_KIND:
+            data["kind"] = self.kind
         return data
 
     @classmethod
@@ -303,6 +350,7 @@ class DashboardModel:
             report=decode_report(data.get("report")),
             filters=decode_filters(data.get("filters")),
             revision=_decode_revision(data.get("revision")),
+            kind=decode_kind(data.get("kind")),
         )
 
 
@@ -465,56 +513,74 @@ class BaseDashboardStore(ABC):
             return None
         return model
 
-    def all_dashboards(self) -> list[DashboardModel]:
+    def all_dashboards(self, kind: str | None = None) -> list[DashboardModel]:
         """Every stored dashboard regardless of owner, most recently updated first.
 
-        No access check is applied: use :meth:`list_accessible` for what a
-        user may open. Some stores hand out shared, cached models, so copy one
-        (or load it with :meth:`load_dashboard`) before changing it. Custom
-        stores implement :meth:`_all_dashboards`, not this method.
+        *kind* keeps only dashboards of that kind (``"dashboard"`` or
+        ``"chat"``); ``None`` keeps both. No access check is applied: use
+        :meth:`list_accessible` for what a user may open. Some stores hand out
+        shared, cached models, so copy one (or load it with
+        :meth:`load_dashboard`) before changing it. Custom stores implement
+        :meth:`_all_dashboards`, not this method.
         """
-        return self._all_dashboards()
+        return _of_kind(self._all_dashboards(), kind)
 
-    def list_dashboards(self, user_id: str) -> list[DashboardModel]:
-        """Dashboards owned by *user_id*, most recently updated first."""
-        return [m for m in self._all_dashboards() if m.user_id == user_id]
+    def list_dashboards(
+        self, user_id: str, kind: str | None = DASHBOARD_KIND
+    ) -> list[DashboardModel]:
+        """Dashboards of *kind* owned by *user_id*, most recently updated first.
 
-    def title_exists(self, user_id: str, title: str, exclude_id: str | None = None) -> bool:
-        """Check if a dashboard with the given title already exists for this user."""
+        Pass ``kind="chat"`` for the user's chats, or ``None`` for both kinds.
+        """
+        return [m for m in self.all_dashboards(kind) if m.user_id == user_id]
+
+    def title_exists(
+        self,
+        user_id: str,
+        title: str,
+        exclude_id: str | None = None,
+        kind: str = DASHBOARD_KIND,
+    ) -> bool:
+        """Check if a dashboard of *kind* with the given title already exists for this user."""
         return any(
             m.title == title and m.dashboard_id != exclude_id
-            for m in self.list_dashboards(user_id)
+            for m in self.list_dashboards(user_id, kind)
         )
 
-    def create_dashboard(self, user_id: str, title: str) -> DashboardModel:
-        """Create, persist and return a new empty dashboard."""
+    def create_dashboard(
+        self, user_id: str, title: str, kind: str = DASHBOARD_KIND
+    ) -> DashboardModel:
+        """Create, persist and return a new empty dashboard (or chat, with *kind*)."""
         dashboard = DashboardModel(
             dashboard_id=uuid.uuid4().hex[:12],
             user_id=user_id,
             title=title,
+            kind=decode_kind(kind),
+            permission=initial_permission(user_id, kind),
         )
         self.save_dashboard(dashboard)
         return dashboard
 
     def list_accessible(
-        self, identity: Identity, *, default_allow: bool = True
+        self,
+        identity: Identity,
+        *,
+        default_allow: bool = True,
+        kind: str | None = DASHBOARD_KIND,
     ) -> list[DashboardModel]:
-        """List dashboards the *identity* owns or has been granted access to.
+        """List dashboards of *kind* the *identity* owns or has been granted access to.
 
-        Owned dashboards sort first (both groups by recency), so a user's own
-        dashboards stay visually grouped ahead of ones shared with them.
+        Chats are left out unless *kind* is ``"chat"`` or ``None``, and only
+        the identity's own chats are ever listed. Owned dashboards sort first
+        (both groups by recency), so a user's own dashboards stay visually
+        grouped ahead of ones shared with them.
         """
         owned: list[DashboardModel] = []
         shared: list[DashboardModel] = []
-        for model in self._all_dashboards():
+        for model in self.all_dashboards(kind):
             if model.owner in identity.user_names:
                 owned.append(model)
-            elif is_authorized(
-                model.permission,
-                identity,
-                default_allow=default_allow,
-                owner=model.owner,
-            ):
+            elif may_view(model, identity, default_allow=default_allow):
                 shared.append(model)
         return owned + shared
 
@@ -529,12 +595,7 @@ class BaseDashboardStore(ABC):
         model = self._load_any(dashboard_id)
         if model is None:
             return None
-        if is_authorized(
-            model.permission,
-            identity,
-            default_allow=default_allow,
-            owner=model.owner,
-        ):
+        if may_view(model, identity, default_allow=default_allow):
             return model
         return None
 
@@ -561,7 +622,9 @@ class BaseDashboardStore(ABC):
         if model is not None:
             return model
         match = self._pick_titled(
-            [m for m in self._all_dashboards() if m.title == ref], identity, default_allow
+            [m for m in self.all_dashboards(DASHBOARD_KIND) if m.title == ref],
+            identity,
+            default_allow,
         )
         # Listings may hand out shared, cached models; return a private copy.
         return None if match is None else self._load_any(match.dashboard_id)
@@ -575,9 +638,7 @@ class BaseDashboardStore(ABC):
             return matches[0] if matches else None
 
         def allowed(model: DashboardModel) -> bool:
-            return is_authorized(
-                model.permission, identity, default_allow=default_allow, owner=model.owner
-            )
+            return may_view(model, identity, default_allow=default_allow)
 
         own = [m for m in matches if m.owner in identity.user_names]
         if own:
@@ -645,8 +706,11 @@ class BaseDashboardStore(ABC):
         Administrators (see :meth:`can_administer_model`) may always edit;
         anyone else needs an ``allow_edit_users``/``allow_edit_groups`` grant
         on the dashboard's permission. Override this method, not
-        :meth:`can_edit`, to change who may edit a dashboard.
+        :meth:`can_edit`, to change who may edit a dashboard. A chat is
+        edited only by its owner, administrators included.
         """
+        if dashboard.kind == CHAT_KIND:
+            return dashboard.owner in identity.user_names
         if self.can_administer_model(identity, dashboard, admin_groups):
             return True
         return can_edit(dashboard.permission, identity, dashboard.owner, frozenset())
@@ -870,6 +934,7 @@ class DashboardStore(BaseDashboardStore):
                 ("groups_json", "'[]'"),
                 ("report_json", "'null'"),
                 ("filters_json", "'[]'"),
+                ("kind", "'dashboard'"),
             ]
             for col, default in migrations:
                 try:
@@ -966,27 +1031,44 @@ class DashboardStore(BaseDashboardStore):
                 )
         return kept
 
-    def list_dashboards(self, user_id: str) -> list[DashboardModel]:
+    def list_dashboards(
+        self, user_id: str, kind: str | None = DASHBOARD_KIND
+    ) -> list[DashboardModel]:
+        query = "SELECT * FROM dashboards WHERE user_id = ?"
+        args: tuple = (user_id,)
+        if kind is not None:
+            query += " AND kind = ?"
+            args += (kind,)
+        with self._get_conn() as conn:
+            rows = conn.execute(f"{query} ORDER BY updated_at DESC", args).fetchall()
+        return self._rows_to_models(rows)
+
+    def all_dashboards(self, kind: str | None = None) -> list[DashboardModel]:
+        if kind is None:
+            return self._all_dashboards()
+        # Filtered in SQL rather than through _all_dashboards, so a subclass
+        # overriding _all_dashboards also overrides this to honour *kind*.
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM dashboards WHERE user_id = ? ORDER BY updated_at DESC",
-                (user_id,),
+                "SELECT * FROM dashboards WHERE kind = ? ORDER BY updated_at DESC", (kind,)
             ).fetchall()
         return self._rows_to_models(rows)
 
-    def title_exists(self, user_id: str, title: str, exclude_id: str | None = None) -> bool:
-        """Check if a dashboard with the given title already exists for this user."""
+    def title_exists(
+        self,
+        user_id: str,
+        title: str,
+        exclude_id: str | None = None,
+        kind: str = DASHBOARD_KIND,
+    ) -> bool:
+        """Check if a dashboard of *kind* with the given title already exists for this user."""
+        query = "SELECT 1 FROM dashboards WHERE user_id = ? AND title = ? AND kind = ?"
+        args: tuple = (user_id, title, kind)
+        if exclude_id:
+            query += " AND dashboard_id != ?"
+            args += (exclude_id,)
         with self._get_conn() as conn:
-            if exclude_id:
-                row = conn.execute(
-                    "SELECT 1 FROM dashboards WHERE user_id = ? AND title = ? AND dashboard_id != ? LIMIT 1",
-                    (user_id, title, exclude_id),
-                ).fetchone()
-            else:
-                row = conn.execute(
-                    "SELECT 1 FROM dashboards WHERE user_id = ? AND title = ? LIMIT 1",
-                    (user_id, title),
-                ).fetchone()
+            row = conn.execute(f"{query} LIMIT 1", args).fetchone()
         return row is not None
 
     def load_dashboard(self, user_id: str, dashboard_id: str) -> DashboardModel | None:
@@ -1021,8 +1103,8 @@ class DashboardStore(BaseDashboardStore):
             return model
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM dashboards WHERE title = ? ORDER BY updated_at DESC",
-                (ref,),
+                "SELECT * FROM dashboards WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
+                (ref, DASHBOARD_KIND),
             ).fetchall()
         return self._pick_titled(self._rows_to_models(rows), identity, default_allow)
 
@@ -1054,6 +1136,7 @@ class DashboardStore(BaseDashboardStore):
             "groups_json": json.dumps([group.to_dict() for group in dashboard.groups]),
             "report_json": json.dumps(dashboard.report),
             "filters_json": json.dumps(dashboard.filters),
+            "kind": dashboard.kind,
         }
         with self._get_conn() as conn:
             # Writing first takes the database's write lock, so the revision
@@ -1165,6 +1248,7 @@ class DashboardStore(BaseDashboardStore):
             filters=self._row_filters(row) if "filters_json" in keys else [],
             revision=row["revision"] if "revision" in keys else 0,
             updated_at=_parse_sqlite_time(row["updated_at"]),
+            kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
         )
 
     def _row_settings(self, row: sqlite3.Row) -> dict[str, Any]:

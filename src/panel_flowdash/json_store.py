@@ -23,13 +23,16 @@ except ImportError:  # Windows
 
 from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.dashboard_store import (
+    DASHBOARD_KIND,
     MALFORMED_ERRORS,
     BaseDashboardStore,
     DashboardModel,
     DashboardStoreError,
     _decode_revision,
     check_revision,
+    decode_kind,
     decode_settings,
+    initial_permission,
 )
 from panel_flowdash.global_filters import decode_filters
 from panel_flowdash.groups import decode_groups
@@ -350,13 +353,21 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             self._write(dataclasses.replace(model, user_id=owner))
         return True
 
-    def create_dashboard(self, user_id: str, title: str) -> DashboardModel:
+    def create_dashboard(
+        self, user_id: str, title: str, kind: str = DASHBOARD_KIND
+    ) -> DashboardModel:
         self._check_writable()
-        slug = _slug(title) or "dashboard"
+        kind = decode_kind(kind)
+        slug = _slug(title) or kind
         for n in itertools.count(1):
             dashboard_id = slug if n == 1 else f"{slug}-{n}"
             dashboard = DashboardModel(
-                dashboard_id=dashboard_id, user_id=user_id, title=title, revision=1
+                dashboard_id=dashboard_id,
+                user_id=user_id,
+                title=title,
+                revision=1,
+                kind=kind,
+                permission=initial_permission(user_id, kind),
             )
             try:
                 self._write(dashboard, exclusive=True)

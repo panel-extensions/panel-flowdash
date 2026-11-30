@@ -169,6 +169,25 @@ launcher shows it as "Edited 12 minutes ago". It is not part of the dashboard's
 contents, so it is not saved, exported or compared. A custom store that leaves it
 `None` still works; its launcher cards then name only the owner.
 
+### Chats
+
+A chat is a `DashboardModel` with `kind="chat"`; every other dashboard has
+`kind="dashboard"`, the default. `store.create_dashboard(user_id, title,
+kind="chat")` creates one. Chats are private to their owner: no permission,
+sharing rule or `default_allow` lets anyone else open them, admins included,
+who see them only in Admin > Dashboards. The launcher, the command palette,
+the assistant's dashboard listing and a homepage dashboard looked up by title
+leave them out, and `FlowDashApp(chats=True)` lists a person's chats under
+Chats in the rail and at `/chats` (see
+[Sidebar sections](serve-project.md#sidebar-sections)).
+
+Every built-in store persists `kind`: the SQLite store gains a `kind` column the
+first time it opens an older database, and the JSON stores and dashboard YAML
+write the key only for chats, so existing data reads as dashboards. A custom
+store must save and load `kind` too. As a fallback a new chat starts with a
+permission allowing only its owner, so a store that drops `kind` still keeps
+the chat to its owner, though it then lists it as one of their dashboards.
+
 ---
 
 ## CRUD operations
@@ -179,7 +198,8 @@ contents, so it is not saved, exported or compared. A custom store that leaves i
 dashboard = store.create_dashboard(user_id="user1", title="Sales Overview")
 ```
 
-Generates a dashboard ID and persists an empty dashboard.
+Generates a dashboard ID and persists an empty dashboard. Pass `kind="chat"` to
+create a [chat](#chats) instead.
 
 ### Load
 
@@ -193,17 +213,22 @@ Returns `None` if not found.
 
 ```python
 dashboards = store.list_dashboards(user_id="user1")
+chats = store.list_dashboards(user_id="user1", kind="chat")
 ```
 
-Returns all dashboards for a user, ordered by most recently updated.
+Returns a user's dashboards, ordered by most recently updated. Chats are left
+out unless you pass `kind="chat"` (only chats) or `kind=None` (both), see
+[Chats](#chats).
 
 ```python
 everything = store.all_dashboards()
+dashboards_only = store.all_dashboards(kind="dashboard")
 ```
 
 Returns every stored dashboard regardless of owner, ordered by most recently
-updated, without any access check; use `store.list_accessible(identity)` for
-the dashboards a user may open. Some stores return shared, cached models, so
+updated, without any access check; `kind` keeps only one kind, and by default
+both are returned. Use `store.list_accessible(identity)` for the dashboards a
+user may open, which also leaves chats out unless given `kind`. Some stores return shared, cached models, so
 load a dashboard with `load_dashboard` before changing it. A custom store
 implements `_all_dashboards()`, which `all_dashboards()` and the other listings
 call.

@@ -83,6 +83,8 @@ class SharingAccess:
     link: str = ""
     users: Sequence[str] = ()
     you: frozenset[str] = frozenset()
+    # False for a chat, which is private to its owner: no sharing section.
+    shareable: bool = True
 
 
 def entries_from_permission(permission: Permission, owner: str) -> tuple[list[ShareEntry], bool]:
@@ -545,7 +547,7 @@ class SettingsDialog(param.Parameterized):
             sections.append("general")
         if own:
             sections.append("refresh")
-        if self._access is not None:
+        if self._access is not None and self._access.shareable:
             sections.append("sharing")
         return sections
 

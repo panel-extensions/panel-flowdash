@@ -28,7 +28,12 @@ from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
 from panel_flowdash.admin.permissions import _AVATAR_COLORS, _PERSON_CSS, _initials
 from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
-from panel_flowdash.dashboard_store import DashboardModel, DashboardStore
+from panel_flowdash.dashboard_store import (
+    CHAT_KIND,
+    DASHBOARD_KIND,
+    DashboardModel,
+    DashboardStore,
+)
 from panel_flowdash.history import _size, compact
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.value_text import error_text
@@ -153,6 +158,8 @@ class DashboardsAdmin(Viewer):
 
     page = param.Integer(default=0, bounds=(0, None))
 
+    chats = param.Boolean(default=False, doc="Whether the table lists people's chats too.")
+
     def __init__(self, project: Project, editable: bool = True, **params):
         super().__init__(**params)
         self.project = project
@@ -173,8 +180,12 @@ class DashboardsAdmin(Viewer):
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
         self._store_note = caption("", styles={"white-space": "nowrap"})
+        self._chats_switch = pmui.Switch.from_param(
+            self.param.chats, label="Show chats", margin=0, css_classes=["show-chats"]
+        )
         chips = pn.Row(
             *self._chips.values(),
+            self._chats_switch,
             pn.layout.HSpacer(),
             self._store_note,
             margin=(0, 0, 16, 0),
@@ -283,7 +294,7 @@ class DashboardsAdmin(Viewer):
         if store is None:
             return []
         try:
-            models = store.all_dashboards()
+            models = store.all_dashboards(None if self.chats else DASHBOARD_KIND)
         except Exception as exc:
             logger.exception("Could not list the dashboards")
             self._show_error(f"Could not list the dashboards: {error_text(exc)}")
@@ -343,6 +354,11 @@ class DashboardsAdmin(Viewer):
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
+
+    @param.depends("chats", watch=True)
+    def _on_chats(self):
+        self.page = 0
+        self.refresh()
 
     def _set_filter(self, key: str, *_args):
         self.param.update(filter=key, page=0)
@@ -405,7 +421,12 @@ class DashboardsAdmin(Viewer):
         check.param.watch(lambda event, did=row.id: self.select(did, event.new), "value")
         description = (model.settings or {}).get("description") or ""
         home = self.home_dashboard()
-        home_chip = chip("Home", "primary") if home in (model.dashboard_id, model.title) else ""
+        if model.kind == CHAT_KIND:
+            home_chip = chip("Chat", "outlined")
+        elif home in (model.dashboard_id, model.title):
+            home_chip = chip("Home", "primary")
+        else:
+            home_chip = ""
         title = cell(
             f'<div class="dash"><span class="main">{esc(model.title)} {home_chip}</span>'
             f'<span class="main muted small">{esc(description) or "&nbsp;"}</span></div>',
@@ -456,11 +477,15 @@ class DashboardsAdmin(Viewer):
             sx=_MENU_SX,
             description=f"More actions for {model.title}",
             css_classes=["flowdash-admin-dashboard-menu"],
+            visible=model.kind != CHAT_KIND,
         )
         menu.on_click(lambda item, did=row.id: self.run(item.get("action"), did))
         return [check, title, who, edited, versions, cell(access), health, menu]
 
     def _menu_items(self, row: DashboardRow) -> list[dict[str, t.Any]]:
+        # A chat is private to its owner, so it is not opened, copied or made the home page.
+        if row.model.kind == CHAT_KIND:
+            return []
         items = [
             {"label": "Open", "icon": "open_in_new", "action": "open"},
             {"label": "Duplicate", "icon": "content_copy", "action": "duplicate"},
@@ -823,7 +848,7 @@ class DashboardsAdmin(Viewer):
         changed = []
         for did in dashboard_ids:
             model = store._load_any(did)
-            if model is None:
+            if model is None or model.kind == CHAT_KIND:
                 continue
             if who == "everyone":
                 users, allowed_groups = frozenset(), frozenset()
@@ -1005,7 +1030,7 @@ class DashboardsAdmin(Viewer):
 
         store = self._store()
         source = store._load_any(dashboard_id)
-        if source is None:
+        if source is None or source.kind == CHAT_KIND:
             return None
         user = self._app._user_id
         try:

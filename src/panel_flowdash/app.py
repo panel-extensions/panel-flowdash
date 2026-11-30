@@ -42,7 +42,6 @@ from panel_flowdash.auth import (
     Identity,
     Permission,
     entry_authorized,
-    is_authorized,
     resolve_identity,
 )
 from panel_flowdash.component_library import merge_libraries
@@ -53,9 +52,12 @@ from panel_flowdash.component_settings import (
     project_components,
 )
 from panel_flowdash.dashboard_store import (
+    CHAT_KIND,
+    DASHBOARD_KIND,
     BaseDashboardStore,
     DashboardModel,
     DashboardStoreError,
+    may_view,
 )
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.permissions import (
@@ -74,6 +76,7 @@ from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList, chats_section
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.dashboard_bar import (
@@ -300,6 +303,16 @@ class FlowDashApp(Viewer):
         whenever there is an assistant; False turns asking in the Explore
         view off, leaving it a read-only record of the dashboard's turns; a
         ``pydantic_ai.Agent`` taking ``FlowDashDeps`` is used as is.""",
+    )
+
+    chats = param.Boolean(
+        default=False,
+        doc="""
+        Whether people's chats are listed: a Chats section in the rail lists
+        the signed-in person's chats, newest first, and ``/chats`` lists them
+        with Rename and Delete. A chat is a dashboard of kind ``"chat"``,
+        private to its owner and left out of every dashboard listing; it
+        opens on the Explore view.""",
     )
 
     agent_authorize = param.Callable(
@@ -801,6 +814,9 @@ class FlowDashApp(Viewer):
         if self.nav_variant == "rail":
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
+        self._chat_list: ChatList | None = None
+        # Whether the open dashboard is a chat, which opens on the Explore view.
+        self._chat_opened = False
         self._init_sections()
         self._shell = AppShell(self) if self.nav_variant == "rail" else None
         self.param.watch(self._on_sections_changed, "sections")
@@ -1461,6 +1477,8 @@ class FlowDashApp(Viewer):
         by_id: dict[str, SidebarSection] = {}
         if self._include_dashboards_section:
             by_id[self._dashboards_section.id] = self._dashboards_section
+        if self.chats:
+            by_id[CHATS_SECTION_ID] = chats_section()
         for section in sections:
             by_id[section.id] = section
         ordered = sorted(by_id.values(), key=lambda s: s.order)
@@ -1861,12 +1879,20 @@ class FlowDashApp(Viewer):
         """
         if access == "edit":
             return self._can_edit_dashboard(dashboard)
-        return is_authorized(
-            dashboard.permission,
-            self._identity,
-            default_allow=self._default_allow(),
-            owner=dashboard.owner,
-        )
+        return may_view(dashboard, self._identity, default_allow=self._default_allow())
+
+    def _kind_of(self, dashboard_id: str) -> str:
+        """Return the stored kind of *dashboard_id*, ``"dashboard"`` when it is missing."""
+        model = self.store._load_any(dashboard_id)
+        return DASHBOARD_KIND if model is None else model.kind
+
+    def _is_chat(self, dashboard_id: str) -> bool:
+        return self._kind_of(dashboard_id) == CHAT_KIND
+
+    def _chats_page(self) -> ChatList:
+        """Build the ``/chats`` page, refreshed when a chat is renamed or deleted."""
+        self._chat_list = ChatList(self)
+        return self._chat_list
 
     def _access_denied_view(self, title: str | None = None, owner: str | None = None):
         """Generate the view shown when the user is not authorized for the target.
@@ -2373,6 +2399,11 @@ class FlowDashApp(Viewer):
             self._show_edit_mode()
         else:
             self._show_view_mode()
+        if dashboard.kind == CHAT_KIND:
+            self._editor.explore = True
+        elif self._chat_opened:
+            self._editor.explore = False
+        self._chat_opened = dashboard.kind == CHAT_KIND
         if kiosk:
             # View mode clears the query; the link's other parameters are kept.
             location.search = _without_query(search, "edit")
@@ -2494,14 +2525,18 @@ class FlowDashApp(Viewer):
         self._confirm_unsaved(partial(self._create_new_dashboard, title_str))
         return True
 
-    def _delete_dashboard(self, dashboard_id: str) -> bool:
-        """Delete a dashboard, returning whether it was deleted."""
+    def _delete_dashboard(self, dashboard_id: str, kind: str | None = None) -> bool:
+        """Delete a dashboard, returning whether it was deleted.
+
+        *kind* names it in the toast, looked up when not given.
+        """
         if not self._can_administer_dashboard(dashboard_id):
             self._notify("error", "You are not allowed to delete this dashboard.")
             return False
         was_current = bool(
             self._current_dashboard and self._current_dashboard.dashboard_id == dashboard_id
         )
+        kind = kind or self._kind_of(dashboard_id)
         try:
             owner = self.store.get_owner(dashboard_id) or self._user_id
             deleted = self.store.delete_dashboard(owner, dashboard_id)
@@ -2518,7 +2553,7 @@ class FlowDashApp(Viewer):
             self._dirty = False
 
         self._refresh_sidebar_dashboards()
-        self._notify("info", "Dashboard deleted.", duration=3000)
+        self._notify("info", f"{kind.capitalize()} deleted.", duration=3000)
 
         if was_current:
             self._navigate_to("/")
@@ -2565,6 +2600,10 @@ class FlowDashApp(Viewer):
         self._refresh_menu_bar()
         if self._shell is not None:
             self._shell.refresh("dashboards")
+            if self.chats:
+                self._shell.refresh(CHATS_SECTION_ID)
+        if self._chat_list is not None:
+            self._chat_list.refresh()
         self._editor._dashboard_bar.sync()
         if self._launcher is not None and self._on_launcher():
             self._launcher.refresh()
@@ -2823,7 +2862,7 @@ class FlowDashApp(Viewer):
             self._dashboard_rights(current.dashboard_id) if current else (False, False)
         )
         # Sharing changes who may open the dashboard, so it is an edit action.
-        self._share_button.visible = can_admin
+        self._share_button.visible = can_admin and current.kind != CHAT_KIND
         self._editor.param.update(editable=True, read_only=not can_edit)
         self._import_preset_components()
         if pn.state.location is not None:
@@ -3103,16 +3142,26 @@ class FlowDashApp(Viewer):
             self._load_dashboard(dashboard_id, edit=True, generation=generation)
         )
 
+    @staticmethod
+    def _dialog_target(action: str, dashboard_id: str, kind: str) -> dict:
+        """Return the dialog context for *action* on *dashboard_id*; a chat's says so."""
+        context = {"action": action, "dashboard_id": dashboard_id}
+        if kind == CHAT_KIND:
+            context["kind"] = CHAT_KIND
+        return context
+
     @pn.io.hold()
     def _open_rename_dialog(self, dashboard_id: str, title: str):
-        self._reset_dialog({"action": "rename", "dashboard_id": dashboard_id}, title)
-        self._dialog.title = "Rename dashboard"
+        kind = self._kind_of(dashboard_id)
+        self._reset_dialog(self._dialog_target("rename", dashboard_id, kind), title)
+        self._dialog.title = f"Rename {kind}"
         self._nav_drawer.open = False
         self._dialog.open = True
 
     @pn.io.hold()
     def _open_delete_dialog(self, dashboard_id: str, title: str):
-        self._reset_dialog({"action": "delete", "dashboard_id": dashboard_id}, title)
+        kind = self._kind_of(dashboard_id)
+        self._reset_dialog(self._dialog_target("delete", dashboard_id, kind), title)
         self._dialog_message.object = self._delete_consequence(dashboard_id)
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
@@ -3304,17 +3353,22 @@ class FlowDashApp(Viewer):
         label, color = {
             "create": ("Create", "primary"),
             "rename": ("Rename", "primary"),
-            "delete": ("Delete dashboard", "error"),
+            "delete": (f"Delete {context.get('kind', DASHBOARD_KIND)}", "error"),
         }[action]
         self._dialog_confirm_button.param.update(
             label=label, color=color, disabled=not self._dialog_valid()
         )
 
     def _validate_dashboard_name(self, title: str) -> str | None:
-        """Return an error message if the title is invalid, else None."""
+        """Return an error message if the title is invalid, else None.
+
+        Chats are named from their first question, so their names need not be unique.
+        """
         title = title.strip()
         if not title:
             return "Name cannot be empty."
+        if self._dialog_context.get("kind") == CHAT_KIND:
+            return None
         exclude_id = self._dialog_context.get("dashboard_id")
         if self.store.title_exists(self._user_id, title, exclude_id=exclude_id):
             return "A dashboard with this name already exists."
@@ -3375,7 +3429,7 @@ class FlowDashApp(Viewer):
                 bool(did) and self._rename_dashboard(did, name)
             )
         elif action == "delete":
-            done = bool(did) and self._delete_dashboard(did)
+            done = bool(did) and self._delete_dashboard(did, ctx.get("kind", DASHBOARD_KIND))
         if not done:
             return
         self._dialog.open = False
@@ -3471,6 +3525,7 @@ class FlowDashApp(Viewer):
         if model is None:
             return None
         return SharingAccess(
+            shareable=model.kind != CHAT_KIND,
             owner=model.owner,
             permission=model.permission,
             default_allow=self._default_allow(),
@@ -3482,7 +3537,7 @@ class FlowDashApp(Viewer):
         )
 
     def _open_share_dialog(self, dashboard_id: str, title: str):
-        if not self._can_administer_dashboard(dashboard_id):
+        if self._is_chat(dashboard_id) or not self._can_administer_dashboard(dashboard_id):
             self._notify("error", "You are not allowed to share this dashboard.")
             return
         self._editor._settings_view.show("sharing", dashboard_id=dashboard_id, title=title)
@@ -3492,7 +3547,9 @@ class FlowDashApp(Viewer):
         title = title.strip()
         if not title:
             return "Name cannot be empty."
-        if self.store.title_exists(self._user_id, title, exclude_id=dashboard_id):
+        if not self._is_chat(dashboard_id) and self.store.title_exists(
+            self._user_id, title, exclude_id=dashboard_id
+        ):
             return "A dashboard with this name already exists."
         if not self._rename_dashboard(dashboard_id, title):
             return "The dashboard could not be renamed."
@@ -3500,7 +3557,7 @@ class FlowDashApp(Viewer):
 
     def _save_sharing(self, dashboard_id: str, permission: Permission) -> bool:
         """Store a dashboard's sharing rules, returning whether they were stored."""
-        if not self._can_administer_dashboard(dashboard_id):
+        if self._is_chat(dashboard_id) or not self._can_administer_dashboard(dashboard_id):
             self._notify("error", "You are not allowed to share this dashboard.")
             return False
         try:
@@ -3913,6 +3970,8 @@ class FlowDashApp(Viewer):
             f"{ADMIN_ROUTE}/[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
+        if params.get("chats", cls.param.chats.default):
+            section_list.append(chats_section())
         for section in section_list:
             if section.route:
                 prefix = f"/{section.route}"
