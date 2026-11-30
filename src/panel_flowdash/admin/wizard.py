@@ -29,7 +29,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.access import entry_matches
+from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
 from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc
@@ -59,9 +59,9 @@ from panel_flowdash.secret_store import (
     SecretError,
     describe_secret,
     encrypt_secret,
-    encryption_available,
     env_reference,
     resolve_secret,
+    storage_blocked,
 )
 from panel_flowdash.value_text import error_text
 
@@ -604,6 +604,15 @@ class AIStep(WizardStep):
         model, label = given_model(app)
         given = [provider_name(model)] if provider_name(model) in hosted.values() else []
         start = (configured or given or from_env or ["openai"])[0]
+        self._signed_in = has_sign_in(getattr(app, "_identity", None))
+        blocked = storage_blocked(self._signed_in)
+        if blocked and any(
+            isinstance((config or {}).get("api_key"), Mapping)
+            for config in (self._ai.get("providers") or {}).values()
+        ):
+            blocked += (
+                " A key stored encrypted before is replaced by the reference when you finish."
+            )
         self._provider = pmui.Select(
             options=hosted, value=start, label="Provider", sizing_mode="stretch_width", margin=0
         )
@@ -612,7 +621,17 @@ class AIStep(WizardStep):
             value="env",
             inline=True,
             margin=(12, 0, 0, 0),
-            visible=encryption_available(),
+            visible=blocked is None,
+        )
+        self._storage_note = pn.pane.HTML(
+            f'<div class="k"><span class="muted small">{esc(blocked)}</span></div>'
+            if blocked
+            else "",
+            stylesheets=[KIT_CSS],
+            margin=(12, 0, 0, 0),
+            sizing_mode="stretch_width",
+            visible=bool(blocked),
+            css_classes=["flowdash-wizard-storage-note"],
         )
         self._env = pmui.TextInput(
             label="Environment variable",
@@ -755,7 +774,9 @@ class AIStep(WizardStep):
         if not self._pending_key:
             raise ValueError("Paste the key again, or use an environment variable.")
         value = copy.deepcopy(value)
-        value["providers"][self.provider]["api_key"] = encrypt_secret(self._pending_key)
+        value["providers"][self.provider]["api_key"] = encrypt_secret(
+            self._pending_key, signed_in=self._signed_in
+        )
         self._pending_key = None
         return value
 
@@ -837,6 +858,7 @@ class AIStep(WizardStep):
         key = pmui.Paper(
             self._provider,
             self._source,
+            self._storage_note,
             self._env,
             self._key,
             self._key_note,

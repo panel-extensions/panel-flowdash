@@ -11,6 +11,7 @@ from bokeh.document import Document
 
 from panel_flowdash import ai as ai_module, project as project_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
+from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.ai import (
     KEY_CHECKS,
     ModelEntry,
@@ -31,11 +32,13 @@ from panel_flowdash.permissions import (
 from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
 from panel_flowdash.secret_store import (
     KEY_ENV,
+    SIGN_IN_HINT,
     SecretError,
     describe_secret,
     encrypt_secret,
     fernet_key,
     resolve_secret,
+    storage_blocked,
 )
 
 cryptography = pytest.importorskip("cryptography")
@@ -735,3 +738,100 @@ def test_processes_sharing_the_ledger_lose_no_spend(tmp_path):
         assert worker.exitcode == 0
     usd, requests = UsageLedger(tmp_path / ".flowdash" / "usage.json").month("openai:luna")
     assert requests == 100 and usd == pytest.approx(50.0)
+
+
+class TestStoredSecretsWithSignIn:
+    """With sign-in, a key is stored encrypted only with FLOWDASH_SECRET_KEY (Q15)."""
+
+    @pytest.fixture
+    def signed_in(self, monkeypatch):
+        monkeypatch.setattr("panel_flowdash.admin.ai.has_sign_in", lambda identity: True)
+
+    def test_without_sign_in_the_keyring_or_key_file_may_store(self, monkeypatch):
+        monkeypatch.delenv(KEY_ENV)
+        assert storage_blocked() is None
+        assert resolve_secret(encrypt_secret(SECRET)) == SECRET
+
+    def test_with_sign_in_only_the_environment_key_may_store(self, monkeypatch):
+        assert storage_blocked(signed_in=True) is None
+        assert resolve_secret(encrypt_secret(SECRET, signed_in=True)) == SECRET
+        monkeypatch.setenv(KEY_ENV, " ")
+        assert storage_blocked(signed_in=True) == SIGN_IN_HINT
+        monkeypatch.delenv(KEY_ENV)
+        assert storage_blocked(signed_in=True) == SIGN_IN_HINT
+        with pytest.raises(SecretError, match=KEY_ENV):
+            encrypt_secret(SECRET, signed_in=True)
+
+    def test_a_key_stored_with_the_key_file_still_reads_with_sign_in(self, monkeypatch, tmp_path):
+        monkeypatch.delenv(KEY_ENV)
+        stored = encrypt_secret(SECRET)
+        assert (tmp_path / "keys" / "secret.key").exists()
+        assert storage_blocked(signed_in=True) == SIGN_IN_HINT
+        assert resolve_secret(stored) == SECRET
+
+    def test_sign_in_is_oauth_or_users_not_one_shared_password(self):
+        assert not has_sign_in(None)
+        assert not has_sign_in(Identity(user=ME))
+        alice = Identity(user="alice", oauth_user="alice")
+        assert has_sign_in(alice)
+        try:
+            pn.config.basic_auth = "shared-password"
+            assert not has_sign_in(alice)
+            pn.config.basic_auth = {"alice": "pw"}
+            assert has_sign_in(alice)
+        finally:
+            pn.config.basic_auth = None
+
+    def test_the_dialog_offers_only_a_reference(self, sections, tmp_path, monkeypatch, signed_in):
+        monkeypatch.delenv(KEY_ENV)
+        app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        view = _section(app, "ai")
+        view.open_key_dialog("openrouter")
+        assert not view._use_env.visible
+        assert view._env_name.visible and not view._key.visible
+        assert SIGN_IN_HINT in view._key_info.object
+        # Even a forced switch cannot store the key without FLOWDASH_SECRET_KEY.
+        view._use_env.value = False
+        view._env_name.value = "OPENROUTER_API_KEY"
+        assert view.save_key()
+        stored = load_project(tmp_path / PROJECT_FILE).get("ai")["providers"]["openrouter"]
+        assert stored["api_key"] == "${OPENROUTER_API_KEY}"
+
+    def test_the_dialog_reads_the_apps_signed_in_identity(self, sections, tmp_path, monkeypatch):
+        monkeypatch.delenv(KEY_ENV)
+        app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        app._identity = Identity(user="alice", oauth_user="alice")
+        view = _section(app, "ai")
+        view.open_key_dialog("openrouter")
+        assert SIGN_IN_HINT in view._key_info.object
+        assert not view._use_env.visible
+
+    def test_the_dialog_stores_with_the_environment_key(self, sections, tmp_path, signed_in):
+        app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        view = _section(app, "ai")
+        view.open_key_dialog("openrouter")
+        assert view._use_env.visible
+        view._use_env.value = False
+        view._key.value = SECRET
+        assert view.save_key()
+        stored = load_project(tmp_path / PROJECT_FILE).get("ai")["providers"]["openrouter"]
+        assert resolve_secret(stored["api_key"]) == SECRET
+
+    def test_a_key_stored_before_keeps_working_until_replaced(
+        self, sections, tmp_path, monkeypatch, signed_in
+    ):
+        monkeypatch.delenv(KEY_ENV)
+        stored = encrypt_secret(SECRET)
+        app = _app(
+            tmp_path,
+            "ai:\n  models:\n    - id: openrouter:ibm/granite\n  providers:\n    openrouter:\n"
+            f"      api_key: {{encrypted: {stored['encrypted']}, key_id: {stored['key_id']}}}\n",
+        )
+        assert describe_secret(stored).usable
+        view = _section(app, "ai")
+        view.open_key_dialog("openrouter")
+        assert "keeps working until you save" in view._key_info.object
+        # Closing the dialog leaves the stored key in the file.
+        view.close_key_dialog()
+        kept = load_project(tmp_path / PROJECT_FILE).get("ai")["providers"]["openrouter"]
+        assert resolve_secret(kept["api_key"]) == SECRET

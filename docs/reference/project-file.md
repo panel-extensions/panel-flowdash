@@ -226,6 +226,15 @@ made with mode 0600 at `~/.config/flowdash/secret.key`
 (`FLOWDASH_SECRET_KEY_FILE`). Servers sharing a project share
 `FLOWDASH_SECRET_KEY`.
 
+When people sign in (OAuth, or basic auth with a users file, but not one
+shared `--basic-auth` password), a key is stored encrypted only with
+`FLOWDASH_SECRET_KEY` set: the keyring and the key file belong to the
+server's account rather than the deployment, so they are not offered, and
+the admin view and setup wizard say why. `${VAR}` references always work.
+A key stored before with the keyring or key file still decrypts; it stays
+in the file until an admin replaces it with a reference or sets
+`FLOWDASH_SECRET_KEY` and enters it again.
+
 The keyring and the key file belong to the user who saved the key, so on a
 project shared through version control or a network drive, where each
 person runs the app themselves, a stored key only decrypts for that user.

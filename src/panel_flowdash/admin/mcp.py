@@ -29,6 +29,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
     DRAWER_SX,
@@ -85,12 +86,11 @@ from panel_flowdash.project import (
     register_section,
 )
 from panel_flowdash.secret_store import (
-    INSTALL_HINT,
     SecretError,
     describe_secret,
     encrypt_secret,
-    encryption_available,
     env_reference,
+    storage_blocked,
 )
 from panel_flowdash.value_text import error_text, redact_secrets
 
@@ -363,6 +363,9 @@ class MCPSettings(Viewer):
 
     def _identity(self):
         return getattr(self._app, "_identity", None) if self._app is not None else None
+
+    def _signed_in(self) -> bool:
+        return has_sign_in(self._identity())
 
     def _is_admin(self) -> bool:
         if self._app is None:
@@ -806,6 +809,7 @@ class MCPSettings(Viewer):
         self._token_secret.param.watch(_mark_token_reentered, "value")
         self._token_secret.param.watch(_mark_token_reentered, "value_input")
         self._token_hint = caption("", visible=False)
+        self._storage_note = caption("", visible=False)
 
         # Custom HTTP headers (secret_store backed)
         self._headers_list = pn.Column(margin=0, sizing_mode="stretch_width")
@@ -1069,6 +1073,7 @@ class MCPSettings(Viewer):
                 styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
             ),
             section_label("Connection"),
+            self._storage_note,
             self._http_box,
             self._stdio_box,
             section_label("Timeouts"),
@@ -1170,11 +1175,14 @@ class MCPSettings(Viewer):
             k not in self._reentered_headers for k in self._existing_headers
         )
         if self._origin_changed() and (has_unreentered_token or has_unreentered_headers):
+            fix = (
+                "; switch them to environment variables before saving."
+                if storage_blocked(self._signed_in())
+                else " unless you re-enter them before saving."
+            )
             self._url_origin_warn.param.update(
-                object=(
-                    "Changing the URL scheme, host or port will drop stored token and headers "
-                    "unless you re-enter them before saving."
-                ),
+                object="Changing the URL scheme, host or port will drop stored token and headers"
+                + fix,
                 visible=True,
             )
         else:
@@ -1219,13 +1227,13 @@ class MCPSettings(Viewer):
             return
         if kind == "headers":
             key = _text(self._header_name)
-            use_env = self._header_use_env.value or not encryption_available()
+            use_env = self._header_use_env.value or bool(storage_blocked(self._signed_in()))
             var_name = _text(self._header_env)
             raw_secret = _text(self._header_secret)
             target = self._existing_headers
         else:
             key = _text(self._env_name)
-            use_env = self._env_use_ref.value or not encryption_available()
+            use_env = self._env_use_ref.value or bool(storage_blocked(self._signed_in()))
             var_name = _text(self._env_ref)
             raw_secret = _text(self._env_secret)
             target = self._existing_env
@@ -1241,7 +1249,11 @@ class MCPSettings(Viewer):
                 self._drawer_alert.param.update(object=env_err, visible=True)
                 return
         try:
-            stored: t.Any = env_reference(var_name) if use_env else encrypt_secret(raw_secret)
+            stored: t.Any = (
+                env_reference(var_name)
+                if use_env
+                else encrypt_secret(raw_secret, signed_in=self._signed_in())
+            )
         except SecretError as exc:
             self._drawer_alert.param.update(object=str(exc), visible=True)
             return
@@ -1272,24 +1284,48 @@ class MCPSettings(Viewer):
         self._auto_approve.param.update(options=opts, value=vals)
         clear_text(self._auto_pattern)
 
+    def _sync_token_options(self) -> str | None:
+        """Offer an encrypted token only where it may be stored; return why it may not."""
+        blocked = storage_blocked(self._signed_in())
+        # A token stored before storing was blocked stays offered, so saving keeps it.
+        options = {"None": "none", "Environment var": "env"}
+        if blocked is None or isinstance(self._existing_token, Mapping):
+            options["Encrypted secret"] = "encrypted"
+        if self._token_mode.options != options:
+            value = self._token_mode.value
+            self._token_mode.param.update(
+                options=options, value=value if value in options.values() else "env"
+            )
+        return blocked
+
     def _sync_drawer(self) -> None:
         if self._drawer is None:
             return
         is_http = self._transport.value == "http"
-        can_encrypt = encryption_available()
+        blocked = self._sync_token_options()
+        can_encrypt = blocked is None
+        kept_token = isinstance(self._existing_token, Mapping) and not can_encrypt
         allowed = self._allowed_stdio()
         allowed_secret_env = self._allowed_secret_env_vars()
         locked = self._editing_locked
+        self._storage_note.param.update(object=blocked or "", visible=bool(blocked) and not locked)
 
         self._http_box.visible = is_http
         self._stdio_box.visible = not is_http
 
         mode = self._token_mode.value
-        if mode == "encrypted" and not can_encrypt:
+        if mode == "encrypted" and not can_encrypt and not kept_token:
             mode = "env"
         self._token_env.visible = is_http and mode == "env"
-        self._token_secret.visible = is_http and mode == "encrypted"
-        if is_http and mode == "encrypted":
+        self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt
+        if is_http and kept_token and mode == "encrypted":
+            self._token_hint.object = (
+                "The current token stays stored encrypted and keeps working when you save, "
+                "unless the URL's scheme, host or port changes. "
+                "To change it, switch to an environment variable."
+            )
+            self._token_hint.visible = True
+        elif is_http and mode == "encrypted":
             self._token_hint.object = (
                 "Stored encrypted in flowdash.yaml. Leave blank while editing to keep the current "
                 "token (dropped if the URL scheme, host or port changes)."
@@ -1301,19 +1337,21 @@ class MCPSettings(Viewer):
             patterns = ", ".join(allowed_secret_env) if allowed_secret_env else "none"
             self._token_hint.object = (
                 f"Read from the server environment at runtime (allowed: {patterns}); "
-                "never written to flowdash.yaml." + ("" if can_encrypt else f" {INSTALL_HINT}")
+                "never written to flowdash.yaml."
             )
             self._token_hint.visible = True
         else:
             self._token_hint.visible = False
 
         header_use_env = self._header_use_env.value or not can_encrypt
-        self._header_use_env.disabled = locked or not can_encrypt
+        self._header_use_env.disabled = locked
+        self._header_use_env.visible = can_encrypt
         self._header_env.visible = header_use_env
         self._header_secret.visible = not header_use_env
 
         env_use_ref = self._env_use_ref.value or not can_encrypt
-        self._env_use_ref.disabled = locked or not can_encrypt
+        self._env_use_ref.disabled = locked
+        self._env_use_ref.visible = can_encrypt
         self._env_ref.visible = env_use_ref
         self._env_secret.visible = not env_use_ref
 
@@ -1347,6 +1385,7 @@ class MCPSettings(Viewer):
         self._reentered_token = False
         self._reentered_headers = set()
         self._existing_token = server.token if server is not None else None
+        self._sync_token_options()
         self._existing_headers = dict(server.headers) if server is not None else {}
         self._existing_env = dict(server.env) if server is not None else {}
         self._clear_secret_inputs()
@@ -1507,7 +1546,7 @@ class MCPSettings(Viewer):
                 typed = _text(self._token_secret)
                 if typed:
                     try:
-                        entry["token"] = encrypt_secret(typed)
+                        entry["token"] = encrypt_secret(typed, signed_in=self._signed_in())
                     except SecretError as exc:
                         problems.append(str(exc))
                 elif origin_changed:

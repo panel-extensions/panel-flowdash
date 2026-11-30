@@ -24,7 +24,13 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.dashboard_store import DashboardStore, MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
-from panel_flowdash.secret_store import encryption_available, resolve_secret
+from panel_flowdash.secret_store import (
+    KEY_ENV,
+    SecretError,
+    encryption_available,
+    fernet_key,
+    resolve_secret,
+)
 
 ADMINS = AuthConfig(
     user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
@@ -366,6 +372,35 @@ class TestSecrets:
         wizard.cancel()
         assert not (tmp_path / "keys" / "secret.key").exists()
         assert _file(tmp_path) is None
+
+    @pytest.mark.skipif(not encryption_available(), reason="needs cryptography")
+    def test_with_sign_in_a_key_is_pasted_only_with_the_environment_key(
+        self, tmp_path, sections, secret_key, monkeypatch
+    ):
+        monkeypatch.setattr("panel_flowdash.admin.wizard.has_sign_in", lambda identity: True)
+        monkeypatch.delenv(KEY_ENV, raising=False)
+        ai = _step(_wizard(_app(tmp_path)), "AI")
+        assert not ai._source.visible and ai._env.visible
+        assert ai._storage_note.visible and KEY_ENV in ai._storage_note.object
+        monkeypatch.setenv(KEY_ENV, fernet_key())
+        ai = _step(_wizard(_app(tmp_path)), "AI")
+        assert ai._source.visible and not ai._storage_note.visible
+
+    @pytest.mark.skipif(not encryption_available(), reason="needs cryptography")
+    def test_with_sign_in_finishing_refuses_to_store_without_the_environment_key(
+        self, tmp_path, sections, secret_key, monkeypatch
+    ):
+        monkeypatch.setattr("panel_flowdash.admin.wizard.has_sign_in", lambda identity: True)
+        monkeypatch.delenv(KEY_ENV, raising=False)
+        (tmp_path / PROJECT_FILE).write_text(
+            "ai:\n  providers:\n    openai:\n      api_key: {encrypted: abc, key_id: def}\n"
+        )
+        ai = _step(_wizard(_app(tmp_path)), "AI")
+        assert "replaced by the reference" in ai._storage_note.object
+        ai._pending_key = "sk-forced"
+        pending = {"providers": {ai.provider: {"api_key": dict(PENDING_SECRET)}}}
+        with pytest.raises(SecretError, match=KEY_ENV):
+            ai.finalize("ai", pending)
 
     def test_a_pasted_key_never_reaches_the_debug_log(self, tmp_path, sections, caplog):
         ai = _step(_wizard(_app(tmp_path)), "AI")

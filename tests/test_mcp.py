@@ -72,6 +72,7 @@ A, B, C = (os.path.join(OPT, name) for name in "abc")
 from panel_flowdash.project import PROJECT_FILE, Problem, ProjectError, load_project, parse_project
 from panel_flowdash.secret_store import (
     KEY_ENV,
+    SIGN_IN_HINT,
     SecretError,
     encrypt_secret,
     fernet_key,
@@ -905,3 +906,95 @@ class TestMCPSettingsAndHostHooks:
         assert list(servers) == ["code_srv", "file_srv"]
         assert servers["code_srv"].locked is not None
         assert servers["file_srv"].locked is None
+
+
+class TestStoredSecretsWithSignIn:
+    """With sign-in, a token is stored encrypted only with FLOWDASH_SECRET_KEY (Q15)."""
+
+    @pytest.fixture
+    def signed_in(self, monkeypatch):
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+
+    def _http(self, view, name="srv"):
+        view.open_server(None)
+        view._name_input.value = name
+        view._url.value = "https://api.example.com/mcp"
+
+    def test_encrypted_storage_is_not_offered(self, sections, tmp_path, monkeypatch, signed_in):
+        monkeypatch.delenv(KEY_ENV)
+        app = _app(tmp_path)
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        self._http(view)
+        assert "encrypted" not in view._token_mode.options.values()
+        assert view._storage_note.visible and SIGN_IN_HINT in view._storage_note.object
+        assert not view._header_use_env.visible and view._header_env.visible
+        assert not view._env_use_ref.visible
+        # A header added while the switch is forced off still becomes a reference.
+        view._header_name.value = "X-Api-Key"
+        view._header_use_env.value = False
+        view._header_env.value = "FLOWDASH_MCP_TOKEN"
+        view._add_secret_entry("headers")
+        assert view._existing_headers == {"X-Api-Key": "${FLOWDASH_MCP_TOKEN}"}
+
+    def test_the_environment_key_still_stores(self, sections, tmp_path, signed_in):
+        app = _app(tmp_path)
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        self._http(view)
+        assert "encrypted" in view._token_mode.options.values()
+        assert not view._storage_note.visible
+        view._token_mode.value = "encrypted"
+        view._token_secret.value = TOKEN_SECRET
+        assert view.save_server() is True
+        saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["srv"]
+        assert resolve_secret(saved["token"]) == TOKEN_SECRET
+
+    def test_a_token_stored_before_is_kept_on_save(
+        self, sections, tmp_path, monkeypatch, signed_in
+    ):
+        monkeypatch.delenv(KEY_ENV)
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: False)
+        app = _app(tmp_path)
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        self._http(view)
+        view._token_mode.value = "encrypted"
+        view._token_secret.value = TOKEN_SECRET
+        assert view.save_server() is True
+
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        view.open_server("srv")
+        assert view._token_mode.value == "encrypted"
+        assert not view._token_secret.visible
+        assert "keeps working" in view._token_hint.object
+        view._description.value = "Changed"
+        assert view.save_server() is True
+        saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["srv"]
+        assert saved["description"] == "Changed"
+        assert resolve_secret(saved["token"]) == TOKEN_SECRET
+
+        # Another server opened next is not offered encrypted storage.
+        self._http(view, "other")
+        assert "encrypted" not in view._token_mode.options.values()
+        assert view._token_mode.value == "none"
+
+    def test_an_origin_change_drops_a_kept_token_and_says_so(
+        self, sections, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv(KEY_ENV)
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: False)
+        app = _app(tmp_path)
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        self._http(view)
+        view._token_mode.value = "encrypted"
+        view._token_secret.value = TOKEN_SECRET
+        assert view.save_server() is True
+
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        view.open_server("srv")
+        assert "unless the URL's scheme, host or port changes" in view._token_hint.object
+        view._url.value = "https://other.example.com/mcp"
+        assert view._url_origin_warn.visible
+        assert "switch them to environment variables" in view._url_origin_warn.object
+        assert view.save_server() is True
+        saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["srv"]
+        assert saved["url"] == "https://other.example.com/mcp"
+        assert "token" not in saved
