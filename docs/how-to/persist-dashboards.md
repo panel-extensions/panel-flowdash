@@ -197,6 +197,17 @@ dashboards = store.list_dashboards(user_id="user1")
 
 Returns all dashboards for a user, ordered by most recently updated.
 
+```python
+everything = store.all_dashboards()
+```
+
+Returns every stored dashboard regardless of owner, ordered by most recently
+updated, without any access check; use `store.list_accessible(identity)` for
+the dashboards a user may open. Some stores return shared, cached models, so
+load a dashboard with `load_dashboard` before changing it. A custom store
+implements `_all_dashboards()`, which `all_dashboards()` and the other listings
+call.
+
 ### Save
 
 ```python
@@ -301,7 +312,7 @@ from panel_flowdash import DashboardStoreError, MemoryDashboardStore
 
 class UniqueTitleStore(MemoryDashboardStore):
     def create_dashboard(self, user_id, title):
-        if any(m.title == title for m in self._all_dashboards()):
+        if any(m.title == title for m in self.all_dashboards()):
             raise DashboardStoreError(f'A dashboard called "{title}" already exists.')
         return super().create_dashboard(user_id, title)
 ```

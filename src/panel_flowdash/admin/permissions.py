@@ -355,7 +355,7 @@ class PermissionsForm(SettingsForm):
             seen = app._usage_ledger().people()
             admins = admin_names(app._configured_admins(), app._identity.oauth_user is not None)
             try:
-                dashboards = app.store._all_dashboards()
+                dashboards = app.store.all_dashboards()
             except Exception:
                 dashboards = []
             for model in dashboards:

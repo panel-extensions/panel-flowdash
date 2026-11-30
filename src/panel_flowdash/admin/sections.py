@@ -305,8 +305,8 @@ THEME_GROUPS = (
                 "Colour scheme",
                 "What people see before they pick light or dark themselves.",
                 kind="choice",
-                options={"Light": "light", "Dark": "dark"},
-                default="light",
+                options={"Follow the system": "system", "Light": "light", "Dark": "dark"},
+                default="system",
                 target="page_options.dark_theme",
                 from_target=lambda value: "dark" if value else "light",
             ),
@@ -415,6 +415,8 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
         for key, value in values.items():
             setting = settings.get(key)
             if setting is None or setting.target is None or in_code(setting.target):
+                continue
+            if key == "color_scheme" and value == "system":
                 continue
             if key == "logo" and value:
                 value = resolve_logo(value, _project_directory(project))

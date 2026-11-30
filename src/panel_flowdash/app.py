@@ -74,6 +74,7 @@ from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
@@ -863,6 +864,10 @@ class FlowDashApp(Viewer):
             ]
         self._page_sx = {**page_kwargs.get("sx", {}), **self.page_options.get("sx", {})}
         self._page = pmui.Page(**{**page_kwargs, "sx": self._header_sx()})
+        # Without a scheme from code, the project file or ?theme=, follow the browser's.
+        explicit_scheme = "dark_theme" in page_kwargs or pn.config.theme != "default"
+        self._color_scheme = ColorSchemeFollower(page=None if explicit_scheme else self._page)
+        self._page_dialogs.append(self._color_scheme)
         if self._shell is not None:
             self._page.param.watch(self._shell._on_drawer_open, "sidebar_open")
         self.param.watch(self._sync_page_sidebar, "sidebar")
@@ -987,6 +992,8 @@ class FlowDashApp(Viewer):
         for name in ("logo", "dark_theme"):
             if name in self._project_page_options and name not in self.page_options:
                 updates[name] = self._project_page_options[name]
+        if "dark_theme" in updates:
+            self._color_scheme.following = False
         page.param.update(updates)
         self._font_loader.href = font_href(self._project_font)
 

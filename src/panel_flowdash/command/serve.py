@@ -221,8 +221,32 @@ def _project_options(init_mod, project_dir: Path) -> dict:
     return options
 
 
+_WILDCARD_ADDRESSES = (None, "", "0.0.0.0", "::")
+
+
+def server_base_url(
+    address: str | None, port: int | None, *, ssl: bool = False, prefix: str = ""
+) -> str:
+    """Return the URL a browser on this machine opens to reach the server.
+
+    *port* is the bound port, so ``--port 0`` shows the one the OS picked.
+    A wildcard address becomes ``localhost`` and an IPv6 address is
+    bracketed. Without a port (a unix socket) only *prefix* is returned.
+    """
+    if not port:
+        return prefix
+    host = "localhost" if address in _WILDCARD_ADDRESSES else address
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    scheme = "https" if ssl else "http"
+    return f"{scheme}://{host}:{port}{prefix}"
+
+
 class Serve(_PanelServe):
     """Serve a flowdash dashboard application from a project directory."""
+
+    _admin_link_prefix: str | None = None
+    _ssl = False
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
@@ -481,9 +505,8 @@ class Serve(_PanelServe):
                 _admin_groups(current_auth_config) or _project_admins(project_file, project_dir)
             )
         ):
-            address = getattr(args, "address", None)
-            host = "localhost" if address in (None, "", "0.0.0.0", "::") else address
-            show_admin_link(f"http://{host}:{args.port}{url_prefix}")
+            # Printed from customize_server, once the server is bound to its port.
+            self._admin_link_prefix = url_prefix
 
         args.files = []
         args.args = None
@@ -492,8 +515,20 @@ class Serve(_PanelServe):
     def customize_applications(self, args, applications):
         return self._apps
 
+    def customize_server(self, server):
+        server = super().customize_server(server)
+        if self._admin_link_prefix is not None:
+            show_admin_link(
+                server_base_url(
+                    server.address, server.port, ssl=self._ssl, prefix=self._admin_link_prefix
+                )
+            )
+        return server
+
     def customize_kwargs(self, args, server_kwargs):
         kwargs = super().customize_kwargs(args, server_kwargs)
+        # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
+        self._ssl = bool(kwargs.get("ssl_certfile"))
         # A dashboard opened from home requests some stylesheets relative to its
         # route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not
         # narrowed down yet. Drop this route with the xfail on
