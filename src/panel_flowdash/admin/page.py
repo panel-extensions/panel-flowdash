@@ -42,6 +42,13 @@ _HIDE_WHEN_WIDE = (
     f"@media (min-width: {NARROW_WIDTH}px) {{ :host {{ display: none !important; }} }}"
 )
 
+# On a phone the section gets narrower margins.
+PHONE_WIDTH = 600
+_CONTENT_CSS = (
+    f"@media (max-width: {PHONE_WIDTH - 0.05}px) "
+    "{ :host { padding: 16px 16px 32px 16px !important; } }"
+)
+
 _NAV_SX = {
     "py": 0,
     "& .MuiListItemButton-root": {
@@ -183,15 +190,19 @@ class AdminPage(Viewer):
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
-                styles={"min-width": "0"},
+                styles={"min-width": "0", "flex": "1 1 240px"},
             ),
-            self._wizard_button,
-            self._status,
-            self._discard_button,
-            self._save_button,
+            pn.Row(
+                self._wizard_button,
+                self._status,
+                self._discard_button,
+                self._save_button,
+                margin=0,
+                styles={"align-items": "flex-start", "gap": "8px", "margin-left": "auto"},
+            ),
             sizing_mode="stretch_width",
             margin=(0, 0, 8, 0),
-            styles={"align-items": "flex-start", "gap": "8px"},
+            styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
         )
         self._body = pn.Column(sizing_mode="stretch_width", margin=0)
         self._content = pn.Column(
@@ -201,6 +212,7 @@ class AdminPage(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             styles={"padding": "24px 32px 48px 32px", "min-width": "0", "flex": "1 1 auto"},
+            stylesheets=[_CONTENT_CSS],
             css_classes=["flowdash-admin-content"],
         )
         self._menus: dict[str, pmui.MenuList] = {}
@@ -210,7 +222,7 @@ class AdminPage(Viewer):
             self._content,
             sizing_mode="stretch_both",
             margin=0,
-            styles={"min-height": "100%", "align-items": "stretch"},
+            styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
             css_classes=["flowdash-admin"],
         )
         first = next(iter(self._sections), None)

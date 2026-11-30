@@ -31,6 +31,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
+    DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
@@ -1137,7 +1138,9 @@ class MCPSettings(Viewer):
             },
             css_classes=["flowdash-admin-mcp-drawer"],
         )
-        self._drawer = pmui.Drawer(body, anchor="right", variant="temporary", size=480, open=False)
+        self._drawer = pmui.Drawer(
+            body, anchor="right", variant="temporary", size=480, open=False, sx=DRAWER_SX
+        )
         self._drawer.param.watch(self._on_drawer_open, "open")
 
     def _on_drawer_open(self, event) -> None:
