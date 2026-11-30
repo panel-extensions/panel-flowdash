@@ -20,11 +20,18 @@ from dataclasses import asdict, dataclass
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.editor import FlowDash
 
 logger = logging.getLogger(__name__)
 
 #: The key of a chat's settings that holds the data chips it is scoped to.
 SCOPE_SETTING = "data_scope"
+
+#: The key of a chat's settings that holds the dashboard it last added an answer to, by id.
+ADD_TARGET_SETTING = "add_target"
+
+#: The key of a chat's settings that lists the dashboards made from it, by id.
+MADE_SETTING = "made_dashboards"
 
 #: How many suggested questions the Ask home shows at most.
 SUGGESTION_LIMIT = 4
@@ -186,6 +193,29 @@ def set_chat_scope(dashboard: DashboardModel, chips: t.Iterable[DataChip]) -> No
     else:
         settings.pop(SCOPE_SETTING, None)
     dashboard.settings = settings
+
+
+def note_on_chat(editor: FlowDash, key: str, value: t.Any) -> None:
+    """Set *key* of the settings of the chat open in *editor* to *value*, and store it at once.
+
+    Only that key of the stored chat changes, and the open chat keeps the
+    stored revision, so saving it later neither conflicts nor drops the key.
+    """
+    current = editor.dashboard
+    current.settings = {**(current.settings or {}), key: value}
+    store = editor.store
+    stored = store._load_any(current.dashboard_id) if store is not None else None
+    if stored is None:
+        return
+    revision = stored.revision
+    stored.settings = {**(stored.settings or {}), key: value}
+    try:
+        store.save_dashboard(stored)
+    except Exception:
+        logger.exception("Could not store %s on chat %s", key, current.dashboard_id)
+        return
+    if current.revision == revision:
+        current.revision = stored.revision
 
 
 def scope_instructions(chips: t.Sequence[DataChip]) -> str:

@@ -160,7 +160,9 @@ class AgentSession:
         self.explore_runner = None
         self.explorations = None
         if explore_agent is not None:
-            self.explorations = ExplorationOps(self.ops)
+            self.explorations = ExplorationOps(
+                self.ops, identity=lambda: getattr(app, "_identity", None)
+            )
             self.explore_runner = _ExploreRunner(
                 self,
                 explore_agent,
@@ -208,6 +210,8 @@ class AgentSession:
                     add=self.add_answer,
                     show=self.show_answer,
                     handover=self.hand_over,
+                    open_dashboard=self.open_dashboard,
+                    copied=self._copied_from_chat,
                 )
             elif len(models or ()) > 1:
                 # The Explore view's composer offers the same models and shares the drawer's pick.
@@ -220,6 +224,8 @@ class AgentSession:
                     add=self.add_answer,
                     show=self.show_answer,
                     handover=self.hand_over,
+                    open_dashboard=self.open_dashboard,
+                    copied=self._copied_from_chat,
                 )
             else:
                 # With nothing to pick, the composer names the Explore agent's own model.
@@ -232,6 +238,8 @@ class AgentSession:
                     add=self.add_answer,
                     show=self.show_answer,
                     handover=self.hand_over,
+                    open_dashboard=self.open_dashboard,
+                    copied=self._copied_from_chat,
                 )
         # The drawer opens at the width last dragged to in this browser, see `_fit_drawer`.
         self._fitting = False
@@ -271,6 +279,16 @@ class AgentSession:
             editor.edit_history.on_load = self._on_history_loaded
             self.drawer.param.watch(self._on_drawer_open, "open")
             self._place_notice(self.history_notice)
+
+    def open_dashboard(self, dashboard_id: str):
+        """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
+        from panel_flowdash.app import DASH_ROUTE_PREFIX
+
+        self.app._request_navigation(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+
+    def _copied_from_chat(self):
+        # A new dashboard is listed in the rail at once.
+        self.app._refresh_sidebar_dashboards()
 
     @property
     def runners(self) -> list[_SessionRunner]:
