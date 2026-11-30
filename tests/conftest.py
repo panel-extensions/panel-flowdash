@@ -156,6 +156,16 @@ def no_model_lists(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def settings_outside_the_repo(monkeypatch, tmp_path_factory):
+    """Keep the settings file of an app without a project directory out of the working directory."""
+    from panel_flowdash import app
+
+    directory = tmp_path_factory.mktemp("settings")
+    monkeypatch.setattr(app, "_working_settings_dir", lambda: directory)
+    return directory
+
+
+@pytest.fixture(autouse=True)
 def cache_cleanup():
     """Clean up cache."""
     state.clear_caches()

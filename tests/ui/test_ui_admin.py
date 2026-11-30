@@ -457,3 +457,26 @@ def test_the_model_drawer_saves_a_per_person_limit(page, tmp_path):
     expect(page.locator(".flowdash-admin-models")).to_contain_text("$2.00 per person")
     (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
     assert model["person_limit"] == 2.0
+
+
+def test_an_app_without_a_project_dir_says_where_its_settings_are_saved(
+    page, settings_outside_the_repo
+):
+    settings = settings_outside_the_repo / PROJECT_FILE
+    settings.write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+
+    def factory():
+        return FlowDashApp(
+            registry={},
+            store=MemoryDashboardStore(),
+            notifications=False,
+            include_builtin_components=False,
+        )
+
+    serve_component(page, {"/admin": factory, "/admin/[^/]+": factory}, suffix="/admin")
+
+    note = page.locator(".flowdash-admin-saved-in")
+    expect(note).to_contain_text(f"Saved in {settings.resolve()}.")
+    nav = page.locator(".flowdash-admin-nav").bounding_box()
+    box = note.bounding_box()
+    assert box["x"] + box["width"] <= nav["x"] + nav["width"] + 1

@@ -159,6 +159,11 @@ def _merged(base: dict | None, update: dict | None) -> dict:
 _SETTINGS_PROJECTS: dict[str, Project] = {}
 
 
+def _working_settings_dir() -> pathlib.Path:
+    """Return where an app without a project directory keeps ``flowdash.yaml``."""
+    return pathlib.Path.cwd()
+
+
 def _unloaded_project(path: pathlib.Path, context: dict) -> Project | None:
     """Read the project file at *path* without loading its sections.
 
@@ -885,35 +890,42 @@ class FlowDashApp(Viewer):
         """Return the project the admin view writes: `project`, or the project directory's file.
 
         Without a project file, the admin view writes ``flowdash.yaml`` in
-        the project directory, created on the first save.
+        the project directory, created on the first save. Without a project
+        directory either, it is the working directory, as for ``lumen serve
+        --flowdash``; the admin view shows the full path. Pass an in-memory
+        `Project` as `project` to keep settings out of any file.
         """
         if isinstance(self.project, Project):
             if self.mcp_secret_env_vars is not None:
                 self.project.context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
             return self.project
-        if getattr(self, "_own_project", None) is not None:
-            if self.mcp_secret_env_vars is not None:
-                self._own_project.context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
-            return self._own_project
-        if self.project_dir is None:
-            context = self._project_context(self._registry, None)
-            if self.mcp_secret_env_vars is not None:
-                context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
-            self._own_project = Project(context=context)
-            return self._own_project
-        path = pathlib.Path(self.project_dir).resolve() / PROJECT_FILE
+        path = self._settings_file_path()
         key = str(path)
         project = _SETTINGS_PROJECTS.get(key)
         if project is None:
-            context = self._project_context(self._registry, self.project_dir)
+            context = self._project_context(self._registry, path.parent)
             if self.mcp_secret_env_vars is not None:
                 context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
             project = _unloaded_project(path, context) if path.is_file() else None
             project = project or Project(key, context=context)
             project = _SETTINGS_PROJECTS.setdefault(key, project)
+            if self.project_dir is None:
+                logger.info(
+                    "No project directory given: admin settings are read from and saved to %s.",
+                    path,
+                )
         elif self.mcp_secret_env_vars is not None:
             project.context["mcp_secret_env_vars"] = self._allowed_secret_env_vars()
         return project
+
+    def _settings_file_path(self) -> pathlib.Path:
+        path = getattr(self, "_settings_path", None)
+        if path is None:
+            directory = (
+                self.project_dir if self.project_dir is not None else _working_settings_dir()
+            )
+            path = self._settings_path = pathlib.Path(directory).resolve() / PROJECT_FILE
+        return path
 
     def _code_setting_source(self, target: str) -> str | None:
         """Return where the parameter *target* names was given in code, or None.
@@ -1076,6 +1088,9 @@ class FlowDashApp(Viewer):
 
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
+        if self.project_dir is None and not isinstance(self.project, Project):
+            # Opening the app should not write into a directory nobody named; only saving settings does.
+            return ledger_for(None)
         project = self._settings_project()
         directory = project.directory if project.path else self.project_dir
         return ledger_for(directory)
@@ -1230,7 +1245,8 @@ class FlowDashApp(Viewer):
         """Return the project the admin view writes: `project`, or the project directory's file.
 
         Without a project file it is ``flowdash.yaml`` in the project
-        directory, created on the first save.
+        directory, or the working directory without one, created on the
+        first save.
         """
         return self._settings_project()
 
