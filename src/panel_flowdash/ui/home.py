@@ -64,23 +64,19 @@ class AskLanding(Viewer):
         self._chips: list[DataChip] = []
         self._chip_widgets: dict[str, pmui.Chip] = {}
         self._suggesting: asyncio.Task | None = None
+        # Set once a chat is started, until the landing is shown again, so a second
+        # click or Enter before the page changes does not start a second chat.
+        self._asked = False
         feed = app._editor.explore_feed
         self._runner = feed.runner
-        chat_params = feed._chat_params
-        model_chat = feed._model_chat
-        model_id = chat_params.get("model_id")
-        if model_chat is not None and getattr(model_chat, "model_id", None):
-            model_id = model_chat.model_id
+        models, model_id, remember = feed.model_options()
         self.picker = None
         footer: list = []
-        if self._runner is not None and chat_params.get("models"):
+        if self._runner is not None and models:
             from panel_agents.components.model_picker import ModelPicker
 
             self.picker = ModelPicker(
-                models=list(chat_params["models"]),
-                value=model_id,
-                runner=self._runner,
-                remember=chat_params.get("remember_model"),
+                models=models, value=model_id, runner=self._runner, remember=remember
             )
             self.picker.__panel__().margin = (0, 0, 6, 0)
             if self.picker.choices:
@@ -306,7 +302,7 @@ class AskLanding(Viewer):
             color="default",
             size="small",
             margin=0,
-            disabled=self._runner is None,
+            disabled=self._runner is None or self._asked,
             css_classes=["flowdash-home-suggestion"],
             sx={"textTransform": "none", "fontWeight": 400, "color": "text.primary"},
         )
@@ -338,10 +334,26 @@ class AskLanding(Viewer):
 
     def ask(self, question: str) -> bool:
         """Start a chat with *question* on the chips picked, returning whether it started."""
-        if self._runner is None or not question.strip():
+        if self._runner is None or self._asked or not question.strip():
             return False
         model_id = self.picker.value if self.picker is not None else None
-        return self._app._ask_from_home(question, self.picked, model_id)
+        self._set_asked(True)
+        started = self._app._ask_from_home(question, self.picked, model_id)
+        if not started:
+            self._set_asked(False)
+        return started
+
+    def reset(self):
+        """Let the person ask again, once the landing is shown after a chat was started."""
+        self._set_asked(False)
+
+    def _set_asked(self, asked: bool):
+        self._asked = asked
+        disabled = asked or self._runner is None
+        self.composer.disabled = disabled
+        for button in self._suggestion_list.objects:
+            if isinstance(button, pmui.Button):
+                button.disabled = disabled
 
 
 class HomePage(Viewer):
@@ -389,6 +401,8 @@ class HomePage(Viewer):
             if self.ask is None:
                 self.ask = AskLanding(self._app)
             else:
+                self.ask.reset()
+                self.ask.load_chips()
                 self.ask.refresh_chats()
             self._body.objects = [self.ask]
         else:
@@ -397,6 +411,8 @@ class HomePage(Viewer):
     def refresh(self):
         """Bring the page shown up to date with the store."""
         if self.choice == HOME_ASK and self.ask is not None:
+            self.ask.reset()
+            self.ask.load_chips()
             self.ask.refresh_chats()
         elif self.choice == HOME_BROWSE and self._app._launcher is not None:
             self._app._launcher.refresh()

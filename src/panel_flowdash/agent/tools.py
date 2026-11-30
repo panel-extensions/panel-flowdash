@@ -45,6 +45,9 @@ from .ops import (
 from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
 from .yaml_format import DashboardYAMLError, dashboard_to_dict, dashboard_to_yaml, parse_yaml
 
+if t.TYPE_CHECKING:
+    from panel_flowdash.dashboard_store import DashboardModel
+
 logger = logging.getLogger(__name__)
 
 # Tools that change what is stored or who can see it: the user approves each call.
@@ -152,7 +155,7 @@ class AgentEditLock:
                     freed.set()
 
 
-def open_model(ops: t.Any) -> t.Any:
+def open_model(ops: t.Any) -> DashboardModel | None:
     """Return the model of the dashboard or chat open in the session *ops* work on.
 
     An Explore agent's ops work on an exploration, a copy of the open

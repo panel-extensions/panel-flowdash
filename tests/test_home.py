@@ -360,6 +360,31 @@ class TestAsking:
         assert "'turbines' (id 'duckdb:turbines', in 'Wind')" in prompts[0]
         assert app._home_question is None
 
+    async def test_asking_twice_before_the_page_changes_makes_one_chat(
+        self, store, monkeypatch, location
+    ):
+        app = _home_app(store, monkeypatch, suggest_questions=lambda _c: ["What changed?"])
+        page = HomePage(app)
+        landing = page.ask
+        assert landing.ask("What changed?")
+        assert not landing.ask("What changed?")
+        assert len(store.list_dashboards("alice", CHAT_KIND)) == 1
+        assert landing.composer.disabled
+        assert all(b.disabled for b in landing._suggestion_list.objects)
+        page.refresh()
+        assert not landing.composer.disabled
+        assert not any(b.disabled for b in landing._suggestion_list.objects)
+        assert landing.ask("And before?")
+        assert len(store.list_dashboards("alice", CHAT_KIND)) == 2
+
+    async def test_showing_home_again_loads_chips_added_since(self, store, monkeypatch, location):
+        chips = [CHIPS[0]]
+        page = HomePage(_home_app(store, monkeypatch, data_chips=lambda _i: list(chips)))
+        assert [c.id for c in page.ask.chips] == ["duckdb:turbines"]
+        chips.append(CHIPS[1])
+        page.refresh()
+        assert [c.id for c in page.ask.chips] == ["duckdb:turbines", "duckdb:sites"]
+
     async def test_an_empty_question_starts_nothing(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         assert not app._ask_from_home("   ")

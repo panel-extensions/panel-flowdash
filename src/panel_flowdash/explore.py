@@ -370,6 +370,18 @@ class ExploreFeed(Viewer):
             self._follow_model(chat)
         return chat
 
+    def model_options(self) -> tuple[list, str | None, t.Any]:
+        """Return the models offered, the model picked now and how the pick is remembered.
+
+        These are what the feed's composer offers, for another composer
+        asking the same runner, such as the Ask landing's.
+        """
+        params = self._chat_params
+        model_id = params.get("model_id")
+        if self._model_chat is not None and getattr(self._model_chat, "model_id", None):
+            model_id = self._model_chat.model_id
+        return list(params.get("models") or []), model_id, params.get("remember_model")
+
     def _follow_model(self, chat: AgentChat):
         """Keep the composer's picked model and the drawer chat's the same, so both ask the same model."""
         for obj, watcher in self._model_watchers:

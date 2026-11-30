@@ -11,7 +11,7 @@ from panel.io.state import set_curdoc
 from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.auth import Identity
-from panel_flowdash.dashboard_store import DashboardStore, MemoryDashboardStore
+from panel_flowdash.dashboard_store import CHAT_KIND, DashboardStore, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, Crumb
@@ -445,6 +445,19 @@ class TestAppShell:
         assert labels == ["Depot", "Plant", "All dashboards"]
         assert model.dashboard_id in shell.dashboard_switcher.items[1]["path"]
         assert shell.dashboard_switcher.items[-1]["path"] == "/"
+
+    async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
+        chat = app.store.create_dashboard(app._user_id, "Turbine growth", kind=CHAT_KIND)
+        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}"
+        app._load_dashboard_sync(chat.dashboard_id)
+        shell = app._shell
+        shell.sync(f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}")
+        assert shell._active() == "chats"
+        assert shell.crumbs() == [Crumb("Chats", "/chats"), Crumb("Turbine growth")]
+        model = _open(app, "Plant")
+        shell.sync(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
+        assert shell._active() == "dashboards"
+        assert shell.crumbs()[0] == Crumb("Browse", "/")
 
     async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(self, app):
         model = _open(app, "Plant")

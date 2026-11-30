@@ -2748,6 +2748,12 @@ class FlowDashApp(Viewer):
         _, question, model_id = pending
         feed = self._editor.explore_feed
         if feed.runner is None or self._editor.read_only:
+            logger.warning(
+                "Could not ask %r on chat %s: %s",
+                question,
+                dashboard_id,
+                "it is read-only" if feed.runner is not None else "Explore has no agent",
+            )
             return
         chat = feed.chat
         if model_id and "model_id" in chat.param:

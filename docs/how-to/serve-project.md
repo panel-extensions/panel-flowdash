@@ -145,7 +145,8 @@ homepage a place to ask about the project's data. A switch at the top reads
 the data as chips, suggested questions and the person's recent chats, and
 Browse shows the launcher, which stays at `/browse`. The choice each person
 made last is remembered in the project's usage ledger, so someone who mostly
-browses lands on Browse. `home="explore"` turns on [chats](#sidebar-sections).
+browses lands on Browse. Without a project directory the choice is kept only
+while the server runs. `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
 at `/dash/<id>`, where the question is asked. Two hooks fill the page; without
@@ -165,7 +166,10 @@ async def suggest_questions(chips):
     names = [chip.label for chip in chips] or ["turbines"]
     return [f"How has {names[0]} changed over time?"]
 
-add_data = DataAction("Add a file", "/upload")
+def open_upload(app):
+    ...  # e.g. open the host's own upload dialog
+
+add_data = DataAction("Add a file", open_upload)
 ```
 
 `data_chips` is called with the session's `Identity` and returns
@@ -173,7 +177,7 @@ add_data = DataAction("Add a file", "/upload")
 group are shown together. `suggest_questions` is called with the chips picked
 (empty when none is, which means all of the data) whenever they change, and
 returns a few questions, or an awaitable of them. `add_data` is an action shown
-after the chips: a route or URL, or a callable given the app.
+after the chips: a callable given the app, or a route or URL the host serves.
 
 The chips picked when asking are stored on the chat (in its settings, under
 `data_scope`) as the chat's scope. The default Explore agent is told the scope,
