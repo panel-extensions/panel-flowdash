@@ -221,6 +221,23 @@ In this example:
 Base Parameterized and Viewable params (`name`, `loading`, etc.) are excluded
 automatically.
 
+A `Viewable`, such as a `JSComponent` or a subclass of a Panel pane or widget,
+is its own view. The params it declares itself are its inputs, as on a Viewer;
+the params of the Panel classes it builds on (a pane's `object`, a widget's
+`value`, `disabled` and so on) are not:
+
+```python
+from panel.custom import JSComponent
+
+@register(component=True)
+class Gauge(JSComponent):
+    value = param.Number(default=0)
+
+    _esm = "gauge.js"
+```
+
+Redeclare an inherited param on your class to make it an input.
+
 A Parameter can also be an output. Mark it with
 `metadata={"flowdash": {"output": True}}` and it is published as an output port
 instead of listed as an input. See
@@ -420,6 +437,46 @@ class QueryRunner(pn.viewable.Viewer):
 Here only `query` is exposed as an input (not `timeout`), and `result` is the
 sole output, regardless of any other `@param.output` decorators or Parameters
 declared as outputs in metadata.
+
+---
+
+## Adjusting config when an edge is connected
+
+A Viewer or Viewable component can change its own config when a new edge is
+wired into it, for example to clear a fallback that the connected input
+replaces. Define `on_connect(self, port, upstream)`: `port` is the input that
+was connected and `upstream` an `Upstream` describing the output it reads
+(`node`, `component_id`, `port`, `type` and its current `value`). Return a dict
+of config changes, or None:
+
+```python
+@register(component=True, config=["ref", "table"])
+class Table(pn.viewable.Viewer):
+    source = param.Parameter()
+    ref = param.String(default="")
+    table = param.String(default="")
+
+    def on_connect(self, port, upstream):
+        if port == "source" and self.ref:
+            return {"ref": ""}
+
+    def __panel__(self):
+        ...
+```
+
+Define it as a plain (sync) method; an `async def` hook is ignored with a
+warning. FlowDash calls it after an edge is drawn on the canvas, a component is
+dropped onto a port from the palette, a transform is offered for an edge, or
+the agent connects one. Replacing the upstream node moves its edges onto the
+new node, and each of those counts as a new connection too, so a hook that
+resets something runs again when its input is re-wired. The changes go
+through the normal config path in the same edit as the connection: they are
+saved, shown in the edit history and undone together with it. Only config
+fields can change; other names are logged and ignored, and an exception from
+the hook is logged and leaves the connection in place. It is not called when a
+saved dashboard loads, an undo or restore brings back edges, or code calls
+`FlowDash.connect` without `adjust_target=True`. Return the changes rather than
+setting the params yourself, so they are recorded as config.
 
 ---
 

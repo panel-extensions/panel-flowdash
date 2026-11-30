@@ -2008,6 +2008,58 @@ class Exploding(Viewer):
         return self.ticker
 
 
+class Badge(pn.custom.JSComponent):
+    """A custom component whose own params are inputs, with an output of its own."""
+
+    ticker = param.String(default="")
+
+    _esm = "export function render({ model }) { return model.ticker }"
+
+    @param.output(param.String)
+    def lowered(self):
+        return self.ticker.lower()
+
+
+class TestViewableComponent:
+    @pytest.fixture
+    def editor(self):
+        return FlowDash({SHOUTER: Shouter, "Demo/badge": Badge}, notifications=False)
+
+    async def test_an_edge_into_its_param_updates_the_component(self, editor):
+        src = editor.add_component(SHOUTER)
+        dst = editor.add_component("Demo/badge")
+
+        assert editor.connect(src, "shouted", dst, "ticker") is True
+        editor.graph.get_state(src).ticker = "acme"
+
+        badge = editor._component_instances[dst]
+        assert isinstance(badge, Badge)
+        assert badge.ticker == "ACME"
+        assert editor.graph.get_state(dst).lowered == "acme"
+
+    async def test_a_saved_edge_into_its_param_loads_resolved(self, editor):
+        model = DashboardModel(
+            dashboard_id="d1",
+            user_id="alice",
+            title="Badge",
+            items=[
+                DashboardItem(instance_id="src", component_id=SHOUTER),
+                DashboardItem(instance_id="dst", component_id="Demo/badge"),
+            ],
+            edges=[
+                DashboardEdge(
+                    source="src", source_port="shouted", target="dst", target_port="ticker"
+                )
+            ],
+        )
+
+        editor.load_model(model)
+
+        assert editor._unresolved_edges == []
+        editor.graph.get_state("src").ticker = "acme"
+        assert editor._component_instances["dst"].ticker == "ACME"
+
+
 class TestComponentWiring:
     @pytest.fixture
     def editor(self):

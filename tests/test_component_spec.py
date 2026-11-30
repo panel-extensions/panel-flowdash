@@ -220,6 +220,103 @@ class TestParameterizedComponent:
         register(page=True)(type("Page", (param.Parameterized,), {}))
 
 
+class TestViewableComponent:
+    """A Viewable's own params are inputs; those of the Panel classes it builds on are not."""
+
+    def test_a_custom_components_own_params_are_inputs(self):
+        from panel.custom import JSComponent
+
+        @register(page=False, component=True)
+        class Gauge(JSComponent):
+            value = param.Number(default=0)
+            label = param.String(default="")
+
+            _esm = "export function render() {}"
+
+        spec = build_component_spec(make_entry(Gauge))
+        assert {port.name: port.type for port in spec.inputs} == {
+            "value": "Number",
+            "label": "String",
+        }
+
+    def test_a_subclassed_widget_keeps_only_the_params_it_declares(self):
+        import panel_material_ui as pmui
+
+        class Counter(pmui.Button):
+            clicks_seen = param.Integer(default=0)
+            label = param.String(default="Count")
+
+        spec = build_component_spec(make_entry(Counter))
+        assert sorted(port.name for port in spec.inputs) == ["clicks_seen", "label"]
+
+    def test_params_from_a_projects_own_panel_module_are_inputs(self):
+        import panel as pn
+
+        base = type("Base", (pn.pane.Markdown,), {"heading": param.String(default="")})
+        base.__module__ = "panel_app.components"
+        note = type("Note", (base,), {})
+
+        assert [port.name for port in build_component_spec(make_entry(note)).inputs] == ["heading"]
+
+    def test_an_installed_panel_extensions_own_component_keeps_its_ports(self):
+        from panel.custom import JSComponent
+
+        def peak(self):
+            return self.value
+
+        gauge = type(
+            "Gauge",
+            (JSComponent,),
+            {
+                "__module__": "panel_material_ui.gauge",
+                "value": param.Number(default=0),
+                "peak": param.output(param.Number())(peak),
+                "_esm": "export function render() {}",
+            },
+        )
+
+        spec = build_component_spec(make_entry(gauge))
+        assert [port.name for port in spec.inputs] == ["value"]
+        assert [port.name for port in spec.outputs] == ["peak"]
+
+    def test_an_editable_panel_extension_still_counts_as_panel(self, monkeypatch):
+        import importlib.metadata
+
+        import panel_material_ui as pmui
+
+        from panel_flowdash import component_spec
+
+        # Editable installs are missing from packages_distributions().
+        monkeypatch.setattr(importlib.metadata, "packages_distributions", dict)
+        component_spec._is_panel_package.cache_clear()
+
+        class Counter(pmui.Button):
+            clicks_seen = param.Integer(default=0)
+
+        try:
+            spec = build_component_spec(make_entry(Counter))
+        finally:
+            component_spec._is_panel_package.cache_clear()
+        assert [port.name for port in spec.inputs] == ["clicks_seen"]
+
+    def test_a_subclassed_pane_with_no_params_of_its_own_has_no_inputs(self):
+        import panel as pn
+
+        note = type("Note", (pn.pane.Markdown,), {})
+        assert build_component_spec(make_entry(note)).inputs == []
+
+    def test_config_names_a_viewables_param(self):
+        import panel as pn
+
+        @register(page=False, component=True, config=["object"])
+        class Note(pn.pane.Markdown):
+            heading = param.String(default="")
+
+        spec = build_component_spec(make_entry(Note))
+        assert [field.name for field in spec.config] == ["object"]
+        assert [port.name for port in spec.inputs] == ["heading"]
+
+
 class TestParameterOutputs:
     """Viewer Parameters named in ``provides`` are ports, with no output method."""
 
