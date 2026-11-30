@@ -110,6 +110,24 @@ def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     )
 
 
+# A side drawer never runs past a phone's screen.
+DRAWER_SX = {"maxWidth": "100vw"}
+
+
+def field_size(width: int) -> dict[str, t.Any]:
+    """Return the sizing of a text field *width* px wide that shrinks to fit a phone."""
+    return {
+        "sizing_mode": "stretch_width",
+        "max_width": width,
+        "styles": {"flex": f"0 1 {width}px", "min-width": "140px"},
+    }
+
+
+# The narrowest a share of the table's width gets before the table scrolls inside its box.
+_MIN_FR_WIDTH = 56
+_ROW_GAP = 12
+_ROW_PAD_X = 12
+
 _HEADER_SX = {"fontWeight": 500, "fontSize": "0.875rem", "letterSpacing": "0.15px"}
 
 
@@ -157,7 +175,15 @@ class Table(pn.viewable.Viewer):
             styles=self._row_styles(header=True),
         )
         self._rows = pn.Column(margin=0, sizing_mode="stretch_width")
-        parts = [p for p in (toolbar, header, self._rows, footer) if p is not None]
+        body = pn.Column(
+            header,
+            self._rows,
+            margin=0,
+            sizing_mode="stretch_width",
+            styles={"overflow-x": "auto", "overflow-y": "hidden"},
+            css_classes=["flowdash-admin-table-body"],
+        )
+        parts = [p for p in (toolbar, body, footer) if p is not None]
         self._layout = pmui.Paper(
             *parts,
             variant="outlined",
@@ -167,14 +193,27 @@ class Table(pn.viewable.Viewer):
             sx={"overflow": "hidden"},
         )
 
-    @staticmethod
-    def _row_styles(header: bool = False) -> dict[str, str]:
+    def _min_width(self) -> int:
+        """Return the width the row needs before it scrolls.
+
+        That is its px columns, each fr column at its minimum, the gaps and the
+        padding. Other widths (auto, minmax) add nothing.
+        """
+        widths = [w for _, w in self._columns]
+        fixed = sum(float(w[:-2]) for w in widths if w.endswith("px"))
+        shares = sum(float(w[:-2]) for w in widths if w.endswith("fr"))
+        return round(
+            fixed + shares * _MIN_FR_WIDTH + _ROW_GAP * (len(widths) - 1) + 2 * _ROW_PAD_X
+        )
+
+    def _row_styles(self, header: bool = False) -> dict[str, str]:
         return {
-            "gap": "12px",
-            "padding": "10px 12px" if not header else "14px 12px",
+            "gap": f"{_ROW_GAP}px",
+            "padding": f"{14 if header else 10}px {_ROW_PAD_X}px",
             "align-items": "center",
             "border-bottom": "1px solid var(--mui-palette-divider)",
             "width": "100%",
+            "min-width": f"{self._min_width()}px",
             "box-sizing": "border-box",
         }
 

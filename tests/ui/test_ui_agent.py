@@ -16,7 +16,9 @@ from pydantic_ai.exceptions import ApprovalRequired
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.dashboard_store import MemoryDashboardStore
 
 from ..test_agent_tools import responses, scripted
 from ..untrusted_payloads import ALL, PAYLOADS
@@ -188,3 +190,27 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
     # The retry that followed succeeded, so it folds into the steps after the refused one.
     page.get_by_role("button", name=re.compile(r"^\d+ steps?\b.*expand$")).click()
     expect(page.locator(".tc-label-text", has_text="Fetch 100 rows")).to_be_visible()
+
+
+def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):
+    # A lone node first fitted at React Flow's bound of 200% stayed that large.
+    store = MemoryDashboardStore()
+    model = store.create_dashboard(resolve_identity().user, "Empty")
+    store.save_dashboard(model)
+    agent = Agent(
+        scripted(("add_node", {"component": "Test/note", "name": "first"})),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    apps = []
+    _serve_app(page, store, f"/dash/{model.dashboard_id}?edit=true", apps, agent=agent)
+    page.get_by_role("button", name="Dataflow").first.click()
+    expect(page.locator(".react-flow").filter(visible=True).first).to_be_visible()
+    open_assistant(page)
+    chat = page.get_by_placeholder(re.compile("^Ask the agent"))
+    chat.fill("Add a note")
+    chat.press("Enter")
+    page.get_by_text(re.compile(r"Done: Added node 'first'")).wait_for(timeout=20000)
+    expect(page.locator(".react-flow__node")).to_have_count(1)
+    wait_until(lambda: (apps[0]._editor._flow.viewport or {}).get("zoom") == 1, page)
+    expect(page.get_by_text("Zoom 100%")).to_be_visible()

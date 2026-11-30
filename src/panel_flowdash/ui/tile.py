@@ -37,6 +37,9 @@ _TILE_CSS = """
   box-sizing: border-box;
   /* A warning note shows its label only on a tile wide enough for it. */
   container-type: inline-size;
+  /* The grid bounds resizing by min_width; a responsive band narrower than it,
+     e.g. two to a row on a phone, still keeps the tile inside its cell. */
+  min-width: 0 !important;
 }
 :host(.flowdash-tile-framed) {
   background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
@@ -62,6 +65,18 @@ _TILE_CSS = """
 }
 :host(.flowdash-tile-stale) {
   position: relative;
+}
+/* The room the notes floating in an untitled tile's corner take, which a compact view,
+   e.g. a KPI, keeps free beside its first line. */
+:host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+  --fd-tile-corner-width: calc(6px + var(--fd-tile-notes-width, 0px));
+}
+@container (max-width: 239.98px) {
+  :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+    --fd-tile-corner-width: calc(
+      6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px))
+    );
+  }
 }
 /* An untitled tile's notes sit in its top-right corner; its hover actions open left of them. */
 :host(.flowdash-tile-notes-float) .flowdash-tile-filters {

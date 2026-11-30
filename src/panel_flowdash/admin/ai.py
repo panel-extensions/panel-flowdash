@@ -24,6 +24,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
+    DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
@@ -292,6 +293,7 @@ class AISettings(Viewer):
             styles={
                 "padding": "10px 12px",
                 "align-items": "center",
+                "flex-wrap": "wrap",
                 "gap": "12px",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
@@ -788,7 +790,9 @@ class AISettings(Viewer):
             },
             css_classes=["flowdash-admin-model-drawer"],
         )
-        self._drawer = pmui.Drawer(body, anchor="right", variant="temporary", size=460, open=False)
+        self._drawer = pmui.Drawer(
+            body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
+        )
 
     def open_model(self, model_id: str | None):
         """Open the drawer on model *model_id*, or on a new model for None."""

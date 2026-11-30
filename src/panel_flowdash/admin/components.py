@@ -22,7 +22,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import Table, caption, cell, chip, esc, lock
+from panel_flowdash.admin.kit import DRAWER_SX, Table, caption, cell, chip, esc, lock
 from panel_flowdash.component_settings import dump_components, load_components
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.ui.gallery import ROLE_FILTERS, GalleryEntry, gallery_entry, usage_index
@@ -571,7 +571,9 @@ class ComponentsSettings(Viewer):
             },
             css_classes=["flowdash-admin-component-drawer"],
         )
-        self._drawer = pmui.Drawer(body, anchor="right", variant="temporary", size=460, open=False)
+        self._drawer = pmui.Drawer(
+            body, anchor="right", variant="temporary", size=460, open=False, sx=DRAWER_SX
+        )
         self._drawer.param.watch(self._on_drawer_open, "open")
 
     def _on_drawer_open(self, event):

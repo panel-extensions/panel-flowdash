@@ -19,7 +19,17 @@ import panel_material_ui as pmui
 
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
-from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading, lock
+from panel_flowdash.admin.kit import (
+    Table,
+    caption,
+    cell,
+    chip,
+    clear_text,
+    esc,
+    field_size,
+    heading,
+    lock,
+)
 from panel_flowdash.permissions import describe_rule, load_permissions, rule_problems
 from panel_flowdash.project import Project, ProjectSection, register_section
 
@@ -219,7 +229,7 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-people"],
         )
         self._new_person = pmui.TextInput(
-            placeholder="User name, then Enter", size="small", width=220, margin=0
+            placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
         add_person = pmui.Button(
@@ -235,7 +245,13 @@ class PermissionsForm(SettingsForm):
         )
         # Who gets the assistant.
         self._assistant_groups = pmui.MultiChoice(
-            options=[], value=[], placeholder="Everyone", width=360, margin=0, label="Groups"
+            options=[],
+            value=[],
+            placeholder="Everyone",
+            max_width=360,
+            sizing_mode="stretch_width",
+            margin=0,
+            label="Groups",
         )
         self._assistant_groups.param.watch(self._on_assistant_groups, "value")
         self._assistant_text = cell("")
@@ -246,7 +262,7 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-sensitive"],
         )
         self._new_pattern = pmui.TextInput(
-            placeholder="Id or pattern, e.g. Sources/*", size="small", width=240, margin=0
+            placeholder="Id or pattern, e.g. Sources/*", size="small", margin=0, **field_size(240)
         )
         self._new_pattern.param.watch(lambda _event: self.add_pattern(), "enter_pressed")
         add_pattern = pmui.Button(
@@ -259,10 +275,10 @@ class PermissionsForm(SettingsForm):
             css_classes=["flowdash-admin-rules"],
         )
         self._new_tool = pmui.TextInput(
-            placeholder="Tool, e.g. run_sql", size="small", width=180, margin=0
+            placeholder="Tool, e.g. run_sql", size="small", margin=0, **field_size(180)
         )
         self._new_when = pmui.TextInput(
-            placeholder="Optional: argument=value", size="small", width=200, margin=0
+            placeholder="Optional: argument=value", size="small", margin=0, **field_size(200)
         )
         self._new_tool.param.watch(lambda _event: self.add_rule(), "enter_pressed")
         add_rule = pmui.Button(
@@ -285,6 +301,7 @@ class PermissionsForm(SettingsForm):
                 sizing_mode="stretch_width",
                 styles={
                     "align-items": "center",
+                    "flex-wrap": "wrap",
                     "gap": "16px",
                     "padding": "10px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",

@@ -957,6 +957,8 @@ _KPI_CSS = """
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-kpi-label {
+  /* Clear of the notes an untitled tile floats in its top-right corner. */
+  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 8px));
   font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.08em;
@@ -968,6 +970,18 @@ _KPI_CSS = """
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+@container (max-width: 200px) {
+  .fd-kpi {
+    padding: 8px 10px;
+  }
+  .fd-kpi-label {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.4;
+  }
 }
 .fd-kpi-value {
   font-size: clamp(1.5rem, 13cqi, 3rem);

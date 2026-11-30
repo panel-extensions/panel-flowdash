@@ -5,13 +5,14 @@ import sys
 from pathlib import Path
 
 import pytest
+from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryDashboardStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 
-from .util import serve_component
+from .util import past_right_edge, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -94,3 +95,73 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
         page.get_by_text("United States", exact=True).filter(visible=True).first
     ).to_be_visible()
     expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(0)
+
+
+# The KPI labels whose text does not fit, and the boxes of the KPI tiles.
+_KPI_TILES = """() => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const labels = roots.flatMap((r) => [...r.querySelectorAll(".fd-kpi-label")])
+  return labels.map((label) => ({
+    text: label.textContent,
+    clipped: label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 1,
+  }))
+}"""
+
+
+@pytest.mark.parametrize("width", [390, 768])
+def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example, width):
+    page.set_viewport_size({"width": width, "height": 844})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    tiles = page.locator(".flowdash-tile").filter(visible=True)
+    # Two KPIs to a row in the narrow band, each inside the window with the grid's gutter.
+    wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
+    boxes = [tiles.nth(i).bounding_box() for i in range(4)]
+    assert boxes[0]["y"] == boxes[1]["y"] and boxes[1]["x"] > boxes[0]["x"]
+    for box in boxes:
+        assert box["x"] + box["width"] <= width - 8
+    assert [k["text"] for k in page.evaluate(_KPI_TILES) if k["clipped"]] == []
+
+
+# Where the provenance and filter notes overlap a KPI's label or a picker's label.
+_NOTE_OVERLAPS = """() => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const all = roots.flatMap((r) => [...r.querySelectorAll("*")])
+  const has = (el, ...names) => names.some((name) => el.classList && el.classList.contains(name))
+  const chips = all.filter((el) => has(el, "flowdash-provenance-chip", "flowdash-tile-filter-chip"))
+  const labels = all.filter((el) => has(el, "fd-kpi-label", "MuiInputLabel-root"))
+  const overlaps = []
+  for (const chip of chips) {
+    const a = chip.getBoundingClientRect()
+    if (!a.width) continue
+    for (const label of labels) {
+      const b = label.getBoundingClientRect()
+      if (b.width && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+        overlaps.push(label.textContent)
+      }
+    }
+  }
+  return {chips: chips.filter((c) => c.getBoundingClientRect().width).length, overlaps}
+}"""
+
+
+def test_provenance_notes_leave_kpi_and_picker_labels_clear_in_edit_mode(page, serve_example):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    serve_example("country-profile")
+    page.locator(".flowdash-tile").filter(visible=True).first.wait_for(timeout=LOAD_TIMEOUT)
+    page.get_by_role("button", name="Edit").first.click()
+    page.get_by_role("button", name="Layout").first.click()
+    expect(page.locator(".flowdash-provenance-chip").filter(visible=True).first).to_be_visible()
+    # The KPIs and the country picker each show where their numbers come from.
+    wait_until(lambda: page.evaluate(_NOTE_OVERLAPS)["chips"] >= 4, page)
+    assert page.evaluate(_NOTE_OVERLAPS)["overlaps"] == []

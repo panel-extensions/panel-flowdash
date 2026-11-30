@@ -508,6 +508,9 @@ _PLACEMENT_CASCADE = 40
 # The lowest zoom of the canvas, low enough to fit a dashboard the agent built
 # into a canvas narrowed by the palette, the inspector and the agent's drawer.
 _CANVAS_MIN_ZOOM = 0.2
+# Fitting the canvas on its own never zooms in past 100%: React Flow's own bound
+# of 200% blows up a lone node, or the one node measured when a build is fitted.
+_FIT_MAX_ZOOM = 1
 # Horizontal gap, in flow units, between a node dropped on a port and the node it wires to.
 _DROP_WIRE_OFFSET = 360
 # The canvas accepts only this drag type, so drags from unrelated lists are ignored.
@@ -1921,6 +1924,11 @@ class FlowDash(Viewer):
         self._tile_releases: dict[str, dict[str, t.Any]] = {}
         # Set when the editor moved nodes, so the canvas fits them once the agent's request ends.
         self._fit_pending = False
+        # The nodes on the canvas when the person last sent a request, or when it was
+        # last fitted or opened: a request that adds or removes nodes fits the canvas
+        # when it ends, as one that moves them does, and nodes the person added or
+        # removed by hand before the request don't count as the request's.
+        self._fitted_nodes: frozenset[str] = frozenset()
         # While an agent request runs, the tiles it adds wait here to be laid out once it ends.
         self._deferred_tiles: set[str] | None = None
         self._deferred_rearrange = False
@@ -5722,8 +5730,12 @@ class FlowDash(Viewer):
             self._show_spec_tab(panel.instance_id)
             self._place_code_panel()
 
+    def _canvas_node_ids(self) -> frozenset[str]:
+        return frozenset(node["id"] for node in self._flow.nodes)
+
     def _fit_canvas(self):
-        self._flow.fit_view()
+        self._fitted_nodes = self._canvas_node_ids()
+        self._flow.fit_view(max_zoom=_FIT_MAX_ZOOM)
 
     def _reveal_node(self, instance_id: str):
         """Pan the canvas, at its current zoom, so the node of *instance_id* is in view.
@@ -7025,6 +7037,7 @@ class FlowDash(Viewer):
         request form separate turns.
         """
         self._turn_log.end_user_turn()
+        self._fitted_nodes = self._canvas_node_ids()
 
     def end_agent_turns(self, run_id: str | None = None):
         """End the turns of the agent's requests, so the next request's edits start a new turn.
@@ -7037,6 +7050,8 @@ class FlowDash(Viewer):
         self._release_tile_layout(run_id)
         self._turn_log.end_agent_turns(run_id)
         self._history.end_requests(run_id)
+        if self._canvas_node_ids() != self._fitted_nodes:
+            self._fit_pending = True
         self._fit_placed_nodes()
 
     def _discard_agent_turn(self, run_id: str | None):
@@ -7138,7 +7153,7 @@ class FlowDash(Viewer):
         """Fit the canvas to its nodes after the editor placed some, while the canvas is shown."""
         if self._fit_pending and (not self._grid_on_screen or self.mode == "split"):
             self._fit_pending = False
-            self._flow.fit_view()
+            self._fit_canvas()
 
     # ------------------------------------------------------------------
     # Title
@@ -8739,6 +8754,7 @@ class FlowDash(Viewer):
             self._hydrating = False
         self._note_parameter_nodes()
         if not self._history_quiet:
+            self._fitted_nodes = self._canvas_node_ids()
             self._note_restricted()
             self._history.opened()
         if self._explore_feed is not None:

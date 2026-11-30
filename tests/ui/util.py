@@ -172,3 +172,47 @@ def select_option(page, name):
     options from panel-material-ui#836 on, so this matches either role.
     """
     return page.get_by_role("option", name=name).or_(page.get_by_role("menuitem", name=name))
+
+
+_PAST_RIGHT_EDGE = """(scrolls) => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const up = (el) => el.parentElement || (el.getRootNode && el.getRootNode().host)
+  const inScroller = (el) => {
+    for (let node = up(el); node; node = up(node)) {
+      if (scrolls.some((cls) => node.classList && node.classList.contains(cls))) return true
+    }
+    return false
+  }
+  const width = window.innerWidth
+  const past = (el) => {
+    const box = el.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && box.right > width + 1
+  }
+  const found = []
+  for (const root of roots) {
+    for (const el of root.querySelectorAll("*")) {
+      // Only the outermost element reaching past the edge, not everything inside it.
+      const parent = up(el)
+      if (!past(el) || (parent && parent !== document.documentElement && past(parent))) continue
+      // An SVG clips what it draws to its own box.
+      if (el.ownerSVGElement) continue
+      if (getComputedStyle(el).visibility === "hidden" || inScroller(el)) continue
+      const box = el.getBoundingClientRect()
+      found.push(`${el.tagName}.${String(el.className).slice(0, 60)} at ${box.left}..${box.right}`)
+    }
+  }
+  return found
+}"""
+
+
+def past_right_edge(page, scrolls=()):
+    """Return the elements reaching past the right edge of the window, outside the *scrolls* containers.
+
+    *scrolls* are the CSS classes of containers meant to scroll sideways, e.g. a wide table.
+    """
+    return page.evaluate(_PAST_RIGHT_EDGE, list(scrolls))
