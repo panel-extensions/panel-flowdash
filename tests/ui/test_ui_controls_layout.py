@@ -1,7 +1,5 @@
 """UI tests for the dashboard controls in the left panel and in the Split tab."""
 
-import itertools
-
 import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
@@ -246,12 +244,9 @@ def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
     expect(panel).to_be_visible()
 
 
-_TABLES = itertools.count()
-
-
 @register(page=False, component=True, title="Table")
 def table_tile(config):
-    mark = "target" if next(_TABLES) == 2 else "plain"
+    mark = "target" if config.name == "t1" else "plain"
     return pmui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
 
 
@@ -259,9 +254,6 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     from panel_flowdash.agent.ops import DashboardOps
     from panel_flowdash.ui.settled_scroll import SettledScroll
 
-    global _TABLES
-    # The editor places one table itself, so the third view is t1's.
-    _TABLES = itertools.count()
     page.set_viewport_size({"width": 1100, "height": 760})
     editor = _editor({"Test/table": table_tile})
     ops = DashboardOps(editor)

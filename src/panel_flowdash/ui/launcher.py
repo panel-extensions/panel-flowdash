@@ -427,6 +427,11 @@ def _layout_specs(model: DashboardModel) -> dict[str, dict]:
     return {spec.get("instance_id"): spec for spec in model.tile_layout if isinstance(spec, dict)}
 
 
+def control_ids(entries: t.Mapping[str, t.Any]) -> set[str]:
+    """Return the ids of the component *entries* registered with ``sidebar=True``."""
+    return {cid for cid, entry in entries.items() if entry.metadata.sidebar}
+
+
 def _control_areas(
     model: DashboardModel, controls: t.Collection[str] = (), position: str = "top"
 ) -> dict[str, str]:
@@ -444,6 +449,8 @@ def _control_areas(
         spec = layout.get(item.instance_id, {})
         if spec.get("visible", True) is False:
             continue
+        # The stored area is trusted as is; the dashboard only honours it for
+        # components that fit beside the grid, which move_to_area enforces.
         area = spec.get("area")
         if area not in ("grid", "sidebar", "top"):
             area = default if item.component_id in controls else "grid"
@@ -672,12 +679,6 @@ class Launcher(Viewer):
 
     def _component_icons(self) -> dict[str, str | None]:
         return {cid: component_icon(entry) for cid, entry in self._app._component_entries.items()}
-
-    def _controls(self) -> set[str]:
-        """Return the ids of the components registered with ``sidebar=True``."""
-        return {
-            cid for cid, entry in self._app._component_entries.items() if entry.metadata.sidebar
-        }
 
     def _usage_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -963,8 +964,11 @@ class Launcher(Viewer):
             )
         self._sort_menu.label = self._SORT_LABELS[self.sort]
         icons = self._component_icons()
+        controls = control_ids(self._app._component_entries)
         self._menus = {}
-        cards = [self._dashboard_card(model, icons) for model in self._visible_dashboards()]
+        cards = [
+            self._dashboard_card(model, icons, controls) for model in self._visible_dashboards()
+        ]
         if not cards:
             self._cards.objects = [
                 pmui.Typography(
@@ -1001,7 +1005,9 @@ class Launcher(Viewer):
             return _chip("group", f"Shared with {len(names)}", ", ".join(names))
         return _chip("lock", "Only you", "Only the owner and admins can open it")
 
-    def _card_html(self, model: DashboardModel, icons: dict[str, str | None]) -> str:
+    def _card_html(
+        self, model: DashboardModel, icons: dict[str, str | None], controls: set[str]
+    ) -> str:
         chips = []
         if not model.items:
             chips.append(_chip(None, "Empty"))
@@ -1010,7 +1016,7 @@ class Launcher(Viewer):
             chips.append(_chip(None, f"{count} component{'' if count == 1 else 's'}"))
         chips.append(self._sharing_chip(model))
         layout = "row" if self.view_mode == "list" else "card"
-        thumb = thumbnail_html(model, icons, self._controls(), self._app.controls_position)
+        thumb = thumbnail_html(model, icons, controls, self._app.controls_position)
         return (
             f'<div class="card {layout}">{thumb}'
             f'<div class="body"><div class="title" title="{escape(model.title)}">'
@@ -1029,10 +1035,12 @@ class Launcher(Viewer):
             items.append(dict(action))
         return items
 
-    def _dashboard_card(self, model: DashboardModel, icons: dict[str, str | None]):
+    def _dashboard_card(
+        self, model: DashboardModel, icons: dict[str, str | None], controls: set[str]
+    ):
         dashboard_id, title = model.dashboard_id, model.title
         html = pn.pane.HTML(
-            self._card_html(model, icons),
+            self._card_html(model, icons, controls),
             sizing_mode="stretch_width",
             margin=0,
             stylesheets=[_CARD_CSS],

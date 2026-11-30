@@ -72,9 +72,16 @@ export function render({model}) {
       const late = performance.now() - start > msg.timeout
       if (el && (still >= STILL || late)) {
         const cover = msg.sticky_class ? covered(el, msg.sticky_class) : 0
-        el.style.scrollMarginTop = cover ? `${cover + GAP}px` : ""
         const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+        // The scroll target is computed when scrollIntoView is called, so the
+        // margin only needs to be set for the call itself.
+        if (cover) {
+          el.style.scrollMarginTop = `${cover + GAP}px`
+        }
         el.scrollIntoView({behavior: reduce ? "auto" : "smooth", block: "nearest"})
+        if (cover) {
+          el.style.scrollMarginTop = ""
+        }
       } else if (!late) {
         setTimeout(step, STEP)
       }

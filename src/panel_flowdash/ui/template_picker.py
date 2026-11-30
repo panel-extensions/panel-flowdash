@@ -22,7 +22,7 @@ from panel_flowdash.templates import (
     template_model,
 )
 from panel_flowdash.ui.choice_group import ChoiceGroup
-from panel_flowdash.ui.launcher import _CARD_CSS, thumbnail_html
+from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
 
 logger = logging.getLogger(__name__)
 
@@ -150,11 +150,6 @@ class TemplatePicker(Viewer):
         """The chosen template, None for Blank."""
         return self._templates.get(self.selected)
 
-    def _controls(self) -> set[str]:
-        """Return the ids of the components registered with ``sidebar=True``."""
-        entries = self._editor._component_entries
-        return {cid for cid, entry in entries.items() if entry.metadata.sidebar}
-
     def _items(self) -> list[dict]:
         items = [{"label": "Blank", "description": "An empty dashboard", "icon": "add"}]
         for template in self._templates.values():
@@ -181,7 +176,10 @@ class TemplatePicker(Viewer):
         ids = list(self._templates)
         self.selected = ids[index - 1] if 0 < index <= len(ids) else BLANK
         self._preview.object = preview_html(
-            self.template, self._icons, self._controls(), self._editor.controls_position
+            self.template,
+            self._icons,
+            control_ids(self._editor._component_entries),
+            self._editor.controls_position,
         )
 
     # ------------------------------------------------------------------

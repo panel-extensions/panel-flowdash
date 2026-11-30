@@ -215,7 +215,8 @@ class TestParameterizedComponent:
         assert [port.name for port in build_component_spec(make_entry(Panel)).inputs] == [
             "countries"
         ]
-        register(page=False, component=True)(type("Note", (pn.pane.Markdown,), {}))
+        note = register(page=False, component=True)(type("Note", (pn.pane.Markdown,), {}))
+        assert build_component_spec(make_entry(note)).inputs == []
         register(page=True)(type("Page", (param.Parameterized,), {}))
 
 

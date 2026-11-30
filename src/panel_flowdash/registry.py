@@ -339,8 +339,9 @@ panel_app = register
 def _check_component_class(app: Any) -> None:
     """Refuse a ``param.Parameterized`` class that is neither a Panel ``Viewer`` nor a ``Viewable``.
 
-    Only a Viewer's parameters become input ports and only a Viewer has a view,
-    so such a component would load with its outputs but none of its inputs.
+    A Parameterized class that is not a Viewer gets no input ports from its
+    parameters. A plain Parameterized class also has no view, so it is refused.
+    A Viewable is accepted as a static view.
     """
     if not isinstance(app, type):
         return
