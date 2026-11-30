@@ -729,6 +729,7 @@ class FlowDashApp(Viewer):
         # server's machine.
         signed_in = self._identity.oauth_user is not None and not shared_password_sign_in()
         self._admin_possible = signed_in or session_is_local(pn.state.curdoc, self.trusted_proxies)
+        first_visit = self._first_visit()
         self._note_visit()
         self._user_id = self._resolve_user_id()
         self._is_admin = (
@@ -742,6 +743,9 @@ class FlowDashApp(Viewer):
         )
         self._admin_page: AdminPage | None = None
         self._wizard: SetupWizard | None = None
+        # An admin (by group or by name) opening a project with no settings yet
+        # for the first time is walked through setup, like one claiming the link.
+        self._wizard_due = self._is_admin and first_visit and self._project_is_new()
         # Whether this session is admin through the admin link alone, having no user
         # name to record in `general.admins`.
         self._admin_by_token = False
@@ -1075,6 +1079,19 @@ class FlowDashApp(Viewer):
         project = self._settings_project()
         directory = project.directory if project.path else self.project_dir
         return ledger_for(directory)
+
+    def _first_visit(self) -> bool:
+        """Whether this session's user has not opened the app before."""
+        try:
+            return self._identity.user not in self._usage_ledger().people()
+        except OSError:
+            return False
+
+    def _project_is_new(self) -> bool:
+        try:
+            return project_is_new(self._settings_project())
+        except (ProjectError, OSError):
+            return False
 
     def _note_visit(self):
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
@@ -2598,8 +2615,15 @@ class FlowDashApp(Viewer):
     async def _load_page_layout(self):
         if pn.state.location is None:
             return
-        generation = self._begin_navigation()
         pathname = pn.state.location.pathname
+        if self._wizard_due:
+            self._wizard_due = False
+            # Only the home page gives way to the wizard, so a shared link
+            # still opens what it points at.
+            if pathname in ("/", LAUNCHER_ROUTE):
+                self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
+                return
+        generation = self._begin_navigation()
         search = pn.state.location.search or ""
         # Importing pending pages awaits, so a newer navigation may have started.
         await self._resolve_pending_entries()

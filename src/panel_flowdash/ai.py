@@ -14,6 +14,7 @@ ai:
       offered_to: [assistant, explore]
       settings: {max_tokens: 1000}
       monthly_limit: 50
+      person_limit: 5
       fallback: anthropic:claude-haiku-5.5
 ```
 
@@ -24,8 +25,9 @@ A provider without one uses its usual environment variable, e.g.
 (``offered_to``) and, with ``groups``, only to members of those groups.
 ``settings`` are pydantic-ai model settings merged over the app's
 ``agent_model_settings`` for that model's requests. When a model's spend
-this month reaches ``monthly_limit`` (US dollars), requests use its
-``fallback`` instead, or are refused when it has none under its own limit.
+this month reaches ``monthly_limit`` (US dollars), or one person's spend on
+it reaches ``person_limit``, requests use its ``fallback`` instead, or are
+refused when it has none under its own limits.
 
 Models given in code (``agent_models``, ``--agent-model``) come first; an
 entry here with the same id adds its offer, settings and limit to them.
@@ -243,6 +245,7 @@ _MODEL_KEYS = (
     "groups",
     "settings",
     "monthly_limit",
+    "person_limit",
     "fallback",
 )
 
@@ -282,13 +285,10 @@ def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> l
         problems.append(section.problem((*path, "groups"), "`groups` is a list of group names."))
     for sub, message in check_model_settings(model.get("settings")):
         problems.append(section.problem((*path, "settings", *sub), message))
-    limit = model.get("monthly_limit")
-    if limit is not None and (not _number(limit) or limit < 0):
-        problems.append(
-            section.problem(
-                (*path, "monthly_limit"), "`monthly_limit` is an amount in US dollars."
-            )
-        )
+    for key in ("monthly_limit", "person_limit"):
+        limit = model.get(key)
+        if limit is not None and (not _number(limit) or limit < 0):
+            problems.append(section.problem((*path, key), f"`{key}` is an amount in US dollars."))
     fallback = model.get("fallback")
     if fallback is not None and (not isinstance(fallback, str) or fallback == model_id):
         problems.append(
@@ -317,6 +317,7 @@ class ModelEntry:
     groups: tuple[str, ...] = ()
     settings: Mapping[str, t.Any] = field(default_factory=dict)
     monthly_limit: float | None = None
+    person_limit: float | None = None
     fallback: str | None = None
     locked: str | None = None
     model: t.Any = None
@@ -352,6 +353,8 @@ class ModelEntry:
             data["settings"] = dict(self.settings)
         if self.monthly_limit is not None:
             data["monthly_limit"] = self.monthly_limit
+        if self.person_limit is not None:
+            data["person_limit"] = self.person_limit
         if self.fallback:
             data["fallback"] = self.fallback
         return data
@@ -366,6 +369,7 @@ def _entry(data: Mapping[str, t.Any], **extra) -> ModelEntry:
         groups=tuple(data.get("groups") or ()),
         settings=dict(data.get("settings") or {}),
         monthly_limit=data.get("monthly_limit"),
+        person_limit=data.get("person_limit"),
         fallback=data.get("fallback"),
         **extra,
     )
@@ -561,20 +565,31 @@ class UsageLedger:
             Path(temporary).unlink(missing_ok=True)
             raise
 
-    def add(self, model_id: str, cost: float | None, when: dt.datetime | None = None) -> None:
-        """Count a request to *model_id* that cost *cost* US dollars (None: unknown)."""
+    def add(
+        self,
+        model_id: str,
+        cost: float | None,
+        when: dt.datetime | None = None,
+        user: str | None = None,
+    ) -> None:
+        """Count a request by *user* to *model_id* that cost *cost* US dollars (None: unknown)."""
         try:
             with self._lock():
-                self._add(model_id, cost, when)
+                self._add(model_id, cost, when, user)
         except OSError as exc:
             logger.warning("Could not record the spend of %s: %s", model_id, exc)
 
-    def _add(self, model_id: str, cost: float | None, when: dt.datetime | None) -> None:
+    def _add(
+        self, model_id: str, cost: float | None, when: dt.datetime | None, user: str | None
+    ) -> None:
         data = self._read()
         month = data.setdefault("spend", {}).setdefault(month_key(when), {})
         spent = month.setdefault(model_id, {"usd": 0.0, "requests": 0})
         spent["usd"] = round(spent["usd"] + (cost or 0.0), 6)
         spent["requests"] += 1
+        if user:
+            people = spent.setdefault("people", {})
+            people[user] = round(float(people.get(user, 0.0)) + (cost or 0.0), 6)
         self._write(data)
 
     def month(self, model_id: str, when: dt.datetime | None = None) -> tuple[float, int]:
@@ -585,6 +600,16 @@ class UsageLedger:
     def spent(self, model_id: str) -> float:
         """Return the US dollars spent on *model_id* this month."""
         return self.month(model_id)[0]
+
+    def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
+        """Return the US dollars each person spent on *model_id* this month, by user name."""
+        spent = self._locked_read().get("spend", {}).get(month_key(when), {}).get(model_id) or {}
+        people = spent.get("people")
+        return {u: float(v) for u, v in people.items()} if isinstance(people, dict) else {}
+
+    def person_spent(self, model_id: str, user: str | None) -> float:
+        """Return the US dollars *user* spent on *model_id* this month (0 without a user)."""
+        return self.people_spent(model_id).get(user, 0.0) if user else 0.0
 
     def see(
         self, user: str, groups: t.Iterable[str] = (), when: dt.datetime | None = None
@@ -732,36 +757,50 @@ def _dollars(amount: float) -> str:
 
 
 def select_model(
-    entries: Mapping[str, ModelEntry], model_id: str, spent: Callable[[str], float]
+    entries: Mapping[str, ModelEntry],
+    model_id: str,
+    spent: Callable[[str], float],
+    person_spent: Callable[[str], float] | None = None,
 ) -> tuple[str | None, str | None]:
     """Return the model a request picked as *model_id* runs with, and a note on why if another.
 
-    A model whose spend this month (*spent*) reached its limit gives way
-    to its fallback, and that one to its own; None (with the reason) when
-    none is under its limit.
+    A model whose spend this month (*spent*) reached its ``monthly_limit``,
+    or whose spend by the person asking (*person_spent*) reached its
+    ``person_limit``, gives way to its fallback, and that one to its own;
+    None (with the reason) when none is under its limits.
     """
-    current: str | None = model_id
-    seen: set[str] = set()
     first = entries.get(model_id)
     if first is None:
         return model_id, None
+
+    def over(entry: ModelEntry) -> str | None:
+        if entry.monthly_limit is not None and spent(entry.id) >= entry.monthly_limit:
+            return f"its monthly limit of {_dollars(entry.monthly_limit)}"
+        if (
+            entry.person_limit is not None
+            and person_spent is not None
+            and person_spent(entry.id) >= entry.person_limit
+        ):
+            return f"your monthly limit of {_dollars(entry.person_limit)}"
+        return None
+
+    reason = over(first)
+    current: str | None = model_id
+    seen: set[str] = set()
     while current is not None and current not in seen:
         seen.add(current)
         entry = entries.get(current)
         if entry is None and current != model_id:
             # A fallback that is no longer a model.
             break
-        if entry is None or entry.monthly_limit is None or spent(current) < entry.monthly_limit:
+        if entry is None or over(entry) is None:
             if current == model_id:
                 return current, None
             name = entry.name if entry is not None else current
-            return current, (
-                f"{first.name} reached its monthly limit of {_dollars(first.monthly_limit)}, "
-                f"so this request uses {name}."
-            )
+            return current, f"{first.name} reached {reason}, so this request uses {name}."
         current = entry.fallback
     return None, (
-        f"{first.name} reached its monthly spending limit of {_dollars(first.monthly_limit)}"
+        f"{first.name} reached {reason}"
         + (" and its fallback is over its limit too." if first.fallback else ".")
         + " An admin can raise the limit under Admin, AI."
     )
