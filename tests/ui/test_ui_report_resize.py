@@ -58,7 +58,9 @@ def _sized(page):
 
 
 def _height(page):
-    return round(_sized(page).bounding_box()["height"])
+    """The shown height of the sized block, or None while it re-renders."""
+    box = _sized(page).bounding_box()
+    return None if box is None else round(box["height"])
 
 
 def _stored(apps):

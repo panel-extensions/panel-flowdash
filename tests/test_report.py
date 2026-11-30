@@ -32,6 +32,7 @@ from panel_flowdash.report import (
 )
 from panel_flowdash.turns import change_labels
 from panel_flowdash.ui.report_editing import MIN_BLOCK_HEIGHT, BlockResize
+from panel_flowdash.ui.report_view import _FIT_CONTENT
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -766,6 +767,53 @@ class TestAuthoringView:
         assert [o.height for o in self._sized(solo.layout)] == [300]
         assert all(item.resize is None for item in view._edit_items if item.kind != "node")
 
+    def test_table_blocks_scroll_at_their_height_and_fit_without_one(self, author):
+        view = author.report_view
+        report = author.report
+        author.set_report(
+            {**report, "blocks": [*report["blocks"], {"node": "m", "show": "table"}]}
+        )
+        index = len(_blocks(author)) - 1
+        item = view._edit_items[index]
+        tile = next(i for i in author._tile_items if i["instance_id"] == "m")
+        assert view._shows_table(tile, _blocks(author)[index])
+        assert item.resize_row.visible
+        [sized] = self._sized(item.layout)
+        assert sized.height is None and sized.scroll != "y-auto"
+        assert _FIT_CONTENT in sized.stylesheets
+        view._resize_block(index, 400)
+        [sized] = self._sized(item.layout)
+        assert sized.height == 400 and sized.scroll == "y-auto"
+
+    @pytest.mark.parametrize("case", ["kpi", "text", "control", "placeholder", "restricted"])
+    def test_kpi_text_placeholder_and_restricted_blocks_get_no_handle(
+        self, author, monkeypatch, case
+    ):
+        view = author.report_view
+        solo = view._edit_items[2]
+        block = _blocks(author)[2]
+        tile = dict(next(i for i in author._tile_items if i["instance_id"] == "solo"))
+        kind = "chart"
+        if case == "placeholder":
+            tile["placeholder"] = "solo"
+        elif case == "restricted":
+            monkeypatch.setattr(type(author), "_node_restricted", lambda self, iid: True)
+        else:
+            kind = case
+        assert not view._resizable(tile, block, kind)
+        view._update_resize(solo, tile, block, kind)
+        assert not solo.resize_row.visible
+
+    def test_a_block_without_a_handle_cannot_be_resized_but_can_be_reset(
+        self, author, monkeypatch
+    ):
+        view = author.report_view
+        monkeypatch.setattr(type(author), "_node_restricted", lambda self, iid: True)
+        view._resize_block(2, 500)
+        assert _blocks(author)[2]["height"] == 300
+        view._resize_block(2, None)
+        assert "height" not in _blocks(author)[2]
+
     def test_resize_reset_and_undo(self, author):
         view = author.report_view
         history = author._history
@@ -870,4 +918,5 @@ class TestBlockResize:
         resize._handle_msg({"index": 1, "height": 401.6})
         resize._handle_msg({"index": 1, "height": 20, "key": True})
         resize._handle_msg({"index": 2, "height": None})
-        assert calls == [(1, 402, False), (1, MIN_BLOCK_HEIGHT, True), (2, None, False)]
+        # Clamping to the minimum height is left to the report view.
+        assert calls == [(1, 402, False), (1, 20, True), (2, None, False)]

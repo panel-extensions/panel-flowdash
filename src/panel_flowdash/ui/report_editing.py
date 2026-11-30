@@ -301,14 +301,16 @@ class BlockResize(JSComponent):
         return root ? [...root.children].filter((el) => el.classList.contains(model.block_class)) : []
       }
       const has = (cls) => (el) => el.classList?.contains(cls)
-      // The block a handle belongs to, its index and the part of it that takes the height.
+      // The block a handle belongs to, its index and the part of it that takes the height,
+      // which is missing for a moment while the block re-renders after an edit.
       const target = (event) => {
         const path = event.composedPath()
         if (!path.find(has(model.handle_class))) { return null }
         const block = path.find(has(model.block_class))
         const index = block ? blocks().indexOf(block) : -1
-        const sized = index < 0 ? null : find(block.shadowRoot ?? block, `.${model.sized_class}`)
-        return sized ? { block, index, sized } : null
+        if (index < 0) { return null }
+        const sized = find(block.shadowRoot ?? block, `.${model.sized_class}`)
+        return { block, index, sized }
       }
       // The height last asked for by a key, as the block's re-render can show an older one.
       const asked = new WeakMap()
@@ -318,13 +320,15 @@ class BlockResize(JSComponent):
         const value = height === null ? "" : `${height}px`
         sized.style.height = value
         sized.style.flexBasis = value
+        // A table that fits its content scrolls once it is dragged shorter than it.
+        sized.style.overflowY = height === null ? "" : "auto"
       }
 
       let dragging = null
       const onDown = (event) => {
         if (!model.enabled || event.button !== 0) { return }
         const found = target(event)
-        if (!found) { return }
+        if (!found?.sized) { return }
         event.preventDefault()
         const { block, index, sized } = found
         asked.delete(block)
@@ -357,7 +361,12 @@ class BlockResize(JSComponent):
         document.addEventListener("pointercancel", cancel, true)
       }
       const onKey = (event) => {
-        if (event.key === "Escape" && dragging) { event.preventDefault(); dragging(); return }
+        if (event.key === "Escape" && dragging) {
+          event.preventDefault()
+          event.stopPropagation()
+          dragging()
+          return
+        }
         if (!model.enabled || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) { return }
         const found = target(event)
         if (!found) { return }
@@ -367,17 +376,19 @@ class BlockResize(JSComponent):
         const step = event.key === "ArrowUp" ? -model.step : model.step
         const last = asked.get(block)
         const now = performance.now()
-        const from = last && now - last.at < 2000 ? last.height : sized.getBoundingClientRect().height
+        const recent = last && (now - last.at < 2000 || !sized)
+        const from = recent ? last.height : sized?.getBoundingClientRect().height
+        if (from === undefined) { return }
         const height = fit(from + step)
         asked.set(block, { height, at: now })
         // Shown at once, so a quick second press grows the block on from there.
-        preview(sized, height)
+        if (sized) { preview(sized, height) }
         model.send_msg({ index, height, key: true })
       }
       const onDouble = (event) => {
         if (!model.enabled) { return }
         const found = target(event)
-        if (!found) { return }
+        if (!found?.sized) { return }
         event.preventDefault()
         asked.delete(found.block)
         model.send_msg({ index: found.index, height: null })
@@ -415,7 +426,7 @@ class BlockResize(JSComponent):
                 return
             if not 0 < height < float("inf"):
                 return
-            height = max(self.min_height, round(height))
+            height = round(height)
         self._on_resize(index, height, bool(msg.get("key")))
 
 

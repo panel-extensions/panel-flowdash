@@ -1521,8 +1521,10 @@ class ReportView(Viewer):
     def _edit(self, report: dict, label: str, coalesce: bool = False) -> bool:
         """Apply a change to the report as one edit, telling the person if it cannot be made.
 
-        Only typing (*coalesce*) is batched with the quick edits around it;
-        any other gesture is a version of its own, so Undo steps back one at a time.
+        Only typing and runs of arrow key resizes (*coalesce*) are batched with
+        the quick edits around it, so a caption typed just before an arrow run
+        joins the same version; any other gesture is a version of its own, so
+        Undo steps back one at a time.
         """
         try:
             self.editor.set_report(report, label=label, coalesce=coalesce)
@@ -2053,6 +2055,11 @@ class ReportView(Viewer):
             return
         block = blocks[index]
         if height is not None:
+            editor = self.editor
+            tile = next((i for i in editor._tile_items if i["instance_id"] == block["node"]), None)
+            kind = editor._tile_box(tile).kind if tile is not None else "chart"
+            if not self._resizable(tile, block, kind):
+                return
             height = max(MIN_BLOCK_HEIGHT, int(height))
         if block.get("height") == height:
             return
