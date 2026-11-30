@@ -260,7 +260,9 @@ async def test_the_added_tile_is_scrolled_into_view(store, monkeypatch):
         lambda self, msg: sent.append(msg),
     )
     await _add_from_the_dock(store, monkeypatch)
-    assert sent == [{"css_class": TILE_CLASSES["add"], "timeout": 3000}]
+    assert sent == [
+        {"css_class": TILE_CLASSES["add"], "timeout": 3000, "sticky_class": "fd-controls-sticky"}
+    ]
 
 
 async def test_a_failed_add_stays_where_it_was_asked(store, monkeypatch):

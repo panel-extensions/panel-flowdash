@@ -182,6 +182,43 @@ class TestViewerSubclass:
         assert "_hidden" not in input_names
 
 
+class TestParameterizedComponent:
+    """A plain param.Parameterized class is refused as a component, not loaded without inputs."""
+
+    def test_register_refuses_it_and_names_the_fix(self):
+        with pytest.raises(TypeError, match=r"Transform is a param.Parameterized.*Viewer"):
+
+            @register(page=False, component=True)
+            class Transform(param.Parameterized):
+                countries = param.DataFrame()
+
+                @param.output(param.DataFrame)
+                def filtered(self):
+                    return self.countries
+
+    def test_an_undecorated_class_is_refused_too(self):
+        class Transform(param.Parameterized):
+            countries = param.DataFrame()
+
+        with pytest.raises(TypeError, match="Viewer"):
+            RegistryEntry.from_app(Transform)
+
+    def test_viewers_viewables_and_pages_are_accepted(self):
+        import panel as pn
+
+        class Panel(Viewer):
+            countries = param.DataFrame()
+
+            def __panel__(self):
+                return "view"
+
+        assert [port.name for port in build_component_spec(make_entry(Panel)).inputs] == [
+            "countries"
+        ]
+        register(page=False, component=True)(type("Note", (pn.pane.Markdown,), {}))
+        register(page=True)(type("Page", (param.Parameterized,), {}))
+
+
 class TestParameterOutputs:
     """Viewer Parameters named in ``provides`` are ports, with no output method."""
 
