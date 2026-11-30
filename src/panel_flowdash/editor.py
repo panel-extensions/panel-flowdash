@@ -8452,6 +8452,15 @@ class FlowDash(Viewer):
         hook = getattr(self._component_instances.get(target_id), "on_connect", None)
         if not callable(hook):
             return []
+        spec = self._component_specs.get(self._component_id_for_instance(target_id) or "")
+        fields = {field.name for field in spec.config} if spec else set()
+        if not fields:
+            return []
+        if inspect.iscoroutinefunction(hook):
+            logger.warning(
+                "Ignoring on_connect of %r: it must be a plain (sync) method.", target_id
+            )
+            return []
         source_state = self._dataflow_graph.get_state(source_id)
         output = self._port_spec(source_id, source_port, output=True)
         upstream = Upstream(
@@ -8475,8 +8484,6 @@ class FlowDash(Viewer):
                 patch,
             )
             return []
-        spec = self._component_specs.get(self._component_id_for_instance(target_id) or "")
-        fields = {field.name for field in spec.config} if spec else set()
         if unknown := sorted(set(patch) - fields):
             logger.warning(
                 "Ignoring on_connect changes of %r to %s: not config fields.",

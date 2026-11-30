@@ -3,6 +3,7 @@
 import logging
 from typing import ClassVar
 
+import pandas as pd
 import param
 import pytest
 from panel.viewable import Viewer
@@ -21,7 +22,11 @@ class Source(Viewer):
         return self.table
 
 
-@register(page=False, component=True, config=["ref", "rows"])
+def table_presets(context):
+    return [{"title": "turbines table", "config": {"ref": "turbines"}}]
+
+
+@register(page=False, component=True, config=["ref", "rows"], palette_presets=table_presets)
 class Table(Viewer):
     """Reads a source by ``ref``, unless one is connected, as a Lumen table does."""
 
@@ -44,13 +49,41 @@ class Table(Viewer):
         return self.source or self.ref
 
 
-COMPONENTS = {"T/source": Source, "T/table": Table}
+@register(page=False, component=True, provides=[{"key": "frame", "type": "DataFrame"}])
+class Frame(Viewer):
+    @param.output(param.DataFrame)
+    def frame(self):
+        return pd.DataFrame({"capacity": [1.5, 2.0]})
+
+    def __panel__(self):
+        return "frame"
+
+
+@register(page=False, component=True, config=["label"])
+class Total(Viewer):
+    """A number input that a table only reaches through transform steps."""
+
+    value = param.Number(default=None, allow_None=True)
+    label = param.String(default="")
+
+    calls: ClassVar[list] = []
+
+    def on_connect(self, port, upstream):
+        Total.calls.append((port, upstream.port))
+        return {"label": ""}
+
+    def __panel__(self):
+        return self.label
+
+
+COMPONENTS = {"T/source": Source, "T/table": Table, "T/frame": Frame, "T/total": Total}
 
 
 @pytest.fixture
 def editor():
     Table.calls = []
     Table.answer = None
+    Total.calls = []
     editor = FlowDash(
         COMPONENTS, store=MemoryDashboardStore(), notifications=False, history_coalesce=0
     )
@@ -189,3 +222,116 @@ def test_only_config_fields_are_changed(editor, caplog):
     assert _config(editor, table) == {"ref": "turbines", "rows": 5}
     assert editor._component_instances[table].source == "orders"
     assert "not config fields" in caplog.text
+
+
+def test_a_palette_drop_onto_an_output_adds_then_connects(editor):
+    source = editor.add_component("T/source", instance_id="src")
+    path = next(
+        [i, j]
+        for i, group in enumerate(editor._palette.items)
+        for j, item in enumerate(group["items"])
+        if item["label"] == "turbines table"
+    )
+    editor.edit_history.flush()
+    versions = len(editor.edit_history.versions)
+
+    editor._flow._handle_msg(
+        {
+            "type": "drop",
+            "drop_type": "application/x-flowdash-component",
+            "data": {"path": path, "label": "turbines table"},
+            "position": {"x": 10, "y": 20},
+            "target": {"node_id": source, "handle_id": "table", "direction": "output"},
+        }
+    )
+
+    [(_, table)] = [(e["source"], e["target"]) for e in editor.graph.edges]
+    assert [port for port, _ in Table.calls] == ["source"]
+    assert _config(editor, table)["ref"] == ""
+    editor.edit_history.flush()
+    assert [v.metadata["op"] for v in editor.edit_history.versions[versions:]] == [
+        "add_node",
+        "connect",
+    ]
+
+
+def test_a_connection_through_the_transform_offer_calls_it(editor):
+    frame = editor.add_component("T/frame", instance_id="frame")
+    total = editor.add_component("T/total", instance_id="total", config={"label": "Total"})
+
+    _draw(editor, frame, "frame", total, "value")
+    assert Total.calls == [], "nothing is connected until the offer is confirmed"
+    assert editor._transform_offer.confirm() is True
+
+    assert Total.calls == [("value", "frame")]
+    assert _config(editor, total)["label"] == ""
+
+
+def test_replacing_the_upstream_node_counts_as_connecting(editor):
+    from panel_flowdash.node_actions import NodeActionContext
+
+    source, table = _placed(editor)
+    editor.connect(source, "table", table, "source")
+    ctx = NodeActionContext(editor, table)
+
+    ctx.replace_node(editor.node_name(source), "T/source", new_name="other")
+
+    [(port, upstream)] = Table.calls
+    assert (port, upstream.node) == ("source", "other")
+    assert _config(editor, table)["ref"] == ""
+
+
+@register(page=False, component=True)
+class Plain(Viewer):
+    source = param.String(default=None, allow_None=True)
+
+    calls: ClassVar[list] = []
+
+    def on_connect(self, port, upstream):
+        Plain.calls.append(port)
+        return {"source": "x"}
+
+    def __panel__(self):
+        return "plain"
+
+
+@register(page=False, component=True, config=["ref"])
+class Waiting(Viewer):
+    source = param.String(default=None, allow_None=True)
+    ref = param.String(default="kept")
+
+    async def on_connect(self, port, upstream):
+        return {"ref": ""}
+
+    def __panel__(self):
+        return "waiting"
+
+
+@pytest.mark.parametrize(
+    ("cls", "message"),
+    [(Plain, None), (Waiting, "must be a plain (sync) method")],
+    ids=["no-config", "async"],
+)
+def test_the_hook_is_skipped(cls, message, caplog):
+    Plain.calls = []
+    editor = FlowDash(
+        {"T/source": Source, "T/target": cls},
+        store=MemoryDashboardStore(),
+        notifications=False,
+        history_coalesce=0,
+    )
+    editor.new_dashboard("Mine")
+    source = editor.add_component("T/source", instance_id="src")
+    target = editor.add_component("T/target", instance_id="tgt")
+
+    with caplog.at_level(logging.WARNING):
+        _draw(editor, source, "table", target, "source")
+
+    assert [(e["source"], e["target"]) for e in editor.graph.edges] == [(source, target)]
+    assert Plain.calls == []
+    if message:
+        assert message in caplog.text
+        assert _config(editor, target).get("ref", "kept") == "kept"
+    else:
+        assert "on_connect" not in caplog.text
+    editor.dispose()

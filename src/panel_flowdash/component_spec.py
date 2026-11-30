@@ -62,11 +62,14 @@ class Upstream:
     """The output a new edge into a component reads, as passed to its ``on_connect``.
 
     A Viewer or Viewable component may define
-    ``on_connect(self, port: str, upstream: Upstream) -> dict | None``.
-    FlowDash calls it after a person, a palette drop or the agent wires a new
-    edge into the input *port*, and applies the config changes it returns in
-    the same edit as the connection, so they are saved and undone with it.
-    It is not called when a saved dashboard loads or an undo restores edges.
+    ``on_connect(self, port: str, upstream: Upstream) -> dict | None``, a
+    plain (sync) method. FlowDash calls it after a person, a palette drop or
+    the agent wires a new edge into the input *port*, and applies the config
+    changes it returns in the same edit as the connection, so they are saved
+    and undone with it. Moving an edge onto a new node, as replacing the
+    upstream node does, counts as connecting it. It is not called when a
+    saved dashboard loads or an undo restores edges, nor on a component with
+    no config fields.
     """
 
     node: str
@@ -567,17 +570,35 @@ def _parameter_aliases(viewer_cls: type) -> dict[str, str]:
     return aliases
 
 
-def _from_panel(owner: type) -> bool:
-    """Whether *owner* comes from Panel or an installed Panel extension such as panel-material-ui."""
-    return _is_panel_package(owner.__module__.split(".", 1)[0])
+def _root_package(cls: type) -> str:
+    return cls.__module__.split(".", 1)[0]
+
+
+def _from_panel(owner: type, own_root: str) -> bool:
+    """Whether *owner* comes from Panel or an installed Panel extension such as panel-material-ui.
+
+    The registered component's own top-level package never counts, so an
+    extension named ``panel_<name>`` that ships FlowDash components keeps the
+    ports it declares.
+    """
+    root = _root_package(owner)
+    return root != own_root and _is_panel_package(root)
 
 
 @functools.cache
 def _is_panel_package(root: str) -> bool:
     if root == "panel":
         return True
-    # A project's own module may be called `panel_app`, so only installed packages count.
-    return root.startswith("panel_") and root in importlib.metadata.packages_distributions()
+    if not root.startswith("panel_"):
+        return False
+    # A project's own module may be called `panel_app`, so only installed
+    # distributions count. Looked up by name rather than through
+    # packages_distributions(), which leaves out editable installs.
+    try:
+        importlib.metadata.distribution(root.replace("_", "-"))
+    except importlib.metadata.PackageNotFoundError:
+        return False
+    return True
 
 
 def declared_outputs(obj: Any) -> dict[str, tuple[Any, Any, int]]:
@@ -592,7 +613,8 @@ def declared_outputs(obj: Any) -> dict[str, tuple[Any, Any, int]]:
     if issubclass(cls, Viewer):
         return obj.param.outputs()
     outputs = {}
-    for klass in reversed([k for k in cls.__mro__ if not _from_panel(k)]):
+    own_root = _root_package(cls)
+    for klass in reversed([k for k in cls.__mro__ if not _from_panel(k, own_root)]):
         for name, attr in vars(klass).items():
             dinfo = getattr(attr, "_dinfo", None)
             if not isinstance(dinfo, dict) or "outputs" not in dinfo:
@@ -612,6 +634,7 @@ def _ports_from_viewer_class(
     # (`object`, `value`, `disabled`, ...), which are its view, not inputs. Its
     # own params, declared on the component's classes, are inputs as on a Viewer.
     own_only = not issubclass(viewer_cls, Viewer)
+    own_root = _root_package(viewer_cls)
     # Introspected off the class rather than an instance: constructing every
     # registered Viewer just to read its ports would run each component's
     # __init__ on every session, so one component doing work there would slow
@@ -641,7 +664,7 @@ def _ports_from_viewer_class(
             or pname.startswith("_")
             or pname in exclude
             or pname in output_names
-            or (own_only and _from_panel(p.owner))
+            or (own_only and _from_panel(p.owner, own_root))
         ):
             continue
         type_str = type(p).__name__ if p else None

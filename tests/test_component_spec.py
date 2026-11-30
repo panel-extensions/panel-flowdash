@@ -258,6 +258,47 @@ class TestViewableComponent:
 
         assert [port.name for port in build_component_spec(make_entry(note)).inputs] == ["heading"]
 
+    def test_an_installed_panel_extensions_own_component_keeps_its_ports(self):
+        from panel.custom import JSComponent
+
+        def peak(self):
+            return self.value
+
+        gauge = type(
+            "Gauge",
+            (JSComponent,),
+            {
+                "__module__": "panel_material_ui.gauge",
+                "value": param.Number(default=0),
+                "peak": param.output(param.Number())(peak),
+                "_esm": "export function render() {}",
+            },
+        )
+
+        spec = build_component_spec(make_entry(gauge))
+        assert [port.name for port in spec.inputs] == ["value"]
+        assert [port.name for port in spec.outputs] == ["peak"]
+
+    def test_an_editable_panel_extension_still_counts_as_panel(self, monkeypatch):
+        import importlib.metadata
+
+        import panel_material_ui as pmui
+
+        from panel_flowdash import component_spec
+
+        # Editable installs are missing from packages_distributions().
+        monkeypatch.setattr(importlib.metadata, "packages_distributions", dict)
+        component_spec._is_panel_package.cache_clear()
+
+        class Counter(pmui.Button):
+            clicks_seen = param.Integer(default=0)
+
+        try:
+            spec = build_component_spec(make_entry(Counter))
+        finally:
+            component_spec._is_panel_package.cache_clear()
+        assert [port.name for port in spec.inputs] == ["clicks_seen"]
+
     def test_a_subclassed_pane_with_no_params_of_its_own_has_no_inputs(self):
         import panel as pn
 
