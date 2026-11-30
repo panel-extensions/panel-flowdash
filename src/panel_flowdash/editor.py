@@ -5260,7 +5260,8 @@ class FlowDash(Viewer):
 
     def _grid_config(self) -> dict:
         """Return the responsive settings to persist, whether or not the grid is on screen."""
-        if self._grid_populated:
+        held = self._grid_rebuild_held and self._pending_grid_config is not None
+        if self._grid_populated and not held:
             grid = self._tile_grid
             return {
                 "breakpoints": list(grid.breakpoints),

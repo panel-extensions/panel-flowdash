@@ -242,3 +242,40 @@ def test_escape_leaves_the_sidebar_open_on_a_desktop(page):
     page.mouse.click(1200, 600)
     page.wait_for_timeout(300)
     expect(panel).to_be_visible()
+
+
+@register(page=False, component=True, title="Table")
+def table_tile(config):
+    mark = "target" if config.name == "t1" else "plain"
+    return pmui.Paper("Table header", sizing_mode="stretch_both", css_classes=[mark])
+
+
+def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(page):
+    from panel_flowdash.agent.ops import DashboardOps
+    from panel_flowdash.ui.settled_scroll import SettledScroll
+
+    page.set_viewport_size({"width": 1100, "height": 760})
+    editor = _editor({"Test/table": table_tile})
+    ops = DashboardOps(editor)
+    for i in range(5):
+        editor.add_component("Test/table", instance_id=f"t{i}")
+        ops.place_tile(f"t{i}", height=420)
+    scroll = SettledScroll()
+    editor._view.append(scroll)
+    serve_component(page, editor)
+    page.get_by_role("button", name="Split").click()
+    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    bar = page.locator(".fd-controls-bar")
+    expect(bar).to_be_visible()
+    target = page.locator(".target").first
+    expect(target).to_be_attached()
+    # From the end of the grid, so the tile scrolls up to the top of the pane.
+    page.locator(".plain").last.scroll_into_view_if_needed()
+    page.wait_for_timeout(500)
+    scroll.scroll_to("target")
+
+    def below_bar():
+        bar_box, box = bar.bounding_box(), target.bounding_box()
+        return box["y"] >= bar_box["y"] + bar_box["height"] - 1
+
+    wait_until(below_bar, page, timeout=8000)

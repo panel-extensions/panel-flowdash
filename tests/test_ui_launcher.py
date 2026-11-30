@@ -24,6 +24,7 @@ from panel_flowdash.json_store import JSONFolderDashboardStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.launcher import (
     Launcher,
+    _thumbnail_boxes,
     _tile_boxes,
     component_icon,
     component_role,
@@ -290,6 +291,36 @@ class TestThumbnail:
         model = self._model([{"instance_id": "a", "visible": False}])
         assert [box[4] for box in _tile_boxes(model)] == ["b", "c"]
         assert _tile_boxes(model)[0][2:4] == (50.0, 300.0)
+
+    def test_controls_are_drawn_beside_the_grid_where_the_dashboard_puts_them(self):
+        model = self._model(
+            [
+                {"instance_id": "a"},
+                {"instance_id": "b", "width": 100, "height": 200},
+                {"instance_id": "c", "area": "top"},
+            ],
+            items=("a", "b", "c", "d"),
+        )
+        model.settings["controls_position"] = "left"
+        boxes = _thumbnail_boxes(model, controls={"S/a"})
+        # a is a control in the left sidebar, c moved to the top row; the grid holds b and d.
+        assert [box[4] for box in boxes if box[5]] == ["a", "c"]
+        side, top = boxes[0], boxes[1]
+        assert side[:3] == (0.0, 0.0, 18.0)
+        assert top[0] == 18.0 and top[1] == 0.0
+        grid = [box for box in boxes if not box[5]]
+        assert [box[4] for box in grid] == ["b", "d"]
+        assert all(box[0] >= 18.0 and box[1] >= top[3] for box in grid)
+        assert grid[0][2] == pytest.approx(82.0)
+        html = thumbnail_html(model, {}, {"S/a"})
+        assert html.count('class="tile control"') == 2
+
+    def test_controls_go_to_the_top_row_by_default_and_stay_off_the_grid(self):
+        model = self._model([], items=("a", "b"))
+        boxes = _thumbnail_boxes(model, controls={"S/a"})
+        assert boxes[0][:2] == (0.0, 0.0) and boxes[0][4:] == ("a", True)
+        assert boxes[1][4:] == ("b", False) and boxes[1][0] == 0.0 and boxes[1][1] > 0
+        assert [box[4] for box in _thumbnail_boxes(model)] == ["a", "b"]
 
     def test_empty_dashboard(self):
         html = thumbnail_html(self._model([], items=()), {})

@@ -1,6 +1,7 @@
 """Explore's answers, built in a hidden exploration beside the dashboard, and adding one to it."""
 
 import asyncio
+import copy
 import itertools
 import time
 
@@ -1141,9 +1142,10 @@ async def test_adding_runs_the_config_checks_off_the_event_loop(store, monkeypat
     assert gap < 0.5, gap
 
 
-def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20):
+def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20, placed=True):
     """Open a dashboard of *nodes* chained doublers, *tiles* of them shown, after *edits* edits.
 
+    Unless *placed*, the dashboard stores no tile layout and its grid is auto-arranged.
     Returns the app and the seconds opening the dashboard took.
     """
     model = store.create_dashboard("alice", "Large")
@@ -1157,6 +1159,7 @@ def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20):
     model.tile_layout = [
         {"instance_id": item.instance_id, **({} if i < tiles else {"visible": False})}
         for i, item in enumerate(model.items)
+        if placed
     ]
     store.save_dashboard(model)
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=explore_agent)
@@ -1224,9 +1227,10 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
     assert editor.undo() and _nodes(editor) == before
 
 
+@pytest.mark.parametrize("placed", [True, False], ids=["placed", "auto-arranged"])
 @pytest.mark.parametrize("viewing", [False, True], ids=["layout-tab", "view-mode"])
 async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout(
-    store, monkeypatch, viewing
+    store, monkeypatch, viewing, placed
 ):
     from contextlib import nullcontext
 
@@ -1240,7 +1244,15 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
     rebuild = FlowDash._rebuild_tile_grid
 
     async def add(held):
-        app, _ = _large(store, monkeypatch, _agent(*calls), nodes=30, tiles=10, edits=5)
+        app, _ = _large(
+            store,
+            monkeypatch,
+            _agent(*calls),
+            nodes=30,
+            tiles=10,
+            edits=5 if placed else 0,
+            placed=placed,
+        )
         session, editor = app._agent_session, app._editor
         await session.explore_runner.run("Deeper")
         editor.mode = "dashboard"
@@ -1248,12 +1260,15 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
             editor.editable = False
         if not held:
             monkeypatch.setattr(editor, "_holding_tile_grid", nullcontext)
-        rebuilds = []
+        rebuilds, held_configs = [], []
 
         def counted(self):
             if not self._grid_holds:
                 rebuilds.append(self)
-            return rebuild(self)
+                return rebuild(self)
+            rebuild(self)
+            # What a save made while the rebuild waits would store.
+            held_configs.append(copy.deepcopy(self._grid_config()))
 
         monkeypatch.setattr(FlowDash, "_rebuild_tile_grid", counted)
         if viewing:
@@ -1264,11 +1279,54 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
             await session.add_answer(session.explore_runner.run_id, "a3")
         monkeypatch.setattr(FlowDash, "_rebuild_tile_grid", rebuild)
         assert editor.editable and _nodes(editor)[-4:] == ["a0", "a1", "a2", "a3"]
-        return len(rebuilds), editor.layout, editor._tile_grid.layout
+        if held:
+            assert held_configs and held_configs[-1] == editor._grid_config()
+        return len(rebuilds), editor.layout, editor._tile_grid.layout, editor._grid_config()
 
-    count, layout, grid = await add(held=True)
+    count, *result = await add(held=True)
     unheld, *expected = await add(held=False)
     # One rebuild per added node, one as the waiting tiles are laid out and one as the answer's tile shows.
     assert unheld >= 6
     assert count == 1
-    assert [layout, grid] == expected
+    assert result == expected
+
+
+def test_an_edit_that_fails_inside_a_grid_hold_still_rebuilds_the_grid_once(store, monkeypatch):
+    from panel_flowdash.editor import FlowDash
+
+    app, _ = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
+    editor = app._editor
+    editor.mode = "dashboard"
+    rebuild, rebuilds = FlowDash._rebuild_tile_grid, []
+
+    def counted(self):
+        if not self._grid_holds:
+            rebuilds.append(self)
+        return rebuild(self)
+
+    monkeypatch.setattr(FlowDash, "_rebuild_tile_grid", counted)
+    with pytest.raises(RuntimeError), editor._holding_tile_grid():
+        app._agent_session.ops.place_tile("d5")
+        editor._rebuild_tile_grid()
+        assert not rebuilds and editor._grid_rebuild_held
+        raise RuntimeError("edit failed")
+    assert len(rebuilds) == 1
+    assert not editor._grid_holds and not editor._grid_rebuild_held
+    assert "d5" in editor._grid_ids
+
+
+def test_the_grid_config_read_inside_a_grid_hold_is_the_one_the_rebuild_applies(
+    store, monkeypatch
+):
+    app, _ = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
+    editor = app._editor
+    editor.mode = "dashboard"
+    narrow = [{"instance_id": "d1", "x": 0, "y": 0, "w": 100, "h": 300}]
+    with editor._holding_tile_grid():
+        editor._set_tile_layout(editor.layout, {"sm": narrow})
+        assert editor._grid_rebuild_held
+        held = copy.deepcopy(editor._grid_config())
+    assert held["responsive_layouts"] == {"sm": narrow}
+    applied = editor._grid_config()["responsive_layouts"]["sm"]
+    entry = next(e for e in applied if e["instance_id"] == "d1")
+    assert {key: entry[key] for key in narrow[0]} == narrow[0]

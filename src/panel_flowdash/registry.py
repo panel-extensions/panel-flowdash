@@ -317,6 +317,8 @@ def register(
     )
 
     def _decorator(app):
+        if component:
+            _check_component_class(app)
         try:
             ref = weakref.ref(app)
         except TypeError:
@@ -332,6 +334,27 @@ def register(
 
 
 panel_app = register
+
+
+def _check_component_class(app: Any) -> None:
+    """Refuse a ``param.Parameterized`` class that is neither a Panel ``Viewer`` nor a ``Viewable``.
+
+    A Parameterized class that is not a Viewer gets no input ports from its
+    parameters. A plain Parameterized class also has no view, so it is refused.
+    A Viewable is accepted as a static view.
+    """
+    if not isinstance(app, type):
+        return
+    import param
+    from panel.viewable import Viewable, Viewer
+
+    if issubclass(app, param.Parameterized) and not issubclass(app, (Viewer, Viewable)):
+        raise TypeError(
+            f"{app.__qualname__} is a param.Parameterized class, which cannot be a "
+            "component: its parameters would not become input ports. Subclass "
+            "panel.viewable.Viewer instead, with a __panel__ method returning the "
+            "component's view."
+        )
 
 
 _DEFAULT_SECTION = "Components"
@@ -428,6 +451,8 @@ class RegistryEntry:
         metadata = PanelAppMetadata.from_app(app)
         if metadata == PanelAppMetadata():
             metadata = PanelAppMetadata(page=False, component=True)
+        if metadata.component:
+            _check_component_class(app)
 
         name = name or _app_name(app)
         if app_id is not None:
