@@ -343,6 +343,24 @@ class TestSummaryViews:
         editor._component_instances[kpi._instance("total")].total = None
         assert not tile.filter_notes.visible
 
+    @pytest.mark.parametrize("area", ["top", "sidebar"])
+    def test_a_kpi_beside_the_grid_shows_the_hint(self, kpi, area):
+        from panel_flowdash.ui import tile_layout
+
+        editor = kpi.editor
+        editor.mode = "dashboard"
+        iid = kpi._instance("capacity")
+        tile_layout.move_to_area(editor, iid, area)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        editor._component_instances[kpi._instance("total")].total = 15.0
+        _, note = editor._view_controls._provenance[iid]
+        assert note.visible
+        (hint,) = note.objects
+        assert hint.label == "Not filtered by state"
+        assert "worked out before the filters" in hint.description
+        editor._component_instances[kpi._instance("total")].total = None
+        assert not note.visible
+
 
 class TestLocalFilters:
     def test_global_and_local_filters_combine(self, ops):

@@ -288,6 +288,55 @@ _STICKY_CSS = """
 """
 
 
+# A note beside the grid has the room to say itself, so its label shows, quietly.
+_FILTER_CHIP_SX = {
+    "border": "none",
+    "backgroundColor": "transparent",
+    "color": "text.secondary",
+    "cursor": "default",
+    "& .MuiChip-label": {"px": 0},
+    "& .MuiChip-icon": {"color": "text.secondary", "ml": 0, "mr": "4px"},
+}
+
+
+def filter_chips(chips=(), hint: str = "", detail: str = "") -> list[pmui.Chip]:
+    """Return the chips noting a component's own Filter nodes, ``(instance_id, title)``, and *hint*.
+
+    The same notes as a tile's (see :meth:`panel_flowdash.ui.tile.Tile.set_filters`),
+    for a component shown in the top bar or the sidebar.
+    """
+    objects = []
+    if chips:
+        titles = ", ".join(title for _, title in chips)
+        objects.append(
+            pmui.Chip(
+                label=f"Filtered by {titles}",
+                icon="filter_alt",
+                color="default",
+                size="small",
+                variant="outlined",
+                margin=0,
+                sx=_FILTER_CHIP_SX,
+                css_classes=["flowdash-tile-filter-chip"],
+            )
+        )
+    if hint:
+        objects.append(
+            pmui.Chip(
+                label=hint,
+                icon="filter_alt_off",
+                color="default",
+                size="small",
+                variant="outlined",
+                description=f"{hint}: {detail}" if detail else hint,
+                margin=0,
+                sx=_FILTER_CHIP_SX,
+                css_classes=["flowdash-tile-filter-hint"],
+            )
+        )
+    return objects
+
+
 class ControlsBar(Viewer):
     """The views of the components shown beside the tiles: a top bar and a sidebar.
 
@@ -336,7 +385,7 @@ class ControlsBar(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self._wrappers: dict[str, pn.Column] = {}
-        # The provenance chip each wrapper shows, by instance id, with what it says.
+        # The note row of each wrapper (its provenance and filter chips), by instance id, with what it says.
         self._provenance: dict[str, tuple[t.Any, pn.Row]] = {}
         self._handles: dict[str, pn.pane.HTML] = {}
         # The key each component's handle and wrapper carry on the page, by instance id.
@@ -534,19 +583,23 @@ class ControlsBar(Viewer):
         shown, note = self._provenance.get(instance_id, (None, None))
         if note is None:
             return
-        notes = self.editor._provenance_notes(instance_id)
+        editor = self.editor
+        provenance = editor._provenance_notes(instance_id)
+        filters = editor._global_filters.shown_notes(instance_id)
+        notes = (provenance, filters)
         if notes == shown:
             return
         self._provenance[instance_id] = (notes, note)
-        label, warning = notes
+        label, warning = provenance
         chips = [] if label is None else [provenance_chip(label)]
         if warning is not None:
             chips.append(warning_chip(warning))
+        chips += filter_chips(*filters)
         note[:] = chips
         note.visible = bool(chips)
 
-    def sync_provenance(self, only: t.Collection[str] | None = None):
-        """Show or hide each component's provenance chip, or those of *only*, after an edit or a change of mode."""
+    def sync_notes(self, only: t.Collection[str] | None = None):
+        """Show each component's provenance and filter notes anew, or those of *only*, after an edit or a change of mode."""
         for instance_id in self._wrappers:
             if only is None or instance_id in only:
                 self._sync_note(instance_id)

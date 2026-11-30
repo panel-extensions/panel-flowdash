@@ -101,6 +101,12 @@ _STATUS = {
 # The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
 _NOTE_SIZE = 22
 _NOTE_GAP = 2
+# How far below the tile's top edge an untitled tile's notes float (see _TILE_CSS), and
+# how much lower they sit while the tiles are arranged, below the grid's drag handle.
+_NOTES_TOP = 6
+_HANDLE_ROOM = 18
+# The height of the tallest note, a warning note's button.
+_NOTES_HEIGHT = 24
 
 #: What the marker of a tile whose result does not match its spec says, by state.
 _STALE = {"draft": "Not run", "running": "Running…"}
@@ -202,7 +208,9 @@ class Tile(pn.Column):
     ``title`` may be a reactive expression; ``label`` is the plain name the
     actions' accessible names and the expand dialog use. ``view`` is the
     wrapped view; the tile only moves it into the expand dialog and back, so
-    it is never re-created.
+    it is never re-created. An untitled tile keeps room above its view for
+    the notes floating in its corner, unless it is ``compact``, like a KPI,
+    whose short centred view they do not cover.
     """
 
     def __init__(
@@ -216,9 +224,11 @@ class Tile(pn.Column):
         on_show_in_editor: Callable[[], None] | None = None,
         on_how_made: Callable[[], None] | None = None,
         on_node_action: Callable[[str], None] | None = None,
+        compact: bool = False,
         **params,
     ):
         self.view = view
+        self.compact = compact
         self.on_inspect = on_inspect
         self.on_show_in_editor = on_show_in_editor
         self.on_how_made = on_how_made
@@ -568,12 +578,17 @@ class Tile(pn.Column):
 
     def _sync_margins(self):
         titled = self._titled and self._framed
-        self.body.margin = (0, 8, 8, 8) if titled else 8
         # Beside the title in its header, or floating in the top-right corner, below
         # the grid's drag handle while the tiles are arranged.
-        self.filter_notes.margin = (
-            (0, 4, 0, 8) if titled else ((18, 0, 0, 0) if self._arranging else 0)
-        )
+        below = _HANDLE_ROOM if self._arranging else 0
+        self.filter_notes.margin = (0, 4, 0, 8) if titled else (below, 0, 0, 0)
+        if titled:
+            self.body.margin = (0, 8, 8, 8)
+        elif self.filter_notes.visible and not self.compact:
+            # Floating notes would cover the top of the view, e.g. a table's header.
+            self.body.margin = (_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8)
+        else:
+            self.body.margin = 8
 
     def expand(self, _event=None):
         """Show the tile's view in a full-screen dialog until the dialog closes."""

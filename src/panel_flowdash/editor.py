@@ -3529,19 +3529,38 @@ class FlowDash(Viewer):
         instance_id = item["instance_id"]
         name = self._instance_title(instance_id)
         config = self._dataflow_graph.get_config_state(instance_id)
-        title = name
-        if config is not None and "title" in config.param:
-            default = spec.title if spec is not None else name
-            title = config.param.title.rx.pipe(lambda value: value or default)
-        description = (spec.description or "").strip() if spec is not None else ""
+        title: t.Any = tile_layout.tile_heading(self, item)
+        # A chart's spec may be a parameter of the component rather than of its config,
+        # which then counts only once it is set.
+        instance = self._component_instances.get(instance_id)
+        sources: list[tuple[str, t.Any, bool]] = []
+        for owner, configured in ((config, True), (instance, False)):
+            if isinstance(owner, param.Parameterized):
+                taken = {name for name, _, _ in sources}
+                sources += [
+                    (p, owner.param[p], configured)
+                    for p in ("title", "spec")
+                    if p in owner.param and p not in taken
+                ]
+        if sources:
+
+            def heading(*values):
+                current = dict(item.get("config") or {})
+                for (name, _, configured), value in zip(sources, values, strict=True):
+                    if configured or value:
+                        current[name] = value
+                return tile_layout.tile_heading(self, item, current)
+
+            title = param.bind(heading, *(p for _, p, _ in sources)).rx()
+        # No subtitle: the component's registry description says what it is, not what the tile shows.
         tile = Tile(
             view,
             title=title,
             label=name,
-            subtitle=" ".join(description.split("\n\n")[0].split()) or None,
             on_show_in_editor=partial(self._on_show_in_editor, instance_id),
             on_how_made=partial(self.show_how_made, instance_id),
             on_node_action=partial(self._on_node_action, instance_id),
+            compact=self._tile_box(item).kind == "kpi",
             css_classes=["flowdash-tile", f"{TILE_KEY_PREFIX}{next(self._tile_keys)}"],
             **bounds,
         )
@@ -3633,7 +3652,7 @@ class FlowDash(Viewer):
             if tile is not None:
                 self._sync_tile(item["instance_id"], tile, self._tile_spec(item), admin)
         if (controls := getattr(self, "_view_controls", None)) is not None:
-            controls.sync_provenance(only)
+            controls.sync_notes(only)
 
     def refresh_provenance(self, nodes: t.Iterable[str] | None = None) -> None:
         """Offer anew the node actions and provenance labels of every node, or of *nodes* and those downstream.
@@ -3742,11 +3761,15 @@ class FlowDash(Viewer):
         elif tile is None or tile.view is not view:
             tile = self._inspect_tiles[instance_id] = self._make_tile(item, spec, view, bounds)
         tile.set_chrome(not self._tile_grid.editable)
-        tile.set_style(framed=self._tile_framed(item), titled=self.settings.tile_titles)
+        tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
         tile.set_stale(self._code_stale(instance_id))
         tile.set_filters(*self._global_filters.notes(instance_id))
         self._sync_tile(instance_id, tile, spec)
         return tile
+
+    def _tile_titled(self, item: dict) -> bool:
+        """Whether a tile shows its title: as the dashboard says, except a KPI, which heads itself with its label."""
+        return self.settings.tile_titles and self._tile_box(item).kind != "kpi"
 
     def _tile_framed(self, item: dict) -> bool:
         """Whether a tile is framed: its own option, its component's hint, then the dashboard's."""
@@ -3826,7 +3849,7 @@ class FlowDash(Viewer):
         tiles = getattr(self, "_inspect_tiles", {})
         for item in getattr(self, "_tile_items", []):
             if (tile := tiles.get(item["instance_id"])) is not None:
-                tile.set_style(framed=self._tile_framed(item), titled=self.settings.tile_titles)
+                tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
 
     def _can_inspect(self) -> bool:
         """Whether this session may inspect outputs: editors always, viewers if the dashboard allows."""

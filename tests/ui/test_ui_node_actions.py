@@ -151,11 +151,12 @@ def test_a_titled_tile_keeps_its_title_beside_a_warning(page):
         return editor
 
     serve_component(page, app)
-    note = page.get_by_role("button", name="Warning: First 100,000 rows").last
+    # The capped node's own tile; the KPI it feeds is never titled.
+    title = page.locator(".flowdash-tile-header h6").filter(has_text="Capped")
+    expect(title).to_be_visible()
+    tile = page.locator(".flowdash-tile").filter(has=title).last
+    note = tile.get_by_role("button", name="Warning: First 100,000 rows")
     expect(note.locator(".label")).to_be_visible()
-    tile = page.locator(".flowdash-tile").filter(has=note).last
-    title = tile.locator(".flowdash-tile-header h6").first
-    expect(title).to_have_text("KPI")
     assert title.bounding_box()["width"] >= 20
 
 

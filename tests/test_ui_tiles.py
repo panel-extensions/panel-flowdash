@@ -117,6 +117,25 @@ class RefusingView(Viewer):
         raise PermissionError("You do not have permission to access table 'salaries'.")
 
 
+@register(page=False, component=True, title="Chart", config=["spec"])
+class Chart(Viewer):
+    spec = param.Dict(default={})
+
+    def __panel__(self):
+        return pn.pane.Markdown("chart tile")
+
+
+@register(page=False, component=True, title="Vega-Lite view", config=["debounce"])
+class SpecView(Viewer):
+    """A view whose spec is a parameter of its own, outside its config, as Lumen's are."""
+
+    spec = param.Dict(default={})
+    debounce = param.Integer(default=0)
+
+    def __panel__(self):
+        return pn.pane.Markdown("spec view tile")
+
+
 COMPONENTS = {"Test/source": Source, "Test/table": Table, "Test/inverse": Inverse}
 
 
@@ -165,8 +184,9 @@ class TestTileFrame:
 
         assert tile.titles.visible
         assert tile.title.object == "Source"
-        assert tile.subtitle.object == "Loads the frame."
-        assert tile.subtitle.visible
+        # The registry description says what the component is, not what the tile shows.
+        assert not tile.subtitle.visible
+        assert "Loads the frame." not in _all_texts(tile.header)
         assert "flowdash-tile-floating" not in tile.css_classes
         assert editor.dirty
         assert editor.to_model().settings["tile_titles"] is True
@@ -232,6 +252,74 @@ class TestTileFrame:
         editor.graph.get_config_state(instance_id).title = ""
 
         assert tile.title.object == "Table"
+
+    def test_title_follows_the_charts_own_title(self):
+        editor = FlowDash({"Test/chart": Chart}, notifications=False)
+        instance_id = editor.add_component("Test/chart", {"spec": {"title": "Delays by month"}})
+        editor.settings.tile_titles = True
+        (tile,) = _view_tiles(editor).values()
+        assert tile.title.object == "Delays by month"
+
+        editor.graph.get_config_state(instance_id).spec = {"title": {"text": "Delays by day"}}
+        assert tile.title.object == "Delays by day"
+
+        editor.graph.get_config_state(instance_id).spec = {"mark": "bar"}
+        assert tile.title.object == "Chart"
+
+    def test_title_follows_a_spec_the_component_holds_itself(self):
+        editor = FlowDash({"Test/view": SpecView}, notifications=False)
+        instance_id = editor.add_component("Test/view", {"spec": {"title": "Delays"}})
+        editor.settings.tile_titles = True
+        (tile,) = _view_tiles(editor).values()
+        assert tile.title.object == "Delays"
+
+        editor._component_instances[instance_id].spec = {"title": "Delays by carrier"}
+        assert tile.title.object == "Delays by carrier"
+
+    def test_title_falls_back_to_the_nodes_name(self):
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        editor.load_model(
+            DashboardModel(
+                dashboard_id="d",
+                user_id="u",
+                title="D",
+                items=[DashboardItem(instance_id="busiest_routes", component_id="Test/source")],
+                settings={"tile_titles": True},
+            )
+        )
+        (tile,) = _view_tiles(editor).values()
+        assert tile.title.object == "Busiest routes"
+
+    def test_a_kpi_tile_is_never_titled(self):
+        editor = FlowDash(notifications=False)
+        editor.add_component("Widgets/KPI", {"label": "Capacity"})
+        editor.settings.tile_titles = True
+        (tile,) = _view_tiles(editor).values()
+        assert not tile.titles.visible
+        assert tile.compact
+
+    def test_floating_notes_keep_room_above_the_view(self):
+        tile = Tile(pn.pane.Markdown("rows"), title="Rows", label="Rows")
+        assert tile.body.margin == 8
+
+        tile.set_filters(hint="Not filtered by State")
+        assert tile.body.margin == (32, 8, 8, 8)
+
+        tile.set_style(framed=True, titled=True)
+        assert tile.body.margin == (0, 8, 8, 8)
+
+        tile.set_style(framed=True, titled=False)
+        tile.set_chrome(False)
+        assert tile.body.margin == (50, 8, 8, 8)
+
+        tile.set_filters()
+        assert tile.body.margin == 8
+
+    def test_a_compact_tile_lets_its_notes_float_over_it(self):
+        tile = Tile(pn.pane.Markdown("12"), title="KPI", label="KPI", compact=True)
+        tile.set_filters(hint="Not filtered by State")
+        assert tile.filter_notes.visible
+        assert tile.body.margin == 8
 
     def test_actions_have_accessible_names(self, editor):
         editor.add_component("Test/source")
@@ -309,6 +397,12 @@ class TestTileFrame:
         assert tile.inspect_button.description == "Inspect data for Restricted component"
         assert not tile.inspect_button.visible
         assert "Source" not in _texts(tile.header)
+        # Shown as data the viewer may not access is, not as a warning.
+        assert "flowdash-restricted" in tile.view.css_classes
+        texts = _all_texts(tile.view)
+        assert "Restricted" in texts
+        assert "You do not have access to this component." in texts
+        assert not tile.view.select(pmui.Alert)
 
     def test_tile_carries_width_bounds_for_the_grid(self):
         @register(page=False, component=True, min_size={"width": 240}, max_size={"width": 800})

@@ -7,6 +7,7 @@ of a hidden grid until it is shown again.
 
 from __future__ import annotations
 
+import typing as t
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 
@@ -251,6 +252,18 @@ class OffGrid:
         return self.hidden
 
 
+def chart_title(spec: t.Any) -> str | None:
+    """Return the title a chart spec gives itself, e.g. a Vega-Lite spec's ``title``, or None."""
+    if not isinstance(spec, dict):
+        return None
+    title = spec.get("title")
+    if isinstance(title, dict):
+        title = title.get("text")
+    if isinstance(title, (list, tuple)):
+        title = " ".join(str(line) for line in title)
+    return title.strip() if isinstance(title, str) and title.strip() else None
+
+
 def tile_title(editor, item: dict) -> str:
     """Return the name a placed component goes by on the dashboard."""
     if "placeholder" in item:
@@ -258,6 +271,31 @@ def tile_title(editor, item: dict) -> str:
     title = (item.get("config") or {}).get("title")
     spec = editor._component_specs.get(item["component_id"])
     return title or (spec.title if spec else item["component_id"])
+
+
+def tile_heading(editor, item: dict, config: dict | None = None) -> str:
+    """Return the title a tile shows above its view, with ``tile_titles`` on.
+
+    Its configured ``title``, else the title of the chart its ``spec`` draws,
+    else its node's name when a file gave the node one (``busiest_routes``
+    reads "Busiest routes"), else its component's title. *config* holds the
+    current config values, read from the item unless given.
+    """
+    from panel_flowdash.agent.yaml_format import own_name
+
+    if "placeholder" in item:
+        return item["placeholder"].title
+    config = (item.get("config") or {}) if config is None else config
+    title = config.get("title")
+    if isinstance(title, str) and title.strip():
+        return title
+    if chart := chart_title(config.get("spec")):
+        return chart
+    instance_id = item["instance_id"]
+    if own_name(instance_id) == instance_id:
+        return instance_id.replace("_", " ").replace("-", " ").strip().capitalize()
+    spec = editor._component_specs.get(item["component_id"])
+    return spec.title if spec else item["component_id"]
 
 
 def _entries(editor) -> dict[str, dict]:
