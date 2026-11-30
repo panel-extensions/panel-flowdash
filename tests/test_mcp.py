@@ -975,3 +975,26 @@ class TestStoredSecretsWithSignIn:
         self._http(view, "other")
         assert "encrypted" not in view._token_mode.options.values()
         assert view._token_mode.value == "none"
+
+    def test_an_origin_change_drops_a_kept_token_and_says_so(
+        self, sections, tmp_path, monkeypatch
+    ):
+        monkeypatch.delenv(KEY_ENV)
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: False)
+        app = _app(tmp_path)
+        view = MCPSettings(app._settings_project(), editable=True, app=app)
+        self._http(view)
+        view._token_mode.value = "encrypted"
+        view._token_secret.value = TOKEN_SECRET
+        assert view.save_server() is True
+
+        monkeypatch.setattr("panel_flowdash.admin.mcp.has_sign_in", lambda identity: True)
+        view.open_server("srv")
+        assert "unless the URL's scheme, host or port changes" in view._token_hint.object
+        view._url.value = "https://other.example.com/mcp"
+        assert view._url_origin_warn.visible
+        assert "switch them to environment variables" in view._url_origin_warn.object
+        assert view.save_server() is True
+        saved = load_project(tmp_path / PROJECT_FILE).get("mcp")["servers"]["srv"]
+        assert saved["url"] == "https://other.example.com/mcp"
+        assert "token" not in saved

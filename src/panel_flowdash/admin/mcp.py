@@ -1175,11 +1175,14 @@ class MCPSettings(Viewer):
             k not in self._reentered_headers for k in self._existing_headers
         )
         if self._origin_changed() and (has_unreentered_token or has_unreentered_headers):
+            fix = (
+                "; switch them to environment variables before saving."
+                if storage_blocked(self._signed_in())
+                else " unless you re-enter them before saving."
+            )
             self._url_origin_warn.param.update(
-                object=(
-                    "Changing the URL scheme, host or port will drop stored token and headers "
-                    "unless you re-enter them before saving."
-                ),
+                object="Changing the URL scheme, host or port will drop stored token and headers"
+                + fix,
                 visible=True,
             )
         else:
@@ -1317,7 +1320,8 @@ class MCPSettings(Viewer):
         self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt
         if is_http and kept_token and mode == "encrypted":
             self._token_hint.object = (
-                "The current token stays stored encrypted and keeps working when you save. "
+                "The current token stays stored encrypted and keeps working when you save, "
+                "unless the URL's scheme, host or port changes. "
                 "To change it, switch to an environment variable."
             )
             self._token_hint.visible = True

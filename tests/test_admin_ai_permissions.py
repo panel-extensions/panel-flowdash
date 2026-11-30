@@ -797,6 +797,15 @@ class TestStoredSecretsWithSignIn:
         stored = load_project(tmp_path / PROJECT_FILE).get("ai")["providers"]["openrouter"]
         assert stored["api_key"] == "${OPENROUTER_API_KEY}"
 
+    def test_the_dialog_reads_the_apps_signed_in_identity(self, sections, tmp_path, monkeypatch):
+        monkeypatch.delenv(KEY_ENV)
+        app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
+        app._identity = Identity(user="alice", oauth_user="alice")
+        view = _section(app, "ai")
+        view.open_key_dialog("openrouter")
+        assert SIGN_IN_HINT in view._key_info.object
+        assert not view._use_env.visible
+
     def test_the_dialog_stores_with_the_environment_key(self, sections, tmp_path, signed_in):
         app = _app(tmp_path, "ai:\n  models:\n    - id: openrouter:ibm/granite\n")
         view = _section(app, "ai")

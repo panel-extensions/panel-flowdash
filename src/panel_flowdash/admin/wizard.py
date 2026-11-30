@@ -606,6 +606,13 @@ class AIStep(WizardStep):
         start = (configured or given or from_env or ["openai"])[0]
         self._signed_in = has_sign_in(getattr(app, "_identity", None))
         blocked = storage_blocked(self._signed_in)
+        if blocked and any(
+            isinstance((config or {}).get("api_key"), Mapping)
+            for config in (self._ai.get("providers") or {}).values()
+        ):
+            blocked += (
+                " A key stored encrypted before is replaced by the reference when you finish."
+            )
         self._provider = pmui.Select(
             options=hosted, value=start, label="Provider", sizing_mode="stretch_width", margin=0
         )

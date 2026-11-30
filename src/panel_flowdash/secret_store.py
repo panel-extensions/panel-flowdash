@@ -236,7 +236,10 @@ def _fernet(keys: list[bytes]):
 def encrypt_secret(value: str, *, signed_in: bool = False) -> dict[str, str]:
     """Return *value* encrypted, as the project file stores it: ``{encrypted, key_id}``.
 
-    Raises `SecretError` when `storage_blocked` says it may not be stored.
+    *signed_in* defaults to an app without sign-in, where the keyring and
+    key file may store; pass the app's sign-in state from any view that
+    stores what a person typed. Raises `SecretError` when `storage_blocked`
+    says it may not be stored.
     """
     if not isinstance(value, str) or not value:
         raise SecretError("The secret is empty.")
