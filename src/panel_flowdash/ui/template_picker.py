@@ -42,8 +42,16 @@ _PREVIEW_CSS = (
 )
 
 
-def preview_html(template: Template | None, icons: t.Mapping[str, str | None]) -> str:
-    """Draw *template*'s tiles as the launcher draws a dashboard's, slots by their kind."""
+def preview_html(
+    template: Template | None,
+    icons: t.Mapping[str, str | None],
+    controls: t.Collection[str] = (),
+    position: str = "top",
+) -> str:
+    """Draw *template*'s tiles as the launcher draws a dashboard's, slots by their kind.
+
+    *controls* and *position* place the controls as `thumbnail_html` does.
+    """
     from html import escape
 
     if template is None:
@@ -60,7 +68,7 @@ def preview_html(template: Template | None, icons: t.Mapping[str, str | None]) -
         elif slot.kind == "column":
             bindings[slot.name] = slot.name
     model = template_model(template, bindings, "preview")
-    thumb = thumbnail_html(model, {**_SLOT_ICONS, **icons})
+    thumb = thumbnail_html(model, {**_SLOT_ICONS, **icons}, controls, position)
     return f'{thumb}<div class="caption">{escape(template.description)}</div>'
 
 
@@ -142,6 +150,11 @@ class TemplatePicker(Viewer):
         """The chosen template, None for Blank."""
         return self._templates.get(self.selected)
 
+    def _controls(self) -> set[str]:
+        """Return the ids of the components registered with ``sidebar=True``."""
+        entries = self._editor._component_entries
+        return {cid for cid, entry in entries.items() if entry.metadata.sidebar}
+
     def _items(self) -> list[dict]:
         items = [{"label": "Blank", "description": "An empty dashboard", "icon": "add"}]
         for template in self._templates.values():
@@ -167,7 +180,9 @@ class TemplatePicker(Viewer):
         index = event.new or 0
         ids = list(self._templates)
         self.selected = ids[index - 1] if 0 < index <= len(ids) else BLANK
-        self._preview.object = preview_html(self.template, self._icons)
+        self._preview.object = preview_html(
+            self.template, self._icons, self._controls(), self._editor.controls_position
+        )
 
     # ------------------------------------------------------------------
     # Binding

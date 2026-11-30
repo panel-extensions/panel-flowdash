@@ -43,6 +43,10 @@ _DEFAULT_TILE_HEIGHT = 300
 _DEFAULT_REFERENCE_WIDTH = 1200
 # Thumbnail tiles are drawn at least this tall (in grid pixels) so their icon fits.
 _MIN_TILE_HEIGHT = 120.0
+# Controls beside the grid: the sidebar's share of the width, and a control's height in pixels.
+_SIDEBAR_WIDTH = 18.0
+_CONTROL_HEIGHT = 96.0
+_CONTROL_WIDTH = 20.0
 
 # Filter chips: every chip has the check, as a chip keeps an icon once it had
 # one, and only the selected chip shows it. It is drawn at the 18px of a Material
@@ -94,6 +98,7 @@ _CARD_CSS = (
 }}
 .thumb .inner {{ position: absolute; inset: 10px; }}
 .thumb .tile {{ position: absolute; box-sizing: border-box; padding: 3px; }}
+.thumb .tile.control > div {{ background: var(--mui-palette-action-selected); border-color: transparent; }}
 .thumb .tile > div {{
   width: 100%;
   height: 100%;
@@ -418,19 +423,49 @@ def _chip(icon: str | None, text: str, title: str | None = None) -> str:
     return f'<span class="chip"{tooltip}>{_icon(icon) if icon else ""}{escape(text)}</span>'
 
 
-def _tile_boxes(model: DashboardModel) -> list[tuple[float, float, float, float, str]]:
+def _layout_specs(model: DashboardModel) -> dict[str, dict]:
+    return {spec.get("instance_id"): spec for spec in model.tile_layout if isinstance(spec, dict)}
+
+
+def _control_areas(
+    model: DashboardModel, controls: t.Collection[str] = (), position: str = "top"
+) -> dict[str, str]:
+    """Map the shown components placed beside the grid to their area, ``"sidebar"`` or ``"top"``.
+
+    A component goes where its layout entry puts it, else a control (a
+    component id of *controls*, registered with ``sidebar=True``) where the
+    dashboard's ``controls_position`` setting says, *position* unless it has one.
+    """
+    position = model.settings.get("controls_position") or position
+    default = "sidebar" if position == "left" else "top"
+    layout = _layout_specs(model)
+    areas = {}
+    for item in model.items:
+        spec = layout.get(item.instance_id, {})
+        if spec.get("visible", True) is False:
+            continue
+        area = spec.get("area")
+        if area not in ("grid", "sidebar", "top"):
+            area = default if item.component_id in controls else "grid"
+        if area != "grid":
+            areas[item.instance_id] = area
+    return areas
+
+
+def _tile_boxes(
+    model: DashboardModel, beside: t.Collection[str] = ()
+) -> list[tuple[float, float, float, float, str]]:
     """Pack the visible tiles left to right the way TileGrid flows them.
 
     Returns ``(left, top, width, height, instance_id)`` per tile, with left
     and width in percent of the grid width and top and height in pixels.
+    The components of *beside*, instance ids, are placed beside the grid and skipped.
     """
-    layout = {
-        spec.get("instance_id"): spec for spec in model.tile_layout if isinstance(spec, dict)
-    }
+    layout = _layout_specs(model)
     tiles = []
     for order, item in enumerate(model.items):
         spec = layout.get(item.instance_id, {})
-        if spec.get("visible", True) is False:
+        if spec.get("visible", True) is False or item.instance_id in beside:
             continue
         try:
             width = min(max(float(spec.get("width") or _DEFAULT_TILE_WIDTH), 5.0), 100.0)
@@ -450,30 +485,69 @@ def _tile_boxes(model: DashboardModel) -> list[tuple[float, float, float, float,
     return boxes
 
 
-def thumbnail_html(model: DashboardModel, icons: dict[str, str | None]) -> str:
+def _thumbnail_boxes(
+    model: DashboardModel, controls: t.Collection[str] = (), position: str = "top"
+) -> list[tuple[float, float, float, float, str, bool]]:
+    """Place the tiles and the components beside the grid where the dashboard shows them.
+
+    Returns ``(left, top, width, height, instance_id, beside)`` per component,
+    in the units of :func:`_tile_boxes`: the sidebar is a column left of the
+    top row and the grid, and the top row a strip above the grid.
+    """
+    areas = _control_areas(model, controls, position)
+    side = [iid for iid, area in areas.items() if area == "sidebar"]
+    top = [iid for iid, area in areas.items() if area == "top"]
+    offset = _SIDEBAR_WIDTH if side else 0.0
+    scale = (100.0 - offset) / 100.0
+    boxes = [
+        (0.0, i * _CONTROL_HEIGHT, _SIDEBAR_WIDTH, _CONTROL_HEIGHT, iid, True)
+        for i, iid in enumerate(side)
+    ]
+    width = min(_CONTROL_WIDTH, 100.0 / len(top)) if top else 0.0
+    boxes += [
+        (offset + i * width * scale, 0.0, width * scale, _CONTROL_HEIGHT, iid, True)
+        for i, iid in enumerate(top)
+    ]
+    below = _CONTROL_HEIGHT if top else 0.0
+    boxes += [
+        (offset + left * scale, below + y, w * scale, h, iid, False)
+        for left, y, w, h, iid in _tile_boxes(model, areas)
+    ]
+    return boxes
+
+
+def thumbnail_html(
+    model: DashboardModel,
+    icons: dict[str, str | None],
+    controls: t.Collection[str] = (),
+    position: str = "top",
+) -> str:
     """Draw the dashboard's saved tile layout as blocks with component icons.
 
     *icons* maps component ids to their icon; components without one are
     drawn with the icon of the role they play in this dashboard's wiring.
+    The controls, the component ids of *controls*, and the components moved
+    beside the grid are drawn in the sidebar or top row, see `_thumbnail_boxes`.
     """
-    boxes = _tile_boxes(model)
+    boxes = _thumbnail_boxes(model, controls, position)
     if not boxes:
         return (
             '<div class="thumb empty">'
             f"{_icon('space_dashboard')}<span>No components yet</span></div>"
         )
     reference = float(model.reference_width or _DEFAULT_REFERENCE_WIDTH)
-    bottom = max(top + height for _, top, _, height, _ in boxes)
+    bottom = max(top + height for _, top, _, height, _, _ in boxes)
     # Short layouts keep their proportions; tall ones show their top part.
     span = min(max(bottom, reference * 0.45), reference * 0.9)
     components = {item.instance_id: item.component_id for item in model.items}
     wiring = _wiring_roles(model)
     tiles = "".join(
-        f'<div class="tile" style="left:{left:.2f}%;top:{top / span * 100:.2f}%;'
+        f'<div class="tile{" control" if beside else ""}" '
+        f'style="left:{left:.2f}%;top:{top / span * 100:.2f}%;'
         f'width:{width:.2f}%;height:{height / span * 100:.2f}%">'
         f"<div>{_icon(_tile_icon(icons, components[instance_id], wiring.get(instance_id)))}"
         "</div></div>"
-        for left, top, width, height, instance_id in boxes
+        for left, top, width, height, instance_id, beside in boxes
     )
     return f'<div class="thumb" aria-hidden="true"><div class="inner">{tiles}</div></div>'
 
@@ -598,6 +672,10 @@ class Launcher(Viewer):
 
     def _component_icons(self) -> dict[str, str | None]:
         return {cid: component_icon(entry) for cid, entry in self._app._component_entries.items()}
+
+    def _controls(self) -> set[str]:
+        """Return the ids of the components registered with ``sidebar=True``."""
+        return {cid for cid, entry in self._app._component_entries.items() if entry.metadata.sidebar}
 
     def _usage_counts(self) -> dict[str, int]:
         counts: dict[str, int] = {}
@@ -930,8 +1008,9 @@ class Launcher(Viewer):
             chips.append(_chip(None, f"{count} component{'' if count == 1 else 's'}"))
         chips.append(self._sharing_chip(model))
         layout = "row" if self.view_mode == "list" else "card"
+        thumb = thumbnail_html(model, icons, self._controls(), self._app.controls_position)
         return (
-            f'<div class="card {layout}">{thumbnail_html(model, icons)}'
+            f'<div class="card {layout}">{thumb}'
             f'<div class="body"><div class="title" title="{escape(model.title)}">'
             f"{escape(model.title)}</div>"
             f'<div class="meta">{escape(self._meta_text(model))}</div>'
