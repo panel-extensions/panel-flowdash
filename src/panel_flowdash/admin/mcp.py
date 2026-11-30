@@ -137,7 +137,7 @@ def _ago(when: dt.datetime) -> str:
         return f"{int(seconds // 60)} min ago"
     if seconds < 86400:
         return f"{int(seconds // 3600)} h ago"
-    return when.strftime("%-d %b")
+    return f"{when.day} {when:%b}"
 
 
 def _positive_float(text: str, label: str, default: float) -> tuple[float | None, str | None]:

@@ -151,7 +151,7 @@ def _ago(when: dt.datetime) -> str:
         return f"{int(seconds // 60)} min ago"
     if seconds < 86400:
         return f"{int(seconds // 3600)} h ago"
-    return when.strftime("%-d %b")
+    return f"{when.day} {when:%b}"
 
 
 def settings_summary(settings: t.Mapping[str, t.Any]) -> str:
@@ -870,7 +870,7 @@ class AISettings(Viewer):
             if entry is not None:
                 ledger = self._ledger()
                 spent, requests = ledger.month(entry.id)
-                first = dt.date.today().replace(day=1).strftime("%-d %b")
+                first = f"1 {dt.date.today():%b}"
                 share = f" · {spent / entry.monthly_limit:.0%}" if entry.monthly_limit else ""
                 people = _people_line(ledger.people_spent(entry.id), entry.person_limit)
                 self._spend.object = (
