@@ -188,8 +188,9 @@ start yourself.
 ## Using Viewer subclasses
 
 Panel `Viewer` subclasses work as components without needing explicit port
-declarations. FlowDash introspects params and `@param.output` decorators
-automatically:
+declarations; a plain `param.Parameterized` class has no view and is refused
+as a component. FlowDash introspects a Viewer's params and `@param.output`
+decorators automatically:
 
 ```python
 import param
