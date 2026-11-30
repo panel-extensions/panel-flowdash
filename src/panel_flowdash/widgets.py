@@ -957,6 +957,8 @@ _KPI_CSS = """
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-kpi-label {
+  /* Clear of the notes an untitled tile floats in its top-right corner. */
+  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 8px));
   font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.08em;

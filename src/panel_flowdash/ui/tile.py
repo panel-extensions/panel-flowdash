@@ -66,6 +66,18 @@ _TILE_CSS = """
 :host(.flowdash-tile-stale) {
   position: relative;
 }
+/* The room the notes floating in an untitled tile's corner take, which a compact view,
+   e.g. a KPI, keeps free beside its first line. */
+:host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+  --fd-tile-corner-width: calc(6px + var(--fd-tile-notes-width, 0px));
+}
+@container (max-width: 239.98px) {
+  :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
+    --fd-tile-corner-width: calc(
+      6px + var(--fd-tile-notes-narrow-width, var(--fd-tile-notes-width, 0px))
+    );
+  }
+}
 /* An untitled tile's notes sit in its top-right corner; its hover actions open left of them. */
 :host(.flowdash-tile-notes-float) .flowdash-tile-filters {
   position: absolute !important;
