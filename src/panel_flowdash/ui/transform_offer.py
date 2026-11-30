@@ -247,7 +247,7 @@ class TransformOffer(Viewer):
         editor = self._editor()
         if editor is None or self._mapping is None or self._confirm.disabled:
             return False
-        result = editor.connect(*self._mapping, transform=self.steps())
+        result = editor.connect(*self._mapping, transform=self.steps(), adjust_target=True)
         if result is not True:
             self._refuse(result)
             return result

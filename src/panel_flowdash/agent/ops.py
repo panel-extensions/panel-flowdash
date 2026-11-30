@@ -1820,7 +1820,9 @@ class DashboardOps:
         self._require_edit()
         source_ref = self._port(source, "source")
         target_id, target_port = self._port(target, "target")
-        result = self.editor.connect(*source_ref, target_id, target_port, transform)
+        result = self.editor.connect(
+            *source_ref, target_id, target_port, transform, adjust_target=True
+        )
         if result is not True:
             if not transform and (
                 kind := self.editor._bridge(*source_ref, target_id, target_port)

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import copy
+import functools
+import importlib.metadata
 import logging
 import typing as t
 from collections.abc import Callable
@@ -10,7 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 import param
-from panel.viewable import Viewer
+from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.util import ReactiveError, is_failure
@@ -53,6 +55,30 @@ class InputPort:
         except Exception as exc:
             return error_text(exc)
         return None
+
+
+@dataclass(frozen=True)
+class Upstream:
+    """The output a new edge into a component reads, as passed to its ``on_connect``.
+
+    A Viewer or Viewable component may define
+    ``on_connect(self, port: str, upstream: Upstream) -> dict | None``.
+    FlowDash calls it after a person, a palette drop or the agent wires a new
+    edge into the input *port*, and applies the config changes it returns in
+    the same edit as the connection, so they are saved and undone with it.
+    It is not called when a saved dashboard loads or an undo restores edges.
+    """
+
+    node: str
+    """The upstream node's name, as in the dashboard YAML."""
+    component_id: str | None
+    """The upstream node's component id."""
+    port: str
+    """The upstream output port."""
+    type: str | None
+    """The type of the upstream output port."""
+    value: Any
+    """The output's current value, before any transform on the edge."""
 
 
 @dataclass(frozen=True)
@@ -107,13 +133,7 @@ class ComponentSpec:
         return self.port_aliases.get(name, name)
 
 
-_BASE_PARAMS: set[str] = set(param.Parameterized.param)
-try:
-    from panel.viewable import Viewable
-
-    _BASE_PARAMS |= set(Viewable.param)
-except Exception:
-    pass
+_BASE_PARAMS: set[str] = set(param.Parameterized.param) | set(Viewable.param)
 
 
 def _param_type_name(p: param.Parameter) -> str:
@@ -547,16 +567,56 @@ def _parameter_aliases(viewer_cls: type) -> dict[str, str]:
     return aliases
 
 
+def _from_panel(owner: type) -> bool:
+    """Whether *owner* comes from Panel or an installed Panel extension such as panel-material-ui."""
+    return _is_panel_package(owner.__module__.split(".", 1)[0])
+
+
+@functools.cache
+def _is_panel_package(root: str) -> bool:
+    if root == "panel":
+        return True
+    # A project's own module may be called `panel_app`, so only installed packages count.
+    return root.startswith("panel_") and root in importlib.metadata.packages_distributions()
+
+
+def declared_outputs(obj: Any) -> dict[str, tuple[Any, Any, int]]:
+    """Return ``param.outputs()`` of a Viewer or Viewable class or instance.
+
+    A Viewable only declares outputs on its own classes. Those are read from
+    the class dicts, since ``param.outputs()`` reads every attribute of the
+    Panel classes too, and some of those (an ESM component's bundle paths)
+    raise when read off a component defined outside a module file.
+    """
+    cls = obj if isinstance(obj, type) else type(obj)
+    if issubclass(cls, Viewer):
+        return obj.param.outputs()
+    outputs = {}
+    for klass in reversed([k for k in cls.__mro__ if not _from_panel(k)]):
+        for name, attr in vars(klass).items():
+            dinfo = getattr(attr, "_dinfo", None)
+            if not isinstance(dinfo, dict) or "outputs" not in dinfo:
+                continue
+            method = getattr(obj, name)
+            for override, otype, idx in dinfo["outputs"]:
+                outputs[override or name] = (otype, method, idx)
+    return outputs
+
+
 def _ports_from_viewer_class(
     viewer_cls: type,
     exclude: set[str] | None = None,
 ) -> tuple[list[OutputPort], list[InputPort]]:
     exclude = exclude or set()
+    # A Viewable inherits the many params of the Panel class it builds on
+    # (`object`, `value`, `disabled`, ...), which are its view, not inputs. Its
+    # own params, declared on the component's classes, are inputs as on a Viewer.
+    own_only = not issubclass(viewer_cls, Viewer)
     # Introspected off the class rather than an instance: constructing every
     # registered Viewer just to read its ports would run each component's
     # __init__ on every session, so one component doing work there would slow
     # down dashboards that never place it.
-    output_info = viewer_cls.param.outputs()
+    output_info = declared_outputs(viewer_cls)
     mro_dicts = [cls.__dict__ for cls in viewer_cls.__mro__]
 
     outputs = []
@@ -581,6 +641,7 @@ def _ports_from_viewer_class(
             or pname.startswith("_")
             or pname in exclude
             or pname in output_names
+            or (own_only and _from_panel(p.owner))
         ):
             continue
         type_str = type(p).__name__ if p else None
@@ -600,6 +661,11 @@ def _ports_from_viewer_class(
         )
 
     return outputs, inputs
+
+
+def is_view_class(app: Any) -> bool:
+    """Whether *app* is a Panel ``Viewer`` or ``Viewable`` class, whose params are its ports."""
+    return isinstance(app, type) and issubclass(app, (Viewer, Viewable))
 
 
 def _mark_failure_handlers(
@@ -664,7 +730,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
     app = entry.app
     metadata = entry.metadata
 
-    is_viewer = isinstance(app, type) and issubclass(app, Viewer)
+    is_viewer = is_view_class(app)
     config_state_class, config = _config_from_metadata(
         metadata, viewer_cls=app if is_viewer else None
     )

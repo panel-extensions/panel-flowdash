@@ -47,10 +47,13 @@ from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import TURNED_OFF
 from panel_flowdash.component_spec import (
+    Upstream,
     _flowdash_metadata,
     build_component_specs,
     config_json_schema,
     config_value,
+    declared_outputs,
+    is_view_class,
 )
 from panel_flowdash.config_choices import spec_fields
 from panel_flowdash.dashboard_store import (
@@ -2493,6 +2496,7 @@ class FlowDash(Viewer):
                 self._sync_card_connections(tgt_id)
                 self._record_edit(
                     self._connect_label("Connected", src_id, src_handle, tgt_id, tgt_handle),
+                    *self._adjust_to_connection(src_id, src_handle, tgt_id, tgt_handle),
                     op="connect",
                     args=self._edge_args(src_id, src_handle, tgt_id, tgt_handle),
                 )
@@ -4117,7 +4121,7 @@ class FlowDash(Viewer):
         if not callable(app_fn):
             return pn.panel(app_fn)
 
-        if inspect.isclass(app_fn) and issubclass(app_fn, pn.viewable.Viewer):
+        if is_view_class(app_fn):
             return self._instantiate_viewer_for_node(app_fn, entry, node_state, config_state)
 
         sig = inspect.signature(app_fn)
@@ -4193,7 +4197,7 @@ class FlowDash(Viewer):
             partial(_output_failure_changed, editor, node_id)
         )
         wiring.append(partial(self._output_failures.pop, node_id, None))
-        methods = instance.param.outputs()
+        methods = declared_outputs(instance)
         for name, (_, method, _) in methods.items():
             if not hasattr(node_state.param, name):
                 continue
@@ -8381,6 +8385,8 @@ class FlowDash(Viewer):
         target_id: str,
         target_port: str,
         transform: list[dict[str, t.Any]] | None = None,
+        *,
+        adjust_target: bool = False,
     ) -> bool | str:
         """Wire an output port to an input port.
 
@@ -8389,6 +8395,11 @@ class FlowDash(Viewer):
         transform
             Steps applied to the values carried along the edge, see
             :meth:`set_edge_transform`.
+        adjust_target
+            Let the target component adjust its config to the new edge
+            through its ``on_connect`` method (see
+            :class:`~panel_flowdash.Upstream`), in the same edit. Off for
+            edges that restore an earlier state, such as a load or an undo.
 
         Returns
         -------
@@ -8426,10 +8437,58 @@ class FlowDash(Viewer):
         self._settle_nodes()
         self._record_edit(
             self._connect_label("Connected", *mapping),
+            *(self._adjust_to_connection(*mapping) if adjust_target else ()),
             op="connect",
             args=self._edge_args(*mapping),
         )
         return True
+
+    def _adjust_to_connection(self, source_id, source_port, target_id, target_port) -> list[str]:
+        """Apply the config changes the target's ``on_connect`` asks for, and return their labels.
+
+        A failing hook, or changes to names that are not config fields of the
+        target, are logged and leave the connection as it is.
+        """
+        hook = getattr(self._component_instances.get(target_id), "on_connect", None)
+        if not callable(hook):
+            return []
+        source_state = self._dataflow_graph.get_state(source_id)
+        output = self._port_spec(source_id, source_port, output=True)
+        upstream = Upstream(
+            node=self.node_name(source_id),
+            component_id=self._component_id_for_instance(source_id),
+            port=source_port,
+            type=output.type if output is not None else None,
+            value=getattr(source_state, source_port, None) if source_state else None,
+        )
+        try:
+            patch = hook(target_port, upstream)
+        except Exception:
+            logger.exception("on_connect of %r failed", target_id)
+            return []
+        if not patch:
+            return []
+        if not isinstance(patch, t.Mapping):
+            logger.warning(
+                "Ignoring on_connect of %r: expected a dict of config changes, got %r.",
+                target_id,
+                patch,
+            )
+            return []
+        spec = self._component_specs.get(self._component_id_for_instance(target_id) or "")
+        fields = {field.name for field in spec.config} if spec else set()
+        if unknown := sorted(set(patch) - fields):
+            logger.warning(
+                "Ignoring on_connect changes of %r to %s: not config fields.",
+                target_id,
+                ", ".join(unknown),
+            )
+        applied = self._set_config_state(
+            target_id, {key: value for key, value in patch.items() if key in fields}
+        )
+        if not applied:
+            return []
+        return [f"Changed the config of {self.node_name(target_id)}"]
 
     def set_edge_transform(
         self,
@@ -10151,7 +10210,7 @@ class FlowDash(Viewer):
         for candidate in candidates:
             reason = self._validate_connection(*candidate)
             if reason is None:
-                result = self.connect(*candidate)
+                result = self.connect(*candidate, adjust_target=True)
                 if result is True:
                     return
                 if bridge := self._bridge(*candidate):

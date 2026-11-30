@@ -18,6 +18,7 @@ from panel_flowdash.component_spec import (
     ConfigField,
     InputPort,
     OutputPort,
+    Upstream,
     build_component_spec,
     build_component_specs,
 )
@@ -144,6 +145,7 @@ __all__: list[str] = [
     "SidebarSection",
     "SpecSetting",
     "Transform",
+    "Upstream",
     "__version__",
     "agent_edits",
     "build_component_spec",

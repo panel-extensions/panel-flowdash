@@ -243,6 +243,8 @@ def panel_viewer(
 ) -> Viewable:
     """Return a renderable view of a ``Viewer``, awaiting an async ``__panel__``.
 
+    A ``Viewable`` is its own view and is returned as it is.
+
     ``pn.panel`` calls ``__panel__`` synchronously, so an ``async def __panel__``
     would be wrapped un-awaited. ``ParamMethod`` handles both, and additionally
     re-renders when the method declares ``param.depends``. With *step*, every
@@ -250,6 +252,8 @@ def panel_viewer(
     does for async function components. *runs* instead is called as each run
     starts and returns the step for that run.
     """
+    if not isinstance(instance, pn.viewable.Viewer):
+        return instance
     if is_async(instance.__panel__):
         if runs is None and step is not None:
             runs = lambda: step
