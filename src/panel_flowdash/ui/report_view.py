@@ -61,7 +61,9 @@ from panel_flowdash.ui.controls_bar import (
 )
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
+    MIN_BLOCK_HEIGHT,
     BlockDrag,
+    BlockResize,
     InsertBar,
     TextBlockEditor,
 )
@@ -91,6 +93,9 @@ BODY_PADDING = 32
 
 #: The height of a chart, table or data block whose tile gives none.
 BLOCK_HEIGHT = 320
+
+#: The CSS class of the part of a node block that takes the block's height, as it is resized.
+SIZED_CLASS = "fd-report-sized"
 
 DERIVED_NOTICE = "Built from this dashboard's groups and tile layout."
 CUSTOMIZE_HINT = "Customize it to reorder, write prose or ask questions."
@@ -500,6 +505,8 @@ class _EditItem:
     text: TextBlockEditor | None = None
     caption: pmui.TextInput | None = None
     caption_open: bool = False
+    resize: pmui.IconButton | None = None
+    resize_row: pn.FlexBox | None = None
     updating: bool = False
     extras: dict = field(default_factory=dict)
 
@@ -542,6 +549,18 @@ _BLOCK_CSS = """
 _HANDLE_CSS = """
 :host { opacity: 0.6; }
 :host(:hover), :host(:focus-within) { opacity: 1; }
+"""
+
+# A block's resize handle: a grip centred on its bottom edge, over a line that shows on hover.
+_RESIZE_ROW_CSS = """
+:host { position: relative; z-index: 1; height: 20px; margin-top: -10px !important; }
+:host::before {
+  content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 2px solid transparent;
+  transition: border-color 0.15s;
+}
+:host(:hover)::before, :host(:focus-within)::before {
+  border-top-color: var(--mui-palette-primary-main, #0072b5);
+}
 """
 
 # The place to insert a block shows faintly until pointed at or focused.
@@ -734,6 +753,7 @@ class ReportView(Viewer):
         self._slots: list[tuple[pn.FlexBox, pmui.IconButton]] = []
         self._insert_index: int | None = None
         self._drag = BlockDrag(on_move=self._move)
+        self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
         self._export = editor._report_export
@@ -796,6 +816,7 @@ class ReportView(Viewer):
                 self._phone_row,
                 self._body,
                 self._drag,
+                self._resize,
                 margin=0,
                 scroll="y-auto",
                 sizing_mode="stretch_both",
@@ -1262,7 +1283,16 @@ class ReportView(Viewer):
         if table:
             spec = editor._component_specs.get(item["component_id"])
             body = self._value(instance_id, spec.outputs[0].name)
-            return body, "table"
+            if block.get("height"):
+                sized = {"height": int(block["height"]), "scroll": "y-auto"}
+            else:
+                sized = {"stylesheets": [_FIT_CONTENT]}
+            return (
+                pn.Column(
+                    body, margin=0, sizing_mode="stretch_width", css_classes=[SIZED_CLASS], **sized
+                ),
+                "table",
+            )
         view = self._view_of(instance_id)
         if view is None:
             return self._caption("This output has nothing to show yet."), kind
@@ -1276,7 +1306,14 @@ class ReportView(Viewer):
         height = block.get("height") or entry or size.get("height")
         if kind in ("chart", "table", "data"):
             height = int(height or BLOCK_HEIGHT)
-            return pn.Column(view, height=height, margin=0, sizing_mode="stretch_width"), kind
+            column = pn.Column(
+                view,
+                height=height,
+                margin=0,
+                sizing_mode="stretch_width",
+                css_classes=[SIZED_CLASS],
+            )
+            return column, kind
         if block.get("height"):
             return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
         # KPIs and text take the height of their content.
@@ -1484,8 +1521,10 @@ class ReportView(Viewer):
     def _edit(self, report: dict, label: str, coalesce: bool = False) -> bool:
         """Apply a change to the report as one edit, telling the person if it cannot be made.
 
-        Only typing (*coalesce*) is batched with the quick edits around it;
-        any other gesture is a version of its own, so Undo steps back one at a time.
+        Only typing and runs of arrow key resizes (*coalesce*) are batched with
+        the quick edits around it, so a caption typed just before an arrow run
+        joins the same version; any other gesture is a version of its own, so
+        Undo steps back one at a time.
         """
         try:
             self.editor.set_report(report, label=label, coalesce=coalesce)
@@ -1517,6 +1556,7 @@ class ReportView(Viewer):
     def _clear_editing(self):
         self._edit_items = []
         self._drag.enabled = False
+        self._resize.enabled = False
         self._insert_index = None
         if self._edit_blocks.objects:
             self._edit_blocks.objects = []
@@ -1559,6 +1599,7 @@ class ReportView(Viewer):
             labels.append(self._block_label(block))
         self._edit_items = items
         self._drag.enabled = True
+        self._resize.enabled = True
         if self._insert_index is not None and self._insert_index > len(blocks):
             self._insert_index = None
         if self._insert_index is not None:
@@ -1756,6 +1797,33 @@ class ReportView(Viewer):
         item.body = pn.Column(margin=0, sizing_mode="stretch_width", stylesheets=[_FIT_CONTENT])
         objects: list[Viewable] = [page_break, header, item.body]
         if kind == "node":
+            item.resize = pmui.IconButton(
+                icon="drag_handle",
+                size="small",
+                margin=0,
+                sx={
+                    "cursor": "ns-resize",
+                    "touchAction": "none",
+                    "color": "text.secondary",
+                    "bgcolor": "background.paper",
+                    "width": "28px",
+                    "height": "20px",
+                    "borderRadius": "10px",
+                },
+                css_classes=["fd-report-resize"],
+                stylesheets=[_HANDLE_CSS],
+            )
+            item.resize_row = pn.FlexBox(
+                item.resize,
+                justify_content="center",
+                align_items="center",
+                margin=0,
+                sizing_mode="stretch_width",
+                visible=False,
+                css_classes=["fd-report-resize-row"],
+                stylesheets=[_RESIZE_ROW_CSS],
+            )
+            objects.append(item.resize_row)
             item.caption = pmui.TextInput(
                 value="",
                 label="Caption",
@@ -1805,6 +1873,7 @@ class ReportView(Viewer):
                 iid = block["node"]
                 # The caption is edited below the output, in place of its text.
                 body = self._node(iid, {k: v for k, v in block.items() if k != "caption"})
+                shown = body is not None
                 if body is None:
                     body = self._caption("This node is shown above already.")
                 from panel_flowdash.agent.yaml_format import node_names
@@ -1824,6 +1893,7 @@ class ReportView(Viewer):
                 item.caption.visible = bool(caption) or item.caption_open
                 if item.caption.value != (caption or ""):
                     item.caption.value = caption or ""
+                self._update_resize(item, tile if shown else None, block, box_kind)
                 objects = [body]
             elif kind == "group":
                 name.object = self._name_html(block["group"])
@@ -1846,6 +1916,24 @@ class ReportView(Viewer):
                 item.body.objects = objects
         finally:
             item.updating = False
+
+    def _resizable(self, tile: dict | None, block: dict, kind: str) -> bool:
+        """Whether a node block's height can be set: a chart, table or data node showing its output."""
+        if tile is None or "placeholder" in tile or kind not in ("chart", "table", "data"):
+            return False
+        iid = tile["instance_id"]
+        if self.editor._node_restricted(iid):
+            return False
+        return self._shows_table(tile, block) or self._view_of(iid) is not None
+
+    def _update_resize(self, item: _EditItem, tile: dict | None, block: dict, kind: str):
+        resizable = self._resizable(tile, block, kind)
+        item.resize_row.visible = resizable
+        height = block.get("height")
+        state = f"{int(height)} pixels high" if height else "default height"
+        description = f"Resize {self._block_label(block)} ({state})"
+        if item.resize.description != description:
+            item.resize.description = description
 
     @staticmethod
     def _name_html(name: str) -> str:
@@ -1873,6 +1961,8 @@ class ReportView(Viewer):
                 )
             else:
                 items.append({"label": "Add caption", "icon": "subtitles", "action": "caption"})
+            if block.get("height"):
+                items.append({"label": "Reset height", "icon": "height", "action": "reset_height"})
         if block.get("page_break"):
             items.append(
                 {"label": "Remove page break", "icon": "insert_page_break", "action": "unbreak"}
@@ -1926,6 +2016,8 @@ class ReportView(Viewer):
                 update_block(report, index, page_break=True if action == "break" else None),
                 "Added a page break" if action == "break" else "Removed a page break",
             )
+        elif action == "reset_height":
+            self._resize_block(index, None)
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
 
@@ -1948,6 +2040,33 @@ class ReportView(Viewer):
         moved = move_block(report, index, to)
         if self._edit(moved, "Moved a block in the report"):
             self._drag.announce(self._move_text(moved["blocks"], to))
+
+    def _resize_block(self, index: int, height: int | None, key: bool = False):
+        """Set the height of the node block at *index*, or with None give it its default height back.
+
+        A drag or a reset is a version of its own; a run of arrow key presses
+        (*key*) is batched into one.
+        """
+        report = self.editor.report
+        if report is None or not self._editing():
+            return
+        blocks = report["blocks"]
+        if not 0 <= index < len(blocks) or "node" not in blocks[index]:
+            return
+        block = blocks[index]
+        if height is not None:
+            editor = self.editor
+            tile = next((i for i in editor._tile_items if i["instance_id"] == block["node"]), None)
+            kind = editor._tile_box(tile).kind if tile is not None else "chart"
+            if not self._resizable(tile, block, kind):
+                return
+            height = max(MIN_BLOCK_HEIGHT, int(height))
+        if block.get("height") == height:
+            return
+        label = "Resized a block in the report" if height else "Reset a block's height"
+        if self._edit(update_block(report, index, height=height), label, coalesce=key):
+            state = f"{height} pixels high" if height else "back to its default height"
+            self._drag.announce(f"{self._block_label(block)} is {state}")
 
     def _move_text(self, blocks: list[dict], to: int) -> str:
         """Return how a move reads to a screen reader: where the block at *to* now is."""
