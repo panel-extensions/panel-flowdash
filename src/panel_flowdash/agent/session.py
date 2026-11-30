@@ -823,7 +823,8 @@ class _ExploreRunner(_SessionRunner):
     """Runs the Explore view's agent, with run ids that mark its turns as the Explore view's.
 
     Each run works on the open dashboard's exploration (``deps.ops`` is an
-    ``ExplorationOps``), brought up to date with the dashboard first.
+    ``ExplorationOps``), brought up to date with the dashboard first. In a
+    chat, its answers are stored on the chat as it ends.
     """
 
     _surface = "explore"
@@ -844,6 +845,7 @@ class _ExploreRunner(_SessionRunner):
         finally:
             self.deps.ops.record_answers(exploration, run_id, self.questions.get(run_id))
             exploration.note_run(run_id, keep=self.deps.ops.MAX_RUNS)
+            self.deps.ops.save_chat(exploration)
 
     def _run_id(self, given: str | None) -> str:
         if given:

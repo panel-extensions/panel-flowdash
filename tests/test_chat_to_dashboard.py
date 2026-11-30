@@ -189,8 +189,10 @@ async def test_a_dashboard_is_made_from_the_picked_answers_and_linked_from_the_c
     chat_id = app._editor.dashboard.dashboard_id
     assert store._load_any(chat_id).settings[MADE_SETTING] == [model.dashboard_id]
     assert [m.dashboard_id for m in ops.made_dashboards()] == [model.dashboard_id]
-    # The chat stays as it was.
-    assert app._editor._tile_items == [] and store._load_any(chat_id).items == []
+    # The chat stays as it was: its stored answers, and no tiles.
+    assert app._editor._tile_items == []
+    assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]
+    assert store._load_any(chat_id).tile_layout == []
     # Picking one answer makes a dashboard of it alone, under the title given.
     one = await ops.make_dashboard([(run, "again")], title="Just again")
     assert _nodes(store._load_any(one.dashboard_id)) == ["again", "n"]

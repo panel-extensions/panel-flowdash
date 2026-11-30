@@ -18,6 +18,11 @@ copies an answer onto the dashboard. In a chat, a dashboard of kind
 ``"chat"``, :meth:`ExplorationOps.add_to_other` copies one onto another
 dashboard instead, and :meth:`ExplorationOps.make_dashboard` makes a new
 dashboard from several.
+
+A chat's answers are stored on the chat itself, as the nodes and turns of its
+own graph, which only its exploration loads: the chat has no other nodes to
+mirror. :meth:`ExplorationOps.save_chat` stores them as each request ends,
+and opening the chat again rebuilds them, so their queries run again.
 """
 
 from __future__ import annotations
@@ -121,6 +126,7 @@ class _ExplorationEditor:
     """Mixed into the exploration's editor class: a mirror is never instantiated, only bound."""
 
     _exploration: t.Any = None
+    _loads_chat_graph = True
 
     def _instantiate_for_node(self, entry, node_state, config_state=None):
         exploration = self._exploration() if self._exploration is not None else None
@@ -153,23 +159,38 @@ class Exploration:
         self.mirrors: dict[str, Mirror] = {}
         #: The config hashes of the mirrors as each run ended, by run.
         self.seen: dict[str, dict[str, str]] = {}
+        #: Whether this is a chat's exploration, whose nodes are the chat's stored answers.
+        self.chat = current is not None and current.kind == CHAT_KIND
         editor = dashboard._scratch_editor(_editor_class(type(source)))
         editor._exploration = weakref.ref(self)
         self.editor = editor
-        model = source.to_model()
-        model.turns = []
-        for item in model.items:
-            item.origin = None
-            self.mirrors[item.instance_id] = Mirror(
-                item.instance_id,
-                item.instance_id,
-                item.component_id,
-                config_hash(item.component_id, item.config),
-            )
-        editor.load_model(model)
+        stored = self._stored_chat() if self.chat else None
+        if stored is not None:
+            model = stored
+        else:
+            model = source.to_model()
+            model.turns = []
+            for item in model.items:
+                item.origin = None
+                self.mirrors[item.instance_id] = Mirror(
+                    item.instance_id,
+                    item.instance_id,
+                    item.component_id,
+                    config_hash(item.component_id, item.config),
+                )
+        try:
+            editor.load_model(model)
+        except Exception:
+            if stored is None:
+                raise
+            logger.exception("Could not rebuild the answers of chat %s", self.dashboard_id)
         for instance_id, item in self._items().items():
             if "placeholder" in item:
                 self.mirrors.pop(instance_id, None)
+
+    def _stored_chat(self) -> DashboardModel | None:
+        store = self.dashboard.editor.store
+        return store._load_any(self.dashboard_id) if store is not None else None
 
     # ------------------------------------------------------------------
     # Mirrors
@@ -509,7 +530,56 @@ class ExplorationOps(DashboardOps):
         found = self._explorations.get(dashboard_id)
         if found is None:
             found = self._explorations[dashboard_id] = Exploration(self.dashboard)
+            if found.chat:
+                self._restore_answers(found)
         return found
+
+    def _restore_answers(self, exploration: Exploration):
+        """Record the answers of the runs a chat stored, as their runs recorded them when they ended."""
+        questions: dict[str, str | None] = {}
+        for turn in exploration.editor.turns:
+            if turn.run is not None and questions.get(turn.run) is None:
+                questions[turn.run] = turn.question
+        for run in exploration.runs():
+            self.record_answers(exploration, run, questions.get(run))
+
+    def save_chat(self, exploration: Exploration) -> bool:
+        """Store the answers of *exploration*, the open chat's, on the chat; return whether they were.
+
+        The chat's nodes, edges and turns become the exploration's, never
+        laid out as tiles, and only those change: its title, settings and
+        sharing stay as stored. A dashboard's exploration is never stored,
+        nor a chat this session may not change. A failure is logged, and the
+        answers stay in the session.
+        """
+        chat = self._chat()
+        editor = self.dashboard.editor
+        store = editor.store
+        if (
+            chat is None
+            or not exploration.chat
+            or exploration.dashboard_id != chat.dashboard_id
+            or self._explorations.get(chat.dashboard_id) is not exploration
+            or editor.read_only
+            or store is None
+        ):
+            return False
+        try:
+            stored = store._load_any(chat.dashboard_id)
+            if stored is None or not editor._dashboard_authorized(stored, "edit"):
+                return False
+            answers = exploration.editor.to_model()
+            revision = stored.revision
+            stored.items, stored.edges = answers.items, answers.edges
+            stored.turns, stored.groups = answers.turns, answers.groups
+            stored.tile_layout, stored.responsive_layouts = [], {}
+            store.save_dashboard(stored)
+        except Exception:
+            logger.exception("Could not store the answers of chat %s", chat.dashboard_id)
+            return False
+        if chat.revision == revision:
+            chat.revision = stored.revision
+        return True
 
     def explorations(self) -> dict[str | None, Exploration]:
         """Return the explorations made so far, by dashboard id."""
@@ -1178,9 +1248,8 @@ class ExplorationOps(DashboardOps):
         chat = self._chat()
         if chat is None:
             return []
-        exploration = self._explorations.get(chat.dashboard_id)
-        if exploration is None:
-            return []
+        # Made here if need be, as it holds the answers the chat stored.
+        exploration = self.exploration()
         items = exploration._items()
         return [a for a in self._answers.get(chat.dashboard_id, {}).values() if a.node in items]
 

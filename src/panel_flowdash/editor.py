@@ -57,6 +57,7 @@ from panel_flowdash.component_spec import (
 )
 from panel_flowdash.config_choices import spec_fields
 from panel_flowdash.dashboard_store import (
+    CHAT_KIND,
     BaseDashboardStore,
     DashboardConflictError,
     DashboardEdge,
@@ -1229,6 +1230,23 @@ def _same_signature(before: tuple | None, after: tuple) -> bool:
         return bool(before == after)
     except Exception:
         return False
+
+
+_GRAPH_FIELDS = ("items", "edges", "turns", "groups", "tile_layout", "responsive_layouts")
+
+
+def _without_graph(model: DashboardModel) -> DashboardModel:
+    """Return a copy of *model* with no nodes, edges, turns, groups or tiles."""
+    shown = copy.copy(model)
+    for name in _GRAPH_FIELDS:
+        setattr(shown, name, type(getattr(model, name))())
+    return shown
+
+
+def _copy_graph(source: DashboardModel, target: DashboardModel):
+    """Give *target* the nodes, edges, turns, groups and tiles of *source*."""
+    for name in _GRAPH_FIELDS:
+        setattr(target, name, copy.deepcopy(getattr(source, name)))
 
 
 class FlowDash(Viewer):
@@ -8793,12 +8811,25 @@ class FlowDash(Viewer):
         event loop.
         """
         self.ensure_components_loaded(self._model_component_ids(model))
-        self._hydrate_model(model)
+        self._hydrate_model(self._shown_model(model))
 
     async def load_model_async(self, model: DashboardModel):
         """Async :meth:`load_model`, importing the model's components off the event loop."""
         await self.ensure_components_loaded_async(self._model_component_ids(model))
-        self._hydrate_model(model)
+        self._hydrate_model(self._shown_model(model))
+
+    #: Whether this editor loads a chat's nodes and turns, as only a chat's exploration does.
+    _loads_chat_graph: t.ClassVar[bool] = False
+
+    def _shown_model(self, model: DashboardModel) -> DashboardModel:
+        """Return *model* as this editor loads it: a chat without its graph.
+
+        A chat's nodes are its answers, which its Explore view rebuilds and
+        shows (see :mod:`panel_flowdash.agent.exploration`), never tiles.
+        """
+        if model.kind != CHAT_KIND or self._loads_chat_graph:
+            return model
+        return _without_graph(model)
 
     @staticmethod
     def _model_component_ids(model: DashboardModel) -> set[str]:
@@ -9183,6 +9214,9 @@ class FlowDash(Viewer):
             if stored is not None:
                 model.user_id = stored.user_id
                 model.permission = stored.permission
+                if model.kind == CHAT_KIND and not self._loads_chat_graph:
+                    # A chat's answers are stored by its exploration; this editor never loaded them.
+                    _copy_graph(stored, model)
                 renamed = model.title != self._stored_title and self.may_rename()
                 if title is None and not renamed:
                     model.title = stored.title
