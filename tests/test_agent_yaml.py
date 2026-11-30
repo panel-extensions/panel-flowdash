@@ -19,7 +19,7 @@ from panel_flowdash.agent import (
     dashboard_to_yaml,
     validate_dashboard,
 )
-from panel_flowdash.agent.yaml_format import node_names
+from panel_flowdash.agent.yaml_format import has_own_name, node_names
 from panel_flowdash.dashboard_store import MODEL_VERSION, DashboardEdge, DashboardItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
 from panel_flowdash.port_types import port_types_compatible
@@ -219,6 +219,19 @@ class TestNames:
         positions = {i["instance_id"]: (i["x"], i["y"]) for i in data["items"]}
         assert positions["a"][0] == 0 and positions["b"][0] > 0
         assert positions["c"][0] == 0 and positions["c"][1] > 0
+
+    @pytest.mark.parametrize(
+        ("instance_id", "component_id", "own"),
+        [
+            ("busiest_routes", "Test/source", True),
+            ("Test__source_7a54eb", "Test/source", False),
+            ("chart_7a54eb", "chart", False),
+            ("chart_7a54eb", "table", True),
+            ("chart_summary", "chart", True),
+        ],
+    )
+    def test_a_generated_id_is_not_a_name_of_its_own(self, instance_id, component_id, own):
+        assert has_own_name(instance_id, component_id) is own
 
 
 class TestRestricted:

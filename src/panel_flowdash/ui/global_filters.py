@@ -616,6 +616,12 @@ class GlobalFilters(param.Parameterized):
             self._notes[instance_id] = notes
         if tile is not None:
             tile.set_filters(*notes)
+        if (controls := getattr(editor, "_view_controls", None)) is not None:
+            controls.sync_notes([instance_id])
+
+    def shown_notes(self, instance_id: str) -> tuple[list[tuple[str, str]], str, str]:
+        """Return the notes a view shows now, as :meth:`notes` last worked them out; empty without any."""
+        return self._notes.get(instance_id, ([], "", ""))
 
 
 class FilterBar(Viewer):

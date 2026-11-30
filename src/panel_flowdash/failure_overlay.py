@@ -103,11 +103,13 @@ def restricted_failures(failed: dict[str, InputFailure]) -> bool:
     return any(is_restricted(getattr(failure, "error", None)) for failure in failed.values())
 
 
-def restricted_placeholder(**params) -> pn.Column:
+def restricted_placeholder(text: str = RESTRICTED_TEXT, **params) -> pn.Column:
     """Return the neutral message a tile shows in place of data the viewer may not access.
 
     For a component that receives failures itself (``handles_failures``) and
     finds one :func:`is_restricted`, so it looks like the tiles FlowDash covers.
+    FlowDash also shows it, with its own *text*, for a component the viewer
+    may not use.
     """
     return pn.Column(
         pn.layout.VSpacer(),
@@ -120,7 +122,7 @@ def restricted_placeholder(**params) -> pn.Column:
             sx={"fontWeight": 500, "textAlign": "center"},
         ),
         pmui.Typography(
-            RESTRICTED_TEXT,
+            text,
             variant="body2",
             align="center",
             margin=(0, 16),

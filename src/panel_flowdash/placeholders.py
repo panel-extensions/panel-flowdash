@@ -15,6 +15,7 @@ import panel_material_ui as pmui
 from panel.viewable import Viewable
 
 from panel_flowdash.dashboard_store import DashboardEdge
+from panel_flowdash.failure_overlay import restricted_placeholder
 from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_alert
 
 # Node type of placeholder nodes on the canvas. Component node types are derived
@@ -56,7 +57,13 @@ class UnresolvedEdge:
 
 
 def placeholder_view(placeholder: Placeholder) -> Viewable:
-    """Build what a placeholder node and tile display."""
+    """Build what a placeholder node and tile display.
+
+    A component the viewer may not use reads as data they may not access does,
+    without the warning a missing component gets.
+    """
+    if placeholder.private:
+        return restricted_placeholder(placeholder.message)
     return text_alert(
         placeholder.message,
         title=placeholder.title,

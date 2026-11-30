@@ -100,7 +100,8 @@ def test_framed_tile_has_named_actions_and_no_title_by_default(page):
     editor.settings.tile_titles = True
 
     expect(tile.get_by_text("Turbines", exact=True)).to_be_visible()
-    expect(tile.get_by_text("Every turbine in the state")).to_be_visible()
+    # The registry description says what the component is, not what the tile shows.
+    expect(tile.get_by_text("Every turbine in the state")).to_be_hidden()
 
 
 def _opacity(locator):

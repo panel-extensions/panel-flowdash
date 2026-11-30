@@ -128,7 +128,10 @@ class app(pn.viewable.Viewer):
 ### Controls
 
 In view mode and on the Layout tab, a `sidebar=True` component's view is rendered
-as a control beside the tiles instead of in the tile grid. Where depends on
+as a control beside the tiles instead of in the tile grid. The built-in
+`Widgets/*` components are not registered with `sidebar=True`, so they get a
+tile on the grid unless their layout entry has an `area` (see [Moving components
+beside the grid](#moving-components-beside-the-grid)). Where controls go depends on
 `controls_position`:
 
 - `"top"` (the default) puts the controls in one slim row above the tiles that
