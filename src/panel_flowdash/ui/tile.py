@@ -37,6 +37,9 @@ _TILE_CSS = """
   box-sizing: border-box;
   /* A warning note shows its label only on a tile wide enough for it. */
   container-type: inline-size;
+  /* The grid bounds resizing by min_width; a responsive band narrower than it,
+     e.g. two to a row on a phone, still keeps the tile inside its cell. */
+  min-width: 0 !important;
 }
 :host(.flowdash-tile-framed) {
   background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));

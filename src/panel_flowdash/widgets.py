@@ -969,6 +969,18 @@ _KPI_CSS = """
   overflow: hidden;
   text-overflow: ellipsis;
 }
+@container (max-width: 200px) {
+  .fd-kpi {
+    padding: 8px 10px;
+  }
+  .fd-kpi-label {
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    line-height: 1.4;
+  }
+}
 .fd-kpi-value {
   font-size: clamp(1.5rem, 13cqi, 3rem);
   font-weight: 500;
