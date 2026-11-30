@@ -290,6 +290,14 @@ class TestTileFrame:
         (tile,) = _view_tiles(editor).values()
         assert tile.title.object == "Busiest routes"
 
+    def test_a_generated_id_is_never_the_title(self):
+        editor = FlowDash({"chart": Chart}, notifications=False, include_builtin_components=False)
+        instance_id = editor.add_component("chart")
+        editor.settings.tile_titles = True
+        (tile,) = _view_tiles(editor).values()
+        assert instance_id.startswith("chart_")
+        assert tile.title.object == editor._component_specs["chart"].title
+
     def test_a_kpi_tile_is_never_titled(self):
         editor = FlowDash(notifications=False)
         editor.add_component("Widgets/KPI", {"label": "Capacity"})

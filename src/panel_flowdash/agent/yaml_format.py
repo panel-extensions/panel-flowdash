@@ -142,6 +142,17 @@ def own_name(instance_id: str) -> str:
     return f"{_slug(instance_id)}_{_hash(instance_id)}"
 
 
+def is_generated_id(instance_id: str, component_id: str) -> bool:
+    """Whether *instance_id* is one the editor generated for a node of *component_id*."""
+    type_key = re.escape(component_id.replace("/", "__"))
+    return re.fullmatch(rf"{type_key}_[0-9a-f]{{6}}", instance_id) is not None
+
+
+def has_own_name(instance_id: str, component_id: str) -> bool:
+    """Whether a node's id is a name of its own, e.g. one a file gave it, rather than one the editor generated."""
+    return own_name(instance_id) == instance_id and not is_generated_id(instance_id, component_id)
+
+
 def _readable(name: str) -> bool:
     """Whether *name* can be a node name a file gives, i.e. one the reader accepts as new."""
     return bool(NAME_PATTERN.match(name)) and "__" not in name

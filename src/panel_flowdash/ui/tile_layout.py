@@ -281,7 +281,8 @@ def tile_heading(editor, item: dict, config: dict | None = None) -> str:
     reads "Busiest routes"), else its component's title. *config* holds the
     current config values, read from the item unless given.
     """
-    from panel_flowdash.agent.yaml_format import own_name
+    # Imported here because panel_flowdash.agent imports the ui package.
+    from panel_flowdash.agent.yaml_format import has_own_name
 
     if "placeholder" in item:
         return item["placeholder"].title
@@ -292,7 +293,7 @@ def tile_heading(editor, item: dict, config: dict | None = None) -> str:
     if chart := chart_title(config.get("spec")):
         return chart
     instance_id = item["instance_id"]
-    if own_name(instance_id) == instance_id:
+    if has_own_name(instance_id, item["component_id"]):
         return instance_id.replace("_", " ").replace("-", " ").strip().capitalize()
     spec = editor._component_specs.get(item["component_id"])
     return spec.title if spec else item["component_id"]

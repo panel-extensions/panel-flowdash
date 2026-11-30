@@ -1177,9 +1177,9 @@ def _display_titles(spec: ComponentSpec, instance_id: str | None) -> tuple[str, 
     above the component's title; one with an id the editor generated is
     titled by its component.
     """
-    from panel_flowdash.agent.yaml_format import own_name
+    from panel_flowdash.agent.yaml_format import has_own_name
 
-    if instance_id and own_name(instance_id) == instance_id:
+    if instance_id and has_own_name(instance_id, spec.component_id):
         subtitle = spec.title if spec.title != instance_id else ""
         return instance_id, subtitle
     return spec.title, ""

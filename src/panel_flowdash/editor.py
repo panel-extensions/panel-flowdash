@@ -3524,14 +3524,16 @@ class FlowDash(Viewer):
         if self._can_show_in_editor():
             self.show_in_editor(instance_id)
 
-    def _make_tile(self, item: dict, spec: ComponentSpec | None, view: Viewable, bounds: dict):
-        """Frame *view* with a title bar whose status follows the node's inputs."""
+    def _tile_heading_rx(self, item: dict) -> t.Any:
+        """Return a tile's heading, reactive on the ``title`` and ``spec`` parameters it is read from.
+
+        Each is read from the node's config, else from the component itself,
+        where a chart may hold its spec. A config parameter counts as it is,
+        even when emptied, but a component's own only once it is set, since
+        its default says nothing about this tile.
+        """
         instance_id = item["instance_id"]
-        name = self._instance_title(instance_id)
         config = self._dataflow_graph.get_config_state(instance_id)
-        title: t.Any = tile_layout.tile_heading(self, item)
-        # A chart's spec may be a parameter of the component rather than of its config,
-        # which then counts only once it is set.
         instance = self._component_instances.get(instance_id)
         sources: list[tuple[str, t.Any, bool]] = []
         for owner, configured in ((config, True), (instance, False)):
@@ -3542,16 +3544,23 @@ class FlowDash(Viewer):
                     for p in ("title", "spec")
                     if p in owner.param and p not in taken
                 ]
-        if sources:
+        if not sources:
+            return tile_layout.tile_heading(self, item)
 
-            def heading(*values):
-                current = dict(item.get("config") or {})
-                for (name, _, configured), value in zip(sources, values, strict=True):
-                    if configured or value:
-                        current[name] = value
-                return tile_layout.tile_heading(self, item, current)
+        def heading(*values):
+            current = dict(item.get("config") or {})
+            for (name, _, configured), value in zip(sources, values, strict=True):
+                if configured or value:
+                    current[name] = value
+            return tile_layout.tile_heading(self, item, current)
 
-            title = param.bind(heading, *(p for _, p, _ in sources)).rx()
+        return param.bind(heading, *(p for _, p, _ in sources)).rx()
+
+    def _make_tile(self, item: dict, spec: ComponentSpec | None, view: Viewable, bounds: dict):
+        """Frame *view* with a title bar whose status follows the node's inputs."""
+        instance_id = item["instance_id"]
+        name = self._instance_title(instance_id)
+        title = self._tile_heading_rx(item)
         # No subtitle: the component's registry description says what it is, not what the tile shows.
         tile = Tile(
             view,

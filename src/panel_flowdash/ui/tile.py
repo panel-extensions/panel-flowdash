@@ -18,6 +18,9 @@ if t.TYPE_CHECKING:
 # Each tile carries a unique CSS class with this prefix, so a tile can be found on the page.
 TILE_KEY_PREFIX = "flowdash-tile-key-"
 
+# How far below the tile's top edge an untitled tile's notes float.
+_NOTES_TOP = 6
+
 # The frame is drawn only in view mode; while arranging, TileGrid draws its own
 # card around the tile, so the tile must not add a second border. Every tile
 # keeps the frame's transparent border and inset, framed or not and in either
@@ -64,7 +67,7 @@ _TILE_CSS = """
 :host(.flowdash-tile-notes-float) .flowdash-tile-filters {
   position: absolute !important;
   right: 6px;
-  top: 6px;
+  top: NOTES_TOPpx;
   width: auto !important;
   z-index: 19;
 }
@@ -90,7 +93,7 @@ _TILE_CSS = """
   opacity: 1;
   pointer-events: auto;
 }
-"""
+""".replace("NOTES_TOP", str(_NOTES_TOP))
 
 _STATUS = {
     "failed": ("Failed", "error"),
@@ -101,9 +104,7 @@ _STATUS = {
 # The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
 _NOTE_SIZE = 22
 _NOTE_GAP = 2
-# How far below the tile's top edge an untitled tile's notes float (see _TILE_CSS), and
-# how much lower they sit while the tiles are arranged, below the grid's drag handle.
-_NOTES_TOP = 6
+# How much lower an untitled tile's notes sit while the tiles are arranged, below the grid's drag handle.
 _HANDLE_ROOM = 18
 # The height of the tallest note, a warning note's button.
 _NOTES_HEIGHT = 24
@@ -194,7 +195,8 @@ class UnshownView(pn.layout.Spacer):
 class Tile(pn.Column):
     """A component's view in a frame with a title bar.
 
-    The title bar holds an optional title and subtitle, a status chip and
+    The title bar holds an optional title and subtitle (FlowDash's own
+    tiles set no subtitle), a status chip and
     the tile actions: Inspect, Expand (a full-screen dialog of the tile) and
     a More menu with what has no button of its own (Show in editor, How was
     this made?), which
