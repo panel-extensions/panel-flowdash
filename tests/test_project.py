@@ -692,3 +692,12 @@ def test_how_to_examples_run(registry, tmp_path):
     view.objects[1].clicks += 1
     assert load_project(path).get("branding") == namespace["Branding"]("new.svg")
     assert path.read_text().startswith("# kept\n")
+
+
+def test_setting_a_section_of_an_empty_project_without_a_file():
+    project = Project()
+
+    project.set("general", {"tile_titles": False})
+
+    assert project.get("general") == {"tile_titles": False}
+    assert project.path is None

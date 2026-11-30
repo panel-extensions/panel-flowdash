@@ -281,7 +281,7 @@ class AdminPage(Viewer):
             self._menus[group] = menu
             items.append(menu)
         items.append(pn.layout.VSpacer())
-        path = Path(self.project.path).name if self.project.path else None
+        path = str(Path(self.project.path).resolve()) if self.project.path else None
         where = f"Saved in {path}. " if path else "Not saved to a file. "
         items.append(
             pmui.Typography(
@@ -295,10 +295,12 @@ class AdminPage(Viewer):
                     "borderTop": 1,
                     "borderColor": "divider",
                     "display": "block",
+                    "overflowWrap": "anywhere",
                     "px": 3,
                     "py": 2,
                 },
                 sizing_mode="stretch_width",
+                css_classes=["flowdash-admin-saved-in"],
             )
         )
         return pn.Column(

@@ -150,7 +150,16 @@ is a local account. A name added in the admin view gets the prefix of how
 the server runs.
 
 Without a project file the admin view writes `flowdash.yaml` in the project
-directory on the first save.
+directory on the first save. An app with no project directory, such as
+`FlowDashApp(registry=...)` or `panel serve app.py`, uses `flowdash.yaml` in
+the working directory instead: it is read at startup if it is there and
+created on the first save, and the admin sidebar shows its full path. Until
+then such an app writes nothing and keeps spend, visits and the admin log in
+memory; once the file exists, `.flowdash/usage.json` goes beside it. Every
+app without a project directory in one process shares that one file, so
+apps served together with `pn.serve({"/a": ..., "/b": ...})` share their
+title, theme, admins and models; give each a `project_dir` or a `project` to
+keep them apart. Pass `project=Project()` to keep settings in memory only.
 
 ---
 

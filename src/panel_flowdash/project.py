@@ -411,7 +411,7 @@ class Project:
         data = section.dump(value) if section is not None and section.dump is not None else value
         with FILE_LOCK:
             target = Path(self.path).resolve() if self.path is not None else None
-            text = _read(target) if target is not None else _dump(self.data)
+            text = _read(target) if target is not None else (_dump(self.data) if self.data else "")
             old_data, old_positions = parse_project_data(text, self.path)
             new_text = _replace_section(text, old_data, old_positions, name, data, self.path)
             new_data, new_positions = parse_project_data(new_text, self.path)
