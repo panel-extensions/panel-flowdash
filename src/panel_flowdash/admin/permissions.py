@@ -245,7 +245,13 @@ class PermissionsForm(SettingsForm):
         )
         # Who gets the assistant.
         self._assistant_groups = pmui.MultiChoice(
-            options=[], value=[], placeholder="Everyone", max_width=360, sizing_mode="stretch_width", margin=0, label="Groups"
+            options=[],
+            value=[],
+            placeholder="Everyone",
+            max_width=360,
+            sizing_mode="stretch_width",
+            margin=0,
+            label="Groups",
         )
         self._assistant_groups.param.watch(self._on_assistant_groups, "value")
         self._assistant_text = cell("")

@@ -5,13 +5,12 @@ import sys
 from pathlib import Path
 
 import pytest
+from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryDashboardStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
-
-from panel.tests.util import wait_until
 
 from .util import past_right_edge, serve_component
 

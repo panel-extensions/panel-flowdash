@@ -113,6 +113,7 @@ def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
 # A side drawer never runs past a phone's screen.
 DRAWER_SX = {"maxWidth": "100vw"}
 
+
 def field_size(width: int) -> dict[str, t.Any]:
     """Return the sizing of a text field *width* px wide that shrinks to fit a phone."""
     return {

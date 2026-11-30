@@ -701,7 +701,12 @@ class SettingsForm(Viewer):
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
         chosen = pmui.MultiChoice(
-            options=names, value=names, max_width=360, sizing_mode="stretch_width", margin=0, placeholder="No one yet"
+            options=names,
+            value=names,
+            max_width=360,
+            sizing_mode="stretch_width",
+            margin=0,
+            placeholder="No one yet",
         )
         add = pmui.TextInput(
             placeholder=f"Add {setting.unit or 'a name'}, then Enter",
