@@ -283,7 +283,7 @@ class DashboardsAdmin(Viewer):
         if store is None:
             return []
         try:
-            models = store._all_dashboards()
+            models = store.all_dashboards()
         except Exception as exc:
             logger.exception("Could not list the dashboards")
             self._show_error(f"Could not list the dashboards: {error_text(exc)}")

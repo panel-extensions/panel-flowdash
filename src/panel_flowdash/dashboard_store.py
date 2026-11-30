@@ -465,6 +465,16 @@ class BaseDashboardStore(ABC):
             return None
         return model
 
+    def all_dashboards(self) -> list[DashboardModel]:
+        """Every stored dashboard regardless of owner, most recently updated first.
+
+        No access check is applied: use :meth:`list_accessible` for what a
+        user may open. Some stores hand out shared, cached models, so copy one
+        (or load it with :meth:`load_dashboard`) before changing it. Custom
+        stores implement :meth:`_all_dashboards`, not this method.
+        """
+        return self._all_dashboards()
+
     def list_dashboards(self, user_id: str) -> list[DashboardModel]:
         """Dashboards owned by *user_id*, most recently updated first."""
         return [m for m in self._all_dashboards() if m.user_id == user_id]

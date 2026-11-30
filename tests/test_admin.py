@@ -531,7 +531,9 @@ def test_serve_names_where_each_option_is_set(
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.chdir(tmp_path)
     parser = argparse.ArgumentParser()
-    Serve(parser).invoke(parser.parse_args([str(project_dir), "--home-dashboard", "fleet"]))
+    serve = Serve(parser)
+    serve.invoke(parser.parse_args([str(project_dir), "--home-dashboard", "fleet"]))
+    serve.customize_server(SimpleNamespace(address=None, port=5006))
     app = built["routes"]["/"]()
     assert app.settings_sources == {
         "title": "__init__.py",
@@ -572,9 +574,77 @@ def test_serve_prints_the_admin_link_while_no_one_is_admin(
     monkeypatch.setattr(sys, "path", list(sys.path))
     monkeypatch.chdir(tmp_path)
     parser = argparse.ArgumentParser()
-    Serve(parser).invoke(parser.parse_args([str(project_dir), "--port", "5999", *argv]))
+    serve = Serve(parser)
+    serve.invoke(parser.parse_args([str(project_dir), "--port", "0", *argv]))
+    assert f"/admin#token={token}" not in capsys.readouterr().out
+    # The link is printed once the server is bound, with the port the OS picked.
+    serve.customize_server(SimpleNamespace(address=None, port=5999))
     out = capsys.readouterr().out
     assert (f"http://localhost:5999/admin#token={token}" in out) is printed
+
+
+@pytest.mark.parametrize(
+    ("address", "port", "ssl", "url"),
+    [
+        (None, 5006, False, "http://localhost:5006/app"),
+        ("0.0.0.0", 5006, False, "http://localhost:5006/app"),
+        ("::", 5006, False, "http://localhost:5006/app"),
+        ("example.org", 443, True, "https://example.org:443/app"),
+        ("::1", 5006, False, "http://[::1]:5006/app"),
+        ("[::1]", 5006, True, "https://[::1]:5006/app"),
+        ("fe80::1", 8080, False, "http://[fe80::1]:8080/app"),
+        (None, None, False, "/app"),
+    ],
+)
+def test_server_base_url(address, port, ssl, url):
+    from panel_flowdash.command.serve import server_base_url
+
+    assert server_base_url(address, port, ssl=ssl, prefix="/app") == url
+
+
+def test_serve_prints_the_admin_link_with_the_bound_address(monkeypatch):
+    shown = []
+    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    serve = Serve(argparse.ArgumentParser())
+    serve._admin_link_prefix = "/fd"
+    serve._ssl = True
+    serve.customize_server(SimpleNamespace(address="::1", port=8443))
+    assert shown == ["https://[::1]:8443/fd"]
+
+
+def test_serve_prints_the_admin_link_with_the_port_a_real_server_bound(monkeypatch):
+    from bokeh.server.server import Server
+
+    shown = []
+    monkeypatch.setattr("panel_flowdash.command.serve.show_admin_link", shown.append)
+    serve = Serve(argparse.ArgumentParser())
+    serve._admin_link_prefix = "/fd"
+    server = Server({}, port=0, address="127.0.0.1")
+    try:
+        serve.customize_server(server)
+        assert server.port != 0
+        assert shown == [f"http://127.0.0.1:{server.port}/fd"]
+    finally:
+        server.stop()
+
+
+@pytest.mark.parametrize(("certfile", "ssl"), [("cert.pem", True), (None, False)])
+def test_serve_links_with_https_when_given_a_certificate(monkeypatch, certfile, ssl):
+    monkeypatch.setattr(
+        PanelServe,
+        "customize_kwargs",
+        lambda self, args, kwargs: {**kwargs, "extra_patterns": []},
+    )
+    serve = Serve(argparse.ArgumentParser())
+    serve.customize_kwargs(argparse.Namespace(), {"ssl_certfile": certfile})
+    assert serve._ssl is ssl
+
+
+def test_serve_does_not_offer_asgi_servers():
+    parser = argparse.ArgumentParser()
+    Serve(parser)
+    with pytest.raises(SystemExit):
+        parser.parse_args([".", "--server", "fastapi"])
 
 
 @pytest.mark.parametrize(

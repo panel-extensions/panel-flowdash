@@ -76,6 +76,26 @@ class TestDashboardStoreBasic:
         assert len(user1_dashboards) == 2
         assert all(d.user_id == "user1" for d in user1_dashboards)
 
+    async def test_all_dashboards_lists_every_owner(self, store):
+        mine = store.create_dashboard("user1", "Mine")
+        theirs = store.create_dashboard("user2", "Theirs")
+
+        listed = store.all_dashboards()
+
+        assert {m.dashboard_id for m in listed} == {mine.dashboard_id, theirs.dashboard_id}
+        assert {m.user_id for m in listed} == {"user1", "user2"}
+
+    async def test_all_dashboards_uses_a_subclass_listing_hook(self):
+        class OnlyFirstStore(MemoryDashboardStore):
+            def _all_dashboards(self):
+                return super()._all_dashboards()[:1]
+
+        store = OnlyFirstStore()
+        store.create_dashboard("user1", "First")
+        store.create_dashboard("user1", "Second")
+
+        assert [m.title for m in store.all_dashboards()] == ["Second"]
+
     async def test_delete_dashboard(self, store):
         dashboard = store.create_dashboard("user1", "To Delete")
         assert store.delete_dashboard("user1", dashboard.dashboard_id)

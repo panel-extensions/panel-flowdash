@@ -572,7 +572,7 @@ class DashboardOps:
                 "description": model.settings.get("description", ""),
                 "can_edit": editor._dashboard_authorized(model, "edit"),
             }
-            for model in editor.store._all_dashboards()
+            for model in editor.store.all_dashboards()
             if editor._dashboard_authorized(model, "view")
         ]
 

@@ -47,7 +47,7 @@ general:
   controls_position: left    # top or left
 
 theme:
-  color_scheme: dark         # light or dark
+  color_scheme: dark         # system (the default: follows the browser), light or dark
   primary_color: "#006D77"
   font_family: Inter         # Roboto, Inter, IBM Plex Sans, Source Sans 3, Open Sans or System UI
   border_radius: 6

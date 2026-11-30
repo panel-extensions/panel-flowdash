@@ -225,7 +225,7 @@ class ComponentsSettings(Viewer):
         if self._app is None or self._app.store is None:
             return []
         try:
-            return self._app.store._all_dashboards()
+            return self._app.store.all_dashboards()
         except Exception:
             return []
 
