@@ -252,26 +252,7 @@ class ViewFrame(JSComponent):
     # Charts sized to the container leave room for their axes inside the padding.
     _stylesheets: t.ClassVar[list[str]] = [":host { padding: 8px 12px; box-sizing: border-box; }"]
 
-    _esm = """
-    export function render({ el, model }) {
-      el.append(model.get_child("object"))
-      let last = null
-      let frame = null
-      const observer = new ResizeObserver(([entry]) => {
-        const { width, height } = entry.contentRect
-        const size = `${Math.round(width)}x${Math.round(height)}`
-        if (!width || !height || size === last) return
-        last = size
-        cancelAnimationFrame(frame)
-        frame = requestAnimationFrame(() => window.dispatchEvent(new Event("resize")))
-      })
-      observer.observe(el)
-      model.on("remove", () => {
-        observer.disconnect()
-        cancelAnimationFrame(frame)
-      })
-    }
-    """
+    _esm = "code_panel_view_frame.js"
 
 
 class CodePanel(Viewer):

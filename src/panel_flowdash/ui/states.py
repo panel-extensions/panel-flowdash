@@ -609,18 +609,7 @@ class LeavePageGuard(JSComponent):
 
     active = param.Boolean(default=False, doc="Whether leaving the page asks first.")
 
-    _esm = """
-    export function render({model}) {
-      const onBeforeUnload = (event) => {
-        if (model.active) {
-          event.preventDefault()
-          event.returnValue = ""
-        }
-      }
-      window.addEventListener("beforeunload", onBeforeUnload)
-      model.on("remove", () => window.removeEventListener("beforeunload", onBeforeUnload))
-    }
-    """
+    _esm = "states_leave_page_guard.js"
 
     def __init__(self, **params):
         params.setdefault("height", 0)

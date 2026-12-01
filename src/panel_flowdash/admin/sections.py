@@ -491,22 +491,7 @@ class FontLoader(JSComponent):
 
     href = param.String(default=None, allow_None=True)
 
-    _esm = """
-    export function render({ model }) {
-      const sync = () => {
-        const href = model.href
-        if (!href || document.head.querySelector(`link[data-flowdash-font="${href}"]`)) return
-        const link = document.createElement("link")
-        link.rel = "stylesheet"
-        link.href = href
-        link.dataset.flowdashFont = href
-        document.head.appendChild(link)
-      }
-      sync()
-      model.on("href", sync)
-      return document.createElement("span")
-    }
-    """
+    _esm = "sections_font_loader.js"
 
 
 # ---------------------------------------------------------------------------

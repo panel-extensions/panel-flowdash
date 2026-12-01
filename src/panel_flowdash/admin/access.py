@@ -383,14 +383,4 @@ class AdminTokenExchange(JSComponent):
     def _log(self, msg: str, *args, level: str = "debug") -> None:
         super()._log(msg, *("<redacted>" for _ in args), level=level)
 
-    _esm = """
-    export function render({ model }) {
-      const match = window.location.hash.match(/(?:^#|&)token=([^&]+)/)
-      if (match) {
-        const url = window.location.pathname + window.location.search
-        window.history.replaceState(window.history.state, "", url)
-        model.token = decodeURIComponent(match[1])
-      }
-      return document.createElement("span")
-    }
-    """
+    _esm = "access_admin_token_exchange.js"
