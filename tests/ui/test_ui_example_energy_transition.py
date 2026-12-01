@@ -165,3 +165,23 @@ def test_provenance_notes_leave_kpi_and_picker_labels_clear_in_edit_mode(page, s
     # The KPIs and the country picker each show where their numbers come from.
     wait_until(lambda: page.evaluate(_NOTE_OVERLAPS)["chips"] >= 4, page)
     assert page.evaluate(_NOTE_OVERLAPS)["overlaps"] == []
+
+
+def test_controls_follow_the_dashboard_switcher(page, serve_example):
+    page.set_viewport_size({"width": 1400, "height": 900})
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+
+    # Each swap empties the sidebar and fills it again with the editor on the page.
+    controls = {"Country Profile": "Country", "Global Overview": "Metric"}
+    current = "Global Overview"
+    for target in ["Country Profile", "Global Overview"] * 2:
+        page.get_by_role("button", name=current, exact=True).click()
+        page.get_by_role("menuitem", name=target).click()
+        expect(page.get_by_role("button", name=target, exact=True)).to_be_visible(timeout=15000)
+        panel = page.locator(".fd-controls-panel")
+        expect(panel.get_by_role("combobox", name=controls[target])).to_be_visible(timeout=15000)
+        current = target
+    assert errors == []

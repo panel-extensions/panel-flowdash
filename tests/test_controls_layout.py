@@ -94,3 +94,62 @@ def test_the_controls_follow_controls_bar_and_fullscreen_changed_in_one_update()
     assert not controls.visible
     editor.param.update(controls_bar=True, fullscreen=True)
     assert controls.visible
+
+
+class TestHoldingTheControls:
+    """Loading a dashboard empties the sidebar and fills it again without moving the grid."""
+
+    def test_the_grid_stays_put_while_held_and_is_placed_once_after(self):
+        editor = _editor(mode="dashboard", controls_position="left")
+        controls = editor._view_controls
+        assert editor._workspace_area.objects[0] is controls._left_row
+        with editor._holding_controls():
+            editor.settings.controls_position = "top"
+            assert not controls.grid_placed
+            assert editor._tile_grid in controls._grid_slot
+            assert editor._workspace_area.objects[0] is controls._left_row
+        assert controls.grid_placed
+        assert editor._workspace_area.objects[0] is controls._row
+        assert len(controls._grid_slot) == 0
+
+    def test_a_sidebar_refilled_while_held_leaves_the_grid_where_it_was(self):
+        editor = _editor(mode="dashboard", controls_position="left")
+        controls = editor._view_controls
+        with editor._holding_controls():
+            editor.settings.controls_position = "top"
+            editor.settings.controls_position = "left"
+        assert controls.grid_placed
+        assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._tile_grid in controls._grid_slot
+
+    def test_nested_holds_place_the_grid_only_after_the_outermost(self):
+        editor = _editor(mode="dashboard", controls_position="left")
+        controls = editor._view_controls
+        with editor._holding_controls():
+            with editor._holding_controls():
+                editor.settings.controls_position = "top"
+            assert not controls.grid_placed
+            assert editor._workspace_area.objects[0] is controls._left_row
+        assert editor._workspace_area.objects[0] is controls._row
+
+    def test_the_grid_is_placed_even_when_the_held_edits_raise(self):
+        editor = _editor(mode="dashboard", controls_position="left")
+        controls = editor._view_controls
+        with pytest.raises(RuntimeError), editor._holding_controls():
+            editor.settings.controls_position = "top"
+            raise RuntimeError
+        assert controls.grid_placed
+        assert editor._workspace_area.objects[0] is controls._row
+
+
+def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
+    editor = FlowDash(
+        COMPONENTS, notifications=False, mode="split", editable=False, controls_position="left"
+    )
+    for component in (MAP, CHART):
+        editor.add_component(component)
+    controls = editor._view_controls
+    assert editor._workspace_area.objects[0] is not controls._left_row
+    editor.add_component(FILTER)
+    assert editor._workspace_area.objects[0] is controls._left_row
+    assert editor._tile_grid in controls._grid_slot

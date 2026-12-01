@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typing as t
+from contextlib import contextmanager
 
 import panel as pn
 import panel_material_ui as pmui
@@ -432,6 +433,10 @@ class ControlsBar(Viewer):
             stylesheets=[_NARROW_CSS],
         )
         self._side = False
+        # Whether the grid sits beside the sidebar on the page, which only
+        # layout() changes, and how many hold() blocks keep it there.
+        self._placed_side = False
+        self._holds = 0
         self._shown: list[pn.Column] = []
         self.editor.param.watch(lambda *_events: self.sync(), ["controls_bar", "fullscreen"])
 
@@ -593,9 +598,33 @@ class ControlsBar(Viewer):
         changed, self._side = self._side != bool(side), bool(side)
         return changed
 
+    @property
+    def grid_placed(self) -> bool:
+        """Whether the grid is placed as :attr:`side` says, or :meth:`layout` must place it again."""
+        return self._placed_side == self._side
+
+    @contextmanager
+    def hold(self):
+        """Keep the grid where it is placed until the block ends, whatever the sidebar holds meanwhile.
+
+        Loading a dashboard empties the sidebar and fills it again. When that
+        moved the grid out of the sidebar's row and back inside one held Bokeh
+        patch, the patch referenced a TileGrid id the browser had never
+        received, so it was dropped ("reference ... isn't known") and the
+        previous dashboard stayed on screen. :meth:`layout` places the grid for
+        the sidebar as it is once the last hold ends.
+        """
+        self._holds += 1
+        try:
+            yield
+        finally:
+            self._holds -= 1
+
     def layout(self, grid) -> list:
         """Return the workspace items placing the areas around *grid*."""
-        if self._side:
+        if not self._holds:
+            self._placed_side = self._side
+        if self._placed_side:
             if list(self._grid_slot) != [self._row, grid]:
                 self._grid_slot[:] = [self._row, grid]
             return [self._left_row]
