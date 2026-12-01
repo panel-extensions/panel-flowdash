@@ -209,6 +209,7 @@ Serving and API:
 - `FlowDash.refresh` event, fired every `refresh_period` seconds and by the Refresh button in view mode, whose menu also sets the period for the session; components reach the settings and the event through `current_dashboard()`
 - With `tile_titles` on, a tile is titled by its configured title, else its chart spec's `title`, else the node name a file gave it, else the component's title, and no longer shows the registry description as a subtitle; KPI tiles stay untitled. A KPI in the top bar or sidebar shows its "Not filtered by" hint and the Filter nodes feeding it, a component the viewer may not use shows the same Restricted lock message as refused data, and a floating tile note no longer covers a narrow table's header
 - On a 390 px phone KPI tiles stay inside their grid cell with their labels wrapping, and in edit mode the provenance notes keep clear of KPI labels and pickers' floating labels
+- A dashboard's sidebar and top-bar controls show after moving to it inside the app, from Browse, the rail or the breadcrumb switcher; before, they went missing when the project set `edit_workspace: split`, and the switcher could keep showing the previous dashboard
 
 ### App
 
