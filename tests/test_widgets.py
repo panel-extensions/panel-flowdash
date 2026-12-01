@@ -12,8 +12,6 @@ from panel_flowdash.dashboard_store import DashboardModel
 from panel_flowdash.editor import _INSTANTIATING, FlowDash
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, Image, safe_image_url
 
-TODAY = dt.date.today()
-
 
 @register(page=False, component=True, provides=[{"key": "values", "type": "List"}])
 def option_source(config):
@@ -238,12 +236,13 @@ class TestTextInput:
 class TestDateRange:
     def test_relative_default_period(self, editor):
         node, picker = _place(editor, "Widgets/DateRange")
-        expected = (TODAY - dt.timedelta(days=29), TODAY)
+        today = dt.date.today()
+        expected = (today - dt.timedelta(days=29), today)
         assert picker._widget.value == expected
         assert editor.graph.get_state(node).selected == expected
 
         editor.graph.get_config_state(node).default_period = "year_to_date"
-        assert editor.graph.get_state(node).selected == (TODAY.replace(month=1, day=1), TODAY)
+        assert editor.graph.get_state(node).selected == (today.replace(month=1, day=1), today)
 
     def test_custom_period_within_bounds(self, editor):
         node, picker = _place(
@@ -286,22 +285,23 @@ class TestDateRange:
         [
             ({"default_end": "2024-12-31"}, (dt.date(2024, 12, 2), dt.date(2024, 12, 31))),
             ({"default_start": "2999-01-01"}, (dt.date(2999, 1, 1), dt.date(2999, 1, 30))),
-            (
-                {"default_start": "2000-01-01"},
-                (TODAY - dt.timedelta(days=29), TODAY),
-            ),
+            ({"default_start": "2000-01-01"}, None),
         ],
     )
     def test_one_sided_bounds(self, editor, bounds, expected):
+        # None stands for the last 30 days, computed when the test runs, not at import.
+        if expected is None:
+            today = dt.date.today()
+            expected = (today - dt.timedelta(days=29), today)
         node, picker = _place(editor, "Widgets/DateRange", **bounds)
         assert editor.graph.get_state(node).selected == expected
         assert picker._widget.value == expected
 
     def test_period_after_a_wired_start(self, editor):
         node, _ = _place(editor, "Widgets/DateRange")
-        start = _source(editor, "Test/date", "day", TODAY + dt.timedelta(days=10))
-        assert editor.connect(start, "day", node, "start") is True
-        start = TODAY + dt.timedelta(days=10)
+        start = dt.date.today() + dt.timedelta(days=10)
+        source = _source(editor, "Test/date", "day", start)
+        assert editor.connect(source, "day", node, "start") is True
         assert editor.graph.get_state(node).selected == (start, start + dt.timedelta(days=29))
 
     def test_all_without_bounds_selects_nothing(self, editor):
