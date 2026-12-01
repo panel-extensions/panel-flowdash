@@ -11,8 +11,13 @@ import panel_flowdash
 
 def _import_all():
     for info in pkgutil.walk_packages(panel_flowdash.__path__, "panel_flowdash."):
-        if not info.name.endswith(".__main__"):
+        if info.name.endswith(".__main__"):
+            continue
+        try:
             importlib.import_module(info.name)
+        except ModuleNotFoundError as e:
+            if e.name.split(".")[0] == "panel_flowdash":
+                raise
 
 
 def _subclasses(cls):
