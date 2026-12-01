@@ -10,9 +10,11 @@ last choice is remembered in the usage ledger, so it is the one they land on.
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import inspect
 import logging
 import typing as t
+from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 
 import panel as pn
@@ -47,6 +49,23 @@ SUGGEST_TIMEOUT = 15
 #: What a failed call to the suggested questions hook delivers, so the last questions stay.
 _FAILED = object()
 
+#: Threads a plain suggested questions hook runs on. A hook that hangs keeps its thread
+#: after the landing stops waiting, so it gets its own pool rather than the loop's
+#: default executor, which Tornado's resolver and other server work share.
+SUGGEST_THREADS = 4
+
+_suggest_pool: ThreadPoolExecutor | None = None
+
+
+def _suggest_executor() -> ThreadPoolExecutor:
+    global _suggest_pool
+    if _suggest_pool is None:
+        _suggest_pool = ThreadPoolExecutor(
+            max_workers=SUGGEST_THREADS, thread_name_prefix="flowdash-suggest"
+        )
+    return _suggest_pool
+
+
 _SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
 
 # The composer's footer, as in panel-agents' chat: the model picker below the text.
@@ -78,6 +97,8 @@ class AskLanding(Viewer):
         self._fetching: set[asyncio.Task] = set()
         # Counts the calls to the suggestions hook, so only the newest call's answer is shown.
         self._generation = 0
+        # The session the landing was built in: widget callbacks may run on a
+        # thread where pn.state.curdoc is not set.
         self._doc = pn.state.curdoc
         # Set once a chat is started, until the landing is shown again, so a second
         # click or Enter before the page changes does not start a second chat.
@@ -280,7 +301,7 @@ class AskLanding(Viewer):
         """Ask the app's `suggest_questions` hook for questions about the chips picked.
 
         The hook never blocks the event loop: a coroutine function is awaited on the
-        session's loop and a plain function runs on a worker thread. The call is
+        session's loop and a plain function runs on a thread pool of its own. The call is
         scheduled through the session's document rather than the running loop, since
         Bokeh runs widget callbacks on worker threads that have none. Only the newest
         call's questions are shown, and a call that fails keeps the last ones.
@@ -342,7 +363,10 @@ class AskLanding(Viewer):
                     if _is_async(hook):
                         found = hook(chips)
                     else:
-                        found = await asyncio.to_thread(hook, chips)
+                        context = contextvars.copy_context()
+                        found = await asyncio.get_running_loop().run_in_executor(
+                            _suggest_executor(), partial(context.run, hook, chips)
+                        )
                 questions = read_questions(await resolve(found))
         except asyncio.CancelledError:
             raise
@@ -356,7 +380,7 @@ class AskLanding(Viewer):
             pn.state.execute(partial(self._deliver, generation, questions), schedule=True)
 
     def _track(self, task: asyncio.Task | None):
-        if task is not None:
+        if task is not None and task not in self._fetching:
             self._fetching.add(task)
             task.add_done_callback(self._fetching.discard)
 

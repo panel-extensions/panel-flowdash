@@ -181,7 +181,7 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
     suggestions = page.locator(".flowdash-home-suggestions")
     expect(suggestions.get_by_text("Sync about everything?")).to_be_visible()
     page.locator(".flowdash-home-chips").get_by_text("turbines", exact=True).click()
-    expect(page.locator(".flowdash-home-suggestions-loading")).to_be_hidden()
+    expect(suggestions).to_have_css("opacity", "0.6")
 
     # The hook is still blocked, yet the page answers the switch.
     switch = page.locator(".flowdash-home-switch")
@@ -190,3 +190,4 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
     switch.get_by_role("button", name="Ask").click()
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
+    expect(suggestions).to_have_css("opacity", "1")

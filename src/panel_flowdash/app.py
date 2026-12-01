@@ -370,6 +370,10 @@ class FlowDashApp(Viewer):
         on the session's event loop and a plain function runs on a worker
         thread, so neither blocks the page; only the newest call's
         questions are shown, and a call that fails keeps the last ones.
+        A plain function may run while an older call is still running and
+        alongside the session's own work, so it must be thread-safe (make
+        it ``async`` to run on the event loop instead), and the awaitable
+        it returns must be a coroutine, not a future bound to a loop.
         None suggests nothing.""",
     )
 

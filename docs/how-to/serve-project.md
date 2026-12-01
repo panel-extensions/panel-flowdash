@@ -179,7 +179,11 @@ group are shown together. `suggest_questions` is called with the chips picked
 returns a few questions, or an awaitable of them. An `async` hook is awaited on
 the server's event loop and a plain function runs on a worker thread, so a slow
 hook never holds up the page; the landing shows the questions of the newest
-call and keeps the last ones if a call fails. `add_data` is an action shown
+call and keeps the last ones if a call fails. A plain function may run while an
+older call is still running and alongside the session's own work, so it must be
+thread-safe (a shared database connection needs a cursor per call, for example);
+make it `async` to run it on the event loop instead. If a plain function returns
+an awaitable, it must be a coroutine rather than a future bound to a loop. `add_data` is an action shown
 after the chips: a callable given the app, or a route or URL the host serves.
 
 The chips picked when asking are stored on the chat (in its settings, under
