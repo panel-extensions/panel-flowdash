@@ -10,12 +10,17 @@ last choice is remembered in the usage ledger, so it is the one they land on.
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import inspect
 import logging
 import typing as t
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
 import param
+from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash.home import (
@@ -41,6 +46,26 @@ RECENT_CHATS = 5
 #: Seconds the suggested questions hook may take before the landing stops waiting.
 SUGGEST_TIMEOUT = 15
 
+#: What a failed call to the suggested questions hook delivers, so the last questions stay.
+_FAILED = object()
+
+#: Threads a plain suggested questions hook runs on. A hook that hangs keeps its thread
+#: after the landing stops waiting, so it gets its own pool rather than the loop's
+#: default executor, which Tornado's resolver and other server work share.
+SUGGEST_THREADS = 4
+
+_suggest_pool: ThreadPoolExecutor | None = None
+
+
+def _suggest_executor() -> ThreadPoolExecutor:
+    global _suggest_pool
+    if _suggest_pool is None:
+        _suggest_pool = ThreadPoolExecutor(
+            max_workers=SUGGEST_THREADS, thread_name_prefix="flowdash-suggest"
+        )
+    return _suggest_pool
+
+
 _SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
 
 # The composer's footer, as in panel-agents' chat: the model picker below the text.
@@ -49,6 +74,12 @@ textarea:has(~ div) { padding-bottom: 12px !important; }
 textarea ~ div { align-items: flex-end !important; }
 div:has(> textarea) { min-width: 0; }
 """
+
+
+def _is_async(hook) -> bool:
+    return inspect.iscoroutinefunction(hook) or inspect.iscoroutinefunction(
+        getattr(hook, "__call__", None)  # noqa: B004
+    )
 
 
 class AskLanding(Viewer):
@@ -63,7 +94,12 @@ class AskLanding(Viewer):
         self._app = app
         self._chips: list[DataChip] = []
         self._chip_widgets: dict[str, pmui.Chip] = {}
-        self._suggesting: asyncio.Task | None = None
+        self._fetching: set[asyncio.Task] = set()
+        # Counts the calls to the suggestions hook, so only the newest call's answer is shown.
+        self._generation = 0
+        # The session the landing was built in: widget callbacks may run on a
+        # thread where pn.state.curdoc is not set.
+        self._doc = pn.state.curdoc
         # Set once a chat is started, until the landing is shown again, so a second
         # click or Enter before the page changes does not start a second chat.
         self._asked = False
@@ -107,6 +143,14 @@ class AskLanding(Viewer):
             visible=False,
             css_classes=["flowdash-home-suggestions"],
         )
+        self._suggesting_note = pmui.Typography(
+            "Finding questions to suggest…",
+            variant="caption",
+            sx={"color": "text.secondary"},
+            visible=False,
+            margin=(16, 0, 0, 0),
+            css_classes=["flowdash-home-suggestions-loading"],
+        )
         self._recent = pmui.MenuList(
             items=[],
             dense=True,
@@ -132,6 +176,7 @@ class AskLanding(Viewer):
             self.composer,
             self._no_model,
             self._chip_row,
+            self._suggesting_note,
             self._suggestion_list,
             self._recent_title,
             self._recent,
@@ -253,41 +298,103 @@ class AskLanding(Viewer):
             )
 
     def _suggest(self):
-        """Ask the app's `suggest_questions` hook for questions about the chips picked."""
+        """Ask the app's `suggest_questions` hook for questions about the chips picked.
+
+        The hook never blocks the event loop: a coroutine function is awaited on the
+        session's loop and a plain function runs on a thread pool of its own. The call is
+        scheduled through the session's document rather than the running loop, since
+        Bokeh runs widget callbacks on worker threads that have none. Only the newest
+        call's questions are shown, and a call that fails keeps the last ones.
+        """
+        self._generation += 1
+        generation = self._generation
         hook = self._app.suggest_questions
-        if self._suggesting is not None:
-            self._suggesting.cancel()
-            self._suggesting = None
         if hook is None:
-            self.suggestions = []
+            self._deliver(generation, [])
             return
-        try:
-            found = hook(self.picked)
-        except Exception:
-            logger.exception("The suggested questions hook failed")
-            self.suggestions = []
+        chips = self.picked
+        doc = self._doc
+        if doc is None or doc.session_context is None:
+            self._suggest_unserved(generation, hook, chips)
             return
-        if not asyncio.iscoroutine(found) and not isinstance(found, asyncio.Future):
-            self.suggestions = read_questions(found)
-            return
+        self._set_loading(True)
+        with set_curdoc(doc):
+            param.parameterized.async_executor(
+                partial(self._fetch, generation, hook, chips, None, doc)
+            )
+
+    def _suggest_unserved(self, generation: int, hook, chips: list[DataChip]):
+        # Built outside a server, e.g. in a test: a plain hook is called here.
+        if _is_async(hook):
+            found = None
+        else:
+            try:
+                found = hook(chips)
+            except Exception:
+                logger.exception("The suggested questions hook failed")
+                self._deliver(generation, _FAILED)
+                return
+            if not inspect.isawaitable(found):
+                self._deliver(generation, read_questions(found))
+                return
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
-            # Nothing to await it on, e.g. built outside a server; a coroutine never started is closed.
+            # Nothing to await it on; a coroutine never started is closed.
             if asyncio.iscoroutine(found):
                 found.close()
             return
-        self._suggesting = loop.create_task(self._await_suggestions(found))
+        self._set_loading(True)
+        self._track(loop.create_task(self._fetch(generation, hook, chips, found, None)))
 
-    async def _await_suggestions(self, found):
+    async def _fetch(self, generation: int, hook, chips: list[DataChip], found, doc):
+        # Runs on the session's loop without its document lock.
+        if generation != self._generation:
+            if asyncio.iscoroutine(found):
+                found.close()
+            return
+        current = asyncio.current_task()
+        for task in self._fetching - {current}:
+            task.cancel()
+        self._track(current)
         try:
-            questions = read_questions(await asyncio.wait_for(resolve(found), SUGGEST_TIMEOUT))
+            async with asyncio.timeout(SUGGEST_TIMEOUT):
+                if found is None:
+                    if _is_async(hook):
+                        found = hook(chips)
+                    else:
+                        context = contextvars.copy_context()
+                        found = await asyncio.get_running_loop().run_in_executor(
+                            _suggest_executor(), partial(context.run, hook, chips)
+                        )
+                questions = read_questions(await resolve(found))
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("The suggested questions hook failed")
-            questions = []
-        self.suggestions = questions
+            questions = _FAILED
+        if doc is None:
+            self._deliver(generation, questions)
+            return
+        with set_curdoc(doc):
+            pn.state.execute(partial(self._deliver, generation, questions), schedule=True)
+
+    def _track(self, task: asyncio.Task | None):
+        if task is not None and task not in self._fetching:
+            self._fetching.add(task)
+            task.add_done_callback(self._fetching.discard)
+
+    def _deliver(self, generation: int, questions):
+        if generation != self._generation:
+            return
+        self._set_loading(False)
+        if questions is not _FAILED:
+            self.suggestions = questions
+
+    def _set_loading(self, loading: bool):
+        # An explicit opacity, since emptying the styles leaves the old one on the element.
+        self._suggestion_list.styles = {"opacity": "0.6" if loading else "1"}
+        self._suggesting_note.visible = loading and not self.suggestions
 
     @param.depends("suggestions", watch=True)
     def _render_suggestions(self):

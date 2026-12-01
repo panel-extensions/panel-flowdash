@@ -1,9 +1,13 @@
 """Tests for Home with ``home="explore"``: the Ask landing, its hooks, chats it starts and Browse."""
 
 import asyncio
+import inspect
+import threading
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
+from bokeh.document import Document
 
 pytest.importorskip("pydantic_ai")
 
@@ -32,7 +36,7 @@ from panel_flowdash.home import (
     set_chat_scope,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.home import AskLanding, HomePage
+from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, HomePage
 from panel_flowdash.ui.launcher import Launcher
 from tests.test_agent_tools import _app
 from tests.test_navigation import FakeLocation
@@ -92,6 +96,29 @@ def _home_app(store, monkeypatch, **params):
     params.setdefault("agent", Agent(_model(), deps_type=FlowDashDeps))
     params.setdefault("explore_agent", _answering())
     return _app(store, monkeypatch, **params)
+
+
+def _served_doc():
+    """A document that looks served: next tick callbacks run on the running loop."""
+    doc = Document()
+    doc._session_context = lambda: SimpleNamespace(
+        id="session", session=None, request=SimpleNamespace(arguments={}, cookies={}, headers={})
+    )
+    loop = asyncio.get_running_loop()
+    tasks = set()
+
+    def add_next_tick_callback(callback):
+        def run():
+            result = callback()
+            if inspect.isawaitable(result):
+                task = asyncio.ensure_future(result)
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+
+        loop.call_soon_threadsafe(run)
+
+    doc.add_next_tick_callback = add_next_tick_callback
+    return doc
 
 
 async def _settle():
@@ -300,6 +327,113 @@ class TestLanding:
         await _settle()
         assert landing.suggestions == ["What changed?"]
         assert [b.label for b in landing._suggestion_list.objects] == ["What changed?"]
+
+    async def test_a_superseded_call_is_dropped(self, store, monkeypatch, location):
+        released: dict[tuple, asyncio.Event] = {}
+        cancelled = []
+
+        async def suggest(chips):
+            key = tuple(c.id for c in chips)
+            released[key] = asyncio.Event()
+            try:
+                await released[key].wait()
+            except asyncio.CancelledError:
+                cancelled.append(key)
+                raise
+            return [f"About {', '.join(key) or 'everything'}?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        assert landing._suggesting_note.visible
+        landing.toggle("duckdb:sites")
+        await _settle()
+        assert cancelled == [()]
+        released[()].set()
+        released[("duckdb:sites",)].set()
+        await _settle()
+        assert landing.suggestions == ["About duckdb:sites?"]
+        assert not landing._suggesting_note.visible
+
+    async def test_an_answer_arriving_after_a_newer_call_is_dropped(
+        self, store, monkeypatch, location
+    ):
+        futures: list[asyncio.Future] = []
+
+        async def suggest(chips):
+            futures.append(asyncio.get_running_loop().create_future())
+            return await asyncio.shield(futures[-1])
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        landing.toggle("csv:prices")
+        await _settle()
+        first, newest = futures[-2:]
+        newest.set_result(["About prices?"])
+        await _settle()
+        first.set_result(["About everything?"])
+        await _settle()
+        assert landing.suggestions == ["About prices?"]
+        assert landing._suggestion_list.styles == {"opacity": "1"}
+
+    async def test_a_served_landing_runs_a_plain_hook_on_its_own_threads(
+        self, store, monkeypatch, location
+    ):
+        release = threading.Event()
+        threads = []
+
+        def suggest(chips):
+            if chips:
+                threads.append(threading.current_thread().name)
+                release.wait(5)
+            return [f"About {chip.label}?" for chip in chips] or ["About everything?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        landing._doc = _served_doc()
+        landing._suggest()
+        await _settle()
+        assert landing.suggestions == ["About everything?"]
+        try:
+            for _ in range(SUGGEST_THREADS):
+                landing.toggle("duckdb:sites")
+                await _settle()
+                landing.toggle("duckdb:sites")
+                await _settle()
+            landing.toggle("duckdb:sites")
+            await _settle()
+            assert landing._suggestion_list.styles == {"opacity": "0.6"}
+            # Hung hooks hold only the landing's own threads, not the loop's executor.
+            assert await asyncio.wait_for(asyncio.to_thread(lambda: "free"), 1) == "free"
+        finally:
+            release.set()
+        await _settle()
+        assert landing.suggestions == ["About sites?"]
+        assert landing._suggestion_list.styles == {"opacity": "1"}
+        assert len(threads) == SUGGEST_THREADS + 1
+        assert all(name.startswith("flowdash-suggest") for name in threads)
+
+    async def test_a_failing_call_keeps_the_last_suggestions(
+        self, store, monkeypatch, location, caplog
+    ):
+        async def suggest(chips):
+            await asyncio.sleep(0)
+            if chips:
+                raise RuntimeError("warehouse down")
+            return ["What data is there?"]
+
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+        landing = AskLanding(app)
+        await _settle()
+        assert landing.suggestions == ["What data is there?"]
+        landing.toggle("duckdb:sites")
+        assert landing._suggestion_list.styles == {"opacity": "0.6"}
+        await _settle()
+        assert landing.suggestions == ["What data is there?"]
+        assert landing._suggestion_list.styles == {"opacity": "1"}
+        assert "The suggested questions hook failed" in caplog.text
+        assert "warehouse down" in caplog.text
 
     async def test_a_failing_hook_offers_nothing(self, store, monkeypatch, location):
         def broken(*_args):

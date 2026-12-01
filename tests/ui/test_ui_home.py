@@ -1,6 +1,8 @@
 """UI tests for Home with ``home="explore"``: the Ask | Browse switch and the Ask landing."""
 
+import asyncio
 import re
+import threading
 from urllib.parse import urlparse
 
 import pytest
@@ -136,3 +138,56 @@ def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
         page.goto(urlparse(page.url)._replace(path=route).geturl())
         expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
         expect(page.locator(".flowdash-home-switch")).to_have_count(0)
+
+
+async def _suggest_slowly(chips):
+    await asyncio.sleep(0.3)
+    return [f"Async about {chip.label}?" for chip in chips] or ["Async about everything?"]
+
+
+def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, ledger):
+    _serve(
+        page,
+        MemoryDashboardStore(),
+        data_chips=lambda _i: CHIPS,
+        suggest_questions=_suggest_slowly,
+    )
+
+    suggestions = page.locator(".flowdash-home-suggestions")
+    expect(suggestions.get_by_text("Async about everything?")).to_be_visible()
+
+    chips = page.locator(".flowdash-home-chips")
+    chips.get_by_text("turbines", exact=True).click()
+    expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
+    expect(suggestions.get_by_text("Async about everything?")).to_have_count(0)
+
+    chips.get_by_text("prices", exact=True).click()
+    expect(suggestions.get_by_text("Async about prices?")).to_be_visible()
+    expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
+
+
+def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
+    release = threading.Event()
+
+    def suggest(chips):
+        if chips:
+            release.wait(10)
+        return [f"Sync about {chip.label}?" for chip in chips] or ["Sync about everything?"]
+
+    store = MemoryDashboardStore()
+    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    _serve(page, store, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
+
+    suggestions = page.locator(".flowdash-home-suggestions")
+    expect(suggestions.get_by_text("Sync about everything?")).to_be_visible()
+    page.locator(".flowdash-home-chips").get_by_text("turbines", exact=True).click()
+    expect(suggestions).to_have_css("opacity", "0.6")
+
+    # The hook is still blocked, yet the page answers the switch.
+    switch = page.locator(".flowdash-home-switch")
+    switch.get_by_role("button", name="Browse").click()
+    expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
+    switch.get_by_role("button", name="Ask").click()
+    release.set()
+    expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
+    expect(suggestions).to_have_css("opacity", "1")
