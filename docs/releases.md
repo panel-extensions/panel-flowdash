@@ -97,6 +97,7 @@ Serving and API:
 - A component class that is a plain `param.Parameterized`, neither a `Viewer` nor a Panel `Viewable`, is refused by `register` and `RegistryEntry.from_app` with an error saying to subclass `Viewer`; before, it loaded with its outputs but no inputs
 - The launcher is called Browse in the rail, breadcrumb and page title, and is served at `/browse` with `/dashboards` kept as an alias; a `SidebarSection` may use neither route
 - With sign-in (OAuth or basic auth with a users file), a provider key or MCP secret is stored encrypted only when `FLOWDASH_SECRET_KEY` is set; the keyring and the key file are no longer offered there. Keys stored with them before keep working, and saving says when it replaces one
+- A plain (non-async) `suggest_questions` hook runs on a small thread pool of its own, possibly while an older call is still running, so it must be thread-safe (a shared DuckDB connection needs a cursor per call), and an awaitable it returns must be a coroutine. An `async` hook runs on the session's event loop
 - Embedders who serve `FlowDashApp` with their own route dict instead of `FlowDashApp.build_routes` add `"/dashboards"` with the same factory as `"/"`, or the Dashboards rail entry leads to a missing page
 
 ### Components and ports
@@ -241,6 +242,9 @@ Serving and API:
 - `FlowDashApp(home="explore")` opens `/` on an Ask | Browse switch, remembered per person. Ask is a composer with the Explore model picker, the project's data as chips, suggested questions and recent chats, and asking starts a chat on the Explore feed. Hosts fill it with `data_chips(identity)`, an optional `add_data` action and `suggest_questions(chips)`; the chips picked are stored on the chat as its scope and passed to the Explore agent's tools as `ctx.deps.scope`
 - Chats: `DashboardModel.kind` is `"dashboard"` or `"chat"`, persisted by every store and in YAML only for chats. Listings leave chats out by default (`all_dashboards`, `list_dashboards` and `list_accessible` take `kind=`), a chat is private to its owner and cannot be shared, and with `FlowDashApp(chats=True)` (on with `home="explore"`) a Chats section in the rail and a `/chats` page list them. Admin, Dashboards shows them with "Show chats"
 - The admin's AI and MCP sections format dates without `%-d`, which raised on Windows
+- In a chat, "Add to dashboard" asks for a target: a new dashboard titled from the question, or one of up to five recent dashboards the person may edit, with the chat's last pick offered first, and then offers Open dashboard. "Make a dashboard" builds one new dashboard from the answers picked (those already added, else all), and the chat links to the dashboards made from it
+- A chat stores its answers as the nodes, edges and turns of its own graph, so reopening it in a new session rebuilds them (rerunning their queries) and they can still be added to a dashboard. Sessions on the same chat merge by request, and a chat whose answers could not be rebuilt is never saved over
+- The Ask home shows what an async `suggest_questions` hook returns on load and after every chip change; only the newest call's questions are shown, a failing call keeps the last ones, and the suggestions dim while a call runs
 
 ### Sharing and permissions
 
