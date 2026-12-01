@@ -5851,12 +5851,26 @@ class FlowDash(Viewer):
 
     def _place_controls(self):
         """Place the top bar and sidebar around the grid again, after the sidebar came or went."""
-        if self.mode == "split" or not self._grid_on_screen:
+        # The Split tab's mode outlives editing: a viewer is shown the plain grid, which
+        # still needs its sidebar placed, so ask what is on screen rather than the mode.
+        if self._split_shown or not self._grid_on_screen:
             return
         controls = self._view_controls
         placed = (controls._row, controls._left_row, self._tile_grid)
         rest = [o for o in self._workspace_area if not any(o is p for p in placed)]
         self._workspace_area[:] = [*controls.layout(self._tile_grid), *rest]
+
+    @contextmanager
+    def _holding_controls(self):
+        """Keep the grid in place while the edits inside change the sidebar, then place it once.
+
+        See :meth:`ControlsBar.hold`.
+        """
+        controls = self._view_controls
+        with controls.hold():
+            yield
+        if not controls.grid_placed:
+            self._place_controls()
 
     @contextmanager
     def _holding_tile_grid(self):
@@ -8871,6 +8885,10 @@ class FlowDash(Viewer):
 
     @pn.io.hold()
     def _hydrate(self, model: DashboardModel, keep_open_turns: bool):
+        with self._holding_controls():
+            self._hydrate_items(model, keep_open_turns)
+
+    def _hydrate_items(self, model: DashboardModel, keep_open_turns: bool):
         # Every placement path, placeholders included, then sees one item per id,
         # so the canvas and the tiles agree and a save does not write repeats back.
         if duplicates := _drop_repeated_ids(model):
