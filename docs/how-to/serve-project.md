@@ -202,8 +202,11 @@ The chat stays as it was and links to the dashboards made from it (kept under
 `made_dashboards`). Nothing in a chat becomes visible to anyone else except
 by being copied onto a dashboard they can open.
 
-Answers are built in the session that asked them, so a chat opened again in a
-new session has no answers to add until its questions are asked again.
+A chat stores its answers on itself, as the nodes of its own graph (never
+laid out as tiles) with the turns that made them, as each request ends.
+Opening the chat again rebuilds them, so their queries run again and show
+current data, and their cards can be added to dashboards as before. An
+answer whose component is gone or fails to load says so on its card.
 
 ---
 

@@ -26,7 +26,9 @@ are nodes of the session's exploration of it (see
 there, with "Add to dashboard" copying it onto the dashboard. In a chat, a
 dashboard of kind ``"chat"``, "Add to dashboard" asks which dashboard to
 copy it onto instead, and "Make a dashboard" makes a new one from the
-answers picked (see :mod:`panel_flowdash.ui.chat_dashboards`).
+answers picked (see :mod:`panel_flowdash.ui.chat_dashboards`). A chat
+stores its answers, so the runs of earlier sessions show their questions
+with their answers rebuilt live.
 """
 
 from __future__ import annotations
@@ -591,9 +593,14 @@ class ExploreFeed(Viewer):
         }
 
     def _exploration(self):
-        """Return the open dashboard's exploration, if the session has made one."""
+        """Return the open dashboard's exploration, if the session has made one.
+
+        A chat's is made when it is shown, since it holds the chat's stored answers.
+        """
         if self.explorations is None:
             return None
+        if self._in_chat():
+            return self.explorations.exploration()
         return self.explorations.explorations().get(self._dashboard_id())
 
     def _asked_here(self, turn: DashboardTurn) -> bool:
@@ -689,6 +696,8 @@ class ExploreFeed(Viewer):
                     run_id=run_id,
                     timestamp=_turn_time(turn),
                 )
+        if exploration is not None and exploration.chat:
+            recorded = {**self._stored_runs(exploration, recorded), **recorded}
         for run_id, events in recorded.items():
             if run_id not in placed:
                 entries.append((events[0].timestamp, list(events)))
@@ -742,6 +751,29 @@ class ExploreFeed(Viewer):
                 timestamp=events[0].timestamp,
             )
         return cells
+
+    def _stored_runs(
+        self, exploration, recorded: dict[str, list[ev.Event]]
+    ) -> dict[str, list[ev.Event]]:
+        """Return the runs a chat stored that this session did not ask, as their questions.
+
+        Their answers are the chat's stored nodes, rebuilt in its exploration.
+        """
+        first: dict[str, DashboardTurn] = {}
+        for turn in exploration.editor.turns:
+            if turn.run is not None and turn.run not in recorded and turn.status != "pending":
+                first.setdefault(turn.run, turn)
+        runs = {}
+        for run_id, turn in first.items():
+            at = _turn_time(turn)
+            events: list[ev.Event] = [
+                ev.RunStarted(run_id=run_id, agent_name="Assistant", timestamp=at)
+            ]
+            if turn.question:
+                events += _message(run_id, "q", "user", turn.question, at)
+            events.append(ev.RunFinished(run_id=run_id, timestamp=at))
+            runs[run_id] = events
+        return runs
 
     def _earlier_run(self, earlier: list[str], names: dict[str, str]) -> list[ev.Event]:
         count = len(earlier)
@@ -1053,7 +1085,11 @@ class ExploreFeed(Viewer):
         if index is None:
             return pn.Spacer(height=0)
         item = items[index]
-        if "placeholder" in item or editor._node_restricted(instance_id):
+        placeholder = item.get("placeholder")
+        if not dashboard and placeholder is not None and not placeholder.private:
+            # An answer rebuilt from a chat whose component is gone or failed to load.
+            return self._caption(f"This answer could not be rebuilt. {placeholder.message}")
+        if placeholder is not None or editor._node_restricted(instance_id):
             return self._caption("This output uses a component you may not see.")
         spec = editor._component_specs.get(item["component_id"])
         if not self._shows_view(item, editor):

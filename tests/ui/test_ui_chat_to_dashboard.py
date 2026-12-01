@@ -77,8 +77,8 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     )
     (made,) = [m for m in store.all_dashboards(DASHBOARD_KIND) if m.title == "Memo board"]
     assert [i.instance_id for i in made.items] == ["memo"]
-    # The chat stays as it was, and the card offers to open where the answer went.
-    assert store._load_any(chat.dashboard_id).items == []
+    # The chat keeps its answer, and the card offers to open where it went.
+    assert [i.instance_id for i in store._load_any(chat.dashboard_id).items] == ["memo"]
     expect(card.get_by_role("button", name="Open dashboard")).to_be_visible()
 
     dialog.get_by_role("button", name="Open dashboard").click()
@@ -86,3 +86,56 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
         lambda: urlparse(page.url).path == f"/dash/{made.dashboard_id}", page, timeout=10000
     )
     expect(page.get_by_text("note tile")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+
+def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
+    store = MemoryDashboardStore()
+    user = resolve_identity().user
+    chat = store.create_dashboard(user, "Notes", kind=CHAT_KIND)
+    agent = Agent(
+        scripted(("add_node", {"component": "Test/note", "name": "memo"})),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    apps = []
+    page.set_viewport_size({"width": 1280, "height": 800})
+    _serve_app(
+        page,
+        store,
+        f"/dash/{chat.dashboard_id}",
+        apps,
+        agent=agent,
+        explore_agent=agent,
+        chats=True,
+    )
+    explore = page.locator(".flowdash-explore")
+    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    composer = explore.locator("textarea").first
+    composer.fill("Write me a note")
+    composer.press("Enter")
+    feed = apps[0]._editor.explore_feed
+    wait_until(
+        lambda: (
+            feed.runner is not None
+            and bool(feed.runner.state.runs)
+            and not feed.runner.state.running
+        ),
+        page,
+        timeout=AGENT_RUN_TIMEOUT,
+    )
+    wait_until(lambda: bool(store._load_any(chat.dashboard_id).items), page, timeout=10000)
+
+    page.reload()
+    explore = page.locator(".flowdash-explore")
+    expect(explore.get_by_text("Write me a note")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    card = page.locator(".artifact-cell", has_text="memo")
+    expect(card.get_by_text("note tile")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    card.get_by_role("button", name="Add to dashboard").click()
+    dialog = page.locator(".fd-add-target-dialog")
+    expect(dialog.get_by_label("Title")).to_have_value("Write me a note")
+    dialog.get_by_role("button", name="Add").click()
+    expect(dialog.get_by_text("Added memo to Write me a note.")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    (made,) = store.all_dashboards(DASHBOARD_KIND)
+    assert [i.instance_id for i in made.items] == ["memo"]

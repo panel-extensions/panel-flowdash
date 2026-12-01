@@ -18,6 +18,11 @@ copies an answer onto the dashboard. In a chat, a dashboard of kind
 ``"chat"``, :meth:`ExplorationOps.add_to_other` copies one onto another
 dashboard instead, and :meth:`ExplorationOps.make_dashboard` makes a new
 dashboard from several.
+
+A chat's answers are stored on the chat itself, as the nodes and turns of its
+own graph, which only its exploration loads: the chat has no other nodes to
+mirror. :meth:`ExplorationOps.save_chat` stores them as each request ends,
+and opening the chat again rebuilds them, so their queries run again.
 """
 
 from __future__ import annotations
@@ -66,6 +71,9 @@ ADD_LABEL = "an answer being added from Explore"
 
 #: How many of the person's recent dashboards a chat offers to add an answer to.
 RECENT_TARGETS = 5
+
+#: The chat setting recording which dashboard each answer was last added to, by run and node.
+ADDED_SETTING = "added_answers"
 
 
 def config_hash(component: str, config: t.Any) -> str:
@@ -121,6 +129,7 @@ class _ExplorationEditor:
     """Mixed into the exploration's editor class: a mirror is never instantiated, only bound."""
 
     _exploration: t.Any = None
+    _loads_chat_graph = True
 
     def _instantiate_for_node(self, entry, node_state, config_state=None):
         exploration = self._exploration() if self._exploration is not None else None
@@ -153,23 +162,55 @@ class Exploration:
         self.mirrors: dict[str, Mirror] = {}
         #: The config hashes of the mirrors as each run ended, by run.
         self.seen: dict[str, dict[str, str]] = {}
+        #: Whether this is a chat's exploration, whose nodes are the chat's stored answers.
+        self.chat = current is not None and current.kind == CHAT_KIND
         editor = dashboard._scratch_editor(_editor_class(type(source)))
         editor._exploration = weakref.ref(self)
         self.editor = editor
-        model = source.to_model()
-        model.turns = []
-        for item in model.items:
-            item.origin = None
-            self.mirrors[item.instance_id] = Mirror(
-                item.instance_id,
-                item.instance_id,
-                item.component_id,
-                config_hash(item.component_id, item.config),
-            )
-        editor.load_model(model)
+        #: The runs of the chat's stored answers this exploration loaded, and
+        #: the runs it ended itself; :meth:`ExplorationOps.save_chat` stores only theirs.
+        self.stored_runs: set[str] = set()
+        self.own_runs: set[str] = set()
+        #: False when the chat's stored answers could not be loaded, so they are never overwritten.
+        self.restored = True
+        try:
+            stored = self._stored_chat() if self.chat else None
+            if stored is not None:
+                model = stored
+                self.stored_runs = {turn.run for turn in stored.turns if turn.run}
+            else:
+                model = source.to_model()
+                model.turns = []
+                for item in model.items:
+                    item.origin = None
+                    self.mirrors[item.instance_id] = Mirror(
+                        item.instance_id,
+                        item.instance_id,
+                        item.component_id,
+                        config_hash(item.component_id, item.config),
+                    )
+            editor.load_model(model)
+        except Exception:
+            if not self.chat:
+                raise
+            self.restored = False
+            logger.exception("Could not rebuild the answers of chat %s", self.dashboard_id)
         for instance_id, item in self._items().items():
             if "placeholder" in item:
                 self.mirrors.pop(instance_id, None)
+
+    def _stored_chat(self) -> DashboardModel | None:
+        """Return the chat as stored, while this session may view it."""
+        editor = self.dashboard.editor
+        store = editor.store
+        stored = store._load_any(self.dashboard_id) if store is not None else None
+        if stored is None or not editor._dashboard_authorized(stored, "view"):
+            return None
+        return stored
+
+    def known_runs(self) -> set[str]:
+        """Return the runs whose answers this exploration holds or held, stored or its own."""
+        return self.stored_runs | self.own_runs | set(self.runs())
 
     # ------------------------------------------------------------------
     # Mirrors
@@ -379,6 +420,7 @@ class Exploration:
         nodes of older runs are removed, unless a kept answer is built on them.
         """
         self.seen[run] = {iid: m.config_hash for iid, m in self.mirrors.items()}
+        self.own_runs.add(run)
         runs = self.runs()
         if keep is None or len(runs) <= keep:
             return
@@ -509,7 +551,77 @@ class ExplorationOps(DashboardOps):
         found = self._explorations.get(dashboard_id)
         if found is None:
             found = self._explorations[dashboard_id] = Exploration(self.dashboard)
+            if found.chat:
+                self._restore_answers(found)
         return found
+
+    def _restore_answers(self, exploration: Exploration):
+        """Record the answers of the runs a chat stored, as their runs recorded them when they ended."""
+        questions: dict[str, str | None] = {}
+        for turn in exploration.editor.turns:
+            if turn.run is not None and questions.get(turn.run) is None:
+                questions[turn.run] = turn.question
+        for run in exploration.runs():
+            self.record_answers(exploration, run, questions.get(run))
+        chat = self._chat()
+        added = (chat.settings.get(ADDED_SETTING) if chat is not None else None) or {}
+        store = self.dashboard.editor.store
+        titles: dict[str, str | None] = {}
+        for (run, node), answer in self._answers.get(exploration.dashboard_id, {}).items():
+            dashboard_id = (added.get(run) or {}).get(node)
+            if dashboard_id is None or store is None:
+                continue
+            if dashboard_id not in titles:
+                model = store._load_any(dashboard_id)
+                visible = model is not None and self.dashboard.editor._dashboard_authorized(
+                    model, "view"
+                )
+                titles[dashboard_id] = model.title if visible else None
+            if titles[dashboard_id] is not None:
+                answer.added_to, answer.added_to_title = dashboard_id, titles[dashboard_id]
+
+    def save_chat(self, exploration: Exploration) -> bool:
+        """Store the answers of *exploration*, the open chat's, on the chat; return whether they were.
+
+        The chat's nodes, edges and turns become the exploration's, never
+        laid out as tiles, and only those change: its title, settings and
+        sharing stay as stored. The stored answers of runs this exploration
+        never loaded, asked in another session since it was opened, are kept
+        (see :func:`_merge_chat_graph`). A dashboard's exploration is never
+        stored, nor a chat this session may not change, nor one whose stored
+        answers could not be loaded. A failure is logged, and the answers
+        stay in the session.
+        """
+        chat = self._chat()
+        editor = self.dashboard.editor
+        store = editor.store
+        if (
+            chat is None
+            or not exploration.chat
+            or not exploration.restored
+            or exploration.dashboard_id != chat.dashboard_id
+            or self._explorations.get(chat.dashboard_id) is not exploration
+            or editor.read_only
+            or store is None
+        ):
+            return False
+        try:
+            stored = store._load_any(chat.dashboard_id)
+            if stored is None or not editor._dashboard_authorized(stored, "edit"):
+                return False
+            answers = exploration.editor.to_model()
+            _merge_chat_graph(answers, stored, exploration.known_runs())
+            revision = stored.revision
+            stored.items, stored.edges = answers.items, answers.edges
+            stored.turns, stored.groups = answers.turns, answers.groups
+            stored.tile_layout, stored.responsive_layouts = [], {}
+            store.save_dashboard(stored)
+        except Exception:
+            logger.exception("Could not store the answers of chat %s", chat.dashboard_id)
+            return False
+        if chat.revision == revision:
+            chat.revision = stored.revision
+        return True
 
     def explorations(self) -> dict[str | None, Exploration]:
         """Return the explorations made so far, by dashboard id."""
@@ -1178,9 +1290,8 @@ class ExplorationOps(DashboardOps):
         chat = self._chat()
         if chat is None:
             return []
-        exploration = self._explorations.get(chat.dashboard_id)
-        if exploration is None:
-            return []
+        # Made here if need be, as it holds the answers the chat stored.
+        exploration = self.exploration()
         items = exploration._items()
         return [a for a in self._answers.get(chat.dashboard_id, {}).values() if a.node in items]
 
@@ -1313,7 +1424,22 @@ class ExplorationOps(DashboardOps):
             scratch.dispose()
         for answer in answers:
             answer.added_to, answer.added_to_title = saved.dashboard_id, saved.title
+        self._note_added(chat, answers, saved.dashboard_id)
         return saved, names
+
+    def _note_added(self, chat: DashboardModel, answers: list[Answer], dashboard_id: str):
+        """Store on *chat* that *answers* were added to *dashboard_id*, for a later session."""
+        editor = self.dashboard.editor
+        stored = editor.store._load_any(chat.dashboard_id) if editor.store is not None else None
+        added = {
+            run: dict(nodes)
+            for run, nodes in (
+                (stored.settings if stored is not None else chat.settings).get(ADDED_SETTING) or {}
+            ).items()
+        }
+        for answer in answers:
+            added.setdefault(answer.run, {})[answer.node] = dashboard_id
+        note_on_chat(editor, ADDED_SETTING, added)
 
     @staticmethod
     def _same_node(
@@ -1384,6 +1510,61 @@ def _placed(editor: FlowDash, instance_id: str) -> bool:
     if tile_layout.area_of(editor, item) in (tile_layout.TOP, tile_layout.SIDEBAR):
         return True
     return any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
+
+
+def _merge_chat_graph(answers: DashboardModel, stored: DashboardModel, known: set[str]):
+    """Add to *answers* the stored answers of the runs not in *known*, with the turns that made them.
+
+    Two sessions on one chat each store their own runs' answers without
+    dropping the other's: a stored node is kept when a turn of an unknown run
+    made it, or such a node reads it and *answers* has no node by its name.
+    A kept node whose name *answers* already uses is renamed.
+    """
+    foreign = [turn for turn in stored.turns if turn.run and turn.run not in known]
+    if not foreign:
+        return
+    origins = {turn.id for turn in foreign}
+    stored_items = {item.instance_id: item for item in stored.items}
+    mine = {item.instance_id for item in answers.items}
+    taken = set(mine)
+    kept = [iid for iid, item in stored_items.items() if item.origin in origins]
+    queue = list(kept)
+    while queue:
+        node = queue.pop()
+        for edge in stored.edges:
+            source = edge.source
+            if edge.target == node and source not in kept and source in stored_items:
+                if source not in mine:
+                    kept.append(source)
+                    queue.append(source)
+    renamed: dict[str, str] = {}
+    for iid in kept:
+        if iid in taken:
+            renamed[iid] = _free_name(iid, taken)
+        taken.add(renamed.get(iid, iid))
+    for iid in kept:
+        item = copy.deepcopy(stored_items[iid])
+        item.instance_id = renamed.get(iid, iid)
+        answers.items.append(item)
+    for edge in stored.edges:
+        if edge.target in kept and (edge.source in kept or edge.source in mine):
+            edge = copy.deepcopy(edge)
+            edge.source = renamed.get(edge.source, edge.source)
+            edge.target = renamed.get(edge.target, edge.target)
+            answers.edges.append(edge)
+    group_ids = {group.id for group in answers.groups}
+    for group in stored.groups:
+        if group.id not in group_ids and group.nodes and set(group.nodes) <= set(kept):
+            group = copy.deepcopy(group)
+            group.nodes = [renamed.get(n, n) for n in group.nodes]
+            answers.groups.append(group)
+    # By time, and within a second as stored, then this session's new turns.
+    order = {turn.id: index for index, turn in enumerate(stored.turns)}
+    turns = [*answers.turns, *foreign]
+    answers.turns = sorted(
+        turns,
+        key=lambda turn: (turn.at or "", order.get(turn.id, len(order) + turns.index(turn))),
+    )
 
 
 def _free_title(store, user: str, title: str) -> str:
