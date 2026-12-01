@@ -392,7 +392,8 @@ class AskLanding(Viewer):
             self.suggestions = questions
 
     def _set_loading(self, loading: bool):
-        self._suggestion_list.styles = {"opacity": "0.6"} if loading else {}
+        # An explicit opacity, since emptying the styles leaves the old one on the element.
+        self._suggestion_list.styles = {"opacity": "0.6" if loading else "1"}
         self._suggesting_note.visible = loading and not self.suggestions
 
     @param.depends("suggestions", watch=True)

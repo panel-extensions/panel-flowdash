@@ -375,7 +375,7 @@ class TestLanding:
         first.set_result(["About everything?"])
         await _settle()
         assert landing.suggestions == ["About prices?"]
-        assert landing._suggestion_list.styles == {}
+        assert landing._suggestion_list.styles == {"opacity": "1"}
 
     async def test_a_served_landing_runs_a_plain_hook_on_its_own_threads(
         self, store, monkeypatch, location
@@ -410,7 +410,7 @@ class TestLanding:
             release.set()
         await _settle()
         assert landing.suggestions == ["About sites?"]
-        assert landing._suggestion_list.styles == {}
+        assert landing._suggestion_list.styles == {"opacity": "1"}
         assert len(threads) == SUGGEST_THREADS + 1
         assert all(name.startswith("flowdash-suggest") for name in threads)
 
@@ -431,7 +431,7 @@ class TestLanding:
         assert landing._suggestion_list.styles == {"opacity": "0.6"}
         await _settle()
         assert landing.suggestions == ["What data is there?"]
-        assert landing._suggestion_list.styles == {}
+        assert landing._suggestion_list.styles == {"opacity": "1"}
         assert "The suggested questions hook failed" in caplog.text
         assert "warehouse down" in caplog.text
 
