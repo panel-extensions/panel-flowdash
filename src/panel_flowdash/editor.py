@@ -4990,7 +4990,7 @@ class FlowDash(Viewer):
         if drag is None:
             return
         controls = self._view_controls
-        split = self.mode == "split"
+        split = self._split_shown
         enabled = (
             self.editable
             and not self.preview
@@ -5867,10 +5867,12 @@ class FlowDash(Viewer):
         See :meth:`ControlsBar.hold`.
         """
         controls = self._view_controls
-        with controls.hold():
-            yield
-        if not controls.grid_placed:
-            self._place_controls()
+        try:
+            with controls.hold():
+                yield
+        finally:
+            if not controls.grid_placed:
+                self._place_controls()
 
     @contextmanager
     def _holding_tile_grid(self):
@@ -7187,7 +7189,7 @@ class FlowDash(Viewer):
 
     def _fit_placed_nodes(self):
         """Fit the canvas to its nodes after the editor placed some, while the canvas is shown."""
-        if self._fit_pending and (not self._grid_on_screen or self.mode == "split"):
+        if self._fit_pending and (not self._grid_on_screen or self._split_shown):
             self._fit_pending = False
             self._fit_canvas()
 

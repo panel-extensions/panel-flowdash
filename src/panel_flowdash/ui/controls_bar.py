@@ -607,13 +607,12 @@ class ControlsBar(Viewer):
     def hold(self):
         """Keep the grid where it is placed until the block ends, whatever the sidebar holds meanwhile.
 
-        Loading a dashboard empties the sidebar and fills it again. Moving the
-        grid out of the sidebar's row and back inside one held Bokeh patch
-        keeps only the last children of each, so the browser never gets the
-        grid model the first move created and drops the whole patch
-        ("reference ... isn't known"), leaving the previous dashboard on
-        screen. :meth:`layout` places the grid for the sidebar as it is once
-        the last hold ends.
+        Loading a dashboard empties the sidebar and fills it again. When that
+        moved the grid out of the sidebar's row and back inside one held Bokeh
+        patch, the patch referenced a TileGrid id the browser had never
+        received, so it was dropped ("reference ... isn't known") and the
+        previous dashboard stayed on screen. :meth:`layout` places the grid for
+        the sidebar as it is once the last hold ends.
         """
         self._holds += 1
         try:

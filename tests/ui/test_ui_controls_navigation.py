@@ -2,7 +2,6 @@
 
 import panel_material_ui as pmui
 import pytest
-from panel.tests.util import wait_until
 
 from panel_flowdash import DashboardItem, MemoryDashboardStore, register
 from panel_flowdash.app import FlowDashApp
@@ -112,4 +111,4 @@ def test_controls_show_after_every_move_between_dashboards(page, mode):
             page.get_by_text(target, exact=True).last.click()
         _expect_controls(page, target)
         current = target
-    wait_until(lambda: not errors, page, timeout=1000)
+    assert errors == []
