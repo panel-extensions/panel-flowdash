@@ -89,17 +89,7 @@ class PhoneQuery(JSComponent):
 
     phone = param.Boolean(default=False, doc="Whether the window is narrower than the breakpoint.")
 
-    _esm = """
-    export function render({ model }) {
-      const query = window.matchMedia(`(max-width: ${model.breakpoint - 0.05}px)`)
-      const sync = () => {
-        if (model.phone !== query.matches) { model.phone = query.matches }
-      }
-      sync()
-      query.addEventListener("change", sync)
-      model.on("remove", () => query.removeEventListener("change", sync))
-    }
-    """
+    _esm = "dashboard_bar.js"
 
 
 # A button's label sets its line height. Without the label the icon keeps that

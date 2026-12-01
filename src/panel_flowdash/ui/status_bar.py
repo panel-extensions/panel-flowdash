@@ -38,32 +38,7 @@ class CanvasShortcuts(JSComponent):
         self._on_key = on_key
         super().__init__(**params)
 
-    _esm = """
-    function isEditable(el) {
-      if (!el) return false;
-      const tag = (el.tagName || "").toUpperCase();
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
-      if (el.isContentEditable) return true;
-      if (el.closest && el.closest(".ace_editor")) return true;
-      return false;
-    }
-
-    export function render({ el, model }) {
-      el.style.display = "none";
-      const onKeyDown = (ev) => {
-        if (!model.active || ev.ctrlKey || ev.metaKey || ev.altKey) return;
-        const path = ev.composedPath ? ev.composedPath() : [ev.target];
-        if (path.some(isEditable)) return;
-        const key = (ev.key || "").toLowerCase();
-        if (key === "p" || key === "c") {
-          ev.preventDefault();
-          model.send_msg({ key });
-        }
-      };
-      window.addEventListener("keydown", onKeyDown);
-      return () => window.removeEventListener("keydown", onKeyDown);
-    }
-    """
+    _esm = "status_bar.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_key) and isinstance(data, dict) and data.get("key"):

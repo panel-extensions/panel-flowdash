@@ -238,39 +238,7 @@ class LocalPreference(JSComponent):
         default=None, allow_None=True, doc="Width of the browser window in pixels."
     )
 
-    _esm = """
-    export function render({ model }) {
-      function read() {
-        try {
-          const value = window.localStorage.getItem(model.key)
-          if (value != null || !model.legacy_key) { return value }
-          const legacy = window.localStorage.getItem(model.legacy_key)
-          if (legacy != null) { window.localStorage.setItem(model.key, legacy) }
-          return legacy
-        } catch (e) { return null }
-      }
-      function write() {
-        if (model.value == null) { return }
-        try { window.localStorage.setItem(model.key, model.value) } catch (e) {}
-      }
-      function measure() {
-        if (model.window_width !== window.innerWidth) { model.window_width = window.innerWidth }
-      }
-      let timer = null
-      function onResize() {
-        clearTimeout(timer)
-        timer = setTimeout(measure, 150)
-      }
-      measure()
-      model.send_msg({type: "load", value: read()})
-      model.on("value", write)
-      window.addEventListener("resize", onResize)
-      model.on("remove", () => {
-        clearTimeout(timer)
-        window.removeEventListener("resize", onResize)
-      })
-    }
-    """
+    _esm = "split_view_local_preference.js"
 
     def __init__(self, on_load: t.Callable[[str | None], None] | None = None, **params):
         params.setdefault("height", 0)
@@ -301,53 +269,7 @@ class SplitEvents(JSComponent):
         default=[], item_type=(int, float), doc="Width and height of the canvas pane in pixels."
     )
 
-    _esm = """
-    export function render({ model, el }) {
-      let timer = null
-      function report() {
-        clearTimeout(timer)
-        timer = setTimeout(() => {
-          if (model.active) { model.send_msg({type: "resize"}) }
-        }, 200)
-      }
-      const observer = new ResizeObserver(([entry]) => {
-        if (entry.contentRect.width) {
-          observer.disconnect()
-          report()
-        }
-      })
-      observer.observe(el)
-      // The component sits in the pane's Column, whose host is as large as the pane.
-      const pane = el.getRootNode()?.host?.getRootNode()?.host
-      let sizeTimer = null
-      const sizeObserver = new ResizeObserver(([entry]) => {
-        clearTimeout(sizeTimer)
-        sizeTimer = setTimeout(() => {
-          const size = [Math.round(entry.contentRect.width), Math.round(entry.contentRect.height)]
-          if (size[0] && (size[0] !== model.pane_size[0] || size[1] !== model.pane_size[1])) {
-            model.pane_size = size
-          }
-        }, 100)
-      })
-      if (pane) { sizeObserver.observe(pane) }
-      // The grid and the splitter dispatch resize events of their own, at an unchanged width.
-      let windowWidth = window.innerWidth
-      function onWindowResize() {
-        if (window.innerWidth !== windowWidth) {
-          windowWidth = window.innerWidth
-          report()
-        }
-      }
-      window.addEventListener("resize", onWindowResize)
-      model.on("remove", () => {
-        clearTimeout(timer)
-        clearTimeout(sizeTimer)
-        observer.disconnect()
-        sizeObserver.disconnect()
-        window.removeEventListener("resize", onWindowResize)
-      })
-    }
-    """
+    _esm = "split_view_split_events.js"
 
     def __init__(self, on_resize: t.Callable[[], None] | None = None, **params):
         params.setdefault("height", 0)
