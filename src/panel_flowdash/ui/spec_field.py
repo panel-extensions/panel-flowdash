@@ -139,7 +139,7 @@ class AceGoto(JSComponent):
         for the same line apart.""",
     )
 
-    _esm = "spec_field.js"
+    _esm = "spec_field_ace_goto.js"
 
 
 def _css_name(key: str) -> str:

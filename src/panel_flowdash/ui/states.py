@@ -609,7 +609,7 @@ class LeavePageGuard(JSComponent):
 
     active = param.Boolean(default=False, doc="Whether leaving the page asks first.")
 
-    _esm = "states.js"
+    _esm = "states_leave_page_guard.js"
 
     def __init__(self, **params):
         params.setdefault("height", 0)

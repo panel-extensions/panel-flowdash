@@ -412,7 +412,7 @@ class CardBridge(JSComponent):
         self._on_action = on_action
         super().__init__(**params)
 
-    _esm = "node_card.js"
+    _esm = "node_card_card_bridge.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_action) and isinstance(data, dict):

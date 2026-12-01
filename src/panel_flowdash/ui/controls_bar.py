@@ -57,7 +57,7 @@ class NarrowQuery(PhoneQuery):
 
     open = param.Boolean(default=False, doc="Whether the sidebar is open.")
 
-    _esm = "controls_bar.js"
+    _esm = "controls_bar_narrow_query.js"
 
     def focus_toggle(self):
         """Focus the sidebar's toggle once it shows, as the one pressed hides on its click."""

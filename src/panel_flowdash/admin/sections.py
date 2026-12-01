@@ -491,7 +491,7 @@ class FontLoader(JSComponent):
 
     href = param.String(default=None, allow_None=True)
 
-    _esm = "sections.js"
+    _esm = "sections_font_loader.js"
 
 
 # ---------------------------------------------------------------------------

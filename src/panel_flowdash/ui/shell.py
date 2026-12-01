@@ -114,7 +114,7 @@ class RailMenuObserver(JSComponent):
         doc="True while the viewport matches the narrow-screen drawer breakpoint.",
     )
 
-    _esm = "shell.js"
+    _esm = "shell_rail_menu_observer.js"
 
     def __init__(self, on_open: t.Callable[[str], None], **params):
         params.setdefault("observer_id", uuid.uuid4().hex)

@@ -38,7 +38,7 @@ class CanvasShortcuts(JSComponent):
         self._on_key = on_key
         super().__init__(**params)
 
-    _esm = "status_bar.js"
+    _esm = "status_bar_canvas_shortcuts.js"
 
     def _handle_msg(self, data: t.Any) -> None:
         if callable(self._on_key) and isinstance(data, dict) and data.get("key"):

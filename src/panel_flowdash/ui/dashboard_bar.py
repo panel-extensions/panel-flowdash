@@ -89,7 +89,7 @@ class PhoneQuery(JSComponent):
 
     phone = param.Boolean(default=False, doc="Whether the window is narrower than the breakpoint.")
 
-    _esm = "dashboard_bar.js"
+    _esm = "dashboard_bar_phone_query.js"
 
 
 # A button's label sets its line height. Without the label the icon keeps that

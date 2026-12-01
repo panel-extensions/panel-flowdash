@@ -278,7 +278,7 @@ class ReportContents(JSComponent):
 
     variant = param.Selector(default="list", objects=["list", "chip"])
 
-    _esm = "report_view.js"
+    _esm = "report_view_report_contents.js"
 
     _stylesheets: t.ClassVar[list[str]] = [
         """

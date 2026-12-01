@@ -252,7 +252,7 @@ class ViewFrame(JSComponent):
     # Charts sized to the container leave room for their axes inside the padding.
     _stylesheets: t.ClassVar[list[str]] = [":host { padding: 8px 12px; box-sizing: border-box; }"]
 
-    _esm = "code_panel.js"
+    _esm = "code_panel_view_frame.js"
 
 
 class CodePanel(Viewer):

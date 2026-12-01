@@ -407,7 +407,7 @@ class SearchShortcut(JSComponent):
 
     search = Child()
 
-    _esm = "palette.js"
+    _esm = "palette_search_shortcut.js"
 
 
 class ComponentPalette(Viewer):

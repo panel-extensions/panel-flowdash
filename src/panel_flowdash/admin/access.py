@@ -383,4 +383,4 @@ class AdminTokenExchange(JSComponent):
     def _log(self, msg: str, *args, level: str = "debug") -> None:
         super()._log(msg, *("<redacted>" for _ in args), level=level)
 
-    _esm = "access.js"
+    _esm = "access_admin_token_exchange.js"

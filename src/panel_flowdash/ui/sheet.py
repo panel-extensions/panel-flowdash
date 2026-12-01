@@ -45,7 +45,7 @@ class SheetLabel(JSComponent):
 
     label = param.String(doc="The sheet's accessible name, its visible title.")
 
-    _esm = "sheet.js"
+    _esm = "sheet_sheet_label.js"
 
 
 def bottom_sheet(title: str, css_class: str, height: str) -> tuple[pmui.Drawer, pn.Column]:

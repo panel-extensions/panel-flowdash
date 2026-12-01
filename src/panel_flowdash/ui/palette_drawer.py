@@ -66,7 +66,7 @@ class PaletteFoldBridge(JSComponent):
         default=0, doc="Bumped to label the buttons again, e.g. after they were rendered anew."
     )
 
-    _esm = "palette_drawer.js"
+    _esm = "palette_drawer_palette_fold_bridge.js"
 
     def __init__(self, on_open: Callable[[], None] | None = None, **params):
         params.setdefault("width", 0)
