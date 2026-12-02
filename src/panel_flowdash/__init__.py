@@ -68,7 +68,13 @@ from panel_flowdash.port_types import (
     port_types_compatible,
     register_port_type,
 )
-from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, panel_app, register
+from panel_flowdash.registry import (
+    PanelAppMetadata,
+    Registration,
+    RegistryEntry,
+    panel_app,
+    register,
+)
 from panel_flowdash.selection import (
     SELECTION_TYPE,
     Predicate,
@@ -139,6 +145,7 @@ __all__: list[str] = [
     "Predicate",
     "PreviewCaller",
     "Provenance",
+    "Registration",
     "RegistryEntry",
     "Selection",
     "SelectionLink",

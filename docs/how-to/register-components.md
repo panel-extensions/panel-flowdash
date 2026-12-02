@@ -84,6 +84,12 @@ invalid argument reads `Revenue by region: framed must be ...`, and a
 `param.Parameterized` class that is not a `Viewer` is named by its title
 rather than by a generated class name.
 
+The project's source scan only finds modules whose classes or functions carry
+an `@register(...)` decorator, so a module in a project section folder that
+registers its classes through a factory is skipped without a warning. Export
+factory-built classes from a [component library](#components-from-an-installed-library)
+instead, for example a mapping named as `"my_library:COMPONENTS"`.
+
 ---
 
 ## The component palette

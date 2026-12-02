@@ -34,6 +34,11 @@ class TestRecord:
         assert registration.record.tags == ["view"]
 
     def test_applying_it_attaches_the_same_record(self):
+        registration = register(page=False, component=True, title="Sales chart")
+        chart = registration(type("C0", (Viewer,), {"__panel__": lambda self: None}))
+        assert PanelAppMetadata.from_app(chart) is registration.record
+
+    def test_a_factory_reads_the_record_while_it_builds_the_class(self):
         chart = make_chart({"name": "C1", "title": "Sales chart", "columns": ["region"]})
         assert PanelAppMetadata.from_app(chart).title == "Sales chart"
         assert chart.__doc__ == "Sales chart, tagged view."
@@ -70,10 +75,16 @@ class TestRefusalsUseTheTitle:
         registration = register(page=False, component=True, title="Revenue by region")
         cls = type("C3", (param.Parameterized,), {})
         with pytest.raises(
-            TypeError, match=r"^'Revenue by region' is a param.Parameterized"
+            TypeError, match=r"^Revenue by region: this is a param.Parameterized"
         ) as info:
             registration(cls)
         assert "C3" not in str(info.value)
+
+    def test_a_hand_attached_component_is_named_by_its_title(self):
+        cls = type("C5", (param.Parameterized,), {})
+        cls.__panel_app_metadata__ = {"component": True, "title": "Revenue by region"}
+        with pytest.raises(TypeError, match=r"^Revenue by region: this is a param.Parameterized"):
+            RegistryEntry.from_app(cls)
 
     def test_a_refused_argument_is_named_by_the_title(self):
         with pytest.raises(TypeError, match=r"^Revenue by region: framed must be"):

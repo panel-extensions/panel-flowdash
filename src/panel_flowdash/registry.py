@@ -178,7 +178,7 @@ def register(
     deny_users: list[str] | None = None,
     deny_groups: list[str] | None = None,
     authorize: Callable | None = None,
-):
+) -> Registration:
     """Metadata-only decorator for app exports.
 
     Annotates an app object/callable without altering runtime behavior.
@@ -378,8 +378,9 @@ def _check_component_class(app: Any, title: str | None = None) -> None:
     from panel.viewable import Viewable, Viewer
 
     if issubclass(app, param.Parameterized) and not issubclass(app, (Viewer, Viewable)):
+        name = f"{title}: this" if title else app.__qualname__
         raise TypeError(
-            f"{repr(title) if title else app.__qualname__} is a param.Parameterized class, which cannot be a "
+            f"{name} is a param.Parameterized class, which cannot be a "
             "component: its parameters would not become input ports. Subclass "
             "panel.viewable.Viewer instead, with a __panel__ method returning the "
             "component's view."
