@@ -16,7 +16,7 @@ This:
 1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
-4. Creates a `AssetStore` at `my_project/dashboards.db`
+4. Creates a `AssetStore` at `my_project/assets.db`
 5. Serves the app on `http://0.0.0.0:5006`
 
 The landing page lists the saved dashboards you can open as cards, each with a
@@ -47,7 +47,7 @@ flowdash serve <directory> [options]
 | `--nav-variant` | `rail` | How navigation is rendered: `rail`, `left`, `right` or `menubar`. See [Navigation](#navigation). |
 | `--package` | none | Serve the project as this importable package, naming modules `<package>.<Section>.<name>` instead of adding the directory to `sys.path`. See [Serving a package](#serving-a-package). |
 | `--project` | `flowdash.yaml` | The project file whose sections configure the app. Without it FlowDash reads `flowdash.yaml` in the project directory. See [Project File](../reference/project-file.md). |
-| `--db-path` | `<dir>/dashboards.db` | Path to the SQLite database. Conflicts with a `store` defined in the project. |
+| `--db-path` | `<dir>/assets.db` | Path to the SQLite database. Conflicts with a `store` defined in the project. |
 | `--warm` | off | Import all modules at startup instead of lazily on first visit. |
 | `--dev` | off | Enable autoreload for development. |
 | `--admin` | off | Enable the Panel admin interface. |
@@ -149,7 +149,7 @@ browses lands on Browse. Without a project directory the choice is kept only
 while the server runs. `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
-at `/dash/<id>`, where the question is asked. Two hooks fill the page; without
+at `/asset/<id>`, where the question is asked. Two hooks fill the page; without
 them it shows no chips and no suggestions:
 
 ```python
@@ -568,7 +568,7 @@ switching to edit mode or to another page leaves it.
 
 Browsers only grant full screen in response to a click or key press, so a link
 cannot open it. Add `?kiosk=1` to a dashboard's URL, for example
-`/dash/<id>?kiosk=1`, to open it in the same layout covering the browser
+`/asset/<id>?kiosk=1`, to open it in the same layout covering the browser
 window, which is what a wall display running the browser in its own kiosk
 mode needs. <kbd>F</kbd> then switches to real full screen, and
 <kbd>Esc</kbd> or the exit button returns to the normal page.
@@ -668,7 +668,7 @@ those endpoints and cannot reload them directly.
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
 Home and before Browse. It lists the signed-in person's chats, newest first
 with when each last changed, and links to `/chats`, which lists them with
-Rename and Delete. A chat opens at `/dash/<id>` on the Explore view. Chats are
+Rename and Delete. A chat opens at `/asset/<id>` on the Explore view. Chats are
 private to their owner and never shared, see
 [Chats](persist-dashboards.md#chats). The section is off by default, so plain
 FlowDash shows no Chats entry.
@@ -698,9 +698,9 @@ def configure_layout(app, content, route):
     Called on every navigation with:
       app     - the FlowDashApp instance (set app.sidebar / app.contextbar)
       content - the resolved view for this route (page, editor, gallery or launcher)
-      route   - the current pathname, e.g. "/", "/components", "/dash/<id>"
+      route   - the current pathname, e.g. "/", "/components", "/asset/<id>"
     """
-    if route.startswith("/dash/"):
+    if route.startswith("/asset/"):
         app.sidebar = [pmui.Typography("Dashboard tools", variant="overline")]
         app.contextbar = []
     else:
@@ -721,7 +721,7 @@ in the contextbar is there when the user wants it rather than taking space on
 every page. Set `app.contextbar_open` in the hook only to open it deliberately.
 
 The `route` argument distinguishes the built-in routes (`/` for the launcher,
-`/components` for the component gallery, `/dash/<id>` for a saved dashboard) from page
+`/components` for the component gallery, `/asset/<id>` for a saved dashboard) from page
 routes (`/<Section>/<name>`). Use `content` when the sidebar needs to reach into
 the rendered view itself.
 

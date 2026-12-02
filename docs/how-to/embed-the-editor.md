@@ -130,7 +130,7 @@ want in tests.
 ```python
 from panel_flowdash import FlowDash, MemoryAssetStore
 
-editor = FlowDash(components, store="dashboards.db", user="alice")
+editor = FlowDash(components, store="assets.db", user="alice")
 editor = FlowDash(components, store=MemoryAssetStore())
 ```
 
@@ -177,7 +177,7 @@ Three params control what the user sees:
 So a read-only dashboard viewer is just:
 
 ```python
-FlowDash(components, store="dashboards.db", dashboard="Sales Overview", editable=False)
+FlowDash(components, store="assets.db", dashboard="Sales Overview", editable=False)
 ```
 
 Passing `dashboard=` at construction loads it immediately, either as a
@@ -211,7 +211,7 @@ On the wiring canvas, clicking a port opens a popup with the value it currently 
 
 ```python
 editor = FlowDash(
-    components, store="dashboards.db", dashboard="Sales Overview", editable=False, inspect_outputs=True
+    components, store="assets.db", dashboard="Sales Overview", editable=False, inspect_outputs=True
 )
 ```
 
@@ -366,7 +366,7 @@ from panel_flowdash.app import FlowDashApp
 
 app = FlowDashApp(
     project_dir="my_project",
-    store=AssetStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/assets.db"),
     editor_options={"value_repr": summarize, "popup_trigger": "hover"},
 )
 ```
@@ -403,7 +403,7 @@ class MyFlowDash(FlowDash):
 
 app = FlowDashApp(
     project_dir="my_project",
-    store=AssetStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/assets.db"),
     editor_class=MyFlowDash,
 )
 ```

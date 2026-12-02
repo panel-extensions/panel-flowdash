@@ -175,7 +175,7 @@ from panel_flowdash.app import FlowDashApp
 editor = FlowDash(components, propagate_failures=True)
 app = FlowDashApp(
     project_dir="my_project",
-    store=AssetStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/assets.db"),
     propagate_failures=True,
 )
 ```

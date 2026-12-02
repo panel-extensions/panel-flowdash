@@ -43,7 +43,7 @@ the setting, so it never marks the dashboard as changed (see
 [Previewing a component on the canvas](register-components.md#previewing-a-component-on-the-canvas)).
 
 ```python
-editor = FlowDash(components, store="dashboards.db")
+editor = FlowDash(components, store="assets.db")
 editor.load("sales")
 editor.settings.refresh_period  # 30.0, if the saved dashboard sets it
 editor.settings.refresh_period = 10  # marks the dashboard as having unsaved changes
@@ -103,7 +103,7 @@ class SalesSettings(DashboardSettings):
 editor = FlowDash(components, settings_class=SalesSettings)
 app = FlowDashApp(
     project_dir="my_project",
-    store=AssetStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/assets.db"),
     settings_class=SalesSettings,
 )
 ```

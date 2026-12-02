@@ -511,7 +511,7 @@ editor's rights:
 from panel_flowdash import FlowDash
 from panel_flowdash.agent import DashboardOps
 
-editor = FlowDash("my_project/", store="dashboards.db", user="alice")
+editor = FlowDash("my_project/", store="assets.db", user="alice")
 ops = DashboardOps(editor)
 # Refuses while the editor has unsaved changes, unless discard=True.
 ops.open_dashboard("wind-overview")

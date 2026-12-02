@@ -132,9 +132,9 @@ components:
     approval: true
 ```
 
-The admin view's Dashboards page works on the dashboard store rather than
-the project file: it lists every dashboard with its owner, history and
-access, and lets admins share, change the owner of, download, prune the
+The admin view's Assets page works on the asset store rather than the
+project file: it lists every dashboard (or, with its Kind filter, every
+chat, or both) with its owner, history and access, and lets admins share, change the owner of, download, prune the
 history of and delete several at once. Each of these asks for
 confirmation, checks again that the caller is an admin, and is noted with
 who made it and when in the admin log in `.flowdash/usage.json`, which

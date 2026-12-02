@@ -109,7 +109,7 @@ can do from code.
 1. `build_registry()` imports each module and extracts `@register` metadata.
 2. `build_component_specs()` creates typed port definitions for each component.
 3. `DataflowGraph` manages wiring between component node states.
-4. `AssetStore` persists the layout to `my_project/dashboards.db`.
+4. `AssetStore` persists the layout to `my_project/assets.db`.
 
 ## Next steps
 

@@ -234,7 +234,7 @@ its title or contents. A link to a dashboard that does not exist says so instead
 and suggests accessible dashboards with a similar title or id. With
 `JSONFolderAssetStore`, whose ids are derived from titles and so can be
 guessed, a dashboard you may not see gets that same not-found page, so trying
-`/dash/<some-title>` does not reveal whether such a dashboard exists or who owns
+`/asset/<some-title>` does not reveal whether such a dashboard exists or who owns
 it. The same goes in any store for a dashboard saved under an id you chose
 yourself, such as the slugs an example seeds its dashboards under, rather than
 one the store made. A custom store whose ids can be guessed opts into this by

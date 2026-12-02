@@ -1,7 +1,9 @@
 # Persist Dashboards
 
 FlowDash stores dashboard configurations: which components are placed, how they
-are connected, and their grid layout. A store handles all CRUD operations.
+are connected, and their grid layout. Dashboards and chats are both *assets*,
+one stored model (`AssetModel`) told apart by its `kind`, kept in an asset
+store. A store handles all CRUD operations.
 Three backends are provided: `AssetStore` (SQLite, the default),
 `JSONFolderAssetStore` (one JSON file per dashboard) and
 `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
@@ -14,7 +16,7 @@ implement `BaseAssetStore`, so you can also bring your own.
 ```python
 from panel_flowdash import AssetStore
 
-store = AssetStore("path/to/dashboards.db")
+store = AssetStore("path/to/assets.db")
 ```
 
 The database file is created automatically with the required schema. WAL mode
@@ -24,6 +26,18 @@ thread and closes the connections of threads that have exited; call
 building the store (`flowdash serve --num-procs`) is safe: each process opens
 its own connections and never closes the ones it inherited. A row that cannot be decoded is
 skipped and logged once instead of breaking the listing.
+
+### Stores from before the rename
+
+Stores written before dashboards became assets open as they are and are
+migrated in place. `AssetStore` renames the `dashboards` and
+`dashboard_history` tables and their `dashboard_id` columns to `assets`,
+`asset_history` and `asset_id` in one transaction when it opens the database.
+`JSONFolderAssetStore` reads files with either `dashboard_id` or `asset_id`
+and writes `asset_id` the first time it writes a file, so a read-only folder
+is never changed. `flowdash serve` keeps using a project's `dashboards.db`
+when there is no `assets.db`. Stored model version 3 files, written by
+0.1.0rc2 and earlier, still load.
 
 ---
 
@@ -42,11 +56,11 @@ hand. The folder is scanned on every request, so files added or changed outside
 the application appear without a restart. Only files whose size, modification
 time or inode changed since the last listing are parsed again, so the models a
 listing returns are shared with that cache and should be treated as read-only;
-`load_dashboard` and `load_for_access` return a private copy.
+`load_asset` and `load_for_access` return a private copy.
 
 Dashboards created through the store get an id derived from their title
 (`Sales Overview` becomes `sales-overview`, then `sales-overview-2`), which keeps
-file names and `/dash/<id>` URLs readable. Ids must be usable as file names:
+file names and `/asset/<id>` URLs readable. Ids must be usable as file names:
 letters, digits, `.`, `_` and `-`, starting with a letter or digit.
 
 A file that cannot be parsed (invalid JSON or UTF-8, nesting too deep to decode,
@@ -336,7 +350,7 @@ Returns every stored dashboard regardless of owner, ordered by most recently
 updated, without any access check; `kind` keeps only one kind, and by default
 both are returned. Use `store.list_accessible(identity)` for the dashboards a
 user may open, which also leaves chats out unless given `kind`. Some stores return shared, cached models, so
-load a dashboard with `load_dashboard` before changing it. A custom store
+load a dashboard with `load_asset` before changing it. A custom store
 implements `_all_assets()`, which `all_assets()` and the other listings
 call.
 
@@ -372,7 +386,7 @@ Returns `True` if a dashboard was deleted, `False` if not found.
 
 Every stored dashboard has a `revision`, a number the store increments on each
 save. A model loaded from a store carries the revision it was loaded at, and
-`save_dashboard` only writes it if that is still the stored revision. Otherwise
+`save_asset` only writes it if that is still the stored revision. Otherwise
 another session saved the dashboard in the meantime, and the store raises
 `AssetConflictError` (a `AssetStoreError`) without writing anything.
 The check and the write are one atomic step in every built-in store, also when
@@ -435,8 +449,8 @@ permission.
 
 A store of your own can turn down a request, for example a duplicate title, a
 name the backend cannot hold or a user without write access, by raising
-`AssetStoreError` from `create_dashboard`, `save_dashboard`,
-`rename_dashboard`, `delete_dashboard` or `set_permission`:
+`AssetStoreError` from `create_asset`, `save_asset`,
+`rename_asset`, `delete_asset` or `set_permission`:
 
 ```python
 from panel_flowdash import AssetStoreError, MemoryAssetStore
@@ -446,13 +460,13 @@ class UniqueTitleStore(MemoryAssetStore):
     def create_asset(self, user_id, title):
         if any(m.title == title for m in self.all_assets()):
             raise AssetStoreError(f'A dashboard called "{title}" already exists.')
-        return super().create_dashboard(user_id, title)
+        return super().create_asset(user_id, title)
 ```
 
 The app shows the message to the user as written, logs it at `INFO` and leaves
 the open dashboard, canvas and menu as they were, so phrase it for an end user.
 The create and rename dialogs stay open with the message under the name field.
-Returning `False` from `rename_dashboard`, `delete_dashboard` or
+Returning `False` from `rename_asset`, `delete_asset` or
 `set_permission` is reported as a generic failure. Any other exception is
 treated as a bug or an infrastructure fault: it is logged with its traceback and
 the user sees a generic message such as "Could not save the dashboard. The error
@@ -515,4 +529,4 @@ Undo restores the dashboard's turns and node origins as they were at that versio
 
 The store keeps the history of each dashboard, so undo reaches edits of earlier sessions. When a dashboard is opened, undo steps back along the edits that made it as saved, never into edits that were undone or that a session made but did not save, also after an upgrade that changes how the dashboard's YAML reads. Undo waits while the assistant is working on a request. The history holds the dashboard YAML as its author saw it; when another person loads it, nodes they may not use are shown as restricted stand-ins, as in the YAML they download. Opening the assistant's drawer loads the stored history, so its History view lists the versions of earlier sessions right after a reload; when the dashboard reads differently from the latest stored version, e.g. because it was changed outside the editor, the dashboard as opened becomes a version then. Retention drops the oldest versions past `FlowDash.history_limit` (500 by default), those older than `FlowDash.history_max_days` (90 by default) and the oldest ones past about `FlowDash.history_max_bytes` of YAML (16 MB by default, always keeping the latest) when the history is first used after opening a dashboard, and a long session keeps the content of only about as many versions in memory; deleting a dashboard deletes its history. `history=False` turns it all off. In a `FlowDashApp`, set these through `editor_options`.
 
-`AssetStore` keeps the history in a `dashboard_history` table, which it adds to existing databases on open; `JSONFolderAssetStore` keeps one JSON Lines file per dashboard in a `.history` folder inside the dashboards folder, which you may want to leave out of version control; `MemoryAssetStore` keeps it in memory. The stored history starts with a `{"flowdash_history": 1}` record naming its format version, followed by panel-agents events (`ARTIFACT_PUBLISHED` per version, with the full YAML, and the runs around them) and a `FLOWDASH_SAVED` record per save; a release that finds a newer format version neither shows nor extends that history. A custom store keeps it by implementing `load_history`, `append_history`, `replace_history` and `delete_history`, overriding `rewrite_history` to read and write in one transaction when several sessions share it, and dropping the history in `delete_dashboard`; without them undo still works within a session. `editor.edit_history.state` is the panel-agents `RunState` holding the versions, for showing them in an `ArtifactView` or sharing with your own `AgentRunner`.
+`AssetStore` keeps the history in a `asset_history` table, which it adds to existing databases on open; `JSONFolderAssetStore` keeps one JSON Lines file per dashboard in a `.history` folder inside the dashboards folder, which you may want to leave out of version control; `MemoryAssetStore` keeps it in memory. The stored history starts with a `{"flowdash_history": 1}` record naming its format version, followed by panel-agents events (`ARTIFACT_PUBLISHED` per version, with the full YAML, and the runs around them) and a `FLOWDASH_SAVED` record per save; a release that finds a newer format version neither shows nor extends that history. A custom store keeps it by implementing `load_history`, `append_history`, `replace_history` and `delete_history`, overriding `rewrite_history` to read and write in one transaction when several sessions share it, and dropping the history in `delete_dashboard`; without them undo still works within a session. `editor.edit_history.state` is the panel-agents `RunState` holding the versions, for showing them in an `ArtifactView` or sharing with your own `AgentRunner`.
