@@ -110,7 +110,8 @@ Dashboards and chats are one stored model told apart by its `kind`, and their um
 | `DashboardModel`, `DashboardItem`, `DashboardEdge`, `DashboardTurn` | `AssetModel`, `AssetItem`, `AssetEdge`, `AssetTurn` |
 | `BaseDashboardStore`, `DashboardStore`, `MemoryDashboardStore`, `JSONFolderDashboardStore` | `BaseAssetStore`, `AssetStore`, `MemoryAssetStore`, `JSONFolderAssetStore` |
 | `DashboardStoreError`, `DashboardConflictError` | `AssetStoreError`, `AssetConflictError` |
-| `dashboard_id` (model field and keyword, `AssetConflictError` and `StarterContext` attribute) | `asset_id` |
+| `dashboard_id` (model field, `AssetConflictError` and `StarterContext` attribute, and keyword of every store method, `FlowDash.load`, `artifact_id_for` and `UsageLedger.opened`) | `asset_id` |
+| `UsageLedger.forget_dashboards(dashboard_ids=)` | `forget_dashboards(asset_ids=)` |
 | `save_dashboard`, `load_dashboard`, `create_dashboard`, `delete_dashboard`, `rename_dashboard` | `save_asset`, `load_asset`, `create_asset`, `delete_asset`, `rename_asset` |
 | `all_dashboards(kind=)`, `list_dashboards(user, kind=)`, `_all_dashboards` | `all_assets(kind=)`, `list_assets(user, kind=)`, `_all_assets` |
 | `/dash/<id>` | `/asset/<id>` |

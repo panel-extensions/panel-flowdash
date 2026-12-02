@@ -8,6 +8,7 @@ import panel_flowdash
 from panel_flowdash import asset_store, json_store, turns
 from panel_flowdash._deprecated import RENAMED_CLASSES, RENAMED_METHODS
 from panel_flowdash.agent.starters import StarterContext
+from panel_flowdash.ai import UsageLedger
 from panel_flowdash.asset_store import (
     AssetConflictError,
     AssetModel,
@@ -15,7 +16,9 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     MemoryAssetStore,
 )
-from panel_flowdash.auth import Identity
+from panel_flowdash.auth import Identity, Permission
+from panel_flowdash.editor import FlowDash
+from panel_flowdash.history import artifact_id_for
 from panel_flowdash.json_store import JSONFolderAssetStore
 
 
@@ -181,3 +184,66 @@ def test_a_store_overriding_the_new_names_is_reached_through_the_old_ones():
     with _deprecated("deprecated"):
         store.save_dashboard(AssetModel(asset_id="d", user_id="u", title="Fleet"))
     assert saved == ["Fleet"]
+
+
+_ID_KEYWORD_CALLS = {
+    "load_asset": lambda store, i: store.load_asset("u", dashboard_id=i),
+    "get_owner": lambda store, i: store.get_owner(dashboard_id=i),
+    "guessable_id": lambda store, i: store.guessable_id(dashboard_id=i),
+    "set_owner": lambda store, i: store.set_owner(dashboard_id=i, owner="v"),
+    "set_permission": lambda store, i: store.set_permission(
+        dashboard_id=i, permission=Permission()
+    ),
+    "append_history": lambda store, i: store.append_history(dashboard_id=i, record={"n": 1}),
+    "load_history": lambda store, i: store.load_history(dashboard_id=i),
+    "replace_history": lambda store, i: store.replace_history(dashboard_id=i, records=[]),
+    "rewrite_history": lambda store, i: store.rewrite_history(dashboard_id=i, rewrite=list),
+    "delete_history": lambda store, i: store.delete_history(dashboard_id=i),
+    "rename_asset": lambda store, i: store.rename_asset("u", dashboard_id=i, new_title="R"),
+    "delete_asset": lambda store, i: store.delete_asset("u", dashboard_id=i),
+}
+
+
+@pytest.mark.parametrize("method", sorted(_ID_KEYWORD_CALLS))
+def test_every_store_method_taking_an_id_accepts_the_old_keyword(store, method):
+    model = store.create_asset("u", "Fleet")
+    with _deprecated("dashboard_id argument is deprecated.*asset_id"):
+        result = _ID_KEYWORD_CALLS[method](store, model.asset_id)
+    if method == "load_asset":
+        assert result.title == "Fleet"
+    elif method == "get_owner":
+        assert result == "u"
+    elif method in ("rename_asset", "delete_asset"):
+        assert result is True
+
+
+def test_the_json_store_loads_by_the_old_keyword(tmp_path):
+    store = JSONFolderAssetStore(tmp_path)
+    model = store.create_asset("u", "Fleet")
+    with _deprecated("dashboard_id argument"):
+        assert store.load(dashboard_id=model.asset_id).title == "Fleet"
+
+
+def test_a_subclass_method_taking_an_id_accepts_the_old_keyword():
+    class Custom(MemoryAssetStore):
+        def get_owner(self, asset_id):
+            return f"owner of {asset_id}"
+
+    with _deprecated("dashboard_id argument"):
+        assert Custom().get_owner(dashboard_id="d") == "owner of d"
+
+
+def test_passing_both_the_old_and_new_keyword_is_refused():
+    with pytest.raises(TypeError, match="Pass asset_id only"):
+        MemoryAssetStore().get_owner(asset_id="d", dashboard_id="d")
+
+
+def test_the_public_functions_taking_an_id_accept_the_old_keyword(tmp_path):
+    with _deprecated("dashboard_id argument"):
+        assert artifact_id_for(dashboard_id="d") == artifact_id_for("d")
+    ledger = UsageLedger(tmp_path / "usage.json")
+    with _deprecated("dashboard_id argument"):
+        ledger.opened(dashboard_id="d")
+    with _deprecated("dashboard_ids argument.*asset_ids"):
+        ledger.forget_dashboards(dashboard_ids=["d"])
+    assert "dashboard_id" in FlowDash.load._flowdash_keywords

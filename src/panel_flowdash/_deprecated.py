@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import importlib
+import inspect
 import warnings
 from collections.abc import Callable
 from typing import Any
@@ -55,6 +56,28 @@ def renamed_kwarg(
     kwargs[new] = kwargs.pop(old)
 
 
+def accepts_old_keyword(old: str, new: str) -> Callable[[Callable], Callable]:
+    """Return a decorator letting a function taking *new* also accept the deprecated keyword *old*."""
+
+    def decorate(func: Callable) -> Callable:
+        if old in getattr(func, "_flowdash_keywords", ()):
+            return func
+
+        @functools.wraps(func)
+        def wrapper(*args, **kwargs):
+            if old in kwargs:
+                renamed_kwarg(kwargs, old, new)
+            return func(*args, **kwargs)
+
+        wrapper._flowdash_keywords = (*getattr(func, "_flowdash_keywords", ()), old)  # type: ignore[attr-defined]
+        return wrapper
+
+    return decorate
+
+
+accepts_dashboard_id = accepts_old_keyword("dashboard_id", "asset_id")
+
+
 def module_getattr(module: str, names: dict[str, str]) -> Callable[[str], Any]:
     """Return a module ``__getattr__`` resolving deprecated *names* (old to new) with a warning."""
 
@@ -76,12 +99,20 @@ def old_names(module_globals: dict[str, Any]) -> dict[str, str]:
 def add_legacy_methods(cls: type) -> None:
     """Keep a store class working with the method names stores had before the rename.
 
-    A subclass written against the old names overrides, say, ``save_dashboard``:
+    Every public method taking ``asset_id`` also accepts the deprecated
+    ``dashboard_id=`` keyword. A subclass written against the old names overrides, say, ``save_dashboard``:
     its override then also serves as ``save_asset``, which the app calls. For
     each new method the class implements itself, the old name is kept as a
     deprecated alias calling it.
     """
     own = cls.__dict__
+    for name, value in list(own.items()):
+        if (
+            not name.startswith("_")
+            and inspect.isfunction(value)
+            and "asset_id" in inspect.signature(value).parameters
+        ):
+            setattr(cls, name, accepts_dashboard_id(value))
     for old, new in RENAMED_METHODS.items():
         if old in own and not getattr(own[old], "_flowdash_alias", False) and new not in own:
             warn_renamed(f"{cls.__qualname__}.{old}", new, stacklevel=4)

@@ -43,6 +43,7 @@ from panel_agents import RunState
 from panel_tiles import TileGrid
 
 from panel_flowdash import auto_layout
+from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     AssetConflictError,
@@ -8721,7 +8722,7 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     def to_model(self, title: str | None = None) -> AssetModel:
-        """Serialize the current canvas into a :class:`AssetModel`.
+        """Serialize the current canvas into an :class:`AssetModel`.
 
         The returned model is detached from the editor, so this is the seam to
         use when persisting to something other than the configured store.
@@ -8815,7 +8816,7 @@ class FlowDash(Viewer):
         return model
 
     def load_model(self, model: AssetModel):
-        """Hydrate the canvas from a :class:`AssetModel`.
+        """Hydrate the canvas from an :class:`AssetModel`.
 
         Items and edges that cannot be restored, such as a component this editor
         does not offer or an edge whose port no longer exists, do not abort the
@@ -9160,6 +9161,7 @@ class FlowDash(Viewer):
             ids.append(item.instance_id)
         return ids
 
+    @accepts_dashboard_id
     def load(self, asset_id: str):
         """Load a dashboard from the configured store, by id or title."""
         if self.store is None:

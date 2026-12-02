@@ -53,6 +53,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from panel_flowdash._deprecated import accepts_dashboard_id, accepts_old_keyword
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing
 from panel_flowdash.secret_store import SecretError, check_secret, describe_secret, resolve_secret
 
@@ -667,6 +668,7 @@ class UsageLedger:
         people = self._locked_read().get("people")
         return dict(people) if isinstance(people, dict) else {}
 
+    @accepts_dashboard_id
     def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
         """Note that someone opened the dashboard *asset_id*.
 
@@ -714,6 +716,7 @@ class UsageLedger:
                 result[asset_id] = {"last_opened": stamp}
         return result
 
+    @accepts_old_keyword("dashboard_ids", "asset_ids")
     def forget_dashboards(self, asset_ids: t.Iterable[str]) -> None:
         """Drop what is noted about the dashboards *asset_ids*, e.g. once deleted."""
         ids = set(asset_ids)
