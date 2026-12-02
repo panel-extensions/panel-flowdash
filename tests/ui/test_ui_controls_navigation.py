@@ -72,7 +72,7 @@ def _serve_app(page, **params):
         "/": factory,
         "/browse": factory,
         "/dashboards": factory,
-        "/dash/[^/]+": factory,
+        "/asset/[^/]+": factory,
     }
     serve_component(page, routes)
 

@@ -64,5 +64,5 @@ def test_a_chat_shows_under_chats_and_not_on_the_launcher(page):
     expect(chat_list.get_by_text("just now")).to_be_visible()
 
     chat_list.get_by_text("Turbine growth", exact=True).click()
-    wait_until(lambda: urlparse(page.url).path == f"/dash/{chat.asset_id}", page, timeout=10000)
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{chat.asset_id}", page, timeout=10000)
     expect(page.locator(".flowdash-explore")).to_be_visible()

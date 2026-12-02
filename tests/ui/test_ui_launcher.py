@@ -132,7 +132,7 @@ def test_card_opens_dashboard(page, tmp_path):
 
     _cards(page).get_by_text("Sales", exact=True).click()
 
-    wait_until(lambda: page.url.endswith(f"/dash/{model.asset_id}"), page)
+    wait_until(lambda: page.url.endswith(f"/asset/{model.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)
     # The breadcrumb switcher is created by the click and renamed by the load.
@@ -237,6 +237,6 @@ def test_import_a_file(page, tmp_path):
 
     wait_until(lambda: [m.title for m in store.list_assets(_user())] == ["Imported"], page)
     (stored,) = store.list_assets(_user())
-    wait_until(lambda: page.url.endswith(f"/dash/{stored.asset_id}"), page)
+    wait_until(lambda: page.url.endswith(f"/asset/{stored.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)

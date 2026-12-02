@@ -54,7 +54,7 @@ def _ask_for_a_note(page, apps=None):
         toolsets=[dashboard_toolset()],
     )
     apps = [] if apps is None else apps
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))

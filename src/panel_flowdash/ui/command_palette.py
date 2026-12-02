@@ -557,7 +557,7 @@ class CommandPaletteController:
     def run(self, command: str):
         """Run the item or shortcut with id *command*, if it applies now."""
         # The app module imports this one, so its route constants are imported here.
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         kind, _, value = command.partition(":")
         if kind == "shortcut" and value == "deselect":
@@ -574,7 +574,7 @@ class CommandPaletteController:
             ):
                 self._run_action(value)
         elif kind == "dashboard":
-            self._navigate(f"{DASH_ROUTE_PREFIX}{value}")
+            self._navigate(f"{ASSET_ROUTE_PREFIX}{value}")
         elif kind == "component":
             self._run_component(value)
         elif kind == "preset":

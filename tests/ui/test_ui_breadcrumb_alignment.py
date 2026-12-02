@@ -47,7 +47,9 @@ def _serve(page, title, width, scheme, header_layout):
             header_layout=header_layout,
         )
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 

@@ -1,0 +1,49 @@
+import panel as pn
+import param
+import pytest
+from bokeh.document import Document
+from panel.io.state import set_curdoc
+
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, FlowDashApp
+
+
+class _Location(param.Parameterized):
+    pathname = param.String(default="/")
+    search = param.String(default="")
+
+
+@pytest.fixture
+def location():
+    with set_curdoc(Document()):
+        previous, pn.state._location = pn.state._location, _Location()
+        try:
+            yield pn.state.location
+        finally:
+            pn.state._location = previous
+
+
+def test_both_routes_are_served(tmp_path):
+    routes = FlowDashApp.build_routes(project_dir=tmp_path, store=MemoryAssetStore())
+    assert f"{ASSET_ROUTE_PREFIX}[^/]+" in routes
+    assert f"{DASH_ROUTE_PREFIX}[^/]+" in routes
+
+
+async def test_an_old_dash_link_opens_the_asset_at_its_new_route(tmp_path, location):
+    store = MemoryAssetStore()
+    app = FlowDashApp(project_dir=tmp_path, store=store)
+    model = store.create_asset(app._user_id, "Fleet")
+    location.pathname = f"/dash/{model.asset_id}"
+    await app._load_page_layout()
+    assert location.pathname == f"/asset/{model.asset_id}"
+    assert app._current_dashboard.asset_id == model.asset_id
+
+
+async def test_the_sidebar_links_use_the_asset_route(tmp_path, location):
+    store = MemoryAssetStore()
+    app = FlowDashApp(project_dir=tmp_path, store=store)
+    model = store.create_asset(app._user_id, "Fleet")
+    paths = [
+        item["path"] for item in app._get_dashboard_menu_items() if item["path"].startswith("/")
+    ]
+    assert paths == [f"/asset/{model.asset_id}"]

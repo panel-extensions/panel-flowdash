@@ -44,12 +44,12 @@ def test_launcher_view_edit_and_back(page):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/": factory, "/components": factory, "/dash/[^/]+": factory})
+    serve_component(page, {"/": factory, "/components": factory, "/asset/[^/]+": factory})
 
     card = page.locator(".flowdash-dashboard-card")
     expect(card).to_have_count(1)
     card.get_by_text("Plant", exact=True).click()
-    wait_until(lambda: urlparse(page.url).path == f"/dash/{asset_id}", page)
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{asset_id}", page)
     expect(page.get_by_text("chart", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(0)
 

@@ -38,7 +38,7 @@ def test_reverting_from_the_drawer_restores_the_canvas(page):
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -76,7 +76,7 @@ def test_the_history_is_there_after_a_reload_and_reverts(page):
     apps = []
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=agent)
 
     page.get_by_role("button", name="Done").wait_for()
     open_assistant(page)
@@ -113,7 +113,7 @@ def test_a_history_of_a_newer_format_is_named_in_the_drawer(page):
     store, (dash,) = _store_with("Plant")
     store.append_history(dash, {"flowdash_history": 99})
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/dash/{dash}?edit=true", agent=agent)
+    _serve_app(page, store, f"/asset/{dash}?edit=true", agent=agent)
     page.get_by_role("button", name="Done").wait_for()
     open_assistant(page)
     expect(page.get_by_text("History was written by a newer FlowDash")).to_be_visible(
@@ -135,7 +135,7 @@ def test_a_refused_revert_says_why_and_stops_spinning(page, monkeypatch):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))
@@ -202,7 +202,7 @@ def wind_app(page, tmp_path, monkeypatch):
         )
         return apps[-1]
 
-    serve_component(page, {"/": app, "/dash/[^/]+": app}, suffix="/dash/wind-overview?edit=true")
+    serve_component(page, {"/": app, "/asset/[^/]+": app}, suffix="/asset/wind-overview?edit=true")
     page.get_by_role("button", name="Done").wait_for(timeout=EXAMPLE_LOAD_TIMEOUT)
     yield apps
     for name in list(sys.modules):
@@ -281,7 +281,7 @@ def test_escape_does_not_dismiss_the_overwrite_question(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, editor_options={"history": False})
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, editor_options={"history": False})
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -326,7 +326,7 @@ def test_replacing_the_overwrite_question_cancels_the_apply(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, editor_options={"history": False})
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, editor_options={"history": False})
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)

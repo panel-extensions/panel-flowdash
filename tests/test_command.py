@@ -390,7 +390,7 @@ class TestFlowDashApp:
 
         assert "/" in routes
         assert "/components" in routes
-        assert "/dash/[^/]+" in routes
+        assert "/asset/[^/]+" in routes
         assert "/Analytics/page" in routes
 
     async def test_db_defaults_to_project_dir(self, tmp_path):

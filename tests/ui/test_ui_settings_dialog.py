@@ -51,7 +51,7 @@ def _serve_edit(page, tmp_path, store, dashboard, suffix=None):
         tmp_path, registry=REGISTRY, store=store, auth_config=AUTH, notifications=False
     )
     if suffix is None:
-        suffix = f"/dash/{dashboard.asset_id}?edit=true"
+        suffix = f"/asset/{dashboard.asset_id}?edit=true"
     serve_component(page, routes, suffix=suffix)
     return RecordingApp.instances
 
@@ -113,7 +113,7 @@ def test_roles_and_the_everyone_switch_map_to_the_permission(page):
 def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_path):
     store = MemoryAssetStore()
     dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
-    _serve_edit(page, tmp_path, store, dashboard, suffix=f"/dash/{dashboard.asset_id}")
+    _serve_edit(page, tmp_path, store, dashboard, suffix=f"/asset/{dashboard.asset_id}")
 
     dialog = page.get_by_role("dialog")
     page.get_by_role("button", name="More actions").click()
@@ -127,7 +127,7 @@ def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_pat
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Share").click()
     expect(dialog.get_by_label("Link")).to_have_value(
-        f"{page.url.split('/dash/')[0]}/dash/{dashboard.asset_id}"
+        f"{page.url.split('/asset/')[0]}/asset/{dashboard.asset_id}"
     )
     expect(dialog.get_by_role("button", name="Copy link")).to_be_visible()
     dialog.get_by_role("button", name="Cancel").click()
@@ -148,7 +148,7 @@ def test_launcher_share_opens_the_sharing_section(page, tmp_path):
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Plant, owned by you")).to_be_visible()
     expect(dialog.get_by_label("Link")).to_have_value(
-        f"{page.url.rstrip('/')}/dash/{dashboard.asset_id}"
+        f"{page.url.rstrip('/')}/asset/{dashboard.asset_id}"
     )
 
 

@@ -282,9 +282,9 @@ class AgentSession:
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
-        self.app._request_navigation(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+        self.app._request_navigation(f"{ASSET_ROUTE_PREFIX}{dashboard_id}")
 
     def _copied_from_chat(self):
         # A new dashboard is listed in the rail at once.

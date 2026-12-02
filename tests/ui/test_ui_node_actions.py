@@ -259,8 +259,8 @@ def test_escape_closes_a_pinned_warning_and_stays_in_edit_mode(page):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{model.asset_id}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     page.get_by_role("button", name="Layout").click()
     page.locator(".flowdash-tile").first.get_by_text("measured").click()

@@ -1008,7 +1008,7 @@ class DashboardsAdmin(Viewer):
         app = self._app
         if app is None or action is None:
             return
-        path = f"/dash/{asset_id}"
+        path = f"/asset/{asset_id}"
         if action == "open":
             app._navigate_to(path)
         elif action == "history":

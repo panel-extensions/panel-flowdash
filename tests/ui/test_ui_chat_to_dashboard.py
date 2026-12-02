@@ -39,7 +39,7 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     _serve_app(
         page,
         store,
-        f"/dash/{chat.asset_id}",
+        f"/asset/{chat.asset_id}",
         apps,
         agent=agent,
         explore_agent=agent,
@@ -82,7 +82,7 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     expect(card.get_by_role("button", name="Open dashboard")).to_be_visible()
 
     dialog.get_by_role("button", name="Open dashboard").click()
-    wait_until(lambda: urlparse(page.url).path == f"/dash/{made.asset_id}", page, timeout=10000)
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{made.asset_id}", page, timeout=10000)
     expect(page.get_by_text("note tile")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
 
@@ -100,7 +100,7 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
     _serve_app(
         page,
         store,
-        f"/dash/{chat.asset_id}",
+        f"/asset/{chat.asset_id}",
         apps,
         agent=agent,
         explore_agent=agent,

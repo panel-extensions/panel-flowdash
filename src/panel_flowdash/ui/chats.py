@@ -41,12 +41,12 @@ def own_chats(app: FlowDashApp) -> list[AssetModel]:
 
 def chat_items(ctx: SidebarContext) -> list[SidebarItem]:
     """List the session's chats as rail items, newest first, with when each last changed."""
-    from panel_flowdash.app import DASH_ROUTE_PREFIX
+    from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
     return [
         SidebarItem(
             title=chat.title,
-            url=f"{DASH_ROUTE_PREFIX}{chat.asset_id}",
+            url=f"{ASSET_ROUTE_PREFIX}{chat.asset_id}",
             subtitle=relative_time(chat.updated_at),
             icon="chat_bubble_outline",
         )
@@ -126,11 +126,11 @@ class ChatList(Viewer):
         return next((c for c in self._chats if c.asset_id == asset_id), None)
 
     def _on_open(self, item: dict):
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         chat = self._chat_at(item)
         if chat is not None:
-            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.asset_id}")
+            self._app._navigate_to(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
 
     def _on_rename(self, item: dict):
         chat = self._chat_at(item)

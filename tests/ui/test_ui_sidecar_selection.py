@@ -169,8 +169,8 @@ def _serve_code_app(page, apps):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{dash}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{dash}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
 
 

@@ -25,7 +25,7 @@ from panel_flowdash import (
     asset_store as asset_store_module,
     json_store as json_store_module,
 )
-from panel_flowdash.app import DASH_ROUTE_PREFIX
+from panel_flowdash.app import ASSET_ROUTE_PREFIX
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.json_store import _LOCK_FILE
 from panel_flowdash.util import page_dialog
@@ -470,7 +470,7 @@ class TestAppConflict:
         app = await make_app(store)
         model = store.create_asset(app._user_id, "Sales")
         app._load_dashboard_sync(model.asset_id, edit=True)
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         other = store.load_asset(app._user_id, model.asset_id)
         store.save_asset(other)
         app._editor.add_component("Analytics/selector")
@@ -480,7 +480,7 @@ class TestAppConflict:
 
         copy = app._current_dashboard
         assert copy.asset_id != model.asset_id
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{copy.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{copy.asset_id}"
         assert location.search == "?edit=true"
         labels = [item["label"] for item in app._menu_list.items[-1]["items"]]
         assert "Sales (copy)" in labels
@@ -490,12 +490,12 @@ class TestAppConflict:
         app = await make_app(store)
         model = store.create_asset(app._user_id, "Sales")
         app._load_dashboard_sync(model.asset_id, edit=True)
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         location.search = ""
 
         assert app._save_current_dashboard() is True
 
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
 
 

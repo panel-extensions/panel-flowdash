@@ -232,7 +232,7 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{created.asset_id}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{created.asset_id}")
     expect(page.get_by_text("By state: 4 rows")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     bar = page.locator(".fd-filter-bar")
     expect(bar.get_by_role("combobox", name="State")).to_have_count(0)

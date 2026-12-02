@@ -250,9 +250,9 @@ async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, 
     assert feed._placement(card) is not None and feed._placed(card) is None
     assert feed._openable(card) == {"asset_id": made.asset_id}
     await feed.actions.invoke("open_added", feed._openable(card))
-    assert opened == [f"/dash/{made.asset_id}"]
+    assert opened == [f"/asset/{made.asset_id}"]
     dialog.open_result()
-    assert opened[-1] == f"/dash/{made.asset_id}" and not dialog.dialog.open
+    assert opened[-1] == f"/asset/{made.asset_id}" and not dialog.dialog.open
     # Next time the chat offers the last pick first, already chosen.
     await feed.actions.invoke("add_to_dashboard", feed._placement(_card(feed, run, "again")))
     assert dialog.target.value == made.asset_id and not dialog.title.visible
@@ -317,7 +317,7 @@ async def test_make_a_dashboard_picks_the_added_answers_and_links_the_result(sto
     labels = [getattr(o, "label", None) for o in feed._made.objects]
     assert labels == [None, "Wind speeds"]
     feed._made.objects[1].clicks += 1
-    assert opened == [f"/dash/{made}"]
+    assert opened == [f"/asset/{made}"]
 
 
 async def test_a_chat_without_answers_has_nothing_to_make_a_dashboard_from(store, monkeypatch):

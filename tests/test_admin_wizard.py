@@ -133,7 +133,7 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("theme:\n  title: Wind\n")
         assert not _app(tmp_path)._wizard_due
 
-    @pytest.mark.parametrize("path", ["/admin/ai", "/dash/x", "/components", "/administration"])
+    @pytest.mark.parametrize("path", ["/admin/ai", "/asset/x", "/components", "/administration"])
     def test_a_first_visit_through_a_link_opens_the_link(
         self, tmp_path, sections, monkeypatch, path
     ):

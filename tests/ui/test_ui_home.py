@@ -101,11 +101,11 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     composer.fill("How many turbines are there?")
     composer.press("Enter")
 
-    wait_until(lambda: urlparse(page.url).path.startswith("/dash/"), page, timeout=10000)
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
     (chat,) = store.list_assets(resolve_identity().user, CHAT_KIND)
     assert chat.title == "How many turbines are there?"
     assert [c.id for c in chat_scope(store._load_any(chat.asset_id))] == ["duckdb:turbines"]
-    assert urlparse(page.url).path == f"/dash/{chat.asset_id}"
+    assert urlparse(page.url).path == f"/asset/{chat.asset_id}"
     explore = page.locator(".flowdash-explore")
     expect(explore).to_be_visible()
     expect(explore.get_by_text("How many turbines are there?")).to_be_visible(timeout=10000)

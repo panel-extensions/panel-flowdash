@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import panel as pn
 import pytest
 
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
     PLACEHOLDER,
@@ -43,7 +43,7 @@ async def app(tmp_path):
 
 def _open(app, title="Plant", edit=False, components=()):
     model = app.store.create_asset(app._user_id, title)
-    pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
     app._load_dashboard_sync(model.asset_id, edit=True)
     for component_id in components:
         app._editor.add_component(component_id)
@@ -254,7 +254,7 @@ class TestRun:
         _open(app)
         other = app.store.create_asset(app._user_id, "Depot")
         app._command_palette.run(f"dashboard:{other.asset_id}")
-        assert navigations == [f"{DASH_ROUTE_PREFIX}{other.asset_id}"]
+        assert navigations == [f"{ASSET_ROUTE_PREFIX}{other.asset_id}"]
 
     async def test_component_opens_the_library_outside_edit_mode(self, app, navigations):
         _open(app)

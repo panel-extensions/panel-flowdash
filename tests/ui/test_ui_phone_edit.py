@@ -61,8 +61,8 @@ def _serve(page, width=PHONE, agent=False):
 
     serve_component(
         page,
-        {"/": factory, "/dash/[^/]+": factory},
-        suffix=f"/dash/{model.asset_id}?edit=true",
+        {"/": factory, "/asset/[^/]+": factory},
+        suffix=f"/asset/{model.asset_id}?edit=true",
     )
     expect(page.locator(".react-flow__node").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     wait_until(lambda: apps and apps[-1]._editor is not None, timeout=8000)

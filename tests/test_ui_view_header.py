@@ -13,7 +13,7 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.dataflow_engine import InputFailure
 from panel_flowdash.editor import FlowDash
@@ -565,7 +565,7 @@ def _open_with_picker(app):
     editor.new_dashboard("Plant")
     editor.add_component("Plant/picker")
     model = editor.save()
-    pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
     app._load_dashboard_sync(model.asset_id, edit=False)
     return model
 
@@ -597,7 +597,7 @@ class TestApp:
         editor.new_dashboard("Plant")
         instance_id = editor.add_component("Plant/chart")
         model = editor.save()
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._load_dashboard_sync(model.asset_id, edit=False)
         editor.mode = "dashboard"
         assert editor.show_in_editor == app._show_in_editor

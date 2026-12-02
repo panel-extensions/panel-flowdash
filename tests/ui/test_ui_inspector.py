@@ -163,8 +163,8 @@ def test_the_header_actions_stay_on_screen_in_a_narrow_window(page, width):
     page.set_viewport_size({"width": width, "height": 800})
     serve_component(
         page,
-        {"/": factory, "/dash/[^/]+": factory},
-        suffix=f"/dash/{model.asset_id}?edit=true",
+        {"/": factory, "/asset/[^/]+": factory},
+        suffix=f"/asset/{model.asset_id}?edit=true",
     )
     done = page.get_by_role("button", name="Done")
     done.wait_for()

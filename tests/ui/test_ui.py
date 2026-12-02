@@ -687,7 +687,7 @@ def _serve_dashboard_with_confirm(page, tmp_path, monkeypatch):
     dashboard.items = [AssetItem(instance_id="n0", component_id="Confirming/saver")]
     store.save_asset(dashboard)
     routes = FlowDashApp.build_routes(tmp_path, store=store)
-    serve_component(page, routes, suffix=f"/dash/{dashboard.asset_id}")
+    serve_component(page, routes, suffix=f"/asset/{dashboard.asset_id}")
     return marker
 
 

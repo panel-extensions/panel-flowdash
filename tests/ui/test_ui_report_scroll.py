@@ -47,7 +47,9 @@ def serve_long_report(page, sections=30, width=1440, height=900, scheme="light")
             page_options={"dark_theme": scheme == "dark"},
         )
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     page.get_by_role("button", name="Report", exact=True).click()
     expect(page.locator(".fd-report-title")).to_have_text("Plant review")

@@ -7,7 +7,7 @@ import panel as pn
 import pytest
 
 from panel_flowdash import AssetStoreError, JSONFolderAssetStore, Permission
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from tests.test_navigation import FakeLocation, _create_project
@@ -130,7 +130,7 @@ class TestCreateRefused:
         sidebar = list(app._page.sidebar)
         menu = app._menu_list.items
         main = list(app._page.main)
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         store.refuse.add("create")
 
         app._create_new_dashboard("Fresh")
@@ -142,7 +142,7 @@ class TestCreateRefused:
         assert list(app._page.sidebar) == sidebar
         assert app._menu_list.items == menu
         assert list(app._page.main) == main
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert [m.title for m in store.list_assets(app._user_id)] == ["Sales"]
 
     async def test_unexpected_error_is_logged_with_traceback(self, make_app, caplog):
@@ -297,7 +297,7 @@ class TestDeleteRefused:
         store = RefusingStore()
         app, model = await _app_with_dashboard(make_app, store)
         app._editor.add_component("Analytics/selector")
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         store.refuse.add("delete")
 
         app._delete_dashboard(model.asset_id)
@@ -307,7 +307,7 @@ class TestDeleteRefused:
         assert len(app._editor._flow.nodes) == 1
         assert app._dirty
         assert store.load_asset(app._user_id, model.asset_id) is not None
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
 
     async def test_false_return_is_reported(self, make_app):
         app, model = await _app_with_dashboard(make_app, DecliningStore())

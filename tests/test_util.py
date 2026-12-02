@@ -472,7 +472,7 @@ class TestLayout:
             editor._transform_offer.dialog,
         ]
 
-    @pytest.mark.parametrize("pathname", ["/", "/dash/{asset_id}", "/nowhere"])
+    @pytest.mark.parametrize("pathname", ["/", "/asset/{asset_id}", "/nowhere"])
     async def test_app_lays_out_the_dialog_once_on_every_route(self, doc, tmp_path, pathname):
         store = MemoryAssetStore()
         app = FlowDashApp(project_dir=tmp_path, store=store)

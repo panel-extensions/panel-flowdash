@@ -48,9 +48,9 @@ def _serve(page, scheme, route, nav_variant):
         apps.append(app)
         return app
 
-    suffix = f"/dash/{model.asset_id}" if route == "dashboard" else "/browse"
+    suffix = f"/asset/{model.asset_id}" if route == "dashboard" else "/browse"
     serve_component(
-        page, {"/": factory, "/browse": factory, "/dash/[^/]+": factory}, suffix=suffix
+        page, {"/": factory, "/browse": factory, "/asset/[^/]+": factory}, suffix=suffix
     )
     wait_until(lambda: apps and apps[-1]._page.dark_theme is (scheme == "dark"), page)
     return apps[-1]

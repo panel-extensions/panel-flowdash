@@ -53,8 +53,8 @@ def _serve_dirty(page, store, asset_id, **params):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{asset_id}?edit=true")
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     app = apps[0]
     app._editor.add_component("Test/note")
@@ -125,7 +125,7 @@ def test_leaving_for_another_page_asks(page, entry):
 
     _unsaved_dialog(page).get_by_role("button", name="Keep editing").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    assert _path(page) == f"/dash/{plant}"
+    assert _path(page) == f"/asset/{plant}"
     assert app._dirty
 
 
@@ -149,7 +149,7 @@ def test_drawer_new_dashboard_asks_then_leaves(page):
 
     wait_until(lambda: store.title_exists(app._user_id, "Depot"), page, timeout=10000)
     wait_until(lambda: app._current_dashboard.title == "Depot", page, timeout=10000)
-    wait_until(lambda: _path(page) != f"/dash/{plant}", page, timeout=10000)
+    wait_until(lambda: _path(page) != f"/asset/{plant}", page, timeout=10000)
     assert _stored_items(store, plant) == 1
 
 

@@ -85,7 +85,7 @@ def test_a_fanned_out_change_arrives_as_one_patch(page):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}")
     page.get_by_text("viewer got 0").first.wait_for()
 
     amount = page.locator("input").filter(visible=True).first

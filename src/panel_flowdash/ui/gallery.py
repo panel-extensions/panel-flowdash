@@ -46,7 +46,7 @@ ROLE_NAMES = {
 _NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "asset_id": None}
 
 # The dashboard routes' prefix; not imported from the app, which imports this module.
-_DASH_ROUTE_PREFIX = "/dash/"
+_ASSET_ROUTE_PREFIX = "/asset/"
 
 _ICON_CSS = """
 .mi {
@@ -240,7 +240,7 @@ class DashboardRef:
 
     @property
     def path(self) -> str:
-        return f"{_DASH_ROUTE_PREFIX}{self.asset_id}"
+        return f"{_ASSET_ROUTE_PREFIX}{self.asset_id}"
 
 
 @dataclass(frozen=True)
@@ -885,7 +885,7 @@ class ComponentGallery(Viewer):
         else:
             if pn.state.location is not None:
                 pn.state.location.param.update(
-                    pathname=f"{_DASH_ROUTE_PREFIX}{asset_id}", search="?edit=true"
+                    pathname=f"{_ASSET_ROUTE_PREFIX}{asset_id}", search="?edit=true"
                 )
             generation = app._begin_navigation()
             await app._run_navigation_task(

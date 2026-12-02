@@ -52,7 +52,7 @@ def _serve(page, *, components=("Test/note",), query="", header_layout="compact"
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}{query}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}{query}")
     page.get_by_text("note tile").wait_for()
     return apps[0]
 

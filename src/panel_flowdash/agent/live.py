@@ -75,10 +75,10 @@ class LiveDashboardOps(DashboardOps):
                 "The open dashboard has unsaved changes. Ask the user to save or discard "
                 "them before opening another dashboard."
             )
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         edit = app._can_edit_dashboard(model)
-        app._navigate_to(f"{DASH_ROUTE_PREFIX}{dashboard_id}", "?edit=true" if edit else "")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{dashboard_id}", "?edit=true" if edit else "")
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _OPEN_TIMEOUT
         while loop.time() < deadline:

@@ -17,7 +17,7 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_to_yaml,
     parse_yaml,
 )
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -259,8 +259,8 @@ class TestApp:
         section = next(s for s in app.sections if s.id == CHATS_SECTION_ID)
         items = section.items(app._sidebar_context(section))
         assert [(i.title, i.url) for i in items] == [
-            ("Newer", f"{DASH_ROUTE_PREFIX}{newer.asset_id}"),
-            ("Older", f"{DASH_ROUTE_PREFIX}{older.asset_id}"),
+            ("Newer", f"{ASSET_ROUTE_PREFIX}{newer.asset_id}"),
+            ("Older", f"{ASSET_ROUTE_PREFIX}{older.asset_id}"),
         ]
         assert [i.subtitle for i in items] == ["just now", "2 hours ago"]
         assert section.new_action == SidebarAction("All chats", "/chats", icon="list")

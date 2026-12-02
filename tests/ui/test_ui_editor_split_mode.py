@@ -172,7 +172,7 @@ def test_adding_and_removing_shows_on_both_sides(page):
 def test_s_toggles_the_split_in_edit_mode(page):
     store, (plant,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
     page.get_by_role("button", name="Done").wait_for()
 
     page.keyboard.press("s")

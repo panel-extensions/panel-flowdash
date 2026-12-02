@@ -66,7 +66,7 @@ def _serve(page, query="?kiosk=1"):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}{query}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}{query}")
     page.get_by_text("note tile").first.wait_for()
     return apps[0]
 

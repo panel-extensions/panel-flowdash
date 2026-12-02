@@ -48,8 +48,8 @@ def _serve(page, store, dash, width=1440, edit=False, **params):
             registry=normalize_components(COMPONENTS), store=store, notifications=False, **params
         )
 
-    suffix = f"/dash/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix)
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     if not edit:
         page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 

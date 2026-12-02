@@ -7,7 +7,7 @@ import param
 import pytest
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.gallery import (
@@ -223,7 +223,7 @@ class TestUsage:
             DashboardRef(b.asset_id, "B"),
         ]
         assert usage[SOURCE] == [DashboardRef(a.asset_id, "A")]
-        assert DashboardRef("x", "X").path == f"{DASH_ROUTE_PREFIX}x"
+        assert DashboardRef("x", "X").path == f"{ASSET_ROUTE_PREFIX}x"
 
     async def test_counts_only_accessible_dashboards(self, app, store):
         user = app._identity.user
@@ -364,7 +364,7 @@ class TestDetail:
         calls = []
         app._navigate_to = lambda path, search="": calls.append(path)
         gallery._on_used_in(gallery.used_in.items[0])
-        assert calls == [f"{DASH_ROUTE_PREFIX}{model.asset_id}"]
+        assert calls == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
 
 class TestAddToDashboard:
@@ -378,7 +378,7 @@ class TestAddToDashboard:
         assert app._editor.dirty
         placed = {item["component_id"] for item in app._editor._tile_items}
         assert placed == {SOURCE, FILTER}
-        assert pn.state.location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert pn.state.location.search == "?edit=true"
         # Not saved until the user saves.
         assert len(store._load_any(model.asset_id).items) == 1

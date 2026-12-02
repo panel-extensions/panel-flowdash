@@ -183,8 +183,8 @@ def _serve_app(page, width):
         apps.append(app)
         return app
 
-    path = f"/dash/{model.asset_id}"
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"{path}?edit=true")
+    path = f"/asset/{model.asset_id}"
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"{path}?edit=true")
     page.get_by_role("button", name="Done").wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 

@@ -136,7 +136,7 @@ class JSONFolderAssetStore(BaseAssetStore):
 
     New dashboards get an id derived from their title (``Sales Overview`` becomes
     ``sales-overview``, then ``sales-overview-2`` and so on), which keeps file
-    names and ``/dash/<id>`` URLs readable. A file whose ``asset_id`` differs
+    names and ``/asset/<id>`` URLs readable. A file whose ``asset_id`` differs
     from its name, or that cannot be parsed, is skipped with one warning.
 
     Writes are atomic, so a reader never sees a half-written file. Several

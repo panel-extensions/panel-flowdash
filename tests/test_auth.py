@@ -260,7 +260,7 @@ class TestMakeAuthorizeCallback:
         with panel_session("alice", {}):
             with patch("panel_flowdash.auth._system_user", return_value=None):
                 assert cb({}, "/components") is True
-                assert cb({}, "/dash/abc123") is True
+                assert cb({}, "/asset/abc123") is True
                 assert cb({}, "/Sec/comp") is True
 
     def test_prefix_stripped(self):

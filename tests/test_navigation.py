@@ -18,7 +18,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash.app import DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore
 
 
@@ -148,7 +148,7 @@ class TestMenuClickNavigation:
         dash = app.store.create_asset(app._user_id, "Dash A")
         edit_calls = []
         app._load_dashboard_edit = lambda did: edit_calls.append(did)
-        _fire_action(app, "Edit", {"path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"})
+        _fire_action(app, "Edit", {"path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"})
 
         # Now a plain click on a different item must navigate immediately.
         _click_item(app, {"path": "/Analytics/page"})
@@ -304,9 +304,9 @@ class TestStaleNavigation:
         fast = _dashboard(app, "Fast", "Analytics/chart")
         gate = _GatedLoads(app, "Analytics/selector")
 
-        first = _goto(app, f"{DASH_ROUTE_PREFIX}{slow.asset_id}")
+        first = _goto(app, f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
         await gate.started.wait()
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{fast.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{fast.asset_id}")
         assert app._current_dashboard.asset_id == fast.asset_id
 
         gate.release.set()
@@ -330,9 +330,9 @@ class TestStaleNavigation:
 
         app._resolve_pending_entries = resolve_pending_entries
 
-        first = _goto(app, f"{DASH_ROUTE_PREFIX}{first_dash.asset_id}")
+        first = _goto(app, f"{ASSET_ROUTE_PREFIX}{first_dash.asset_id}")
         await started.wait()
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{second_dash.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{second_dash.asset_id}")
         release.set()
         await asyncio.wait_for(first, 5)
 
@@ -345,9 +345,9 @@ class TestStaleNavigation:
         fast = _dashboard(app, "Fast", "Analytics/chart")
         gate = _GatedLoads(app, "Analytics/selector")
 
-        first = _goto(app, f"{DASH_ROUTE_PREFIX}{slow.asset_id}")
+        first = _goto(app, f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
         await gate.started.wait()
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{fast.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{fast.asset_id}")
         await asyncio.sleep(0.1)
 
         assert not _shows_progress(app)
@@ -358,7 +358,7 @@ class TestStaleNavigation:
         slow = _dashboard(app, "Slow", "Analytics/selector")
         gate = _GatedLoads(app, "Analytics/selector")
 
-        first = _goto(app, f"{DASH_ROUTE_PREFIX}{slow.asset_id}")
+        first = _goto(app, f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
         await gate.started.wait()
         await _goto(app, "/")
         gate.release.set()
@@ -374,7 +374,7 @@ class TestStaleNavigation:
 
         first = asyncio.create_task(app._load_dashboard_edit(slow.asset_id))
         await gate.started.wait()
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{fast.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{fast.asset_id}")
         gate.release.set()
         await asyncio.wait_for(first, 5)
 
@@ -477,9 +477,9 @@ class TestRefreshTimerNavigation:
         fast = _dashboard(app, "Fast", "Analytics/chart", refresh_period=7)
         gate = _GatedLoads(app, "Analytics/selector")
 
-        first = _goto(app, f"{DASH_ROUTE_PREFIX}{slow.asset_id}")
+        first = _goto(app, f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
         await gate.started.wait()
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{fast.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{fast.asset_id}")
         gate.release.set()
         await asyncio.wait_for(first, 5)
 
@@ -488,18 +488,18 @@ class TestRefreshTimerNavigation:
 
     async def test_leaving_for_a_page_stops_the_timer(self, app, timers):
         dash = _dashboard(app, "Live", "Analytics/chart", refresh_period=5)
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{dash.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
         assert self._running(timers) == [5000]
 
         await _goto(app, "/Analytics/page")
         assert self._running(timers) == []
 
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{dash.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
         assert self._running(timers) == [5000]
 
     async def test_deleting_the_shown_dashboard_stops_the_timer(self, app, timers):
         dash = _dashboard(app, "Live", "Analytics/chart", refresh_period=5)
-        await _goto(app, f"{DASH_ROUTE_PREFIX}{dash.asset_id}")
+        await _goto(app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
 
         assert app._delete_dashboard(dash.asset_id)
         assert self._running(timers) == []
@@ -558,7 +558,7 @@ class TestMenuActiveSync:
     async def test_load_dashboard_view_mode_highlights_menu(self, app):
         dash = app.store.create_asset(app._user_id, "Dash A")
         app._refresh_sidebar_dashboards()
-        path = f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
 
         app._load_dashboard_sync(dash.asset_id, edit=False)
 
@@ -568,7 +568,7 @@ class TestMenuActiveSync:
         """Regression: edit mode bypasses _navigate_to but must still sync."""
         dash = app.store.create_asset(app._user_id, "Dash A")
         app._refresh_sidebar_dashboards()
-        path = f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
 
         app._load_dashboard_sync(dash.asset_id, edit=True)
 
@@ -585,13 +585,13 @@ class TestMenuActiveSync:
         app._load_dashboard_sync(b.asset_id, edit=False)
         second = app._menu_list.active
 
-        assert first == _menu_index_for_path(app, f"{DASH_ROUTE_PREFIX}{a.asset_id}")
-        assert second == _menu_index_for_path(app, f"{DASH_ROUTE_PREFIX}{b.asset_id}")
+        assert first == _menu_index_for_path(app, f"{ASSET_ROUTE_PREFIX}{a.asset_id}")
+        assert second == _menu_index_for_path(app, f"{ASSET_ROUTE_PREFIX}{b.asset_id}")
         assert first != second
 
     async def test_create_new_dashboard_highlights_menu(self, app):
         app._create_new_dashboard("Fresh")
-        path = f"{DASH_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{app._current_dashboard.asset_id}"
 
         assert app._menu_list.active == _menu_index_for_path(app, path)
         assert app._menu_list.active is not None
@@ -681,7 +681,7 @@ class TestMenuBarVariant:
         ]
         assert (
             _find_menu_bar_item(menubar_app._menu_bar.items, "Dash A")["items"][0]["path"]
-            == f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+            == f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
         )
 
     async def test_menubar_delete_action_routes(self, menubar_app):
@@ -825,7 +825,7 @@ class TestScopedRouteLoading:
     async def test_dashboard_route_imports_only_placed_components(self, scoped):
         dash = scoped.seed([scoped.used])
 
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
         await scoped.app._load_page_layout()
 
         assert scoped.imported("used")
@@ -1030,7 +1030,7 @@ class TestDashboardActionDispatch:
     async def test_nav_menu_routes_through_dispatch(self, app):
         dash = app.store.create_asset(app._user_id, "Dash A")
         calls = _record_dispatch(app)
-        item = {"label": "Dash A", "path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"}
+        item = {"label": "Dash A", "path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"}
         for label in ("Edit", "Rename", "Delete"):
             _fire_action(app, label, item)
         assert calls == [
@@ -1065,7 +1065,7 @@ class TestDashboardActionDispatch:
 
     async def test_nav_delete_opens_dialog(self, app):
         dash = app.store.create_asset(app._user_id, "Dash A")
-        item = {"label": "Dash A", "path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"}
+        item = {"label": "Dash A", "path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"}
         _fire_action(app, "Delete", item)
         assert app._dialog.title == "Delete Dash A?"
         assert app._dialog_delete_input.visible is True
@@ -1078,7 +1078,7 @@ class TestDashboardActionDispatch:
         (menu,) = _launcher_menus(app)
         _click_menu(menu, "Edit")
         assert loaded == [dash.asset_id]
-        assert pn.state.location.pathname == f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
         assert pn.state.location.search == "?edit=true"
 
     async def test_edit_with_unsaved_changes_prompts(self, app):
@@ -1087,10 +1087,10 @@ class TestDashboardActionDispatch:
         app._dirty = True
         loaded = []
         app._load_dashboard_edit = lambda did: loaded.append(did)
-        _fire_action(app, "Edit", {"path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"})
+        _fire_action(app, "Edit", {"path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"})
         assert loaded == []
         assert app._unsaved_dialog.open is True
-        assert app._pending_navigation == (f"{DASH_ROUTE_PREFIX}{dash.asset_id}", "?edit=true")
+        assert app._pending_navigation == (f"{ASSET_ROUTE_PREFIX}{dash.asset_id}", "?edit=true")
 
     @pytest.mark.parametrize("button", ["leave_button", "save_button"])
     async def test_edit_after_unsaved_prompt_opens_edit_mode(self, app, button):
@@ -1100,13 +1100,13 @@ class TestDashboardActionDispatch:
         saved = []
         app._save_current_dashboard = lambda: saved.append(True) or True
         app._load_page_layout = lambda: None
-        _fire_action(app, "Edit", {"path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"})
+        _fire_action(app, "Edit", {"path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"})
 
         getattr(app._unsaved_view, button).clicks += 1
 
         assert saved == ([True] if button == "save_button" else [])
         assert app._unsaved_dialog.open is False
-        assert pn.state.location.pathname == f"{DASH_ROUTE_PREFIX}{dash.asset_id}"
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
         assert pn.state.location.search == "?edit=true"
         await FlowDashApp._load_page_layout(app)
         assert app._current_dashboard.asset_id == dash.asset_id
@@ -1136,7 +1136,7 @@ class TestSubclassAction:
 
     async def test_action_from_nav_menu(self, copy_app):
         dash = copy_app.store.create_asset(copy_app._user_id, "Dash A")
-        item = {"label": "Dash A", "path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"}
+        item = {"label": "Dash A", "path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"}
         _fire_action(copy_app, "Copy", item)
         assert copy_app.copied == [(dash.asset_id, "Dash A")]
 
@@ -1150,7 +1150,7 @@ class TestSubclassAction:
 
     async def test_builtin_actions_still_reach_super(self, copy_app):
         dash = copy_app.store.create_asset(copy_app._user_id, "Dash A")
-        item = {"label": "Dash A", "path": f"{DASH_ROUTE_PREFIX}{dash.asset_id}"}
+        item = {"label": "Dash A", "path": f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"}
         _fire_action(copy_app, "Rename", item)
         assert copy_app.copied == []
         assert copy_app._dialog_context == {
@@ -1212,7 +1212,7 @@ class TestActionKey:
     async def test_drawer_dispatches_action_key(self, keyed_app):
         dash = keyed_app.store.create_asset(keyed_app._user_id, "Dash A")
         keyed_app._refresh_sidebar_dashboards()
-        index = _menu_index_for_path(keyed_app, f"{DASH_ROUTE_PREFIX}{dash.asset_id}")
+        index = _menu_index_for_path(keyed_app, f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
         keyed_app._menu_list._handle_msg({"type": "action", "action": "copy", "item": list(index)})
         assert keyed_app.duplicated == [(dash.asset_id, "Dash A")]
 
@@ -1242,7 +1242,7 @@ class TestOverlay:
         paths = (
             "/",
             LAUNCHER_ROUTE,
-            f"{DASH_ROUTE_PREFIX}{dashboard.asset_id}",
+            f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}",
             "/admin",
             "/Analytics/page",
             "/no/such/page",

@@ -89,7 +89,9 @@ def _serve(page, width, header_layout, copies=1):
             header_layout=header_layout,
         )
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 
@@ -172,7 +174,9 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
             registry=normalize_components(BUILTINS), store=store, notifications=False
         )
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     row = page.locator(".fd-controls-bar")
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(3)

@@ -59,13 +59,13 @@ def _serve_app(page, store, suffix, apps=None, **kwargs):
             apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
     serve_component(page, routes, suffix=suffix, **kwargs)
 
 
 def test_denied_dashboard_is_not_reported_as_missing(page):
     store, _, _, private = _store()
-    _serve_app(page, store, f"/dash/{private}")
+    _serve_app(page, store, f"/asset/{private}")
 
     # The app looks the dashboard up as it loads one, after the page first renders.
     expect(page.get_by_text("You don't have access to this dashboard")).to_be_visible(
@@ -80,14 +80,14 @@ def test_denied_dashboard_is_not_reported_as_missing(page):
 def test_missing_dashboard_suggests_a_similar_one(page):
     store, wind, _, _ = _store()
     typo = wind[:-1] + ("0" if wind[-1] != "0" else "1")
-    _serve_app(page, store, f"/dash/{typo}")
+    _serve_app(page, store, f"/asset/{typo}")
 
     expect(page.get_by_text("This dashboard does not exist")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
     expect(page.get_by_text("Similar dashboards")).to_be_visible()
     page.get_by_text("US Wind Turbines").click()
-    wait_until(lambda: _path(page) == f"/dash/{wind}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{wind}", page, timeout=10000)
     page.get_by_text("note tile").wait_for()
 
 
@@ -104,7 +104,7 @@ def test_unknown_url_renders_the_in_app_404(page):
 def test_empty_canvas_adds_the_first_data_source(page):
     store, _, empty, _ = _store()
     apps = []
-    _serve_app(page, store, f"/dash/{empty}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{empty}?edit=true", apps)
 
     expect(page.get_by_text("Start with a data source")).to_be_visible()
     page.get_by_role("button", name="Add Feed Source").click()
@@ -119,7 +119,7 @@ def test_empty_canvas_adds_the_first_data_source(page):
 def test_done_lists_unsaved_changes_and_saves_and_leaves(page):
     store, wind, _, _ = _store()
     apps = []
-    _serve_app(page, store, f"/dash/{wind}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{wind}?edit=true", apps)
 
     page.get_by_role("button", name="Done").wait_for()
     apps[0]._editor.add_component("Test/feed")

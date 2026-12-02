@@ -9,7 +9,7 @@ import param
 import pytest
 
 from panel_flowdash import register
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     AssetEdge,
     AssetItem,
@@ -513,14 +513,14 @@ class TestLauncher:
         launcher = app._build_launcher()
         card = launcher._cards[0][0]
         card[0].clicks += 1
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
 
     async def test_menu_open_navigates(self, app, location):
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
         _click(app._build_launcher()._menus[model.asset_id], "Open")
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
 
     async def test_menu_share_opens_share_dialog(self, app):
         model = _dashboard(app, "Mine")
@@ -659,7 +659,7 @@ class TestDuplicate:
         source = _dashboard(app, "Sales")
         app._refresh_sidebar_dashboards()
         app._on_nav_menu_action(
-            "Duplicate", {"label": "Sales", "path": f"{DASH_ROUTE_PREFIX}{source.asset_id}"}
+            "Duplicate", {"label": "Sales", "path": f"{ASSET_ROUTE_PREFIX}{source.asset_id}"}
         )
         assert any(m.title == "Sales copy" for m in app.store.list_assets(app._user_id))
 
@@ -702,7 +702,7 @@ class TestImport:
         (model,) = app.store.list_assets(app._user_id)
         assert model.title == "Imported"
         assert [item.component_id for item in model.items] == ["Analytics/chart"]
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert launcher._import_input.value is None
 
     async def test_import_keeps_titles_unique(self, app):

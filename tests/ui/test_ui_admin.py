@@ -42,7 +42,7 @@ def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=Non
         "/components": factory,
         "/admin": factory,
         "/admin/[^/]+": factory,
-        "/dash/[^/]+": factory,
+        "/asset/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
 

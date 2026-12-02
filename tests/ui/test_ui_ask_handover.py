@@ -93,7 +93,9 @@ def _serve(page, *, width=1400, scheme="light", tiles=4, prompts=None, name="mem
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps
 

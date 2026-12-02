@@ -499,8 +499,8 @@ def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
         return app
 
     page.set_viewport_size(VIEWPORT)
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{model.asset_id}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     page.locator(".react-flow__node[data-id='n1']").click()

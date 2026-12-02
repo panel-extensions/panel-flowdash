@@ -92,7 +92,7 @@ def _serve(page, store, dash, apps, notifications=False, header_layout="compact"
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("output chart tile").first.wait_for()
 
 
@@ -174,7 +174,7 @@ def test_controls_bar_moves_to_the_sidebar_when_switched_off(page):
             editor_options={"controls_bar": False},
         )
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("output chart tile").first.wait_for()
     expect(page.locator(".fd-controls-bar").get_by_text("unit picker control")).to_have_count(0)
     page.get_by_text("unit picker control").wait_for(state="attached")

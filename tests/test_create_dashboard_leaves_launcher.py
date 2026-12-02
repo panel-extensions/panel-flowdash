@@ -36,7 +36,7 @@ async def test_create_dialog_opens_the_editor_without_refreshing_the_launcher(ap
     app._dialog_name_input.param.trigger("enter_pressed")
 
     assert [m.title for m in app.store._all_assets()] == ["Fresh"]
-    assert pn.state.location.pathname.startswith("/dash/")
+    assert pn.state.location.pathname.startswith("/asset/")
     assert not app._dialog.open
     assert refreshes == []
 

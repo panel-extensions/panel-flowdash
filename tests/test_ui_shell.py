@@ -9,7 +9,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
@@ -356,7 +356,7 @@ async def app(tmp_path):
 
 def _open(app, title="Plant", edit=False):
     model = app.store.create_asset(app._user_id, title)
-    path = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+    path = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
     pn.state.location.pathname = path
     app._load_dashboard_sync(model.asset_id, edit=edit)
     return model
@@ -448,14 +448,14 @@ class TestAppShell:
 
     async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
         chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{chat.asset_id}"
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{chat.asset_id}"
         app._load_dashboard_sync(chat.asset_id)
         shell = app._shell
-        shell.sync(f"{DASH_ROUTE_PREFIX}{chat.asset_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert shell._active() == "chats"
         assert shell.crumbs() == [Crumb("Chats", "/chats"), Crumb("Turbine growth")]
         model = _open(app, "Plant")
-        shell.sync(f"{DASH_ROUTE_PREFIX}{model.asset_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell._active() == "dashboards"
         assert shell.crumbs()[0] == Crumb("Browse", "/")
 
@@ -463,7 +463,7 @@ class TestAppShell:
         model = _open(app, "Plant")
         app.home_dashboard = "Plant"
         shell = app._shell
-        shell.sync(f"{DASH_ROUTE_PREFIX}{model.asset_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell.crumbs() == [Crumb("Browse", LAUNCHER_ROUTE), Crumb("Plant")]
         assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
         shell.sync(LAUNCHER_ROUTE)
@@ -472,7 +472,7 @@ class TestAppShell:
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")
-        app._shell.sync(f"{DASH_ROUTE_PREFIX}other")
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}other")
         assert app._shell.crumbs()[-1] == Crumb("Dashboard")
 
     @pytest.mark.parametrize(
@@ -609,7 +609,7 @@ class TestAppModes:
         app._editor.add_component("Analytics/selector")
         app._on_dashboard_bar_mode("view")
         assert app._unsaved_dialog.open
-        assert app._pending_navigation == (f"{DASH_ROUTE_PREFIX}{model.asset_id}", "")
+        assert app._pending_navigation == (f"{ASSET_ROUTE_PREFIX}{model.asset_id}", "")
         assert app._editor.editable
 
     async def test_bar_routes_through_the_app(self, app):
@@ -647,10 +647,10 @@ class TestSidebarSections:
         items = dashboards.items(ctx)
         assert items == [
             SidebarItem(
-                title="Depot", url=f"{DASH_ROUTE_PREFIX}{depot.asset_id}", icon="dashboard"
+                title="Depot", url=f"{ASSET_ROUTE_PREFIX}{depot.asset_id}", icon="dashboard"
             ),
             SidebarItem(
-                title="Plant", url=f"{DASH_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
+                title="Plant", url=f"{ASSET_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
             ),
         ]
         assert [i["label"] for i in app._shell._dashboard_items()] == ["Depot", "Plant"]

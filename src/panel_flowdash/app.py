@@ -149,6 +149,9 @@ if t.TYPE_CHECKING:
 
 ACCESS_DENIED_ROUTE = "/access-denied"
 COMPONENTS_ROUTE = "/components"
+#: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
+ASSET_ROUTE_PREFIX = "/asset/"
+#: The route assets had before; its links redirect to ``/asset/<id>``.
 DASH_ROUTE_PREFIX = "/dash/"
 #: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
 #: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
@@ -1500,7 +1503,7 @@ class FlowDashApp(Viewer):
         return [
             SidebarItem(
                 title=d.title,
-                url=f"{DASH_ROUTE_PREFIX}{d.asset_id}",
+                url=f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
                 icon="dashboard",
             )
             for d in sorted(dashboards, key=lambda d: d.title.lower())
@@ -2011,7 +2014,7 @@ class FlowDashApp(Viewer):
         return dashboard_not_found(
             asset_id,
             similar_dashboards(asset_id, accessible),
-            on_open=lambda did: self._request_navigation(f"{DASH_ROUTE_PREFIX}{did}"),
+            on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
             on_all=partial(self._request_navigation, self._launcher_path()),
         )
 
@@ -2308,9 +2311,9 @@ class FlowDashApp(Viewer):
             self._refresh_sidebar_dashboards()
         if location is None:
             return
-        if not location.pathname.startswith(DASH_ROUTE_PREFIX):
+        if not location.pathname.startswith(ASSET_ROUTE_PREFIX):
             return
-        path = f"{DASH_ROUTE_PREFIX}{current.asset_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
         if location.pathname.rstrip("/") == path:
             return
         self._refresh_sidebar_dashboards()
@@ -2491,8 +2494,8 @@ class FlowDashApp(Viewer):
             # View mode clears the query; the link's other parameters are kept.
             location.search = _without_query(search, "edit")
             self._editor.fullscreen = True
-        self._sync_menu_active(f"{DASH_ROUTE_PREFIX}{asset_id}")
-        self._apply_layout_config(self._component_view, f"{DASH_ROUTE_PREFIX}{asset_id}")
+        self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
+        self._apply_layout_config(self._component_view, f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._page.main = [
             self._nav_content(self._component_view),
             self._dialog,
@@ -2545,13 +2548,15 @@ class FlowDashApp(Viewer):
         # rebuilding the launcher's cards only for the editor to replace them.
         if pn.state.location:
             pn.state.location.param.update(
-                pathname=f"{DASH_ROUTE_PREFIX}{dashboard.asset_id}",
+                pathname=f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}",
                 search="?edit=true",
             )
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
-        self._sync_menu_active(f"{DASH_ROUTE_PREFIX}{dashboard.asset_id}")
-        self._apply_layout_config(self._component_view, f"{DASH_ROUTE_PREFIX}{dashboard.asset_id}")
+        self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
+        self._apply_layout_config(
+            self._component_view, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}"
+        )
         self._page.main = [
             self._nav_content(self._component_view),
             self._dialog,
@@ -2759,7 +2764,7 @@ class FlowDashApp(Viewer):
             return False
         self._home_question = (chat.asset_id, question, model_id)
         self._refresh_sidebar_dashboards()
-        self._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.asset_id}")
+        self._navigate_to(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         return True
 
     def _ask_pending_question(self, asset_id: str):
@@ -2832,6 +2837,9 @@ class FlowDashApp(Viewer):
         if pn.state.location is None:
             return
         pathname = pn.state.location.pathname
+        if pathname.startswith(DASH_ROUTE_PREFIX):
+            pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
+            pn.state.location.param.update(pathname=pathname)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
@@ -2926,8 +2934,8 @@ class FlowDashApp(Viewer):
                 self._shell.sync(pathname)
             return
 
-        if pathname.startswith(DASH_ROUTE_PREFIX):
-            asset_id = pathname[len(DASH_ROUTE_PREFIX) :].strip("/")
+        if pathname.startswith(ASSET_ROUTE_PREFIX):
+            asset_id = pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
             if asset_id:
                 search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
@@ -3149,7 +3157,7 @@ class FlowDashApp(Viewer):
             item = {
                 "icon": "dashboard",
                 "label": d.title,
-                "path": f"{DASH_ROUTE_PREFIX}{d.asset_id}",
+                "path": f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
                 "disable_link": True,
             }
             actions = self._dashboard_menu_actions(d)
@@ -3168,8 +3176,8 @@ class FlowDashApp(Viewer):
         return items
 
     def _dashboard_id_from_path(self, path: str) -> str | None:
-        if path and path.startswith(DASH_ROUTE_PREFIX):
-            return path[len(DASH_ROUTE_PREFIX) :].strip("/")
+        if path and path.startswith(ASSET_ROUTE_PREFIX):
+            return path[len(ASSET_ROUTE_PREFIX) :].strip("/")
         return None
 
     def _on_dashboard_action(self, action: str, asset_id: str, title: str):
@@ -3187,7 +3195,7 @@ class FlowDashApp(Viewer):
         same lookup pmui's ``MenuList.on_action`` uses.
         """
         if action == "Open":
-            self._request_navigation(f"{DASH_ROUTE_PREFIX}{asset_id}")
+            self._request_navigation(f"{ASSET_ROUTE_PREFIX}{asset_id}")
         elif action == "Edit":
             self._edit_dashboard(asset_id)
         elif action == "Rename":
@@ -3272,7 +3280,7 @@ class FlowDashApp(Viewer):
             return None
         self._refresh_sidebar_dashboards()
         self._notify("success", f'Imported "{model.title}".', duration=3000)
-        self._request_navigation(f"{DASH_ROUTE_PREFIX}{model.asset_id}")
+        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
 
     def _build_downloader(self):
@@ -3282,7 +3290,7 @@ class FlowDashApp(Viewer):
 
     def _edit_dashboard(self, asset_id: str):
         self._nav_drawer.open = False
-        target_path = f"{DASH_ROUTE_PREFIX}{asset_id}"
+        target_path = f"{ASSET_ROUTE_PREFIX}{asset_id}"
         current = self._current_dashboard
         if current is not None and current.asset_id == asset_id and self._editor.editable:
             return
@@ -3689,7 +3697,7 @@ class FlowDashApp(Viewer):
             default_allow=self._default_allow(),
             group_sizes=self._group_sizes(),
             groups=self._known_groups(),
-            link=share_link(f"{DASH_ROUTE_PREFIX}{asset_id}"),
+            link=share_link(f"{ASSET_ROUTE_PREFIX}{asset_id}"),
             users=self._known_users(),
             you=self._identity.user_names,
         )
@@ -4014,7 +4022,7 @@ class FlowDashApp(Viewer):
         if dashboards:
             dash_items.append(None)
         for d in dashboards:
-            path = f"{DASH_ROUTE_PREFIX}{d.asset_id}"
+            path = f"{ASSET_ROUTE_PREFIX}{d.asset_id}"
             entries = [{"label": "Open", "icon": "open_in_new", "path": path}]
             for action in self._dashboard_menu_actions(d):
                 entries.append(
@@ -4126,6 +4134,7 @@ class FlowDashApp(Viewer):
             **dict.fromkeys(LAUNCHER_ROUTES, factory),
             ADMIN_ROUTE: factory,
             f"{ADMIN_ROUTE}/[^/]+": factory,
+            f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
         if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":

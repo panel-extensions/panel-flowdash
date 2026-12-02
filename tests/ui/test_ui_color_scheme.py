@@ -37,7 +37,9 @@ def _serve(page, **options):
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
     _toggle(page).wait_for()
     return apps
 

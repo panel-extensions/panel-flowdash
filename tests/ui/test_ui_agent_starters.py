@@ -83,7 +83,7 @@ def _serve(page, width, scheme, **params):
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory})
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory})
     return store, apps
 
 

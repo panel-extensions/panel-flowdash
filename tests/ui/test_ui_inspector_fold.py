@@ -58,7 +58,7 @@ def test_inspector_text_is_not_squeezed_after_folding_beside_the_assistant(page)
     dash = store.create_asset(resolve_identity().user, "Wind fleet").asset_id
     apps = []
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=agent)
     inspector = apps[0]._editor._inspector
 
     open_assistant(page)

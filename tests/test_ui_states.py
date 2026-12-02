@@ -9,7 +9,7 @@ import panel as pn
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash.app import ACCESS_DENIED_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ACCESS_DENIED_ROUTE, ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     AssetEdge,
     AssetItem,
@@ -188,7 +188,7 @@ class TestNotFoundAndDenied:
         (menu,) = state.__panel__().select(pmui.MenuList)
         for callback in menu._on_click_callbacks:
             callback(menu.items[0])
-        assert navigated == [f"{DASH_ROUTE_PREFIX}{model.asset_id}"]
+        assert navigated == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
     async def test_go_home(self, app):
         navigated = []
@@ -218,7 +218,7 @@ class TestRoutes:
         assert "/reports/missing" in state.text
 
     async def test_dash_route_without_id(self, app):
-        pn.state.location.pathname = "/dash/"
+        pn.state.location.pathname = "/asset/"
         await app._load_page_layout()
         assert _main_state(app).title == "This page does not exist"
 
@@ -382,7 +382,7 @@ class TestUnsavedDialog:
     async def test_lists_the_changes(self, app):
         """Regression: the dialog said only "You have unsaved changes"."""
         model = app.store.create_asset(app._user_id, "Plant")
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._load_dashboard_sync(model.asset_id, edit=True)
         app._editor.add_component("Analytics/selector")
         app._request_navigation("/")

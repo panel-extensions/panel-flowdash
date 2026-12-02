@@ -5,7 +5,7 @@ import sys
 import panel as pn
 import pytest
 
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 
 from .test_navigation import FakeLocation, _create_project
@@ -33,7 +33,7 @@ async def app(tmp_path):
 def _open(app, title="Plant", edit=True):
     model = app.store.create_asset(app._user_id, title)
     pn.state.location.param.update(
-        pathname=f"{DASH_ROUTE_PREFIX}{model.asset_id}", search="?edit=true" if edit else ""
+        pathname=f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true" if edit else ""
     )
     app._load_dashboard_sync(model.asset_id, edit=edit)
     return model
@@ -63,7 +63,7 @@ class TestLeavingADashboardLeavesEditMode:
     async def test_missing_dashboard(self, app):
         _open(app)
 
-        await _arrive(app, f"{DASH_ROUTE_PREFIX}000000000000")
+        await _arrive(app, f"{ASSET_ROUTE_PREFIX}000000000000")
 
         assert app._current_dashboard is None
         assert not app._editor.editable
@@ -88,7 +88,7 @@ class TestCurrentDashboardWhileEditing:
     @pytest.mark.parametrize("entry", ["palette", "switcher", "menu"])
     async def test_unsaved_changes_ask_first(self, app, entry):
         model = _open(app)
-        path = f"{DASH_ROUTE_PREFIX}{model.asset_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._editor.add_component("Analytics/selector")
 
         if entry == "palette":
@@ -113,7 +113,7 @@ class TestCurrentDashboardWhileEditing:
 
         assert not app._dirty
         assert pn.state.location.search == ""
-        assert app._loads == [f"{DASH_ROUTE_PREFIX}{model.asset_id}"]
+        assert app._loads == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
     async def test_keep_editing_stays(self, app):
         model = _open(app)

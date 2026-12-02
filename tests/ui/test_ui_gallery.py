@@ -87,7 +87,7 @@ def _serve(page, store=None, apps=None):
             apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
     serve_component(page, routes, suffix="/components")
     page.get_by_text("Building blocks for dashboards").wait_for()
     return store
@@ -168,7 +168,7 @@ def test_used_in_link_opens_the_dashboard(page):
 
     _card(page, "State Filter").click()
     page.locator(".flowdash-gallery-detail").get_by_text("Plant").click()
-    wait_until(lambda: _path(page) == f"/dash/{model.asset_id}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: apps[0]._current_dashboard is not None, page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the page.
     assert apps[0]._current_dashboard.asset_id == model.asset_id
@@ -184,7 +184,7 @@ def test_add_to_dashboard_places_the_component(page):
     page.get_by_role("button", name="Add to dashboard").click()
     page.get_by_role("menuitem", name="Plant").click()
 
-    wait_until(lambda: _path(page) == f"/dash/{model.asset_id}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: page.url.endswith("?edit=true"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
@@ -204,7 +204,7 @@ def test_add_to_a_new_dashboard(page):
     page.get_by_role("button", name="Add to dashboard").click()
     page.get_by_role("menuitem", name="New dashboard").click()
 
-    wait_until(lambda: _path(page).startswith("/dash/"), page, timeout=10000)
+    wait_until(lambda: _path(page).startswith("/asset/"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     app = apps[0]
     wait_until(lambda: app._current_dashboard is not None, page, timeout=10000)

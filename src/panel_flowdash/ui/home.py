@@ -431,10 +431,10 @@ class AskLanding(Viewer):
         self._recent.visible = self._recent_title.visible = bool(chats)
 
     def _on_open_chat(self, item: dict):
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
         if asset_id := item.get("asset_id"):
-            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{asset_id}")
+            self._app._navigate_to(f"{ASSET_ROUTE_PREFIX}{asset_id}")
 
     def _on_enter(self, _event):
         self.ask(self.composer.value or "")

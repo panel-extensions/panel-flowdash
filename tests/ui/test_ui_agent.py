@@ -39,7 +39,7 @@ def test_the_agent_adds_a_component_from_the_drawer(page):
     apps = []
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -99,7 +99,7 @@ def test_untrusted_text_reaches_the_drawer_as_text(page):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))
@@ -138,7 +138,7 @@ def test_the_full_screen_notice_shows_a_tools_description_as_text(page):
     page.on("request", lambda r: requests.append(r.url) if "evil.test" in r.url else None)
     page.route("**/*evil.test*/**", lambda route: route.abort())
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     # Asked from the command palette, the drawer opens in view mode, which has Full screen.
@@ -170,7 +170,7 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
         toolsets=[dashboard_toolset(), FunctionToolset([fetch_rows])],
     )
     store, (dash,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{dash}", agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -203,7 +203,7 @@ def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{model.asset_id}?edit=true", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{model.asset_id}?edit=true", apps, agent=agent)
     page.get_by_role("button", name="Dataflow").first.click()
     expect(page.locator(".react-flow").filter(visible=True).first).to_be_visible()
     open_assistant(page)

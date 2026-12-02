@@ -73,7 +73,7 @@ def _serve_app(page, store, suffix, apps=None, **params):
         "/components": factory,
         "/browse": factory,
         "/dashboards": factory,
-        "/dash/[^/]+": factory,
+        "/asset/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
 
@@ -81,7 +81,7 @@ def _serve_app(page, store, suffix, apps=None, **params):
 def test_edit_and_done_switch_modes_and_url(page):
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
 
     page.get_by_text("note tile").wait_for()
     page.get_by_role("button", name="Edit").click()
@@ -98,7 +98,7 @@ def test_edit_and_done_switch_modes_and_url(page):
 def test_done_with_unsaved_changes_asks_and_discards(page):
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps)
 
     expect(page.get_by_text("All changes saved")).to_be_visible()
     apps[0]._editor.add_component("Test/note")
@@ -117,20 +117,20 @@ def test_done_with_unsaved_changes_asks_and_discards(page):
 def test_breadcrumb_switches_dashboards(page):
     store, (plant, depot) = _store_with("Plant", "Depot")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}", apps)
+    _serve_app(page, store, f"/asset/{plant}", apps)
 
     switcher = page.get_by_role("button", name="Plant")
     switcher.click()
     page.get_by_role("menuitem", name="Depot").click()
 
-    wait_until(lambda: _path(page) == f"/dash/{depot}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
     wait_until(lambda: apps[0]._shell.dashboard_switcher.label == "Depot", page, timeout=20000)
     assert apps[0]._current_dashboard.asset_id == depot
 
 
 # Pages start at "/": the test server resolves bundles loaded after the first
-# render relative to the page, which fails below a nested route like /dash/<id>.
+# render relative to the page, which fails below a nested route like /asset/<id>.
 def test_rail_navigates_and_marks_the_route(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")

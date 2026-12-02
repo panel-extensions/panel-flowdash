@@ -19,7 +19,7 @@ from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import (
-    DASH_ROUTE_PREFIX,
+    ASSET_ROUTE_PREFIX,
     LAUNCHER_ROUTE,
     LAUNCHER_ROUTES,
     FlowDashApp,
@@ -477,7 +477,7 @@ class TestAsking:
         (chat,) = store.list_assets("alice", CHAT_KIND)
         assert chat.title == "How many turbines are there?"
         assert chat_scope(store._load_any(chat.asset_id)) == [CHIPS[0]]
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{chat.asset_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{chat.asset_id}"
         await _settle()
         app._load_dashboard_sync(chat.asset_id)
         assert app._editor.explore

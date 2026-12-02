@@ -87,7 +87,7 @@ def _settled_state(page):
 def test_tiles_keep_the_same_spacing_from_ask_as_from_the_rail(page, width):
     page.set_viewport_size({"width": width, "height": 900})
     store, dash = _store()
-    _serve_app(page, store, f"/dash/{dash}", agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
     state = _settled_state(page)
@@ -112,7 +112,7 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     page.set_viewport_size({"width": 1440, "height": 900})
     store, dash = _store()
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
     page.get_by_text("note tile").first.wait_for()
     viewed = _settled_state(page)
 
