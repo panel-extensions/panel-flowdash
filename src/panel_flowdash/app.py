@@ -2920,6 +2920,9 @@ class FlowDashApp(Viewer):
             if redirect is None and section in OLD_SECTION_NAMES:
                 redirect = self.admin_section_redirects.get(OLD_SECTION_NAMES[section])
                 redirect = redirect or f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}"
+            elif redirect is None:
+                old = next((o for o, n in OLD_SECTION_NAMES.items() if n == section), None)
+                redirect = self.admin_section_redirects.get(old) if old else None
             if redirect:
                 self._navigate_url(redirect)
                 return

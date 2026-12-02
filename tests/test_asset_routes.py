@@ -47,3 +47,17 @@ async def test_the_sidebar_links_use_the_asset_route(tmp_path, location):
         item["path"] for item in app._get_dashboard_menu_items() if item["path"].startswith("/")
     ]
     assert paths == [f"/asset/{model.asset_id}"]
+
+
+@pytest.mark.parametrize("section", ["dashboards", "assets"])
+async def test_a_redirect_of_the_old_section_name_covers_both_routes(tmp_path, location, section):
+    app = FlowDashApp(
+        project_dir=tmp_path,
+        store=MemoryAssetStore(),
+        admin_section_redirects={"dashboards": "/elsewhere"},
+    )
+    navigated = []
+    app._navigate_url = navigated.append
+    location.pathname = f"/admin/{section}"
+    await app._load_page_layout()
+    assert navigated == ["/elsewhere"]
