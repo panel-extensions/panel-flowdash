@@ -20,7 +20,7 @@ from panel.io.server import DocHandler, WSHandler
 
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
-from panel_flowdash.asset_store import DEFAULT_DB_NAME, AssetStore, BaseAssetStore
+from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME, AssetStore, BaseAssetStore
 from panel_flowdash.auth import AuthConfig, make_authorize_callback
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project
@@ -162,11 +162,16 @@ def _resolve_store(init_mod, project_dir: Path, db_path: str | None) -> tuple[Ba
     """Return the project's dashboard store and a description for the log.
 
     A project ``__init__.py`` selects the backend by defining ``store``;
-    otherwise a SQLite database is used, at *db_path* if given.
+    otherwise a SQLite database is used, at *db_path* if given. A project
+    folder holding a database from before dashboards became assets keeps it.
     """
     store = getattr(init_mod, "store", None)
     if store is None:
-        db_path = db_path or str(project_dir / DEFAULT_DB_NAME)
+        legacy = project_dir / LEGACY_DB_NAME
+        default = project_dir / DEFAULT_DB_NAME
+        if not default.exists() and legacy.exists():
+            default = legacy
+        db_path = db_path or str(default)
         return AssetStore(db_path), f"SQLite database {db_path}"
     if not isinstance(store, BaseAssetStore):
         print(  # noqa: T201
@@ -270,7 +275,7 @@ class Serve(_PanelServe):
                 type=str,
                 default=None,
                 help=(
-                    "Path to the SQLite database file. Defaults to <directory>/dashboards.db. "
+                    "Path to the SQLite database file. Defaults to <directory>/assets.db, or an existing <directory>/dashboards.db. "
                     "Ignored by projects whose __init__.py defines `store`."
                 ),
             ),

@@ -37,7 +37,11 @@ from panel_flowdash.turns import AssetTurn, decode_turns
 logger = logging.getLogger(__name__)
 
 #: The SQLite database ``flowdash serve`` keeps in the project folder unless told otherwise.
-DEFAULT_DB_NAME = "dashboards.db"
+DEFAULT_DB_NAME = "assets.db"
+
+#: The database name ``flowdash serve`` used before dashboards became assets; a
+#: project folder that has one keeps using it.
+LEGACY_DB_NAME = "dashboards.db"
 
 # The ids `BaseAssetStore.create_asset` makes.
 _RANDOM_ID = re.compile(r"[0-9a-f]{12}")
@@ -865,6 +869,38 @@ class MemoryAssetStore(BaseAssetStore):
 _INHERITED: list[sqlite3.Connection] = []
 
 
+def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
+    """Rename the tables and id columns of a database written before dashboards became assets.
+
+    Runs in one transaction, so a database is either migrated whole or left
+    as it was, and a second process opening it meanwhile waits and then
+    finds nothing left to rename.
+    """
+
+    def tables() -> set[str]:
+        rows = conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
+        return {row[0] for row in rows}
+
+    if not {"dashboards", "dashboard_history"} & tables():
+        return
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        found = tables()
+        for old, new in (("dashboards", "assets"), ("dashboard_history", "asset_history")):
+            if old not in found or new in found:
+                continue
+            conn.execute(f"ALTER TABLE {old} RENAME TO {new}")
+            columns = {row[1] for row in conn.execute(f"PRAGMA table_info({new})")}
+            if "dashboard_id" in columns:
+                conn.execute(f"ALTER TABLE {new} RENAME COLUMN dashboard_id TO asset_id")
+        conn.execute("DROP INDEX IF EXISTS idx_dashboards_user")
+        conn.execute("DROP INDEX IF EXISTS idx_dashboard_history")
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
 @dataclass(frozen=True)
 class _OpenConnection:
     pid: int
@@ -945,8 +981,10 @@ class AssetStore(BaseAssetStore):
         with self._get_conn() as conn:
             # WAL mode is a property of the database file, so setting it once is enough.
             conn.execute("PRAGMA journal_mode=WAL")
+        _rename_dashboard_tables(self._connection())
+        with self._get_conn() as conn:
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS dashboards (
+                CREATE TABLE IF NOT EXISTS assets (
                     asset_id TEXT PRIMARY KEY,
                     user_id TEXT NOT NULL,
                     title TEXT NOT NULL,
@@ -959,8 +997,8 @@ class AssetStore(BaseAssetStore):
                 )
             """)
             conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_dashboards_user
-                ON dashboards (user_id)
+                CREATE INDEX IF NOT EXISTS idx_assets_user
+                ON assets (user_id)
             """)
             migrations = [
                 ("edges_json", "'[]'"),
@@ -980,33 +1018,31 @@ class AssetStore(BaseAssetStore):
             for col, default in migrations:
                 try:
                     conn.execute(
-                        f"ALTER TABLE dashboards ADD COLUMN {col} TEXT NOT NULL DEFAULT {default}"
+                        f"ALTER TABLE assets ADD COLUMN {col} TEXT NOT NULL DEFAULT {default}"
                     )
                 except sqlite3.OperationalError:
                     pass
             try:
-                conn.execute(
-                    "ALTER TABLE dashboards ADD COLUMN revision INTEGER NOT NULL DEFAULT 0"
-                )
+                conn.execute("ALTER TABLE assets ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError:
                 pass
             # Added with the edit history; databases written before it gain the table here.
             conn.execute("""
-                CREATE TABLE IF NOT EXISTS dashboard_history (
+                CREATE TABLE IF NOT EXISTS asset_history (
                     seq INTEGER PRIMARY KEY AUTOINCREMENT,
                     asset_id TEXT NOT NULL,
                     record_json TEXT NOT NULL
                 )
             """)
             conn.execute("""
-                CREATE INDEX IF NOT EXISTS idx_dashboard_history
-                ON dashboard_history (asset_id, seq)
+                CREATE INDEX IF NOT EXISTS idx_asset_history
+                ON asset_history (asset_id, seq)
             """)
 
     def load_history(self, asset_id: str) -> list[dict[str, Any]]:
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT record_json FROM dashboard_history WHERE asset_id = ? ORDER BY seq",
+                "SELECT record_json FROM asset_history WHERE asset_id = ? ORDER BY seq",
                 (asset_id,),
             ).fetchall()
         records = []
@@ -1022,22 +1058,22 @@ class AssetStore(BaseAssetStore):
     def append_history(self, asset_id: str, record: dict[str, Any]) -> None:
         with self._get_conn() as conn:
             conn.execute(
-                "INSERT INTO dashboard_history (asset_id, record_json) SELECT ?, ? "
-                "WHERE EXISTS (SELECT 1 FROM dashboards WHERE asset_id = ?)",
+                "INSERT INTO asset_history (asset_id, record_json) SELECT ?, ? "
+                "WHERE EXISTS (SELECT 1 FROM assets WHERE asset_id = ?)",
                 (asset_id, json.dumps(record), asset_id),
             )
 
     def replace_history(self, asset_id: str, records: list[dict[str, Any]]) -> None:
         with self._get_conn() as conn:
-            conn.execute("DELETE FROM dashboard_history WHERE asset_id = ?", (asset_id,))
+            conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
             conn.executemany(
-                "INSERT INTO dashboard_history (asset_id, record_json) VALUES (?, ?)",
+                "INSERT INTO asset_history (asset_id, record_json) VALUES (?, ?)",
                 [(asset_id, json.dumps(record)) for record in records],
             )
 
     def delete_history(self, asset_id: str) -> None:
         with self._get_conn() as conn:
-            conn.execute("DELETE FROM dashboard_history WHERE asset_id = ?", (asset_id,))
+            conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
 
     def rewrite_history(self, asset_id, rewrite):
         # Most loads drop nothing, so they read without taking the write lock.
@@ -1050,7 +1086,7 @@ class AssetStore(BaseAssetStore):
                 # Taken before reading, so no other connection appends in between.
                 conn.execute("BEGIN IMMEDIATE")
             rows = conn.execute(
-                "SELECT record_json FROM dashboard_history WHERE asset_id = ? ORDER BY seq",
+                "SELECT record_json FROM asset_history WHERE asset_id = ? ORDER BY seq",
                 (asset_id,),
             ).fetchall()
             records = []
@@ -1063,15 +1099,15 @@ class AssetStore(BaseAssetStore):
                     records.append(record)
             kept = rewrite(records)
             if kept is not records:
-                conn.execute("DELETE FROM dashboard_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
                 conn.executemany(
-                    "INSERT INTO dashboard_history (asset_id, record_json) VALUES (?, ?)",
+                    "INSERT INTO asset_history (asset_id, record_json) VALUES (?, ?)",
                     [(asset_id, json.dumps(record)) for record in kept],
                 )
         return kept
 
     def list_assets(self, user_id: str, kind: str | None = DASHBOARD_KIND) -> list[AssetModel]:
-        query = "SELECT * FROM dashboards WHERE user_id = ?"
+        query = "SELECT * FROM assets WHERE user_id = ?"
         args: tuple = (user_id,)
         if kind is not None:
             query += " AND kind = ?"
@@ -1087,7 +1123,7 @@ class AssetStore(BaseAssetStore):
         # overriding _all_assets also overrides this to honour *kind*.
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM dashboards WHERE kind = ? ORDER BY updated_at DESC", (kind,)
+                "SELECT * FROM assets WHERE kind = ? ORDER BY updated_at DESC", (kind,)
             ).fetchall()
         return self._rows_to_models(rows)
 
@@ -1099,7 +1135,7 @@ class AssetStore(BaseAssetStore):
         kind: str = DASHBOARD_KIND,
     ) -> bool:
         """Check if a dashboard of *kind* with the given title already exists for this user."""
-        query = "SELECT 1 FROM dashboards WHERE user_id = ? AND title = ? AND kind = ?"
+        query = "SELECT 1 FROM assets WHERE user_id = ? AND title = ? AND kind = ?"
         args: tuple = (user_id, title, kind)
         if exclude_id:
             query += " AND asset_id != ?"
@@ -1111,7 +1147,7 @@ class AssetStore(BaseAssetStore):
     def load_asset(self, user_id: str, asset_id: str) -> AssetModel | None:
         with self._get_conn() as conn:
             row = conn.execute(
-                "SELECT * FROM dashboards WHERE asset_id = ? AND user_id = ?",
+                "SELECT * FROM assets WHERE asset_id = ? AND user_id = ?",
                 (asset_id, user_id),
             ).fetchone()
         return self._decode(row) if row is not None else None
@@ -1120,7 +1156,7 @@ class AssetStore(BaseAssetStore):
         """Load a dashboard by id regardless of owner (for access checks)."""
         with self._get_conn() as conn:
             row = conn.execute(
-                "SELECT * FROM dashboards WHERE asset_id = ?",
+                "SELECT * FROM assets WHERE asset_id = ?",
                 (asset_id,),
             ).fetchone()
         return self._decode(row) if row is not None else None
@@ -1128,7 +1164,7 @@ class AssetStore(BaseAssetStore):
     def _all_assets(self) -> list[AssetModel]:
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM dashboards ORDER BY updated_at DESC",
+                "SELECT * FROM assets ORDER BY updated_at DESC",
             ).fetchall()
         return self._rows_to_models(rows)
 
@@ -1140,7 +1176,7 @@ class AssetStore(BaseAssetStore):
             return model
         with self._get_conn() as conn:
             rows = conn.execute(
-                "SELECT * FROM dashboards WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
+                "SELECT * FROM assets WHERE title = ? AND kind = ? ORDER BY updated_at DESC",
                 (ref, DASHBOARD_KIND),
             ).fetchall()
         return self._pick_titled(self._rows_to_models(rows), identity, default_allow)
@@ -1149,7 +1185,7 @@ class AssetStore(BaseAssetStore):
         """Persist a new permission set on a dashboard. Returns success."""
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "UPDATE dashboards SET permission_json = ?, updated_at = datetime('now') WHERE asset_id = ?",
+                "UPDATE assets SET permission_json = ?, updated_at = datetime('now') WHERE asset_id = ?",
                 (json.dumps(permission.to_dict()), asset_id),
             )
         return cursor.rowcount > 0
@@ -1179,25 +1215,25 @@ class AssetStore(BaseAssetStore):
             # Writing first takes the database's write lock, so the revision
             # read below cannot change before this transaction commits.
             conn.execute(
-                "UPDATE dashboards SET revision = revision WHERE asset_id = ?",
+                "UPDATE assets SET revision = revision WHERE asset_id = ?",
                 (dashboard.asset_id,),
             )
             row = conn.execute(
-                "SELECT revision FROM dashboards WHERE asset_id = ?",
+                "SELECT revision FROM assets WHERE asset_id = ?",
                 (dashboard.asset_id,),
             ).fetchone()
             revision = check_revision(dashboard, None if row is None else row["revision"])
             if row is None:
                 names = ["asset_id", "user_id", *columns, "revision"]
                 conn.execute(
-                    f"INSERT INTO dashboards ({', '.join(names)}) "
+                    f"INSERT INTO assets ({', '.join(names)}) "
                     f"VALUES ({', '.join('?' * len(names))})",
                     (dashboard.asset_id, dashboard.user_id, *columns.values(), revision),
                 )
             else:
                 assignments = ", ".join(f"{name} = ?" for name in columns)
                 conn.execute(
-                    f"UPDATE dashboards SET {assignments}, revision = ?, "
+                    f"UPDATE assets SET {assignments}, revision = ?, "
                     "updated_at = datetime('now') WHERE asset_id = ?",
                     (*columns.values(), revision, dashboard.asset_id),
                 )
@@ -1206,24 +1242,24 @@ class AssetStore(BaseAssetStore):
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "DELETE FROM dashboards WHERE asset_id = ? AND user_id = ?",
+                "DELETE FROM assets WHERE asset_id = ? AND user_id = ?",
                 (asset_id, user_id),
             )
             if cursor.rowcount > 0:
-                conn.execute("DELETE FROM dashboard_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "UPDATE dashboards SET user_id = ? WHERE asset_id = ?", (owner, asset_id)
+                "UPDATE assets SET user_id = ? WHERE asset_id = ?", (owner, asset_id)
             )
         return cursor.rowcount > 0
 
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         with self._get_conn() as conn:
             cursor = conn.execute(
-                "UPDATE dashboards SET title = ?, updated_at = datetime('now') WHERE asset_id = ? AND user_id = ?",
+                "UPDATE assets SET title = ?, updated_at = datetime('now') WHERE asset_id = ? AND user_id = ?",
                 (new_title, asset_id, user_id),
             )
         return cursor.rowcount > 0

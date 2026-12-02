@@ -41,7 +41,7 @@ from panel_flowdash.admin.sections import (
     _project_directory,
 )
 from panel_flowdash.ai import PROVIDERS, KeyCheck, check_key, list_models, provider_name
-from panel_flowdash.asset_store import DEFAULT_DB_NAME
+from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME
 from panel_flowdash.project import (
     _FILE_LOCK,
     PROJECT_FILE,
@@ -221,7 +221,7 @@ def data_files(
 
 def _store_files(directory: Path, app: FlowDashApp | None) -> set[Path]:
     """Return the dashboard databases FlowDash keeps: the app's store, and the default one in *directory*."""
-    own = {(directory / DEFAULT_DB_NAME).resolve()}
+    own = {(directory / name).resolve() for name in (DEFAULT_DB_NAME, LEGACY_DB_NAME)}
     db_path = getattr(getattr(app, "store", None), "_db_path", None)
     if db_path:
         own.add(Path(db_path).resolve())

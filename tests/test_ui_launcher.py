@@ -378,10 +378,8 @@ class TestLauncher:
         _dashboard(app, "Older")
         _dashboard(app, "Newer")
         with app.store._get_conn() as conn:
-            conn.execute("UPDATE dashboards SET updated_at = datetime('now', '-1 day')")
-            conn.execute(
-                "UPDATE dashboards SET updated_at = datetime('now') WHERE title = 'Newer'"
-            )
+            conn.execute("UPDATE assets SET updated_at = datetime('now', '-1 day')")
+            conn.execute("UPDATE assets SET updated_at = datetime('now') WHERE title = 'Newer'")
         assert _card_titles(app._build_launcher()) == ["Newer", "Older"]
 
     async def test_sort_by_name(self, app):

@@ -295,7 +295,7 @@ class TestModel:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute(_V3_SCHEMA)
             conn.execute(
-                "INSERT INTO dashboards (asset_id, user_id, title, version) "
+                "INSERT INTO dashboards (dashboard_id, user_id, title, version) "
                 "VALUES ('old', 'u', 'Old', 3)"
             )
         store = AssetStore(path)
@@ -320,7 +320,7 @@ class TestModel:
         store.save_asset(self._model())
         assert store.load_asset("alice", "d1").report == self._model().report
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute('UPDATE dashboards SET report_json = \'{"blocks": [{"node": 1}]}\'')
+            conn.execute('UPDATE assets SET report_json = \'{"blocks": [{"node": 1}]}\'')
         assert store.load_asset("alice", "d1").report is None
 
     def test_json_store_drops_a_malformed_report(self, tmp_path):

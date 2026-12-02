@@ -744,7 +744,7 @@ def test_a_store_without_history_still_undoes_within_the_session():
 
 _V4_SCHEMA = """
     CREATE TABLE dashboards (
-        asset_id TEXT PRIMARY KEY,
+        dashboard_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         title TEXT NOT NULL,
         version INTEGER NOT NULL DEFAULT 1,
@@ -771,7 +771,7 @@ def test_a_model_v4_database_gains_a_history(tmp_path):
     with closing(sqlite3.connect(path)) as conn, conn:
         conn.execute(_V4_SCHEMA)
         conn.execute(
-            "INSERT INTO dashboards (asset_id, user_id, title, version, items_json, "
+            "INSERT INTO dashboards (dashboard_id, user_id, title, version, items_json, "
             "turns_json, revision) VALUES ('old', 'alice', 'Old', 4, ?, ?, 2)",
             (json.dumps(items), json.dumps(turns)),
         )
@@ -780,7 +780,7 @@ def test_a_model_v4_database_gains_a_history(tmp_path):
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-    assert "dashboard_history" in tables
+    assert "asset_history" in tables
     assert store.load_history("old") == []
     editor = _editor(store)
     editor.load("old")

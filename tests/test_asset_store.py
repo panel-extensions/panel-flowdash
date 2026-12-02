@@ -432,7 +432,7 @@ class TestSettingsPersistence:
 
 _PRE_SETTINGS_SCHEMA = """
     CREATE TABLE dashboards (
-        asset_id TEXT PRIMARY KEY,
+        dashboard_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         title TEXT NOT NULL,
         version INTEGER NOT NULL DEFAULT 1,
@@ -457,7 +457,7 @@ class TestSqliteSettingsMigration:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute(_PRE_SETTINGS_SCHEMA)
             conn.execute(
-                "INSERT INTO dashboards (asset_id, user_id, title, version, items_json) "
+                "INSERT INTO dashboards (dashboard_id, user_id, title, version, items_json) "
                 "VALUES ('old', 'user1', 'Old', 3, ?)",
                 (json.dumps(items),),
             )
@@ -485,7 +485,7 @@ class TestSqliteSettingsMigration:
     async def test_malformed_settings_column_loads_without_settings(self, legacy_db, raw, caplog):
         store = AssetStore(legacy_db)
         with closing(sqlite3.connect(legacy_db)) as conn, conn:
-            conn.execute("UPDATE dashboards SET settings_json = ?", (raw,))
+            conn.execute("UPDATE assets SET settings_json = ?", (raw,))
         with caplog.at_level(logging.WARNING):
             loaded = store.load_asset("user1", "old")
             listed = store.list_assets("user1")
@@ -669,9 +669,7 @@ class TestSQLiteRobustness:
         names = ", ".join(columns)
         marks = ", ".join("?" * len(columns))
         with store._get_conn() as conn:
-            conn.execute(
-                f"INSERT INTO dashboards ({names}) VALUES ({marks})", tuple(columns.values())
-            )
+            conn.execute(f"INSERT INTO assets ({names}) VALUES ({marks})", tuple(columns.values()))
 
     @pytest.mark.parametrize(
         "columns",
@@ -786,8 +784,6 @@ class TestSQLiteRobustness:
     def test_failed_write_rolls_back_on_the_shared_connection(self, store):
         store.save_asset(AssetModel(asset_id="d1", user_id="u", title="T"))
         with pytest.raises(sqlite3.IntegrityError), store._get_conn() as conn:
-            conn.execute("UPDATE dashboards SET title = 'changed' WHERE asset_id = 'd1'")
-            conn.execute(
-                "INSERT INTO dashboards (asset_id, user_id, title) VALUES ('d1', 'u', 'T')"
-            )
+            conn.execute("UPDATE assets SET title = 'changed' WHERE asset_id = 'd1'")
+            conn.execute("INSERT INTO assets (asset_id, user_id, title) VALUES ('d1', 'u', 'T')")
         assert store.load_asset("u", "d1").title == "T"

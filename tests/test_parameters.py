@@ -446,7 +446,7 @@ class TestStores:
         store = AssetStore(str(path))
         model = self._model(store)
         with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute('UPDATE dashboards SET parameters_json = \'{"p": {"node": 1}}\'')
+            conn.execute('UPDATE assets SET parameters_json = \'{"p": {"node": 1}}\'')
         loaded = store.load_asset("alice", model.asset_id)
         assert loaded.parameters == {}
         assert "Ignoring malformed parameters" in caplog.text

@@ -650,7 +650,7 @@ class TestStores:
         store.save_asset(self._model())
         assert store.load_asset("alice", "d1").filters == self._model().filters
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute("UPDATE dashboards SET filters_json = '[{\"column\": 1}]'")
+            conn.execute("UPDATE assets SET filters_json = '[{\"column\": 1}]'")
         assert store.load_asset("alice", "d1").filters == []
 
     def test_json_store_drops_malformed_filters(self, tmp_path):

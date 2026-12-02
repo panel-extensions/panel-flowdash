@@ -549,7 +549,7 @@ class UsageLedger:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return data if isinstance(data, dict) else {}
+        return _renamed_keys(data) if isinstance(data, dict) else {}
 
     def _write(self, data: dict[str, t.Any]) -> None:
         if self.path is None:
@@ -693,7 +693,7 @@ class UsageLedger:
         try:
             with self._lock():
                 data = self._read()
-                known = data.setdefault("dashboards", {})
+                known = data.setdefault("assets", {})
                 for asset_id, stamp in opens.items():
                     previous = (known.get(asset_id) or {}).get("last_opened")
                     if not isinstance(previous, str) or stamp > previous:
@@ -704,7 +704,7 @@ class UsageLedger:
 
     def dashboards(self) -> dict[str, dict[str, t.Any]]:
         """Return when each dashboard was last opened, by id, including opens not written yet."""
-        dashboards = self._locked_read().get("dashboards")
+        dashboards = self._locked_read().get("assets")
         result = dict(dashboards) if isinstance(dashboards, dict) else {}
         with self._opens_lock:
             pending = dict(self._opens)
@@ -723,9 +723,9 @@ class UsageLedger:
         try:
             with self._lock():
                 data = self._read()
-                opened = data.get("dashboards")
+                opened = data.get("assets")
                 if isinstance(opened, dict) and ids & set(opened):
-                    data["dashboards"] = {k: v for k, v in opened.items() if k not in ids}
+                    data["assets"] = {k: v for k, v in opened.items() if k not in ids}
                     self._write(data)
         except OSError as exc:
             logger.warning("Could not update the record of opened dashboards: %s", exc)
@@ -743,7 +743,7 @@ class UsageLedger:
             "when": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
             "user": user,
             "action": action,
-            "dashboards": [dict(d) for d in dashboards],
+            "assets": [dict(d) for d in dashboards],
             **details,
         }
         logger.info(
@@ -764,6 +764,16 @@ class UsageLedger:
         """Return the admin log, oldest first."""
         log = self._locked_read().get("admin_log")
         return [e for e in log if isinstance(e, dict)] if isinstance(log, list) else []
+
+
+def _renamed_keys(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Read a usage file written before dashboards became assets with today's keys."""
+    if "dashboards" in data:
+        data.setdefault("assets", data.pop("dashboards"))
+    for entry in data.get("admin_log") or []:
+        if isinstance(entry, dict) and "dashboards" in entry:
+            entry.setdefault("assets", entry.pop("dashboards"))
+    return data
 
 
 _LEDGERS: dict[str, UsageLedger] = {}

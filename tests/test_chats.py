@@ -124,7 +124,7 @@ class TestStores:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute(_PRE_SETTINGS_SCHEMA)
             conn.execute(
-                "INSERT INTO dashboards (asset_id, user_id, title, version, items_json) "
+                "INSERT INTO dashboards (dashboard_id, user_id, title, version, items_json) "
                 "VALUES ('old', 'ana', 'Old', 3, '[]')"
             )
         store = AssetStore(path)
@@ -250,8 +250,7 @@ class TestApp:
         older = store.create_asset(app._user_id, "Older", kind=CHAT_KIND)
         with closing(sqlite3.connect(store._db_path)) as conn, conn:
             conn.execute(
-                "UPDATE dashboards SET updated_at = datetime('now', '-2 hours') "
-                "WHERE asset_id = ?",
+                "UPDATE assets SET updated_at = datetime('now', '-2 hours') WHERE asset_id = ?",
                 (older.asset_id,),
             )
         newer = store.create_asset(app._user_id, "Newer", kind=CHAT_KIND)

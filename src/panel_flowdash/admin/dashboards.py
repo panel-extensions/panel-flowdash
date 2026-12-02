@@ -513,7 +513,7 @@ class DashboardsAdmin(Viewer):
         lines = []
         for entry in reversed(entries):
             titles = ", ".join(
-                d.get("title") or d.get("id", "") for d in entry.get("dashboards") or []
+                d.get("title") or d.get("id", "") for d in entry.get("assets") or []
             )
             what = titles or entry.get("component", "")
             extra = f" to {entry['owner']}" if entry.get("owner") else ""

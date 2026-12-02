@@ -340,7 +340,7 @@ class TestDashboards:
         assert store.load_history(a.asset_id) == []
         (entry,) = app._usage_ledger().admin_log()
         assert entry["user"] == ME and entry["action"] == "deleted"
-        assert {d["title"] for d in entry["dashboards"]} == {"A", "B"}
+        assert {d["title"] for d in entry["assets"]} == {"A", "B"}
         assert entry["when"]
         assert not view.selection
 
@@ -575,7 +575,7 @@ def test_opens_are_written_in_batches(tmp_path, monkeypatch):
     assert set(ledger.dashboards()) == {"a", "b"}
     ledger.flush_opens()
     assert len(writes) == 1
-    assert set(json.loads((tmp_path / "usage.json").read_text())["dashboards"]) == {"a", "b"}
+    assert set(json.loads((tmp_path / "usage.json").read_text())["assets"]) == {"a", "b"}
     monkeypatch.setattr(ai, "OPENS_FLUSH_SECONDS", 0)
     ledger.opened("c")
     assert len(writes) == 2

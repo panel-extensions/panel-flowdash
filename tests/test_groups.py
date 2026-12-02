@@ -451,7 +451,7 @@ class TestStores:
         store.save_asset(self._model())
         assert store.load_asset("alice", "d1").groups == self._model().groups
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute("UPDATE dashboards SET groups_json = '[{\"id\": 1}]'")
+            conn.execute("UPDATE assets SET groups_json = '[{\"id\": 1}]'")
         assert store.load_asset("alice", "d1").groups == []
 
     def test_json_store(self, tmp_path):

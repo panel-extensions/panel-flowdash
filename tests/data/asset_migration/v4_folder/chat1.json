@@ -1,0 +1,39 @@
+{
+  "breakpoints": [],
+  "dashboard_id": "chat1",
+  "edges": [],
+  "groups": [],
+  "items": [],
+  "kind": "chat",
+  "parameters": {},
+  "permission": {
+    "allow_edit_groups": [],
+    "allow_edit_users": [],
+    "allow_groups": [],
+    "allow_users": [
+      "alice"
+    ],
+    "deny_groups": [],
+    "deny_users": []
+  },
+  "reference_width": null,
+  "responsive_layouts": {},
+  "revision": 1,
+  "settings": {
+    "made_dashboards": [
+      "fleet"
+    ]
+  },
+  "tile_layout": [],
+  "title": "Wind chat",
+  "turns": [
+    {
+      "actor": "user",
+      "at": "2026-11-20T10:00:00Z",
+      "id": "t1",
+      "question": "Show the fleet"
+    }
+  ],
+  "user_id": "alice",
+  "version": 4
+}

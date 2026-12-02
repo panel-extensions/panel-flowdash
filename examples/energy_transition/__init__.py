@@ -40,7 +40,7 @@ def seed_dashboards(store, owner, seed_dir=SEED_DIR):
     return imported
 
 
-store = AssetStore(os.environ.get("ENERGY_DB") or PROJECT_DIR / "dashboards.db")
+store = AssetStore(os.environ.get("ENERGY_DB") or PROJECT_DIR / "assets.db")
 for asset_id in seed_dashboards(store, resolve_identity().user):
     log.info("Imported the example dashboard %r", asset_id)
 

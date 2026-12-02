@@ -395,7 +395,7 @@ class TestFlowDashApp:
 
     async def test_db_defaults_to_project_dir(self, tmp_path):
         _create_project(tmp_path)
-        db_path = tmp_path / "dashboards.db"
+        db_path = tmp_path / "assets.db"
         AssetStore(db_path)
         assert db_path.exists()
 
@@ -404,8 +404,8 @@ class TestResolveStore:
     def test_defaults_to_sqlite_in_project_dir(self, tmp_path):
         store, description = _resolve_store(None, tmp_path, None)
         assert isinstance(store, AssetStore)
-        assert (tmp_path / "dashboards.db").exists()
-        assert str(tmp_path / "dashboards.db") in description
+        assert (tmp_path / "assets.db").exists()
+        assert str(tmp_path / "assets.db") in description
 
     def test_db_path_overrides_the_default_location(self, tmp_path):
         db_path = tmp_path / "elsewhere.db"
@@ -418,7 +418,7 @@ class TestResolveStore:
         store, description = _resolve_store(types.SimpleNamespace(store=mine), tmp_path, None)
         assert store is mine
         assert "JSONFolderAssetStore" in description
-        assert not (tmp_path / "dashboards.db").exists()
+        assert not (tmp_path / "assets.db").exists()
 
     def test_project_store_must_be_a_store(self, tmp_path, capsys):
         with pytest.raises(SystemExit):

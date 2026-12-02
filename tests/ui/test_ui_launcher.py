@@ -44,7 +44,7 @@ def _serve(page, tmp_path, dashboards=()):
         store.save_asset(model)
         with store._get_conn() as conn:
             conn.execute(
-                "UPDATE dashboards SET updated_at = datetime('now', ?) WHERE asset_id = ?",
+                "UPDATE assets SET updated_at = datetime('now', ?) WHERE asset_id = ?",
                 (f"-{age} minutes", model.asset_id),
             )
     routes = FlowDashApp.build_routes(

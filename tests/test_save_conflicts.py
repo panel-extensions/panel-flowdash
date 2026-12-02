@@ -177,7 +177,7 @@ class TestSQLiteMigration:
         conn = sqlite3.connect(path)
         conn.execute("""
             CREATE TABLE dashboards (
-                asset_id TEXT PRIMARY KEY,
+                dashboard_id TEXT PRIMARY KEY,
                 user_id TEXT NOT NULL,
                 title TEXT NOT NULL,
                 version INTEGER NOT NULL DEFAULT 1,
@@ -186,7 +186,9 @@ class TestSQLiteMigration:
                 updated_at TEXT NOT NULL DEFAULT (datetime('now'))
             )
         """)
-        conn.execute("INSERT INTO dashboards (asset_id, user_id, title) VALUES ('d', 'u', 'T')")
+        conn.execute(
+            "INSERT INTO dashboards (dashboard_id, user_id, title) VALUES ('d', 'u', 'T')"
+        )
         conn.commit()
         conn.close()
 

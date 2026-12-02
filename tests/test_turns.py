@@ -279,7 +279,7 @@ def test_malformed_stored_turns_are_dropped_with_a_warning(tmp_path, caplog):
 # The SQLite schema written by releases with dashboard model version 3.
 _V3_SCHEMA = """
     CREATE TABLE dashboards (
-        asset_id TEXT PRIMARY KEY,
+        dashboard_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         title TEXT NOT NULL,
         version INTEGER NOT NULL DEFAULT 1,
@@ -306,7 +306,7 @@ class TestSqliteTurnsMigration:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute(_V3_SCHEMA)
             conn.execute(
-                "INSERT INTO dashboards (asset_id, user_id, title, version, items_json, "
+                "INSERT INTO dashboards (dashboard_id, user_id, title, version, items_json, "
                 "settings_json, revision) VALUES ('old', 'user1', 'Old', 3, ?, ?, 4)",
                 (json.dumps(items), json.dumps({"refresh_period": 5})),
             )
@@ -318,7 +318,7 @@ class TestSqliteTurnsMigration:
         assert loaded.turns == [] and loaded.items[0].origin is None
         assert loaded.settings == {"refresh_period": 5} and loaded.revision == 4
         with closing(sqlite3.connect(v3_db)) as conn:
-            columns = [row[1] for row in conn.execute("PRAGMA table_info(dashboards)")]
+            columns = [row[1] for row in conn.execute("PRAGMA table_info(assets)")]
         assert "turns_json" in columns
 
     def test_the_migrated_database_saves_turns(self, v3_db):
@@ -334,7 +334,7 @@ class TestSqliteTurnsMigration:
     def test_a_malformed_turns_column_loads_without_turns(self, v3_db, caplog):
         store = AssetStore(v3_db)
         with closing(sqlite3.connect(v3_db)) as conn, conn:
-            conn.execute("UPDATE dashboards SET turns_json = '{broken'")
+            conn.execute("UPDATE assets SET turns_json = '{broken'")
         with caplog.at_level(logging.WARNING):
             loaded = store.load_asset("user1", "old")
         assert loaded is not None and loaded.turns == []

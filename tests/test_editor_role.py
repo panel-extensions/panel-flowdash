@@ -139,7 +139,7 @@ class TestStores:
         conn = sqlite3.connect(tmp_path / "test.db")
         with conn:
             conn.execute(
-                "UPDATE dashboards SET permission_json = ?",
+                "UPDATE assets SET permission_json = ?",
                 (json.dumps({"allow_users": ["dave"], "allow_groups": []}),),
             )
         conn.close()

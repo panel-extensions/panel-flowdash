@@ -451,7 +451,7 @@ class TestDownloadYaml:
         assert len(sent) == 1 and not view._dialog.open
         (entry,) = app._usage_ledger().admin_log()
         assert entry["user"] == ME and entry["action"] == "downloaded"
-        assert [d["title"] for d in entry["dashboards"]] == ["Theirs"]
+        assert [d["title"] for d in entry["assets"]] == ["Theirs"]
 
     def test_download_refuses_once_the_admin_was_removed(self, tmp_path, sections):
         store = MemoryAssetStore()

@@ -60,7 +60,7 @@ def seed_dashboards(store, owner, seed_dir=SEED_DIR):
     return imported
 
 
-store = AssetStore(os.environ.get("WIND_ENERGY_DB") or PROJECT_DIR / "dashboards.db")
+store = AssetStore(os.environ.get("WIND_ENERGY_DB") or PROJECT_DIR / "assets.db")
 # Outside a session the identity is the account running the server, which then
 # owns the example dashboards.
 for asset_id in seed_dashboards(store, resolve_identity().user):
