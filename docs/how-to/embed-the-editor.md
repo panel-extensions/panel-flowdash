@@ -321,7 +321,7 @@ The dialog belongs to the session that is current when the editor is built, so c
 
 ### Your own dialogs in FlowDashApp
 
-`FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header Material UI would recolor it for the header. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
+`FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header, which Material UI recolors for its own palette in most navigation layouts, it would not match the page. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
 
 ```python
 import panel_material_ui as pmui

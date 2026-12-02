@@ -58,6 +58,8 @@ def _serve(page, scheme, route, nav_variant):
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize("route", ["dashboard", "browse"])
+# Only `left` has a primary-coloured header, so only it would catch the dialog
+# moving into the header; `rail` guards the layout the rail shell builds.
 @pytest.mark.parametrize("nav_variant", ["left", "rail"])
 def test_an_overlay_dialog_opens_over_the_page_in_its_palette(page, scheme, route, nav_variant):
     app = _serve(page, scheme, route, nav_variant)

@@ -1314,7 +1314,8 @@ class FlowDashApp(Viewer):
         rather than the header's, so a `pmui.Dialog` appended here opens over
         the page and follows the light and dark theme. Unlike `page_dialog()`,
         whose content components replace, what is appended here stays across
-        navigation and keeps its own state.
+        navigation and keeps its own state. Content that is not modal, such as
+        a banner, appears at the bottom of the page's main area.
         """
         return self._overlay
 
