@@ -145,6 +145,19 @@ def test_rail_navigates_and_marks_the_route(page):
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
 
 
+def test_rail_groups_destinations_into_sections(page):
+    store, _ = _store_with("Plant")
+    _serve_app(page, store, "/")
+
+    rail = page.locator(".pmui-navigation-rail")
+    assets = rail.get_by_role("group", name="Assets")
+    expect(assets.get_by_role("button", name="Browse")).to_be_visible()
+    data = rail.get_by_role("group", name="Data")
+    expect(data.get_by_role("button", name="Components")).to_be_visible()
+    expect(rail.get_by_role("group").get_by_role("link", name="Help")).to_have_count(0)
+    expect(rail.locator(".pmui-rail-section-divider")).to_have_count(2)
+
+
 def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     store, _ = _store_with("Plant", "Depot")
     _serve_app(page, store, "/", home_dashboard="Plant")

@@ -25,6 +25,12 @@ logger = logging.getLogger("panel_flowdash")
 
 DOCS_URL = "https://panel-extensions.github.io/panel-flowdash/"
 
+# The rail's sections and the keys of the destinations they group, in order.
+_RAIL_SECTIONS = (
+    ("Assets", (CHATS_SECTION_ID, "dashboards", "reports")),
+    ("Data", ("data", "components")),
+)
+
 
 def _is_external_url(url: str) -> bool:
     return url.startswith(("http://", "https://"))
@@ -678,22 +684,30 @@ class AppShell:
             self.rail.items = rail_items
 
     def _navigation_rail_items(self, rail_items: list[dict]) -> list[dict | None]:
-        """Return the rail destinations as NavigationRail items, admin and help at the bottom."""
-        items: list[dict | None] = []
-        for item in rail_items:
-            if item["key"] == ("admin" if self._app._is_admin else "help"):
-                items.append(None)
-            entry = self._rail_entry(item)
-            if "items" in item:
-                entry["items"] = [
-                    None if i is None else self._rail_entry(i) for i in item["items"]
-                ]
-            items.append(entry)
+        """Return the rail destinations as NavigationRail items.
+
+        Home comes first, followed by destinations outside the rail's sections
+        (e.g. a host app's own sections and Pages), then the Assets and Data
+        sections, and admin and help at the bottom.
+        """
+        bottom = {"admin", "help"}
+        grouped = {key for _, keys in _RAIL_SECTIONS for key in keys}
+        entries = [self._rail_entry(item) for item in rail_items]
+        items: list[dict | None] = [e for e in entries if e["key"] not in grouped | bottom]
+        for label, keys in _RAIL_SECTIONS:
+            members = [e for e in entries if e["key"] in keys]
+            if members:
+                items.append({"key": f"section-{label.lower()}", "section": label})
+                items.extend(members)
+        items.append(None)
+        items.extend(e for e in entries if e["key"] in bottom)
         return items
 
-    @staticmethod
-    def _rail_entry(item: dict) -> dict:
+    @classmethod
+    def _rail_entry(cls, item: dict) -> dict:
         entry = dict(item)
+        if "items" in entry:
+            entry["items"] = [None if i is None else cls._rail_entry(i) for i in entry["items"]]
         if "href" in entry:
             entry.update(target="_blank", selectable=False)
         elif "section_action" in entry:

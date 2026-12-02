@@ -437,6 +437,51 @@ class TestAppShell:
         assert help_item["target"] == "_blank"
         assert help_item["selectable"] is False
 
+    async def test_rail_groups_destinations_into_sections(self, app):
+        app.add_section(
+            SidebarSection(
+                id="reports",
+                label="Reports",
+                icon="assessment",
+                route="reports",
+                view=lambda ctx, path: "",
+            )
+        )
+        app.add_section(
+            SidebarSection(
+                id="catalog",
+                label="Catalog",
+                icon="book",
+                route="catalog",
+                view=lambda ctx, path: "",
+            )
+        )
+        items = app._shell.rail.items
+        keys = [None if i is None else i.get("section", i["key"]) for i in items]
+        assert keys == [
+            "home",
+            "catalog",
+            "pages",
+            "Assets",
+            "dashboards",
+            "reports",
+            "Data",
+            "components",
+            None,
+            "help",
+        ]
+
+    async def test_rail_leaves_out_empty_sections(self, app):
+        items = app._shell._navigation_rail_items(
+            [{"key": "home", "label": "Home"}, {"key": "dashboards", "label": "Dashboards"}]
+        )
+        assert [None if i is None else i.get("section", i["key"]) for i in items] == [
+            "home",
+            "Assets",
+            "dashboards",
+            None,
+        ]
+
     @pytest.mark.parametrize(
         ("path", "active"),
         [("/", "home"), (COMPONENTS_ROUTE, "components"), ("/Analytics/page", "pages")],
