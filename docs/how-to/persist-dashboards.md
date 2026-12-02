@@ -81,6 +81,104 @@ the server runs, increment its `revision` too, or a session that opened the old
 contents can still save over your edit. A file without a `revision` is treated
 as revision 0.
 
+The files are written with sorted keys, and so are the history lines (see
+[Undo, redo and the edit history](#undo-redo-and-the-edit-history)), so a diff
+shows only what changed.
+
+### Combine several folders
+
+Pass `create=False` for a folder the store must never create, for example one
+that another process provisions per user. While it is missing the store lists
+no dashboards and writes raise a `DashboardStoreError` naming the folder.
+
+To serve dashboards from several folders, say a read-only folder shared by a
+team and one per user, implement a store that delegates to one
+`JSONFolderDashboardStore` per folder. `store.scan()` returns the usable files
+of a folder as `(path, model)` pairs, most recently updated first, from the
+same cache the store's own listings use (so treat the models as read-only), and
+`store.load(dashboard_id)` loads one dashboard by id whoever owns it.
+`store.parse_file(path)` parses a single file; it does not check that the path
+is inside the folder, so build paths from `scan()` rather than from ids. All
+three skip a file that cannot be used and log its path and the reason once,
+exactly as the store does.
+
+```python
+from panel_flowdash import BaseDashboardStore, JSONFolderDashboardStore
+from panel_flowdash.dashboard_store import DASHBOARD_KIND
+
+
+class TeamAndUserStore(BaseDashboardStore):
+    """The user's dashboards, then the team's; the user's win on the same id."""
+
+    random_ids = False
+
+    def __init__(self, team_folder, user_folder):
+        self.team = JSONFolderDashboardStore(team_folder, read_only=True, create=False)
+        self.user = JSONFolderDashboardStore(user_folder)
+        self.stores = (self.user, self.team)
+
+    def _all_dashboards(self):
+        seen, models = set(), []
+        for store in self.stores:
+            for _, model in store.scan():
+                if model.dashboard_id not in seen:
+                    seen.add(model.dashboard_id)
+                    models.append(model)
+        return sorted(models, key=lambda m: m.updated_at, reverse=True)
+
+    def _load_any(self, dashboard_id):
+        for store in self.stores:
+            if (model := store.load(dashboard_id)) is not None:
+                return model
+        return None
+
+    def save_dashboard(self, dashboard):
+        self.user.save_dashboard(dashboard)
+
+    def create_dashboard(self, user_id, title, kind=DASHBOARD_KIND):
+        return self.user.create_dashboard(user_id, title, kind)
+
+    def delete_dashboard(self, user_id, dashboard_id):
+        return self.user.delete_dashboard(user_id, dashboard_id)
+
+    def rename_dashboard(self, user_id, dashboard_id, new_title):
+        return self.user.rename_dashboard(user_id, dashboard_id, new_title)
+
+    def set_permission(self, dashboard_id, permission):
+        return self.user.set_permission(dashboard_id, permission)
+
+    def set_owner(self, dashboard_id, owner):
+        return self.user.set_owner(dashboard_id, owner)
+
+    # The edit history (undo across sessions) lives next to the user's files.
+    def load_history(self, dashboard_id):
+        return self.user.load_history(dashboard_id)
+
+    def append_history(self, dashboard_id, record):
+        self.user.append_history(dashboard_id, record)
+
+    def replace_history(self, dashboard_id, records):
+        self.user.replace_history(dashboard_id, records)
+
+    def rewrite_history(self, dashboard_id, rewrite):
+        return self.user.rewrite_history(dashboard_id, rewrite)
+
+    def delete_history(self, dashboard_id):
+        self.user.delete_history(dashboard_id)
+```
+
+Delegate every write, including the edit history methods: the ones a store
+leaves out fall back to `BaseDashboardStore`'s defaults, which keep no history
+and so silently lose undo across sessions. Forward `rewrite_history` rather
+than relying on the default, so the read and write happen under the folder's
+lock. The history is only kept for dashboards in the user's folder, so edits to
+a team dashboard start their history once it is saved there.
+
+A dashboard saved under a team dashboard's id lands in the user's folder and
+shadows the team's from then on. Renaming, sharing and changing the owner only
+apply to dashboards in the user's folder; for a team dashboard they return
+False until it has been saved into the user's folder.
+
 ---
 
 ## Dashboard data model

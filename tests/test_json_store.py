@@ -6,12 +6,19 @@ The shared store contract is exercised for this backend in test_dashboard_store.
 import json
 import logging
 import os
+import shutil
 import threading
 
 import pytest
 
 from panel_flowdash.auth import Identity
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel, DashboardStoreError
+from panel_flowdash.dashboard_store import (
+    DASHBOARD_KIND,
+    BaseDashboardStore,
+    DashboardItem,
+    DashboardModel,
+    DashboardStoreError,
+)
 from panel_flowdash.json_store import _LOCK_FILE, JSONFolderDashboardStore
 
 
@@ -409,3 +416,307 @@ class TestAdministration:
         assert store.can_administer(boss, "d1", admins)
         assert not store.can_administer(_identity("other"), "d1", admins)
         assert not store.can_administer(_identity("owner"), "missing")
+
+
+class TestUncreatedFolder:
+    def test_the_store_does_not_create_its_folder(self, tmp_path):
+        folder = tmp_path / "user"
+        store = JSONFolderDashboardStore(folder, create=False)
+        assert not folder.exists()
+        assert store.all_dashboards() == []
+        assert store.scan() == []
+        assert not folder.exists()
+
+    def test_a_missing_folder_lists_nothing_without_logging(self, tmp_path, caplog):
+        store = JSONFolderDashboardStore(tmp_path / "user", create=False)
+        with caplog.at_level(logging.INFO, logger="panel_flowdash.json_store"):
+            store.list_dashboards("u")
+            store.list_dashboards("u")
+        assert not caplog.records
+
+    def test_writes_to_a_missing_folder_fail_naming_it(self, tmp_path):
+        folder = tmp_path / "user"
+        store = JSONFolderDashboardStore(folder, create=False)
+        with pytest.raises(DashboardStoreError, match="does not exist") as info:
+            store.create_dashboard("u", "Sales")
+        assert str(folder) in str(info.value)
+        assert isinstance(info.value, FileNotFoundError)
+        with pytest.raises(DashboardStoreError, match="does not exist"):
+            store.save_dashboard(DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        with pytest.raises(DashboardStoreError, match="does not exist"):
+            store.rename_dashboard("u", "a", "B")
+        assert not folder.exists()
+
+    def test_history_writes_to_a_missing_folder_do_nothing(self, tmp_path):
+        folder = tmp_path / "user"
+        store = JSONFolderDashboardStore(folder, create=False)
+        store.append_history("a", {"x": 1})
+        store.replace_history("a", [{"x": 1}])
+        store.delete_history("a")
+        assert store.rewrite_history("a", lambda records: records) == []
+        assert store.load_history("a") == []
+        assert not folder.exists()
+
+    def test_an_existing_folder_works_as_usual(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path, create=False)
+        created = store.create_dashboard("u", "Sales")
+        assert [m.dashboard_id for m in store.list_dashboards("u")] == [created.dashboard_id]
+
+    def test_a_folder_that_comes_and_goes_is_followed(self, tmp_path, caplog):
+        folder = tmp_path / "user"
+        store = JSONFolderDashboardStore(folder, create=False)
+        assert store.scan() == []
+        folder.mkdir()
+        JSONFolderDashboardStore(folder).save_dashboard(
+            DashboardModel(dashboard_id="a", user_id="u", title="A")
+        )
+        assert [m.dashboard_id for _, m in store.scan()] == ["a"]
+        shutil.rmtree(folder)
+        with caplog.at_level(logging.INFO, logger="panel_flowdash.json_store"):
+            assert store.scan() == []
+        assert not caplog.records
+        assert store._cache == {}
+
+    def test_a_folder_removed_after_the_check_still_fails_naming_it(self, tmp_path, monkeypatch):
+        folder = tmp_path / "user"
+        folder.mkdir()
+        store = JSONFolderDashboardStore(folder, create=False)
+        monkeypatch.setattr(store, "_check_writable", lambda: None)
+        folder.rmdir()
+        with pytest.raises(DashboardStoreError, match="does not exist") as info:
+            store.save_dashboard(DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        assert str(folder) in str(info.value)
+        assert not folder.exists()
+
+
+class TestLoad:
+    def test_loads_any_owners_dashboard_by_id(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        store.save_dashboard(DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        assert store.load("a").title == "A"
+        assert store.load("missing") is None
+
+    def test_unsafe_ids_are_not_looked_up(self, tmp_path):
+        (tmp_path / "store").mkdir()
+        store = JSONFolderDashboardStore(tmp_path / "store")
+        JSONFolderDashboardStore(tmp_path).save_dashboard(
+            DashboardModel(dashboard_id="outside", user_id="u", title="Outside")
+        )
+        assert store.load("../outside") is None
+
+
+class TestSortedKeys:
+    def test_dashboard_files_have_sorted_keys(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        store.save_dashboard(
+            DashboardModel(
+                dashboard_id="a",
+                user_id="u",
+                title="A",
+                items=[
+                    DashboardItem(
+                        instance_id="n1", component_id="Pkg/comp", config={"z": 1, "a": 2}
+                    )
+                ],
+            )
+        )
+        text = (tmp_path / "a.json").read_text()
+        assert (
+            text
+            == json.dumps(json.loads(text), indent=2, ensure_ascii=False, sort_keys=True) + "\n"
+        )
+
+    def test_history_lines_have_sorted_keys(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        store.save_dashboard(DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        store.append_history("a", {"z": 1, "a": 2})
+        store.replace_history("a", [{"z": 1, "a": 2}, {"y": {"c": 1, "b": 2}}])
+        store.append_history("a", {"z": 1, "a": 2})
+        lines = (tmp_path / ".history" / "a.jsonl").read_text().splitlines()
+        assert lines == [json.dumps(json.loads(line), sort_keys=True) for line in lines]
+        assert lines[0] == '{"a": 2, "z": 1}'
+
+
+class TestScanAndParse:
+    def test_scan_gives_paths_and_models_newest_first(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        for i, name in enumerate(("old", "new")):
+            _write(tmp_path, DashboardModel(dashboard_id=name, user_id="u", title=name))
+            os.utime(tmp_path / f"{name}.json", ns=(10**18 + i, 10**18 + i))
+        (tmp_path / "broken.json").write_text("{")
+        assert [(p.name, m.dashboard_id) for p, m in store.scan()] == [
+            ("new.json", "new"),
+            ("old.json", "old"),
+        ]
+
+    def test_scan_shares_its_models_with_the_cache(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        _write(tmp_path, DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        assert store.scan()[0][1] is store.scan()[0][1]
+        assert store.scan()[0][1] is store.all_dashboards()[0]
+
+    def test_parse_file_gives_a_private_model(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        _write(tmp_path, DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        listed = store.all_dashboards()[0]
+        parsed = store.parse_file(tmp_path / "a.json")
+        assert parsed is not listed
+        assert parsed.title == "A"
+        assert parsed.revision == 0
+
+    def test_parse_file_skips_a_bad_file_naming_it_and_the_reason(self, tmp_path, caplog):
+        store = JSONFolderDashboardStore(tmp_path)
+        (tmp_path / "broken.json").write_text("{")
+        _write(tmp_path, DashboardModel(dashboard_id="other", user_id="u", title="A"))
+        os.replace(tmp_path / "other.json", tmp_path / "alias.json")
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+            assert store.parse_file(tmp_path / "broken.json") is None
+            assert store.parse_file(str(tmp_path / "alias.json")) is None
+        messages = [r.getMessage() for r in caplog.records]
+        assert "broken.json: malformed" in messages[0]
+        assert "alias.json: it holds dashboard id 'other'" in messages[1]
+
+    def test_parse_file_raises_for_a_missing_file(self, tmp_path):
+        store = JSONFolderDashboardStore(tmp_path)
+        with pytest.raises(OSError):
+            store.parse_file(tmp_path / "missing.json")
+
+    @pytest.mark.skipif(
+        os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+        reason="needs POSIX permissions that the user cannot bypass",
+    )
+    def test_an_unreadable_file_is_skipped_with_one_warning(self, tmp_path, caplog):
+        store = JSONFolderDashboardStore(tmp_path)
+        _write(tmp_path, DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        _write(tmp_path, DashboardModel(dashboard_id="b", user_id="u", title="B"))
+        (tmp_path / "b.json").chmod(0)
+        try:
+            with caplog.at_level(logging.WARNING, logger="panel_flowdash.json_store"):
+                assert [m.dashboard_id for m in store.all_dashboards()] == ["a"]
+                store.all_dashboards()
+        finally:
+            (tmp_path / "b.json").chmod(0o644)
+        assert len(caplog.records) == 1
+        assert "b.json: cannot read it" in caplog.records[0].getMessage()
+        assert sorted(m.dashboard_id for m in store.all_dashboards()) == ["a", "b"]
+
+
+class _UnionStore(BaseDashboardStore):
+    """Dashboards from a read-only shared folder and a writable per-user one.
+
+    The per-user folder wins when both hold the same id; writes go to it.
+    """
+
+    random_ids = False
+
+    def __init__(self, shared, personal):
+        self.shared = JSONFolderDashboardStore(shared, read_only=True, create=False)
+        self.personal = JSONFolderDashboardStore(personal)
+        self.stores = (self.personal, self.shared)
+
+    def _all_dashboards(self):
+        seen, models = set(), []
+        for store in self.stores:
+            for _, model in store.scan():
+                if model.dashboard_id not in seen:
+                    seen.add(model.dashboard_id)
+                    models.append(model)
+        models.sort(key=lambda m: m.updated_at, reverse=True)
+        return models
+
+    def _load_any(self, dashboard_id):
+        for store in self.stores:
+            model = store.load(dashboard_id)
+            if model is not None:
+                return model
+        return None
+
+    def save_dashboard(self, dashboard):
+        self.personal.save_dashboard(dashboard)
+
+    def create_dashboard(self, user_id, title, kind=DASHBOARD_KIND):
+        return self.personal.create_dashboard(user_id, title, kind)
+
+    def delete_dashboard(self, user_id, dashboard_id):
+        return self.personal.delete_dashboard(user_id, dashboard_id)
+
+    def rename_dashboard(self, user_id, dashboard_id, new_title):
+        return self.personal.rename_dashboard(user_id, dashboard_id, new_title)
+
+    def set_permission(self, dashboard_id, permission):
+        return self.personal.set_permission(dashboard_id, permission)
+
+    def set_owner(self, dashboard_id, owner):
+        return self.personal.set_owner(dashboard_id, owner)
+
+    def load_history(self, dashboard_id):
+        return self.personal.load_history(dashboard_id)
+
+    def append_history(self, dashboard_id, record):
+        self.personal.append_history(dashboard_id, record)
+
+    def replace_history(self, dashboard_id, records):
+        self.personal.replace_history(dashboard_id, records)
+
+    def rewrite_history(self, dashboard_id, rewrite):
+        return self.personal.rewrite_history(dashboard_id, rewrite)
+
+    def delete_history(self, dashboard_id):
+        self.personal.delete_history(dashboard_id)
+
+
+class TestUnionOfFolders:
+    @pytest.fixture
+    def folders(self, tmp_path):
+        shared, personal = tmp_path / "shared", tmp_path / "alice"
+        shared.mkdir()
+        _write(shared, DashboardModel(dashboard_id="team", user_id="admin", title="Team"))
+        _write(shared, DashboardModel(dashboard_id="kpis", user_id="admin", title="Shared KPIs"))
+        (shared / "broken.json").write_text("{")
+        return shared, personal
+
+    def test_lists_both_folders_with_the_personal_one_winning(self, folders):
+        shared, personal = folders
+        store = _UnionStore(shared, personal)
+        assert sorted(m.dashboard_id for m in store.all_dashboards()) == ["kpis", "team"]
+
+        mine = store.create_dashboard("alice", "Mine")
+        store.save_dashboard(DashboardModel(dashboard_id="kpis", user_id="alice", title="My KPIs"))
+        titles = {m.dashboard_id: m.title for m in store.all_dashboards()}
+        assert titles == {"kpis": "My KPIs", "team": "Team", mine.dashboard_id: "Mine"}
+        assert store.load_dashboard("alice", "kpis").title == "My KPIs"
+        assert store.load_dashboard("admin", "team").title == "Team"
+        assert store.get_owner("missing") is None
+
+    def test_writes_go_to_the_personal_folder_only(self, folders):
+        shared, personal = folders
+        before = sorted(p.name for p in shared.iterdir())
+        store = _UnionStore(shared, personal)
+        store.create_dashboard("alice", "Notes")
+        assert (personal / "notes.json").exists()
+        assert sorted(p.name for p in shared.iterdir()) == before
+        with pytest.raises(PermissionError):
+            store.shared.save_dashboard(
+                DashboardModel(dashboard_id="team", user_id="admin", title="Changed")
+            )
+
+    def test_a_missing_shared_folder_lists_only_personal_dashboards(self, tmp_path):
+        store = _UnionStore(tmp_path / "missing", tmp_path / "alice")
+        store.create_dashboard("alice", "Notes")
+        assert [m.dashboard_id for m in store.all_dashboards()] == ["notes"]
+        assert not (tmp_path / "missing").exists()
+
+    def test_the_edit_history_is_kept_in_the_personal_folder(self, folders):
+        shared, personal = folders
+        store = _UnionStore(shared, personal)
+        store.append_history("kpis", {"n": 0})
+        assert store.load_history("kpis") == []
+        store.save_dashboard(DashboardModel(dashboard_id="kpis", user_id="alice", title="My KPIs"))
+        store.append_history("kpis", {"n": 1})
+        store.append_history("kpis", {"n": 2})
+        assert store.load_history("kpis") == [{"n": 1}, {"n": 2}]
+        assert store.rewrite_history("kpis", lambda records: records[-1:]) == [{"n": 2}]
+        assert _UnionStore(shared, personal).load_history("kpis") == [{"n": 2}]
+        store.delete_history("kpis")
+        assert store.load_history("kpis") == []
+        assert not any("history" in p.name for p in shared.rglob("*"))
