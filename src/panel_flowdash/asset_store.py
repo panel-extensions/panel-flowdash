@@ -886,8 +886,16 @@ def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
         found = tables()
-        for old, new in (("dashboards", "assets"), ("dashboard_history", "asset_history")):
-            if old not in found or new in found:
+        renames = (("dashboards", "assets"), ("dashboard_history", "asset_history"))
+        for old, new in renames:
+            if old in found and new in found:
+                raise AssetStoreError(
+                    f"This database has both a {old!r} and an {new!r} table, so its "
+                    f"{old!r} table cannot be renamed to {new!r}. Move one of them "
+                    "to another database file."
+                )
+        for old, new in renames:
+            if old not in found:
                 continue
             conn.execute(f"ALTER TABLE {old} RENAME TO {new}")
             columns = {row[1] for row in conn.execute(f"PRAGMA table_info({new})")}

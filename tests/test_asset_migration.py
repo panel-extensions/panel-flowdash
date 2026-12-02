@@ -22,6 +22,7 @@ from panel_flowdash.asset_store import (
     MODEL_VERSION,
     AssetModel,
     AssetStore,
+    AssetStoreError,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.command.serve import _resolve_store
@@ -135,6 +136,16 @@ class TestSqlite:
         tables = _tables(path)
         assert "dashboards" in tables and "assets" not in tables
         assert "dashboard_id" in tables["dashboards"]
+
+    def test_a_database_with_both_old_and_new_tables_is_refused(self, old_copy):
+        path = old_copy("v4.db")
+        with closing(sqlite3.connect(path)) as conn, conn:
+            conn.execute("CREATE TABLE assets (id TEXT)")
+        with pytest.raises(AssetStoreError, match="'dashboards' and an 'assets' table"):
+            AssetStore(path)
+        tables = _tables(path)
+        assert "dashboard_id" in tables["dashboards"]
+        assert "dashboard_history" in tables
 
     def test_serve_keeps_a_projects_old_database(self, tmp_path):
         shutil.copy(DATA / "v4.db", tmp_path / LEGACY_DB_NAME)
