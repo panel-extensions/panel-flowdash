@@ -59,9 +59,11 @@ theme:
 Without a `favicon`, the browser tab shows one made from the logo: an SVG
 logo as it is, any other image padded to a 32 px square. The Apple touch
 icon (180 px, on white) is made from the logo too. Both are embedded in the
-page, so they work offline. Admin › Theme can upload a favicon or write one
-made from the logo into the project directory. In code, `page_options`
-takes `favicon` and `apple_touch_icon`.
+page, so they work offline. A `favicon` file that is missing or isn't an
+image is not used. Admin › Theme can upload a favicon or write one made
+from the logo into the project directory; saving it updates the open tab's
+icon without a reload. In code, `page_options` takes `favicon` and
+`apple_touch_icon`.
 
 The `ai` section lists the model providers and the models people may pick
 in the assistant and Explore. Models given in code (`agent_models`,

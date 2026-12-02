@@ -134,18 +134,40 @@ class TestGenerator:
 
     def test_write_favicon_names_the_file_by_kind(self, tmp_path):
         (tmp_path / "logo.svg").write_text(SVG)
-        assert write_favicon(str(tmp_path / "logo.svg"), tmp_path) == "favicon.svg"
-        assert write_favicon(str(_png(tmp_path / "logo.png")), tmp_path) == "favicon.png"
+        assert write_favicon(str(tmp_path / "logo.svg"), tmp_path) == ("favicon.svg", False)
+        assert write_favicon(str(_png(tmp_path / "logo.png")), tmp_path) == ("favicon.png", False)
         assert _image((tmp_path / "favicon.png").read_bytes()).size == (32, 32)
         assert write_favicon(str(tmp_path / "missing.png"), tmp_path) is None
+
+    def test_write_favicon_says_when_it_replaced_another_file(self, tmp_path):
+        logo = str(_png(tmp_path / "logo.png"))
+        assert write_favicon(logo, tmp_path) == ("favicon.png", False)
+        assert write_favicon(logo, tmp_path) == ("favicon.png", False)
+        _png(tmp_path / "logo.png", color="blue")
+        assert write_favicon(logo, tmp_path) == ("favicon.png", True)
 
 
 class TestPrecedence:
     def test_a_given_favicon_wins_over_the_logo(self, tmp_path):
-        icons = page_icons("given.ico", None, str(_png(tmp_path / "logo.png")))
-        assert icons.favicon == "given.ico"
+        icons = page_icons("https://x.org/given.ico", None, str(_png(tmp_path / "logo.png")))
+        assert icons.favicon == "https://x.org/given.ico"
         # The touch icon is still made from the logo, which is larger than a favicon.
         assert icons.apple_touch_icon.startswith("data:image/png")
+
+    def test_a_given_favicon_file_is_inlined(self, tmp_path):
+        favicon = _png(tmp_path / "f.png", (16, 16), "blue")
+        mime, data = _decode(page_icons(str(favicon), None, None).favicon)
+        assert mime == "data:image/png;base64"
+        assert data == favicon.read_bytes()
+
+    @pytest.mark.parametrize("name", ["missing.png", "notes.txt", "fake.png"])
+    def test_a_given_favicon_that_is_not_an_image_falls_back_to_the_logo(self, tmp_path, name):
+        (tmp_path / "notes.txt").write_text("hello")
+        (tmp_path / "fake.png").write_text("hello")
+        logo = str(_png(tmp_path / "logo.png"))
+        icons = page_icons(str(tmp_path / name), str(tmp_path / name), logo)
+        assert icons == generated_icons(logo)
+        assert page_icons(str(tmp_path / name), None, None) == page_icons()
 
     def test_without_one_it_is_generated_from_the_logo(self, tmp_path):
         icons = page_icons(None, None, str(_png(tmp_path / "logo.png")))
@@ -156,8 +178,8 @@ class TestPrecedence:
         assert page_icons().favicon is None
 
     def test_a_given_touch_icon_wins(self, tmp_path):
-        icons = page_icons(None, "touch.png", str(_png(tmp_path / "logo.png")))
-        assert icons.apple_touch_icon == "touch.png"
+        icons = page_icons(None, "https://x.org/t.png", str(_png(tmp_path / "logo.png")))
+        assert icons.apple_touch_icon == "https://x.org/t.png"
 
     def test_without_a_logo_the_touch_icon_comes_from_the_favicon(self, tmp_path):
         icons = page_icons(str(_png(tmp_path / "f.png", (64, 64))), None, None)
@@ -183,7 +205,25 @@ class TestApp:
         _png(tmp_path / "logo.png")
         _png(tmp_path / "fav.png", (16, 16), "blue")
         (tmp_path / PROJECT_FILE).write_text("theme:\n  logo: logo.png\n  favicon: fav.png\n")
-        assert _app(tmp_path)._page.favicon == str((tmp_path / "fav.png").resolve())
+        _, data = _decode(_app(tmp_path)._page.favicon)
+        assert data == (tmp_path / "fav.png").read_bytes()
+
+    def test_a_project_file_favicon_that_is_not_an_image_falls_back_to_the_logo(
+        self, tmp_path, sections
+    ):
+        _png(tmp_path / "logo.png")
+        (tmp_path / PROJECT_FILE).write_text(
+            "theme:\n  logo: logo.png\n  favicon: flowdash.yaml\n"
+        )
+        # The loader refuses the file's settings, and pages, admin included, still render.
+        app = _app(tmp_path)
+        assert app._page.favicon is None
+        assert _theme(app) is not None
+
+    def test_a_missing_project_file_favicon_falls_back_to_the_logo(self, tmp_path, sections):
+        logo = _png(tmp_path / "logo.png")
+        (tmp_path / PROJECT_FILE).write_text("theme:\n  logo: logo.png\n  favicon: gone.png\n")
+        assert _app(tmp_path)._page.favicon == generated_icons(str(logo.resolve())).favicon
 
     def test_the_project_files_logo_gives_the_favicon(self, tmp_path, sections):
         _png(tmp_path / "logo.png")
@@ -201,14 +241,19 @@ class TestApp:
         (tmp_path / PROJECT_FILE).write_text("theme:\n  favicon: ../../etc/passwd\n")
         assert _app(tmp_path)._page.favicon is None
 
-    def test_saving_the_theme_applies_the_favicon_to_the_page(self, tmp_path, sections):
+    def test_saving_the_theme_updates_the_open_pages_icons(self, tmp_path, sections):
         _png(tmp_path / "fav.png")
         app = _app(tmp_path)
+        assert app._icon_loader.favicon is None
         form = _theme(app)
         form._widgets["favicon"].value = "fav.png"
         assert app._admin_view(f"{ADMIN_ROUTE}/theme").save("theme")
         assert load_project(tmp_path / PROJECT_FILE).get("theme") == {"favicon": "fav.png"}
-        assert _app(tmp_path)._page.favicon == str((tmp_path / "fav.png").resolve())
+        _, data = _decode(app._page.favicon)
+        assert data == (tmp_path / "fav.png").read_bytes()
+        assert app._icon_loader.favicon == app._page.favicon
+        assert app._icon_loader.apple_touch_icon == app._page.meta.apple_touch_icon
+        assert _app(tmp_path)._page.favicon == app._page.favicon
 
 
 class TestAdmin:
@@ -218,6 +263,29 @@ class TestAdmin:
         form._widgets["favicon"].value = "../outside.png"
         assert not page.save("theme")
         assert "inside the project directory" in form._texts["favicon"].object
+
+    @pytest.mark.parametrize("name", ["notes.txt", "flowdash.yaml"])
+    def test_a_favicon_that_is_not_an_image_is_refused(self, tmp_path, sections, name):
+        (tmp_path / "notes.txt").write_text("hello")
+        (tmp_path / "flowdash.yaml").write_text("theme: {}\n")
+        page = _app(tmp_path)._admin_view(f"{ADMIN_ROUTE}/theme")
+        form = page.view("theme")
+        form._widgets["favicon"].value = name
+        assert not page.save("theme")
+        assert name in form._texts["favicon"].object
+
+    def test_generating_again_from_a_changed_logo_says_it_replaced_the_file(
+        self, tmp_path, sections
+    ):
+        _png(tmp_path / "logo.png")
+        form = _theme(_app(tmp_path))
+        form._widgets["logo"].value = "logo.png"
+        tools = _find_tools(form)
+        tools._on_generate()
+        assert not tools._message.visible
+        _png(tmp_path / "logo.png", color="blue")
+        tools._on_generate()
+        assert tools._message.object == "Replaced favicon.png."
 
     def test_generate_from_logo_writes_the_favicon_and_fills_the_field(self, tmp_path, sections):
         _png(tmp_path / "logo.png")

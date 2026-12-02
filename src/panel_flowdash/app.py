@@ -60,7 +60,7 @@ from panel_flowdash.dashboard_store import (
     may_view,
 )
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.favicon import page_icons
+from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.home import (
     HOME_ASK,
     HOME_BROWSE,
@@ -964,6 +964,15 @@ class FlowDashApp(Viewer):
             page_kwargs["favicon"] = icons.favicon
         if icons.apple_touch_icon:
             page_kwargs["meta_apple_touch_icon"] = icons.apple_touch_icon
+        self._icon_loader = IconLoader(
+            favicon=icons.favicon,
+            apple_touch_icon=icons.apple_touch_icon,
+            width=0,
+            height=0,
+            margin=0,
+            visible=False,
+        )
+        self._page_dialogs.append(self._icon_loader)
         if self._shell is None and self._agent_session is not None:
             page_kwargs["header"] = [
                 *page_kwargs.get("header", []),
@@ -1111,9 +1120,14 @@ class FlowDashApp(Viewer):
         icons = page_icons(
             options.get("favicon"), options.get("apple_touch_icon"), options.get("logo")
         )
+        # The page renders its icons once, so the loader updates the open
+        # tab and the page's own values serve later renders.
         updates["favicon"] = icons.favicon
         with param.edit_constant(page.meta):
             page.meta.apple_touch_icon = icons.apple_touch_icon
+        self._icon_loader.param.update(
+            favicon=icons.favicon, apple_touch_icon=icons.apple_touch_icon
+        )
         following = not self._explicit_color_scheme()
         if not following:
             self._color_scheme.following = False

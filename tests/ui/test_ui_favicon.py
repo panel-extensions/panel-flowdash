@@ -3,6 +3,7 @@
 import base64
 import getpass
 import io
+import re
 
 import pytest
 from PIL import Image
@@ -80,3 +81,33 @@ def test_admin_theme_generates_the_favicon_from_the_logo(page, tmp_path):
     expect(tools.get_by_text("The favicon above.")).to_be_visible()
     expect(tools.get_by_role("img", name="Favicon")).to_be_visible()
     assert (tmp_path / "favicon.png").exists()
+
+
+def test_saving_the_theme_updates_the_open_tabs_favicon(page, tmp_path):
+    Image.new("RGB", (32, 32), "red").save(tmp_path / "upload.png")
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+
+    def factory():
+        return FlowDashApp(
+            registry={},
+            project_dir=tmp_path,
+            store=MemoryDashboardStore(),
+            notifications=False,
+            include_builtin_components=False,
+        )
+
+    serve_component(
+        page, {"/": factory, "/admin": factory, "/admin/[^/]+": factory}, suffix="/admin/theme"
+    )
+    before = _href(page, "icon")
+    assert not before.startswith("data:")
+    tools = page.locator(".flowdash-favicon-tools")
+    tools.locator("input[type='file']").set_input_files(str(tmp_path / "upload.png"))
+    expect(tools.get_by_text("The favicon above.")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    expect(page.locator("link[rel='icon']").first).to_have_attribute(
+        "href", re.compile("^data:image/png;base64,")
+    )
+    expect(page.locator("link[rel='apple-touch-icon']").first).to_have_attribute(
+        "href", re.compile("^data:image/png;base64,")
+    )

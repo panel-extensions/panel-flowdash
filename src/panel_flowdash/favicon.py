@@ -1,11 +1,14 @@
 """The page's favicon and Apple touch icon, given or generated from the logo.
 
-A favicon given in code or the project file wins. Without one, a logo
+A favicon given in code or the project file wins, as long as it is an
+image: a local file that isn't one is dropped, as the page could not be
+rendered with it. Without one, a logo
 stands in: an SVG logo is the favicon as it is, a raster logo is padded to
 a square and scaled to 32 px. The Apple touch icon is a 180 px PNG made
 from the logo (or else the favicon) on a white square, as iOS shows
 transparent pixels black. Generated icons are embedded in the page as
-data URIs, so they need no route, CDN or network access.
+data URIs, so they need no route, CDN or network access, and so are
+given local files.
 """
 
 from __future__ import annotations
@@ -18,6 +21,9 @@ import os
 import typing as t
 from dataclasses import dataclass
 from pathlib import Path
+
+import param
+from panel.custom import JSComponent
 
 FAVICON_SIZE = 32
 APPLE_TOUCH_SIZE = 180
@@ -34,10 +40,23 @@ class PageIcons:
     apple_touch_icon: str | None = None
 
 
+class IconLoader(JSComponent):
+    """Points the page's icon links at new icons, so a changed theme shows without a reload.
+
+    The page renders its icons once; this updates the ``<link>`` tags when
+    ``favicon`` or ``apple_touch_icon`` changes, and leaves them alone before.
+    """
+
+    favicon = param.String(default=None, allow_None=True)
+    apple_touch_icon = param.String(default=None, allow_None=True)
+
+    _esm = "favicon_icon_loader.js"
+
+
 def logo_source(logo: t.Any) -> str | None:
     """Return the one image a logo setting names; a light/dark or breakpoint dict gives one."""
     if isinstance(logo, dict):
-        for key in ("light", "default", "md", "lg", "sm"):
+        for key in ("light", "md", "lg", "sm"):
             if logo.get(key):
                 return str(logo[key])
         return next((str(v) for v in logo.values() if v), None)
@@ -115,6 +134,20 @@ def _raster(path: str) -> bytes | None:
     return _render_svg(data) if _is_svg(path) else data
 
 
+def is_image(content: bytes, suffix: str) -> bool:
+    """Whether *content* is an image a browser can show as an icon; *suffix* is its file's."""
+    if suffix.lower() == ".svg":
+        return b"<svg" in content[:4096]
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.verify()
+    except Exception:
+        return False
+    return True
+
+
 def favicon_bytes(source: str) -> tuple[bytes, str] | None:
     """Return the favicon file made from the local image *source* and its MIME type."""
     if _is_svg(source):
@@ -166,9 +199,34 @@ def generated_icons(source: str | None) -> PageIcons:
     if _is_url(source):
         # A remote logo is linked as it is; fetching it would need the network.
         return PageIcons(favicon=source)
-    if _mtime(source) is None:
+    mtime = _mtime(source)
+    if mtime is None:
         return PageIcons()
-    return _generated(source, _mtime(source))
+    return _generated(source, mtime)
+
+
+@functools.lru_cache(maxsize=32)
+def _inlined(source: str, mtime: float) -> str | None:
+    try:
+        data = Path(source).read_bytes()
+    except OSError:
+        return None
+    suffix = Path(source).suffix
+    if not is_image(data, suffix):
+        return None
+    mime = "image/svg+xml" if _is_svg(source) else mimetypes.guess_type(source)[0] or "image/png"
+    return _data_uri(data, mime)
+
+
+def given_icon(source: str | None) -> str | None:
+    """Return the icon *source* names as the page links it: a URL as it is, an image file inlined.
+
+    None for a local file that is missing or isn't an image.
+    """
+    if not source or _is_url(source):
+        return source or None
+    mtime = _mtime(source)
+    return None if mtime is None else _inlined(source, mtime)
 
 
 def page_icons(
@@ -177,32 +235,44 @@ def page_icons(
     """Return the icons a page links to, from those given and the logo.
 
     The favicon is the one given, else one generated from the logo, else
-    None. The Apple touch icon is the one given, else one generated from
+    None; a given local file is inlined, and dropped when it isn't an image. The Apple touch icon is the one given, else one generated from
     the logo, else from the favicon.
     """
-    favicon = str(favicon) if favicon else None
-    apple = str(apple_touch_icon) if apple_touch_icon else None
+    given = str(favicon) if favicon else None
+    favicon = given_icon(given)
+    apple = given_icon(str(apple_touch_icon) if apple_touch_icon else None)
     from_logo = generated_icons(logo_source(logo))
     if apple is None:
         apple = from_logo.apple_touch_icon
-    if apple is None and favicon and not _is_url(favicon):
-        apple = generated_icons(favicon).apple_touch_icon
+    if apple is None and favicon and given and not _is_url(given):
+        apple = generated_icons(given).apple_touch_icon
     return PageIcons(favicon=favicon or from_logo.favicon, apple_touch_icon=apple)
 
 
-def write_favicon(logo: str, directory: Path) -> str | None:
-    """Write the favicon made from the local *logo* into *directory*; return its file name.
+def write_favicon(logo: str, directory: Path) -> tuple[str, bool] | None:
+    """Write the favicon made from the local *logo* into *directory*.
 
-    ``favicon.svg`` for an SVG logo, else a 32 px ``favicon.png``. None
-    when the logo cannot be read.
+    Returns the file's name, ``favicon.svg`` for an SVG logo else a 32 px
+    ``favicon.png``, and whether it replaced a different file of that name.
+    None when the logo cannot be read.
     """
     made = favicon_bytes(logo)
     if made is None:
         return None
     data, mime = made
     name = "favicon.svg" if mime == "image/svg+xml" else "favicon.png"
-    (directory / name).write_bytes(data)
-    return name
+    return name, write_icon(directory / name, data)
+
+
+def write_icon(path: Path, data: bytes) -> bool:
+    """Write *data* to *path* unless it already holds it; return whether other content was replaced."""
+    try:
+        old = path.read_bytes()
+    except OSError:
+        old = None
+    if old != data:
+        path.write_bytes(data)
+    return old is not None and old != data
 
 
 def image_uri(source: str | None) -> str | None:

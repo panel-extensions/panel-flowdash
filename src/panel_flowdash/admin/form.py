@@ -352,6 +352,10 @@ class SettingsForm(Viewer):
         """Return where each locked setting is set, by key."""
         return dict(self._locks)
 
+    def widget(self, key: str) -> t.Any:
+        """Return the control that edits the setting *key*."""
+        return self._widgets[key]
+
     def changes(self) -> dict[str, t.Any]:
         """Return the settings changed in the controls since the form was loaded or saved."""
         return {
