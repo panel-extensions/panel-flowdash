@@ -111,8 +111,9 @@ class AskLanding(Viewer):
         if self._runner is not None and models:
             from panel_agents.components.model_picker import ModelPicker
 
+            actions = {"actions": feed.model_actions} if "actions" in ModelPicker.param else {}
             self.picker = ModelPicker(
-                models=models, value=model_id, runner=self._runner, remember=remember
+                models=models, value=model_id, runner=self._runner, remember=remember, **actions
             )
             self.picker.__panel__().margin = (0, 0, 6, 0)
             if self.picker.choices:

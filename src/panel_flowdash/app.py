@@ -2190,7 +2190,7 @@ class FlowDashApp(Viewer):
         }
         if entries and not offered["assistant"]:
             return None
-        models = [model_choice(e, ai) for e in offered["assistant"]]
+        models = [model_choice(e, ai, default) for e in offered["assistant"]]
         ids = [m.id for m in models]
         model = default if default in ids else next(iter(ids), None)
         target = next((m.target for m in models if m.id == model), model)
@@ -2222,7 +2222,7 @@ class FlowDashApp(Viewer):
         )
         explore_models = None
         if entries and [e.id for e in offered["explore"]] != ids:
-            explore_models = [model_choice(e, ai) for e in offered["explore"]]
+            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
         # With a single model there is nothing to pick, and an agent passed in keeps its own model.
         # The chat names that model as configured when agent_models lists it or the configured id
         # is the agent's own model, else by the agent's model.
@@ -2249,7 +2249,20 @@ class FlowDashApp(Viewer):
             explore_models=explore_models,
             entries=entries,
             ledger=self._usage_ledger(),
+            model_actions=self._model_actions(),
         )
+
+    def _model_actions(self) -> list[dict[str, t.Any]]:
+        """Return the entries below the models in the model menus: for admins, a way to the AI settings."""
+        if not self._is_admin:
+            return []
+        return [
+            {
+                "label": "Manage models in Admin",
+                "icon": "tune",
+                "on_click": partial(self._show_admin_section, "ai"),
+            }
+        ]
 
     def _on_editor_sidebar(self, *events):
         """Mirror the editor's sidebar views into the page sidebar, unless its controls bar shows them.
