@@ -5,7 +5,7 @@ import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -50,13 +50,13 @@ _FOCUSED = """() => {
 
 
 def _serve(page, query="?kiosk=1"):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id="n0", component_id="Test/note", x=0, y=0),
-        DashboardItem(instance_id="p0", component_id="Test/picker", x=0, y=0),
+        AssetItem(instance_id="n0", component_id="Test/note", x=0, y=0),
+        AssetItem(instance_id="p0", component_id="Test/picker", x=0, y=0),
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -66,7 +66,7 @@ def _serve(page, query="?kiosk=1"):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}{query}")
+    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}{query}")
     page.get_by_text("note tile").first.wait_for()
     return apps[0]
 

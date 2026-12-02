@@ -75,9 +75,9 @@ def ops():
 
 def _opened(store, **params):  # noqa: F811
     editor = _editor(store, **params)
-    (model,) = store._all_dashboards()
+    (model,) = store._all_assets()
     ops = DashboardOps(editor)
-    ops.open_dashboard(model.dashboard_id)
+    ops.open_dashboard(model.asset_id)
     return ops
 
 
@@ -183,8 +183,8 @@ def test_restricted_node_is_masked(store):  # noqa: F811
 
 @pytest.mark.parametrize("viewers_can_inspect", [False, True])
 def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):  # noqa: F811
-    (model,) = store._all_dashboards()
-    ops = _opened(store, access={model.dashboard_id: "view"}, inspect_outputs=True)
+    (model,) = store._all_assets()
+    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=True)
     ops.editor.settings.viewers_can_inspect = viewers_can_inspect
     if viewers_can_inspect:
         assert [n["name"] for n in ops.nodes()] == ["secret", "double"]
@@ -203,19 +203,19 @@ def test_viewer_reads_only_what_inspect_allows(store, viewers_can_inspect):  # n
 
 
 def test_definition_visible_without_sampling(store):  # noqa: F811
-    (model,) = store._all_dashboards()
-    ops = _opened(store, access={model.dashboard_id: "view"}, inspect_outputs=False)
+    (model,) = store._all_assets()
+    ops = _opened(store, access={model.asset_id: "view"}, inspect_outputs=False)
     assert ops.node_config("double") == {}
     with pytest.raises(PermissionError, match="inspect"):
         ops.node_output("double.doubled")
 
 
 def test_reads_refused_once_edit_access_is_revoked(store):  # noqa: F811
-    (model,) = store._all_dashboards()
+    (model,) = store._all_assets()
     access = {}
     ops = _opened(store, access=access, inspect_outputs=True)
     ops.add_node("T/number", name="n")
-    access[model.dashboard_id] = "view"
+    access[model.asset_id] = "view"
     ops.editor.read_only = True
     for read in (ops.nodes, lambda: ops.node_output("n.value")):
         with pytest.raises(PermissionError):

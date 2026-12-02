@@ -5,7 +5,7 @@ import json
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -169,10 +169,10 @@ def test_drag_from_the_palette_after_unfolding_it(page):
 
 
 def _serve_app(page, width):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(model)
     page.set_viewport_size({"width": width, "height": 844})
     apps = []
 
@@ -183,7 +183,7 @@ def _serve_app(page, width):
         apps.append(app)
         return app
 
-    path = f"/dash/{model.dashboard_id}"
+    path = f"/dash/{model.asset_id}"
     serve_component(page, {"/dash/[^/]+": factory}, suffix=f"{path}?edit=true")
     page.get_by_role("button", name="Done").wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps

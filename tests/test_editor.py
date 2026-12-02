@@ -27,14 +27,14 @@ from panel.tests.util import async_wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import DashboardSettings, current_dashboard, register
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    MemoryAssetStore,
+)
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    MemoryDashboardStore,
-)
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE
 from panel_flowdash.ui.text import escape_markdown
@@ -131,7 +131,7 @@ def store_editor():
     return FlowDash(
         COMPONENTS,
         notifications=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         user="alice",
     )
 
@@ -191,7 +191,7 @@ class TestConstruction:
         assert editor.new_dashboard("From Path").title == "From Path"
 
     async def test_dashboard_model_loaded_at_construction(self):
-        model = DashboardModel(dashboard_id="d1", user_id="alice", title="Preloaded")
+        model = AssetModel(asset_id="d1", user_id="alice", title="Preloaded")
         editor = FlowDash(COMPONENTS, notifications=False, dashboard=model)
         assert editor.dashboard is model
 
@@ -200,11 +200,9 @@ class TestConstruction:
             FlowDash(COMPONENTS, notifications=False, dashboard="d1")
 
     async def test_dashboard_id_resolved_through_store(self):
-        store = MemoryDashboardStore()
-        saved = store.create_dashboard("alice", "Stored")
-        editor = FlowDash(
-            COMPONENTS, notifications=False, store=store, dashboard=saved.dashboard_id
-        )
+        store = MemoryAssetStore()
+        saved = store.create_asset("alice", "Stored")
+        editor = FlowDash(COMPONENTS, notifications=False, store=store, dashboard=saved.asset_id)
         assert editor.dashboard.title == "Stored"
 
 
@@ -1340,11 +1338,11 @@ class TestModelRoundTrip:
     async def test_load_model_shows_node_with_invalid_data_as_failed(self, editor, caplog):
         # panel-reactflow only validates node data when jsonschema is installed.
         pytest.importorskip("jsonschema")
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Bad data",
-            items=[DashboardItem(instance_id="n1", component_id=SELECTOR)],
+            items=[AssetItem(instance_id="n1", component_id=SELECTOR)],
         )
         editor._flow.node_types = {
             "Demo__selector": {
@@ -1366,13 +1364,13 @@ class TestModelRoundTrip:
 
         monkeypatch.setattr(editor_module, "_validate_node_data", None)
         editor_module._warn_validation_unavailable.cache_clear()
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Unvalidated",
             items=[
-                DashboardItem(instance_id="n1", component_id=SELECTOR),
-                DashboardItem(instance_id="n2", component_id=SELECTOR),
+                AssetItem(instance_id="n1", component_id=SELECTOR),
+                AssetItem(instance_id="n2", component_id=SELECTOR),
             ],
         )
         with caplog.at_level("WARNING", logger="panel_flowdash"):
@@ -1384,24 +1382,24 @@ class TestModelRoundTrip:
         assert [n["id"] for n in editor._flow.nodes] == ["n1", "n2"]
 
     async def test_load_model_skips_unknown_components(self, editor):
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Partly Unknown",
             items=[
-                DashboardItem(instance_id="n1", component_id=SELECTOR),
-                DashboardItem(instance_id="n2", component_id="Gone/missing"),
+                AssetItem(instance_id="n1", component_id=SELECTOR),
+                AssetItem(instance_id="n2", component_id="Gone/missing"),
             ],
         )
         editor.load_model(model)
         assert list(editor.graph.node_ids) == ["n1"]
 
     async def test_load_model_preserves_tile_layout(self, editor):
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Laid Out",
-            items=[DashboardItem(instance_id="n1", component_id=SELECTOR)],
+            items=[AssetItem(instance_id="n1", component_id=SELECTOR)],
             tile_layout=[{"i": "n1", "x": 2, "y": 0, "w": 4, "h": 3}],
         )
         editor.load_model(model)
@@ -1411,11 +1409,11 @@ class TestModelRoundTrip:
         """A layout loaded but never rendered must survive a save from wiring mode."""
         layout = [{"i": "n1", "x": 2, "y": 0, "w": 4, "h": 3}]
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1",
+            AssetModel(
+                asset_id="d1",
                 user_id="alice",
                 title="Laid Out",
-                items=[DashboardItem(instance_id="n1", component_id=SELECTOR)],
+                items=[AssetItem(instance_id="n1", component_id=SELECTOR)],
                 tile_layout=layout,
             )
         )
@@ -1424,11 +1422,11 @@ class TestModelRoundTrip:
 
     async def test_reference_width_survives_wiring_and_dashboard_modes(self, editor):
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1",
+            AssetModel(
+                asset_id="d1",
                 user_id="alice",
                 title="Laid Out",
-                items=[DashboardItem(instance_id="n1", component_id=SELECTOR)],
+                items=[AssetItem(instance_id="n1", component_id=SELECTOR)],
                 reference_width=1400,
             )
         )
@@ -1445,27 +1443,25 @@ class TestModelRoundTrip:
         assert editor._tile_grid.reference_width == 1100
 
     async def test_loading_dashboard_without_reference_width_clears_it(self, editor):
-        items = [DashboardItem(instance_id="n1", component_id=SELECTOR)]
+        items = [AssetItem(instance_id="n1", component_id=SELECTOR)]
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1", user_id="alice", title="A", items=items, reference_width=1400
+            AssetModel(
+                asset_id="d1", user_id="alice", title="A", items=items, reference_width=1400
             )
         )
         editor.mode = "dashboard"
-        editor.load_model(
-            DashboardModel(dashboard_id="d2", user_id="alice", title="B", items=items)
-        )
+        editor.load_model(AssetModel(asset_id="d2", user_id="alice", title="B", items=items))
         editor.mode = "dashboard"
         assert editor._tile_grid.reference_width is None
         assert editor.to_model().reference_width is None
 
     async def test_loading_dashboard_clears_previous_custom_layouts(self, editor):
         """Stale overrides would stop the next dashboard's layouts from being generated."""
-        items = [DashboardItem(instance_id="n1", component_id=SELECTOR)]
+        items = [AssetItem(instance_id="n1", component_id=SELECTOR)]
         xs = [{"index": 0, "width": 100, "height": 80, "visible": True}]
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1",
+            AssetModel(
+                asset_id="d1",
                 user_id="alice",
                 title="A",
                 items=items,
@@ -1477,9 +1473,7 @@ class TestModelRoundTrip:
         assert editor._tile_grid.responsive_layouts == {"xs": xs}
         assert editor._tile_grid.breakpoints == [600]
 
-        editor.load_model(
-            DashboardModel(dashboard_id="d2", user_id="alice", title="B", items=items)
-        )
+        editor.load_model(AssetModel(asset_id="d2", user_id="alice", title="B", items=items))
         editor.mode = "dashboard"
         assert editor._tile_grid.responsive_layouts == {}
         assert editor._tile_grid.breakpoints == [768, 1200]
@@ -1490,11 +1484,11 @@ def _spec(index, width, visible=True):
 
 
 def _layout_model(items, tile_layout, **kwargs):
-    return DashboardModel(
-        dashboard_id="d1",
+    return AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Laid Out",
-        items=[DashboardItem(instance_id=i, component_id=c) for i, c in items],
+        items=[AssetItem(instance_id=i, component_id=c) for i, c in items],
         tile_layout=tile_layout,
         **kwargs,
     )
@@ -1625,7 +1619,7 @@ class TestPersistence:
         saved = store_editor.save()
 
         assert not store_editor.dirty
-        reloaded = store_editor.store.load_dashboard("alice", saved.dashboard_id)
+        reloaded = store_editor.store.load_asset("alice", saved.asset_id)
         assert len(reloaded.items) == 1
 
     async def test_save_triggers_saved_event(self, store_editor):
@@ -1649,8 +1643,8 @@ class TestPersistence:
     async def test_save_reuses_dashboard_identity(self, store_editor):
         created = store_editor.new_dashboard("Stable")
         saved = store_editor.save()
-        assert saved.dashboard_id == created.dashboard_id
-        assert len(store_editor.store.list_dashboards("alice")) == 1
+        assert saved.asset_id == created.asset_id
+        assert len(store_editor.store.list_assets("alice")) == 1
 
     async def test_round_trip_through_store_in_fresh_editor(self, store_editor):
         store_editor.new_dashboard("Shared")
@@ -1660,7 +1654,7 @@ class TestPersistence:
         saved = store_editor.save()
 
         fresh = FlowDash(COMPONENTS, notifications=False, store=store_editor.store)
-        fresh.load(saved.dashboard_id)
+        fresh.load(saved.asset_id)
 
         assert sorted(fresh.graph.node_ids) == sorted([src, dst])
         fresh.graph.get_state(src).ticker = "nvda"
@@ -2038,18 +2032,16 @@ class TestViewableComponent:
         assert editor.graph.get_state(dst).lowered == "acme"
 
     async def test_a_saved_edge_into_its_param_loads_resolved(self, editor):
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Badge",
             items=[
-                DashboardItem(instance_id="src", component_id=SHOUTER),
-                DashboardItem(instance_id="dst", component_id="Demo/badge"),
+                AssetItem(instance_id="src", component_id=SHOUTER),
+                AssetItem(instance_id="dst", component_id="Demo/badge"),
             ],
             edges=[
-                DashboardEdge(
-                    source="src", source_port="shouted", target="dst", target_port="ticker"
-                )
+                AssetEdge(source="src", source_port="shouted", target="dst", target_port="ticker")
             ],
         )
 
@@ -2958,11 +2950,11 @@ class TestInspectOutputs:
 
     async def test_click_from_a_replaced_dashboard_is_ignored(self, editor):
         def model(title):
-            return DashboardModel(
-                dashboard_id=title,
+            return AssetModel(
+                asset_id=title,
                 user_id="u",
                 title=title,
-                items=[DashboardItem(instance_id="g1", component_id=EXPLAINED)],
+                items=[AssetItem(instance_id="g1", component_id=EXPLAINED)],
             )
 
         editor.load_model(model("A"))
@@ -2982,9 +2974,7 @@ class TestInspectOutputs:
         self._click(editor, instance_id)
         assert "flowdash-inspecting" in editor._workspace_area.css_classes
 
-        editor.load_model(
-            DashboardModel(dashboard_id="other", user_id="u", title="Other", items=[])
-        )
+        editor.load_model(AssetModel(asset_id="other", user_id="u", title="Other", items=[]))
 
         assert not editor._inspect_dialog.open
         assert editor._inspect_dialog.objects == []
@@ -3040,15 +3030,15 @@ class TestInspectOutputs:
 
     async def test_app_passes_the_switch_to_its_editor(self):
         from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.dashboard_store import MemoryDashboardStore
+        from panel_flowdash.asset_store import MemoryAssetStore
 
         registry = normalize_components(COMPONENTS)
         on = FlowDashApp(
             registry=registry,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             editor_options={"inspect_outputs": True},
         )
-        off = FlowDashApp(registry=registry, store=MemoryDashboardStore())
+        off = FlowDashApp(registry=registry, store=MemoryAssetStore())
 
         assert on._editor.inspect_outputs
         assert not off._editor.inspect_outputs
@@ -3182,16 +3172,16 @@ async def test_failing_async_generator_without_propagation_ends_its_run():
 async def test_list_edge_whose_transform_fails_during_load_is_wired():
     """A list input fails as a whole, so it takes an edge whose transform fails on the current value."""
     editor = FlowDash(FAILING_COMPONENTS, notifications=False)
-    model = DashboardModel(
-        dashboard_id="d1",
+    model = AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Failing",
         items=[
-            DashboardItem(instance_id="src", component_id="Demo/frame"),
-            DashboardItem(instance_id="lst", component_id="Demo/list"),
+            AssetItem(instance_id="src", component_id="Demo/frame"),
+            AssetItem(instance_id="lst", component_id="Demo/list"),
         ],
         edges=[
-            DashboardEdge(
+            AssetEdge(
                 source="src",
                 source_port="frame",
                 target="lst",
@@ -3430,16 +3420,16 @@ class TestFailurePropagation:
 
     async def test_failure_during_load_marks_the_canvas(self, editor):
         """A failure raised while a dashboard loads reaches nodes and edges still being batched."""
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Failing",
             items=[
-                DashboardItem(instance_id="src", component_id="Demo/frame"),
-                DashboardItem(instance_id="lst", component_id="Demo/list"),
+                AssetItem(instance_id="src", component_id="Demo/frame"),
+                AssetItem(instance_id="lst", component_id="Demo/list"),
             ],
             edges=[
-                DashboardEdge(
+                AssetEdge(
                     source="src",
                     source_port="frame",
                     target="lst",
@@ -3583,11 +3573,11 @@ class TestScopedLoading:
     async def test_load_model_imports_only_placed_components(self, tmp_path):
         used, _ = _write_marker_project(tmp_path, "ScopedLoad")
         editor = FlowDash(tmp_path, notifications=False)
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Only used",
-            items=[DashboardItem(instance_id="n1", component_id=used)],
+            items=[AssetItem(instance_id="n1", component_id=used)],
         )
 
         editor.load_model(model)
@@ -3599,11 +3589,11 @@ class TestScopedLoading:
     async def test_load_model_async_imports_only_placed_components(self, tmp_path):
         used, _ = _write_marker_project(tmp_path, "ScopedLoadAsync")
         editor = FlowDash(tmp_path, notifications=False)
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Only used",
-            items=[DashboardItem(instance_id="n1", component_id=used)],
+            items=[AssetItem(instance_id="n1", component_id=used)],
         )
 
         await editor.load_model_async(model)
@@ -3616,7 +3606,7 @@ class TestScopedLoading:
         _write_marker_project(tmp_path, "ScopedEmpty")
         editor = FlowDash(tmp_path, notifications=False)
 
-        editor.load_model(DashboardModel(dashboard_id="d1", user_id="alice", title="Empty"))
+        editor.load_model(AssetModel(asset_id="d1", user_id="alice", title="Empty"))
 
         assert not _imported(tmp_path, "used")
         assert not _imported(tmp_path, "unused")
@@ -3645,11 +3635,11 @@ class TestScopedLoading:
         used, unused = _write_marker_project(tmp_path, "ScopedThenAll")
         editor = FlowDash(tmp_path, notifications=False)
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1",
+            AssetModel(
+                asset_id="d1",
                 user_id="alice",
                 title="Only used",
-                items=[DashboardItem(instance_id="n1", component_id=used)],
+                items=[AssetItem(instance_id="n1", component_id=used)],
             )
         )
 
@@ -3686,18 +3676,16 @@ class TestScopedLoading:
         )
         editor = FlowDash(tmp_path, notifications=False)
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d1",
+            AssetModel(
+                asset_id="d1",
                 user_id="alice",
                 title="Wired",
                 items=[
-                    DashboardItem(instance_id="a", component_id="ScopedEdges/src"),
-                    DashboardItem(instance_id="b", component_id="ScopedEdges/dst"),
+                    AssetItem(instance_id="a", component_id="ScopedEdges/src"),
+                    AssetItem(instance_id="b", component_id="ScopedEdges/dst"),
                 ],
                 edges=[
-                    DashboardEdge(
-                        source="a", source_port="ticker", target="b", target_port="ticker"
-                    )
+                    AssetEdge(source="a", source_port="ticker", target="b", target_port="ticker")
                 ],
             )
         )
@@ -3908,17 +3896,15 @@ class TestSaveKeepsStoredIdentity:
     async def test_save_does_not_revert_sharing_or_rename_made_elsewhere(self, store_editor):
         store = store_editor.store
         model = store_editor.new_dashboard("Quarterly")
-        store.set_permission(
-            model.dashboard_id, Permission.from_spec(allow_users=["alice", "bob"])
-        )
-        store_editor.load_model(store._load_any(model.dashboard_id))
+        store.set_permission(model.asset_id, Permission.from_spec(allow_users=["alice", "bob"]))
+        store_editor.load_model(store._load_any(model.asset_id))
 
-        store.set_permission(model.dashboard_id, Permission.from_spec(allow_users=["alice"]))
-        store.rename_dashboard("alice", model.dashboard_id, "Quarterly (confidential)")
+        store.set_permission(model.asset_id, Permission.from_spec(allow_users=["alice"]))
+        store.rename_asset("alice", model.asset_id, "Quarterly (confidential)")
         store_editor.add_component(next(iter(store_editor.component_specs)))
         saved = store_editor.save()
 
-        stored = store._load_any(model.dashboard_id)
+        stored = store._load_any(model.asset_id)
         assert stored.permission.allow_users == frozenset({"alice"})
         assert stored.title == "Quarterly (confidential)"
         assert len(stored.items) == 1
@@ -3927,20 +3913,20 @@ class TestSaveKeepsStoredIdentity:
 
     async def test_save_after_delete_elsewhere_does_not_restore_previous_owner(self, store_editor):
         store = store_editor.store
-        bobs = store.create_dashboard("bob", "Bob's board")
-        store.set_permission(bobs.dashboard_id, Permission.from_spec(allow_users=["alice"]))
-        store_editor.load_model(store._load_any(bobs.dashboard_id))
+        bobs = store.create_asset("bob", "Bob's board")
+        store.set_permission(bobs.asset_id, Permission.from_spec(allow_users=["alice"]))
+        store_editor.load_model(store._load_any(bobs.asset_id))
 
-        store.delete_dashboard("bob", bobs.dashboard_id)
+        store.delete_asset("bob", bobs.asset_id)
         store_editor.add_component(next(iter(store_editor.component_specs)))
         store_editor.save()
 
-        assert store._load_any(bobs.dashboard_id).owner == "alice"
+        assert store._load_any(bobs.asset_id).owner == "alice"
 
     async def test_explicit_title_still_renames(self, store_editor):
         model = store_editor.new_dashboard("Draft")
         store_editor.save(title="Final")
-        assert store_editor.store._load_any(model.dashboard_id).title == "Final"
+        assert store_editor.store._load_any(model.asset_id).title == "Final"
 
 
 class TestExportImport:
@@ -3952,7 +3938,7 @@ class TestExportImport:
 
         data = store_editor.export_dashboard()
 
-        assert not {"dashboard_id", "user_id", "permission"} & data.keys()
+        assert not {"asset_id", "user_id", "permission"} & data.keys()
         assert data["title"] == "Mine"
         assert [i["instance_id"] for i in data["items"]] == [src, dst]
         assert data["edges"] == [
@@ -3975,23 +3961,23 @@ class TestExportImport:
     async def test_import_keeps_loaded_dashboard_identity(self, store_editor):
         target = store_editor.new_dashboard("Target")
         store_editor.store.set_permission(
-            target.dashboard_id, Permission.from_spec(allow_users=["bob"])
+            target.asset_id, Permission.from_spec(allow_users=["bob"])
         )
         data, src, _dst = _wired_export()
-        data.update(dashboard_id="other", user_id="mallory", permission={"allow_users": ["x"]})
+        data.update(asset_id="other", user_id="mallory", permission={"allow_users": ["x"]})
 
         model = store_editor.import_dashboard(data)
         store_editor.save()
 
-        assert (model.dashboard_id, model.user_id, model.title) == (
-            target.dashboard_id,
+        assert (model.asset_id, model.user_id, model.title) == (
+            target.asset_id,
             "alice",
             "Target",
         )
-        saved = store_editor.store.load_dashboard("alice", target.dashboard_id)
+        saved = store_editor.store.load_asset("alice", target.asset_id)
         assert saved.items[0].instance_id == src
         assert saved.permission.allow_users == frozenset({"bob"})
-        assert store_editor.store.load_dashboard("mallory", "other") is None
+        assert store_editor.store.load_asset("mallory", "other") is None
 
     async def test_import_without_dashboard_uses_file_title(self, editor):
         data, _src, _dst = _wired_export()
@@ -4112,10 +4098,8 @@ def timers(monkeypatch):
     return created
 
 
-def _dashboard(settings=None, dashboard_id="d1"):
-    return DashboardModel(
-        dashboard_id=dashboard_id, user_id="alice", title=dashboard_id, settings=settings or {}
-    )
+def _dashboard(settings=None, asset_id="d1"):
+    return AssetModel(asset_id=asset_id, user_id="alice", title=asset_id, settings=settings or {})
 
 
 class TestDashboardSettings:
@@ -4198,7 +4182,7 @@ class TestDashboardSettings:
         editor = FlowDash(
             COMPONENTS,
             notifications=False,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             user="alice",
             settings_class=BrandSettings,
         )
@@ -4217,17 +4201,17 @@ class TestDashboardSettings:
             "accent": "red",
             "density": 1,
         }
-        assert editor.store.load_dashboard("alice", model.dashboard_id).settings == saved.settings
+        assert editor.store.load_asset("alice", model.asset_id).settings == saved.settings
         assert not editor.dirty
 
     async def test_settings_round_trip_through_a_store(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         writer = FlowDash(notifications=False, store=store, user="alice")
         model = writer.new_dashboard("Live")
         writer.settings.refresh_period = 60
         writer.save()
         reader = FlowDash(notifications=False, store=store, user="alice")
-        reader.load(model.dashboard_id)
+        reader.load(model.asset_id)
         assert reader.settings.refresh_period == 60
 
     async def test_new_dashboard_starts_from_defaults(self, store_editor):
@@ -4268,7 +4252,7 @@ class TestDashboardSettings:
 
         editor = FlowDash({"Demo/reads": ReadsSettings}, notifications=False)
         model = _dashboard({"refresh_period": 8})
-        model.items = [DashboardItem(instance_id="n1", component_id="Demo/reads")]
+        model.items = [AssetItem(instance_id="n1", component_id="Demo/reads")]
         editor.load_model(model)
         assert seen == [8]
 

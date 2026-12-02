@@ -7,9 +7,9 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
+from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity, Permission, is_authorized
-from panel_flowdash.dashboard_store import DashboardItem, MemoryDashboardStore
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.settings_dialog import ShareEntry, permission_from_entries
 from panel_flowdash.util import page_dialog
 from tests.test_editor_role import ALICE, BOB, SOURCE, _app, location  # noqa: F401
@@ -30,17 +30,17 @@ async def _editing():
     Loaded in the test itself rather than a fixture, so the app's startup
     navigation cannot run in between and replace the dashboard.
     """
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
-    model.items = [DashboardItem(instance_id="s1", component_id=SOURCE)]
-    store.save_dashboard(model)
-    store.set_permission(model.dashboard_id, Permission.from_spec(allow_edit_users=["bob"]))
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
+    model.items = [AssetItem(instance_id="s1", component_id=SOURCE)]
+    store.save_asset(model)
+    store.set_permission(model.asset_id, Permission.from_spec(allow_edit_users=["bob"]))
     app = _app(store, BOB)
-    await app._load_dashboard(model.dashboard_id, edit=True)
-    assert app._editor.dashboard.dashboard_id == model.dashboard_id
+    await app._load_dashboard(model.asset_id, edit=True)
+    assert app._editor.dashboard.asset_id == model.asset_id
     assert not app._editor.read_only
     notices = _capture(app)
-    return app, store, model.dashboard_id, notices
+    return app, store, model.asset_id, notices
 
 
 def _revoke(store, did, **spec):
@@ -119,7 +119,7 @@ class TestRevokedEditRights:
         app, store, did, notices = await _editing()
         newer = store._load_any(did)
         newer.settings = {"description": "alice's secret plan"}
-        store.save_dashboard(newer)
+        store.save_asset(newer)
         _revoke(store, did, deny_users=["bob"])
         app._editor.dirty = True
 
@@ -132,7 +132,7 @@ class TestRevokedEditRights:
         app, store, did, notices = await _editing()
         newer = store._load_any(did)
         newer.settings = {"description": "alice's secret plan"}
-        store.save_dashboard(newer)
+        store.save_asset(newer)
         _revoke(store, did, deny_users=["bob"])
 
         app._editor._reload_from_store()
@@ -144,7 +144,7 @@ class TestRevokedEditRights:
         app, store, did, _notices = await _editing()
         newer = store._load_any(did)
         newer.settings = {"description": "newer"}
-        store.save_dashboard(newer)
+        store.save_asset(newer)
         _revoke(store, did, allow_users=["bob"])
 
         app._editor._dashboard_bar.discard()
@@ -154,11 +154,11 @@ class TestRevokedEditRights:
 
 
 def _restricted(store, *, viewers_can_inspect=False):
-    model = store.create_dashboard("alice", "Secret")
+    model = store.create_asset("alice", "Secret")
     model.settings = {"viewers_can_inspect": viewers_can_inspect}
-    store.save_dashboard(model)
-    store.set_permission(model.dashboard_id, Permission.from_spec(allow_users=["bob"]))
-    return store._load_any(model.dashboard_id)
+    store.save_asset(model)
+    store.set_permission(model.asset_id, Permission.from_spec(allow_users=["bob"]))
+    return store._load_any(model.asset_id)
 
 
 def _labels(actions):
@@ -167,16 +167,16 @@ def _labels(actions):
 
 class TestCopyingRespectsInspection:
     async def test_viewer_may_not_copy_a_dashboard_that_hides_outputs(self, location):  # noqa: F811
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _restricted(store)
         app = _app(store, BOB, editor_options={"inspect_outputs": True})
         notices = _capture(app)
 
         assert app._dashboard_menu_actions(model) == ()
         assert _labels(app._build_launcher()._menu_items(model)) == ["Open"]
-        assert app._duplicate_dashboard(model.dashboard_id) is None
-        assert not app._download_dashboard(model.dashboard_id)
-        assert [m.dashboard_id for m in store._all_dashboards()] == [model.dashboard_id]
+        assert app._duplicate_dashboard(model.asset_id) is None
+        assert not app._download_dashboard(model.asset_id)
+        assert [m.asset_id for m in store._all_assets()] == [model.asset_id]
         assert notices[-1][0] == "error"
 
     @pytest.mark.parametrize(
@@ -191,34 +191,34 @@ class TestCopyingRespectsInspection:
         viewers_can_inspect,
         identity,
     ):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _restricted(store, viewers_can_inspect=viewers_can_inspect)
         store.set_permission(
-            model.dashboard_id,
+            model.asset_id,
             Permission.from_spec(allow_users=["bob"], allow_edit_users=["carl"]),
         )
-        model = store._load_any(model.dashboard_id)
+        model = store._load_any(model.asset_id)
         app = _app(store, identity, editor_options={"inspect_outputs": inspect_outputs})
 
         assert {"Duplicate", "Download as file"} <= set(
             _labels(app._dashboard_menu_actions(model))
         )
-        copy = app._duplicate_dashboard(model.dashboard_id)
+        copy = app._duplicate_dashboard(model.asset_id)
         assert copy is not None and copy.user_id == identity.user
-        assert app._download_dashboard(model.dashboard_id)
+        assert app._download_dashboard(model.asset_id)
 
 
 class TestDeniedDashboardDisclosure:
     def _views(self, store):
-        model = store.create_dashboard("alice", "Layoffs 2026")
-        store.set_permission(model.dashboard_id, Permission.from_spec(allow_users=["alice"]))
+        model = store.create_asset("alice", "Layoffs 2026")
+        store.set_permission(model.asset_id, Permission.from_spec(allow_users=["alice"]))
         app = _app(store, BOB)
-        denied = app._missing_dashboard_view(model.dashboard_id)
+        denied = app._missing_dashboard_view(model.asset_id)
         missing = app._missing_dashboard_view("no-such-dashboard")
         return denied, missing
 
     async def test_guessable_ids_answer_like_a_missing_dashboard(self, tmp_path, location):  # noqa: F811
-        denied, missing = self._views(JSONFolderDashboardStore(tmp_path / "dashboards"))
+        denied, missing = self._views(JSONFolderAssetStore(tmp_path / "dashboards"))
         assert (denied.icon, denied.title, denied.tone) == (
             missing.icon,
             missing.title,
@@ -228,7 +228,7 @@ class TestDeniedDashboardDisclosure:
         assert "access" not in denied.title.lower()
 
     async def test_random_ids_name_the_owner(self, location):  # noqa: F811
-        denied, missing = self._views(MemoryDashboardStore())
+        denied, missing = self._views(MemoryAssetStore())
         assert denied.icon == "lock"
         assert "alice" in denied.text
         assert missing.title != denied.title
@@ -253,10 +253,10 @@ def _expected_chip(permission, default_allow):
 
 
 async def test_sharing_chip_matches_access_for_every_dialog_combination(location):  # noqa: F811
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     app = _app(store, ALICE)
     launcher = app._build_launcher()
-    model = store.create_dashboard("alice", "Shared")
+    model = store.create_asset("alice", "Shared")
     for bob, group, everyone, default_allow in itertools.product(
         ROLES, ROLES, (True, False), (True, False)
     ):

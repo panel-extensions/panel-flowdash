@@ -92,7 +92,7 @@ Subclass `DashboardSettings` and hand the class to the editor:
 
 ```python
 import param
-from panel_flowdash import DashboardSettings, DashboardStore, FlowDash
+from panel_flowdash import DashboardSettings, AssetStore, FlowDash
 from panel_flowdash.app import FlowDashApp
 
 
@@ -103,7 +103,7 @@ class SalesSettings(DashboardSettings):
 editor = FlowDash(components, settings_class=SalesSettings)
 app = FlowDashApp(
     project_dir="my_project",
-    store=DashboardStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/dashboards.db"),
     settings_class=SalesSettings,
 )
 ```

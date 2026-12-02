@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
@@ -17,18 +17,18 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_to_dict,
     dashboard_to_yaml,
 )
-from panel_flowdash.dashboard_store import (
+from panel_flowdash.asset_store import (
     MODEL_VERSION,
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
+    AssetItem,
+    AssetModel,
+    AssetStore,
 )
 from panel_flowdash.editor import export_model
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import (
     MAX_QUESTION_LENGTH,
     MAX_TURNS,
-    DashboardTurn,
+    AssetTurn,
     TurnError,
     agent_edits,
     decode_turns,
@@ -82,14 +82,14 @@ edges:
 
 
 def _model(**fields):
-    return DashboardModel(
-        dashboard_id="d1",
+    return AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Turns",
-        items=[DashboardItem("base", "T/number", origin="t1"), DashboardItem("plain", "T/number")],
+        items=[AssetItem("base", "T/number", origin="t1"), AssetItem("plain", "T/number")],
         turns=[
-            DashboardTurn("t1", "agent", "2026-11-17T20:14:03Z", run="run-1", question="Why?"),
-            DashboardTurn("t2", "user", "2026-11-17T20:15:00Z", summary="Moved nodes."),
+            AssetTurn("t1", "agent", "2026-11-17T20:14:03Z", run="run-1", question="Why?"),
+            AssetTurn("t2", "user", "2026-11-17T20:15:00Z", summary="Moved nodes."),
         ],
         **fields,
     )
@@ -97,7 +97,7 @@ def _model(**fields):
 
 @pytest.fixture
 def editor():
-    editor = _editor(MemoryDashboardStore())
+    editor = _editor(MemoryAssetStore())
     editor.new_dashboard("Mine")
     yield editor
     editor.dispose()
@@ -197,7 +197,7 @@ def test_the_model_migrates_older_versions():
     data = _model().to_dict()
     del data["turns"]
     data["version"] = 3
-    loaded = DashboardModel.from_dict(data)
+    loaded = AssetModel.from_dict(data)
     assert loaded.version == MODEL_VERSION == 4
     assert loaded.turns == []
 
@@ -206,7 +206,7 @@ def test_a_released_model_3_file_migrates_to_the_current_model():
     # A wind_energy seed as rc2 and earlier wrote it.
     data = json.loads((Path(__file__).parent / "data" / "wind-overview-model-3.json").read_text())
     assert data["version"] == 3
-    model = DashboardModel.from_dict({**data, "dashboard_id": "wind-overview", "user_id": "demo"})
+    model = AssetModel.from_dict({**data, "asset_id": "wind-overview", "user_id": "demo"})
     assert model.version == MODEL_VERSION
     assert (model.turns, model.parameters, model.groups) == ([], {}, [])
     seed = Path(__file__).parents[1] / "examples" / "wind_energy" / "_dashboards"
@@ -222,12 +222,12 @@ def test_a_released_model_3_file_migrates_to_the_current_model():
 def test_a_development_model_5_loads_as_4():
     data = _model().to_dict()
     data["version"] = 5
-    assert DashboardModel.from_dict(data).version == MODEL_VERSION == 4
+    assert AssetModel.from_dict(data).version == MODEL_VERSION == 4
 
 
 def test_turns_round_trip_through_to_dict():
     model = _model()
-    assert DashboardModel.from_dict(model.to_dict()) == model
+    assert AssetModel.from_dict(model.to_dict()) == model
 
 
 @pytest.mark.parametrize(
@@ -244,34 +244,34 @@ def test_malformed_turns_are_rejected_by_from_dict(value, error):
     data = _model().to_dict()
     data["turns"] = value
     with pytest.raises(error):
-        DashboardModel.from_dict(data)
+        AssetModel.from_dict(data)
 
 
 @pytest.fixture(params=["sqlite", "memory", "json"])
 def store(request, tmp_path):
     if request.param == "sqlite":
-        return DashboardStore(tmp_path / "test.db")
+        return AssetStore(tmp_path / "test.db")
     if request.param == "json":
-        return JSONFolderDashboardStore(tmp_path / "dashboards")
-    return MemoryDashboardStore()
+        return JSONFolderAssetStore(tmp_path / "dashboards")
+    return MemoryAssetStore()
 
 
 def test_every_store_keeps_turns_and_origins(store):
-    store.save_dashboard(_model())
-    loaded = store.load_dashboard("alice", "d1")
+    store.save_asset(_model())
+    loaded = store.load_asset("alice", "d1")
     assert loaded.turns == _model().turns
     assert [i.origin for i in loaded.items] == ["t1", None]
 
 
 def test_malformed_stored_turns_are_dropped_with_a_warning(tmp_path, caplog):
-    store = JSONFolderDashboardStore(tmp_path / "dashboards")
-    store.save_dashboard(_model())
+    store = JSONFolderAssetStore(tmp_path / "dashboards")
+    store.save_asset(_model())
     path = tmp_path / "dashboards" / "d1.json"
     data = json.loads(path.read_text())
     data["turns"] = [{"id": "no actor"}]
     path.write_text(json.dumps(data))
     with caplog.at_level(logging.WARNING):
-        loaded = store.load_dashboard("alice", "d1")
+        loaded = store.load_asset("alice", "d1")
     assert loaded.turns == [] and [i.instance_id for i in loaded.items] == ["base", "plain"]
     assert any("malformed turns" in r.getMessage() for r in caplog.records)
 
@@ -279,7 +279,7 @@ def test_malformed_stored_turns_are_dropped_with_a_warning(tmp_path, caplog):
 # The SQLite schema written by releases with dashboard model version 3.
 _V3_SCHEMA = """
     CREATE TABLE dashboards (
-        dashboard_id TEXT PRIMARY KEY,
+        asset_id TEXT PRIMARY KEY,
         user_id TEXT NOT NULL,
         title TEXT NOT NULL,
         version INTEGER NOT NULL DEFAULT 1,
@@ -306,14 +306,14 @@ class TestSqliteTurnsMigration:
         with closing(sqlite3.connect(path)) as conn, conn:
             conn.execute(_V3_SCHEMA)
             conn.execute(
-                "INSERT INTO dashboards (dashboard_id, user_id, title, version, items_json, "
+                "INSERT INTO dashboards (asset_id, user_id, title, version, items_json, "
                 "settings_json, revision) VALUES ('old', 'user1', 'Old', 3, ?, ?, 4)",
                 (json.dumps(items), json.dumps({"refresh_period": 5})),
             )
         return path
 
     def test_a_v3_dashboard_loads_without_turns(self, v3_db):
-        loaded = DashboardStore(v3_db).load_dashboard("user1", "old")
+        loaded = AssetStore(v3_db).load_asset("user1", "old")
         assert loaded.version == MODEL_VERSION
         assert loaded.turns == [] and loaded.items[0].origin is None
         assert loaded.settings == {"refresh_period": 5} and loaded.revision == 4
@@ -322,21 +322,21 @@ class TestSqliteTurnsMigration:
         assert "turns_json" in columns
 
     def test_the_migrated_database_saves_turns(self, v3_db):
-        store = DashboardStore(v3_db)
-        loaded = store.load_dashboard("user1", "old")
-        loaded.turns = [DashboardTurn("t1", "user", "2026-11-17T20:15:00Z")]
+        store = AssetStore(v3_db)
+        loaded = store.load_asset("user1", "old")
+        loaded.turns = [AssetTurn("t1", "user", "2026-11-17T20:15:00Z")]
         loaded.items[0].origin = "t1"
-        store.save_dashboard(loaded)
-        again = DashboardStore(v3_db).load_dashboard("user1", "old")
+        store.save_asset(loaded)
+        again = AssetStore(v3_db).load_asset("user1", "old")
         assert again.turns == loaded.turns and again.items[0].origin == "t1"
         assert again.version == MODEL_VERSION
 
     def test_a_malformed_turns_column_loads_without_turns(self, v3_db, caplog):
-        store = DashboardStore(v3_db)
+        store = AssetStore(v3_db)
         with closing(sqlite3.connect(v3_db)) as conn, conn:
             conn.execute("UPDATE dashboards SET turns_json = '{broken'")
         with caplog.at_level(logging.WARNING):
-            loaded = store.load_dashboard("user1", "old")
+            loaded = store.load_asset("user1", "old")
         assert loaded is not None and loaded.turns == []
         assert any("malformed turns" in r.getMessage() for r in caplog.records)
 
@@ -437,7 +437,7 @@ def test_turns_and_origins_are_saved_and_loaded(editor):
         "double": model.turns[1].id,
     }
     other = _editor(editor.store)
-    other.load(model.dashboard_id)
+    other.load(model.asset_id)
     assert other.turns == model.turns and other.node_origin("double") == model.turns[1].id
     other.add_component("T/number", instance_id="later")
     assert len(other.turns) == 3, "a loaded dashboard's turns are closed"
@@ -446,13 +446,13 @@ def test_turns_and_origins_are_saved_and_loaded(editor):
 
 def test_loading_a_dashboard_records_no_turn(editor):
     store = editor.store
-    model = store.create_dashboard("alice", "Other")
-    model.items = [DashboardItem("a", "T/number"), DashboardItem("b", "T/doubler")]
-    from panel_flowdash.dashboard_store import DashboardEdge
+    model = store.create_asset("alice", "Other")
+    model.items = [AssetItem("a", "T/number"), AssetItem("b", "T/doubler")]
+    from panel_flowdash.asset_store import AssetEdge
 
-    model.edges = [DashboardEdge("a", "value", "b", "value")]
-    store.save_dashboard(model)
-    editor.load(model.dashboard_id)
+    model.edges = [AssetEdge("a", "value", "b", "value")]
+    store.save_asset(model)
+    editor.load(model.asset_id)
     assert editor.turns == [] and not editor.dirty
     assert editor.to_model().items[0].origin is None
 
@@ -495,12 +495,12 @@ def test_importing_a_file_that_changes_nothing_opens_no_turn(editor):
 
 def test_turn_ids_may_not_end_in_a_newline():
     with pytest.raises(TurnError):
-        DashboardTurn.from_dict({"id": "t1\n", "actor": "user", "at": "2026-11-17T20:10:12Z"})
+        AssetTurn.from_dict({"id": "t1\n", "actor": "user", "at": "2026-11-17T20:10:12Z"})
 
 
 def test_summaries_never_name_the_ports_of_an_edge():
     """A restricted node's ports are hidden from people who may not use it, and so from summaries."""
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     bob = _editor(store, finance=True)
     model = bob.new_dashboard("Finance")
     bob.add_component("T/secret", instance_id="secret")
@@ -513,7 +513,7 @@ def test_summaries_never_name_the_ports_of_an_edge():
         ops.replace_yaml(text)
     bob.save()
     alice = _editor(store)
-    alice.load(model.dashboard_id)
+    alice.load(model.asset_id)
     for exported in (DashboardOps(alice).get_dashboard(), dashboard_to_yaml(alice)):
         assert "secret.value" not in exported
         assert "Connected secret to double." in exported

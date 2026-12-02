@@ -7,7 +7,7 @@ import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.dashboard_store import DashboardStore
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.editor import FlowDash
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
@@ -122,7 +122,7 @@ async def app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
         await instance._ensure_components_loaded()
         yield instance
@@ -132,11 +132,9 @@ async def app(tmp_path):
 
 
 def _open(app, search=""):
-    model = app.store.create_dashboard(app._user_id, "Plant")
-    pn.state.location.param.update(
-        pathname=f"{DASH_ROUTE_PREFIX}{model.dashboard_id}", search=search
-    )
-    app._load_dashboard_sync(model.dashboard_id, edit="edit=true" in search)
+    model = app.store.create_asset(app._user_id, "Plant")
+    pn.state.location.param.update(pathname=f"{DASH_ROUTE_PREFIX}{model.asset_id}", search=search)
+    app._load_dashboard_sync(model.asset_id, edit="edit=true" in search)
     return model
 
 

@@ -667,8 +667,8 @@ class UsageLedger:
         people = self._locked_read().get("people")
         return dict(people) if isinstance(people, dict) else {}
 
-    def opened(self, dashboard_id: str, when: dt.datetime | None = None) -> None:
-        """Note that someone opened the dashboard *dashboard_id*.
+    def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
+        """Note that someone opened the dashboard *asset_id*.
 
         Opens are kept in memory and written together at most every
         ``OPENS_FLUSH_SECONDS`` (and when the process exits), so opening a
@@ -676,9 +676,9 @@ class UsageLedger:
         """
         stamp = (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds")
         with self._opens_lock:
-            previous = self._opens.get(dashboard_id)
+            previous = self._opens.get(asset_id)
             if previous is None or stamp > previous:
-                self._opens[dashboard_id] = stamp
+                self._opens[asset_id] = stamp
             due = time.monotonic() - self._opens_flushed >= OPENS_FLUSH_SECONDS
         if due:
             self.flush_opens()
@@ -694,10 +694,10 @@ class UsageLedger:
             with self._lock():
                 data = self._read()
                 known = data.setdefault("dashboards", {})
-                for dashboard_id, stamp in opens.items():
-                    previous = (known.get(dashboard_id) or {}).get("last_opened")
+                for asset_id, stamp in opens.items():
+                    previous = (known.get(asset_id) or {}).get("last_opened")
                     if not isinstance(previous, str) or stamp > previous:
-                        known[dashboard_id] = {"last_opened": stamp}
+                        known[asset_id] = {"last_opened": stamp}
                 self._write(data)
         except OSError as exc:
             logger.warning("Could not record which dashboards were opened: %s", exc)
@@ -708,18 +708,18 @@ class UsageLedger:
         result = dict(dashboards) if isinstance(dashboards, dict) else {}
         with self._opens_lock:
             pending = dict(self._opens)
-        for dashboard_id, stamp in pending.items():
-            previous = (result.get(dashboard_id) or {}).get("last_opened")
+        for asset_id, stamp in pending.items():
+            previous = (result.get(asset_id) or {}).get("last_opened")
             if not isinstance(previous, str) or stamp > previous:
-                result[dashboard_id] = {"last_opened": stamp}
+                result[asset_id] = {"last_opened": stamp}
         return result
 
-    def forget_dashboards(self, dashboard_ids: t.Iterable[str]) -> None:
-        """Drop what is noted about the dashboards *dashboard_ids*, e.g. once deleted."""
-        ids = set(dashboard_ids)
+    def forget_dashboards(self, asset_ids: t.Iterable[str]) -> None:
+        """Drop what is noted about the dashboards *asset_ids*, e.g. once deleted."""
+        ids = set(asset_ids)
         with self._opens_lock:
-            for dashboard_id in ids:
-                self._opens.pop(dashboard_id, None)
+            for asset_id in ids:
+                self._opens.pop(asset_id, None)
         try:
             with self._lock():
                 data = self._read()

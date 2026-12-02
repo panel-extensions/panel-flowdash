@@ -6,11 +6,11 @@ import re
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, DashboardModel, register
+from panel_flowdash import AssetItem, AssetModel, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.auth import AuthConfig, resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardStore
 from panel_flowdash.editor import export_model
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
@@ -37,15 +37,15 @@ def _serve(page, tmp_path, dashboards=()):
 
     The dashboards are stored as last edited one minute apart, the first most recently.
     """
-    store = DashboardStore(tmp_path / "launcher.db")
+    store = AssetStore(tmp_path / "launcher.db")
     for age, (title, owner) in enumerate(dashboards):
-        model = store.create_dashboard(owner or _user(), title)
-        model.items = [DashboardItem(instance_id="g1", component_id="Test/gauge")]
-        store.save_dashboard(model)
+        model = store.create_asset(owner or _user(), title)
+        model.items = [AssetItem(instance_id="g1", component_id="Test/gauge")]
+        store.save_asset(model)
         with store._get_conn() as conn:
             conn.execute(
-                "UPDATE dashboards SET updated_at = datetime('now', ?) WHERE dashboard_id = ?",
-                (f"-{age} minutes", model.dashboard_id),
+                "UPDATE dashboards SET updated_at = datetime('now', ?) WHERE asset_id = ?",
+                (f"-{age} minutes", model.asset_id),
             )
     routes = FlowDashApp.build_routes(
         tmp_path,
@@ -100,12 +100,12 @@ def test_duplicate_adds_a_card(page, tmp_path):
 
     expect(_cards(page)).to_have_count(2)
     expect(_cards(page).get_by_text("Sales copy", exact=True)).to_be_visible()
-    wait_until(lambda: "Sales copy" in [m.title for m in store.list_dashboards(_user())], page)
+    wait_until(lambda: "Sales copy" in [m.title for m in store.list_assets(_user())], page)
 
 
 def test_download_saves_the_dashboard_file(page, tmp_path):
     store = _serve(page, tmp_path, [("Sales", None)])
-    (model,) = store.list_dashboards(_user())
+    (model,) = store.list_assets(_user())
 
     for _ in range(2):
         with page.expect_download() as info:
@@ -128,11 +128,11 @@ def test_card_opens_dashboard(page, tmp_path):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     store = _serve(page, tmp_path, [("Sales", None)])
-    (model,) = store.list_dashboards(_user())
+    (model,) = store.list_assets(_user())
 
     _cards(page).get_by_text("Sales", exact=True).click()
 
-    wait_until(lambda: page.url.endswith(f"/dash/{model.dashboard_id}"), page)
+    wait_until(lambda: page.url.endswith(f"/dash/{model.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)
     # The breadcrumb switcher is created by the click and renamed by the load.
@@ -223,11 +223,11 @@ def test_empty_state(page, tmp_path):
 
 def test_import_a_file(page, tmp_path):
     store = _serve(page, tmp_path)
-    model = DashboardModel(
-        dashboard_id="x",
+    model = AssetModel(
+        asset_id="x",
         user_id="someone",
         title="Imported",
-        items=[DashboardItem(instance_id="g1", component_id="Test/gauge")],
+        items=[AssetItem(instance_id="g1", component_id="Test/gauge")],
     )
     content = json.dumps(export_model(model)).encode()
 
@@ -235,8 +235,8 @@ def test_import_a_file(page, tmp_path):
         {"name": "imported.json", "mimeType": "application/json", "buffer": content}
     )
 
-    wait_until(lambda: [m.title for m in store.list_dashboards(_user())] == ["Imported"], page)
-    (stored,) = store.list_dashboards(_user())
-    wait_until(lambda: page.url.endswith(f"/dash/{stored.dashboard_id}"), page)
+    wait_until(lambda: [m.title for m in store.list_assets(_user())] == ["Imported"], page)
+    (stored,) = store.list_assets(_user())
+    wait_until(lambda: page.url.endswith(f"/dash/{stored.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)

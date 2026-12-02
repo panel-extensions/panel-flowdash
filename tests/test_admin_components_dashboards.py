@@ -11,17 +11,17 @@ import pytest
 from panel_flowdash import project as project_module, register
 from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import (
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    AssetStoreError,
+    MemoryAssetStore,
+)
 from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import load_components, project_components
-from panel_flowdash.dashboard_store import (
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    DashboardStoreError,
-    MemoryDashboardStore,
-)
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
 
 ME = getpass.getuser()
@@ -62,7 +62,7 @@ def _app(tmp_path, text="", store=None, identity=None, admins=(ME,), **params):
     app = FlowDashApp(
         registry=normalize_components(COMPONENTS),
         project_dir=tmp_path,
-        store=store if store is not None else MemoryDashboardStore(),
+        store=store if store is not None else MemoryAssetStore(),
         include_builtin_components=False,
         **params,
     )
@@ -82,12 +82,12 @@ def _palette_ids(editor):
 
 
 def _dashboard(store, owner, title, *components):
-    model = store.create_dashboard(owner, title)
+    model = store.create_asset(owner, title)
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id=cid, config={})
+        AssetItem(instance_id=f"n{i}", component_id=cid, config={})
         for i, cid in enumerate(components)
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     return model
 
 
@@ -135,10 +135,10 @@ class TestTurningOff:
         from panel_flowdash.agent.live import LiveDashboardOps
         from panel_flowdash.agent.ops import OperationError
 
-        store = MemoryDashboardStore()
-        mine = store.create_dashboard(ME, "Mine")
+        store = MemoryAssetStore()
+        mine = store.create_asset(ME, "Mine")
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
-        app._load_dashboard_sync(mine.dashboard_id, edit=True)
+        app._load_dashboard_sync(mine.asset_id, edit=True)
         ops = LiveDashboardOps(app)
         assert IMAGE not in {c["component"] for c in ops.list_components()}
         with pytest.raises(OperationError, match="turned off by an admin"):
@@ -148,12 +148,12 @@ class TestTurningOff:
         assert any("turned off by an admin" in i.message for i in issues)
 
     def test_dashboards_using_it_keep_working_and_editors_are_told(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, ME, "Gallery", IMAGE, NUMBER)
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
         told = []
         app._editor._notify = lambda severity, message, **_kw: told.append(message)
-        app._load_dashboard_sync(model.dashboard_id, edit=True)
+        app._load_dashboard_sync(model.asset_id, edit=True)
         assert sorted(i["component_id"] for i in app._editor._tile_items) == [IMAGE, NUMBER]
         assert not any("placeholder" in i for i in app._editor._tile_items)
         assert any("Image is turned off by an admin" in m for m in told)
@@ -164,12 +164,12 @@ class TestTurningOff:
         assert not [i for i in ops.validate() if i.severity == "error"]
 
     def test_people_who_cannot_edit_it_are_not_told(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, "ana", "Gallery", IMAGE)
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
         told = []
         app._editor._notify = lambda severity, message, **_kw: told.append(message)
-        app._load_dashboard_sync(model.dashboard_id, edit=False)
+        app._load_dashboard_sync(model.asset_id, edit=False)
         assert not any("turned off" in m for m in told)
 
 
@@ -226,7 +226,7 @@ class TestAccess:
         assert "T/*" in view.sensitive_lock(MAP)
 
     def test_rows_show_source_usage_and_filters(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         _dashboard(store, ME, "One", NUMBER)
         _dashboard(store, "ana", "Two", NUMBER, "Old/map")
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
@@ -249,7 +249,7 @@ class TestNonAdmins:
         assert app._admin_view(f"{ADMIN_ROUTE}/dashboards") is not app._admin_page
 
     def test_actions_refuse_once_the_admin_was_removed(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         theirs = _dashboard(store, "ana", "Theirs")
         app = _app(tmp_path, store=store)
         components = _section(app, "components")
@@ -258,25 +258,25 @@ class TestNonAdmins:
         assert not app._still_admin()
         assert not components.set_enabled(IMAGE, False)
         assert not components.set_access(MAP, ["analysts"])
-        assert not dashboards.delete([theirs.dashboard_id])
-        assert not dashboards.prune([theirs.dashboard_id], 1)
-        assert not dashboards.change_owner([theirs.dashboard_id], ME)
-        assert not dashboards.share([theirs.dashboard_id], "owner")
-        assert not dashboards.download([theirs.dashboard_id])
-        assert dashboards.duplicate(theirs.dashboard_id) is None
-        assert store.get_owner(theirs.dashboard_id) == "ana"
-        assert store._load_any(theirs.dashboard_id).permission == Permission()
+        assert not dashboards.delete([theirs.asset_id])
+        assert not dashboards.prune([theirs.asset_id], 1)
+        assert not dashboards.change_owner([theirs.asset_id], ME)
+        assert not dashboards.share([theirs.asset_id], "owner")
+        assert not dashboards.download([theirs.asset_id])
+        assert dashboards.duplicate(theirs.asset_id) is None
+        assert store.get_owner(theirs.asset_id) == "ana"
+        assert store._load_any(theirs.asset_id).permission == Permission()
         assert "Only admins" in dashboards._alert.object
         assert "components" not in load_project(tmp_path / PROJECT_FILE)
 
 
-def _history(store, dashboard_id, versions, by=ME):
+def _history(store, asset_id, versions, by=ME):
     for i in range(versions):
         store.append_history(
-            dashboard_id,
+            asset_id,
             {
                 "type": "ARTIFACT_PUBLISHED",
-                "artifact_id": f"dashboard:{dashboard_id}",
+                "artifact_id": f"dashboard:{asset_id}",
                 "value": "x" * 100,
                 "metadata": {"version_id": f"v{i}"},
                 "actor": "user",
@@ -288,56 +288,56 @@ def _history(store, dashboard_id, versions, by=ME):
 
 class TestDashboards:
     def test_rows_show_owner_history_access_and_health(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         mine = _dashboard(store, ME, "Mine", NUMBER, "Gone/component")
         theirs = _dashboard(store, "ana", "Theirs", IMAGE)
-        store.set_permission(theirs.dashboard_id, Permission(allow_groups=frozenset({"ops"})))
-        _history(store, mine.dashboard_id, 3, by="ana")
+        store.set_permission(theirs.asset_id, Permission(allow_groups=frozenset({"ops"})))
+        _history(store, mine.asset_id, 3, by="ana")
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
         view = _section(app, "dashboards")
         rows = {r.id: r for r in view._rows}
-        row = rows[mine.dashboard_id]
+        row = rows[mine.asset_id]
         assert (row.versions, row.edited_by, row.access) == (3, "ana", ("Everyone",))
         assert row.history_bytes > 300
         assert row.tiles == 2 and len(row.issues) == 1
-        assert rows[theirs.dashboard_id].access == ("ops",)
-        assert "turned off" in rows[theirs.dashboard_id].issues[0]
+        assert rows[theirs.asset_id].access == ("ops",)
+        assert "turned off" in rows[theirs.asset_id].issues[0]
         counts = view.counts()
         assert counts == {"all": 2, "mine": 1, "private": 0, "issues": 2, "stale": 0}
 
     def test_stale_counts_dashboards_not_opened_in_90_days(self, sections, tmp_path):
         import datetime as dt
 
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         old = _dashboard(store, ME, "Old")
         fresh = _dashboard(store, ME, "Fresh")
         app = _app(tmp_path, store=store)
         ledger = app._usage_ledger()
-        ledger.opened(old.dashboard_id, dt.datetime.now(dt.UTC) - dt.timedelta(days=120))
-        ledger.opened(fresh.dashboard_id)
+        ledger.opened(old.asset_id, dt.datetime.now(dt.UTC) - dt.timedelta(days=120))
+        ledger.opened(fresh.asset_id)
         view = _section(app, "dashboards")
         view.refresh()
         view.filter = "stale"
-        assert [r.id for r in view.visible()] == [old.dashboard_id]
+        assert [r.id for r in view.visible()] == [old.asset_id]
 
     def test_delete_asks_first_and_is_recorded(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         a = _dashboard(store, "ana", "A")
         b = _dashboard(store, "bo", "B")
         keep = _dashboard(store, ME, "Keep")
-        _history(store, a.dashboard_id, 2)
+        _history(store, a.asset_id, 2)
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        view.select(a.dashboard_id)
-        view.select(b.dashboard_id)
+        view.select(a.asset_id)
+        view.select(b.asset_id)
         view.ask("delete")
         assert view._dialog.open and "Delete 2 dashboards" in view._confirm.label
         view.cancel()
-        assert len(store._all_dashboards()) == 3
+        assert len(store._all_assets()) == 3
         view.ask("delete")
         assert view.confirm()
-        assert [m.dashboard_id for m in store._all_dashboards()] == [keep.dashboard_id]
-        assert store.load_history(a.dashboard_id) == []
+        assert [m.asset_id for m in store._all_assets()] == [keep.asset_id]
+        assert store.load_history(a.asset_id) == []
         (entry,) = app._usage_ledger().admin_log()
         assert entry["user"] == ME and entry["action"] == "deleted"
         assert {d["title"] for d in entry["dashboards"]} == {"A", "B"}
@@ -345,63 +345,63 @@ class TestDashboards:
         assert not view.selection
 
     def test_deleting_the_home_page_clears_it(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         home = _dashboard(store, ME, "Home")
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        assert view.make_home(home.dashboard_id)
+        assert view.make_home(home.asset_id)
         assert load_project(tmp_path / PROJECT_FILE).get("general")["home_dashboard"] == (
-            home.dashboard_id
+            home.asset_id
         )
-        assert view.delete([home.dashboard_id])
+        assert view.delete([home.asset_id])
         assert "home_dashboard" not in load_project(tmp_path / PROJECT_FILE).get("general")
 
     def test_prune_keeps_the_latest_versions(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A")
-        _history(store, model.dashboard_id, 10)
+        _history(store, model.asset_id, 10)
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        view.ask("prune", [model.dashboard_id])
+        view.ask("prune", [model.asset_id])
         view._keep_input.value = 3
         assert view.confirm()
-        records = store.load_history(model.dashboard_id)
+        records = store.load_history(model.asset_id)
         assert [r["metadata"]["version_id"] for r in records] == ["v7", "v8", "v9"]
         assert app._usage_ledger().admin_log()[-1]["dropped"] == 7
 
     def test_change_owner_moves_ownership(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A")
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        view.ask("owner", [model.dashboard_id])
+        view.ask("owner", [model.asset_id])
         view._owner_input.value = "bo"
         assert view.confirm()
-        assert store.get_owner(model.dashboard_id) == "bo"
+        assert store.get_owner(model.asset_id) == "bo"
         assert app._usage_ledger().admin_log()[-1]["owner"] == "bo"
         # A later save from a session that loaded it before keeps the new owner.
         stale = model
-        stale.revision = store._load_any(model.dashboard_id).revision
-        store.save_dashboard(stale)
-        assert store.get_owner(model.dashboard_id) == "bo"
+        stale.revision = store._load_any(model.asset_id).revision
+        store.save_asset(stale)
+        assert store.get_owner(model.asset_id) == "bo"
 
     def test_share_sets_who_can_view(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A")
-        store.set_permission(model.dashboard_id, Permission(allow_edit_users=frozenset({"cy"})))
+        store.set_permission(model.asset_id, Permission(allow_edit_users=frozenset({"cy"})))
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        assert view.share([model.dashboard_id], "names", ["ops", "dee"])
-        permission = store._load_any(model.dashboard_id).permission
+        assert view.share([model.asset_id], "names", ["ops", "dee"])
+        permission = store._load_any(model.asset_id).permission
         assert permission.allow_edit_users == {"cy"}
         assert permission.allow_users | permission.allow_groups == {"ops", "dee"}
-        assert view.share([model.dashboard_id], "owner")
-        assert store._load_any(model.dashboard_id).permission.allow_users == {"ana"}
-        assert view.share([model.dashboard_id], "everyone")
+        assert view.share([model.asset_id], "owner")
+        assert store._load_any(model.asset_id).permission.allow_users == {"ana"}
+        assert view.share([model.asset_id], "everyone")
         assert view._rows[0].access == ("Everyone",)
 
     def test_download_writes_yaml_and_zips_several(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         a = _dashboard(store, "ana", "A", NUMBER)
         b = _dashboard(store, "bo", "B")
         app = _app(tmp_path, store=store)
@@ -410,19 +410,19 @@ class TestDashboards:
         app._downloader.transfer = lambda **_kw: sent.append(
             (app._downloader.filename, app._downloader.callback())
         )
-        assert view.download([a.dashboard_id])
+        assert view.download([a.asset_id])
         assert sent[-1][0].endswith(".yaml") and "T/number" in sent[-1][1].getvalue()
-        assert view.download([a.dashboard_id, b.dashboard_id])
+        assert view.download([a.asset_id, b.asset_id])
         name, payload = sent[-1]
         assert name == "dashboards.zip"
         assert len(zipfile.ZipFile(io.BytesIO(payload.getvalue())).namelist()) == 2
 
     def test_duplicate_and_open_from_the_row_menu(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A", NUMBER)
         app = _app(tmp_path, store=store)
         view = _section(app, "dashboards")
-        copy_id = view.duplicate(model.dashboard_id)
+        copy_id = view.duplicate(model.asset_id)
         copy = store._load_any(copy_id)
         assert copy.title == "A copy" and copy.owner == app._user_id
         assert [i.component_id for i in copy.items] == [NUMBER]
@@ -435,57 +435,57 @@ class TestDashboards:
         ]
 
     def test_make_home_page_is_locked_when_set_in_code(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, ME, "A")
         app = _app(
             tmp_path, store=store, home_dashboard="x", settings_sources={"home_dashboard": "-x"}
         )
         view = _section(app, "dashboards")
         assert view._menu_items(view._rows[0])[-1]["disabled"]
-        assert not view.make_home(model.dashboard_id)
+        assert not view.make_home(model.asset_id)
 
 
 class TestStores:
     @pytest.mark.parametrize("kind", ["memory", "sqlite", "json"])
     def test_set_owner(self, kind, tmp_path):
         if kind == "memory":
-            store = MemoryDashboardStore()
+            store = MemoryAssetStore()
         elif kind == "sqlite":
-            store = DashboardStore(tmp_path / "d.db")
+            store = AssetStore(tmp_path / "d.db")
         else:
-            store = JSONFolderDashboardStore(tmp_path / "dashboards")
-        model = store.create_dashboard("ana", "A")
-        revision = store._load_any(model.dashboard_id).revision
-        assert store.set_owner(model.dashboard_id, "bo")
-        stored = store._load_any(model.dashboard_id)
+            store = JSONFolderAssetStore(tmp_path / "dashboards")
+        model = store.create_asset("ana", "A")
+        revision = store._load_any(model.asset_id).revision
+        assert store.set_owner(model.asset_id, "bo")
+        stored = store._load_any(model.asset_id)
         assert stored.owner == "bo" and stored.revision == revision
         assert not store.set_owner("missing", "bo")
 
     def test_a_store_without_it_refuses(self):
-        from panel_flowdash.dashboard_store import BaseDashboardStore
+        from panel_flowdash.asset_store import BaseAssetStore
 
-        class Minimal(MemoryDashboardStore):
-            set_owner = BaseDashboardStore.set_owner
+        class Minimal(MemoryAssetStore):
+            set_owner = BaseAssetStore.set_owner
 
-        with pytest.raises(DashboardStoreError):
+        with pytest.raises(AssetStoreError):
             Minimal().set_owner("x", "bo")
 
 
 def test_dashboard_items_render(sections, tmp_path):
-    model = DashboardModel(dashboard_id="d", user_id=ME, title="T")
-    store = MemoryDashboardStore({"d": model})
+    model = AssetModel(asset_id="d", user_id=ME, title="T")
+    store = MemoryAssetStore({"d": model})
     app = _app(tmp_path, store=store)
     view = _section(app, "dashboards")
     assert view._table._rows.objects
 
 
 def _file(*components, owner="ana"):
-    model = DashboardModel(
-        dashboard_id="f",
+    model = AssetModel(
+        asset_id="f",
         user_id=owner,
         title="From a file",
         items=[
-            DashboardItem(instance_id=f"n{i}", component_id=cid, config={})
+            AssetItem(instance_id=f"n{i}", component_id=cid, config={})
             for i, cid in enumerate(components)
         ],
     )
@@ -501,20 +501,20 @@ class TestImports:
         ],
     )
     def test_importing_a_file_with_a_refused_component_is_refused(self, sections, tmp_path, text):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         app = _app(tmp_path, text, store=store)
         told = []
         app._notify = lambda severity, message, **_kw: told.append(message)
         assert app._import_dashboard_file("x.json", _file(NUMBER, IMAGE)) is None
-        assert store._all_dashboards() == []
+        assert store._all_assets() == []
         assert "n1 (Image:" in told[-1] and "Nothing was imported" in told[-1]
         assert app._import_dashboard_file("y.json", _file(NUMBER)) is not None
 
     def test_dropping_a_file_on_the_canvas_is_refused_for_new_nodes_only(self, sections, tmp_path):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _dashboard(store, ME, "Mine", IMAGE)
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
-        app._load_dashboard_sync(model.dashboard_id, edit=True)
+        app._load_dashboard_sync(model.asset_id, edit=True)
         editor = app._editor
         told = []
         editor._notify = lambda severity, message, **_kw: told.append(message)

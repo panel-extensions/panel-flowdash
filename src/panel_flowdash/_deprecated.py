@@ -1,0 +1,118 @@
+"""Deprecated names kept for one release after dashboards became assets."""
+
+from __future__ import annotations
+
+import functools
+import importlib
+import warnings
+from collections.abc import Callable
+from typing import Any
+
+#: Old public class names, by the new name in the same module.
+RENAMED_CLASSES = {
+    "AssetModel": "DashboardModel",
+    "AssetItem": "DashboardItem",
+    "AssetEdge": "DashboardEdge",
+    "AssetTurn": "DashboardTurn",
+    "BaseAssetStore": "BaseDashboardStore",
+    "AssetStore": "DashboardStore",
+    "MemoryAssetStore": "MemoryDashboardStore",
+    "JSONFolderAssetStore": "JSONFolderDashboardStore",
+    "AssetStoreError": "DashboardStoreError",
+    "AssetConflictError": "DashboardConflictError",
+}
+
+#: Old store method names and the new ones they call.
+RENAMED_METHODS = {
+    "save_dashboard": "save_asset",
+    "load_dashboard": "load_asset",
+    "all_dashboards": "all_assets",
+    "_all_dashboards": "_all_assets",
+    "list_dashboards": "list_assets",
+    "create_dashboard": "create_asset",
+    "delete_dashboard": "delete_asset",
+    "rename_dashboard": "rename_asset",
+}
+
+
+def warn_renamed(old: str, new: str, stacklevel: int = 3) -> None:
+    warnings.warn(
+        f"{old} is deprecated and will be removed in the next release; use {new} instead.",
+        DeprecationWarning,
+        stacklevel=stacklevel,
+    )
+
+
+def renamed_kwarg(
+    kwargs: dict[str, Any], old: str = "dashboard_id", new: str = "asset_id"
+) -> None:
+    """Move a deprecated keyword argument *old* in *kwargs* to *new*, warning once."""
+    if old not in kwargs:
+        return
+    if new in kwargs:
+        raise TypeError(f"Pass {new} only; {old} is its deprecated name.")
+    warn_renamed(f"The {old} argument", new, stacklevel=4)
+    kwargs[new] = kwargs.pop(old)
+
+
+def module_getattr(module: str, names: dict[str, str]) -> Callable[[str], Any]:
+    """Return a module ``__getattr__`` resolving deprecated *names* (old to new) with a warning."""
+
+    def __getattr__(name: str) -> Any:
+        if name in names:
+            new = names[name]
+            warn_renamed(f"{module}.{name}", f"{module}.{new}")
+            return getattr(importlib.import_module(module), new)
+        raise AttributeError(f"module {module!r} has no attribute {name!r}")
+
+    return __getattr__
+
+
+def old_names(module_globals: dict[str, Any]) -> dict[str, str]:
+    """Return the deprecated class names a module keeps, old to new, for its own new classes."""
+    return {old: new for new, old in RENAMED_CLASSES.items() if new in module_globals}
+
+
+def add_legacy_methods(cls: type) -> None:
+    """Keep a store class working with the method names stores had before the rename.
+
+    A subclass written against the old names overrides, say, ``save_dashboard``:
+    its override then also serves as ``save_asset``, which the app calls. For
+    each new method the class implements itself, the old name is kept as a
+    deprecated alias calling it.
+    """
+    own = cls.__dict__
+    for old, new in RENAMED_METHODS.items():
+        if old in own and not getattr(own[old], "_flowdash_alias", False) and new not in own:
+            warn_renamed(f"{cls.__qualname__}.{old}", new, stacklevel=4)
+            setattr(cls, new, _legacy_override(own[old]))
+    for old, new in RENAMED_METHODS.items():
+        if new in own and old not in own and not getattr(own[new], "_flowdash_legacy", False):
+            setattr(cls, old, _alias(old, new, own[new]))
+
+
+def _legacy_override(func: Callable) -> Callable:
+    @functools.wraps(func)
+    def method(self, *args, **kwargs):
+        return func(self, *args, **kwargs)
+
+    method._flowdash_legacy = True  # type: ignore[attr-defined]
+    method.__isabstractmethod__ = False  # type: ignore[attr-defined]
+    return method
+
+
+def _alias(old: str, new: str, impl: Callable) -> Callable:
+    def method(self, *args, **kwargs):
+        warn_renamed(f"{type(self).__name__}.{old}", new)
+        renamed_kwarg(kwargs)
+        current = getattr(type(self), new)
+        # A subclass that overrides the old name reaches here through super(),
+        # so call this class's own implementation rather than its override.
+        if getattr(current, "_flowdash_legacy", False):
+            return impl(self, *args, **kwargs)
+        return current(self, *args, **kwargs)
+
+    method.__name__ = method.__qualname__ = old
+    method.__doc__ = f"Deprecated alias of :meth:`{new}`."
+    method._flowdash_alias = True  # type: ignore[attr-defined]
+    return method

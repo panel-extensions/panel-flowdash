@@ -21,8 +21,8 @@ from panel_flowdash.admin.wizard import (
     project_is_new,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.dashboard_store import DashboardStore, MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.secret_store import (
     KEY_ENV,
@@ -62,7 +62,7 @@ def secret_key(monkeypatch, tmp_path):
 
 def _app(tmp_path, **params):
     params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryDashboardStore(), **params)
+    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
 
 def _at(monkeypatch, pathname):
@@ -521,7 +521,7 @@ class TestPluginSteps:
         (tmp_path / "turbines.csv").write_text("a,b\n1,2\n")
         (tmp_path / "plants.db").write_bytes(b"")
         (tmp_path / "dashboards.db").write_bytes(b"")
-        store = DashboardStore(str(tmp_path / "custom.db"))
+        store = AssetStore(str(tmp_path / "custom.db"))
         app = FlowDashApp(registry={}, project_dir=tmp_path, store=store, auth_config=ADMINS)
         data = _step(_wizard(app), "Data")
         assert data.summary() == ["2 data files in the project folder"]

@@ -204,7 +204,7 @@ class CommandPaletteController:
         items = []
         dashboards = app.store.list_accessible(app._identity, default_allow=app._default_allow())
         for model in dashboards:
-            if current is not None and model.dashboard_id == current.dashboard_id:
+            if current is not None and model.asset_id == current.asset_id:
                 subtitle = "Current dashboard"
             elif model.owner in user_names:
                 subtitle = "Owned by you"
@@ -212,7 +212,7 @@ class CommandPaletteController:
                 subtitle = f"Shared by {model.owner}"
             items.append(
                 {
-                    "id": f"dashboard:{model.dashboard_id}",
+                    "id": f"dashboard:{model.asset_id}",
                     "group": "Dashboards",
                     "title": model.title,
                     "subtitle": subtitle,

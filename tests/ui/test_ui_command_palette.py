@@ -8,7 +8,7 @@ import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -39,14 +39,14 @@ COMPONENTS = {"Test/note": note, "Test/name_field": name_field}
 
 
 def _store_with(*titles, component="Test/note"):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
     ids = []
     for title in titles:
-        model = store.create_dashboard(user, title)
-        model.items = [DashboardItem(instance_id="n1", component_id=component, x=0, y=0)]
-        store.save_dashboard(model)
-        ids.append(model.dashboard_id)
+        model = store.create_asset(user, title)
+        model.items = [AssetItem(instance_id="n1", component_id=component, x=0, y=0)]
+        store.save_asset(model)
+        ids.append(model.asset_id)
     return store, ids
 
 
@@ -97,7 +97,7 @@ def test_ctrl_k_opens_and_enter_switches_dashboards(page):
     search.press("Enter")
     expect(_dialog(page)).to_have_count(0)
     wait_until(lambda: _path(page) == f"/dash/{depot}", page, timeout=10000)
-    wait_until(lambda: apps[0]._current_dashboard.dashboard_id == depot, page, timeout=10000)
+    wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=10000)
 
 
 def test_enter_before_the_items_load_runs_the_match_once_they_do(page):

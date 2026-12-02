@@ -8,7 +8,7 @@ from panel.viewable import Viewer
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -34,10 +34,10 @@ COMPONENTS = {"Phone/label": PhoneLabel}
 
 
 def _serve(page, width=PHONE, agent=False):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="first", component_id="Phone/label", x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="first", component_id="Phone/label", x=0, y=0)]
+    store.save_asset(model)
     page.set_viewport_size({"width": width, "height": 844})
     apps = []
 
@@ -62,7 +62,7 @@ def _serve(page, width=PHONE, agent=False):
     serve_component(
         page,
         {"/": factory, "/dash/[^/]+": factory},
-        suffix=f"/dash/{model.dashboard_id}?edit=true",
+        suffix=f"/dash/{model.asset_id}?edit=true",
     )
     expect(page.locator(".react-flow__node").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     wait_until(lambda: apps and apps[-1]._editor is not None, timeout=8000)

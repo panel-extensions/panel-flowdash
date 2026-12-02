@@ -14,7 +14,7 @@ from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID
 
@@ -899,14 +899,14 @@ class AppShell:
         return (
             current is not None
             and current.kind == CHAT_KIND
-            and self._path == (f"{app_module.DASH_ROUTE_PREFIX}{current.dashboard_id}")
+            and self._path == (f"{app_module.DASH_ROUTE_PREFIX}{current.asset_id}")
         )
 
     def _dashboard_title(self) -> str:
         current = self._app._current_dashboard
         prefix = app_module.DASH_ROUTE_PREFIX
         on_route = not self._path.startswith(prefix) or (
-            current is not None and self._path[len(prefix) :] == current.dashboard_id
+            current is not None and self._path[len(prefix) :] == current.asset_id
         )
         # Until the dashboard has loaded, the previous one's title would be wrong.
         return current.title if current is not None and on_route else "Dashboard"
@@ -966,7 +966,7 @@ class AppShell:
         if current is None:
             return False
         if self._path.startswith(prefix):
-            return self._path[len(prefix) :] == current.dashboard_id
+            return self._path[len(prefix) :] == current.asset_id
         return self._path == "/"
 
     def _render_dashboard_slots(self):

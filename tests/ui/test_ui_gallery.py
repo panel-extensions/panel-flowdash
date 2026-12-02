@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -74,7 +74,7 @@ def _card(page, title):
 
 
 def _serve(page, store=None, apps=None):
-    store = store or MemoryDashboardStore()
+    store = store or MemoryAssetStore()
 
     def factory():
         app = FlowDashApp(
@@ -94,11 +94,11 @@ def _serve(page, store=None, apps=None):
 
 
 def _seed(store, title, components):
-    model = store.create_dashboard(resolve_identity().user, title)
+    model = store.create_asset(resolve_identity().user, title)
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id=cid) for i, cid in enumerate(components)
+        AssetItem(instance_id=f"n{i}", component_id=cid) for i, cid in enumerate(components)
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     return model
 
 
@@ -141,7 +141,7 @@ def test_role_chips_search_and_accepts_filter(page):
 
 
 def test_detail_panel_shows_ports_and_usage(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     _seed(store, "Plant", ["Test/filter"])
     _serve(page, store)
 
@@ -161,21 +161,21 @@ def test_detail_panel_shows_ports_and_usage(page):
 
 
 def test_used_in_link_opens_the_dashboard(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     model = _seed(store, "Plant", ["Test/filter"])
     apps = []
     _serve(page, store, apps)
 
     _card(page, "State Filter").click()
     page.locator(".flowdash-gallery-detail").get_by_text("Plant").click()
-    wait_until(lambda: _path(page) == f"/dash/{model.dashboard_id}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/dash/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: apps[0]._current_dashboard is not None, page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the page.
-    assert apps[0]._current_dashboard.dashboard_id == model.dashboard_id
+    assert apps[0]._current_dashboard.asset_id == model.asset_id
 
 
 def test_add_to_dashboard_places_the_component(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     model = _seed(store, "Plant", ["Test/source"])
     apps = []
     _serve(page, store, apps)
@@ -184,7 +184,7 @@ def test_add_to_dashboard_places_the_component(page):
     page.get_by_role("button", name="Add to dashboard").click()
     page.get_by_role("menuitem", name="Plant").click()
 
-    wait_until(lambda: _path(page) == f"/dash/{model.dashboard_id}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/dash/{model.asset_id}", page, timeout=10000)
     wait_until(lambda: page.url.endswith("?edit=true"), page, timeout=10000)
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor

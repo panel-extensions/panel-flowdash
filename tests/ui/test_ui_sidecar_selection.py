@@ -6,10 +6,10 @@ import re
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem
+from panel_flowdash import AssetItem
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardEdge
 from panel_flowdash.ui.split_view import STORAGE_KEY
 from tests.test_code_panel import COMPONENTS as CODE_COMPONENTS, make_editor
 from tests.ui.test_ui_command_palette import _store_with
@@ -156,11 +156,11 @@ def _serve_code_app(page, apps):
     store, (dash,) = _store_with("Plant")
     model = store._load_any(dash)
     model.items = [
-        DashboardItem(instance_id="src", component_id="D/turbines", x=0, y=0),
-        DashboardItem(instance_id="q", component_id="D/query", x=0, y=4),
+        AssetItem(instance_id="src", component_id="D/turbines", x=0, y=0),
+        AssetItem(instance_id="q", component_id="D/query", x=0, y=4),
     ]
-    model.edges = [DashboardEdge("src", "data", "q", "data")]
-    store.save_dashboard(model)
+    model.edges = [AssetEdge("src", "data", "q", "data")]
+    store.save_asset(model)
 
     def factory():
         app = FlowDashApp(

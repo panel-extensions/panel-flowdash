@@ -15,8 +15,8 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
-from panel_flowdash.dashboard_store import DashboardModel
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
@@ -43,7 +43,7 @@ ROLE_NAMES = {
     "other": "Component",
 }
 
-_NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "dashboard_id": None}
+_NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "asset_id": None}
 
 # The dashboard routes' prefix; not imported from the app, which imports this module.
 _DASH_ROUTE_PREFIX = "/dash/"
@@ -235,12 +235,12 @@ class GalleryPort:
 class DashboardRef:
     """A dashboard a component is placed in."""
 
-    dashboard_id: str
+    asset_id: str
     title: str
 
     @property
     def path(self) -> str:
-        return f"{_DASH_ROUTE_PREFIX}{self.dashboard_id}"
+        return f"{_DASH_ROUTE_PREFIX}{self.asset_id}"
 
 
 @dataclass(frozen=True)
@@ -372,7 +372,7 @@ def gallery_entry(
 
 
 def usage_index(
-    dashboards: Iterable[DashboardModel], entries: Mapping[str, RegistryEntry]
+    dashboards: Iterable[AssetModel], entries: Mapping[str, RegistryEntry]
 ) -> dict[str, list[DashboardRef]]:
     """Map component ids to the dashboards placing them, from the stored models alone.
 
@@ -381,7 +381,7 @@ def usage_index(
     aliases = {alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases}
     usage: dict[str, list[DashboardRef]] = {}
     for model in dashboards:
-        ref = DashboardRef(model.dashboard_id, model.title)
+        ref = DashboardRef(model.asset_id, model.title)
         for cid in dict.fromkeys(aliases.get(i.component_id, i.component_id) for i in model.items):
             usage.setdefault(cid, []).append(ref)
     return usage
@@ -461,7 +461,7 @@ class ComponentGallery(Viewer):
         self._app = app
         self._entries: dict[str, GalleryEntry] = {}
         self._cards: dict[str, pmui.Paper] = {}
-        self._editable: list[DashboardModel] = []
+        self._editable: list[AssetModel] = []
 
         self.search = pmui.TextInput(
             placeholder="Search by name, description, tag or port",
@@ -752,7 +752,7 @@ class ComponentGallery(Viewer):
                 return
             self.add_menu.items = [
                 *(
-                    {"label": d.title, "icon": "dashboard", "dashboard_id": d.dashboard_id}
+                    {"label": d.title, "icon": "dashboard", "asset_id": d.asset_id}
                     for d in self._editable
                 ),
                 *([None] if self._editable else []),
@@ -854,7 +854,7 @@ class ComponentGallery(Viewer):
     def _on_add(self, item: dict):
         if not isinstance(item, dict) or self.selected is None:
             return
-        pn.state.execute(partial(self.add_to_dashboard, self.selected, item.get("dashboard_id")))
+        pn.state.execute(partial(self.add_to_dashboard, self.selected, item.get("asset_id")))
 
     def _new_dashboard_title(self, entry: GalleryEntry) -> str:
         app = self._app
@@ -867,10 +867,10 @@ class ComponentGallery(Viewer):
 
     # Locked for the same reason as FlowDashApp._load_page_layout.
     @pn.io.with_lock
-    async def add_to_dashboard(self, component_id: str, dashboard_id: str | None = None):
+    async def add_to_dashboard(self, component_id: str, asset_id: str | None = None):
         """Open a dashboard in the editor with *component_id* placed on it.
 
-        Without *dashboard_id* a new dashboard named after the component is
+        Without *asset_id* a new dashboard named after the component is
         created first. The placement is left unsaved, like any edit. Returns
         the new instance id, or None if nothing was placed.
         """
@@ -878,24 +878,24 @@ class ComponentGallery(Viewer):
         entry = self._entries.get(component_id)
         if entry is None:
             return None
-        if dashboard_id is None:
+        if asset_id is None:
             # The component goes on it, so it is no blank dashboard to start with a question.
             if not app._create_new_dashboard(self._new_dashboard_title(entry), ask=False):
                 return None
         else:
             if pn.state.location is not None:
                 pn.state.location.param.update(
-                    pathname=f"{_DASH_ROUTE_PREFIX}{dashboard_id}", search="?edit=true"
+                    pathname=f"{_DASH_ROUTE_PREFIX}{asset_id}", search="?edit=true"
                 )
             generation = app._begin_navigation()
             await app._run_navigation_task(
-                app._load_dashboard(dashboard_id, edit=True, generation=generation)
+                app._load_dashboard(asset_id, edit=True, generation=generation)
             )
             current = app._current_dashboard
             if (
                 not app._is_current_navigation(generation)
                 or current is None
-                or current.dashboard_id != dashboard_id
+                or current.asset_id != asset_id
             ):
                 return None
         editor = app._editor

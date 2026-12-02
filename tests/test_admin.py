@@ -23,9 +23,9 @@ from panel_flowdash.admin import (
     is_admin,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.command.serve import Serve
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
 from panel_flowdash.ui.states import EmptyState
 
@@ -44,7 +44,7 @@ def sections(monkeypatch):
 
 def _app(tmp_path, **params):
     params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryDashboardStore(), **params)
+    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
 
 def _admin(app, section=None) -> AdminPage:
@@ -514,8 +514,8 @@ def test_serve_names_where_each_option_is_set(
     project_dir = tmp_path / "proj"
     project_dir.mkdir()
     (project_dir / "__init__.py").write_text(
-        "from panel_flowdash.dashboard_store import MemoryDashboardStore\n"
-        "store = MemoryDashboardStore()\n"
+        "from panel_flowdash.asset_store import MemoryAssetStore\n"
+        "store = MemoryAssetStore()\n"
         "title = 'Wind'\n"
     )
     built = {}
@@ -564,8 +564,7 @@ def test_serve_prints_the_admin_link_while_no_one_is_admin(
     project_dir = tmp_path / "proj"
     project_dir.mkdir()
     (project_dir / "__init__.py").write_text(
-        "from panel_flowdash.dashboard_store import MemoryDashboardStore\n"
-        "store = MemoryDashboardStore()\n"
+        "from panel_flowdash.asset_store import MemoryAssetStore\nstore = MemoryAssetStore()\n"
     )
     if project_file is not None:
         (project_dir / PROJECT_FILE).write_text(project_file)

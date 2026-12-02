@@ -11,7 +11,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import (
     FlowDash,
-    MemoryDashboardStore,
+    MemoryAssetStore,
     current_dashboard,
     current_node_id,
     placement_context,
@@ -94,7 +94,7 @@ def editor():
         components=COMPONENTS,
         include_builtin_components=False,
         notifications=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         history_coalesce=0,
     )
     editor.new_dashboard("Placement")
@@ -129,14 +129,14 @@ def test_the_agents_add_node_is_new(editor):
 
 
 def test_loading_a_dashboard_is_load(editor):
-    model = editor.store.create_dashboard(None, "Other")
+    model = editor.store.create_asset(None, "Other")
     editor.add_component("T/plain", instance_id="a")
     editor.add_component("T/tracked", instance_id="b")
     model.items = editor.to_model().items
-    editor.store.save_dashboard(model)
+    editor.store.save_asset(model)
     SEEN.clear()
     editor.load_model(model)
-    editor.load(model.dashboard_id)
+    editor.load(model.asset_id)
     assert SEEN == [("plain", "load"), ("tracked", "load")] * 2
 
 
@@ -273,7 +273,7 @@ def _config(editor, instance_id):
 
 
 def test_a_default_set_while_placing_survives_save_and_reopen():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _query_editor(store)
     editor.new_dashboard("Queries")
     fresh = editor.add_component("T/query")
@@ -286,14 +286,14 @@ def test_a_default_set_while_placing_survives_save_and_reopen():
         configured: {"sql": "SELECT 2"},
     }
     reopened = _query_editor(store)
-    reopened.load(saved.dashboard_id)
+    reopened.load(saved.asset_id)
     shown = {iid: reopened._component_instances[iid].sql for iid in (fresh, configured)}
     reopened.dispose()
     assert shown == {fresh: DEFAULT_SQL, configured: "SELECT 2"}
 
 
 def test_one_undo_takes_back_the_node_and_its_default():
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Queries")
     editor.add_component("T/plain", instance_id="first")
     versions = len(editor.edit_history.versions)
@@ -324,7 +324,7 @@ def test_set_default_refuses_unknown_nodes_and_fields(editor):
 def test_a_default_from_a_connection_is_part_of_it(monkeypatch):
     ticks = []
     monkeypatch.setattr("panel_flowdash.editor._next_tick", ticks.append)
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Charts")
     source = editor.add_component("T/plain")
     chart = editor.add_component("T/charted")
@@ -349,7 +349,7 @@ def test_a_default_from_a_connection_is_part_of_it(monkeypatch):
 def test_a_default_from_an_input_arriving_on_its_own_is_recorded_right_away(monkeypatch):
     ticks = []
     monkeypatch.setattr("panel_flowdash.editor._next_tick", ticks.append)
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Charts")
     chart = editor.add_component("T/charted")
     editor.edit_history.flush()
@@ -366,7 +366,7 @@ def test_a_default_from_an_input_arriving_on_its_own_is_recorded_right_away(monk
 def test_an_edit_before_the_next_tick_does_not_take_in_a_default(monkeypatch):
     ticks = []
     monkeypatch.setattr("panel_flowdash.editor._next_tick", ticks.append)
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Charts")
     chart = editor.add_component("T/charted")
     editor._component_instances[chart].n = 5
@@ -383,7 +383,7 @@ def test_an_edit_before_the_next_tick_does_not_take_in_a_default(monkeypatch):
 def test_saving_before_the_next_tick_leaves_the_dashboard_saved(monkeypatch, rewired):
     ticks = []
     monkeypatch.setattr("panel_flowdash.editor._next_tick", ticks.append)
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Charts")
     source = editor.add_component("T/plain")
     chart = editor.add_component("T/charted")
@@ -417,7 +417,7 @@ class _Doc:
 
 
 def _off_loop_editor():
-    editor = _query_editor(MemoryDashboardStore())
+    editor = _query_editor(MemoryAssetStore())
     editor.new_dashboard("Charts")
     chart = editor.add_component("T/charted")
     editor.save()

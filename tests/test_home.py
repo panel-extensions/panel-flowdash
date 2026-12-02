@@ -14,7 +14,7 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DataAction, DataChip, MemoryDashboardStore
+from panel_flowdash import DataAction, DataChip, MemoryAssetStore
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
@@ -24,7 +24,7 @@ from panel_flowdash.app import (
     LAUNCHER_ROUTES,
     FlowDashApp,
 )
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
     HOME_PREFERENCE,
     SCOPE_SETTING,
@@ -74,7 +74,7 @@ def location():
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _model(prompts: list | None = None) -> FunctionModel:
@@ -153,10 +153,10 @@ class TestChips:
 
 class TestScope:
     def test_a_chat_keeps_its_scope_in_its_settings(self, store):
-        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        chat = store.create_asset("alice", "Q", kind=CHAT_KIND)
         set_chat_scope(chat, [CHIPS[0], DataChip("csv:prices", "prices")])
-        store.save_dashboard(chat)
-        stored = store._load_any(chat.dashboard_id)
+        store.save_asset(chat)
+        stored = store._load_any(chat.asset_id)
         assert stored.settings[SCOPE_SETTING] == [
             {"id": "duckdb:turbines", "label": "turbines", "group": "Wind"},
             {"id": "csv:prices", "label": "prices"},
@@ -168,7 +168,7 @@ class TestScope:
 
     def test_a_dashboard_or_nothing_has_no_scope(self, store):
         assert chat_scope(None) == []
-        assert chat_scope(store.create_dashboard("alice", "Fleet")) == []
+        assert chat_scope(store.create_asset("alice", "Fleet")) == []
 
     def test_the_instructions_name_the_scope_only_when_there_is_one(self):
         assert scope_instructions([]) == ""
@@ -196,9 +196,7 @@ class TestOption:
         assert app._launcher_path() == LAUNCHER_ROUTE
 
     def test_explore_routes_serve_chats_and_both_launcher_routes(self):
-        routes = FlowDashApp.build_routes(
-            registry={}, store=MemoryDashboardStore(), home="explore"
-        )
+        routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")
         assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
 
     def test_the_rail_entry_is_called_browse(self, store, monkeypatch):
@@ -211,7 +209,7 @@ class TestRoutes:
     def test_browse_is_served_with_dashboards_as_an_alias(self):
         assert LAUNCHER_ROUTE == "/browse"
         assert LAUNCHER_ROUTES == ("/browse", "/dashboards")
-        routes = FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore())
+        routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore())
         assert {"/browse", "/dashboards"} <= set(routes)
 
     @pytest.mark.parametrize("route", ["browse", "dashboards", "browse/x"])
@@ -222,7 +220,7 @@ class TestRoutes:
             id="mine", label="Mine", icon="x", route=route, view=lambda c, p: "x"
         )
         with pytest.raises(ValueError, match="clashes with the launcher"):
-            FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore(), sections=[section])
+            FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), sections=[section])
 
     @pytest.mark.parametrize("path", ["/browse", "/dashboards"])
     async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
@@ -446,9 +444,9 @@ class TestLanding:
 
     async def test_recent_chats_are_the_persons_newest_five(self, store, monkeypatch, location):
         for i in range(6):
-            store.create_dashboard("alice", f"Chat {i}", kind=CHAT_KIND)
-        store.create_dashboard("alice", "Fleet")
-        store.create_dashboard("bob", "Theirs", kind=CHAT_KIND)
+            store.create_asset("alice", f"Chat {i}", kind=CHAT_KIND)
+        store.create_asset("alice", "Fleet")
+        store.create_asset("bob", "Theirs", kind=CHAT_KIND)
         landing = AskLanding(_home_app(store, monkeypatch))
         labels = [item["label"] for item in landing._recent.items]
         assert len(labels) == 5
@@ -459,7 +457,7 @@ class TestLanding:
         assert landing.composer.disabled
         assert landing._no_model.visible
         assert not landing.ask("Anything?")
-        assert store.list_dashboards("alice", CHAT_KIND) == []
+        assert store.list_assets("alice", CHAT_KIND) == []
 
 
 class TestAsking:
@@ -476,12 +474,12 @@ class TestAsking:
         landing = AskLanding(app)
         landing.toggle("duckdb:turbines")
         assert landing.ask("  How many turbines are there?  ")
-        (chat,) = store.list_dashboards("alice", CHAT_KIND)
+        (chat,) = store.list_assets("alice", CHAT_KIND)
         assert chat.title == "How many turbines are there?"
-        assert chat_scope(store._load_any(chat.dashboard_id)) == [CHIPS[0]]
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}"
+        assert chat_scope(store._load_any(chat.asset_id)) == [CHIPS[0]]
+        assert location.pathname == f"{DASH_ROUTE_PREFIX}{chat.asset_id}"
         await _settle()
-        app._load_dashboard_sync(chat.dashboard_id)
+        app._load_dashboard_sync(chat.asset_id)
         assert app._editor.explore
         runner = app._agent_session.explore_runner
         for _ in range(100):
@@ -502,14 +500,14 @@ class TestAsking:
         landing = page.ask
         assert landing.ask("What changed?")
         assert not landing.ask("What changed?")
-        assert len(store.list_dashboards("alice", CHAT_KIND)) == 1
+        assert len(store.list_assets("alice", CHAT_KIND)) == 1
         assert landing.composer.disabled
         assert all(b.disabled for b in landing._suggestion_list.objects)
         page.refresh()
         assert not landing.composer.disabled
         assert not any(b.disabled for b in landing._suggestion_list.objects)
         assert landing.ask("And before?")
-        assert len(store.list_dashboards("alice", CHAT_KIND)) == 2
+        assert len(store.list_assets("alice", CHAT_KIND)) == 2
 
     async def test_showing_home_again_loads_chips_added_since(self, store, monkeypatch, location):
         chips = [CHIPS[0]]
@@ -522,21 +520,21 @@ class TestAsking:
     async def test_an_empty_question_starts_nothing(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         assert not app._ask_from_home("   ")
-        assert store.list_dashboards("alice", CHAT_KIND) == []
+        assert store.list_assets("alice", CHAT_KIND) == []
 
     async def test_a_dashboard_tells_the_agent_no_scope(self, store, monkeypatch):
         prompts: list[str] = []
-        model = store.create_dashboard("alice", "Fleet")
+        model = store.create_asset("alice", "Fleet")
         app = _home_app(store, monkeypatch, explore_agent=_answering(prompts))
-        app._load_dashboard_sync(model.dashboard_id)
+        app._load_dashboard_sync(model.asset_id)
         await app._agent_session.explore_runner.run("Anything?")
         assert "The open dashboard is 'Fleet'." in prompts[0]
         assert "This chat is about" not in prompts[0]
 
     async def test_the_deps_expose_the_open_chats_scope(self, store, monkeypatch, location):
-        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        chat = store.create_asset("alice", "Q", kind=CHAT_KIND)
         set_chat_scope(chat, [CHIPS[0]])
-        store.save_dashboard(chat)
+        store.save_asset(chat)
         app = _home_app(store, monkeypatch)
-        app._load_dashboard_sync(chat.dashboard_id)
+        app._load_dashboard_sync(chat.asset_id)
         assert app._agent_session.explore_runner.deps.scope == [CHIPS[0]]

@@ -91,9 +91,9 @@ The same dashboard can be built without the browser, which is also how you
 would test it. `FlowDash` scans the project the way `flowdash serve` does:
 
 ```python
-from panel_flowdash import FlowDash, MemoryDashboardStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 
-editor = FlowDash("my_project", store=MemoryDashboardStore())
+editor = FlowDash("my_project", store=MemoryAssetStore())
 selector = editor.add_component("Analytics/selector")
 chart = editor.add_component("Analytics/chart")
 assert editor.connect(selector, "company", chart, "company") is True
@@ -109,7 +109,7 @@ can do from code.
 1. `build_registry()` imports each module and extracts `@register` metadata.
 2. `build_component_specs()` creates typed port definitions for each component.
 3. `DataflowGraph` manages wiring between component node states.
-4. `DashboardStore` persists the layout to `my_project/dashboards.db`.
+4. `AssetStore` persists the layout to `my_project/dashboards.db`.
 
 ## Next steps
 

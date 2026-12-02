@@ -7,7 +7,7 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import create_agent
 
 from .test_agent_tools import _app
@@ -30,7 +30,7 @@ def _recording_model(seen):
 async def _settings_of_a_request(monkeypatch, **params):
     seen = []
     app = _app(
-        MemoryDashboardStore(), monkeypatch, agent=create_agent(_recording_model(seen)), **params
+        MemoryAssetStore(), monkeypatch, agent=create_agent(_recording_model(seen)), **params
     )
     await app._agent_session.runner.run("Hi")
     assert app._agent_session.runner.error is None
@@ -60,7 +60,7 @@ async def test_agent_model_settings_apply_to_a_projects_own_agent(monkeypatch):
     seen = []
     agent = Agent(_recording_model(seen))
     app = _app(
-        MemoryDashboardStore(), monkeypatch, agent=agent, agent_model_settings={"temperature": 0.5}
+        MemoryAssetStore(), monkeypatch, agent=agent, agent_model_settings={"temperature": 0.5}
     )
     await app._agent_session.runner.run("Hi")
     assert seen[0]["temperature"] == 0.5

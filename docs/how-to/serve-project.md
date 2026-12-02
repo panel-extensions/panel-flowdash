@@ -16,7 +16,7 @@ This:
 1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
-4. Creates a `DashboardStore` at `my_project/dashboards.db`
+4. Creates a `AssetStore` at `my_project/dashboards.db`
 5. Serves the app on `http://0.0.0.0:5006`
 
 The landing page lists the saved dashboards you can open as cards, each with a
@@ -95,16 +95,16 @@ flowdash serve my_project/ --db-path /var/data/flowdash.db
 ## Custom dashboard store
 
 To keep dashboards somewhere other than SQLite, define `store` in the project's
-`__init__.py`. It can be any `BaseDashboardStore`, such as a folder of JSON
+`__init__.py`. It can be any `BaseAssetStore`, such as a folder of JSON
 files that lives with the project:
 
 ```python
 # my_project/__init__.py
 from pathlib import Path
 
-from panel_flowdash import JSONFolderDashboardStore
+from panel_flowdash import JSONFolderAssetStore
 
-store = JSONFolderDashboardStore(Path(__file__).parent / "dashboards")
+store = JSONFolderAssetStore(Path(__file__).parent / "dashboards")
 ```
 
 See [Persist dashboards](persist-dashboards.md) for the available stores.
@@ -276,7 +276,7 @@ missing or set to `None` keeps its default.
 
 | Name | Type | Description |
 |------|------|-------------|
-| `store` | `BaseDashboardStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
+| `store` | `BaseAssetStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
 | `add_data` | `DataAction` | The Ask homepage's "add data" action, see [Ask on the homepage](#ask-on-the-homepage). |
 | `breakpoints` | `list` | Responsive breakpoints of the tile grid. Default `[768, 1200]`. |
 | `chats` | `bool` | List each person's chats in the rail and at `/chats`, see [Sidebar sections](#sidebar-sections). |
@@ -309,14 +309,14 @@ The authorization names `group_claims`, `user_groups`, `resolve_groups`,
 # my_project/__init__.py
 import param
 
-from panel_flowdash import DashboardSettings, JSONFolderDashboardStore
+from panel_flowdash import DashboardSettings, JSONFolderAssetStore
 
 
 class SalesSettings(DashboardSettings):
     currency = param.Selector(default="EUR", objects=["EUR", "USD", "GBP"])
 
 
-store = JSONFolderDashboardStore("dashboards")
+store = JSONFolderAssetStore("dashboards")
 settings_class = SalesSettings
 propagate_failures = True
 editor_options = {"popup_trigger": "hover"}

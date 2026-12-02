@@ -41,7 +41,7 @@ from panel_flowdash.admin.sections import (
     _project_directory,
 )
 from panel_flowdash.ai import PROVIDERS, KeyCheck, check_key, list_models, provider_name
-from panel_flowdash.dashboard_store import DEFAULT_DB_NAME
+from panel_flowdash.asset_store import DEFAULT_DB_NAME
 from panel_flowdash.project import (
     _FILE_LOCK,
     PROJECT_FILE,

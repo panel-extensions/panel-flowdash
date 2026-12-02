@@ -8,8 +8,8 @@ from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, register, register_port_type
 from panel_flowdash.agent import DashboardOps, OperationError, validate_dashboard
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.component_spec import build_component_spec
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
 from panel_flowdash.dataflow_engine import DataflowGraph, connection_type
 from panel_flowdash.port_types import _ALIASES, _SUPERTYPES
 from panel_flowdash.registry import RegistryEntry
@@ -139,18 +139,18 @@ class TestAgent:
 
 class TestLoad:
     def _model(self):
-        return DashboardModel(
-            dashboard_id="d",
+        return AssetModel(
+            asset_id="d",
             user_id="alice",
             title="Saved before the check",
             items=[
-                DashboardItem(instance_id="t", component_id="T/text"),
-                DashboardItem(instance_id="c", component_id="T/count"),
-                DashboardItem(instance_id="j", component_id="T/join"),
+                AssetItem(instance_id="t", component_id="T/text"),
+                AssetItem(instance_id="c", component_id="T/count"),
+                AssetItem(instance_id="j", component_id="T/join"),
             ],
             edges=[
-                DashboardEdge(source="t", source_port="text", target="j", target_port="texts"),
-                DashboardEdge(source="c", source_port="count", target="j", target_port="texts"),
+                AssetEdge(source="t", source_port="text", target="j", target_port="texts"),
+                AssetEdge(source="c", source_port="count", target="j", target_port="texts"),
             ],
         )
 

@@ -254,7 +254,7 @@ without the assistant.
 A project that knows its tables better, such as one served by Lumen, passes
 `agent_starters`, a callable that takes a read-only `StarterContext` and returns the
 questions, or an awaitable of them. The context has the signed-in person's `identity`
-(their user name, groups and login claims), the new dashboard's `dashboard_id` and
+(their user name, groups and login claims), the new dashboard's `asset_id` and
 `title`, its `origin` (`"blank"` or `"template"`) and `template` id, and the `tables`
 the person may place. Returning None offers the default questions and an empty list
 none; a hook that fails, returns something other than a list of questions, or, with

@@ -7,7 +7,7 @@ import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, Permission, register
+from panel_flowdash import AssetItem, MemoryAssetStore, Permission, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -51,7 +51,7 @@ def _serve_edit(page, tmp_path, store, dashboard, suffix=None):
         tmp_path, registry=REGISTRY, store=store, auth_config=AUTH, notifications=False
     )
     if suffix is None:
-        suffix = f"/dash/{dashboard.dashboard_id}?edit=true"
+        suffix = f"/dash/{dashboard.asset_id}?edit=true"
     serve_component(page, routes, suffix=suffix)
     return RecordingApp.instances
 
@@ -71,15 +71,13 @@ def _role(dialog, name):
 
 
 def test_roles_and_the_everyone_switch_map_to_the_permission(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
 
     def app():
         app = _app(store)
-        dashboard = store.create_dashboard(app._user_id, "Plant")
-        store.set_permission(
-            dashboard.dashboard_id, Permission.from_spec(allow_edit_users=["bob"])
-        )
-        app._open_share_dialog(dashboard.dashboard_id, "Plant")
+        dashboard = store.create_asset(app._user_id, "Plant")
+        store.set_permission(dashboard.asset_id, Permission.from_spec(allow_edit_users=["bob"]))
+        app._open_share_dialog(dashboard.asset_id, "Plant")
         return app._share_dialog
 
     serve_component(page, app)
@@ -101,10 +99,10 @@ def test_roles_and_the_everyone_switch_map_to_the_permission(page):
     dialog.get_by_role("switch").click()
     dialog.get_by_role("button", name="Save settings").click()
 
-    (dashboard,) = store._all_dashboards()
+    (dashboard,) = store._all_assets()
     wait_until(
         lambda: (
-            store._load_any(dashboard.dashboard_id).permission
+            store._load_any(dashboard.asset_id).permission
             == Permission.from_spec(allow_groups=["sales"], deny_users=["bob"])
         ),
         page,
@@ -113,9 +111,9 @@ def test_roles_and_the_everyone_switch_map_to_the_permission(page):
 
 
 def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard(resolve_identity(AUTH).user, "Plant")
-    _serve_edit(page, tmp_path, store, dashboard, suffix=f"/dash/{dashboard.dashboard_id}")
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
+    _serve_edit(page, tmp_path, store, dashboard, suffix=f"/dash/{dashboard.asset_id}")
 
     dialog = page.get_by_role("dialog")
     page.get_by_role("button", name="More actions").click()
@@ -129,7 +127,7 @@ def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_pat
     page.get_by_role("button", name="Edit").click()
     page.get_by_role("button", name="Share").click()
     expect(dialog.get_by_label("Link")).to_have_value(
-        f"{page.url.split('/dash/')[0]}/dash/{dashboard.dashboard_id}"
+        f"{page.url.split('/dash/')[0]}/dash/{dashboard.asset_id}"
     )
     expect(dialog.get_by_role("button", name="Copy link")).to_be_visible()
     dialog.get_by_role("button", name="Cancel").click()
@@ -141,8 +139,8 @@ def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_pat
 
 
 def test_launcher_share_opens_the_sharing_section(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard(resolve_identity(AUTH).user, "Plant")
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
     _serve_edit(page, tmp_path, store, dashboard, suffix="/")
 
     page.get_by_role("button", name="More actions for Plant").click()
@@ -150,15 +148,15 @@ def test_launcher_share_opens_the_sharing_section(page, tmp_path):
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Plant, owned by you")).to_be_visible()
     expect(dialog.get_by_label("Link")).to_have_value(
-        f"{page.url.rstrip('/')}/dash/{dashboard.dashboard_id}"
+        f"{page.url.rstrip('/')}/dash/{dashboard.asset_id}"
     )
 
 
 def test_tile_switches_change_the_tile_settings(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard(resolve_identity(AUTH).user, "Plant")
-    dashboard.items = [DashboardItem(instance_id="m1", component_id="Test/meter")]
-    store.save_dashboard(dashboard)
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
+    dashboard.items = [AssetItem(instance_id="m1", component_id="Test/meter")]
+    store.save_asset(dashboard)
     _serve_edit(page, tmp_path, store, dashboard)
 
     page.get_by_role("button", name="Settings").click()
@@ -170,16 +168,16 @@ def test_tile_switches_change_the_tile_settings(page, tmp_path):
     dialog.get_by_role("button", name="Save settings").click()
 
     wait_until(
-        lambda: store._load_any(dashboard.dashboard_id).settings.get("tile_cards") is False,
+        lambda: store._load_any(dashboard.asset_id).settings.get("tile_cards") is False,
         page,
     )
 
 
 def test_refresh_presets_set_the_period_and_save_it(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard(resolve_identity(AUTH).user, "Plant")
-    dashboard.items = [DashboardItem(instance_id="m1", component_id="Test/meter")]
-    store.save_dashboard(dashboard)
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
+    dashboard.items = [AssetItem(instance_id="m1", component_id="Test/meter")]
+    store.save_asset(dashboard)
     apps = _serve_edit(page, tmp_path, store, dashboard)
 
     page.get_by_role("button", name="Settings").click()
@@ -190,7 +188,7 @@ def test_refresh_presets_set_the_period_and_save_it(page, tmp_path):
     dialog.get_by_role("button", name="Save settings").click()
 
     wait_until(
-        lambda: store._load_any(dashboard.dashboard_id).settings.get("refresh_period") == 300,
+        lambda: store._load_any(dashboard.asset_id).settings.get("refresh_period") == 300,
         page,
     )
     assert apps[-1]._editor.settings.refresh_period == 300
@@ -198,10 +196,10 @@ def test_refresh_presets_set_the_period_and_save_it(page, tmp_path):
 
 
 def test_editor_who_may_not_share_gets_no_sharing_or_delete(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard("someone-else", "Plant")
+    store = MemoryAssetStore()
+    dashboard = store.create_asset("someone-else", "Plant")
     store.set_permission(
-        dashboard.dashboard_id,
+        dashboard.asset_id,
         Permission.from_spec(allow_edit_users=sorted(resolve_identity(AUTH).user_names)),
     )
     apps = _serve_edit(page, tmp_path, store, dashboard)
@@ -217,8 +215,8 @@ def test_editor_who_may_not_share_gets_no_sharing_or_delete(page, tmp_path):
 
 
 def test_delete_asks_for_the_typed_name(page, tmp_path):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard(resolve_identity(AUTH).user, "Plant")
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
     _serve_edit(page, tmp_path, store, dashboard)
 
     page.get_by_role("button", name="Settings").click()
@@ -227,4 +225,4 @@ def test_delete_asks_for_the_typed_name(page, tmp_path):
     expect(confirm.get_by_label("Type the name to confirm")).to_be_visible()
     confirm.get_by_label("Type the name to confirm").fill("Plant")
     confirm.get_by_role("button", name="Delete dashboard").click()
-    wait_until(lambda: store._all_dashboards() == [], page)
+    wait_until(lambda: store._all_assets() == [], page)

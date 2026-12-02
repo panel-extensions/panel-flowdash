@@ -165,7 +165,7 @@ receives the failure when failures propagate. See
 ## How transforms are stored
 
 Transforms are saved with the dashboard, on the edge they belong to, as the
-same list of step dicts. In a `DashboardModel` it is `DashboardEdge.transform`,
+same list of step dicts. In a `AssetModel` it is `AssetEdge.transform`,
 and in an exported dashboard file or a JSON folder store an edge looks like this:
 
 ```json

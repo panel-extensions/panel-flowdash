@@ -9,7 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.auth import resolve_identity
 
@@ -56,18 +56,18 @@ def _agent():
 
 
 def _store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id="Test/note", x=0, y=0) for i in range(3)
+        AssetItem(instance_id=f"n{i}", component_id="Test/note", x=0, y=0) for i in range(3)
     ]
     model.tile_layout = [
         {"instance_id": "n0", "index": 0, "width": 50, "height": 200, "visible": True},
         {"instance_id": "n1", "index": 1, "width": 50, "height": 200, "visible": True},
         {"instance_id": "n2", "index": 2, "width": 100, "height": 200, "visible": True},
     ]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def _settled_state(page):

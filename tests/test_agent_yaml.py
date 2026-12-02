@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     DashboardYAMLError,
@@ -20,7 +20,7 @@ from panel_flowdash.agent import (
     validate_dashboard,
 )
 from panel_flowdash.agent.yaml_format import has_own_name, node_names
-from panel_flowdash.dashboard_store import MODEL_VERSION, DashboardEdge, DashboardItem
+from panel_flowdash.asset_store import MODEL_VERSION, AssetEdge, AssetItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID
 from panel_flowdash.port_types import port_types_compatible
 
@@ -86,7 +86,7 @@ def test_seed_dashboard_round_trips(seed):
 def test_seed_dashboard_round_trips_through_the_editor_and_validates(wind, seed, version):
     # The seeds hold no key added after version 1, so they read the same under
     # every header, including the 3 and 4 that development builds wrote.
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     wind.seed_dashboards(store, "demo")
     editor = FlowDash(
         str(WIND), store=store, settings_class=wind.settings_class, notifications=False
@@ -237,20 +237,20 @@ class TestNames:
 class TestRestricted:
     @pytest.fixture
     def store(self):
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "Plant")
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "Plant")
         model.items = [
-            DashboardItem("r1", "T/restricted", config={"query": "SELECT secret"}),
-            DashboardItem("n1", "T/number"),
-            DashboardItem("l1", "T/label"),
-            DashboardItem("l2", "T/label"),
+            AssetItem("r1", "T/restricted", config={"query": "SELECT secret"}),
+            AssetItem("n1", "T/number"),
+            AssetItem("l1", "T/label"),
+            AssetItem("l2", "T/label"),
         ]
         model.edges = [
-            DashboardEdge("n1", "value", "l1", "value"),
-            DashboardEdge("r1", "out", "l2", "value"),
+            AssetEdge("n1", "value", "l1", "value"),
+            AssetEdge("r1", "out", "l2", "value"),
         ]
-        store.save_dashboard(model)
-        return store, model.dashboard_id
+        store.save_asset(model)
+        return store, model.asset_id
 
     def _loaded(self, store, allowed):
         store, did = store

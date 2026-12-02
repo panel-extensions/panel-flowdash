@@ -2,7 +2,7 @@
 
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 
@@ -29,13 +29,13 @@ REGISTRY = normalize_components({"Test/ledger": ledger, "Test/notes": notes})
 
 @pytest.mark.filterwarnings("ignore:reference already known")
 def test_restricted_component_renders_as_a_locked_tile(page):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard("someone-else", "Books")
+    store = MemoryAssetStore()
+    dashboard = store.create_asset("someone-else", "Books")
     dashboard.items = [
-        DashboardItem(instance_id="l1", component_id="Test/ledger"),
-        DashboardItem(instance_id="n1", component_id="Test/notes", x=300),
+        AssetItem(instance_id="l1", component_id="Test/ledger"),
+        AssetItem(instance_id="n1", component_id="Test/notes", x=300),
     ]
-    store.save_dashboard(dashboard)
+    store.save_asset(dashboard)
 
     def app():
         return FlowDashApp(

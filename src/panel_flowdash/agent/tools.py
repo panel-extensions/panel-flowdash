@@ -46,7 +46,7 @@ from .steps import NOT_APPLIED, NOT_AVAILABLE, REFUSED
 from .yaml_format import DashboardYAMLError, dashboard_to_dict, dashboard_to_yaml, parse_yaml
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.asset_store import AssetModel
 
 logger = logging.getLogger(__name__)
 
@@ -155,7 +155,7 @@ class AgentEditLock:
                     freed.set()
 
 
-def open_model(ops: t.Any) -> DashboardModel | None:
+def open_model(ops: t.Any) -> AssetModel | None:
     """Return the model of the dashboard or chat open in the session *ops* work on.
 
     An Explore agent's ops work on an exploration, a copy of the open
@@ -534,7 +534,7 @@ def _artifact(ops: DashboardOps, message: str):
     if editor.edit_history.active or not ops.versioned:
         return message
     current = editor.dashboard
-    artifact_id = artifact_id_for(current.dashboard_id if current else None)
+    artifact_id = artifact_id_for(current.asset_id if current else None)
     title = current.title if current else "Dashboard"
     return artifact_return(
         message,
@@ -548,7 +548,7 @@ def _artifact(ops: DashboardOps, message: str):
 
 def _open_id(ops: DashboardOps) -> str | None:
     current = ops.editor.dashboard
-    return current.dashboard_id if current is not None else None
+    return current.asset_id if current is not None else None
 
 
 def _guarded(
@@ -1394,7 +1394,7 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     editor = ops.editor
     current = editor.dashboard
     stored = None
-    model = editor.store._load_any(current.dashboard_id) if current and editor.store else None
+    model = editor.store._load_any(current.asset_id) if current and editor.store else None
     if model is not None:
         restricted = editor._restricted_ids(model)
         stored = dashboard_to_yaml(export_model(model, restricted=restricted))
@@ -1422,7 +1422,7 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
     the edits after it are unsaved changes, as on any dashboard.
     """
     current = deps.ops.editor.dashboard
-    if current is None or current.dashboard_id not in deps._created:
+    if current is None or current.asset_id not in deps._created:
         return ""
     try:
         if not unsaved_changes(deps.ops):

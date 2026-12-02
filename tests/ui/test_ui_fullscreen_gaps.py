@@ -4,7 +4,7 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -71,10 +71,10 @@ _TOGGLE = "document.dispatchEvent(new CustomEvent('pmui:fullscreen-toggle', {can
 
 
 def _serve(page, query="", notifications=False):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="n0", component_id="Test/note", x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="n0", component_id="Test/note", x=0, y=0)]
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -84,7 +84,7 @@ def _serve(page, query="", notifications=False):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}{query}")
+    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}{query}")
     page.get_by_text("note tile").first.wait_for()
     return apps[0]
 
@@ -134,7 +134,7 @@ def test_a_tap_or_a_key_reveals_the_overlay(page):
 
 
 def test_toggle_targets_the_editor_holding_the_focus(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editors = []
 
     def factory():

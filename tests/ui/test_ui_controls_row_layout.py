@@ -9,7 +9,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -69,17 +69,17 @@ COMPONENTS = {"Test/state": StatePicker, "Test/project": ProjectPicker, "Test/no
 
 def _serve(page, width, header_layout, copies=1):
     page.set_viewport_size({"width": width, "height": 900})
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
         *(
-            DashboardItem(instance_id=f"{name}{i}", component_id=f"Test/{name}")
+            AssetItem(instance_id=f"{name}{i}", component_id=f"Test/{name}")
             for i in range(copies)
             for name in ("state", "project")
         ),
-        DashboardItem(instance_id="note", component_id="Test/note"),
+        AssetItem(instance_id="note", component_id="Test/note"),
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
 
     def factory():
         return FlowDashApp(
@@ -89,9 +89,7 @@ def _serve(page, width, header_layout, copies=1):
             header_layout=header_layout,
         )
 
-    serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
-    )
+    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 
@@ -161,22 +159,20 @@ BUILTINS = {f"Sidebar/{cls.__name__}": _in_sidebar(cls) for cls in (Select, Togg
 
 def test_builtin_widgets_are_spaced_centred_and_uncut(page):
     page.set_viewport_size({"width": 1440, "height": 900})
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id=f"{name.lower()}{i}", component_id=f"Sidebar/{name}")
+        AssetItem(instance_id=f"{name.lower()}{i}", component_id=f"Sidebar/{name}")
         for i, name in enumerate(("Select", "Toggle", "DateRange", "Select"))
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
 
     def factory():
         return FlowDashApp(
             registry=normalize_components(BUILTINS), store=store, notifications=False
         )
 
-    serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
-    )
+    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
     row = page.locator(".fd-controls-bar")
     outlines = row.locator(".MuiInputBase-root")
     expect(outlines).to_have_count(3)

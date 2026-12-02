@@ -43,7 +43,7 @@ def _scan_directory(path: pathlib.Path) -> dict[str, RegistryEntry]:
 def _dedupe_id(app_id: str, taken: set[str]) -> str:
     """Return *app_id*, suffixed if needed, so it is unique within *taken*.
 
-    Component ids are persisted as ``DashboardItem.component_id``, so a silent
+    Component ids are persisted as ``AssetItem.component_id``, so a silent
     collision would make two different components load each other's saved
     nodes. Suffixing keeps both usable; the warning tells the author to pass
     explicit ids if they care which is which.

@@ -14,6 +14,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.io.state import set_curdoc
 
+from panel_flowdash._deprecated import warn_renamed
 from panel_flowdash.ui.text import text_typography
 
 if t.TYPE_CHECKING:
@@ -64,7 +65,7 @@ class StarterContext:
 
     #: The signed-in person, with their groups and the claims of their login.
     identity: Identity
-    dashboard_id: str
+    asset_id: str
     title: str
     #: How the dashboard was made: ``"blank"`` or ``"template"``.
     origin: t.Literal["blank", "template"]
@@ -72,6 +73,12 @@ class StarterContext:
     template: str | None
     #: The titles of the tables the person may place, see `data_tables`.
     tables: tuple[str, ...]
+
+    @property
+    def dashboard_id(self) -> str:
+        """Deprecated alias of :attr:`asset_id`."""
+        warn_renamed("StarterContext.dashboard_id", "asset_id")
+        return self.asset_id
 
 
 def data_tables(editor) -> list[str]:
@@ -213,7 +220,7 @@ class StarterQuestions:
         editor = self.session.app._editor
         if editor.dashboard is None or editor.read_only or self.session.runner.state.running:
             return
-        dashboard = editor.dashboard.dashboard_id
+        dashboard = editor.dashboard.asset_id
         self._dashboard = dashboard
         self._interrupted = False
         deadline = time.monotonic() + STARTER_TIMEOUT
@@ -299,7 +306,7 @@ class StarterQuestions:
             # Still awaited until shown, so typing meanwhile drops them.
             awaited, self._awaiting = self._awaiting, False
             editor = self.session.app._editor
-            current = editor.dashboard.dashboard_id if editor.dashboard is not None else None
+            current = editor.dashboard.asset_id if editor.dashboard is not None else None
             if (
                 not awaited
                 or self._dashboard != dashboard
@@ -400,7 +407,7 @@ class StarterQuestions:
 
     def _on_editor(self, *_events):
         editor = self.session.app._editor
-        current = editor.dashboard.dashboard_id if editor.dashboard is not None else None
+        current = editor.dashboard.asset_id if editor.dashboard is not None else None
         if self._dashboard is not None and (
             not editor.editable or editor.read_only or current != self._dashboard
         ):

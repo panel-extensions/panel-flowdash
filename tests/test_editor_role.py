@@ -9,11 +9,11 @@ import pytest
 
 from panel_flowdash import register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetItem, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity, Permission, can_edit, is_authorized
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardItem, DashboardStore, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.settings_dialog import ShareEntry
 
 
@@ -48,10 +48,10 @@ class FakeLocation(param.Parameterized):
 @pytest.fixture(params=["sqlite", "memory", "json"])
 def store(request, tmp_path):
     if request.param == "sqlite":
-        return DashboardStore(tmp_path / "test.db")
+        return AssetStore(tmp_path / "test.db")
     if request.param == "json":
-        return JSONFolderDashboardStore(tmp_path / "dashboards")
-    return MemoryDashboardStore()
+        return JSONFolderAssetStore(tmp_path / "dashboards")
+    return MemoryAssetStore()
 
 
 class TestPermission:
@@ -95,22 +95,22 @@ class TestPermission:
 
 class TestStores:
     def test_edit_rules_persist(self, store):
-        dashboard = store.create_dashboard("alice", "Shared")
-        assert store.set_permission(dashboard.dashboard_id, EDITORS)
-        assert store._load_any(dashboard.dashboard_id).permission == EDITORS
+        dashboard = store.create_asset("alice", "Shared")
+        assert store.set_permission(dashboard.asset_id, EDITORS)
+        assert store._load_any(dashboard.asset_id).permission == EDITORS
         (listed,) = store.list_accessible(BOB)
         assert listed.permission == EDITORS
 
     def test_save_keeps_edit_rules(self, store):
-        dashboard = store.create_dashboard("alice", "Shared")
+        dashboard = store.create_asset("alice", "Shared")
         dashboard.permission = EDITORS
-        store.save_dashboard(dashboard)
-        assert store._load_any(dashboard.dashboard_id).permission == EDITORS
+        store.save_asset(dashboard)
+        assert store._load_any(dashboard.asset_id).permission == EDITORS
 
     def test_can_edit_versus_can_administer(self, store):
-        dashboard = store.create_dashboard("alice", "Shared")
-        store.set_permission(dashboard.dashboard_id, EDITORS)
-        did = dashboard.dashboard_id
+        dashboard = store.create_asset("alice", "Shared")
+        store.set_permission(dashboard.asset_id, EDITORS)
+        did = dashboard.asset_id
         admins = frozenset({"admins"})
         for identity, edit, administer in [
             (ALICE, True, True),
@@ -126,16 +126,16 @@ class TestStores:
         assert not store.can_edit(BOB, "missing")
 
     def test_read_only_json_store_lets_nobody_edit(self, tmp_path):
-        writable = JSONFolderDashboardStore(tmp_path)
-        dashboard = writable.create_dashboard("alice", "Shared")
-        writable.set_permission(dashboard.dashboard_id, EDITORS)
-        store = JSONFolderDashboardStore(tmp_path, read_only=True)
-        assert not store.can_edit(BOB, dashboard.dashboard_id)
-        assert not store.can_edit(ALICE, dashboard.dashboard_id)
+        writable = JSONFolderAssetStore(tmp_path)
+        dashboard = writable.create_asset("alice", "Shared")
+        writable.set_permission(dashboard.asset_id, EDITORS)
+        store = JSONFolderAssetStore(tmp_path, read_only=True)
+        assert not store.can_edit(BOB, dashboard.asset_id)
+        assert not store.can_edit(ALICE, dashboard.asset_id)
 
     def test_sqlite_row_from_before_edit_rules(self, tmp_path):
-        store = DashboardStore(tmp_path / "test.db")
-        dashboard = store.create_dashboard("alice", "Old")
+        store = AssetStore(tmp_path / "test.db")
+        dashboard = store.create_asset("alice", "Old")
         conn = sqlite3.connect(tmp_path / "test.db")
         with conn:
             conn.execute(
@@ -143,7 +143,7 @@ class TestStores:
                 (json.dumps({"allow_users": ["dave"], "allow_groups": []}),),
             )
         conn.close()
-        model = store._load_any(dashboard.dashboard_id)
+        model = store._load_any(dashboard.asset_id)
         store.close()
         assert model.permission == Permission.from_spec(allow_users=["dave"])
 
@@ -174,12 +174,12 @@ def _app(store, identity, **params):
 @pytest.fixture
 def shared():
     """A dashboard owned by alice, editable by bob and the analysts."""
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard("alice", "Shared")
-    dashboard.items = [DashboardItem(instance_id="s1", component_id=SOURCE)]
+    store = MemoryAssetStore()
+    dashboard = store.create_asset("alice", "Shared")
+    dashboard.items = [AssetItem(instance_id="s1", component_id=SOURCE)]
     dashboard.permission = EDITORS
-    store.save_dashboard(dashboard)
-    return store, dashboard.dashboard_id
+    store.save_asset(dashboard)
+    return store, dashboard.asset_id
 
 
 class TestApp:
@@ -278,9 +278,9 @@ class TestInspectPermission:
 
     def _editor(self, **params):
         editor = FlowDash(COMPONENTS, notifications=False, inspect_outputs=True, **params)
-        store = MemoryDashboardStore()
-        dashboard = store.create_dashboard("alice", "D")
-        dashboard.items = [DashboardItem(instance_id="s1", component_id=SOURCE)]
+        store = MemoryAssetStore()
+        dashboard = store.create_asset("alice", "D")
+        dashboard.items = [AssetItem(instance_id="s1", component_id=SOURCE)]
         editor.load_model(dashboard)
         return editor
 
@@ -309,8 +309,8 @@ class TestInspectPermission:
 
     async def test_granting_skips_bounded_tiles_without_outputs(self):
         editor = FlowDash(COMPONENTS, notifications=False, inspect_outputs=True, read_only=True)
-        dashboard = MemoryDashboardStore().create_dashboard("alice", "D")
-        dashboard.items = [DashboardItem(instance_id="b1", component_id=BOUNDED)]
+        dashboard = MemoryAssetStore().create_asset("alice", "D")
+        dashboard.items = [AssetItem(instance_id="b1", component_id=BOUNDED)]
         editor.load_model(dashboard)
         editor.editable = False
         button = editor._inspect_tiles["b1"].inspect_button
@@ -344,7 +344,7 @@ class TestInspectPermission:
 
         dashboard = store._load_any(did)
         dashboard.settings = {"viewers_can_inspect": True}
-        store.save_dashboard(dashboard)
+        store.save_asset(dashboard)
         viewer = _app(store, DAVE, **options)
         await viewer._load_dashboard(did)
         assert viewer._editor._inspect_tiles["s1"].inspect_button.visible

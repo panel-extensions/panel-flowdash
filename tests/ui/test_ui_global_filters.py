@@ -190,7 +190,7 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
 
     from pydantic_ai import Agent
 
-    from panel_flowdash import MemoryDashboardStore
+    from panel_flowdash import MemoryAssetStore
     from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
@@ -199,19 +199,19 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     from ..test_agent_tools import scripted
 
     components = {"T/Fleet": GFFleet, "T/Regions": GFRegions, "T/Rows": GFRows}
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor()
     editor.set_filters([])
     model = editor.to_model()
     editor.dispose()
-    created = store.create_dashboard(resolve_identity().user, "Untitled")
-    model.dashboard_id, model.user_id, model.title = (
-        created.dashboard_id,
+    created = store.create_asset(resolve_identity().user, "Untitled")
+    model.asset_id, model.user_id, model.title = (
+        created.asset_id,
         created.user_id,
         "Untitled",
     )
     model.revision = created.revision
-    store.save_dashboard(model)
+    store.save_asset(model)
     agent = Agent(
         scripted(
             ("add_filter", {"column": "state", "label": "State"}),
@@ -232,7 +232,7 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{created.dashboard_id}")
+    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{created.asset_id}")
     expect(page.get_by_text("By state: 4 rows")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     bar = page.locator(".fd-filter-bar")
     expect(bar.get_by_role("combobox", name="State")).to_have_count(0)
@@ -245,10 +245,10 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
 
     # The title is an unsaved change, stored with the filter when the user saves.
     expect(page.get_by_role("banner").get_by_role("button", name="Wind fleet")).to_be_visible()
-    assert store._load_any(created.dashboard_id).title == "Untitled"
+    assert store._load_any(created.asset_id).title == "Untitled"
     page.get_by_role("banner").get_by_role("button", name="Save", exact=True).click()
-    wait_until(lambda: store._load_any(created.dashboard_id).title == "Wind fleet", page)
-    assert store._load_any(created.dashboard_id).filters == [
+    wait_until(lambda: store._load_any(created.asset_id).title == "Wind fleet", page)
+    assert store._load_any(created.asset_id).filters == [
         {"column": "state", "label": "State", "widget": "select"}
     ]
 

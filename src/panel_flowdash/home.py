@@ -19,7 +19,7 @@ from dataclasses import asdict, dataclass
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.editor import FlowDash
 
 logger = logging.getLogger(__name__)
@@ -168,7 +168,7 @@ async def resolve(found: t.Any) -> t.Any:
     return found
 
 
-def chat_scope(dashboard: DashboardModel | None) -> list[DataChip]:
+def chat_scope(dashboard: AssetModel | None) -> list[DataChip]:
     """Return the data chips *dashboard*, a chat, is scoped to; none means all of the project's data."""
     if dashboard is None:
         return []
@@ -184,7 +184,7 @@ def chat_scope(dashboard: DashboardModel | None) -> list[DataChip]:
     return chips
 
 
-def set_chat_scope(dashboard: DashboardModel, chips: t.Iterable[DataChip]) -> None:
+def set_chat_scope(dashboard: AssetModel, chips: t.Iterable[DataChip]) -> None:
     """Scope *dashboard*, a chat, to *chips*; no chips leaves it on all of the project's data."""
     stored = [DataChip.coerce(chip).to_dict() for chip in chips]
     settings = dict(dashboard.settings or {})
@@ -204,15 +204,15 @@ def note_on_chat(editor: FlowDash, key: str, value: t.Any) -> None:
     current = editor.dashboard
     current.settings = {**(current.settings or {}), key: value}
     store = editor.store
-    stored = store._load_any(current.dashboard_id) if store is not None else None
+    stored = store._load_any(current.asset_id) if store is not None else None
     if stored is None:
         return
     revision = stored.revision
     stored.settings = {**(stored.settings or {}), key: value}
     try:
-        store.save_dashboard(stored)
+        store.save_asset(stored)
     except Exception:
-        logger.exception("Could not store %s on chat %s", key, current.dashboard_id)
+        logger.exception("Could not store %s on chat %s", key, current.asset_id)
         return
     if current.revision == revision:
         current.revision = stored.revision

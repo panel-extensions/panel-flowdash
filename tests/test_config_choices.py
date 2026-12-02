@@ -15,9 +15,9 @@ from panel.viewable import Viewer
 from panel_flowdash import Choices, columns_of, port_types, register, register_port_type
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.schema import config_schema
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.config_choices import compute_choices, node_choices
-from panel_flowdash.dashboard_store import DashboardModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.choice_widgets import (
@@ -786,7 +786,7 @@ class TestSavedConfig:
         reloaded = FlowDash(
             editor.components, notifications=False, include_builtin_components=False
         )
-        reloaded.load_model(DashboardModel.from_dict(data))
+        reloaded.load_model(AssetModel.from_dict(data))
         return reloaded
 
     @pytest.mark.parametrize(("app", "field"), [(params_app, "span"), (json_app, "pair")])

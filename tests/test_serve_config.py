@@ -16,9 +16,9 @@ from panel_flowdash.command.serve import PROJECT_OPTIONS, Serve
 PROJECT_INIT = """
 import param
 
-from panel_flowdash import DashboardSettings, FlowDash, MemoryDashboardStore
+from panel_flowdash import DashboardSettings, FlowDash, MemoryAssetStore
 
-store = MemoryDashboardStore()
+store = MemoryAssetStore()
 
 
 class ProjectSettings(DashboardSettings):

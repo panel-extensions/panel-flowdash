@@ -6,7 +6,7 @@ import panel as pn
 import param
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -93,19 +93,19 @@ REGISTRY = normalize_components(
 
 
 def _seed(store, owner, title, components, **kwargs):
-    model = store.create_dashboard(owner, title)
+    model = store.create_asset(owner, title)
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id=cid) for i, cid in enumerate(components)
+        AssetItem(instance_id=f"n{i}", component_id=cid) for i, cid in enumerate(components)
     ]
     for key, value in kwargs.items():
         setattr(model, key, value)
-    store.save_dashboard(model)
+    store.save_asset(model)
     return model
 
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -219,10 +219,10 @@ class TestUsage:
         b = _seed(store, "alice", "B", ["Old/filter"])
         usage = usage_index([a, b], REGISTRY)
         assert usage[FILTER] == [
-            DashboardRef(a.dashboard_id, "A"),
-            DashboardRef(b.dashboard_id, "B"),
+            DashboardRef(a.asset_id, "A"),
+            DashboardRef(b.asset_id, "B"),
         ]
-        assert usage[SOURCE] == [DashboardRef(a.dashboard_id, "A")]
+        assert usage[SOURCE] == [DashboardRef(a.asset_id, "A")]
         assert DashboardRef("x", "X").path == f"{DASH_ROUTE_PREFIX}x"
 
     async def test_counts_only_accessible_dashboards(self, app, store):
@@ -364,24 +364,24 @@ class TestDetail:
         calls = []
         app._navigate_to = lambda path, search="": calls.append(path)
         gallery._on_used_in(gallery.used_in.items[0])
-        assert calls == [f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"]
+        assert calls == [f"{DASH_ROUTE_PREFIX}{model.asset_id}"]
 
 
 class TestAddToDashboard:
     async def test_places_the_component_in_an_existing_dashboard(self, app, store):
         model = _seed(store, app._identity.user, "Mine", [SOURCE])
         gallery = _gallery(app)
-        instance_id = await gallery.add_to_dashboard(FILTER, model.dashboard_id)
+        instance_id = await gallery.add_to_dashboard(FILTER, model.asset_id)
         assert instance_id is not None
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert app._editor.editable
         assert app._editor.dirty
         placed = {item["component_id"] for item in app._editor._tile_items}
         assert placed == {SOURCE, FILTER}
-        assert pn.state.location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        assert pn.state.location.pathname == f"{DASH_ROUTE_PREFIX}{model.asset_id}"
         assert pn.state.location.search == "?edit=true"
         # Not saved until the user saves.
-        assert len(store._load_any(model.dashboard_id).items) == 1
+        assert len(store._load_any(model.asset_id).items) == 1
 
     async def test_new_dashboard(self, app, store):
         _seed(store, app._identity.user, "Turbines dashboard", [])
@@ -394,7 +394,7 @@ class TestAddToDashboard:
     async def test_refuses_a_view_only_dashboard(self, app, store):
         model = _seed(store, "someone-else", "Shared view", [])
         gallery = _gallery(app)
-        assert await gallery.add_to_dashboard(FILTER, model.dashboard_id) is None
+        assert await gallery.add_to_dashboard(FILTER, model.asset_id) is None
         assert app._editor._tile_items == []
 
 
@@ -434,7 +434,7 @@ async def project_app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation(pathname=COMPONENTS_ROUTE)
     try:
-        yield FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore(), notifications=False)
+        yield FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore(), notifications=False)
     finally:
         pn.state._location = previous
         sys.path.remove(str(tmp_path))

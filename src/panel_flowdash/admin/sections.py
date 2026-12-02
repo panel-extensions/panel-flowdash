@@ -56,7 +56,7 @@ def _home_options() -> dict[str, t.Any]:
     if app is not None:
         dashboards = app.store.list_accessible(app._identity, default_allow=app._default_allow())
         for dashboard in sorted(dashboards, key=lambda d: d.title.lower()):
-            options[dashboard.title] = dashboard.dashboard_id
+            options[dashboard.title] = dashboard.asset_id
     return options
 
 

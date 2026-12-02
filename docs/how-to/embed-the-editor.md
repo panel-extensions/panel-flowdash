@@ -124,14 +124,14 @@ model = editor.save(title="Sales Overview")
 ```
 
 Pass a `store` and the editor persists for you. A path is coerced into a SQLite
-store; `MemoryDashboardStore` keeps everything in process, which is what you
+store; `MemoryAssetStore` keeps everything in process, which is what you
 want in tests.
 
 ```python
-from panel_flowdash import FlowDash, MemoryDashboardStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 
 editor = FlowDash(components, store="dashboards.db", user="alice")
-editor = FlowDash(components, store=MemoryDashboardStore())
+editor = FlowDash(components, store=MemoryAssetStore())
 ```
 
 Then the usual lifecycle applies:
@@ -143,14 +143,14 @@ editor.load("Sales Overview")            # by id or title
 ```
 
 To move a dashboard between editors, or to persist to something that is not a
-`BaseDashboardStore` at all, go through the model:
+`BaseAssetStore` at all, go through the model:
 
 ```python
 model = editor.to_model(title="Snapshot")
 other_editor.load_model(model)
 ```
 
-`to_model` returns a detached `DashboardModel`, so later edits to the canvas do
+`to_model` returns a detached `AssetModel`, so later edits to the canvas do
 not mutate it. Components a model references but the editor does not offer are
 skipped with a warning rather than aborting the load.
 
@@ -181,7 +181,7 @@ FlowDash(components, store="dashboards.db", dashboard="Sales Overview", editable
 ```
 
 Passing `dashboard=` at construction loads it immediately, either as a
-`DashboardModel` or, when a store is configured, as an id or title.
+`AssetModel` or, when a store is configured, as an id or title.
 
 On the wiring canvas each component is a compact card: its icon and title, a
 status dot, its ports labelled with their types (required inputs are marked
@@ -361,12 +361,12 @@ dashboard. Pass any `FlowDash` parameter to it through `editor_options`, the
 editor counterpart of `page_options`:
 
 ```python
-from panel_flowdash import DashboardStore
+from panel_flowdash import AssetStore
 from panel_flowdash.app import FlowDashApp
 
 app = FlowDashApp(
     project_dir="my_project",
-    store=DashboardStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/dashboards.db"),
     editor_options={"value_repr": summarize, "popup_trigger": "hover"},
 )
 ```
@@ -393,7 +393,7 @@ To substitute your own editor, subclass `FlowDash` and pass it as
 `editor_class`; `editor_options` is then passed to that class:
 
 ```python
-from panel_flowdash import DashboardStore, FlowDash
+from panel_flowdash import AssetStore, FlowDash
 from panel_flowdash.app import FlowDashApp
 
 
@@ -403,7 +403,7 @@ class MyFlowDash(FlowDash):
 
 app = FlowDashApp(
     project_dir="my_project",
-    store=DashboardStore("my_project/dashboards.db"),
+    store=AssetStore("my_project/dashboards.db"),
     editor_class=MyFlowDash,
 )
 ```

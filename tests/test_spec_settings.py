@@ -11,7 +11,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, SpecSetting, register
+from panel_flowdash import MemoryAssetStore, SpecSetting, register
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.config_choices import compute_choices, declared_choices, has_choices
 from panel_flowdash.editor import FlowDash
@@ -427,7 +427,7 @@ async def editor():
         COMPONENTS,
         notifications=False,
         include_builtin_components=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         history_coalesce=0,
     )
     editor.new_dashboard("Charts")
@@ -704,7 +704,7 @@ class TestCodePanel:
         field._controls["encoding.y.title"][1].value = "Capacity (MW)"
         await _run(editor)
         editor.save()
-        stored = editor.store.load_dashboard(editor.user, editor.dashboard.dashboard_id)
+        stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
         spec = stored.items[0].config["spec"]
         assert spec["transform"] == SPEC["transform"]
         assert spec["encoding"]["x"]["axis"] == {"labelAngle": -45}

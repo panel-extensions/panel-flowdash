@@ -398,15 +398,15 @@ def test_the_card_pop_out_asks_the_hook_as_the_popout(editor):
 
 def test_app_exposes_its_session_objects(tmp_path, registry):
     from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import AuthConfig
     from panel_flowdash.component_library import normalize_components
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
 
     (tmp_path / "flowdash.yaml").write_text(textwrap.dedent("general: {}\n"), encoding="utf-8")
     app = FlowDashApp(
         registry=normalize_components(COMPONENTS),
         project_dir=tmp_path,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         include_builtin_components=False,
         notifications=False,
         auth_config=AuthConfig(default_allow=False),
@@ -422,14 +422,14 @@ def test_app_exposes_its_session_objects(tmp_path, registry):
 @pytest.fixture
 def app(tmp_path, registry):
     from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.component_library import normalize_components
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
 
     (tmp_path / "flowdash.yaml").write_text("general: {}\n", encoding="utf-8")
     app = FlowDashApp(
         registry=normalize_components(COMPONENTS),
         project_dir=tmp_path,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         include_builtin_components=False,
     )
     return app
@@ -504,14 +504,14 @@ def test_agent_session_approval_policy_is_public(tmp_path, registry):
 
     from panel_flowdash.agent.assistant import create_agent
     from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.auth import AuthConfig
     from panel_flowdash.component_library import normalize_components
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
 
     app = FlowDashApp(
         registry=normalize_components(COMPONENTS),
         project_dir=tmp_path,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         include_builtin_components=False,
         notifications=False,
         auth_config=AuthConfig(),

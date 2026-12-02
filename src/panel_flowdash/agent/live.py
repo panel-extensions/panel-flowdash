@@ -83,7 +83,7 @@ class LiveDashboardOps(DashboardOps):
         deadline = loop.time() + _OPEN_TIMEOUT
         while loop.time() < deadline:
             current = self.editor.dashboard
-            if current is not None and current.dashboard_id == dashboard_id:
+            if current is not None and current.asset_id == dashboard_id:
                 break
             await asyncio.sleep(0.05)
         else:
@@ -130,7 +130,7 @@ class LiveDashboardOps(DashboardOps):
         template, doc = await self.template_document_async(template_id, bindings)
         name = self._checked_title(title, template)
         created = app._new_dashboard_from_document(doc, name, template_id)
-        await self.open_dashboard_async(created.dashboard_id)
+        await self.open_dashboard_async(created.asset_id)
         return f"Created '{created.title}' and opened it. " + self._template_result(template, doc)
 
     def save(self) -> str:
@@ -140,7 +140,7 @@ class LiveDashboardOps(DashboardOps):
             raise OperationError("No dashboard is open.")
         if not self.app._save_current_dashboard():
             raise PermissionError("The dashboard was not saved; the user was told why.")
-        return self.app._current_dashboard.dashboard_id
+        return self.app._current_dashboard.asset_id
 
     def delete_dashboard(self, dashboard_id: str) -> None:
         """Delete a stored dashboard; only its administrators may."""

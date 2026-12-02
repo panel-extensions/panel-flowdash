@@ -3,6 +3,17 @@
 import importlib.metadata
 import warnings
 
+from panel_flowdash._deprecated import RENAMED_CLASSES, warn_renamed
+from panel_flowdash.asset_store import (
+    AssetConflictError,
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    AssetStoreError,
+    BaseAssetStore,
+    MemoryAssetStore,
+)
 from panel_flowdash.auth import (
     AuthConfig,
     Identity,
@@ -24,16 +35,6 @@ from panel_flowdash.component_spec import (
 )
 from panel_flowdash.config_check import CheckDiagnostic, CheckWarning
 from panel_flowdash.config_choices import Choices, columns_of
-from panel_flowdash.dashboard_store import (
-    BaseDashboardStore,
-    DashboardConflictError,
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    DashboardStoreError,
-    MemoryDashboardStore,
-)
 from panel_flowdash.dataflow_engine import DataflowGraph, build_node_state_class
 from panel_flowdash.editor import (
     FlowDash,
@@ -45,7 +46,7 @@ from panel_flowdash.editor import (
 )
 from panel_flowdash.global_filters import FilterTarget, request_filters
 from panel_flowdash.home import DataAction, DataChip
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.node_actions import (
     NodeAction,
     NodeActionContext,
@@ -94,8 +95,18 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.transforms import Transform
-from panel_flowdash.turns import DashboardTurn, agent_edits
+from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui.node_preview import PreviewCaller, preview_context, preview_off_loop
+
+_OLD_NAMES = {old: new for new, old in RENAMED_CLASSES.items()}
+
+
+def __getattr__(name: str) -> object:
+    if name in _OLD_NAMES:
+        warn_renamed(f"panel_flowdash.{name}", f"panel_flowdash.{_OLD_NAMES[name]}")
+        return globals()[_OLD_NAMES[name]]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 try:
     __version__ = importlib.metadata.version(__name__)
@@ -105,8 +116,15 @@ except importlib.metadata.PackageNotFoundError as e:  # pragma: no cover
 
 __all__: list[str] = [
     "SELECTION_TYPE",
+    "AssetConflictError",
+    "AssetEdge",
+    "AssetItem",
+    "AssetModel",
+    "AssetStore",
+    "AssetStoreError",
+    "AssetTurn",
     "AuthConfig",
-    "BaseDashboardStore",
+    "BaseAssetStore",
     "CheckDiagnostic",
     "CheckWarning",
     "Choices",
@@ -115,15 +133,8 @@ __all__: list[str] = [
     "ContractContext",
     "ContractError",
     "ContractProblem",
-    "DashboardConflictError",
-    "DashboardEdge",
-    "DashboardItem",
-    "DashboardModel",
     "DashboardParameter",
     "DashboardSettings",
-    "DashboardStore",
-    "DashboardStoreError",
-    "DashboardTurn",
     "DataAction",
     "DataChip",
     "DataflowGraph",
@@ -131,8 +142,8 @@ __all__: list[str] = [
     "FlowDash",
     "Identity",
     "InputPort",
-    "JSONFolderDashboardStore",
-    "MemoryDashboardStore",
+    "JSONFolderAssetStore",
+    "MemoryAssetStore",
     "NodeAction",
     "NodeActionContext",
     "NodeActionOps",

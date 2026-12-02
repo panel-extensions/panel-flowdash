@@ -7,7 +7,7 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
@@ -23,7 +23,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 async def test_no_agent_without_a_model(store, monkeypatch):
@@ -63,9 +63,9 @@ async def test_the_instructions_carry_the_catalogue(store, monkeypatch):
 
 
 async def test_the_agent_edits_the_open_dashboard_and_versions_can_be_applied(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = Agent(
         scripted(
             ("add_node", {"component": "T/number"}),
@@ -99,9 +99,9 @@ async def test_the_agent_edits_the_open_dashboard_and_versions_can_be_applied(st
 
 
 async def test_undo_takes_back_the_agents_whole_request(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = Agent(
         scripted(
             ("add_node", {"component": "T/number"}),
@@ -123,9 +123,9 @@ async def test_undo_takes_back_the_agents_whole_request(store, monkeypatch):
 
 
 async def test_the_drawer_restores_versions_with_the_editors_checks(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = Agent(
         scripted(("add_node", {"component": "T/number"})),
         deps_type=FlowDashDeps,
@@ -168,9 +168,9 @@ def _count_arrangements(monkeypatch, editor):
 async def test_a_requests_tiles_are_laid_out_once_in_its_history_version(store, monkeypatch):
     from panel_flowdash.agent.ops import read_revision
 
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     editor = app._editor
     session = AgentSession(app, _two_numbers())
     calls = _count_arrangements(monkeypatch, editor)
@@ -194,9 +194,9 @@ async def test_a_requests_tiles_are_laid_out_once_in_its_history_version(store, 
 async def test_without_history_the_layout_is_the_agents_last_version(store, monkeypatch):
     from panel_flowdash.agent.ops import read_revision
 
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch, editor_options={"history": False})
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = AgentSession(app, _two_numbers())
     calls = _count_arrangements(monkeypatch, app._editor)
     await session.runner.run("Build")
@@ -210,9 +210,9 @@ async def test_without_history_the_layout_is_the_agents_last_version(store, monk
 
 @pytest.mark.parametrize("confirmed", [True, False])
 async def test_applying_a_version_over_the_users_edits_asks_first(store, monkeypatch, confirmed):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch, editor_options={"history": False})
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = Agent(
         scripted(("add_node", {"component": "T/number"})),
         deps_type=FlowDashDeps,
@@ -308,16 +308,16 @@ async def test_without_an_agent_pages_are_unchanged(store, monkeypatch):
 
 
 async def test_the_users_own_edits_become_a_version_before_the_next_request(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch, editor_options={"history": False})
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = Agent(
         scripted(("get_dashboard", {})), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]
     )
     session = AgentSession(app, agent)
     session.ops.add_node("T/number")
     session.runner.state.publish_artifact(
-        f"dashboard:{model.dashboard_id}", session.ops.get_dashboard(), applied=True
+        f"dashboard:{model.asset_id}", session.ops.get_dashboard(), applied=True
     )
     app._editor.add_component("T/doubler")
     await session.runner.run("What changed?")
@@ -342,13 +342,13 @@ async def test_agent_true_without_a_model_explains(store, monkeypatch):
 
 
 async def test_a_request_keeps_to_the_dashboard_it_was_sent_on(store, monkeypatch):
-    first = store.create_dashboard("alice", "First")
-    second = store.create_dashboard("alice", "Second")
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(first.dashboard_id)
+    app._load_dashboard_sync(first.asset_id)
 
     def switch_while_thinking(results):
-        app._load_dashboard_sync(second.dashboard_id)
+        app._load_dashboard_sync(second.asset_id)
         return {"component": "T/number"}
 
     agent = Agent(
@@ -364,9 +364,9 @@ async def test_a_request_keeps_to_the_dashboard_it_was_sent_on(store, monkeypatc
 
 
 async def test_the_model_hears_of_a_run_of_the_users_edits_once(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch, editor_options={"history_coalesce": 0})
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     prompts = []
 
     def remember(messages, info):
@@ -395,7 +395,7 @@ async def test_the_model_hears_of_a_run_of_the_users_edits_once(store, monkeypat
     notes = [line for line in prompts[-1][-1].splitlines() if line.startswith("[")]
     assert notes == [
         "[The app published versions 1 to 4 of the artifact 'Live' "
-        f"('dashboard:{model.dashboard_id}') and now holds the latest.]"
+        f"('dashboard:{model.asset_id}') and now holds the latest.]"
     ]
 
 
@@ -440,9 +440,9 @@ async def test_the_session_shares_its_runs_and_redacts_them_for_viewers(store, m
 
 
 async def test_failed_calls_in_batched_steps_do_not_abort_the_run(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     agent = create_agent(
         responses(
             [

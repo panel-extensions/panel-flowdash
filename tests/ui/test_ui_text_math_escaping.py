@@ -13,9 +13,9 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import Placeholder, broken_edges_panel, placeholder_view
 from panel_flowdash.ui.text import (
@@ -62,7 +62,7 @@ def _editor(**params):
 
 def _dashboard():
     editor = _editor(header_layout="full")
-    editor.load_model(DashboardModel(dashboard_id="d", user_id="u", title=ALL))
+    editor.load_model(AssetModel(asset_id="d", user_id="u", title=ALL))
     editor.settings.description = ALL
     editor.settings.tile_titles = True
     editor.add_component("Test/payload", config={"title": ALL})
@@ -72,13 +72,13 @@ def _dashboard():
 
 def _canvas():
     # Components and connections that cannot be restored are named by the saved file.
-    items = [DashboardItem("p", "Test/payload", 0, 0, {"title": ALL})]
+    items = [AssetItem("p", "Test/payload", 0, 0, {"title": ALL})]
     edges = []
     for i, (name, payload) in enumerate(PAYLOADS.items()):
-        items.append(DashboardItem(f"m{i}", f"Views/{name} {payload}", 400, 150 * i, {}))
-        edges.append(DashboardEdge("p", f"{name} {payload}", f"gone{i}", "x"))
+        items.append(AssetItem(f"m{i}", f"Views/{name} {payload}", 400, 150 * i, {}))
+        edges.append(AssetEdge("p", f"{name} {payload}", f"gone{i}", "x"))
     editor = _editor()
-    editor.load_model(DashboardModel("d", "u", ALL, items=items, edges=edges))
+    editor.load_model(AssetModel("d", "u", ALL, items=items, edges=edges))
     return editor
 
 
@@ -113,7 +113,7 @@ def _placeholders():
 
 
 def _page_error():
-    app = FlowDashApp(registry={}, store=MemoryDashboardStore(), notifications=False)
+    app = FlowDashApp(registry={}, store=MemoryAssetStore(), notifications=False)
 
     async def fail(*_args, **_kwargs):
         raise RuntimeError(ALL)

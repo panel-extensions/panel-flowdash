@@ -6,7 +6,7 @@ pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.diff import dashboard_changes
 from panel_flowdash.agent.highlight import GRID_CSS, TILE_CLASSES, changed_nodes
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
@@ -40,15 +40,15 @@ def test_changed_nodes_marks_additions_config_and_rewired_targets():
 
 
 async def test_an_agent_edit_outlines_the_new_node_until_the_next_run(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(
         scripted(("add_node", {"component": "T/number"})),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
 
     await session.runner.run("Add a number")
@@ -71,15 +71,15 @@ async def test_an_agent_edit_outlines_the_new_node_until_the_next_run(monkeypatc
 
 
 async def test_leaving_edit_mode_clears_the_outlines(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(
         scripted(("add_node", {"component": "T/number"})),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
 
     await session.runner.run("Add a number")
@@ -103,8 +103,8 @@ async def test_leaving_edit_mode_clears_the_outlines(monkeypatch):
 
 
 async def test_discarding_the_changes_clears_the_outlines(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
 
     def node_name(results):
         return {"name": app._agent_session.ops._names()[instance_id], "width": 50}
@@ -115,7 +115,7 @@ async def test_discarding_the_changes_clears_the_outlines(monkeypatch):
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    app._load_dashboard_sync(model.asset_id, edit=True)
     editor = app._editor
     instance_id = editor.add_component("T/number")
     assert editor._on_save_clicked()
@@ -137,8 +137,8 @@ async def test_discarding_the_changes_clears_the_outlines(monkeypatch):
 
 
 async def test_the_users_own_edits_during_a_run_are_not_outlined(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
 
     def user_adds_a_node_meanwhile(results):
         app._editor.add_component("T/scaled")
@@ -153,7 +153,7 @@ async def test_the_users_own_edits_during_a_run_are_not_outlined(monkeypatch):
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    app._load_dashboard_sync(model.asset_id, edit=True)
     session = app._agent_session
 
     await session.runner.run("Add a number and a doubler")
@@ -164,8 +164,8 @@ async def test_the_users_own_edits_during_a_run_are_not_outlined(monkeypatch):
 
 
 async def test_the_canvas_is_sent_again_only_when_the_marks_change(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(
         scripted(
             ("add_node", {"component": "T/number", "name": "a"}),
@@ -177,7 +177,7 @@ async def test_the_canvas_is_sent_again_only_when_the_marks_change(monkeypatch):
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    app._load_dashboard_sync(model.asset_id, edit=True)
     session = app._agent_session
     resyncs = []
     original = session.highlighter._resync_canvas

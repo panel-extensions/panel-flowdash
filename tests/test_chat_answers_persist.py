@@ -4,9 +4,9 @@ import pytest
 
 pytest.importorskip("pydantic_ai")
 
-from panel_flowdash import MemoryDashboardStore
-from panel_flowdash.dashboard_store import CHAT_KIND, DashboardItem, DashboardStore
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.asset_store import CHAT_KIND, AssetItem, AssetStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import register
 
 from .test_agent_ops import COMPONENTS
@@ -23,17 +23,17 @@ def no_model(monkeypatch):
 @pytest.fixture(params=["sqlite", "memory", "json"])
 def store(request, tmp_path):
     if request.param == "sqlite":
-        return DashboardStore(tmp_path / "test.db")
+        return AssetStore(tmp_path / "test.db")
     if request.param == "json":
-        return JSONFolderDashboardStore(tmp_path / "dashboards")
-    return MemoryDashboardStore()
+        return JSONFolderAssetStore(tmp_path / "dashboards")
+    return MemoryAssetStore()
 
 
 def _reopened(store, tmp_path):
-    if isinstance(store, DashboardStore):
-        return DashboardStore(tmp_path / "test.db")
-    if isinstance(store, JSONFolderDashboardStore):
-        return JSONFolderDashboardStore(tmp_path / "dashboards")
+    if isinstance(store, AssetStore):
+        return AssetStore(tmp_path / "test.db")
+    if isinstance(store, JSONFolderAssetStore):
+        return JSONFolderAssetStore(tmp_path / "dashboards")
     return store
 
 
@@ -74,11 +74,11 @@ def _open(store, monkeypatch, chat_id, explore_agent=None, **params):
 
 
 async def _ask(store, monkeypatch, explore_agent=_TWO_ANSWERS, **params):
-    chat = store.create_dashboard("alice", "Wind speeds", kind=CHAT_KIND)
-    app, _ = _open(store, monkeypatch, chat.dashboard_id, explore_agent, **params)
+    chat = store.create_asset("alice", "Wind speeds", kind=CHAT_KIND)
+    app, _ = _open(store, monkeypatch, chat.asset_id, explore_agent, **params)
     runner = app._agent_session.explore_runner
     await runner.run("How windy is it?")
-    return app, chat.dashboard_id, runner.run_id
+    return app, chat.asset_id, runner.run_id
 
 
 async def test_a_chat_stores_its_answers_as_nodes_and_turns_but_no_tiles(
@@ -131,9 +131,9 @@ async def test_a_reopened_chats_answers_go_to_a_new_dashboard_or_make_one(
     ops = app._agent_session.explorations
     model, name = await ops.add_to_other(run, "twice")
     assert name == "twice" and model.title == "How windy is it?"
-    assert _nodes(store._load_any(model.dashboard_id)) == ["n", "twice"]
+    assert _nodes(store._load_any(model.asset_id)) == ["n", "twice"]
     made = await ops.make_dashboard([(run, "twice"), (run, "again")])
-    assert _nodes(store._load_any(made.dashboard_id)) == ["again", "n", "twice"]
+    assert _nodes(store._load_any(made.asset_id)) == ["again", "n", "twice"]
     # Noting where they went keeps the stored answers.
     assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]
 
@@ -171,20 +171,20 @@ async def test_saving_a_chat_from_its_editor_keeps_its_answers(store, monkeypatc
 
 
 async def test_a_dashboards_explore_answers_stay_in_the_session(store, monkeypatch):
-    dashboard = store.create_dashboard("alice", "Board")
-    dashboard.items.append(DashboardItem("base", "T/number"))
-    store.save_dashboard(dashboard)
+    dashboard = store.create_asset("alice", "Board")
+    dashboard.items.append(AssetItem("base", "T/number"))
+    store.save_asset(dashboard)
     app, _ = _open(
         store,
         monkeypatch,
-        dashboard.dashboard_id,
+        dashboard.asset_id,
         _agent(
             ("add_node", {"component": "T/doubler", "name": "twice"}),
             ("connect", {"source": "base.value", "target": "twice.value"}),
         ),
     )
     await app._agent_session.explore_runner.run("Twice the base?")
-    stored = store._load_any(dashboard.dashboard_id)
+    stored = store._load_any(dashboard.asset_id)
     assert _nodes(stored) == ["base"] and stored.turns == []
     assert "twice" in app._agent_session.explorations.exploration()._items()
 
@@ -202,8 +202,8 @@ async def test_an_answer_that_fails_to_rebuild_shows_its_failure_on_its_card(
     _, chat_id, run = await _ask(store, monkeypatch, agent, components=_WITH_FRAGILE)
     store = _reopened(store, tmp_path)
     chat = store._load_any(chat_id)
-    chat.items.append(DashboardItem("gone", "T/vanished", origin=chat.turns[0].id))
-    store.save_dashboard(chat)
+    chat.items.append(AssetItem("gone", "T/vanished", origin=chat.turns[0].id))
+    store.save_asset(chat)
     _BROKEN["on"] = True
     try:
         app, feed = _open(store, monkeypatch, chat_id, components=_WITH_FRAGILE)
@@ -291,7 +291,7 @@ async def test_a_chat_that_fails_to_load_from_its_store_still_shows_its_feed(
     app, feed = _open(store, monkeypatch, chat_id)
     load_any = type(store)._load_any
 
-    def flaky(self, dashboard_id):
+    def flaky(self, asset_id):
         raise OSError("the store is unreachable")
 
     monkeypatch.setattr(type(store), "_load_any", flaky)
@@ -315,7 +315,7 @@ async def test_a_reopened_chat_preselects_the_answers_already_added(store, monke
     (added,) = [a for a in ops.chat_answers() if a.added_to is not None]
     assert (added.node, added.added_to, added.added_to_title) == (
         "twice",
-        model.dashboard_id,
+        model.asset_id,
         model.title,
     )
     dialog = MakeDashboardDialog(lambda: ops)

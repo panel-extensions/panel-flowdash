@@ -8,8 +8,8 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import (
-    DashboardItem,
-    MemoryDashboardStore,
+    AssetItem,
+    MemoryAssetStore,
     SidebarAction,
     SidebarItem,
     SidebarSection,
@@ -48,14 +48,14 @@ def _path(page):
 
 
 def _store_with(*titles):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
     ids = []
     for title in titles:
-        model = store.create_dashboard(user, title)
-        model.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-        store.save_dashboard(model)
-        ids.append(model.dashboard_id)
+        model = store.create_asset(user, title)
+        model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+        store.save_asset(model)
+        ids.append(model.asset_id)
     return store, ids
 
 
@@ -126,7 +126,7 @@ def test_breadcrumb_switches_dashboards(page):
     wait_until(lambda: _path(page) == f"/dash/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
     wait_until(lambda: apps[0]._shell.dashboard_switcher.label == "Depot", page, timeout=20000)
-    assert apps[0]._current_dashboard.dashboard_id == depot
+    assert apps[0]._current_dashboard.asset_id == depot
 
 
 # Pages start at "/": the test server resolves bundles loaded after the first

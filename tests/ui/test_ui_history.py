@@ -160,7 +160,7 @@ def wind_app(page, tmp_path, monkeypatch):
     import importlib.util
     import sys
 
-    from panel_flowdash import MemoryDashboardStore
+    from panel_flowdash import MemoryAssetStore
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.registry import build_registry
@@ -176,7 +176,7 @@ def wind_app(page, tmp_path, monkeypatch):
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
     project.store.close()
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     project.seed_dashboards(store, resolve_identity().user)
     registry = build_registry(EXAMPLE)
     apps = []

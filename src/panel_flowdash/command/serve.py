@@ -20,9 +20,9 @@ from panel.io.server import DocHandler, WSHandler
 
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
+from panel_flowdash.asset_store import DEFAULT_DB_NAME, AssetStore, BaseAssetStore
 from panel_flowdash.auth import AuthConfig, make_authorize_callback
 from panel_flowdash.component_library import ComponentLibraryError
-from panel_flowdash.dashboard_store import DEFAULT_DB_NAME, BaseDashboardStore, DashboardStore
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 
@@ -158,9 +158,7 @@ def _admin_groups(current) -> frozenset[str]:
         return frozenset()
 
 
-def _resolve_store(
-    init_mod, project_dir: Path, db_path: str | None
-) -> tuple[BaseDashboardStore, str]:
+def _resolve_store(init_mod, project_dir: Path, db_path: str | None) -> tuple[BaseAssetStore, str]:
     """Return the project's dashboard store and a description for the log.
 
     A project ``__init__.py`` selects the backend by defining ``store``;
@@ -169,10 +167,10 @@ def _resolve_store(
     store = getattr(init_mod, "store", None)
     if store is None:
         db_path = db_path or str(project_dir / DEFAULT_DB_NAME)
-        return DashboardStore(db_path), f"SQLite database {db_path}"
-    if not isinstance(store, BaseDashboardStore):
+        return AssetStore(db_path), f"SQLite database {db_path}"
+    if not isinstance(store, BaseAssetStore):
         print(  # noqa: T201
-            f"ERROR: `store` in {project_dir / '__init__.py'} must be a BaseDashboardStore, "
+            f"ERROR: `store` in {project_dir / '__init__.py'} must be a BaseAssetStore, "
             f"not {type(store).__name__}.",
             file=sys.stderr,
         )

@@ -6,7 +6,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.transform_editor import TransformEditor
 from panel_flowdash.ui.text import escape_markdown
@@ -44,12 +44,12 @@ def transform_editor(transform):
         {"t/rows": Rows, "t/table": Table}, include_builtin_components=False, notifications=False
     )
     editor.load_model(
-        DashboardModel(
-            dashboard_id="d",
+        AssetModel(
+            asset_id="d",
             user_id="u",
             title="T",
-            items=[DashboardItem("a", "t/rows"), DashboardItem("b", "t/table")],
-            edges=[DashboardEdge("a", "rows", "b", "rows", transform=transform)],
+            items=[AssetItem("a", "t/rows"), AssetItem("b", "t/table")],
+            edges=[AssetEdge("a", "rows", "b", "rows", transform=transform)],
         )
     )
     view = TransformEditor(editor, next(iter(editor._edge_id_map)))

@@ -3,8 +3,8 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import FlowDash, MemoryDashboardStore
-from panel_flowdash.dashboard_store import DashboardItem
+from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.asset_store import AssetItem
 
 from ..test_multiple_input_types import COMPONENTS
 from .util import center, serve_component, stable_box
@@ -15,20 +15,20 @@ pytestmark = pytest.mark.ui
 
 
 def test_dragging_onto_a_multiple_input_of_another_type_is_refused(page):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Join")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Join")
     model.items = [
-        DashboardItem("c", "T/count", x=0, y=0),
-        DashboardItem("j", "T/join", x=360, y=0),
+        AssetItem("c", "T/count", x=0, y=0),
+        AssetItem("j", "T/join", x=360, y=0),
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     editor = FlowDash(
         components=COMPONENTS,
         include_builtin_components=False,
         notifications=False,
         store=store,
         user="alice",
-        dashboard=model.dashboard_id,
+        dashboard=model.asset_id,
     )
     serve_component(page, editor)
 

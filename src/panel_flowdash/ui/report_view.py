@@ -71,7 +71,7 @@ from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
     from panel_flowdash.node_actions import Provenance
-    from panel_flowdash.turns import DashboardTurn
+    from panel_flowdash.turns import AssetTurn
 
 logger = logging.getLogger(__name__)
 
@@ -1299,7 +1299,7 @@ class ReportView(Viewer):
     def _how_made(self, instance_id: str):
         self.editor.show_how_made(instance_id)
 
-    def _pending_turn(self, turn: DashboardTurn) -> Viewable:
+    def _pending_turn(self, turn: AssetTurn) -> Viewable:
         question = turn.question or "A planned question"
         anchor = self._next_anchor(question, "Not run")
         editor = self.editor

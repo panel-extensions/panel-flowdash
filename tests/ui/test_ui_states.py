@@ -5,12 +5,12 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.auth import Permission, resolve_identity
 from panel_flowdash.command.serve import _NotFoundHandler
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardModel
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
@@ -38,16 +38,16 @@ def _path(page):
 
 
 def _store():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
-    wind = store.create_dashboard(user, "US Wind Turbines")
-    wind.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-    store.save_dashboard(wind)
-    empty = store.create_dashboard(user, "Texas Repowering")
-    private = DashboardModel(dashboard_id="f1ee7f1a2c90", user_id="maya", title="Fleet Budget")
+    wind = store.create_asset(user, "US Wind Turbines")
+    wind.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(wind)
+    empty = store.create_asset(user, "Texas Repowering")
+    private = AssetModel(asset_id="f1ee7f1a2c90", user_id="maya", title="Fleet Budget")
     private.permission = Permission(allow_users=frozenset({"maya"}))
-    store.save_dashboard(private)
-    return store, wind.dashboard_id, empty.dashboard_id, private.dashboard_id
+    store.save_asset(private)
+    return store, wind.asset_id, empty.asset_id, private.asset_id
 
 
 def _serve_app(page, store, suffix, apps=None, **kwargs):

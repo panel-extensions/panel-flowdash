@@ -15,9 +15,9 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import AssetModel, BaseAssetStore
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_spec import _ports_from_metadata
-from panel_flowdash.dashboard_store import BaseDashboardStore, DashboardModel
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.settings_dialog import entries_from_permission
@@ -271,7 +271,7 @@ def relative_time(when: datetime | None, now: datetime | None = None) -> str | N
     return f"on {local:%b} {local.day}, {local.year}"
 
 
-def unique_title(store: BaseDashboardStore, user: str, title: str) -> str:
+def unique_title(store: BaseAssetStore, user: str, title: str) -> str:
     """Return *title*, numbered if *user* already owns a dashboard with that title."""
     candidate, n = title, 1
     while store.title_exists(user, candidate):
@@ -280,27 +280,25 @@ def unique_title(store: BaseDashboardStore, user: str, title: str) -> str:
     return candidate
 
 
-def copy_dashboard(
-    store: BaseDashboardStore, source: DashboardModel, user: str, title: str
-) -> DashboardModel:
+def copy_dashboard(store: BaseAssetStore, source: AssetModel, user: str, title: str) -> AssetModel:
     """Save the contents of *source* as a new, unshared dashboard of *user*."""
-    created = store.create_dashboard(user, title)
+    created = store.create_asset(user, title)
     model = copy.deepcopy(source)
-    model.dashboard_id, model.user_id = created.dashboard_id, created.user_id
+    model.asset_id, model.user_id = created.asset_id, created.user_id
     model.title, model.revision = created.title, created.revision
     model.kind = created.kind
     model.permission = Permission()
     model.updated_at = None
     try:
-        store.save_dashboard(model)
+        store.save_asset(model)
     except Exception:
         # Leave no empty dashboard behind for a copy that could not be written.
-        store.delete_dashboard(created.user_id, created.dashboard_id)
+        store.delete_asset(created.user_id, created.asset_id)
         raise
     return model
 
 
-def parse_dashboard_file(content: str | bytes, user: str) -> DashboardModel:
+def parse_dashboard_file(content: str | bytes, user: str) -> AssetModel:
     """Parse a downloaded dashboard file into a model owned by *user*.
 
     The file is a JSON export or a dashboard in the YAML format.
@@ -323,10 +321,10 @@ def parse_dashboard_file(content: str | bytes, user: str) -> DashboardModel:
         raise ValueError("Not a FlowDash dashboard export.")
     title = data.get("title")
     try:
-        return DashboardModel.from_dict(
+        return AssetModel.from_dict(
             {
                 **data,
-                "dashboard_id": uuid.uuid4().hex[:12],
+                "asset_id": uuid.uuid4().hex[:12],
                 "user_id": user,
                 "title": title.strip() if isinstance(title, str) and title.strip() else "Untitled",
                 "permission": None,
@@ -351,7 +349,7 @@ def build_downloader() -> pmui.FileDownload:
 
 def send_download(
     downloader: pmui.FileDownload,
-    model: DashboardModel,
+    model: AssetModel,
     restricted: t.Collection[str] = (),
     extension: str = "json",
 ):
@@ -402,7 +400,7 @@ def component_icon(entry: RegistryEntry) -> str | None:
     return None if role == "other" else roles.ROLE_ICONS[role]
 
 
-def _wiring_roles(model: DashboardModel) -> dict[str, str]:
+def _wiring_roles(model: AssetModel) -> dict[str, str]:
     """Map each placed instance to the role it plays in the dashboard's saved wiring."""
     sources = {edge.source for edge in model.edges}
     targets = {edge.target for edge in model.edges}
@@ -425,7 +423,7 @@ def _chip(icon: str | None, text: str, title: str | None = None) -> str:
     return f'<span class="chip"{tooltip}>{_icon(icon) if icon else ""}{escape(text)}</span>'
 
 
-def _layout_specs(model: DashboardModel) -> dict[str, dict]:
+def _layout_specs(model: AssetModel) -> dict[str, dict]:
     return {spec.get("instance_id"): spec for spec in model.tile_layout if isinstance(spec, dict)}
 
 
@@ -435,7 +433,7 @@ def control_ids(entries: t.Mapping[str, t.Any]) -> set[str]:
 
 
 def _control_areas(
-    model: DashboardModel, controls: t.Collection[str] = (), position: str = "top"
+    model: AssetModel, controls: t.Collection[str] = (), position: str = "top"
 ) -> dict[str, str]:
     """Map the shown components placed beside the grid to their area, ``"sidebar"`` or ``"top"``.
 
@@ -462,7 +460,7 @@ def _control_areas(
 
 
 def _tile_boxes(
-    model: DashboardModel, beside: t.Collection[str] = ()
+    model: AssetModel, beside: t.Collection[str] = ()
 ) -> list[tuple[float, float, float, float, str]]:
     """Pack the visible tiles left to right the way TileGrid flows them.
 
@@ -495,7 +493,7 @@ def _tile_boxes(
 
 
 def _thumbnail_boxes(
-    model: DashboardModel, controls: t.Collection[str] = (), position: str = "top"
+    model: AssetModel, controls: t.Collection[str] = (), position: str = "top"
 ) -> list[tuple[float, float, float, float, str, bool]]:
     """Place the tiles and the components beside the grid where the dashboard shows them.
 
@@ -526,7 +524,7 @@ def _thumbnail_boxes(
 
 
 def thumbnail_html(
-    model: DashboardModel,
+    model: AssetModel,
     icons: dict[str, str | None],
     controls: t.Collection[str] = (),
     position: str = "top",
@@ -601,7 +599,7 @@ class Launcher(Viewer):
     def __init__(self, app: FlowDashApp, **params):
         super().__init__(**params)
         self._app = app
-        self._dashboards: list[DashboardModel] = []
+        self._dashboards: list[AssetModel] = []
         self._menus: dict[str, pmui.MenuButton] = {}
         self._chips = {
             key: pmui.Chip(label=label, icon="check", size="medium", margin=0)
@@ -663,10 +661,10 @@ class Launcher(Viewer):
             self._layout.objects = self._page_sections()
             self._render_cards()
 
-    def _owned(self, model: DashboardModel) -> bool:
+    def _owned(self, model: AssetModel) -> bool:
         return model.owner in self._app._identity.user_names
 
-    def _visible_dashboards(self) -> list[DashboardModel]:
+    def _visible_dashboards(self) -> list[AssetModel]:
         if self.filter == "owned":
             models = [m for m in self._dashboards if self._owned(m)]
         elif self.filter == "shared":
@@ -674,7 +672,7 @@ class Launcher(Viewer):
         else:
             models = list(self._dashboards)
         if self.sort == "name":
-            return sorted(models, key=lambda m: (m.title.casefold(), m.dashboard_id))
+            return sorted(models, key=lambda m: (m.title.casefold(), m.asset_id))
         oldest = datetime.min.replace(tzinfo=UTC)
         # Stable, so dashboards without a timestamp keep the store's recency order.
         return sorted(models, key=lambda m: m.updated_at or oldest, reverse=True)
@@ -991,12 +989,12 @@ class Launcher(Viewer):
     def _set_filter(self, key: str, *_):
         self.filter = key
 
-    def _meta_text(self, model: DashboardModel) -> str:
+    def _meta_text(self, model: AssetModel) -> str:
         owner = "you" if self._owned(model) else model.owner
         when = relative_time(model.updated_at)
         return f"Edited {when} by {owner}" if when else f"Owned by {owner}"
 
-    def _sharing_chip(self, model: DashboardModel) -> str:
+    def _sharing_chip(self, model: AssetModel) -> str:
         # Read the rules the way the settings dialog's Sharing section shows
         # them, so the chip and the dialog always agree.
         entries, everyone = entries_from_permission(model.permission, model.owner)
@@ -1008,7 +1006,7 @@ class Launcher(Viewer):
         return _chip("lock", "Only you", "Only the owner and admins can open it")
 
     def _card_html(
-        self, model: DashboardModel, icons: dict[str, str | None], controls: set[str]
+        self, model: AssetModel, icons: dict[str, str | None], controls: set[str]
     ) -> str:
         chips = []
         if not model.items:
@@ -1027,7 +1025,7 @@ class Launcher(Viewer):
             f'<div class="chips">{"".join(chips)}</div></div></div>'
         )
 
-    def _menu_items(self, model: DashboardModel) -> list[dict | None]:
+    def _menu_items(self, model: AssetModel) -> list[dict | None]:
         """Open, then the app's actions with a divider before destructive ones."""
         app = self._app
         items: list[dict | None] = [OPEN_ACTION]
@@ -1037,10 +1035,8 @@ class Launcher(Viewer):
             items.append(dict(action))
         return items
 
-    def _dashboard_card(
-        self, model: DashboardModel, icons: dict[str, str | None], controls: set[str]
-    ):
-        dashboard_id, title = model.dashboard_id, model.title
+    def _dashboard_card(self, model: AssetModel, icons: dict[str, str | None], controls: set[str]):
+        asset_id, title = model.asset_id, model.title
         html = pn.pane.HTML(
             self._card_html(model, icons, controls),
             sizing_mode="stretch_width",
@@ -1048,7 +1044,7 @@ class Launcher(Viewer):
             stylesheets=[_CARD_CSS],
         )
         clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
-        clickable.on_click(lambda *_: self._dispatch(dashboard_id, title, OPEN_ACTION))
+        clickable.on_click(lambda *_: self._dispatch(asset_id, title, OPEN_ACTION))
         items = self._menu_items(model)
         # MenuButton has no per-item colour, so destructive items are styled by position.
         danger = [
@@ -1073,9 +1069,9 @@ class Launcher(Viewer):
             # stacking context below the cards that follow.
             styles={"position": "absolute", "right": "6px", "top": top},
             css_classes=["flowdash-card-menu"],
-            on_click=partial(self._dispatch, dashboard_id, title),
+            on_click=partial(self._dispatch, asset_id, title),
         )
-        self._menus[dashboard_id] = menu
+        self._menus[asset_id] = menu
         return pmui.Paper(
             clickable,
             menu,
@@ -1086,5 +1082,5 @@ class Launcher(Viewer):
             css_classes=["flowdash-dashboard-card"],
         )
 
-    def _dispatch(self, dashboard_id: str, title: str, item: dict):
-        self._app._on_dashboard_action(self._app._action_key(item), dashboard_id, title)
+    def _dispatch(self, asset_id: str, title: str, item: dict):
+        self._app._on_dashboard_action(self._app._action_key(item), asset_id, title)

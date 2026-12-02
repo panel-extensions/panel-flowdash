@@ -114,7 +114,7 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     # A note like the answer's would be reused rather than added again.
     model = store._load_any(dash)
     model.items = []
-    store.save_dashboard(model)
+    store.save_asset(model)
     agent = Agent(
         scripted(("add_node", {"component": "Test/note", "name": "memo"})),
         deps_type=FlowDashDeps,

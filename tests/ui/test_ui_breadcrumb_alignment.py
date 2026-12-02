@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -34,10 +34,10 @@ _TEXT_BOX = """
 def _serve(page, title, width, scheme, header_layout):
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": 900})
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, title)
-    model.items = [DashboardItem(instance_id="chart", component_id="Test/chart")]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, title)
+    model.items = [AssetItem(instance_id="chart", component_id="Test/chart")]
+    store.save_asset(model)
 
     def factory():
         return FlowDashApp(
@@ -47,9 +47,7 @@ def _serve(page, title, width, scheme, header_layout):
             header_layout=header_layout,
         )
 
-    serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
-    )
+    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.asset_id}")
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
 

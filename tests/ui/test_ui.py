@@ -12,15 +12,15 @@ from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import (
-    DashboardItem,
-    DashboardModel,
-    MemoryDashboardStore,
+    AssetItem,
+    AssetModel,
+    MemoryAssetStore,
     current_dashboard,
     register,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.auth import AuthConfig, resolve_identity
-from panel_flowdash.dashboard_store import DashboardStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.util import confirm
 
@@ -427,14 +427,14 @@ def test_reopened_dashboard_keeps_layout_after_tile_removed(page):
 def test_legacy_layout_keeps_slot_of_component_that_no_longer_loads(page):
     components = {"Test/tile": tile_component}
     editor = FlowDash(components, notifications=False, include_builtin_components=False)
-    model = DashboardModel(
-        dashboard_id="d1",
+    model = AssetModel(
+        asset_id="d1",
         user_id="u",
         title="Legacy",
         items=[
-            DashboardItem(instance_id="gone", component_id="Gone/missing"),
-            DashboardItem(instance_id="k1", component_id="Test/tile"),
-            DashboardItem(instance_id="k2", component_id="Test/tile"),
+            AssetItem(instance_id="gone", component_id="Gone/missing"),
+            AssetItem(instance_id="k1", component_id="Test/tile"),
+            AssetItem(instance_id="k2", component_id="Test/tile"),
         ],
         tile_layout=[_spec(0, 100), _spec(1, 40), _spec(2, 60, visible=False)],
     )
@@ -563,10 +563,10 @@ def test_inspect_button_is_absent_by_default(page):
 @pytest.mark.filterwarnings("ignore:reference already known")
 def test_inspect_button_in_app_dashboard_page(page):
     from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.asset_store import MemoryAssetStore
     from panel_flowdash.component_library import normalize_components
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
 
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
 
     # Built per session, since the app loads its page when the session does.
     def app():
@@ -577,9 +577,9 @@ def test_inspect_button_in_app_dashboard_page(page):
             editor_options={"inspect_outputs": True},
             notifications=False,
         )
-        model = store.create_dashboard(app._user_id, "Plant")
-        model.items = [DashboardItem(instance_id="g1", component_id="Test/gauge", x=0, y=0)]
-        store.save_dashboard(model)
+        model = store.create_asset(app._user_id, "Plant")
+        model.items = [AssetItem(instance_id="g1", component_id="Test/gauge", x=0, y=0)]
+        store.save_asset(model)
         return app
 
     serve_component(page, app)
@@ -682,12 +682,12 @@ def _serve_dashboard_with_confirm(page, tmp_path, monkeypatch):
     marker = tmp_path / "marker.txt"
     (section / "saver.py").write_text(_CONFIRMING_COMPONENT.format(marker=str(marker)))
     monkeypatch.syspath_prepend(str(tmp_path))
-    store = DashboardStore(tmp_path / "test.db")
-    dashboard = store.create_dashboard(resolve_identity(AuthConfig()).user, "Confirming")
-    dashboard.items = [DashboardItem(instance_id="n0", component_id="Confirming/saver")]
-    store.save_dashboard(dashboard)
+    store = AssetStore(tmp_path / "test.db")
+    dashboard = store.create_asset(resolve_identity(AuthConfig()).user, "Confirming")
+    dashboard.items = [AssetItem(instance_id="n0", component_id="Confirming/saver")]
+    store.save_asset(dashboard)
     routes = FlowDashApp.build_routes(tmp_path, store=store)
-    serve_component(page, routes, suffix=f"/dash/{dashboard.dashboard_id}")
+    serve_component(page, routes, suffix=f"/dash/{dashboard.asset_id}")
     return marker
 
 
@@ -766,13 +766,13 @@ class LiveCount(Viewer):
 
 def _serve_live_dashboard(page, *, refresh_period=0, view=False):
     """Serve one stored dashboard holding a LiveCount, as the editor or as a viewer would see it."""
-    store = MemoryDashboardStore(
+    store = MemoryAssetStore(
         {
-            "live": DashboardModel(
-                dashboard_id="live",
+            "live": AssetModel(
+                asset_id="live",
                 user_id="alice",
                 title="Live",
-                items=[DashboardItem(instance_id="count", component_id="Test/count")],
+                items=[AssetItem(instance_id="count", component_id="Test/count")],
                 settings={"refresh_period": refresh_period},
             )
         }
@@ -823,9 +823,7 @@ def test_refresh_period_set_in_the_settings_form_persists(page):
     assert editors[-1].settings.refresh_period == 0
     dialog.get_by_role("button", name="Save settings").click()
     # Nothing else was unsaved, so saving the settings saves the dashboard.
-    wait_until(
-        lambda: store.load_dashboard("alice", "live").settings["refresh_period"] == 15, page
-    )
+    wait_until(lambda: store.load_asset("alice", "live").settings["refresh_period"] == 15, page)
     assert not editors[-1].dirty
 
     page.reload()

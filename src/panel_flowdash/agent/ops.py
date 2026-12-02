@@ -22,6 +22,7 @@ import panel as pn
 import yaml
 
 from panel_flowdash import auto_layout
+from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -34,7 +35,6 @@ from panel_flowdash.config_check import (
     run_check,
     run_check_sync,
 )
-from panel_flowdash.dashboard_store import DASHBOARD_KIND, DashboardModel
 from panel_flowdash.editor import (
     _SESSION_EDITORS,
     FILL_HEIGHT,
@@ -411,7 +411,7 @@ class DashboardOps:
     # Rights
     # ------------------------------------------------------------------
 
-    def _stored(self, dashboard_id: str) -> DashboardModel:
+    def _stored(self, dashboard_id: str) -> AssetModel:
         editor = self.editor
         model = editor.store._load_any(dashboard_id) if editor.store is not None else None
         # A dashboard the user may not view is answered like a missing one.
@@ -419,7 +419,7 @@ class DashboardOps:
             raise NotFound(f"No dashboard '{dashboard_id}'. Call list_dashboards to see yours.")
         return model
 
-    def _can_read_source(self, model: DashboardModel, current: bool = False) -> bool:
+    def _can_read_source(self, model: AssetModel, current: bool = False) -> bool:
         """Whether the user may see the dashboard's components and config, as Download shows them.
 
         With *current*, *model* is the dashboard in the editor, whose
@@ -454,7 +454,7 @@ class DashboardOps:
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         current = editor.dashboard
         if current is not None and editor.store is not None:
-            stored = editor.store._load_any(current.dashboard_id)
+            stored = editor.store._load_any(current.asset_id)
             if stored is not None and not editor._dashboard_authorized(stored, "edit"):
                 editor.read_only = True
                 raise PermissionError("You no longer have edit access to this dashboard.")
@@ -567,12 +567,12 @@ class DashboardOps:
             return []
         return [
             {
-                "id": model.dashboard_id,
+                "id": model.asset_id,
                 "title": model.title,
                 "description": model.settings.get("description", ""),
                 "can_edit": editor._dashboard_authorized(model, "edit"),
             }
-            for model in editor.store.all_dashboards(DASHBOARD_KIND)
+            for model in editor.store.all_assets(DASHBOARD_KIND)
             if editor._dashboard_authorized(model, "view")
         ]
 
@@ -792,8 +792,7 @@ class DashboardOps:
             as Download does.
         """
         if dashboard_id is None or (
-            self.editor.dashboard is not None
-            and dashboard_id == self.editor.dashboard.dashboard_id
+            self.editor.dashboard is not None and dashboard_id == self.editor.dashboard.asset_id
         ):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
@@ -1435,7 +1434,7 @@ class DashboardOps:
 
     def _dashboard_id(self) -> str | None:
         current = self.editor.dashboard
-        return current.dashboard_id if current is not None else None
+        return current.asset_id if current is not None else None
 
     def _check_current(self, revision: str, dashboard_id: str | None):
         if revision != self.revision() or dashboard_id != self._dashboard_id():
@@ -3118,7 +3117,7 @@ class DashboardOps:
         ------
         PermissionError
             If the user may not edit the dashboard.
-        DashboardStoreError
+        AssetStoreError
             If the store refuses, e.g. because it was saved from another
             session since it was opened.
         """
@@ -3127,4 +3126,4 @@ class DashboardOps:
             model = self.editor.save()
         except _ReadOnlyEditorError as exc:
             raise PermissionError(str(exc)) from exc
-        return model.dashboard_id
+        return model.asset_id

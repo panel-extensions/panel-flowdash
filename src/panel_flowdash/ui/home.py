@@ -422,7 +422,7 @@ class AskLanding(Viewer):
         self._recent.items = [
             {
                 "label": chat.title,
-                "dashboard_id": chat.dashboard_id,
+                "asset_id": chat.asset_id,
                 "secondary": relative_time(chat.updated_at),
                 "icon": "chat_bubble_outline",
             }
@@ -433,8 +433,8 @@ class AskLanding(Viewer):
     def _on_open_chat(self, item: dict):
         from panel_flowdash.app import DASH_ROUTE_PREFIX
 
-        if dashboard_id := item.get("dashboard_id"):
-            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+        if asset_id := item.get("asset_id"):
+            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{asset_id}")
 
     def _on_enter(self, _event):
         self.ask(self.composer.value or "")

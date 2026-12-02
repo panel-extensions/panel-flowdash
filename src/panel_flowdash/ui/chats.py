@@ -1,6 +1,6 @@
 """The signed-in person's chats: the Chats rail section and the page listing them.
 
-A chat is a :class:`~panel_flowdash.dashboard_store.DashboardModel` of kind
+A chat is a :class:`~panel_flowdash.asset_store.AssetModel` of kind
 ``"chat"``, private to its owner and kept out of every dashboard listing. It
 opens at its dashboard route, on the Explore view.
 """
@@ -13,7 +13,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.viewable import Viewer
 
-from panel_flowdash.dashboard_store import CHAT_KIND, DashboardModel
+from panel_flowdash.asset_store import CHAT_KIND, AssetModel
 from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.launcher import relative_time
 
@@ -32,7 +32,7 @@ _CHAT_ACTIONS = (
 )
 
 
-def own_chats(app: FlowDashApp) -> list[DashboardModel]:
+def own_chats(app: FlowDashApp) -> list[AssetModel]:
     """Return the chats of the session's identity, most recently updated first."""
     return app.store.list_accessible(
         app._identity, default_allow=app._default_allow(), kind=CHAT_KIND
@@ -46,7 +46,7 @@ def chat_items(ctx: SidebarContext) -> list[SidebarItem]:
     return [
         SidebarItem(
             title=chat.title,
-            url=f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}",
+            url=f"{DASH_ROUTE_PREFIX}{chat.asset_id}",
             subtitle=relative_time(chat.updated_at),
             icon="chat_bubble_outline",
         )
@@ -74,7 +74,7 @@ class ChatList(Viewer):
     def __init__(self, app: FlowDashApp, **params):
         super().__init__(**params)
         self._app = app
-        self._chats: list[DashboardModel] = []
+        self._chats: list[AssetModel] = []
         self._list = pmui.MenuList(
             items=[],
             dense=False,
@@ -102,7 +102,7 @@ class ChatList(Viewer):
         return self._layout
 
     @property
-    def chats(self) -> list[DashboardModel]:
+    def chats(self) -> list[AssetModel]:
         """The chats listed, in order."""
         return list(self._chats)
 
@@ -112,7 +112,7 @@ class ChatList(Viewer):
         self._list.items = [
             {
                 "label": chat.title,
-                "dashboard_id": chat.dashboard_id,
+                "asset_id": chat.asset_id,
                 "secondary": relative_time(chat.updated_at),
                 "icon": "chat_bubble_outline",
                 "actions": [dict(action) for action in _CHAT_ACTIONS],
@@ -121,23 +121,23 @@ class ChatList(Viewer):
         ]
         self._empty.visible = not self._chats
 
-    def _chat_at(self, item: dict) -> DashboardModel | None:
-        dashboard_id = item.get("dashboard_id")
-        return next((c for c in self._chats if c.dashboard_id == dashboard_id), None)
+    def _chat_at(self, item: dict) -> AssetModel | None:
+        asset_id = item.get("asset_id")
+        return next((c for c in self._chats if c.asset_id == asset_id), None)
 
     def _on_open(self, item: dict):
         from panel_flowdash.app import DASH_ROUTE_PREFIX
 
         chat = self._chat_at(item)
         if chat is not None:
-            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}")
+            self._app._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.asset_id}")
 
     def _on_rename(self, item: dict):
         chat = self._chat_at(item)
         if chat is not None:
-            self._app._open_rename_dialog(chat.dashboard_id, chat.title)
+            self._app._open_rename_dialog(chat.asset_id, chat.title)
 
     def _on_delete(self, item: dict):
         chat = self._chat_at(item)
         if chat is not None:
-            self._app._open_delete_dialog(chat.dashboard_id, chat.title)
+            self._app._open_delete_dialog(chat.asset_id, chat.title)

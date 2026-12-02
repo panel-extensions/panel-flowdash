@@ -17,8 +17,8 @@ import typing as t
 
 import yaml
 
+from panel_flowdash.asset_store import DASHBOARD_KIND, KINDS, MODEL_VERSION, AssetModel
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
-from panel_flowdash.dashboard_store import DASHBOARD_KIND, KINDS, MODEL_VERSION, DashboardModel
 from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
 from panel_flowdash.parameters import DashboardParameter, ParameterError, check_name
@@ -31,7 +31,7 @@ from panel_flowdash.report import (
     check_report,
     map_report,
 )
-from panel_flowdash.turns import DashboardTurn, TurnError, strip_questions
+from panel_flowdash.turns import AssetTurn, TurnError, strip_questions
 from panel_flowdash.ui.node_card import CARD_WIDTH
 
 # The version of the format this release writes. Changes made before a release
@@ -188,7 +188,7 @@ def node_names(items: t.Iterable[dict]) -> dict[str, str]:
 
 
 def _export_dict(source: t.Any) -> dict:
-    if isinstance(source, DashboardModel):
+    if isinstance(source, AssetModel):
         from panel_flowdash.editor import export_model
 
         return export_model(source)
@@ -263,7 +263,7 @@ def dashboard_to_dict(
         A :class:`~panel_flowdash.editor.FlowDash` editor, whose canvas is
         exported with its user's rights, a dashboard export, as written by
         :meth:`~panel_flowdash.editor.FlowDash.export_dashboard`, or a
-        :class:`~panel_flowdash.dashboard_store.DashboardModel`, which is
+        :class:`~panel_flowdash.asset_store.AssetModel`, which is
         exported as is.
     restricted_edges
         The stored edges (export dicts) touching restricted items, which the
@@ -428,7 +428,7 @@ def dashboard_to_yaml(
     ----------
     source
         A :class:`~panel_flowdash.editor.FlowDash` editor, a dashboard export
-        or a :class:`~panel_flowdash.dashboard_store.DashboardModel`, see
+        or a :class:`~panel_flowdash.asset_store.AssetModel`, see
         :func:`dashboard_to_dict`. Pass the editor when the dashboard may hold
         components the user may not use, so they are written as restricted
         stand-ins with their connections marked.
@@ -825,7 +825,7 @@ def _layout_entries(
     return entries
 
 
-def dashboard_from_dict(doc: dict, *, base: DashboardModel | dict | None = None) -> dict:
+def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> dict:
     """Convert a parsed YAML document into a dashboard export dict.
 
     Raises :class:`DashboardYAMLError` if the document is not structurally a
@@ -868,7 +868,7 @@ def dashboard_from_dict(doc: dict, *, base: DashboardModel | dict | None = None)
     if base is not None:
         base_items = (
             [item.to_dict() for item in base.items]
-            if isinstance(base, DashboardModel)
+            if isinstance(base, AssetModel)
             else list(base.get("items") or [])
         )
     known = {name: iid for iid, name in node_names(base_items).items()}
@@ -1126,7 +1126,7 @@ def _turns(value: t.Any) -> list[dict]:
         turn = _mapping(turn, path)
         _unknown_keys(turn, TURN_KEYS, path)
         try:
-            parsed = DashboardTurn.from_dict(turn)
+            parsed = AssetTurn.from_dict(turn)
         except TurnError as exc:
             _fail(f"{path}.{exc.key}" if exc.key != "turn" else path, exc.reason)
         if parsed.id in seen:
@@ -1136,7 +1136,7 @@ def _turns(value: t.Any) -> list[dict]:
     return turns
 
 
-def dashboard_from_yaml(text: str | bytes, *, base: DashboardModel | dict | None = None) -> dict:
+def dashboard_from_yaml(text: str | bytes, *, base: AssetModel | dict | None = None) -> dict:
     """Read YAML text into the dashboard export dict that importing a file takes.
 
     Pass the result to :meth:`~panel_flowdash.editor.FlowDash.import_dashboard`,
