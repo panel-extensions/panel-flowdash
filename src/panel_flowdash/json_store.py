@@ -65,6 +65,10 @@ class _ReadOnlyError(DashboardStoreError, PermissionError):
     pass
 
 
+class _MissingFolderError(DashboardStoreError, FileNotFoundError):
+    pass
+
+
 def _slug(title: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
 
@@ -145,11 +149,21 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     hand only while no server writes to the folder; a hand edit that keeps
     the ``revision`` is not detected as a conflict.
 
+    A store over several folders, for example a read-only shared folder and
+    a per-user one, can delegate to one store per folder: :meth:`scan` lists
+    a folder's files with their parsed models and :meth:`parse_file` parses
+    one file, both skipping unusable files with the warning described above.
+
     Parameters
     ----------
     path
         The folder holding the dashboard files. Created if missing unless
-        *read_only* is set.
+        *read_only* is set or *create* is False.
+    create
+        Create the folder if it is missing. With False the store never
+        creates it: while it is missing the store lists no dashboards and
+        writes raise a ``DashboardStoreError`` (also a ``FileNotFoundError``)
+        naming the folder.
     read_only
         Serve the dashboards without allowing changes. Writes raise
         ``PermissionError`` (also a ``DashboardStoreError``) and nobody may
@@ -161,17 +175,16 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     # someone who may not open it.
     random_ids = False
 
-    def __init__(self, path: str | Path, *, read_only: bool = False):
+    def __init__(self, path: str | Path, *, read_only: bool = False, create: bool = True):
         self.path = Path(path)
         self.read_only = read_only
+        self.create = create
         self._warned: set[tuple[Path, int]] = set()
-        self._cache: dict[
-            Path, tuple[tuple[int, int, int], tuple[DashboardModel, int] | None]
-        ] = {}
+        self._cache: dict[Path, tuple[tuple[int, int, int], DashboardModel | None]] = {}
         self._unreachable = False
         self._thread_lock = threading.Lock()
         self._lock_warned = False
-        if not read_only:
+        if create and not read_only:
             self.path.mkdir(parents=True, exist_ok=True)
 
     def save_dashboard(self, dashboard: DashboardModel) -> None:
@@ -203,19 +216,31 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def _load_any(self, dashboard_id: str) -> DashboardModel | None:
         if not _SAFE_ID.match(dashboard_id):
             return None
-        path = self.path / f"{dashboard_id}.json"
         try:
-            stat = path.stat()
-            found = self._parse(path, stat.st_mtime_ns, size=stat.st_size)
+            return self.parse_file(self.path / f"{dashboard_id}.json")
         except OSError:
             return None
-        return found[0] if found else None
 
     def _all_dashboards(self) -> list[DashboardModel]:
+        return [model for _, model in self.scan()]
+
+    def scan(self) -> list[tuple[Path, DashboardModel]]:
+        """Every usable dashboard file in the folder with its model, most recently updated first.
+
+        Only files whose size, modification time or inode changed since the
+        last scan are parsed again, so the models are shared with that cache
+        and must not be mutated. Files that cannot be used are left out and
+        logged as :meth:`parse_file` describes; a missing or unreadable folder
+        gives an empty list.
+        """
         try:
             with os.scandir(self.path) as entries:
                 paths = [Path(e.path) for e in entries if e.name.endswith(".json") and e.is_file()]
         except OSError as exc:
+            if not self.create and isinstance(exc, FileNotFoundError):
+                # A folder the store does not create is expected to be missing at times.
+                self._cache = {}
+                return []
             if not self._unreachable:
                 self._unreachable = True
                 log.error("Dashboard folder %s is unreachable (%s)", self.path, exc)
@@ -229,20 +254,29 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         for path in paths:
             try:
                 stat = path.stat()
-                key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
-                hit = previous.get(path)
-                cache[path] = (
-                    hit
-                    # Empty files are re-checked so a stale reservation gets reported.
-                    if hit is not None and hit[0] == key and stat.st_size
-                    else (key, self._parse(path, stat.st_mtime_ns, size=stat.st_size))
-                )
             except OSError:
+                # Removed since the folder was listed.
                 continue
+            key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            hit = previous.get(path)
+            # Empty files are re-checked so a stale reservation gets reported.
+            if hit is not None and hit[0] == key and stat.st_size:
+                cache[path] = hit
+                continue
+            try:
+                cache[path] = (key, self._parse(path, stat))
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                self._warn_once(
+                    path, stat.st_mtime_ns, "Skipping dashboard file %s: cannot read it (%s)", exc
+                )
         self._cache = cache
-        found = [f for _, f in cache.values() if f is not None]
-        found.sort(key=lambda f: (-f[1], f[0].dashboard_id))
-        return [model for model, _ in found]
+        found = [
+            (path, key[1], model) for path, (key, model) in cache.items() if model is not None
+        ]
+        found.sort(key=lambda f: (-f[1], f[2].dashboard_id))
+        return [(path, model) for path, _, model in found]
 
     def delete_dashboard(self, user_id: str, dashboard_id: str) -> bool:
         self._check_writable()
@@ -253,6 +287,11 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             (self.path / f"{dashboard_id}.json").unlink(missing_ok=True)
             self._history_path(dashboard_id).unlink(missing_ok=True)
         return True
+
+    def _keeps_history(self, dashboard_id: str) -> bool:
+        if self.read_only or not _SAFE_ID.match(dashboard_id):
+            return False
+        return self.create or self.path.is_dir()
 
     def _history_path(self, dashboard_id: str) -> Path:
         return self.path / _HISTORY_DIR / f"{dashboard_id}.jsonl"
@@ -276,9 +315,9 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         return records
 
     def append_history(self, dashboard_id: str, record: dict) -> None:
-        if self.read_only or not _SAFE_ID.match(dashboard_id):
+        if not self._keeps_history(dashboard_id):
             return
-        line = json.dumps(record, ensure_ascii=False) + "\n"
+        line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
         with self._locked():
             if not (self.path / f"{dashboard_id}.json").exists():
                 return
@@ -288,13 +327,13 @@ class JSONFolderDashboardStore(BaseDashboardStore):
                 f.write(line)
 
     def replace_history(self, dashboard_id: str, records: list[dict]) -> None:
-        if self.read_only or not _SAFE_ID.match(dashboard_id):
+        if not self._keeps_history(dashboard_id):
             return
         with self._locked():
             self._write_history(dashboard_id, records)
 
     def rewrite_history(self, dashboard_id, rewrite):
-        if self.read_only or not _SAFE_ID.match(dashboard_id):
+        if not self._keeps_history(dashboard_id):
             return rewrite(self.load_history(dashboard_id))
         with self._locked():
             records = self.load_history(dashboard_id)
@@ -312,7 +351,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
             for record in records:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                f.write(json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n")
         try:
             _replace(tmp, target)
         except OSError:
@@ -321,7 +360,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             raise
 
     def delete_history(self, dashboard_id: str) -> None:
-        if self.read_only or not _SAFE_ID.match(dashboard_id):
+        if not self._keeps_history(dashboard_id):
             return
         with self._locked():
             self._history_path(dashboard_id).unlink(missing_ok=True)
@@ -429,16 +468,28 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def _check_writable(self) -> None:
         if self.read_only:
             raise _ReadOnlyError("Dashboards are read-only on this server.")
+        if not self.create and not self.path.is_dir():
+            raise _MissingFolderError(f"The dashboard folder {self.path} does not exist.")
 
-    def _parse(
-        self, path: Path, mtime: int, size: int | None = None
-    ) -> tuple[DashboardModel, int] | None:
-        """Parse one file, returning the model and its mtime, or None if unusable.
+    def parse_file(self, path: str | Path) -> DashboardModel | None:
+        """Parse one dashboard file, or return None if it cannot be used.
+
+        A file that is malformed, holds another dashboard id than its name or
+        was left empty by a crashed writer is logged once with its path and
+        the reason. The model is a private copy, not shared with the cache of
+        :meth:`scan`. Raises ``OSError`` if the file cannot be read.
+        """
+        path = Path(path)
+        return self._parse(path, path.stat())
+
+    def _parse(self, path: Path, stat: os.stat_result) -> DashboardModel | None:
+        """Parse one file whose *stat* was just read.
 
         Raises ``OSError`` if the file cannot be read, so callers do not cache
         what may be a passing failure.
         """
-        if size == 0:
+        mtime = stat.st_mtime_ns
+        if stat.st_size == 0:
             # Only seen while another process claims an id without hard links,
             # unless that process died before filling the file in.
             if time.time_ns() - mtime > _STALE_RESERVATION_NS:
@@ -511,7 +562,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
                 path.stem,
             )
             return None
-        return model, mtime
+        return model
 
     @staticmethod
     def _fields_on_disk(path: Path) -> dict:
@@ -538,7 +589,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         target = self.path / f"{model.dashboard_id}.json"
         handle, tmp = tempfile.mkstemp(dir=self.path, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
-            json.dump(model.to_dict(), f, indent=2, ensure_ascii=False)
+            json.dump(model.to_dict(), f, indent=2, ensure_ascii=False, sort_keys=True)
             f.write("\n")
             f.flush()
             os.fsync(f.fileno())
