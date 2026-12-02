@@ -74,14 +74,14 @@ To ship a fixed set of dashboards, open the folder read-only:
 store = JSONFolderAssetStore("dashboards", read_only=True)
 ```
 
-Writes then raise `PermissionError` (also a `AssetStoreError`, see below),
+Writes then raise `PermissionError` (also an `AssetStoreError`, see below),
 and nobody can administer a dashboard, so the editor offers no way to modify,
 rename, share or delete one.
 
 Files are written atomically. Several server processes can share one folder:
 creating a dashboard claims its id exclusively, so two users creating a
 dashboard with the same title at the same moment get `sales` and `sales-2`, and
-saving refuses (with a `AssetStoreError`) to replace a file that belongs to
+saving refuses (with an `AssetStoreError`) to replace a file that belongs to
 another user, which also covers ids that differ only in case on a
 case-insensitive file system. Saves, renames and permission changes hold an
 advisory lock on the folder (on Windows, on a `.flowdash.lock` file inside it)
@@ -103,7 +103,7 @@ shows only what changed.
 
 Pass `create=False` for a folder the store must never create, for example one
 that another process provisions per user. While it is missing the store lists
-no dashboards and writes raise a `AssetStoreError` naming the folder.
+no dashboards and writes raise an `AssetStoreError` naming the folder.
 
 To serve dashboards from several folders, say a read-only folder shared by a
 team and one per user, implement a store that delegates to one
@@ -283,7 +283,7 @@ contents, so it is not saved, exported or compared. A custom store that leaves i
 
 ### Chats
 
-A chat is a `AssetModel` with `kind="chat"`; every other dashboard has
+A chat is an `AssetModel` with `kind="chat"`; every other dashboard has
 `kind="dashboard"`, the default. `store.create_asset(user_id, title,
 kind="chat")` creates one. Chats are private to their owner: no permission,
 sharing rule or `default_allow` lets anyone else open them, admins included,
@@ -388,7 +388,7 @@ Every stored dashboard has a `revision`, a number the store increments on each
 save. A model loaded from a store carries the revision it was loaded at, and
 `save_asset` only writes it if that is still the stored revision. Otherwise
 another session saved the dashboard in the meantime, and the store raises
-`AssetConflictError` (a `AssetStoreError`) without writing anything.
+`AssetConflictError` (an `AssetStoreError`) without writing anything.
 The check and the write are one atomic step in every built-in store, also when
 several server processes share a SQLite database or a JSON folder. On success
 the store sets `dashboard.revision` to the new revision, so the same model can
@@ -529,4 +529,4 @@ Undo restores the dashboard's turns and node origins as they were at that versio
 
 The store keeps the history of each dashboard, so undo reaches edits of earlier sessions. When a dashboard is opened, undo steps back along the edits that made it as saved, never into edits that were undone or that a session made but did not save, also after an upgrade that changes how the dashboard's YAML reads. Undo waits while the assistant is working on a request. The history holds the dashboard YAML as its author saw it; when another person loads it, nodes they may not use are shown as restricted stand-ins, as in the YAML they download. Opening the assistant's drawer loads the stored history, so its History view lists the versions of earlier sessions right after a reload; when the dashboard reads differently from the latest stored version, e.g. because it was changed outside the editor, the dashboard as opened becomes a version then. Retention drops the oldest versions past `FlowDash.history_limit` (500 by default), those older than `FlowDash.history_max_days` (90 by default) and the oldest ones past about `FlowDash.history_max_bytes` of YAML (16 MB by default, always keeping the latest) when the history is first used after opening a dashboard, and a long session keeps the content of only about as many versions in memory; deleting a dashboard deletes its history. `history=False` turns it all off. In a `FlowDashApp`, set these through `editor_options`.
 
-`AssetStore` keeps the history in a `asset_history` table, which it adds to existing databases on open; `JSONFolderAssetStore` keeps one JSON Lines file per dashboard in a `.history` folder inside the dashboards folder, which you may want to leave out of version control; `MemoryAssetStore` keeps it in memory. The stored history starts with a `{"flowdash_history": 1}` record naming its format version, followed by panel-agents events (`ARTIFACT_PUBLISHED` per version, with the full YAML, and the runs around them) and a `FLOWDASH_SAVED` record per save; a release that finds a newer format version neither shows nor extends that history. A custom store keeps it by implementing `load_history`, `append_history`, `replace_history` and `delete_history`, overriding `rewrite_history` to read and write in one transaction when several sessions share it, and dropping the history in `delete_dashboard`; without them undo still works within a session. `editor.edit_history.state` is the panel-agents `RunState` holding the versions, for showing them in an `ArtifactView` or sharing with your own `AgentRunner`.
+`AssetStore` keeps the history in an `asset_history` table, which it adds to existing databases on open; `JSONFolderAssetStore` keeps one JSON Lines file per dashboard in a `.history` folder inside the dashboards folder, which you may want to leave out of version control; `MemoryAssetStore` keeps it in memory. The stored history starts with a `{"flowdash_history": 1}` record naming its format version, followed by panel-agents events (`ARTIFACT_PUBLISHED` per version, with the full YAML, and the runs around them) and a `FLOWDASH_SAVED` record per save; a release that finds a newer format version neither shows nor extends that history. A custom store keeps it by implementing `load_history`, `append_history`, `replace_history` and `delete_history`, overriding `rewrite_history` to read and write in one transaction when several sessions share it, and dropping the history in `delete_asset`; without them undo still works within a session. `editor.edit_history.state` is the panel-agents `RunState` holding the versions, for showing them in an `ArtifactView` or sharing with your own `AgentRunner`.

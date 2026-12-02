@@ -163,11 +163,11 @@ class JSONFolderAssetStore(BaseAssetStore):
     create
         Create the folder if it is missing. With False the store never
         creates it: while it is missing the store lists no dashboards and
-        writes raise a ``AssetStoreError`` (also a ``FileNotFoundError``)
+        writes raise an ``AssetStoreError`` (also a ``FileNotFoundError``)
         naming the folder.
     read_only
         Serve the dashboards without allowing changes. Writes raise
-        ``PermissionError`` (also a ``AssetStoreError``) and nobody may
+        ``PermissionError`` (also an ``AssetStoreError``) and nobody may
         edit or administer a dashboard, so the editor offers no way to modify,
         rename, share or delete one.
     """

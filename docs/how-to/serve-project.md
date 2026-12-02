@@ -16,7 +16,7 @@ This:
 1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
-4. Creates a `AssetStore` at `my_project/assets.db`
+4. Creates an `AssetStore` at `my_project/assets.db`
 5. Serves the app on `http://0.0.0.0:5006`
 
 The landing page lists the saved dashboards you can open as cards, each with a
