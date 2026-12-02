@@ -43,6 +43,7 @@ def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=Non
         "/admin": factory,
         "/admin/[^/]+": factory,
         "/asset/[^/]+": factory,
+        "/dash/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
 
@@ -399,6 +400,28 @@ def test_someone_who_is_not_an_admin_cannot_open_the_dashboards_section(page, tm
     _serve(page, tmp_path, suffix="/admin/assets", admin=False, store=store)
     expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.get_by_text("Secret plans")).to_have_count(0)
+
+
+def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_path):
+    store, (dash,) = _dashboards(("ana", "Fleet"))
+    chat = store.create_asset("ana", "Wind question", kind="chat")
+    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    assert urlparse(page.url).path == "/admin/assets"
+    expect(_row(page, dash)).to_be_visible()
+    expect(_row(page, chat)).to_have_count(0)
+    page.locator(".kind-filter").get_by_role("combobox").click()
+    page.get_by_role("option", name="Chats").click()
+    expect(_row(page, chat)).to_be_visible()
+    expect(_row(page, dash)).to_have_count(0)
+
+
+def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path):
+    store, (dash,) = _dashboards((getpass.getuser(), "Fleet"))
+    _serve(page, tmp_path, suffix=f"/dash/{dash.asset_id}", store=store)
+    expect(page).to_have_url(
+        f"{urlparse(page.url).scheme}://{urlparse(page.url).netloc}/asset/{dash.asset_id}"
+    )
+    expect(page.get_by_text("Fleet").first).to_be_visible()
 
 
 PHONE = 390
