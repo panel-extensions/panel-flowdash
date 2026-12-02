@@ -282,8 +282,8 @@ class TestSections:
             "ai",
             "permissions",
             "mcp",
+            "assets",
             "components",
-            "dashboards",
             "sources",
             "limits",
         ]

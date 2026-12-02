@@ -329,9 +329,9 @@ class TestAdmin:
         dash = store.create_asset("ana", "Fleet")
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         assert [r.id for r in view._rows] == [dash.asset_id]
-        view.chats = True
+        view.kind = "all"
         assert {r.id for r in view._rows} == {dash.asset_id, chat.asset_id}
         row = next(r for r in view._rows if r.id == chat.asset_id)
         assert view._menu_items(row) == []
@@ -341,7 +341,7 @@ class TestAdmin:
         store = MemoryAssetStore()
         chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         before = store._load_any(chat.asset_id).permission
         view.share([chat.asset_id], "names", ["bo"])
         assert store._load_any(chat.asset_id).permission == before

@@ -27,6 +27,7 @@ from panel_flowdash.admin.access import (
     shared_password_sign_in,
     show_admin_link,
 )
+from panel_flowdash.admin.assets import OLD_SECTION_NAMES
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage
 from panel_flowdash.admin.sections import (
     FontLoader,
@@ -1425,7 +1426,8 @@ class FlowDashApp(Viewer):
 
     def _hidden_admin_sections(self) -> set[str]:
         """Return admin section names omitted from ``/admin`` navigation."""
-        return set(self.admin_hidden_sections) | set(self.admin_section_redirects)
+        names = set(self.admin_hidden_sections) | set(self.admin_section_redirects)
+        return {OLD_SECTION_NAMES.get(name, name) for name in names}
 
     def _allowed_stdio_commands(self) -> tuple[tuple[str, ...], ...]:
         """Return the allowlisted argv prefixes for file/UI stdio MCP servers."""
@@ -2915,6 +2917,9 @@ class FlowDashApp(Viewer):
             # Redirects match exact /admin/<section> paths (with trailing slash stripped).
             section = pathname[len(ADMIN_ROUTE) :].strip("/")
             redirect = self.admin_section_redirects.get(section)
+            if redirect is None and section in OLD_SECTION_NAMES:
+                redirect = self.admin_section_redirects.get(OLD_SECTION_NAMES[section])
+                redirect = redirect or f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}"
             if redirect:
                 self._navigate_url(redirect)
                 return

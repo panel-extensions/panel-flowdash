@@ -327,7 +327,7 @@ class TestNamespacedAdmins:
         assert people[ME]["role"] == "Admin"
         assert "alice" not in people
         assert not any(":" in name for name in people)
-        dashboards = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        dashboards = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         assert {ME, "alice"} <= set(dashboards._known_people())
 
 
@@ -437,7 +437,7 @@ class TestDownloadYaml:
         store = MemoryAssetStore()
         theirs = store.create_asset("ana", "Theirs")
         app = _app(tmp_path, f"general:\n  admins: [local:{ME}]\n", store=store)
-        view = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         sent = []
         app._downloader.transfer = lambda **_kw: sent.append(app._downloader.filename)
         view.select(theirs.asset_id)
@@ -457,7 +457,7 @@ class TestDownloadYaml:
         store = MemoryAssetStore()
         theirs = store.create_asset("ana", "Theirs")
         app = _app(tmp_path, f"general:\n  admins: [local:{ME}]\n", store=store)
-        view = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         app._downloader.transfer = lambda **_kw: pytest.fail("downloaded")
         view.ask("download", [theirs.asset_id])
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [local:someone-else]\n")

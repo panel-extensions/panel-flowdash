@@ -309,7 +309,7 @@ def _row(page, model):
 
 def test_bulk_delete_asks_first_and_deletes_for_everyone(page, tmp_path):
     store, (a, b, keep) = _dashboards(("ana", "Fleet"), ("bo", "Old ops"), ("cy", "Keep"))
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     for model in (a, b):
         _row(page, model).locator("input[type=checkbox]").check()
     bulk = page.locator(".flowdash-admin-bulk")
@@ -317,17 +317,17 @@ def test_bulk_delete_asks_first_and_deletes_for_everyone(page, tmp_path):
 
     bulk.get_by_role("button", name="Delete").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog).to_contain_text("Delete 2 dashboards?")
+    expect(dialog).to_contain_text("Delete 2 assets?")
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_be_hidden()
     assert len(store._all_assets()) == 3
 
     bulk.get_by_role("button", name="Delete").click()
-    dialog.get_by_role("button", name="Delete 2 dashboards").click()
+    dialog.get_by_role("button", name="Delete 2 assets").click()
     expect(_row(page, a)).to_have_count(0)
     expect(_row(page, keep)).to_be_visible()
     assert [m.asset_id for m in store._all_assets()] == [keep.asset_id]
-    expect(page.locator(".flowdash-admin-dashboards-section")).to_contain_text(
+    expect(page.locator(".flowdash-admin-assets-section")).to_contain_text(
         f"{getpass.getuser()} deleted"
     )
 
@@ -339,7 +339,7 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
             model.asset_id,
             {"type": "ARTIFACT_PUBLISHED", "value": "x", "metadata": {"version_id": f"v{i}"}},
         )
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     row = _row(page, model)
     expect(row).to_contain_text("ana")
     row.locator("input[type=checkbox]").check()
@@ -363,17 +363,17 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
 
 def test_download_yaml_asks_first_and_is_logged(page, tmp_path):
     store, (model,) = _dashboards(("ana", "Fleet"))
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     _row(page, model).locator("input[type=checkbox]").check()
     bulk = page.locator(".flowdash-admin-bulk")
 
     bulk.get_by_role("button", name="Download YAML").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog).to_contain_text("Download 1 dashboard as YAML?")
+    expect(dialog).to_contain_text("Download 1 asset as YAML?")
     expect(dialog).to_contain_text("admin log")
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_be_hidden()
-    section = page.locator(".flowdash-admin-dashboards-section")
+    section = page.locator(".flowdash-admin-assets-section")
     expect(section).not_to_contain_text("downloaded")
 
     bulk.get_by_role("button", name="Download YAML").click()
@@ -396,7 +396,7 @@ def test_without_sign_in_admin_is_refused_to_a_proxied_visitor(page, tmp_path):
 def test_someone_who_is_not_an_admin_cannot_open_the_dashboards_section(page, tmp_path):
     store, _models = _dashboards(("ana", "Secret plans"))
     (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [someone-else]\n")
-    _serve(page, tmp_path, suffix="/admin/dashboards", admin=False, store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", admin=False, store=store)
     expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.get_by_text("Secret plans")).to_have_count(0)
 

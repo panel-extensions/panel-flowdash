@@ -12,6 +12,7 @@ from panel_flowdash import project as project_module, register
 from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
+    CHAT_KIND,
     AssetItem,
     AssetModel,
     AssetStore,
@@ -253,7 +254,7 @@ class TestNonAdmins:
         theirs = _dashboard(store, "ana", "Theirs")
         app = _app(tmp_path, store=store)
         components = _section(app, "components")
-        dashboards = _section(app, "dashboards")
+        dashboards = _section(app, "assets")
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [someone-else]\n")
         assert not app._still_admin()
         assert not components.set_enabled(IMAGE, False)
@@ -294,7 +295,7 @@ class TestDashboards:
         store.set_permission(theirs.asset_id, Permission(allow_groups=frozenset({"ops"})))
         _history(store, mine.asset_id, 3, by="ana")
         app = _app(tmp_path, "components:\n  T/image: {enabled: false}\n", store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         rows = {r.id: r for r in view._rows}
         row = rows[mine.asset_id]
         assert (row.versions, row.edited_by, row.access) == (3, "ana", ("Everyone",))
@@ -315,7 +316,7 @@ class TestDashboards:
         ledger = app._usage_ledger()
         ledger.opened(old.asset_id, dt.datetime.now(dt.UTC) - dt.timedelta(days=120))
         ledger.opened(fresh.asset_id)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         view.refresh()
         view.filter = "stale"
         assert [r.id for r in view.visible()] == [old.asset_id]
@@ -327,11 +328,11 @@ class TestDashboards:
         keep = _dashboard(store, ME, "Keep")
         _history(store, a.asset_id, 2)
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         view.select(a.asset_id)
         view.select(b.asset_id)
         view.ask("delete")
-        assert view._dialog.open and "Delete 2 dashboards" in view._confirm.label
+        assert view._dialog.open and "Delete 2 assets" in view._confirm.label
         view.cancel()
         assert len(store._all_assets()) == 3
         view.ask("delete")
@@ -348,7 +349,7 @@ class TestDashboards:
         store = MemoryAssetStore()
         home = _dashboard(store, ME, "Home")
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         assert view.make_home(home.asset_id)
         assert load_project(tmp_path / PROJECT_FILE).get("general")["home_dashboard"] == (
             home.asset_id
@@ -361,7 +362,7 @@ class TestDashboards:
         model = _dashboard(store, "ana", "A")
         _history(store, model.asset_id, 10)
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         view.ask("prune", [model.asset_id])
         view._keep_input.value = 3
         assert view.confirm()
@@ -373,7 +374,7 @@ class TestDashboards:
         store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A")
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         view.ask("owner", [model.asset_id])
         view._owner_input.value = "bo"
         assert view.confirm()
@@ -390,7 +391,7 @@ class TestDashboards:
         model = _dashboard(store, "ana", "A")
         store.set_permission(model.asset_id, Permission(allow_edit_users=frozenset({"cy"})))
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         assert view.share([model.asset_id], "names", ["ops", "dee"])
         permission = store._load_any(model.asset_id).permission
         assert permission.allow_edit_users == {"cy"}
@@ -405,7 +406,7 @@ class TestDashboards:
         a = _dashboard(store, "ana", "A", NUMBER)
         b = _dashboard(store, "bo", "B")
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         sent = []
         app._downloader.transfer = lambda **_kw: sent.append(
             (app._downloader.filename, app._downloader.callback())
@@ -414,14 +415,14 @@ class TestDashboards:
         assert sent[-1][0].endswith(".yaml") and "T/number" in sent[-1][1].getvalue()
         assert view.download([a.asset_id, b.asset_id])
         name, payload = sent[-1]
-        assert name == "dashboards.zip"
+        assert name == "assets.zip"
         assert len(zipfile.ZipFile(io.BytesIO(payload.getvalue())).namelist()) == 2
 
     def test_duplicate_and_open_from_the_row_menu(self, sections, tmp_path):
         store = MemoryAssetStore()
         model = _dashboard(store, "ana", "A", NUMBER)
         app = _app(tmp_path, store=store)
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         copy_id = view.duplicate(model.asset_id)
         copy = store._load_any(copy_id)
         assert copy.title == "A copy" and copy.owner == app._user_id
@@ -440,7 +441,7 @@ class TestDashboards:
         app = _app(
             tmp_path, store=store, home_dashboard="x", settings_sources={"home_dashboard": "-x"}
         )
-        view = _section(app, "dashboards")
+        view = _section(app, "assets")
         assert view._menu_items(view._rows[0])[-1]["disabled"]
         assert not view.make_home(model.asset_id)
 
@@ -475,7 +476,7 @@ def test_dashboard_items_render(sections, tmp_path):
     model = AssetModel(asset_id="d", user_id=ME, title="T")
     store = MemoryAssetStore({"d": model})
     app = _app(tmp_path, store=store)
-    view = _section(app, "dashboards")
+    view = _section(app, "assets")
     assert view._table._rows.objects
 
 
@@ -579,3 +580,24 @@ def test_opens_are_written_in_batches(tmp_path, monkeypatch):
     monkeypatch.setattr(ai, "OPENS_FLUSH_SECONDS", 0)
     ledger.opened("c")
     assert len(writes) == 2
+
+
+class TestAssetsSection:
+    def test_the_kind_filter_lists_dashboards_chats_or_both(self, tmp_path):
+        store = MemoryAssetStore()
+        dash = store.create_asset("ana", "Fleet")
+        chat = store.create_asset("ana", "Q", kind=CHAT_KIND)
+        view = _section(_app(tmp_path, store=store), "assets")
+        assert [r.id for r in view._rows] == [dash.asset_id]
+        view.kind = CHAT_KIND
+        assert [r.id for r in view._rows] == [chat.asset_id]
+        view.kind = "all"
+        assert {r.id for r in view._rows} == {dash.asset_id, chat.asset_id}
+
+    def test_the_old_section_name_opens_assets(self, tmp_path):
+        page = _app(tmp_path)._admin_view(f"{ADMIN_ROUTE}/dashboards")
+        assert page.section == "assets"
+
+    def test_hiding_the_old_section_name_hides_assets(self, tmp_path):
+        app = _app(tmp_path, admin_hidden_sections=["dashboards"])
+        assert "assets" not in app._admin_view(ADMIN_ROUTE).sections
