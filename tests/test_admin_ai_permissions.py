@@ -184,7 +184,7 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         stored = encrypt_secret(SECRET)
         text = (
             "ai:\n  providers:\n    openai:\n      api_key: {encrypted: "
-            f"{stored['encrypted']}, key_id: {stored['key_id']}}}\n"
+            f"{stored['encrypted']!r}, key_id: {stored['key_id']!r}}}\n"
             "  models:\n    - id: openai:gpt-6\n"
         )
         app = _app(tmp_path, text)
@@ -825,7 +825,7 @@ class TestStoredSecretsWithSignIn:
         app = _app(
             tmp_path,
             "ai:\n  models:\n    - id: openrouter:ibm/granite\n  providers:\n    openrouter:\n"
-            f"      api_key: {{encrypted: {stored['encrypted']}, key_id: {stored['key_id']}}}\n",
+            f"      api_key: {{encrypted: {stored['encrypted']!r}, key_id: {stored['key_id']!r}}}\n",
         )
         assert describe_secret(stored).usable
         view = _section(app, "ai")
