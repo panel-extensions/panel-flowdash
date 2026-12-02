@@ -346,9 +346,10 @@ class ControlsBar(Viewer):
             align_items=_ROW_ALIGN,
             flex_wrap="wrap",
             gap=_ROW_GAP,
-            # Widgets keep a 10px margin of their own, so the outlines start
-            # where the tiles do.
-            margin=(4, 16, 0, 0),
+            # Widgets keep a 10px side margin of their own, so the outlines
+            # start where the tiles do, and Material UI reserves the rest of
+            # the floating label's room above their top margin.
+            margin=(0, 16, 0, 0),
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-controls-bar", f"fd-area-top-{self._uid}"],
