@@ -571,7 +571,7 @@ class AppShell:
     def _on_rail_click(self, item):
         if not isinstance(item, dict):
             return
-        if "items" in item:
+        if "menu" in item:
             # The destination opens its menu: fetch the section's items as it opens.
             if self._section_by_id(item["key"]) is not None:
                 self.refresh(item["key"])
@@ -697,8 +697,7 @@ class AppShell:
         for label, keys in _RAIL_SECTIONS:
             members = [e for e in entries if e["key"] in keys]
             if members:
-                items.append({"key": f"section-{label.lower()}", "section": label})
-                items.extend(members)
+                items.append({"key": f"section-{label.lower()}", "label": label, "items": members})
         items.append(None)
         items.extend(e for e in entries if e["key"] in bottom)
         return items
@@ -707,12 +706,25 @@ class AppShell:
     def _rail_entry(cls, item: dict) -> dict:
         entry = dict(item)
         if "items" in entry:
-            entry["items"] = [None if i is None else cls._rail_entry(i) for i in entry["items"]]
+            entry["menu"] = [None if i is None else cls._rail_entry(i) for i in entry.pop("items")]
         if "href" in entry:
             entry.update(target="_blank", selectable=False)
         elif "section_action" in entry:
             entry["selectable"] = False
         return entry
+
+    def _rail_index(self, key: str) -> int | tuple[int, int] | None:
+        """Return the NavigationRail index of a destination, a path if it is in a section."""
+        for i, item in enumerate(self.rail.items):
+            if item is None:
+                continue
+            if item.get("key") == key:
+                return i
+            if "menu" not in item:
+                for j, child in enumerate(item.get("items", [])):
+                    if child is not None and child.get("key") == key:
+                        return (i, j)
+        return None
 
     def _nav_list_active(self, active: str) -> tuple[int, ...] | None:
         candidates: list[tuple[str, tuple[int, ...]]] = []
@@ -743,14 +755,7 @@ class AppShell:
 
     def _mark_active(self):
         active = self._active()
-        rail_active = next(
-            (
-                i
-                for i, item in enumerate(self.rail.items)
-                if item is not None and item.get("key") == active
-            ),
-            None,
-        )
+        rail_active = self._rail_index(active)
         if self.rail.active != rail_active:
             self.rail.active = rail_active
         nav_active = self._nav_list_active(active)
