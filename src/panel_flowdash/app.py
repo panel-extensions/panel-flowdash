@@ -899,6 +899,7 @@ class FlowDashApp(Viewer):
         self._build_dialog()
         self._build_unsaved_dialog()
         self._build_share_dialog()
+        self._overlay = pn.Column(margin=0, sizing_mode="stretch_width")
         # Not in the page header: outside the rail variant the header is
         # primary-coloured and gives its children an inverted palette.
         shared_dialog = page_dialog()
@@ -1304,6 +1305,19 @@ class FlowDashApp(Viewer):
     def editor(self) -> FlowDash | None:
         """The session's dashboard editor, None until the app has built it."""
         return getattr(self, "_editor", None)
+
+    @property
+    def overlay(self) -> pn.Column:
+        """A layout for overlays an embedder adds, such as their own dialogs.
+
+        Laid out beside the main content of every page, in the page's palette
+        rather than the header's, so a `pmui.Dialog` appended here opens over
+        the page and follows the light and dark theme. Unlike `page_dialog()`,
+        whose content components replace, what is appended here stays across
+        navigation and keeps its own state. Content that is not modal, such as
+        a banner, appears at the bottom of the page's main area.
+        """
+        return self._overlay
 
     @property
     def identity(self) -> Identity | None:
@@ -1752,6 +1766,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
 
@@ -2453,6 +2468,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
             return
@@ -2484,6 +2500,7 @@ class FlowDashApp(Viewer):
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
+            self._overlay,
         ]
         self._note_opened(dashboard_id)
         self._ask_pending_question(dashboard_id)
@@ -2544,6 +2561,7 @@ class FlowDashApp(Viewer):
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
+            self._overlay,
         ]
         if ask:
             self._start_asking("blank")
@@ -2633,6 +2651,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
         return True
@@ -2838,7 +2857,8 @@ class FlowDashApp(Viewer):
                 alert_pane(
                     f"**Access is denied.** {escape_markdown(self._permissions_error)}",
                     alert_type="danger",
-                )
+                ),
+                self._overlay,
             ]
             return
 
@@ -2863,6 +2883,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
             return
@@ -2882,6 +2903,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             return
 
@@ -2902,6 +2924,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 self._shell.sync(pathname)
@@ -2941,6 +2964,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 self._shell.sync(pathname, search)
@@ -2952,6 +2976,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 main[0] = self._nav_content(main[0])

@@ -1223,3 +1223,52 @@ class TestActionKey:
         app._refresh_sidebar_dashboards()
         _click_menu_bar(app, "Dash A", "Clone")
         assert app.duplicated == [(dash.dashboard_id, "Dash A")]
+
+
+class TestOverlay:
+    """`FlowDashApp.overlay` holds an embedder's components on every page."""
+
+    def test_the_overlay_exists_without_a_served_document(self, tmp_path):
+        assert pn.state.curdoc is None
+        app = FlowDashApp(project_dir=tmp_path, store=DashboardStore(tmp_path / "test.db"))
+        dialog = pmui.Dialog("About", open=False)
+        app.overlay.append(dialog)
+        assert list(app.overlay) == [dialog]
+        assert app.overlay not in app._page_dialogs
+
+    async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
+        dashboard = _dashboard(app, "Plant", "Analytics/chart")
+        dialog = pmui.Dialog("About", open=False)
+        app.overlay.append(dialog)
+        paths = (
+            "/",
+            LAUNCHER_ROUTE,
+            f"{DASH_ROUTE_PREFIX}{dashboard.dashboard_id}",
+            "/admin",
+            "/Analytics/page",
+            "/no/such/page",
+        )
+        for path in paths:
+            dialog.open = True
+            await _goto(app, path)
+            assert app.overlay in list(app._page.main), path
+            assert app.overlay[0] is dialog and dialog.open, path
+
+    async def test_a_new_dashboard_lays_out_the_overlay(self, app):
+        app.overlay.append(pmui.Dialog("About", open=False))
+        app._create_new_dashboard("Fresh")
+        assert app.overlay in list(app._page.main)
+
+    async def test_the_access_denied_page_lays_out_the_overlay(self, app):
+        app.overlay.append(pmui.Dialog("Sign in", open=True))
+        app._permissions_error = "Permissions could not be read."
+        await _goto(app, "/")
+        assert "Access is denied" in app._page.main[0].object
+        assert app.overlay in list(app._page.main)
+
+    async def test_the_loading_screen_lays_out_the_overlay(self, app):
+        app._loading_screen = partial(FlowDashApp._loading_screen, app, delay=0)
+        async with app._loading_screen():
+            await asyncio.sleep(0.05)
+            assert _shows_progress(app)
+            assert app.overlay in list(app._page.main)
