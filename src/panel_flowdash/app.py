@@ -60,6 +60,7 @@ from panel_flowdash.dashboard_store import (
     may_view,
 )
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.favicon import page_icons
 from panel_flowdash.home import (
     HOME_ASK,
     HOME_BROWSE,
@@ -676,7 +677,9 @@ class FlowDashApp(Viewer):
         default={},
         doc="""
         Extra keyword arguments passed through to the underlying
-        `panel_material_ui.Page`, overriding the app's own defaults.""",
+        `panel_material_ui.Page`, overriding the app's own defaults.
+        ``favicon`` and ``apple_touch_icon`` set the page's icons; without
+        them both are generated from ``logo``, if there is one.""",
     )
 
     project_dir = param.Path(doc="Path to the project directory.")
@@ -952,6 +955,15 @@ class FlowDashApp(Viewer):
         theme_config = _merged(page_kwargs["theme_config"], self.page_options.get("theme_config"))
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
+        icons = page_icons(
+            page_kwargs.pop("favicon", None),
+            page_kwargs.pop("apple_touch_icon", None),
+            page_kwargs.get("logo"),
+        )
+        if icons.favicon:
+            page_kwargs["favicon"] = icons.favicon
+        if icons.apple_touch_icon:
+            page_kwargs["meta_apple_touch_icon"] = icons.apple_touch_icon
         if self._shell is None and self._agent_session is not None:
             page_kwargs["header"] = [
                 *page_kwargs.get("header", []),
@@ -1095,6 +1107,13 @@ class FlowDashApp(Viewer):
         for name in ("logo", "dark_theme"):
             if name in self._project_page_options and name not in self.page_options:
                 updates[name] = self._project_page_options[name]
+        options = {**self._project_page_options, **self.page_options}
+        icons = page_icons(
+            options.get("favicon"), options.get("apple_touch_icon"), options.get("logo")
+        )
+        updates["favicon"] = icons.favicon
+        with param.edit_constant(page.meta):
+            page.meta.apple_touch_icon = icons.apple_touch_icon
         following = not self._explicit_color_scheme()
         if not following:
             self._color_scheme.following = False

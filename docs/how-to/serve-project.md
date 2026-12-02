@@ -383,7 +383,7 @@ project at its home page; a link to any other page still opens that page.
 It walks through
 Welcome, Data (the served data folder, or the data sources an extension
 such as Lumen adds), AI (a provider, its key and a model), Theme (colour,
-title and logo), People (admins, `admin_groups` and `default_allow`) and
+title, logo and favicon), People (admins, `admin_groups` and `default_allow`) and
 Review. Review shows what will be written to `flowdash.yaml`, line by line,
 and nothing is written until you click Finish there; Cancel or Skip setup
 leaves the file as it was. Each step can be skipped, and the wizard can be

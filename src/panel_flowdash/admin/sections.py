@@ -8,7 +8,9 @@ admin view shows the setting locked.
 
 from __future__ import annotations
 
+import base64
 import html
+import io
 import typing as t
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -33,6 +35,7 @@ from panel_flowdash.admin.form import (
     current_section,
     settings_loader,
 )
+from panel_flowdash.favicon import image_uri, page_icons, write_favicon
 from panel_flowdash.history import BURST_SECONDS, HISTORY_MAX_BYTES
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -290,10 +293,13 @@ def resolve_logo(value: str, directory: Path | None) -> str | None:
     return str(path) if path.is_relative_to(root) else None
 
 
-def _check_logo(value: str, section) -> str | None:
-    if resolve_logo(value, _project_directory(section.project)) is None:
-        return "`logo` is an http(s) URL or the path of a file inside the project directory."
-    return None
+def _check_image(key: str) -> Callable[[str, t.Any], str | None]:
+    def check(value: str, section) -> str | None:
+        if resolve_logo(value, _project_directory(section.project)) is None:
+            return f"`{key}` is an http(s) URL or the path of a file inside the project directory."
+        return None
+
+    return check
 
 
 THEME_GROUPS = (
@@ -368,7 +374,19 @@ THEME_GROUPS = (
                 default=None,
                 allow_none=True,
                 target="page_options.logo",
-                validate=_check_logo,
+                validate=_check_image("logo"),
+            ),
+            Setting(
+                "favicon",
+                "Favicon",
+                "The browser tab's icon: an image URL, or a path relative to the project "
+                "file. Without one, it is made from the logo.",
+                kind="text",
+                unit="favicon.png",
+                default=None,
+                allow_none=True,
+                target="page_options.favicon",
+                validate=_check_image("favicon"),
             ),
         ),
     ),
@@ -418,7 +436,7 @@ def project_overrides(project: Project | None, in_code: Callable[[str], bool]) -
                 continue
             if key == "color_scheme" and value == "system":
                 continue
-            if key == "logo" and value:
+            if key in ("logo", "favicon") and value:
                 value = resolve_logo(value, _project_directory(project))
                 if value is None:
                     continue
@@ -696,6 +714,156 @@ class ThemePreview(Viewer):
 
 
 # ---------------------------------------------------------------------------
+# The favicon
+# ---------------------------------------------------------------------------
+
+_FAVICON_TYPES = (".png", ".svg", ".ico", ".jpg", ".jpeg", ".gif", ".webp")
+
+
+class FaviconTools(Viewer):
+    """The favicon pages will show, with an upload and a "Generate from logo" action.
+
+    Both write the file into the project directory and fill in the form's
+    favicon field, which saving the form then records.
+    """
+
+    def __init__(self, form: SettingsForm):
+        super().__init__()
+        self._form = form
+        self._directory = _project_directory(form.project)
+        self._preview = pn.pane.HTML(
+            "", margin=0, sizing_mode="stretch_width", css_classes=["flowdash-favicon-preview"]
+        )
+        self._upload = pmui.FileInput(
+            label="Upload",
+            accept=",".join(_FAVICON_TYPES),
+            icon="upload_file",
+            variant="outlined",
+            size="small",
+            margin=0,
+        )
+        self._generate = pmui.Button(
+            label="Generate from logo",
+            icon="auto_fix_high",
+            variant="outlined",
+            size="small",
+            margin=0,
+        )
+        self._message = pmui.Typography(
+            "", variant="caption", visible=False, margin=0, sx={"color": "error.main"}
+        )
+        self._upload.param.watch(self._on_upload, "value")
+        self._generate.on_click(self._on_generate)
+        for key in ("favicon", "logo"):
+            form._widgets[key].param.watch(lambda _event: self.refresh(), "value")
+        form.param.watch(lambda _event: self.refresh(), "editable")
+        self._layout = pn.Column(
+            pn.Row(
+                self._preview,
+                self._upload,
+                self._generate,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+            ),
+            self._message,
+            margin=(0, 0, 12, 0),
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-favicon-tools"],
+        )
+        self.refresh()
+
+    def _resolve(self, key: str) -> str | None:
+        value = self._form.values.get(key)
+        return resolve_logo(value, self._directory) if value else None
+
+    def refresh(self):
+        """Show the favicon the form's values give and which actions are possible."""
+        favicon = self._resolve("favicon")
+        logo = self._resolve("logo")
+        icons = page_icons(favicon, None, logo)
+        if favicon:
+            where = "The favicon above."
+        elif icons.favicon:
+            where = "Made from the logo when pages open."
+        else:
+            where = "None set: browsers show Panel's icon."
+        src = image_uri(icons.favicon)
+        image = (
+            f'<img src="{html.escape(src)}" alt="Favicon" width="32" height="32" '
+            'style="object-fit:contain;flex:none">'
+            if src
+            else ""
+        )
+        self._preview.object = (
+            '<div style="display:flex;align-items:center;gap:12px;min-height:32px">'
+            f'{image}<span style="font-size:13px;opacity:.7">{html.escape(where)}</span></div>'
+        )
+        locked = not self._form.editable or "favicon" in self._form.locks
+        self._upload.disabled = locked or self._directory is None
+        self._generate.disabled = locked or self._directory is None or not logo
+
+    def _say(self, message: str):
+        self._message.param.update(object=message, visible=bool(message))
+
+    def _on_upload(self, event):
+        content, name = event.new, self._upload.filename or ""
+        if not content or self._directory is None:
+            return
+        if isinstance(content, str):
+            content = base64.b64decode(content.split(",", 1)[-1])
+        suffix = Path(name).suffix.lower()
+        if suffix not in _FAVICON_TYPES or not _is_image(content, suffix):
+            self._say(f"{name} is not an image; use one of {', '.join(_FAVICON_TYPES)}.")
+            return
+        target = f"favicon{suffix}"
+        try:
+            (self._directory / target).write_bytes(content)
+        except OSError as exc:
+            self._say(f"Could not write {target}: {exc}")
+            return
+        self._say("")
+        self._form._widgets["favicon"].value = target
+
+    def _on_generate(self, _event=None):
+        logo = self._resolve("logo")
+        if not logo or self._directory is None:
+            return
+        if "://" in logo:
+            self._say(
+                "A logo URL is linked as the favicon as it is; only a logo file can be made into one."
+            )
+            return
+        try:
+            name = write_favicon(logo, self._directory)
+        except OSError as exc:
+            self._say(f"Could not write the favicon: {exc}")
+            return
+        if name is None:
+            self._say("Could not read the logo as an image.")
+            return
+        self._say("")
+        self._form._widgets["favicon"].value = name
+
+    def __panel__(self):
+        """Render the favicon and its actions."""
+        return self._layout
+
+
+def _is_image(content: bytes, suffix: str) -> bool:
+    if suffix == ".svg":
+        return b"<svg" in content[:4096]
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(content)) as image:
+            image.verify()
+    except Exception:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------------------
 # Settings views and registration
 # ---------------------------------------------------------------------------
 
@@ -710,7 +878,13 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
     holder: dict[str, SettingsForm] = {}
     preview = ThemePreview(lambda: holder["form"].values if "form" in holder else {}, project)
     form = SettingsForm(
-        project, "theme", THEME_GROUPS, editable=editable, columns=1, aside=preview
+        project,
+        "theme",
+        THEME_GROUPS,
+        editable=editable,
+        columns=1,
+        aside=preview,
+        below={"favicon": FaviconTools},
     )
     holder["form"] = form
     for key in ("primary_color", "font_family", "border_radius", "title"):
