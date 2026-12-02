@@ -368,9 +368,10 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     page.get_by_text("Weekly Summary body").wait_for()
     expect(header.get_by_role("button", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
-    # Active rail button gets the non-transparent pill highlight on its icon.
+    # The active rail destination is marked and gets the tinted pill behind its icon.
+    expect(reports_button).to_have_attribute("aria-current", "page")
     wait_until(
-        lambda: reports_button.locator(".MuiButton-startIcon").evaluate(
+        lambda: reports_button.locator(".pmui-rail-pill").evaluate(
             "el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)'"
         ),
         page,
@@ -410,7 +411,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(reports_button).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     drawer = page.locator(".MuiDrawer-paper.sidebar")
-    expect(drawer.get_by_text("Reports", exact=True)).to_be_visible()
+    expect(drawer.get_by_role("button", name="Reports", exact=True)).to_be_visible()
     expect(
         drawer.locator(".MuiListItemButton-root")
         .filter(has_text="Weekly Summary")
@@ -429,7 +430,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     expect(drawer).to_be_hidden()
 
 
-def test_rail_menu_observer_refreshes_once_after_resizes_and_keyboard(page):
+def test_rail_menu_refreshes_its_section_once_after_resizes_and_keyboard(page):
     store, _ = _store_with("Plant")
     calls = [0]
     apps = []
@@ -454,7 +455,7 @@ def test_rail_menu_observer_refreshes_once_after_resizes_and_keyboard(page):
     reports_button = nav.get_by_role("button", name="Reports", exact=True)
     expect(reports_button).to_be_visible()
 
-    # Cross the 600 px breakpoint three times so the observer re-renders repeatedly.
+    # Cross the 600 px breakpoint three times so the rail and the observer re-render repeatedly.
     for _ in range(3):
         page.set_viewport_size({"width": 390, "height": 844})
         expect(reports_button).to_be_hidden()

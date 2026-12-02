@@ -362,6 +362,14 @@ def _open(app, title="Plant", edit=False):
     return model
 
 
+def _rail_item(app, key):
+    return next(i for i in app._shell.rail.items if i is not None and i["key"] == key)
+
+
+def _rail_keys(app):
+    return [i["key"] for i in app._shell.rail.items if i is not None]
+
+
 class TestAppShell:
     async def test_rail_is_the_default(self, app):
         assert app.nav_variant == "rail"
@@ -388,16 +396,14 @@ class TestAppShell:
         assert items["dashboards"]["path"] == LAUNCHER_ROUTE
         assert items["home"]["path"] == "/"
 
-    async def test_refresh_keeps_the_rail_buttons(self, app):
+    async def test_refresh_keeps_the_rail_items(self, app):
         _open(app)
         app.home_dashboard = "Plant"
         app._shell.refresh()
-        buttons = dict(app._shell._rail_buttons)
-        objects = list(app._shell.rail)
+        items = app._shell.rail.items
         _open(app, "Depot")
         app._refresh_sidebar_dashboards()
-        assert app._shell._rail_buttons == buttons
-        assert list(app._shell.rail) == objects
+        assert app._shell.rail.items is items
 
     async def test_refresh_updates_menu_items_in_place(self, app):
         reports = [SidebarItem(title="Q1", url="/reports/q1")]
@@ -409,20 +415,27 @@ class TestAppShell:
                 items=lambda _ctx: list(reports),
             )
         )
-        buttons = dict(app._shell._rail_buttons)
-        objects = list(app._shell.rail)
+        rail = app._shell.rail
         reports.append(SidebarItem(title="Q2", url="/reports/q2"))
         app.refresh_sections("reports")
-        assert app._shell._rail_buttons == buttons
-        assert list(app._shell.rail) == objects
-        assert [i["label"] for i in buttons["reports"].items] == ["Q1", "Q2"]
+        assert app._shell.rail is rail
+        assert [i["label"] for i in _rail_item(app, "reports")["items"]] == ["Q1", "Q2"]
 
-    async def test_refresh_rebuilds_the_rail_when_its_destinations_change(self, app):
-        buttons = dict(app._shell._rail_buttons)
+    async def test_refresh_updates_the_rail_when_its_destinations_change(self, app):
+        assert _rail_item(app, "dashboards")["path"] == "/"
         _open(app)
         app.home_dashboard = "Plant"
         app._shell.refresh()
-        assert app._shell._rail_buttons["dashboards"] is not buttons["dashboards"]
+        assert _rail_item(app, "dashboards")["path"] == LAUNCHER_ROUTE
+
+    async def test_rail_keeps_admin_and_help_at_the_bottom(self, app):
+        items = app._shell.rail.items
+        help_item = _rail_item(app, "help")
+        assert items[items.index(help_item) - 1] is None
+        assert items.count(None) == 1
+        assert help_item["href"] == DOCS_URL
+        assert help_item["target"] == "_blank"
+        assert help_item["selectable"] is False
 
     @pytest.mark.parametrize(
         ("path", "active"),
@@ -431,8 +444,12 @@ class TestAppShell:
     async def test_active_rail_item(self, app, path, active):
         app._shell.sync(path)
         assert app._shell._active() == active
-        sx = app._shell._rail_buttons[active].sx
-        assert sx["& .MuiButton-startIcon"]["color"] == "primary.text"
+        rail = app._shell.rail
+        assert rail.items[rail.active]["key"] == active
+
+    async def test_no_active_rail_item_off_the_rail(self, app):
+        app._shell.sync("/nowhere")
+        assert app._shell.rail.active is None
 
     async def test_dashboard_crumbs_and_switcher(self, app):
         _open(app, "Depot")
@@ -772,7 +789,7 @@ class TestSidebarSections:
             app.sections = [clashing]
         assert list(app.sections) == before_sections
         assert [i["key"] for i in app._shell.rail_items()] == before_rail_keys
-        assert "dashboards" in app._shell._rail_buttons
+        assert "dashboards" in _rail_keys(app)
 
     async def test_visible_predicate_receives_context_and_hides_section(self, app):
         seen: list[SidebarContext] = []
@@ -795,14 +812,14 @@ class TestSidebarSections:
 
         assert seen and seen[-1].app is app and seen[-1].section == restricted
         assert "catalog" not in [item["key"] for item in app._shell.rail_items()]
-        assert "catalog" not in app._shell._rail_buttons
+        assert "catalog" not in _rail_keys(app)
         assert "catalog" not in [item["key"] for item in app._shell._nav_list.items]
 
         app._is_admin = True
         app.refresh_sections("catalog")
 
         assert "catalog" in [item["key"] for item in app._shell.rail_items()]
-        assert "catalog" in app._shell._rail_buttons
+        assert "catalog" in _rail_keys(app)
         assert "catalog" in [item["key"] for item in app._shell._nav_list.items]
 
     async def test_new_action_receives_context_and_supports_routes(self, app):
@@ -931,15 +948,15 @@ class TestSidebarSections:
         store_items.append(SidebarItem(title="Q2", url="/reports/q2"))
         app.refresh_sections("reports")
         assert calls == 2
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == ["Q1", "Q2"]
+        assert [i["label"] for i in _rail_item(app, "reports")["items"]] == ["Q1", "Q2"]
         drawer_reports = next(i for i in app._shell._nav_list.items if i["key"] == "reports")
         assert [i["label"] for i in drawer_reports["items"]] == ["Q1", "Q2"]
 
         # Opening the rail menu or narrow drawer also re-fetches fresh items.
         store_items.append(SidebarItem(title="Q3", url="/reports/q3"))
-        app._shell._on_rail_menu_open("reports")
+        app._shell._on_rail_click(_rail_item(app, "reports"))
         assert calls == 3
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == [
+        assert [i["label"] for i in _rail_item(app, "reports")["items"]] == [
             "Q1",
             "Q2",
             "Q3",
@@ -956,7 +973,7 @@ class TestSidebarSections:
         app._shell._menu_observer.narrow = True
         app._page.sidebar_open = True
         assert calls == 4
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == [
+        assert [i["label"] for i in _rail_item(app, "reports")["items"]] == [
             "Q1",
             "Q2",
             "Q3",
