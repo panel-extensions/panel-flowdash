@@ -1223,3 +1223,30 @@ class TestActionKey:
         app._refresh_sidebar_dashboards()
         _click_menu_bar(app, "Dash A", "Clone")
         assert app.duplicated == [(dash.dashboard_id, "Dash A")]
+
+
+class TestOverlay:
+    """`FlowDashApp.overlay` holds an embedder's components on every page."""
+
+    async def test_the_overlay_exists_without_a_served_document(self, app):
+        dialog = pmui.Dialog("About", open=False)
+        app.overlay.append(dialog)
+        assert list(app.overlay) == [dialog]
+
+    async def test_every_page_lays_out_the_overlay_and_keeps_its_state(self, app):
+        dashboard = _dashboard(app, "Plant", "Analytics/chart")
+        dialog = pmui.Dialog("About", open=False)
+        app.overlay.append(dialog)
+        paths = (
+            "/",
+            LAUNCHER_ROUTE,
+            f"{DASH_ROUTE_PREFIX}{dashboard.dashboard_id}",
+            "/admin",
+            "/Analytics/page",
+            "/no/such/page",
+        )
+        for path in paths:
+            dialog.open = True
+            await _goto(app, path)
+            assert app.overlay in list(app._page.main), path
+            assert app.overlay[0] is dialog and dialog.open, path

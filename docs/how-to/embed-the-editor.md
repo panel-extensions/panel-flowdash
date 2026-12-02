@@ -319,6 +319,25 @@ def app():
 
 The dialog belongs to the session that is current when the editor is built, so construct `FlowDash` inside the function Panel calls per session, not at import time.
 
+### Your own dialogs in FlowDashApp
+
+`FlowDashApp` lays out the page itself, so an app that wraps it has nowhere to put a `Dialog` of its own: in the page header Material UI would recolor it for the header. Append it to `FlowDashApp.overlay` instead, a layout placed beside the main content of every page (dashboards, Browse, Ask, admin and your own sections) in the page's palette, so the dialog opens over the page and follows the light and dark theme:
+
+```python
+import panel_material_ui as pmui
+
+from panel_flowdash.app import FlowDashApp
+
+
+def app():
+    flowdash = FlowDashApp(project_dir="my_project")
+    about = pmui.Dialog("Built by the data team.", title="About", open=False)
+    flowdash.overlay.append(about)
+    return flowdash
+```
+
+Use `open_dialog` and `confirm` for modals that belong to a component: they share the page dialog, which any component can replace and which closes when the user navigates. Use `overlay` for a dialog the embedder owns, such as an about box or a sign-in prompt, that keeps its own content and state across pages. The slot exists as soon as the app is constructed, outside a served session too, so tests can fill and inspect it.
+
 ---
 
 ## Loading components off the event loop
