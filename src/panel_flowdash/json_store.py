@@ -178,7 +178,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def __init__(self, path: str | Path, *, read_only: bool = False, create: bool = True):
         self.path = Path(path)
         self.read_only = read_only
-        self.create = create
+        self._create = create
         self._warned: set[tuple[Path, int]] = set()
         self._cache: dict[Path, tuple[tuple[int, int, int], DashboardModel | None]] = {}
         self._unreachable = False
@@ -213,6 +213,14 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             self._write(dataclasses.replace(dashboard, revision=revision))
         dashboard.revision = revision
 
+    def load(self, dashboard_id: str) -> DashboardModel | None:
+        """Load a dashboard by id whoever owns it, or None if it is missing or unusable.
+
+        Ids that cannot be file names give None without touching the disk.
+        No access check is applied.
+        """
+        return self._load_any(dashboard_id)
+
     def _load_any(self, dashboard_id: str) -> DashboardModel | None:
         if not _SAFE_ID.match(dashboard_id):
             return None
@@ -237,7 +245,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             with os.scandir(self.path) as entries:
                 paths = [Path(e.path) for e in entries if e.name.endswith(".json") and e.is_file()]
         except OSError as exc:
-            if not self.create and isinstance(exc, FileNotFoundError):
+            if not self._create and isinstance(exc, FileNotFoundError):
                 # A folder the store does not create is expected to be missing at times.
                 self._cache = {}
                 return []
@@ -291,7 +299,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def _keeps_history(self, dashboard_id: str) -> bool:
         if self.read_only or not _SAFE_ID.match(dashboard_id):
             return False
-        return self.create or self.path.is_dir()
+        return self._create or self.path.is_dir()
 
     def _history_path(self, dashboard_id: str) -> Path:
         return self.path / _HISTORY_DIR / f"{dashboard_id}.jsonl"
@@ -429,10 +437,18 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def _locked(self):
         """Hold the folder's write lock, shared with other processes using the folder."""
         with self._thread_lock:
-            if fcntl is not None:
-                fd = os.open(self.path, os.O_RDONLY)
-            else:
-                fd = os.open(self.path / _LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+            try:
+                if fcntl is not None:
+                    fd = os.open(self.path, os.O_RDONLY)
+                else:
+                    fd = os.open(self.path / _LOCK_FILE, os.O_RDWR | os.O_CREAT, 0o644)
+            except FileNotFoundError:
+                if self._create:
+                    raise
+                # Removed since _check_writable looked.
+                raise _MissingFolderError(
+                    f"The dashboard folder {self.path} does not exist."
+                ) from None
             try:
                 locked = self._lock_fd(fd)
                 try:
@@ -468,7 +484,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def _check_writable(self) -> None:
         if self.read_only:
             raise _ReadOnlyError("Dashboards are read-only on this server.")
-        if not self.create and not self.path.is_dir():
+        if not self._create and not self.path.is_dir():
             raise _MissingFolderError(f"The dashboard folder {self.path} does not exist.")
 
     def parse_file(self, path: str | Path) -> DashboardModel | None:
@@ -478,6 +494,9 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         was left empty by a crashed writer is logged once with its path and
         the reason. The model is a private copy, not shared with the cache of
         :meth:`scan`. Raises ``OSError`` if the file cannot be read.
+
+        Does not check that *path* is inside the folder: build paths from
+        :meth:`scan`, or use :meth:`load` to look a dashboard up by id.
         """
         path = Path(path)
         return self._parse(path, path.stat())
