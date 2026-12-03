@@ -16,6 +16,9 @@ MODEL_ENV = "FLOWDASH_AGENT_MODEL"
 # Names the models a person may pick from, e.g. ``openai:gpt-5=GPT-5,anthropic:<model>``.
 MODELS_ENV = "FLOWDASH_AGENT_MODELS"
 
+# The tag on the project's default model in the model menus.
+DEFAULT_TAG = "project default"
+
 
 def default_model() -> str | None:
     """Return the model the default agent uses, from ``FLOWDASH_AGENT_MODEL``, or None."""

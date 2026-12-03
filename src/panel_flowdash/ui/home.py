@@ -112,7 +112,11 @@ class AskLanding(Viewer):
             from panel_agents.components.model_picker import ModelPicker
 
             self.picker = ModelPicker(
-                models=models, value=model_id, runner=self._runner, remember=remember
+                models=models,
+                value=model_id,
+                runner=self._runner,
+                remember=remember,
+                actions=feed.model_actions,
             )
             self.picker.__panel__().margin = (0, 0, 6, 0)
             if self.picker.choices:

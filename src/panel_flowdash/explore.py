@@ -427,6 +427,11 @@ class ExploreFeed(Viewer):
             model_id = self._model_chat.model_id
         return list(params.get("models") or []), model_id, params.get("remember_model")
 
+    @property
+    def model_actions(self) -> list[dict[str, t.Any]]:
+        """The entries below the models in the composer's model menu, for another composer such as Ask's."""
+        return list(self._chat_params.get("model_actions") or [])
+
     def _follow_model(self, chat: AgentChat):
         """Keep the composer's picked model and the drawer chat's the same, so both ask the same model."""
         for obj, watcher in self._model_watchers:

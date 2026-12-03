@@ -1,5 +1,7 @@
 """Configuring the models a person may pick for the assistant."""
 
+from types import SimpleNamespace
+
 import pytest
 from panel_agents import ModelChoice
 
@@ -11,6 +13,8 @@ from panel_flowdash.agent.models import (
     same_model,
     validate_models,
 )
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.ui.home import AskLanding
 
 from .test_agent_tools import _app
 
@@ -208,3 +212,42 @@ async def test_viewers_without_the_assistant_get_no_picker(store, monkeypatch):
         agent_authorize=lambda identity: False,
     )
     assert app._agent_session is None
+
+
+async def test_the_project_default_is_tagged_in_every_menu(store, monkeypatch):
+    project = {"ai": {"default": "openai:b", "models": [{"id": "test"}, {"id": "openai:b"}]}}
+    monkeypatch.setattr(FlowDashApp, "_project_section", lambda self, name: project.get(name, {}))
+    session = _app(store, monkeypatch)._agent_session
+    choices = session.drawer.chat.model_picker.choices
+    assert [(c.id, c.tag) for c in choices] == [("test", None), ("openai:b", "project default")]
+
+
+@pytest.mark.parametrize("admin", [True, False])
+async def test_admins_get_a_way_to_the_ai_settings_in_every_menu(store, monkeypatch, admin):
+    monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: admin)
+    shown = []
+    monkeypatch.setattr(
+        FlowDashApp, "_show_admin_section", lambda self, section: shown.append(section)
+    )
+    app = _app(store, monkeypatch, agent_models=["test", "openai:b"], home="explore")
+    session = app._agent_session
+    landing = AskLanding(app)
+    pickers = [
+        session.drawer.chat.model_picker,
+        app._editor.explore_feed.chat.model_picker,
+        landing.picker,
+    ]
+    labels = [[a["label"] for a in p.actions] for p in pickers]
+    assert labels == [["Manage models in Admin"] if admin else []] * 3
+    if admin:
+        for picker in pickers:
+            picker._on_msg(SimpleNamespace(data={"action": 0}))
+        assert shown == ["ai"] * 3
+
+
+async def test_admins_get_the_menu_with_a_single_model(store, monkeypatch):
+    monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
+    monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "test")
+    picker = _app(store, monkeypatch)._agent_session.drawer.chat.model_picker
+    assert [c.id for c in picker.choices] == ["test"]
+    assert [a["label"] for a in picker.actions] == ["Manage models in Admin"]

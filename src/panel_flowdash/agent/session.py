@@ -123,6 +123,7 @@ class AgentSession:
         explore_models: list | None = None,
         entries: t.Sequence[ModelEntry] = (),
         ledger: UsageLedger | None = None,
+        model_actions: t.Sequence[dict[str, t.Any]] = (),
     ):
         self.app = app
         # The models' limits, fallbacks and settings, by id, and where their spend is counted.
@@ -176,7 +177,9 @@ class AgentSession:
         self._checks: set[asyncio.Task] = set()
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
-        chat_params = {"models": list(models), "model_id": model} if models else {}
+        # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
+        actions = {"model_actions": list(model_actions)} if model_actions else {}
+        chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
         preferences = editor._split_view.preferences
@@ -199,6 +202,7 @@ class AgentSession:
                 explore_params = {
                     "models": list(explore_models),
                     "model_id": explore_models[0].id if explore_models else None,
+                    **actions,
                 }
                 if len(explore_models) > 1:
                     explore_params["remember_model"] = f"{MODEL_KEY}-explore"
@@ -232,7 +236,7 @@ class AgentSession:
                 only = explore_model or agent_model_choice(explore_agent)
                 editor.explore_feed.attach(
                     self.explore_runner,
-                    chat_params={"models": [only], "model_id": only.id} if only else {},
+                    chat_params={"models": [only], "model_id": only.id, **actions} if only else {},
                     foreign=self._drawer_run,
                     explorations=self.explorations,
                     add=self.add_answer,

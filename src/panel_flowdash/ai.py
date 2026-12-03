@@ -459,11 +459,17 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
         return None
 
 
-def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None):
-    """Return the ``panel_agents.ModelChoice`` a session offers for *entry*."""
+def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str | None = None):
+    """Return the ``panel_agents.ModelChoice`` a session offers for *entry*.
+
+    The project's *default* model is tagged as such in the model menus.
+    """
     from panel_agents import ModelChoice
 
-    return ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai))
+    from panel_flowdash.agent.models import DEFAULT_TAG
+
+    tag = DEFAULT_TAG if default is not None and entry.id == default else None
+    return ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai), tag=tag)
 
 
 # ---------------------------------------------------------------------------
