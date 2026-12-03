@@ -663,6 +663,10 @@ class UsageLedger:
             logger.warning("Could not remember a choice of %s: %s", user, exc)
 
     def _locked_read(self) -> dict[str, t.Any]:
+        # Reading a ledger nobody wrote yet must not create its folder and lock file, e.g.
+        # in the working directory a host passed as the project directory.
+        if self.path is not None and not self.path.exists():
+            return {}
         try:
             with self._lock():
                 return self._read()
