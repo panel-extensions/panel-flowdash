@@ -109,7 +109,10 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     explore = page.locator(".flowdash-explore")
     # The new chat loads like any dashboard once the route has changed.
     expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(explore.get_by_text("How many turbines are there?")).to_be_visible(timeout=10000)
+    # The chat bar is titled with the question too, so look for it in the question bubble.
+    expect(
+        explore.locator(".fd-question").get_by_text("How many turbines are there?")
+    ).to_be_visible(timeout=10000)
     expect(explore.get_by_text("There are 12 turbines.")).to_be_visible(timeout=10000)
 
     page.get_by_role("navigation").get_by_role("button", name="Chats", exact=True).click()
