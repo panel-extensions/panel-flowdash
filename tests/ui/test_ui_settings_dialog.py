@@ -138,6 +138,18 @@ def test_share_and_settings_open_the_same_dialog_on_their_sections(page, tmp_pat
     expect(dialog.get_by_label("Link")).to_be_hidden()
 
 
+def test_a_tooltip_over_the_next_action_does_not_take_its_click(page, tmp_path):
+    store = MemoryAssetStore()
+    dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")
+    _serve_edit(page, tmp_path, store, dashboard)
+
+    # Settings' tooltip opens to its right, over Share.
+    page.get_by_role("button", name="Settings").hover()
+    expect(page.get_by_role("tooltip", name="Settings")).to_be_visible()
+    page.get_by_role("button", name="Share").click(timeout=5000)
+    expect(page.get_by_role("dialog").get_by_label("Link")).to_be_visible()
+
+
 def test_launcher_share_opens_the_sharing_section(page, tmp_path):
     store = MemoryAssetStore()
     dashboard = store.create_asset(resolve_identity(AUTH).user, "Plant")

@@ -190,6 +190,10 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
 
 ICON_ONLY_WHEN_COMPACT = icon_only_below(COMPACT_BREAKPOINT)
 
+# Material UI opens a button's tooltip beside it, over the next action in the
+# row, and the tooltip takes the pointer: it would swallow a click on that action.
+PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
+
 # Done keeps its label longer than the view actions: its eye icon alone does not say
 # it ends editing. Below this width the title and save state need the room.
 DONE_COMPACT_BREAKPOINT = 900
@@ -473,7 +477,7 @@ class DashboardBar(Viewer):
             margin=(0, 0, 0, 4),
             description="Refresh now",
             sx={"borderTopRightRadius": 0, "borderBottomRightRadius": 0},
-            stylesheets=[ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
         )
         self.refresh_button.on_click(lambda _event: editor.trigger_refresh())
         self.refresh_period = pmui.MenuButton(
@@ -490,7 +494,7 @@ class DashboardBar(Viewer):
                 "whiteSpace": "nowrap",
                 "color": "text.secondary",
             },
-            stylesheets=[_HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE],
         )
         self.refresh_period.on_click(self._on_period_chosen)
         # The browser handles the click, as full screen needs the user's gesture.
@@ -502,7 +506,7 @@ class DashboardBar(Viewer):
             align="center",
             css_classes=[pmui.Fullscreen.TOGGLE_CLASS],
             sx=_ICON_BUTTON_SX,
-            stylesheets=[_HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE],
         )
         self._syncing = False
         self.output_switch = OutputSwitch(
@@ -521,7 +525,7 @@ class DashboardBar(Viewer):
             description="Ask about this dashboard",
             css_classes=["fd-ask-toggle"],
             sx=_ASK_SX,
-            stylesheets=[_ICON_ONLY_WHEN_NARROW, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _ICON_ONLY_WHEN_NARROW, _HIDE_ON_PHONE],
         )
         self.ask_button.param.watch(self._on_ask_toggled, "value")
         self.edit_button = pmui.Button(
@@ -532,7 +536,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             description="Edit",
             css_classes=["fd-edit-button"],
-            stylesheets=[ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
         )
         self.edit_button.on_click(lambda _event: self._edit())
 
@@ -558,7 +562,7 @@ class DashboardBar(Viewer):
             color="primary",
             description="Settings",
             sx=_ICON_BUTTON_SX,
-            stylesheets=[_HIDE_ON_PHONE, _SETTINGS_IN_MENU],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE, _SETTINGS_IN_MENU],
         )
         # Discard and Save are quiet icons and Done a text action, so the edit actions stay compact.
         self.discard_button = pmui.Button(
@@ -570,7 +574,7 @@ class DashboardBar(Viewer):
             margin=(0, 2),
             description="Discard",
             sx={"color": "text.secondary"},
-            stylesheets=[_icon_only("Discard"), _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Discard"), _HIDE_ON_PHONE],
         )
         self.discard_button.on_click(lambda _event: self._confirm_discard())
         self.save_button = pmui.Button(
@@ -580,7 +584,7 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 2),
             description="Save",
-            stylesheets=[_icon_only("Save"), PHONE_TOUCH_CSS],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Save"), PHONE_TOUCH_CSS],
         )
         self.done_button = pmui.Button(
             label="Done",
@@ -590,7 +594,7 @@ class DashboardBar(Viewer):
             margin=(0, 4, 0, 2),
             description="Done",
             sx={"fontWeight": 600},
-            stylesheets=[_DONE_ICON_ONLY, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _DONE_ICON_ONLY, _HIDE_ON_PHONE],
         )
         self.done_button.on_click(lambda _event: self.request_mode("view"))
 
@@ -604,7 +608,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             sx=_OVERFLOW_SX,
             css_classes=["fd-more-actions"],
-            stylesheets=[PHONE_TOUCH_CSS],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS],
         )
         self.overflow.on_click(self._on_overflow)
         self._divider = pmui.Divider(

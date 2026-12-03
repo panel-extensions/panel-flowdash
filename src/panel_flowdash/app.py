@@ -97,6 +97,7 @@ from panel_flowdash.ui.dashboard_bar import (
     EDIT_COMPACT_BREAKPOINT,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
+    PASSIVE_TOOLTIP_CSS,
     TOOLTIP_KEYFRAMES,
     tooltip_css,
 )
@@ -870,7 +871,7 @@ class FlowDashApp(Viewer):
             margin=(5, 2),
             description="Share",
             visible=False,
-            stylesheets=[ICON_ONLY_WHEN_COMPACT],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
         # The editor owns the canvas, tile grid and persistence; this class adds
