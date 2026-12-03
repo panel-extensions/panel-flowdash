@@ -911,10 +911,13 @@ class AIStep(WizardStep):
 
 
 def theme_step(project: Project) -> FormStep:
-    """Return the Theme step: colour scheme, primary colour, title and logo, with the preview."""
+    """Return the Theme step: colour scheme, primary colour, title, logo and favicon, with the preview."""
     groups = (
         Group("Colours", (THEME_SETTINGS["color_scheme"], THEME_SETTINGS["primary_color"])),
-        Group("Branding", (THEME_SETTINGS["title"], THEME_SETTINGS["logo"])),
+        Group(
+            "Branding",
+            (THEME_SETTINGS["title"], THEME_SETTINGS["logo"], THEME_SETTINGS["favicon"]),
+        ),
     )
     holder: dict[str, SettingsForm] = {}
     preview = ThemePreview(lambda: holder["form"].values if "form" in holder else {}, project)
