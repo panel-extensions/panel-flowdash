@@ -363,6 +363,10 @@ def test_a_manual_edit_while_exploring_keeps_the_feed_in_place(page):
         tile_layout.update_tile(editor, "memo24", visible=False)
 
     _in_session(page, editor, fill)
+    # The browser renders the 25 new tiles first, so the dock opens after them.
+    expect(page.get_by_text("26/26 up to date", exact=True)).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     _open_ask(page)
     card = page.locator(".artifact-cell", has_text="memo24")
     button = card.get_by_role("button", name="Add to dashboard")
