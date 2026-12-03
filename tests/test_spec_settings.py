@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,15 @@ from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_config_choices import _settle
+
+
+async def _until(condition, timeout=5.0):
+    """Wait until *condition* holds, failing after *timeout* seconds."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"condition not met within {timeout}s")
+        await asyncio.sleep(0.02)
 
 
 def _mark_type(spec):
@@ -1223,7 +1233,9 @@ class TestRunOnChange:
         field.editor.value_input = (
             start + "\ntitle: Live\nparams: [{name: p, select: {type: point, on: click}}]"
         )
-        await _settle(0.5)
+        # Wait for the apply rather than a fixed time: a full GC pause on a slow runner
+        # can outlast a fixed window.
+        await _until(lambda: editor._component_instances[node].spec.get("title") == "Live")
         spec = editor._component_instances[node].spec
         assert spec["title"] == "Live" and spec["params"][0]["select"]["on"] == "click"
         assert not panel.dirty
