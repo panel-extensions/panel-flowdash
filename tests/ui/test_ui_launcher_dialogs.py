@@ -59,7 +59,8 @@ def _titles(store):
 def test_create_validates_after_typing_and_submits_on_enter(page):
     store = _serve_launcher(page)
 
-    page.get_by_text("New Dashboard").first.click()
+    page.get_by_role("button", name="New", exact=True).click()
+    page.get_by_role("menuitem", name="Dashboard").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Create dashboard")).to_be_visible()
     create = dialog.get_by_role("button", name="Create", exact=True)

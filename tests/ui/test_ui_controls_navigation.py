@@ -107,7 +107,7 @@ def test_controls_show_after_every_move_between_dashboards(page, mode):
             page.get_by_role("menuitem", name=target).click()
         else:
             page.get_by_role("button", name="Browse", exact=True).first.click()
-            page.get_by_text("Dataflow dashboards built").wait_for()
+            page.locator(".flowdash-browse-toolbar").wait_for()
             page.get_by_text(target, exact=True).last.click()
         _expect_controls(page, target)
         current = target
