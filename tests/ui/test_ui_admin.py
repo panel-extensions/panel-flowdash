@@ -2,6 +2,7 @@
 
 import getpass
 import logging
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -406,7 +407,8 @@ def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_pa
     store, (dash,) = _dashboards(("ana", "Fleet"))
     chat = store.create_asset("ana", "Wind question", kind="chat")
     _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
-    assert urlparse(page.url).path == "/admin/assets"
+    # The old route redirects in the browser, so wait for the URL rather than read it once.
+    expect(page).to_have_url(re.compile(r"/admin/assets$"))
     expect(_row(page, dash)).to_be_visible()
     expect(_row(page, chat)).to_have_count(0)
     page.locator(".kind-filter").get_by_role("combobox").click()
