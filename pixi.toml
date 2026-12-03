@@ -33,14 +33,15 @@ pyyaml = "*"
 
 [dependencies]
 panel_flowdash = { path = "." }
+# The rail needs panel-material-ui 0.18's NavigationRail, and Panel 1.11.3a0 is the first to
+# allow 0.18; both are only on the pyviz dev label so far. They have to come from conda, as
+# conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
+# pins panel-material-ui below 0.18.
+# TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
+panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
+panel-material-ui = { version = ">=0.18.0rc0", channel = "pyviz/label/dev" }
 
 [pypi-dependencies]
-# Panel 1.11.3a0 and panel-material-ui 0.18.0rc0 are pre-releases on PyPI, and the conda
-# packages of panel-material-ui and panel-splitjs would pull Panel from conda, so all three
-# come from PyPI. Naming the pre-releases lets the resolver pick them.
-# TODO: Move them back to conda once Panel 1.11.3 is on the pyviz channel.
-panel = ">=1.11.3a0"
-panel-material-ui = ">=0.18.0rc0"
 panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
