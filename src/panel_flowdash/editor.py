@@ -6375,6 +6375,31 @@ class FlowDash(Viewer):
             raise
         return turn.id
 
+    def report_shows(self, instance_id: str) -> bool:
+        """Whether a block of the report shows node *instance_id*, itself or with its group."""
+        group = self.group_of(instance_id)
+        return any(
+            block.get("node") == instance_id or (group is not None and block.get("group") == group)
+            for block in (self.report or {}).get("blocks") or []
+        )
+
+    def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
+        """Append a block showing node *instance_id* to the report, unless a block shows it.
+
+        This is how a standalone report shows what is added to it, as a
+        dashboard places a tile. Returns whether a block was added.
+        """
+        if self.report_shows(instance_id):
+            return False
+        current = self.report
+        if current is None:
+            current = {"blocks": report_blocks(self).blocks}
+        self.set_report(
+            insert_block(current, None, {"node": instance_id}),
+            label=label or "Added a block to the report",
+        )
+        return True
+
     def group_nodes(
         self,
         instance_ids: t.Iterable[str],
@@ -10167,6 +10192,8 @@ class FlowDash(Viewer):
             return None
         try:
             instance_id = self.add_component(component_id, config=config, position=position)
+            if self.is_report:
+                self.show_in_report(instance_id)
         except KeyError:
             self._notify("warning", "Select a valid component first.", duration=3000)
         except PermissionError as exc:

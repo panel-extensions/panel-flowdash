@@ -181,7 +181,7 @@ def test_add_to_dashboard_places_the_component(page):
     _serve(page, store, apps)
 
     _card(page, "State Filter").click()
-    page.get_by_role("button", name="Add to dashboard").click()
+    page.get_by_role("button", name="Add to…").click()
     page.get_by_role("menuitem", name="Plant").click()
 
     wait_until(lambda: _path(page) == f"/asset/{model.asset_id}", page, timeout=10000)
@@ -201,7 +201,7 @@ def test_add_to_a_new_dashboard(page):
     _serve(page, apps=apps)
 
     _card(page, "Turbines").click()
-    page.get_by_role("button", name="Add to dashboard").click()
+    page.get_by_role("button", name="Add to…").click()
     page.get_by_role("menuitem", name="New dashboard").click()
 
     wait_until(lambda: _path(page).startswith("/asset/"), page, timeout=10000)
@@ -213,6 +213,34 @@ def test_add_to_a_new_dashboard(page):
     wait_until(
         lambda: [i["component_id"] for i in app._editor._tile_items] == ["Test/source"], page
     )
+
+
+def test_add_to_a_new_report(page):
+    apps = []
+    _serve(page, apps=apps)
+
+    _card(page, "Turbines").click()
+    page.get_by_role("button", name="Add to…").click()
+    page.get_by_role("menuitem", name="New report").click()
+
+    wait_until(lambda: _path(page).startswith("/asset/"), page, timeout=10000)
+    page.get_by_role("button", name="Done").wait_for()
+    app = apps[0]
+    wait_until(
+        lambda: app._current_dashboard is not None and app._editor.report is not None,
+        page,
+        timeout=10000,
+    )
+    assert app._current_dashboard.title == "Turbines report"
+    assert app._current_dashboard.kind == "report"
+    wait_until(
+        lambda: (
+            [b.get("node") for b in app._editor.report["blocks"]]
+            == [i["instance_id"] for i in app._editor._tile_items]
+        ),
+        page,
+    )
+    assert [i["component_id"] for i in app._editor._tile_items] == ["Test/source"]
 
 
 def test_detail_panel_covers_the_page_on_narrow_screens(page):

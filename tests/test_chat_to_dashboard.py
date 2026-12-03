@@ -236,7 +236,7 @@ async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, 
     dialog = feed.add_target
     assert dialog.dialog.open and dialog.answer == (run, "twice")
     # New dashboard first, named from the question, then the recent dashboards.
-    assert list(dialog.target.options.values()) == ["__new__", mine.asset_id]
+    assert dialog.target.values == ["__new__", "__new_report__", mine.asset_id]
     assert dialog.target.value == "__new__" and dialog.title.visible
     assert dialog.title.value == "How windy is it?"
     dialog.title.value = "Wind"
@@ -256,7 +256,7 @@ async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, 
     # Next time the chat offers the last pick first, already chosen.
     await feed.actions.invoke("add_to_dashboard", feed._placement(_card(feed, run, "again")))
     assert dialog.target.value == made.asset_id and not dialog.title.visible
-    assert list(dialog.target.options.values())[:2] == ["__new__", made.asset_id]
+    assert dialog.target.values[:3] == ["__new__", "__new_report__", made.asset_id]
     await dialog.submit()
     assert _nodes(store._load_any(made.asset_id)) == ["again", "n", "twice"]
 

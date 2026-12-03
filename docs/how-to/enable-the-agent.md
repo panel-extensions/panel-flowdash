@@ -339,6 +339,10 @@ the grid. The copy is one turn of the Explore request, with its question, and on
 Undo; the card then says "On dashboard as `name`", and **Show** goes to the dashboard and
 marks the tile. When the dashboard shows that answer already, nothing is added and the
 card says "Already on dashboard as `name`". A failed addition takes back what it wrote.
+On a standalone report the button reads **Add to report**: the answer's nodes go into the
+report's graph the same way, and a block showing the answer is appended to the end of the
+report document; the card then says "In report as `name`". The component palette does the
+same on a report, so a component added there is shown as a block at the end.
 
 An answer added in view mode is handed to the assistant. Edit mode opens on the Layout
 tab with the new tile marked and scrolled into view, and the assistant's drawer opens
