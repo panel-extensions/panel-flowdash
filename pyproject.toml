@@ -46,10 +46,10 @@ dependencies = [
     # Imported directly, as panel stops depending on it in 1.11; the
     # copy_on_write option read by transforms arrived in 1.5.
     "pandas >=1.5",
-    # panel-material-ui 0.17 needs Panel 1.11, as 1.10 pins it below 0.17; 1.11.0 no longer
-    # loses a patch that resizes a component before it renders (as leaving the phone layout
-    # does) or a change to a component made while the message adding it is still being sent.
-    "panel >=1.11.0",
+    # 1.11.0 no longer loses a patch that resizes a component before it renders (as leaving the
+    # phone layout does) or a change to a component made while the message adding it is still
+    # being sent; 1.11.3a0 allows panel-material-ui 0.18. Naming the pre-release lets pip pick it.
+    "panel >=1.11.3a0",
     # RunState undo and redo and drop_artifact_versions, which the edit history builds on;
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible;
@@ -57,8 +57,10 @@ dependencies = [
     "panel-agents >=0.1.1",
     # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
-    # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus.
-    "panel-material-ui >=0.17.0",
+    # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
+    # and sections, which the rail is built on, and the floating label's reserved room arrived
+    # in 0.18.0rc0.
+    "panel-material-ui >=0.18.0rc0",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the
@@ -126,7 +128,7 @@ mypy = [
     "mypy",
     "types-requests",
     "typing-extensions",
-    "panel>=1.5.0",
+    "panel >=1.11.3a0",
 ]
 
 [tool.ruff]

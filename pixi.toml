@@ -35,11 +35,12 @@ pyyaml = "*"
 panel_flowdash = { path = "." }
 
 [pypi-dependencies]
-# Panel 1.11.0 is only on PyPI so far, and the conda packages of panel-material-ui and
-# panel-splitjs would pull Panel from conda, so all three come from PyPI.
-# TODO: Move them back to conda once Panel 1.11.0 is on the pyviz channel.
-panel = ">=1.11.0"
-panel-material-ui = ">=0.17.0"
+# Panel 1.11.3a0 and panel-material-ui 0.18.0rc0 are pre-releases on PyPI, and the conda
+# packages of panel-material-ui and panel-splitjs would pull Panel from conda, so all three
+# come from PyPI. Naming the pre-releases lets the resolver pick them.
+# TODO: Move them back to conda once Panel 1.11.3 is on the pyviz channel.
+panel = ">=1.11.3a0"
+panel-material-ui = ">=0.18.0rc0"
 panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
