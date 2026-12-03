@@ -149,6 +149,7 @@ Stores migrate in place, and the stored model stays at version 4: `AssetStore` r
 - Components can apply global filters themselves, e.g. in SQL, through `__flowdash_columns__()`, `__flowdash_apply_filters__(filters)` (which may return `{column: reason}` for filters it skips) and optionally `__flowdash_column_values__(column)`; `request_filters(component)` hands a component its filters again when its columns change. Without the protocol, FlowDash filters the DataFrames arriving at a Viewer's inputs
 - A Viewer or Viewable component can define `on_connect(self, port, upstream)` and return config changes, which FlowDash applies in the same history entry as an edge drawn on the canvas, a palette drop onto a port or the agent's `connect`; `upstream` is a `panel_flowdash.Upstream` with the upstream node's name, component id, port, type and value. Loading, undo and plain `FlowDash.connect` calls do not fire it unless `connect(..., adjust_target=True)`
 - A `Viewable` component's own params, such as a `JSComponent` subclass's `value = param.Number()`, are input ports like a Viewer's, while the params of the Panel classes it builds on stay out
+- `register(...)` returns a `Registration`, a decorator whose `record` is the metadata it will attach, so a class factory can read the registered title while it builds the class. Refusals raised during registration name the title when one is given
 
 ### Dataflow
 
@@ -268,6 +269,8 @@ Stores migrate in place, and the stored model stays at version 4: `AssetStore` r
 - In a chat, "Add to dashboard" asks for a target: a new dashboard titled from the question, or one of up to five recent dashboards the person may edit, with the chat's last pick offered first, and then offers Open dashboard. "Make a dashboard" builds one new dashboard from the answers picked (those already added, else all), and the chat links to the dashboards made from it
 - A chat stores its answers as the nodes, edges and turns of its own graph, so reopening it in a new session rebuilds them (rerunning their queries) and they can still be added to a dashboard. Sessions on the same chat merge by request, and a chat whose answers could not be rebuilt is never saved over
 - The Ask home shows what an async `suggest_questions` hook returns on load and after every chip change; only the newest call's questions are shown, a failing call keeps the last ones, and the suggestions dim while a call runs
+- `FlowDashApp.overlay` is a column placed beside the main content on every page the app lays out, so an embedder's own dialog opens over the page in the page palette instead of the header's; it exists without a served document and is not closed on navigation
+- The favicon is configurable wherever the logo is (`page_options`, the project file's `theme.favicon`, Admin, Theme and the setup wizard). Without one, it is generated from the logo (an SVG logo as is, other images padded to a 32 px square, plus a 180 px Apple touch icon), embedded in the page so it works offline. Admin, Theme shows the favicon pages get, with Upload and "Generate from logo", and saving updates the open tab
 
 ### Sharing and permissions
 
@@ -292,6 +295,7 @@ Stores migrate in place, and the stored model stays at version 4: `AssetStore` r
 - One malformed dashboard file or SQLite row, or a project module that is not UTF-8, is skipped with a warning instead of breaking the listing or `flowdash serve`
 - Dashboard listings check admin rights through the new `BaseDashboardStore.can_administer_model` instead of loading each dashboard again, and `DashboardStore` reuses one SQLite connection per thread (`DashboardStore.close()` releases them; safe across `--num-procs` forks)
 - `BaseDashboardStore.all_dashboards()` lists every stored dashboard regardless of owner, most recently updated first; stores keep implementing `_all_dashboards()`
+- `JSONFolderAssetStore(create=False)` never creates its folder: while it is missing the store lists nothing and writes raise an `AssetStoreError` naming the folder. Files and history lines are written with sorted keys for stable diffs, `scan()`, `load(asset_id)` and `parse_file(path)` let a store that unions several folders delegate to one store per folder (the stores how-to has an example), and an unreadable file is skipped with a warning naming it and the reason
 
 ### Serving
 
