@@ -14,7 +14,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 from panel.tests.util import async_wait_until
 
-from panel_flowdash import FlowDash, MemoryDashboardStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.util import (
     _confirmations,
@@ -472,14 +472,14 @@ class TestLayout:
             editor._transform_offer.dialog,
         ]
 
-    @pytest.mark.parametrize("pathname", ["/", "/dash/{dashboard_id}", "/nowhere"])
+    @pytest.mark.parametrize("pathname", ["/", "/asset/{asset_id}", "/nowhere"])
     async def test_app_lays_out_the_dialog_once_on_every_route(self, doc, tmp_path, pathname):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         app = FlowDashApp(project_dir=tmp_path, store=store)
-        dashboard = store.create_dashboard(app._user_id, "Dash")
+        dashboard = store.create_asset(app._user_id, "Dash")
         previous, pn.state._location = pn.state._location, _Location()
         try:
-            pn.state._location.pathname = pathname.format(dashboard_id=dashboard.dashboard_id)
+            pn.state._location.pathname = pathname.format(asset_id=dashboard.asset_id)
             await app._load_page_layout()
         finally:
             pn.state._location = previous
@@ -494,7 +494,7 @@ class TestLayout:
             include_page_dialog = param.Boolean(default=True)
 
         app = FlowDashApp(
-            project_dir=tmp_path, store=MemoryDashboardStore(), editor_class=CustomFlowDash
+            project_dir=tmp_path, store=MemoryAssetStore(), editor_class=CustomFlowDash
         )
         previous, pn.state._location = pn.state._location, _Location()
         try:
@@ -507,7 +507,7 @@ class TestLayout:
         assert page_dialog() not in app._editor._workspace_area.objects
 
     async def test_app_navigation_closes_the_dialog(self, doc, tmp_path):
-        app = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore())
+        app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         confirm("Leave?", on_confirm=lambda _event: None)
         previous, pn.state._location = pn.state._location, _Location()
         try:

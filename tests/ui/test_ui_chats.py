@@ -5,11 +5,11 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import CHAT_KIND
 
 from .util import serve_component
 
@@ -28,12 +28,12 @@ COMPONENTS = {"Test/note": note}
 
 
 def _store():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
-    dash = store.create_dashboard(user, "Fleet overview")
-    dash.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-    store.save_dashboard(dash)
-    chat = store.create_dashboard(user, "Turbine growth", kind=CHAT_KIND)
+    dash = store.create_asset(user, "Fleet overview")
+    dash.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(dash)
+    chat = store.create_asset(user, "Turbine growth", kind=CHAT_KIND)
     return store, chat
 
 
@@ -64,7 +64,5 @@ def test_a_chat_shows_under_chats_and_not_on_the_launcher(page):
     expect(chat_list.get_by_text("just now")).to_be_visible()
 
     chat_list.get_by_text("Turbine growth", exact=True).click()
-    wait_until(
-        lambda: urlparse(page.url).path == f"/dash/{chat.dashboard_id}", page, timeout=10000
-    )
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{chat.asset_id}", page, timeout=10000)
     expect(page.locator(".flowdash-explore")).to_be_visible()

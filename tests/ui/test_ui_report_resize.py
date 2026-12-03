@@ -7,7 +7,7 @@ from panel.tests.util import wait_until
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -24,11 +24,11 @@ def chart(config):
 
 def _serve(page):
     """Serve a dashboard whose report shows a chart, open the report and return the session's apps."""
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Sales")
-    model.items = [DashboardItem(instance_id="sales", component_id="Test/chart")]
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Sales")
+    model.items = [AssetItem(instance_id="sales", component_id="Test/chart")]
     model.report = {"title": "Sales review", "blocks": [{"heading": "Sales"}, {"node": "sales"}]}
-    store.save_dashboard(model)
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -41,7 +41,7 @@ def _serve(page):
         return app
 
     serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     _open_report(page)
     return apps

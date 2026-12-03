@@ -14,13 +14,13 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_to_dict,
     dashboard_to_yaml,
 )
-from panel_flowdash.dashboard_store import (
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    MemoryDashboardStore,
+from panel_flowdash.asset_store import (
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    MemoryAssetStore,
 )
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile import resolve_framed
@@ -52,14 +52,14 @@ def _editor(**params):
 
 
 def _model(tile_layout=(), **kwargs):
-    return DashboardModel(
-        dashboard_id="d1",
+    return AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Frames",
         items=[
-            DashboardItem(instance_id="p", component_id="T/plain"),
-            DashboardItem(instance_id="r", component_id="T/rule"),
-            DashboardItem(instance_id="b", component_id="T/boxed"),
+            AssetItem(instance_id="p", component_id="T/plain"),
+            AssetItem(instance_id="r", component_id="T/rule"),
+            AssetItem(instance_id="b", component_id="T/boxed"),
         ],
         tile_layout=list(tile_layout),
         **kwargs,
@@ -226,9 +226,9 @@ class TestEditor:
 @pytest.mark.parametrize(
     "store_factory",
     [
-        lambda tmp_path: MemoryDashboardStore(),
-        lambda tmp_path: DashboardStore(tmp_path / "d.db"),
-        lambda tmp_path: JSONFolderDashboardStore(tmp_path / "dashboards"),
+        lambda tmp_path: MemoryAssetStore(),
+        lambda tmp_path: AssetStore(tmp_path / "d.db"),
+        lambda tmp_path: JSONFolderAssetStore(tmp_path / "dashboards"),
     ],
     ids=["memory", "sqlite", "json"],
 )
@@ -243,7 +243,7 @@ def test_stores_round_trip_the_option(tmp_path, store_factory):
     editor.save()
 
     other = _editor(store=store, user="alice")
-    other.load_model(store.load_dashboard("alice", model.dashboard_id))
+    other.load_model(store.load_asset("alice", model.asset_id))
     other.mode = "dashboard"
     assert {e["instance_id"]: e.get("framed") for e in other.layout}[rule_id] is True
     assert other._inspect_tiles[rule_id].framed is True

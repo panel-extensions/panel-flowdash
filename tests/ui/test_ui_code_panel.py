@@ -479,16 +479,16 @@ def test_the_collapse_button_flips(page):
 
 @pytest.mark.parametrize("answer", ["Keep editing", "Leave without saving"])
 def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
-    from panel_flowdash import DashboardItem, MemoryDashboardStore
+    from panel_flowdash import AssetItem, MemoryAssetStore
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.component_library import normalize_components
     from tests.test_code_panel import COMPONENTS
 
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Notes")
-    model.items = [DashboardItem(instance_id="n1", component_id="D/note", x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Notes")
+    model.items = [AssetItem(instance_id="n1", component_id="D/note", x=0, y=0)]
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -499,8 +499,8 @@ def test_leaving_the_dashboard_asks_about_a_held_draft(page, answer):
         return app
 
     page.set_viewport_size(VIEWPORT)
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{model.dashboard_id}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     page.locator(".react-flow__node[data-id='n1']").click()

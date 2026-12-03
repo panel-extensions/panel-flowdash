@@ -464,9 +464,9 @@ class SettingsDialog(param.Parameterized):
     # Opening
     # ------------------------------------------------------------------
 
-    def show(self, section: str = "general", dashboard_id: str | None = None, title: str = ""):
+    def show(self, section: str = "general", asset_id: str | None = None, title: str = ""):
         """Open the dialog on *section* for a dashboard, by default the editor's."""
-        self._requested = (section, dashboard_id, title)
+        self._requested = (section, asset_id, title)
         # Filled before it opens and in the same message, since a view mounting
         # as the dialog opens can miss a change that arrives while it mounts and
         # keep showing the dialog's previous content.
@@ -485,15 +485,15 @@ class SettingsDialog(param.Parameterized):
     @pn.io.hold()
     def _load(self):
         """Fill every section from the target dashboard and the editor's settings."""
-        section, dashboard_id, title = self._requested or ("general", None, "")
+        section, asset_id, title = self._requested or ("general", None, "")
         self._requested = None
         current = self._editor.dashboard
-        if dashboard_id is None and current is not None:
-            dashboard_id, title = current.dashboard_id, current.title
-        self._target_id = dashboard_id
+        if asset_id is None and current is not None:
+            asset_id, title = current.asset_id, current.title
+        self._target_id = asset_id
         self._target_title = title or (current.title if current is not None else "")
-        sharing = self.sharing if dashboard_id is not None else None
-        self._access = sharing(dashboard_id) if sharing is not None else None
+        sharing = self.sharing if asset_id is not None else None
+        self._access = sharing(asset_id) if sharing is not None else None
 
         for name in self._editor._settings_names:
             setattr(self._draft, name, getattr(self._editor.settings, name))
@@ -504,7 +504,7 @@ class SettingsDialog(param.Parameterized):
             disabled=self.rename is None or self._access is None,
             error_state=False,
             helper_text="",
-            visible=dashboard_id is not None,
+            visible=asset_id is not None,
         )
         self._load_sharing()
         self._update_refresh_info()
@@ -536,7 +536,7 @@ class SettingsDialog(param.Parameterized):
         """Whether the dialog edits the editor's settings, not just another dashboard's sharing."""
         current = self._editor.dashboard
         own = self._target_id is None or (
-            current is not None and current.dashboard_id == self._target_id
+            current is not None and current.asset_id == self._target_id
         )
         return own and not self._editor.read_only
 

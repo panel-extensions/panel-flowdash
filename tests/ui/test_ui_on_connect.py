@@ -5,8 +5,8 @@ import pytest
 from panel.custom import JSComponent
 from panel.tests.util import wait_until
 
-from panel_flowdash import FlowDash, MemoryDashboardStore
-from panel_flowdash.dashboard_store import DashboardItem
+from panel_flowdash import FlowDash, MemoryAssetStore
+from panel_flowdash.asset_store import AssetItem
 
 from ..test_on_connect import COMPONENTS, Table
 from .util import center, serve_component, stable_box
@@ -47,17 +47,17 @@ def _drag(page, source, source_port, target, target_port):
 
 
 def _editor(page, items):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Tables")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Tables")
     model.items = items
-    store.save_dashboard(model)
+    store.save_asset(model)
     editor = FlowDash(
         components={**COMPONENTS, "T/badge": Badge},
         include_builtin_components=False,
         notifications=False,
         store=store,
         user="alice",
-        dashboard=model.dashboard_id,
+        dashboard=model.asset_id,
     )
     serve_component(page, editor)
     return editor
@@ -69,8 +69,8 @@ def test_drawing_an_edge_clears_the_tables_ref(page):
     editor = _editor(
         page,
         [
-            DashboardItem("src", "T/source", x=0, y=0),
-            DashboardItem("tbl", "T/table", x=320, y=0, config={"ref": "turbines"}),
+            AssetItem("src", "T/source", x=0, y=0),
+            AssetItem("tbl", "T/table", x=320, y=0, config={"ref": "turbines"}),
         ],
     )
 
@@ -87,8 +87,8 @@ def test_drawing_an_edge_into_a_viewables_param_updates_it(page):
     editor = _editor(
         page,
         [
-            DashboardItem("src", "T/source", x=0, y=0),
-            DashboardItem("badge", "T/badge", x=320, y=0),
+            AssetItem("src", "T/source", x=0, y=0),
+            AssetItem("badge", "T/badge", x=320, y=0),
         ],
     )
 

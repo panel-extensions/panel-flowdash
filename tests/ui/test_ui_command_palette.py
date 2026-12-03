@@ -8,7 +8,7 @@ import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -39,14 +39,14 @@ COMPONENTS = {"Test/note": note, "Test/name_field": name_field}
 
 
 def _store_with(*titles, component="Test/note"):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
     ids = []
     for title in titles:
-        model = store.create_dashboard(user, title)
-        model.items = [DashboardItem(instance_id="n1", component_id=component, x=0, y=0)]
-        store.save_dashboard(model)
-        ids.append(model.dashboard_id)
+        model = store.create_asset(user, title)
+        model.items = [AssetItem(instance_id="n1", component_id=component, x=0, y=0)]
+        store.save_asset(model)
+        ids.append(model.asset_id)
     return store, ids
 
 
@@ -58,7 +58,7 @@ def _serve_app(page, store, suffix, apps):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
     serve_component(page, routes, suffix=suffix)
 
 
@@ -79,7 +79,7 @@ def _path(page):
 def test_ctrl_k_opens_and_enter_switches_dashboards(page):
     store, (plant, depot) = _store_with("Plant", "Depot")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}", apps)
+    _serve_app(page, store, f"/asset/{plant}", apps)
     page.get_by_text("note tile").wait_for()
 
     search = _open_with_keyboard(page)
@@ -96,14 +96,14 @@ def test_ctrl_k_opens_and_enter_switches_dashboards(page):
 
     search.press("Enter")
     expect(_dialog(page)).to_have_count(0)
-    wait_until(lambda: _path(page) == f"/dash/{depot}", page, timeout=10000)
-    wait_until(lambda: apps[0]._current_dashboard.dashboard_id == depot, page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=10000)
 
 
 def test_enter_before_the_items_load_runs_the_match_once_they_do(page):
     store, (plant, depot) = _store_with("Plant", "Depot")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}", apps)
+    _serve_app(page, store, f"/asset/{plant}", apps)
     page.get_by_text("note tile").wait_for()
     palette = apps[0]._command_palette.palette
     items = palette.on_open
@@ -119,12 +119,12 @@ def test_enter_before_the_items_load_runs_the_match_once_they_do(page):
     search.press_sequentially("dpt")
     search.press("Enter")
     expect(_dialog(page)).to_have_count(0)
-    wait_until(lambda: _path(page) == f"/dash/{depot}", page, timeout=10000)
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
 
 
 def test_field_opens_arrows_move_and_escape_closes(page):
     store, (plant,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{plant}", [])
+    _serve_app(page, store, f"/asset/{plant}", [])
     page.get_by_text("note tile").wait_for()
 
     page.get_by_role("button", name="Search", exact=True).click()
@@ -154,7 +154,7 @@ def test_field_opens_arrows_move_and_escape_closes(page):
 def test_shortcuts_switch_modes_and_are_ignored_while_typing(page):
     store, (plant,) = _store_with("Plant", component="Test/name_field")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}", apps)
+    _serve_app(page, store, f"/asset/{plant}", apps)
     field = page.get_by_placeholder("Type a name")
     field.wait_for()
 
@@ -179,7 +179,7 @@ def test_shortcuts_switch_modes_and_are_ignored_while_typing(page):
 def test_escape_deselects_on_the_canvas_before_leaving_edit_mode(page):
     store, (plant,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
     page.get_by_role("button", name="Done").wait_for()
     page.get_by_role("button", name="Dataflow").click()
     node = page.locator(".react-flow__node[data-id='n1']")
@@ -200,7 +200,7 @@ def test_escape_deselects_on_the_canvas_before_leaving_edit_mode(page):
 def test_add_from_the_palette_and_save_with_ctrl_s(page):
     store, (plant,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
     page.get_by_role("button", name="Done").wait_for()
 
     search = _open_with_keyboard(page)
@@ -218,7 +218,7 @@ def test_add_from_the_palette_and_save_with_ctrl_s(page):
 
 def test_question_mark_lists_the_shortcuts(page):
     store, (plant,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{plant}", [])
+    _serve_app(page, store, f"/asset/{plant}", [])
     page.get_by_text("note tile").wait_for()
 
     page.keyboard.press("?")
@@ -232,7 +232,7 @@ def test_question_mark_lists_the_shortcuts(page):
 def test_undo_and_redo_from_the_palette_and_the_keyboard(page):
     store, (plant,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{plant}?edit=true", apps)
+    _serve_app(page, store, f"/asset/{plant}?edit=true", apps)
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
 

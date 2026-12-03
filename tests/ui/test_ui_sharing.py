@@ -7,7 +7,7 @@ import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, Permission, register
+from panel_flowdash import AssetItem, MemoryAssetStore, Permission, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.component_library import normalize_components
@@ -37,7 +37,7 @@ REGISTRY = normalize_components({"Test/meter": Meter})
 
 
 def test_share_dialog_sets_editors(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
 
     def app():
         app = FlowDashApp(
@@ -46,11 +46,9 @@ def test_share_dialog_sets_editors(page):
             auth_config=AuthConfig(user_groups={"erin": ["sales"]}),
             notifications=False,
         )
-        dashboard = store.create_dashboard(app._user_id, "Plant")
-        store.set_permission(
-            dashboard.dashboard_id, Permission.from_spec(allow_edit_users=["bob"])
-        )
-        app._open_share_dialog(dashboard.dashboard_id, "Plant")
+        dashboard = store.create_asset(app._user_id, "Plant")
+        store.set_permission(dashboard.asset_id, Permission.from_spec(allow_edit_users=["bob"]))
+        app._open_share_dialog(dashboard.asset_id, "Plant")
         return app._share_dialog
 
     serve_component(page, app)
@@ -64,10 +62,10 @@ def test_share_dialog_sets_editors(page):
     select_option(page, "Can edit").click()
     dialog.get_by_role("button", name="Save settings").click()
 
-    (dashboard,) = store._all_dashboards()
+    (dashboard,) = store._all_assets()
     wait_until(
         lambda: (
-            store._load_any(dashboard.dashboard_id).permission.allow_edit_users
+            store._load_any(dashboard.asset_id).permission.allow_edit_users
             == frozenset({"bob", "erin"})
         ),
         page,
@@ -77,11 +75,11 @@ def test_share_dialog_sets_editors(page):
 @pytest.mark.filterwarnings("ignore:reference already known")
 @pytest.mark.parametrize("allowed", [False, True], ids=["default", "opened-to-viewers"])
 def test_viewer_inspects_only_when_the_dashboard_allows_it(page, allowed):
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard("someone-else", "Plant")
-    dashboard.items = [DashboardItem(instance_id="m1", component_id="Test/meter")]
+    store = MemoryAssetStore()
+    dashboard = store.create_asset("someone-else", "Plant")
+    dashboard.items = [AssetItem(instance_id="m1", component_id="Test/meter")]
     dashboard.settings = {"viewers_can_inspect": allowed}
-    store.save_dashboard(dashboard)
+    store.save_asset(dashboard)
 
     def app():
         return FlowDashApp(

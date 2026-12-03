@@ -68,8 +68,8 @@ def _serve(page, width, edit):
             agent=Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]),
         )
 
-    suffix = f"/dash/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix)
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     if edit:
         expect(page.locator(".react-flow__node").first).to_be_visible(
             timeout=DASHBOARD_LOAD_TIMEOUT

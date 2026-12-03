@@ -4,11 +4,11 @@ import json
 
 import pytest
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, FlowDash
 
 
@@ -53,22 +53,22 @@ def _edges(model):
 
 @pytest.fixture
 def store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     model.items = [
-        DashboardItem(instance_id="r1", component_id="T/restricted", config=SECRET),
-        DashboardItem(instance_id="o1", component_id="T/open"),
+        AssetItem(instance_id="r1", component_id="T/restricted", config=SECRET),
+        AssetItem(instance_id="o1", component_id="T/open"),
     ]
-    model.edges = [DashboardEdge(source="r1", source_port="out", target="o1", target_port="x")]
-    store.save_dashboard(model)
+    model.edges = [AssetEdge(source="r1", source_port="out", target="o1", target_port="x")]
+    store.save_asset(model)
     return store
 
 
 def _loaded(store, allowed=False):
     editor = _editor(store, allowed)
-    (model,) = store._all_dashboards()
-    editor.load_model(store._load_any(model.dashboard_id))
-    return editor, model.dashboard_id
+    (model,) = store._all_assets()
+    editor.load_model(store._load_any(model.asset_id))
+    return editor, model.asset_id
 
 
 def _app(store, monkeypatch):
@@ -122,10 +122,10 @@ class TestImport:
         assert _edges(saved) == [("r1", "o1")]
 
     async def test_launcher_import_drops_restricted_items(self, monkeypatch):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         app = _app(store, monkeypatch)
         model = app._import_dashboard_file("evil.json", json.dumps(EVIL))
-        assert _items(store._load_any(model.dashboard_id)) == [("o2", "T/open", {})]
+        assert _items(store._load_any(model.asset_id)) == [("o2", "T/open", {})]
 
 
 class TestExport:
@@ -167,8 +167,8 @@ class TestExport:
 
     async def test_launcher_download_redacts_restricted_items(self, store, monkeypatch):
         app = _app(store, monkeypatch)
-        (model,) = store._all_dashboards()
-        assert app._download_dashboard(model.dashboard_id)
+        (model,) = store._all_assets()
+        assert app._download_dashboard(model.asset_id)
         data = json.loads(app._downloader.callback().getvalue())
         assert data["items"][0]["component_id"] == RESTRICTED_COMPONENT_ID
         assert "secret" not in json.dumps(data)

@@ -20,8 +20,8 @@ from panel.command.serve import Serve as PanelServe
 
 from panel_flowdash import project as project_module
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.command.serve import Serve
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.project import (
     PROJECT_FILE,
     Project,
@@ -566,9 +566,9 @@ def _project_dir(tmp_path: Path) -> Path:
         "    return 'page'\n"
     )
     (project_dir / "__init__.py").write_text(
-        "from panel_flowdash.dashboard_store import MemoryDashboardStore\n"
+        "from panel_flowdash.asset_store import MemoryAssetStore\n"
         "from panel_flowdash.project import register_section\n"
-        "store = MemoryDashboardStore()\n"
+        "store = MemoryAssetStore()\n"
         "register_section('limits', lambda s: dict(s.value))\n"
     )
     return project_dir
@@ -578,7 +578,7 @@ class TestApp:
     def test_app_loads_a_project_path(self, registry, tmp_path):
         register_section("limits", _limits)
         path = _write(tmp_path / PROJECT_FILE, "limits:\n  rows: 3\n")
-        app = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore(), project=path)
+        app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore(), project=path)
         assert isinstance(app.project, Project)
         assert app.project.get("limits") == {"rows": 3}
 
@@ -586,7 +586,7 @@ class TestApp:
         register_section("limits", _limits)
         path = _write(tmp_path / PROJECT_FILE, "limits:\n  rows: 3\n")
         routes = FlowDashApp.build_routes(
-            project_dir=_project_dir(tmp_path), store=MemoryDashboardStore(), project=path
+            project_dir=_project_dir(tmp_path), store=MemoryAssetStore(), project=path
         )
         first, second = routes["/"](), routes["/"]()
         assert first.project is second.project
@@ -648,9 +648,9 @@ class TestCLI:
     def test_loaders_get_the_registry_and_project_dir(self, tmp_path, monkeypatch, invoke):
         project_dir = _project_dir(tmp_path)
         (project_dir / "__init__.py").write_text(
-            "from panel_flowdash.dashboard_store import MemoryDashboardStore\n"
+            "from panel_flowdash.asset_store import MemoryAssetStore\n"
             "from panel_flowdash.project import register_section\n"
-            "store = MemoryDashboardStore()\n"
+            "store = MemoryAssetStore()\n"
             "register_section('limits', lambda s: (s.context['project_dir'], "
             "'Pages/page' in s.context['registry']))\n"
         )

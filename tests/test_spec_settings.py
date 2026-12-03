@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import time
 
 import numpy as np
 import pandas as pd
@@ -11,7 +12,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, SpecSetting, register
+from panel_flowdash import MemoryAssetStore, SpecSetting, register
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.config_choices import compute_choices, declared_choices, has_choices
 from panel_flowdash.editor import FlowDash
@@ -37,6 +38,15 @@ from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_config_choices import _settle
+
+
+async def _until(condition, timeout=5.0):
+    """Wait until *condition* holds, failing after *timeout* seconds."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            raise AssertionError(f"condition not met within {timeout}s")
+        await asyncio.sleep(0.02)
 
 
 def _mark_type(spec):
@@ -427,7 +437,7 @@ async def editor():
         COMPONENTS,
         notifications=False,
         include_builtin_components=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         history_coalesce=0,
     )
     editor.new_dashboard("Charts")
@@ -704,7 +714,7 @@ class TestCodePanel:
         field._controls["encoding.y.title"][1].value = "Capacity (MW)"
         await _run(editor)
         editor.save()
-        stored = editor.store.load_dashboard(editor.user, editor.dashboard.dashboard_id)
+        stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
         spec = stored.items[0].config["spec"]
         assert spec["transform"] == SPEC["transform"]
         assert spec["encoding"]["x"]["axis"] == {"labelAngle": -45}
@@ -1223,7 +1233,9 @@ class TestRunOnChange:
         field.editor.value_input = (
             start + "\ntitle: Live\nparams: [{name: p, select: {type: point, on: click}}]"
         )
-        await _settle(0.5)
+        # Wait for the apply rather than a fixed time: a full GC pause on a slow runner
+        # can outlast a fixed window.
+        await _until(lambda: editor._component_instances[node].spec.get("title") == "Live")
         spec = editor._component_instances[node].spec
         assert spec["title"] == "Live" and spec["params"][0]["select"]["on"] == "click"
         assert not panel.dirty

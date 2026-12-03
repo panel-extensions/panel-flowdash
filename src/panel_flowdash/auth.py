@@ -506,7 +506,7 @@ def make_authorize_callback(
 
     The returned callback authorizes direct HTTP access to code-authored page
     URLs against the resolved identity. Non-page routes (``/components``,
-    ``/dash/...`` and unknown paths) always pass here and are gated in-app,
+    ``/asset/...`` and unknown paths) always pass here and are gated in-app,
     where per-dashboard permissions and richer denied views live.
 
     Rules are read from the registry entry on every request, so metadata

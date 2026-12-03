@@ -27,6 +27,7 @@ from panel_flowdash.admin.access import (
     shared_password_sign_in,
     show_admin_link,
 )
+from panel_flowdash.admin.assets import OLD_SECTION_NAMES
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage
 from panel_flowdash.admin.sections import (
     FontLoader,
@@ -37,6 +38,14 @@ from panel_flowdash.admin.sections import (
 )
 from panel_flowdash.admin.wizard import SETUP_SECTION, SetupWizard, project_is_new
 from panel_flowdash.ai import UsageLedger, ledger_for
+from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    DASHBOARD_KIND,
+    AssetModel,
+    AssetStoreError,
+    BaseAssetStore,
+    may_view,
+)
 from panel_flowdash.auth import (
     AuthConfig,
     Identity,
@@ -51,15 +60,8 @@ from panel_flowdash.component_settings import (
     placement_refusal,
     project_components,
 )
-from panel_flowdash.dashboard_store import (
-    CHAT_KIND,
-    DASHBOARD_KIND,
-    BaseDashboardStore,
-    DashboardModel,
-    DashboardStoreError,
-    may_view,
-)
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.home import (
     HOME_ASK,
     HOME_BROWSE,
@@ -149,6 +151,9 @@ if t.TYPE_CHECKING:
 
 ACCESS_DENIED_ROUTE = "/access-denied"
 COMPONENTS_ROUTE = "/components"
+#: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
+ASSET_ROUTE_PREFIX = "/asset/"
+#: The route assets had before; its links redirect to ``/asset/<id>``.
 DASH_ROUTE_PREFIX = "/dash/"
 #: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
 #: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
@@ -676,7 +681,9 @@ class FlowDashApp(Viewer):
         default={},
         doc="""
         Extra keyword arguments passed through to the underlying
-        `panel_material_ui.Page`, overriding the app's own defaults.""",
+        `panel_material_ui.Page`, overriding the app's own defaults.
+        ``favicon`` and ``apple_touch_icon`` set the page's icons; without
+        them both are generated from ``logo``, if there is one.""",
     )
 
     project_dir = param.Path(doc="Path to the project directory.")
@@ -738,7 +745,7 @@ class FlowDashApp(Viewer):
     sidebar = Children(default=[], doc="Items prepended to the sidebar.")
 
     store = param.ClassSelector(
-        class_=BaseDashboardStore, doc="Dashboard store instance for persistence."
+        class_=BaseAssetStore, doc="Dashboard store instance for persistence."
     )
 
     title = param.String(default="FlowDash", doc="Application title shown in the browser tab.")
@@ -899,6 +906,7 @@ class FlowDashApp(Viewer):
         self._build_dialog()
         self._build_unsaved_dialog()
         self._build_share_dialog()
+        self._overlay = pn.Column(margin=0, sizing_mode="stretch_width")
         # Not in the page header: outside the rail variant the header is
         # primary-coloured and gives its children an inverted palette.
         shared_dialog = page_dialog()
@@ -952,6 +960,24 @@ class FlowDashApp(Viewer):
         theme_config = _merged(page_kwargs["theme_config"], self.page_options.get("theme_config"))
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
+        icons = page_icons(
+            page_kwargs.pop("favicon", None),
+            page_kwargs.pop("apple_touch_icon", None),
+            page_kwargs.get("logo"),
+        )
+        if icons.favicon:
+            page_kwargs["favicon"] = icons.favicon
+        if icons.apple_touch_icon:
+            page_kwargs["meta_apple_touch_icon"] = icons.apple_touch_icon
+        self._icon_loader = IconLoader(
+            favicon=icons.favicon,
+            apple_touch_icon=icons.apple_touch_icon,
+            width=0,
+            height=0,
+            margin=0,
+            visible=False,
+        )
+        self._page_dialogs.append(self._icon_loader)
         if self._shell is None and self._agent_session is not None:
             page_kwargs["header"] = [
                 *page_kwargs.get("header", []),
@@ -1095,6 +1121,18 @@ class FlowDashApp(Viewer):
         for name in ("logo", "dark_theme"):
             if name in self._project_page_options and name not in self.page_options:
                 updates[name] = self._project_page_options[name]
+        options = {**self._project_page_options, **self.page_options}
+        icons = page_icons(
+            options.get("favicon"), options.get("apple_touch_icon"), options.get("logo")
+        )
+        # The page renders its icons once, so the loader updates the open
+        # tab and the page's own values serve later renders.
+        updates["favicon"] = icons.favicon
+        with param.edit_constant(page.meta):
+            page.meta.apple_touch_icon = icons.apple_touch_icon
+        self._icon_loader.param.update(
+            favicon=icons.favicon, apple_touch_icon=icons.apple_touch_icon
+        )
         following = not self._explicit_color_scheme()
         if not following:
             self._color_scheme.following = False
@@ -1306,6 +1344,19 @@ class FlowDashApp(Viewer):
         return getattr(self, "_editor", None)
 
     @property
+    def overlay(self) -> pn.Column:
+        """A layout for overlays an embedder adds, such as their own dialogs.
+
+        Laid out beside the main content of every page, in the page's palette
+        rather than the header's, so a `pmui.Dialog` appended here opens over
+        the page and follows the light and dark theme. Unlike `page_dialog()`,
+        whose content components replace, what is appended here stays across
+        navigation and keeps its own state. Content that is not modal, such as
+        a banner, appears at the bottom of the page's main area.
+        """
+        return self._overlay
+
+    @property
     def identity(self) -> Identity | None:
         """Who the session is signed in as (see `auth_config`), None until the app has resolved it."""
         return getattr(self, "_identity", None)
@@ -1408,7 +1459,8 @@ class FlowDashApp(Viewer):
 
     def _hidden_admin_sections(self) -> set[str]:
         """Return admin section names omitted from ``/admin`` navigation."""
-        return set(self.admin_hidden_sections) | set(self.admin_section_redirects)
+        names = set(self.admin_hidden_sections) | set(self.admin_section_redirects)
+        return {OLD_SECTION_NAMES.get(name, name) for name in names}
 
     def _allowed_stdio_commands(self) -> tuple[tuple[str, ...], ...]:
         """Return the allowlisted argv prefixes for file/UI stdio MCP servers."""
@@ -1486,7 +1538,7 @@ class FlowDashApp(Viewer):
         return [
             SidebarItem(
                 title=d.title,
-                url=f"{DASH_ROUTE_PREFIX}{d.dashboard_id}",
+                url=f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
                 icon="dashboard",
             )
             for d in sorted(dashboards, key=lambda d: d.title.lower())
@@ -1752,6 +1804,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
 
@@ -1920,27 +1973,27 @@ class FlowDashApp(Viewer):
             if self._can_access_entry(entry)
         }
 
-    def _can_administer_dashboard(self, dashboard: str | DashboardModel) -> bool:
+    def _can_administer_dashboard(self, dashboard: str | AssetModel) -> bool:
         """Whether the current identity may rename/delete/share a dashboard.
 
         Pass the model when it is already loaded, as listings do, to skip a
         second store lookup per dashboard.
         """
-        if isinstance(dashboard, DashboardModel):
+        if isinstance(dashboard, AssetModel):
             return self.store.can_administer_model(
                 self._identity, dashboard, self._session_admin_groups()
             )
         return self.store.can_administer(self._identity, dashboard, self._session_admin_groups())
 
-    def _can_edit_dashboard(self, dashboard: str | DashboardModel) -> bool:
+    def _can_edit_dashboard(self, dashboard: str | AssetModel) -> bool:
         """Whether the current identity may edit and save a dashboard's contents."""
-        if isinstance(dashboard, DashboardModel):
+        if isinstance(dashboard, AssetModel):
             return self.store.can_edit_model(
                 self._identity, dashboard, self._session_admin_groups()
             )
         return self.store.can_edit(self._identity, dashboard, self._session_admin_groups())
 
-    def _authorize_dashboard(self, dashboard: DashboardModel, access: str) -> bool:
+    def _authorize_dashboard(self, dashboard: AssetModel, access: str) -> bool:
         """Whether the current identity may still view or edit the stored *dashboard*.
 
         The editor asks before every save, reload and discard, so sharing
@@ -1950,13 +2003,13 @@ class FlowDashApp(Viewer):
             return self._can_edit_dashboard(dashboard)
         return may_view(dashboard, self._identity, default_allow=self._default_allow())
 
-    def _kind_of(self, dashboard_id: str) -> str:
-        """Return the stored kind of *dashboard_id*, ``"dashboard"`` when it is missing."""
-        model = self.store._load_any(dashboard_id)
+    def _kind_of(self, asset_id: str) -> str:
+        """Return the stored kind of *asset_id*, ``"dashboard"`` when it is missing."""
+        model = self.store._load_any(asset_id)
         return DASHBOARD_KIND if model is None else model.kind
 
-    def _is_chat(self, dashboard_id: str) -> bool:
-        return self._kind_of(dashboard_id) == CHAT_KIND
+    def _is_chat(self, asset_id: str) -> bool:
+        return self._kind_of(asset_id) == CHAT_KIND
 
     def _chats_page(self) -> ChatList:
         """Build the ``/chats`` page, refreshed when a chat is renamed or deleted."""
@@ -1976,27 +2029,27 @@ class FlowDashApp(Viewer):
             on_home=partial(self._request_navigation, "/"),
         )
 
-    def _missing_dashboard_view(self, dashboard_id: str):
-        """Explain why *dashboard_id* cannot be shown: it does not exist, or it is not shared.
+    def _missing_dashboard_view(self, asset_id: str):
+        """Explain why *asset_id* cannot be shown: it does not exist, or it is not shared.
 
         When the id is random, only someone given a link learns that the
         dashboard exists, so they are told who owns it, to ask for access, but
         not its title or contents. When it can be guessed (see
-        `BaseDashboardStore.guessable_id`), a dashboard the user may not open
+        `BaseAssetStore.guessable_id`), a dashboard the user may not open
         gets the same not-found page as a missing id, so guessing a title
         reveals nothing.
         """
-        guessable = self.store.guessable_id(dashboard_id)
-        owner = None if guessable else self.store.get_owner(dashboard_id)
+        guessable = self.store.guessable_id(asset_id)
+        owner = None if guessable else self.store.get_owner(asset_id)
         if owner is not None:
             return self._access_denied_view(owner=owner)
         accessible = self.store.list_accessible(
             self._identity, default_allow=self._default_allow()
         )
         return dashboard_not_found(
-            dashboard_id,
-            similar_dashboards(dashboard_id, accessible),
-            on_open=lambda did: self._request_navigation(f"{DASH_ROUTE_PREFIX}{did}"),
+            asset_id,
+            similar_dashboards(asset_id, accessible),
+            on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
             on_all=partial(self._request_navigation, self._launcher_path()),
         )
 
@@ -2306,9 +2359,9 @@ class FlowDashApp(Viewer):
             self._refresh_sidebar_dashboards()
         if location is None:
             return
-        if not location.pathname.startswith(DASH_ROUTE_PREFIX):
+        if not location.pathname.startswith(ASSET_ROUTE_PREFIX):
             return
-        path = f"{DASH_ROUTE_PREFIX}{current.dashboard_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
         if location.pathname.rstrip("/") == path:
             return
         self._refresh_sidebar_dashboards()
@@ -2325,7 +2378,7 @@ class FlowDashApp(Viewer):
 
         Call it from the ``except`` block that caught *exc*.
         """
-        if isinstance(exc, DashboardStoreError):
+        if isinstance(exc, AssetStoreError):
             logger.info("Store refused to %s dashboard: %s", action, exc)
             message = error_text(exc)
         else:
@@ -2348,7 +2401,7 @@ class FlowDashApp(Viewer):
         return self._editor
 
     @property
-    def _current_dashboard(self) -> DashboardModel | None:
+    def _current_dashboard(self) -> AssetModel | None:
         return self._editor.dashboard
 
     @_current_dashboard.setter
@@ -2419,18 +2472,16 @@ class FlowDashApp(Viewer):
         if self._current_dashboard is None:
             self._notify("warning", "No dashboard loaded.", duration=3000)
             return
-        self._open_share_dialog(
-            self._current_dashboard.dashboard_id, self._current_dashboard.title
-        )
+        self._open_share_dialog(self._current_dashboard.asset_id, self._current_dashboard.title)
 
     async def _load_dashboard(
-        self, dashboard_id: str, edit: bool = False, generation: int | None = None
+        self, asset_id: str, edit: bool = False, generation: int | None = None
     ):
         """Load a dashboard into the page, unless navigation *generation* was superseded."""
         if generation is None:
             generation = self._nav_generation
         dashboard = self.store.load_for_access(
-            self._identity, dashboard_id, default_allow=self._default_allow()
+            self._identity, asset_id, default_allow=self._default_allow()
         )
         if dashboard is not None:
             # Only the components this dashboard places, imported off the event
@@ -2444,28 +2495,29 @@ class FlowDashApp(Viewer):
         if not self._is_current_navigation(generation):
             return
         with pn.io.hold():
-            self._load_dashboard_sync(dashboard_id, edit=edit, dashboard=dashboard)
+            self._load_dashboard_sync(asset_id, edit=edit, dashboard=dashboard)
 
     def _load_dashboard_sync(
         self,
-        dashboard_id: str,
+        asset_id: str,
         edit: bool = False,
-        dashboard: DashboardModel | None = None,
+        dashboard: AssetModel | None = None,
     ):
         if dashboard is None:
             dashboard = self.store.load_for_access(
-                self._identity, dashboard_id, default_allow=self._default_allow()
+                self._identity, asset_id, default_allow=self._default_allow()
             )
-        if edit and dashboard is not None and not self._can_edit_dashboard(dashboard_id):
+        if edit and dashboard is not None and not self._can_edit_dashboard(asset_id):
             # A viewer with read access followed an edit link; downgrade to view.
             edit = False
         if dashboard is None:
             self._leave_dashboard()
             self._page.main = [
-                self._nav_content(self._missing_dashboard_view(dashboard_id)),
+                self._nav_content(self._missing_dashboard_view(asset_id)),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
             return
@@ -2475,7 +2527,7 @@ class FlowDashApp(Viewer):
         kiosk = not edit and _is_kiosk(search)
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
-        self._editor.read_only = not self._can_edit_dashboard(dashboard_id)
+        self._editor.read_only = not self._can_edit_dashboard(asset_id)
         self._editor.load_model(dashboard)
         if edit:
             self._show_edit_mode()
@@ -2490,18 +2542,19 @@ class FlowDashApp(Viewer):
             # View mode clears the query; the link's other parameters are kept.
             location.search = _without_query(search, "edit")
             self._editor.fullscreen = True
-        self._sync_menu_active(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
-        self._apply_layout_config(self._component_view, f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+        self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{asset_id}")
+        self._apply_layout_config(self._component_view, f"{ASSET_ROUTE_PREFIX}{asset_id}")
         self._page.main = [
             self._nav_content(self._component_view),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
+            self._overlay,
         ]
-        self._note_opened(dashboard_id)
-        self._ask_pending_question(dashboard_id)
+        self._note_opened(asset_id)
+        self._ask_pending_question(asset_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None
-        if fresh is not None and fresh[0] == dashboard_id and edit:
+        if fresh is not None and fresh[0] == asset_id and edit:
             self._start_asking("template", fresh[1])
         opening = (parse_qs((search or "").lstrip("?")).get("open") or [None])[0]
         if opening is not None:
@@ -2514,10 +2567,10 @@ class FlowDashApp(Viewer):
         elif what == "history" and self._agent_session is not None:
             self._agent_session.drawer.open = True
 
-    def _note_opened(self, dashboard_id: str):
+    def _note_opened(self, asset_id: str):
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
             return
-        self._usage_ledger().opened(dashboard_id)
+        self._usage_ledger().opened(asset_id)
 
     def _create_new_dashboard(self, title_str: str, ask: bool = True) -> bool:
         """Create a dashboard and open it for editing, returning whether it was created.
@@ -2529,7 +2582,7 @@ class FlowDashApp(Viewer):
             self._notify("warning", "Dashboard title cannot be empty.", duration=3000)
             return False
         try:
-            dashboard = self.store.create_dashboard(self._editor.user, title_str)
+            dashboard = self.store.create_asset(self._editor.user, title_str)
         except Exception as exc:
             self._show_dialog_name_error(self._notify_store_failure("create", exc))
             return False
@@ -2543,20 +2596,21 @@ class FlowDashApp(Viewer):
         # rebuilding the launcher's cards only for the editor to replace them.
         if pn.state.location:
             pn.state.location.param.update(
-                pathname=f"{DASH_ROUTE_PREFIX}{dashboard.dashboard_id}",
+                pathname=f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}",
                 search="?edit=true",
             )
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
-        self._sync_menu_active(f"{DASH_ROUTE_PREFIX}{dashboard.dashboard_id}")
+        self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
         self._apply_layout_config(
-            self._component_view, f"{DASH_ROUTE_PREFIX}{dashboard.dashboard_id}"
+            self._component_view, f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}"
         )
         self._page.main = [
             self._nav_content(self._component_view),
             self._dialog,
             self._unsaved_dialog,
             *self._page_dialogs,
+            self._overlay,
         ]
         if ask:
             self._start_asking("blank")
@@ -2588,7 +2642,7 @@ class FlowDashApp(Viewer):
         session.starters.offer(
             lambda: StarterContext(
                 identity=self._identity,
-                dashboard_id=dashboard.dashboard_id,
+                asset_id=dashboard.asset_id,
                 title=dashboard.title,
                 origin=origin,
                 template=template,
@@ -2608,21 +2662,21 @@ class FlowDashApp(Viewer):
         self._confirm_unsaved(partial(self._create_new_dashboard, title_str))
         return True
 
-    def _delete_dashboard(self, dashboard_id: str, kind: str | None = None) -> bool:
+    def _delete_dashboard(self, asset_id: str, kind: str | None = None) -> bool:
         """Delete a dashboard, returning whether it was deleted.
 
         *kind* names it in the toast, looked up when not given.
         """
-        if not self._can_administer_dashboard(dashboard_id):
+        if not self._can_administer_dashboard(asset_id):
             self._notify("error", "You are not allowed to delete this dashboard.")
             return False
         was_current = bool(
-            self._current_dashboard and self._current_dashboard.dashboard_id == dashboard_id
+            self._current_dashboard and self._current_dashboard.asset_id == asset_id
         )
-        kind = kind or self._kind_of(dashboard_id)
+        kind = kind or self._kind_of(asset_id)
         try:
-            owner = self.store.get_owner(dashboard_id) or self._user_id
-            deleted = self.store.delete_dashboard(owner, dashboard_id)
+            owner = self.store.get_owner(asset_id) or self._user_id
+            deleted = self.store.delete_asset(owner, asset_id)
         except Exception as exc:
             self._notify_store_failure("delete", exc)
             return False
@@ -2646,21 +2700,22 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
         return True
 
-    def _rename_dashboard(self, dashboard_id: str, new_title: str) -> bool:
+    def _rename_dashboard(self, asset_id: str, new_title: str) -> bool:
         """Rename a dashboard, returning whether it was renamed."""
         new_title = new_title.strip()
         if not new_title:
             return False
-        if not self._can_administer_dashboard(dashboard_id):
+        if not self._can_administer_dashboard(asset_id):
             self._notify("error", "You are not allowed to rename this dashboard.")
             return False
         try:
-            owner = self.store.get_owner(dashboard_id) or self._user_id
-            renamed = self.store.rename_dashboard(owner, dashboard_id, new_title)
+            owner = self.store.get_owner(asset_id) or self._user_id
+            renamed = self.store.rename_asset(owner, asset_id, new_title)
         except Exception as exc:
             self._show_dialog_name_error(self._notify_store_failure("rename", exc))
             return False
@@ -2670,7 +2725,7 @@ class FlowDashApp(Viewer):
             self._show_dialog_name_error(message)
             self._refresh_sidebar_dashboards()
             return False
-        if self._current_dashboard and self._current_dashboard.dashboard_id == dashboard_id:
+        if self._current_dashboard and self._current_dashboard.asset_id == asset_id:
             self._editor.title_renamed(new_title)
         self._refresh_sidebar_dashboards()
         return True
@@ -2748,22 +2803,22 @@ class FlowDashApp(Viewer):
         if not question:
             return False
         try:
-            chat = self.store.create_dashboard(self._user_id, chat_title(question), kind=CHAT_KIND)
+            chat = self.store.create_asset(self._user_id, chat_title(question), kind=CHAT_KIND)
             if chips:
                 set_chat_scope(chat, chips)
-                self.store.save_dashboard(chat)
+                self.store.save_asset(chat)
         except Exception as exc:
             self._notify_store_failure("create", exc)
             return False
-        self._home_question = (chat.dashboard_id, question, model_id)
+        self._home_question = (chat.asset_id, question, model_id)
         self._refresh_sidebar_dashboards()
-        self._navigate_to(f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}")
+        self._navigate_to(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         return True
 
-    def _ask_pending_question(self, dashboard_id: str):
+    def _ask_pending_question(self, asset_id: str):
         """Ask the question a chat was started with on the Ask home, once the chat is open."""
         pending = self._home_question
-        if pending is None or pending[0] != dashboard_id:
+        if pending is None or pending[0] != asset_id:
             return
         self._home_question = None
         _, question, model_id = pending
@@ -2772,7 +2827,7 @@ class FlowDashApp(Viewer):
             logger.warning(
                 "Could not ask %r on chat %s: %s",
                 question,
-                dashboard_id,
+                asset_id,
                 "it is read-only" if feed.runner is not None else "Explore has no agent",
             )
             return
@@ -2808,14 +2863,14 @@ class FlowDashApp(Viewer):
             return False
         if (
             self.store.load_for_access(
-                self._identity, model.dashboard_id, default_allow=self._default_allow()
+                self._identity, model.asset_id, default_allow=self._default_allow()
             )
             is None
         ):
             return False
         async with self._loading_screen():
             await self._run_navigation_task(
-                self._load_dashboard(model.dashboard_id, edit=False, generation=generation)
+                self._load_dashboard(model.asset_id, edit=False, generation=generation)
             )
         return True
 
@@ -2830,6 +2885,9 @@ class FlowDashApp(Viewer):
         if pn.state.location is None:
             return
         pathname = pn.state.location.pathname
+        if pathname.startswith(DASH_ROUTE_PREFIX):
+            pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
+            pn.state.location.param.update(pathname=pathname)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
@@ -2851,7 +2909,8 @@ class FlowDashApp(Viewer):
                 alert_pane(
                     f"**Access is denied.** {escape_markdown(self._permissions_error)}",
                     alert_type="danger",
-                )
+                ),
+                self._overlay,
             ]
             return
 
@@ -2876,6 +2935,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
                 self._share_dialog,
             ]
             return
@@ -2895,6 +2955,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             return
 
@@ -2902,6 +2963,12 @@ class FlowDashApp(Viewer):
             # Redirects match exact /admin/<section> paths (with trailing slash stripped).
             section = pathname[len(ADMIN_ROUTE) :].strip("/")
             redirect = self.admin_section_redirects.get(section)
+            if redirect is None and section in OLD_SECTION_NAMES:
+                redirect = self.admin_section_redirects.get(OLD_SECTION_NAMES[section])
+                redirect = redirect or f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}"
+            elif redirect is None:
+                old = next((o for o, n in OLD_SECTION_NAMES.items() if n == section), None)
+                redirect = self.admin_section_redirects.get(old) if old else None
             if redirect:
                 self._navigate_url(redirect)
                 return
@@ -2915,21 +2982,20 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 self._shell.sync(pathname)
             return
 
-        if pathname.startswith(DASH_ROUTE_PREFIX):
-            dashboard_id = pathname[len(DASH_ROUTE_PREFIX) :].strip("/")
-            if dashboard_id:
+        if pathname.startswith(ASSET_ROUTE_PREFIX):
+            asset_id = pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
+            if asset_id:
                 search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
                 async with self._loading_screen():
                     await self._run_navigation_task(
-                        self._load_dashboard(
-                            dashboard_id, edit=edit_requested, generation=generation
-                        )
+                        self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
                     )
                 return
 
@@ -2954,6 +3020,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 self._shell.sync(pathname, search)
@@ -2965,6 +3032,7 @@ class FlowDashApp(Viewer):
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
+                self._overlay,
             ]
             if self._shell is not None:
                 main[0] = self._nav_content(main[0])
@@ -3011,7 +3079,7 @@ class FlowDashApp(Viewer):
     def _show_edit_mode(self):
         current = self._current_dashboard
         can_admin, can_edit = (
-            self._dashboard_rights(current.dashboard_id) if current else (False, False)
+            self._dashboard_rights(current.asset_id) if current else (False, False)
         )
         # Sharing changes who may open the dashboard, so it is an edit action.
         self._share_button.visible = can_admin and current.kind != CHAT_KIND
@@ -3024,7 +3092,7 @@ class FlowDashApp(Viewer):
     def _show_view_mode(self):
         current = self._current_dashboard
         _can_admin, can_edit = (
-            self._dashboard_rights(current.dashboard_id) if current else (False, False)
+            self._dashboard_rights(current.asset_id) if current else (False, False)
         )
         self._share_button.visible = False
         # The editor treats a read-only session as a viewer, e.g. for inspecting
@@ -3061,7 +3129,7 @@ class FlowDashApp(Viewer):
             self._editor.mode = "wiring"
         self._show_edit_mode()
 
-    def _dashboard_rights(self, dashboard: str | DashboardModel) -> tuple[bool, bool]:
+    def _dashboard_rights(self, dashboard: str | AssetModel) -> tuple[bool, bool]:
         """Whether the current identity may administer and may edit a dashboard."""
         if isinstance(dashboard, str):
             dashboard = self.store._load_any(dashboard)
@@ -3108,13 +3176,13 @@ class FlowDashApp(Viewer):
             *(a for a in self._VIEWER_DASHBOARD_ACTIONS if self._action_key(a) not in keys),
         )
 
-    def _dashboard_menu_actions(self, dashboard: DashboardModel) -> tuple:
+    def _dashboard_menu_actions(self, dashboard: AssetModel) -> tuple:
         """Return the :meth:`_dashboard_actions` the current identity gets for *dashboard*."""
         return self._dashboard_actions(
             *self._dashboard_rights(dashboard), can_copy=self._can_copy_dashboard(dashboard)
         )
 
-    def _can_copy_dashboard(self, dashboard: DashboardModel) -> bool:
+    def _can_copy_dashboard(self, dashboard: AssetModel) -> bool:
         """Whether the current identity may duplicate or download *dashboard*.
 
         A copy is the copier's own dashboard, with full edit and inspect
@@ -3143,7 +3211,7 @@ class FlowDashApp(Viewer):
             item = {
                 "icon": "dashboard",
                 "label": d.title,
-                "path": f"{DASH_ROUTE_PREFIX}{d.dashboard_id}",
+                "path": f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
                 "disable_link": True,
             }
             actions = self._dashboard_menu_actions(d)
@@ -3162,11 +3230,11 @@ class FlowDashApp(Viewer):
         return items
 
     def _dashboard_id_from_path(self, path: str) -> str | None:
-        if path and path.startswith(DASH_ROUTE_PREFIX):
-            return path[len(DASH_ROUTE_PREFIX) :].strip("/")
+        if path and path.startswith(ASSET_ROUTE_PREFIX):
+            return path[len(ASSET_ROUTE_PREFIX) :].strip("/")
         return None
 
-    def _on_dashboard_action(self, action: str, dashboard_id: str, title: str):
+    def _on_dashboard_action(self, action: str, asset_id: str, title: str):
         """Run the dashboard *action* on a dashboard.
 
         Every entry point (launcher card, nav drawer, header MenuBar) decodes its
@@ -3181,34 +3249,34 @@ class FlowDashApp(Viewer):
         same lookup pmui's ``MenuList.on_action`` uses.
         """
         if action == "Open":
-            self._request_navigation(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+            self._request_navigation(f"{ASSET_ROUTE_PREFIX}{asset_id}")
         elif action == "Edit":
-            self._edit_dashboard(dashboard_id)
+            self._edit_dashboard(asset_id)
         elif action == "Rename":
-            self._open_rename_dialog(dashboard_id, title)
+            self._open_rename_dialog(asset_id, title)
         elif action == "Duplicate":
-            self._duplicate_dashboard(dashboard_id)
+            self._duplicate_dashboard(asset_id)
         elif action == "Share":
-            self._open_share_dialog(dashboard_id, title)
+            self._open_share_dialog(asset_id, title)
         elif action == "Download as file":
-            self._download_dashboard(dashboard_id)
+            self._download_dashboard(asset_id)
         elif action == "Download as YAML":
-            self._download_dashboard(dashboard_id, "yaml")
+            self._download_dashboard(asset_id, "yaml")
         elif action == "Delete":
-            self._open_delete_dialog(dashboard_id, title)
+            self._open_delete_dialog(asset_id, title)
 
-    def _readable_dashboard(self, dashboard_id: str) -> DashboardModel | None:
+    def _readable_dashboard(self, asset_id: str) -> AssetModel | None:
         """Load a dashboard the current identity may open, or notify that it is gone."""
         model = self.store.load_for_access(
-            self._identity, dashboard_id, default_allow=self._default_allow()
+            self._identity, asset_id, default_allow=self._default_allow()
         )
         if model is None:
             self._notify("error", "The dashboard no longer exists or is not shared with you.")
         return model
 
-    def _copyable_dashboard(self, dashboard_id: str) -> DashboardModel | None:
+    def _copyable_dashboard(self, asset_id: str) -> AssetModel | None:
         """Load a dashboard the current identity may copy, or notify why it may not."""
-        model = self._readable_dashboard(dashboard_id)
+        model = self._readable_dashboard(asset_id)
         if model is not None and not self._can_copy_dashboard(model):
             self._notify(
                 "error",
@@ -3218,9 +3286,9 @@ class FlowDashApp(Viewer):
             return None
         return model
 
-    def _duplicate_dashboard(self, dashboard_id: str) -> DashboardModel | None:
+    def _duplicate_dashboard(self, asset_id: str) -> AssetModel | None:
         """Copy a dashboard as ``"<title> copy"``, owned by the current user and not shared."""
-        source = self._copyable_dashboard(dashboard_id)
+        source = self._copyable_dashboard(asset_id)
         if source is None:
             return None
         title = unique_title(self.store, self._user_id, f"{source.title} copy")
@@ -3233,9 +3301,9 @@ class FlowDashApp(Viewer):
         self._notify("success", f'Created "{model.title}".', duration=3000)
         return model
 
-    def _download_dashboard(self, dashboard_id: str, extension: str = "json") -> bool:
+    def _download_dashboard(self, asset_id: str, extension: str = "json") -> bool:
         """Download the saved dashboard as the file the editor's Download button writes."""
-        model = self._copyable_dashboard(dashboard_id)
+        model = self._copyable_dashboard(asset_id)
         if model is None:
             return False
         send_download(
@@ -3246,7 +3314,7 @@ class FlowDashApp(Viewer):
         )
         return True
 
-    def _import_dashboard_file(self, filename: str, content: str | bytes) -> DashboardModel | None:
+    def _import_dashboard_file(self, filename: str, content: str | bytes) -> AssetModel | None:
         """Save a downloaded dashboard file as a new dashboard of the user and open it."""
         try:
             parsed = parse_dashboard_file(content, self._user_id)
@@ -3266,7 +3334,7 @@ class FlowDashApp(Viewer):
             return None
         self._refresh_sidebar_dashboards()
         self._notify("success", f'Imported "{model.title}".', duration=3000)
-        self._request_navigation(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
+        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
 
     def _build_downloader(self):
@@ -3274,59 +3342,59 @@ class FlowDashApp(Viewer):
         self._downloader = build_downloader()
         return self._downloader
 
-    def _edit_dashboard(self, dashboard_id: str):
+    def _edit_dashboard(self, asset_id: str):
         self._nav_drawer.open = False
-        target_path = f"{DASH_ROUTE_PREFIX}{dashboard_id}"
+        target_path = f"{ASSET_ROUTE_PREFIX}{asset_id}"
         current = self._current_dashboard
-        if current is not None and current.dashboard_id == dashboard_id and self._editor.editable:
+        if current is not None and current.asset_id == asset_id and self._editor.editable:
             return
         if self._has_unsaved_changes():
             self._request_navigation(target_path, search="?edit=true")
             return
         if pn.state.location:
             pn.state.location.param.update(pathname=target_path, search="?edit=true")
-        pn.state.execute(partial(self._load_dashboard_edit, dashboard_id))
+        pn.state.execute(partial(self._load_dashboard_edit, asset_id))
 
     @pn.io.with_lock
-    async def _load_dashboard_edit(self, dashboard_id: str):
+    async def _load_dashboard_edit(self, asset_id: str):
         generation = self._begin_navigation()
         await self._run_navigation_task(
-            self._load_dashboard(dashboard_id, edit=True, generation=generation)
+            self._load_dashboard(asset_id, edit=True, generation=generation)
         )
 
     @staticmethod
-    def _dialog_target(action: str, dashboard_id: str, kind: str) -> dict:
-        """Return the dialog context for *action* on *dashboard_id*; a chat's says so."""
-        context = {"action": action, "dashboard_id": dashboard_id}
+    def _dialog_target(action: str, asset_id: str, kind: str) -> dict:
+        """Return the dialog context for *action* on *asset_id*; a chat's says so."""
+        context = {"action": action, "asset_id": asset_id}
         if kind == CHAT_KIND:
             context["kind"] = CHAT_KIND
         return context
 
     @pn.io.hold()
-    def _open_rename_dialog(self, dashboard_id: str, title: str):
-        kind = self._kind_of(dashboard_id)
-        self._reset_dialog(self._dialog_target("rename", dashboard_id, kind), title)
+    def _open_rename_dialog(self, asset_id: str, title: str):
+        kind = self._kind_of(asset_id)
+        self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
         self._nav_drawer.open = False
         self._dialog.open = True
 
     @pn.io.hold()
-    def _open_delete_dialog(self, dashboard_id: str, title: str):
-        kind = self._kind_of(dashboard_id)
-        self._reset_dialog(self._dialog_target("delete", dashboard_id, kind), title)
-        self._dialog_message.object = self._delete_consequence(dashboard_id)
+    def _open_delete_dialog(self, asset_id: str, title: str):
+        kind = self._kind_of(asset_id)
+        self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
+        self._dialog_message.object = self._delete_consequence(asset_id)
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
         self._dialog.open = True
 
-    def _delete_consequence(self, dashboard_id: str) -> str:
+    def _delete_consequence(self, asset_id: str) -> str:
         """Describe what deleting the dashboard removes, with counts when it loads."""
         try:
             model = self.store.load_for_access(
-                self._identity, dashboard_id, default_allow=self._default_allow()
+                self._identity, asset_id, default_allow=self._default_allow()
             )
         except Exception:
-            logger.exception("Failed to load dashboard %s for the delete dialog", dashboard_id)
+            logger.exception("Failed to load dashboard %s for the delete dialog", asset_id)
             model = None
         if model is None or not (model.items or model.edges):
             subject = "It is"
@@ -3345,9 +3413,9 @@ class FlowDashApp(Viewer):
             if action == "Create":
                 self._open_create_dialog()
             return
-        dashboard_id = self._dashboard_id_from_path(path)
-        if dashboard_id:
-            self._on_dashboard_action(action, dashboard_id, item.get("label", ""))
+        asset_id = self._dashboard_id_from_path(path)
+        if asset_id:
+            self._on_dashboard_action(action, asset_id, item.get("label", ""))
 
     @pn.io.hold()
     def _open_create_dialog(self):
@@ -3454,10 +3522,10 @@ class FlowDashApp(Viewer):
         self._notify(
             "success", f'Created "{created.title}" from {picker.template.name}.', duration=3000
         )
-        self._edit_dashboard(created.dashboard_id)
+        self._edit_dashboard(created.asset_id)
         return True
 
-    def _new_template_dashboard(self, template, bindings: dict, title: str) -> DashboardModel:
+    def _new_template_dashboard(self, template, bindings: dict, title: str) -> AssetModel:
         """Save *template* filled in with *bindings* as a new dashboard of the user, titled *title*.
 
         The filled-in template is imported like a dashboard file: components
@@ -3471,7 +3539,7 @@ class FlowDashApp(Viewer):
 
     def _new_dashboard_from_document(
         self, doc: dict, title: str, template: str | None = None
-    ) -> DashboardModel:
+    ) -> AssetModel:
         """Save a filled-in template document as a new dashboard of the user, titled *title*.
 
         *template* is the id of the template it was filled in from.
@@ -3484,7 +3552,7 @@ class FlowDashApp(Viewer):
         created = copy_dashboard(self.store, model, self._user_id, title)
         self._refresh_sidebar_dashboards()
         # It opens once navigation loads it, see _load_dashboard_sync.
-        self._fresh_dashboard = (created.dashboard_id, template)
+        self._fresh_dashboard = (created.asset_id, template)
         return created
 
     def _reset_dialog(self, context: dict, subject: str):
@@ -3521,7 +3589,7 @@ class FlowDashApp(Viewer):
             return "Name cannot be empty."
         if self._dialog_context.get("kind") == CHAT_KIND:
             return None
-        exclude_id = self._dialog_context.get("dashboard_id")
+        exclude_id = self._dialog_context.get("asset_id")
         if self.store.title_exists(self._user_id, title, exclude_id=exclude_id):
             return "A dashboard with this name already exists."
         return None
@@ -3573,7 +3641,7 @@ class FlowDashApp(Viewer):
         elif not self._dialog_valid():
             return
         done = False
-        did = ctx.get("dashboard_id", "")
+        did = ctx.get("asset_id", "")
         if action == "create":
             done = self._request_new_dashboard(name)
         elif action == "rename":
@@ -3669,11 +3737,11 @@ class FlowDashApp(Viewer):
                     sizes[group] = sizes.get(group, 0) + 1
         return sizes
 
-    def _sharing_access(self, dashboard_id: str) -> SharingAccess | None:
+    def _sharing_access(self, asset_id: str) -> SharingAccess | None:
         """Return what the settings dialog's sharing section shows, for administrators only."""
-        if not self._can_administer_dashboard(dashboard_id):
+        if not self._can_administer_dashboard(asset_id):
             return None
-        model = self.store._load_any(dashboard_id)
+        model = self.store._load_any(asset_id)
         if model is None:
             return None
         return SharingAccess(
@@ -3683,44 +3751,44 @@ class FlowDashApp(Viewer):
             default_allow=self._default_allow(),
             group_sizes=self._group_sizes(),
             groups=self._known_groups(),
-            link=share_link(f"{DASH_ROUTE_PREFIX}{dashboard_id}"),
+            link=share_link(f"{ASSET_ROUTE_PREFIX}{asset_id}"),
             users=self._known_users(),
             you=self._identity.user_names,
         )
 
-    def _open_share_dialog(self, dashboard_id: str, title: str):
-        if self._is_chat(dashboard_id) or not self._can_administer_dashboard(dashboard_id):
+    def _open_share_dialog(self, asset_id: str, title: str):
+        if self._is_chat(asset_id) or not self._can_administer_dashboard(asset_id):
             self._notify("error", "You are not allowed to share this dashboard.")
             return
-        self._editor._settings_view.show("sharing", dashboard_id=dashboard_id, title=title)
+        self._editor._settings_view.show("sharing", asset_id=asset_id, title=title)
 
-    def _rename_from_settings(self, dashboard_id: str, title: str) -> str | None:
+    def _rename_from_settings(self, asset_id: str, title: str) -> str | None:
         """Rename from the settings dialog, returning why the name was refused, if it was."""
         title = title.strip()
         if not title:
             return "Name cannot be empty."
-        if not self._is_chat(dashboard_id) and self.store.title_exists(
-            self._user_id, title, exclude_id=dashboard_id
+        if not self._is_chat(asset_id) and self.store.title_exists(
+            self._user_id, title, exclude_id=asset_id
         ):
             return "A dashboard with this name already exists."
-        if not self._rename_dashboard(dashboard_id, title):
+        if not self._rename_dashboard(asset_id, title):
             return "The dashboard could not be renamed."
         return None
 
-    def _save_sharing(self, dashboard_id: str, permission: Permission) -> bool:
+    def _save_sharing(self, asset_id: str, permission: Permission) -> bool:
         """Store a dashboard's sharing rules, returning whether they were stored."""
-        if self._is_chat(dashboard_id) or not self._can_administer_dashboard(dashboard_id):
+        if self._is_chat(asset_id) or not self._can_administer_dashboard(asset_id):
             self._notify("error", "You are not allowed to share this dashboard.")
             return False
         try:
-            updated = self.store.set_permission(dashboard_id, permission)
+            updated = self.store.set_permission(asset_id, permission)
         except Exception as exc:
             self._notify_store_failure("share", exc)
             return False
         if not updated:
             self._notify("error", "Sharing could not be updated.", duration=5000)
             return False
-        if self._current_dashboard and self._current_dashboard.dashboard_id == dashboard_id:
+        if self._current_dashboard and self._current_dashboard.asset_id == asset_id:
             self._current_dashboard.permission = permission
         self._refresh_sidebar_dashboards()
         self._notify("success", "Sharing updated.", duration=3000)
@@ -4008,7 +4076,7 @@ class FlowDashApp(Viewer):
         if dashboards:
             dash_items.append(None)
         for d in dashboards:
-            path = f"{DASH_ROUTE_PREFIX}{d.dashboard_id}"
+            path = f"{ASSET_ROUTE_PREFIX}{d.asset_id}"
             entries = [{"label": "Open", "icon": "open_in_new", "path": path}]
             for action in self._dashboard_menu_actions(d):
                 entries.append(
@@ -4032,9 +4100,9 @@ class FlowDashApp(Viewer):
         if action is None:
             self._on_nav_click(item)
             return
-        dashboard_id = self._dashboard_id_from_path(item.get("path", ""))
-        if dashboard_id:
-            self._on_dashboard_action(action, dashboard_id, item.get("title", ""))
+        asset_id = self._dashboard_id_from_path(item.get("path", ""))
+        if asset_id:
+            self._on_dashboard_action(action, asset_id, item.get("title", ""))
 
     def _build_nav_bar(self):
         """Build the header MenuBar and its quick-action icons (menubar variant)."""
@@ -4120,6 +4188,7 @@ class FlowDashApp(Viewer):
             **dict.fromkeys(LAUNCHER_ROUTES, factory),
             ADMIN_ROUTE: factory,
             f"{ADMIN_ROUTE}/[^/]+": factory,
+            f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
         if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":

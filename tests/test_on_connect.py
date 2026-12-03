@@ -8,9 +8,9 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, Upstream, register
+from panel_flowdash import MemoryAssetStore, Upstream, register
 from panel_flowdash.agent import DashboardOps
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 
 
@@ -85,7 +85,7 @@ def editor():
     Table.answer = None
     Total.calls = []
     editor = FlowDash(
-        COMPONENTS, store=MemoryDashboardStore(), notifications=False, history_coalesce=0
+        COMPONENTS, store=MemoryAssetStore(), notifications=False, history_coalesce=0
     )
     editor.new_dashboard("Mine")
     yield editor
@@ -173,23 +173,21 @@ def test_the_change_is_saved(editor):
     _draw(editor, source, "table", table, "source")
     model = editor.save()
 
-    saved = editor.store._load_any(model.dashboard_id)
+    saved = editor.store._load_any(model.asset_id)
 
     assert next(i for i in saved.items if i.instance_id == table).config["ref"] == ""
 
 
 def test_loading_or_a_plain_connect_does_not_call_it(editor):
-    model = DashboardModel(
-        dashboard_id="d1",
+    model = AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Saved",
         items=[
-            DashboardItem(instance_id="src", component_id="T/source"),
-            DashboardItem(instance_id="tbl", component_id="T/table", config={"ref": "kept"}),
+            AssetItem(instance_id="src", component_id="T/source"),
+            AssetItem(instance_id="tbl", component_id="T/table", config={"ref": "kept"}),
         ],
-        edges=[
-            DashboardEdge(source="src", source_port="table", target="tbl", target_port="source")
-        ],
+        edges=[AssetEdge(source="src", source_port="table", target="tbl", target_port="source")],
     )
     editor.load_model(model)
     assert Table.calls == []
@@ -316,7 +314,7 @@ def test_the_hook_is_skipped(cls, message, caplog):
     Plain.calls = []
     editor = FlowDash(
         {"T/source": Source, "T/target": cls},
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         notifications=False,
         history_coalesce=0,
     )

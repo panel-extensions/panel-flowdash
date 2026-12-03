@@ -21,9 +21,9 @@ from panel_flowdash.ai import (
     select_model,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity, make_authorize_callback
 from panel_flowdash.command import serve as serve_module
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
     approval_rules,
@@ -75,7 +75,7 @@ def _app(tmp_path, text="", **params):
     return FlowDashApp(
         registry={},
         project_dir=tmp_path,
-        store=params.pop("store", MemoryDashboardStore()),
+        store=params.pop("store", MemoryAssetStore()),
         notifications=False,
         include_builtin_components=False,
         **params,
@@ -184,7 +184,7 @@ class TestKeysNeverReachTheBrowserOrTheFile:
         stored = encrypt_secret(SECRET)
         text = (
             "ai:\n  providers:\n    openai:\n      api_key: {encrypted: "
-            f"{stored['encrypted']}, key_id: {stored['key_id']}}}\n"
+            f"{stored['encrypted']!r}, key_id: {stored['key_id']!r}}}\n"
             "  models:\n    - id: openai:gpt-6\n"
         )
         app = _app(tmp_path, text)
@@ -499,7 +499,7 @@ class TestPersonLimit:
 
 class TestPermissions:
     def test_saved_permissions_apply_to_new_sessions(self, sections, tmp_path, monkeypatch):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         app = _app(tmp_path, store=store)
         form = _section(app, "permissions")
         assert isinstance(form, PermissionsForm)
@@ -536,7 +536,7 @@ class TestPermissions:
             auth_config=AuthConfig(),
         )
         assert bo._default_allow() is False and bo._is_admin
-        store.create_dashboard("ana", "Ana's")
+        store.create_asset("ana", "Ana's")
         assert store.list_accessible(bo._identity, default_allow=bo._default_allow()) == []
         (rule,) = approval_rules(bo._permissions)
         assert rule.matches("run_command", {"command": "action:refresh"})
@@ -629,7 +629,7 @@ class TestFailClosed:
         app = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             auth_config=AuthConfig(user_groups={ME: frozenset({"ops"})}),
@@ -825,7 +825,7 @@ class TestStoredSecretsWithSignIn:
         app = _app(
             tmp_path,
             "ai:\n  models:\n    - id: openrouter:ibm/granite\n  providers:\n    openrouter:\n"
-            f"      api_key: {{encrypted: {stored['encrypted']}, key_id: {stored['key_id']}}}\n",
+            f"      api_key: {{encrypted: {stored['encrypted']!r}, key_id: {stored['key_id']!r}}}\n",
         )
         assert describe_secret(stored).usable
         view = _section(app, "ai")

@@ -6,7 +6,7 @@ import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import (
     DashboardYAMLError,
     dashboard_from_yaml,
@@ -15,7 +15,7 @@ from panel_flowdash.agent import (
     validate_dashboard,
 )
 from panel_flowdash.agent.yaml_format import MAX_SIZE, editor_restricted, load_yaml, node_names
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 from .test_agent_yaml import COMPONENTS, _editor, _errors
 
@@ -132,28 +132,28 @@ class TestNames:
         def metric(config):
             return "m"
 
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "A")
-        model.items = [DashboardItem("Views__kpi_3fa2c1", "Views/kpi")]
-        store.save_dashboard(model)
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "A")
+        model.items = [AssetItem("Views__kpi_3fa2c1", "Views/kpi")]
+        store.save_asset(model)
         editor = FlowDash(
             components={"Views/metric": metric},
             include_builtin_components=False,
             notifications=False,
             store=store,
         )
-        editor.load(model.dashboard_id)
+        editor.load(model.asset_id)
         assert list(yaml.safe_load(dashboard_to_yaml(editor))["nodes"]) == ["kpi_3fa2c1"]
 
     def test_restricted_and_allowed_users_see_the_same_names(self):
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "A")
-        model.items = [DashboardItem("T__restricted_a1b2c3", "T/restricted")]
-        store.save_dashboard(model)
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "A")
+        model.items = [AssetItem("T__restricted_a1b2c3", "T/restricted")]
+        store.save_asset(model)
         names = []
         for allowed in (False, True):
             editor = _editor(allowed, store=store)
-            editor.load(model.dashboard_id)
+            editor.load(model.asset_id)
             names.append(list(yaml.safe_load(dashboard_to_yaml(editor))["nodes"]))
         assert names[0] == names[1] == ["restricted_a1b2c3"]
 
@@ -183,18 +183,18 @@ class TestNames:
 
 @pytest.fixture
 def secret_editor():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     model.items = [
-        DashboardItem("T__restricted_a1b2c3", "T/restricted", config={"q": "SELECT secret"}),
-        DashboardItem("n1", "T/number"),
-        DashboardItem("l1", "T/label"),
-        DashboardItem("l2", "T/label"),
+        AssetItem("T__restricted_a1b2c3", "T/restricted", config={"q": "SELECT secret"}),
+        AssetItem("n1", "T/number"),
+        AssetItem("l1", "T/label"),
+        AssetItem("l2", "T/label"),
     ]
-    model.edges = [DashboardEdge("T__restricted_a1b2c3", "out", "l1", "value")]
-    store.save_dashboard(model)
+    model.edges = [AssetEdge("T__restricted_a1b2c3", "out", "l1", "value")]
+    store.save_asset(model)
     editor = _editor(False, store=store)
-    editor.load(model.dashboard_id)
+    editor.load(model.asset_id)
     return editor
 
 

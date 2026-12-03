@@ -8,7 +8,7 @@ import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
@@ -16,8 +16,8 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_to_dict,
     dashboard_to_yaml,
 )
-from panel_flowdash.dashboard_store import DashboardModel, DashboardStore
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.asset_store import AssetModel, AssetStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.parameters import (
     ContractContext,
     ContractError,
@@ -431,41 +431,41 @@ class TestSchema:
 
 class TestStores:
     def _model(self, store):
-        model = store.create_dashboard("alice", "Picks")
+        model = store.create_asset("alice", "Picks")
         model.parameters = {"p": DashboardParameter("x", "value", "number", "P", {"k": [1]})}
-        store.save_dashboard(model)
+        store.save_asset(model)
         return model
 
     def test_sqlite(self, tmp_path):
-        store = DashboardStore(str(tmp_path / "d.db"))
+        store = AssetStore(str(tmp_path / "d.db"))
         model = self._model(store)
-        assert store.load_dashboard("alice", model.dashboard_id).parameters == model.parameters
+        assert store.load_asset("alice", model.asset_id).parameters == model.parameters
 
     def test_sqlite_drops_malformed_parameters(self, tmp_path, caplog):
         path = tmp_path / "d.db"
-        store = DashboardStore(str(path))
+        store = AssetStore(str(path))
         model = self._model(store)
         with closing(sqlite3.connect(path)) as conn, conn:
-            conn.execute('UPDATE dashboards SET parameters_json = \'{"p": {"node": 1}}\'')
-        loaded = store.load_dashboard("alice", model.dashboard_id)
+            conn.execute('UPDATE assets SET parameters_json = \'{"p": {"node": 1}}\'')
+        loaded = store.load_asset("alice", model.asset_id)
         assert loaded.parameters == {}
         assert "Ignoring malformed parameters" in caplog.text
 
     def test_json_folder(self, tmp_path, caplog):
-        store = JSONFolderDashboardStore(tmp_path)
+        store = JSONFolderAssetStore(tmp_path)
         model = self._model(store)
-        assert store.load_dashboard("alice", model.dashboard_id).parameters == model.parameters
+        assert store.load_asset("alice", model.asset_id).parameters == model.parameters
         path = next(tmp_path.glob("*.json"))
         data = json.loads(path.read_text())
         data["parameters"] = {"p": {"node": "x", "field": "value", "type": "matrix"}}
         path.write_text(json.dumps(data))
-        assert store.load_dashboard("alice", model.dashboard_id).parameters == {}
+        assert store.load_asset("alice", model.asset_id).parameters == {}
         assert "Ignoring malformed parameters" in caplog.text
 
     def test_memory_round_trip(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = self._model(store)
-        again = DashboardModel.from_dict(model.to_dict())
+        again = AssetModel.from_dict(model.to_dict())
         assert again.parameters == model.parameters
 
 
@@ -495,13 +495,13 @@ class TestRestricted:
 
     @pytest.fixture
     def store(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         owner = _editor(store=store, finance=True)
         try:
             owner.new_dashboard("Payroll")
             owner.import_dashboard(SECRET_DOC)
             owner.save()
-            self.dashboard_id = owner.dashboard.dashboard_id
+            self.asset_id = owner.dashboard.asset_id
         finally:
             owner.dispose()
         return store
@@ -509,7 +509,7 @@ class TestRestricted:
     @pytest.fixture
     def editor(self, store):
         editor = _editor(store=store, finance=False)
-        editor.load(self.dashboard_id)
+        editor.load(self.asset_id)
         yield editor
         editor.dispose()
 
@@ -548,7 +548,7 @@ class TestRestricted:
         doc = yaml.safe_load(ops.get_dashboard().split("\n", 1)[1])
         ops.replace_yaml(yaml.safe_dump(doc), revision=ops.revision())
         editor.save()
-        model = store._load_any(self.dashboard_id)
+        model = store._load_any(self.asset_id)
         assert model.parameters["query"].node == "vault"
         assert next(i for i in model.items if i.instance_id == "vault").config == {
             "column": "SELECT salary"

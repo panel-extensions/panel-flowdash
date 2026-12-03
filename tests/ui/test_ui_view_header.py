@@ -7,7 +7,7 @@ import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
-from panel_flowdash import DashboardEdge, DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -65,20 +65,20 @@ _DEEP_FIND = """
 
 
 def _store(description="", period=0, waiting=True):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
-        DashboardItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
+        AssetItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
+        AssetItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
     ]
     if waiting:
         model.items.append(
-            DashboardItem(instance_id="waiting", component_id="Test/chart", x=300, y=200)
+            AssetItem(instance_id="waiting", component_id="Test/chart", x=300, y=200)
         )
-    model.edges = [DashboardEdge("picker", "picked", "wired", "unit")]
+    model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
     model.settings = {"description": description, "refresh_period": period}
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def _serve(page, store, dash, apps, notifications=False, header_layout="compact"):
@@ -92,7 +92,7 @@ def _serve(page, store, dash, apps, notifications=False, header_layout="compact"
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("output chart tile").first.wait_for()
 
 
@@ -174,7 +174,7 @@ def test_controls_bar_moves_to_the_sidebar_when_switched_off(page):
             editor_options={"controls_bar": False},
         )
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("output chart tile").first.wait_for()
     expect(page.locator(".fd-controls-bar").get_by_text("unit picker control")).to_have_count(0)
     page.get_by_text("unit picker control").wait_for(state="attached")

@@ -4,14 +4,14 @@ import pytest
 
 from panel_flowdash import register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    MemoryAssetStore,
+)
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    MemoryDashboardStore,
-)
 from panel_flowdash.editor import FlowDash
 
 
@@ -103,7 +103,7 @@ class TestEditor:
 def _app(identity, **params):
     app = FlowDashApp(
         registry=normalize_components(COMPONENTS),
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         notifications=False,
         include_builtin_components=False,
         **params,
@@ -128,23 +128,21 @@ class TestApp:
         with pytest.raises(ValueError, match="authorize_component"):
             FlowDashApp(
                 registry=normalize_components(COMPONENTS),
-                store=MemoryDashboardStore(),
+                store=MemoryAssetStore(),
                 editor_options={"authorize_component": None},
             )
 
 
 def _shared_model():
-    return DashboardModel(
-        dashboard_id="d1",
+    return AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Payroll",
         items=[
-            DashboardItem(
-                instance_id="s1", component_id=SECRET, x=10, y=20, config={"q": "salaries"}
-            ),
-            DashboardItem(instance_id="k1", component_id=SINK, x=300, y=20),
+            AssetItem(instance_id="s1", component_id=SECRET, x=10, y=20, config={"q": "salaries"}),
+            AssetItem(instance_id="k1", component_id=SINK, x=300, y=20),
         ],
-        edges=[DashboardEdge(source="s1", source_port="value", target="k1", target_port="value")],
+        edges=[AssetEdge(source="s1", source_port="value", target="k1", target_port="value")],
         tile_layout=[{"i": "s1", "x": 0, "y": 0, "w": 6, "h": 4}],
     )
 
@@ -184,8 +182,8 @@ class TestOnLoad:
         assert [edge.to_dict() for edge in model.edges] == [original.edges[0].to_dict()]
 
     async def test_unauthorized_editor_saving_keeps_the_item(self):
-        store = MemoryDashboardStore()
-        store.save_dashboard(_shared_model())
+        store = MemoryAssetStore()
+        store.save_asset(_shared_model())
         editor = self._editor(store=store, user="bob")
         editor.load("d1")
         editor.add_component(OPEN)
@@ -209,12 +207,12 @@ class TestOnLoad:
 
     async def test_app_shows_refused_items_as_placeholders(self):
         app = _app(BOB)
-        app.store.save_dashboard(_shared_model())
+        app.store.save_asset(_shared_model())
         await app._load_dashboard("d1")
         assert CREATED == []
         assert app._editor._placeholders()["s1"].reason == "denied"
 
         app = _app(ALICE)
-        app.store.save_dashboard(_shared_model())
+        app.store.save_asset(_shared_model())
         await app._load_dashboard("d1")
         assert CREATED == ["secret"]

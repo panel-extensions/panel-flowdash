@@ -100,6 +100,27 @@ Serving and API:
 - A plain (non-async) `suggest_questions` hook runs on a small thread pool of its own, possibly while an older call is still running, so it must be thread-safe (a shared DuckDB connection needs a cursor per call), and an awaitable it returns must be a coroutine. An `async` hook runs on the session's event loop
 - Embedders who serve `FlowDashApp` with their own route dict instead of `FlowDashApp.build_routes` add `"/dashboards"` with the same factory as `"/"`, or the Dashboards rail entry leads to a missing page
 
+### Upgrading: dashboards and chats are assets
+
+Dashboards and chats are one stored model told apart by its `kind`, and their umbrella name is now *asset*, all the way down to storage. "Dashboard" still names a dashboard: the editor (`FlowDash`, `new_dashboard`, `export_dashboard`, `current_dashboard`, `dashboard_context`), `DashboardOps`, `DashboardSettings`, `DashboardParameter`, `DashboardGroup`, the YAML functions and the assistant's tools keep their names, since they work on dashboards. The old names below keep working for this release and raise a `DeprecationWarning` naming the new one; they will be removed in the next.
+
+| Old | New |
+| --- | --- |
+| `panel_flowdash.dashboard_store` | `panel_flowdash.asset_store` |
+| `DashboardModel`, `DashboardItem`, `DashboardEdge`, `DashboardTurn` | `AssetModel`, `AssetItem`, `AssetEdge`, `AssetTurn` |
+| `BaseDashboardStore`, `DashboardStore`, `MemoryDashboardStore`, `JSONFolderDashboardStore` | `BaseAssetStore`, `AssetStore`, `MemoryAssetStore`, `JSONFolderAssetStore` |
+| `DashboardStoreError`, `DashboardConflictError` | `AssetStoreError`, `AssetConflictError` |
+| `dashboard_id` (model field, `AssetConflictError` and `StarterContext` attribute, and keyword of every store method, `FlowDash.load`, `artifact_id_for` and `UsageLedger.opened`) | `asset_id` |
+| `UsageLedger.forget_dashboards(dashboard_ids=)` | `forget_dashboards(asset_ids=)` |
+| `save_dashboard`, `load_dashboard`, `create_dashboard`, `delete_dashboard`, `rename_dashboard` | `save_asset`, `load_asset`, `create_asset`, `delete_asset`, `rename_asset` |
+| `all_dashboards(kind=)`, `list_dashboards(user, kind=)`, `_all_dashboards` | `all_assets(kind=)`, `list_assets(user, kind=)`, `_all_assets` |
+| `/dash/<id>` | `/asset/<id>` |
+| Admin, Dashboards (`/admin/dashboards`) | Admin, Assets (`/admin/assets`) |
+
+A custom store written against the old method names keeps working: its overrides of `save_dashboard`, `_all_dashboards` and the others serve as the new methods, with a `DeprecationWarning` when the class is defined. `/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `dashboards` still names the Assets section in `/admin/dashboards`, `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
+
+Stores migrate in place, and the stored model stays at version 4: `AssetStore` renames the `dashboards` and `dashboard_history` tables and their `dashboard_id` columns to `assets`, `asset_history` and `asset_id` in one transaction when it opens an older database; `JSONFolderAssetStore` reads `dashboard_id` or `asset_id` and writes `asset_id` from a file's first write, so read-only folders stay as they are; `.flowdash/usage.json` reads its `dashboards` keys as `assets`. New projects get `assets.db`, while a project folder with a `dashboards.db` keeps using it. Model version 3 stores and files from 0.1.0rc2 still load. Once migrated, a database cannot be opened by an earlier release.
+
 ### Components and ports
 
 - `@register` decorator for component/page registration

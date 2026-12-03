@@ -8,9 +8,9 @@ import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 
 @register(
@@ -82,7 +82,7 @@ def _editor(store=None, *, finance=False, access=None, **params):
     """An editor for alice; *access* maps a dashboard id to the access she has: view or edit."""
 
     def authorize_dashboard(model, needed):
-        granted = (access or {}).get(model.dashboard_id, "edit")
+        granted = (access or {}).get(model.asset_id, "edit")
         return granted == "edit" or needed == granted
 
     return FlowDash(
@@ -99,14 +99,14 @@ def _editor(store=None, *, finance=False, access=None, **params):
 
 @pytest.fixture
 def store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("bob", "Finance")
+    store = MemoryAssetStore()
+    model = store.create_asset("bob", "Finance")
     model.items = [
-        DashboardItem("secret", "T/secret", config={"query": "SELECT salary"}),
-        DashboardItem("double", "T/doubler"),
+        AssetItem("secret", "T/secret", config={"query": "SELECT salary"}),
+        AssetItem("double", "T/doubler"),
     ]
-    model.edges = [DashboardEdge("secret", "value", "double", "value")]
-    store.save_dashboard(model)
+    model.edges = [AssetEdge("secret", "value", "double", "value")]
+    store.save_asset(model)
     return store
 
 
@@ -294,9 +294,9 @@ class TestNamedNodes:
         assert list(yaml.safe_load(ops.get_dashboard())["nodes"]) == [generated]
 
     def test_a_restricted_nodes_name_is_taken(self, store):
-        (model,) = store._all_dashboards()
+        (model,) = store._all_assets()
         ops = DashboardOps(_editor(store))
-        ops.open_dashboard(model.dashboard_id)
+        ops.open_dashboard(model.asset_id)
         with pytest.raises(OperationError, match="A node named 'secret' is already"):
             ops.add_node("T/number", name="secret")
 
@@ -330,7 +330,7 @@ class TestNamedNodes:
         assert (entry.get("width"), entry.get("height")) != (40, 123)
 
     def test_names_survive_export_import_and_the_store(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         editor = _editor(store)
         editor.new_dashboard("Named")
         ops = DashboardOps(editor)
@@ -339,13 +339,13 @@ class TestNamedNodes:
         ops.connect("base.value", "paid_by_region.value")
         text = ops.get_dashboard()
         exported = editor.export_dashboard()
-        dashboard_id = ops.save()
+        asset_id = ops.save()
         editor.dispose()
 
         expected = {"base", "paid_by_region"}
         assert {i["instance_id"] for i in exported["items"]} == expected
         reopened = DashboardOps(_editor(store))
-        reopened.open_dashboard(dashboard_id)
+        reopened.open_dashboard(asset_id)
         assert set(yaml.safe_load(reopened.get_dashboard())["nodes"]) == expected
         reopened.set_config("base", {})
         for source in (text.split("\n", 1)[1], exported):
@@ -425,10 +425,10 @@ class TestRights:
 
     def _opened(self, store, **params):
         editor = _editor(store, **params)
-        (model,) = store._all_dashboards()
+        (model,) = store._all_assets()
         ops = DashboardOps(editor)
-        ops.open_dashboard(model.dashboard_id)
-        return ops, model.dashboard_id
+        ops.open_dashboard(model.asset_id)
+        return ops, model.asset_id
 
     def test_restricted_components_are_neither_listed_nor_placeable(self, ops):
         assert "T/secret" not in [c["component"] for c in ops.list_components()]
@@ -478,8 +478,8 @@ class TestRights:
         assert ops.preview()["nodes"]["double"]["outputs"]["doubled"]["value"] == 2_000_000
 
     def test_viewers_cannot_change_or_save(self, store):
-        (model,) = store._all_dashboards()
-        ops, did = self._opened(store, access={model.dashboard_id: "view"})
+        (model,) = store._all_assets()
+        ops, did = self._opened(store, access={model.asset_id: "view"})
         assert ops.editor.read_only
         for call in (
             lambda: ops.add_node("T/number"),
@@ -504,30 +504,30 @@ class TestRights:
             ops.save()
 
     def test_dashboards_the_user_may_not_open_look_missing(self, store):
-        (model,) = store._all_dashboards()
-        ops = DashboardOps(_editor(store, access={model.dashboard_id: "none"}))
+        (model,) = store._all_assets()
+        ops = DashboardOps(_editor(store, access={model.asset_id: "none"}))
         assert ops.list_dashboards() == []
         with pytest.raises(KeyError, match="No dashboard"):
-            ops.get_dashboard(model.dashboard_id)
+            ops.get_dashboard(model.asset_id)
         with pytest.raises(KeyError, match="No dashboard"):
-            ops.open_dashboard(model.dashboard_id)
+            ops.open_dashboard(model.asset_id)
         missing = pytest.raises(KeyError, match="No dashboard")
         with missing:
             ops.get_dashboard("does-not-exist")
 
     def test_viewers_do_not_see_what_the_dashboard_hides(self, store):
-        (model,) = store._all_dashboards()
-        access = {model.dashboard_id: "view"}
+        (model,) = store._all_assets()
+        access = {model.asset_id: "view"}
         ops, _ = self._opened(store, finance=True, access=access, inspect_outputs=True)
         with pytest.raises(PermissionError, match="Only people who can edit"):
-            ops.get_dashboard(model.dashboard_id)
+            ops.get_dashboard(model.asset_id)
         report = ops.preview()
         assert "nodes" not in report and "T/" not in str(report)
 
         model.settings["viewers_can_inspect"] = True
-        store.save_dashboard(model)
+        store.save_asset(model)
         ops, _ = self._opened(store, finance=True, access=access, inspect_outputs=True)
-        assert "double" in ops.get_dashboard(model.dashboard_id)
+        assert "double" in ops.get_dashboard(model.asset_id)
         assert "outputs" in ops.preview()["nodes"]["double"]
 
 
@@ -552,11 +552,11 @@ class TestConcurrentEdits:
 
     def test_opening_another_dashboard_keeps_unsaved_changes(self, store, ops):
         ops.add_node("T/number")
-        (model,) = store._all_dashboards()
+        (model,) = store._all_assets()
         ops.editor.store = store
         with pytest.raises(OperationError, match="unsaved changes"):
-            ops.open_dashboard(model.dashboard_id)
-        ops.open_dashboard(model.dashboard_id, discard=True)
+            ops.open_dashboard(model.asset_id)
+        ops.open_dashboard(model.asset_id, discard=True)
 
 
 class TestPreviewBounds:
@@ -580,28 +580,28 @@ class TestPreviewBounds:
 
 
 def test_reading_another_dashboard_while_viewing_one(store):
-    mine = store.create_dashboard("alice", "Mine")
-    (theirs,) = [m for m in store._all_dashboards() if m.owner == "bob"]
-    editor = _editor(store, inspect_outputs=True, access={theirs.dashboard_id: "view"})
+    mine = store.create_asset("alice", "Mine")
+    (theirs,) = [m for m in store._all_assets() if m.owner == "bob"]
+    editor = _editor(store, inspect_outputs=True, access={theirs.asset_id: "view"})
     ops = DashboardOps(editor)
-    ops.open_dashboard(theirs.dashboard_id)
+    ops.open_dashboard(theirs.asset_id)
     assert editor.read_only
-    assert "flowdash: 1" in ops.get_dashboard(mine.dashboard_id)
+    assert "flowdash: 1" in ops.get_dashboard(mine.asset_id)
 
 
 def test_stored_dashboards_mark_restricted_connections(store):
-    (model,) = store._all_dashboards()
+    (model,) = store._all_assets()
     ops = DashboardOps(_editor(store))
-    doc = yaml.safe_load(ops.get_dashboard(model.dashboard_id))
+    doc = yaml.safe_load(ops.get_dashboard(model.asset_id))
     assert doc["edges"] == [{"from": "secret", "to": "double.value"}]
 
 
 def test_nodes_of_components_no_longer_offered_do_not_block_replacing(store):
-    (model,) = store._all_dashboards()
-    model.items.append(DashboardItem("gone", "T/retired"))
-    store.save_dashboard(model)
+    (model,) = store._all_assets()
+    model.items.append(AssetItem("gone", "T/retired"))
+    store.save_asset(model)
     ops = DashboardOps(_editor(store))
-    ops.open_dashboard(model.dashboard_id)
+    ops.open_dashboard(model.asset_id)
     text = ops.get_dashboard()
     assert [i.severity for i in ops.validate(text) if i.path == "nodes.gone.component"] == [
         "warning"

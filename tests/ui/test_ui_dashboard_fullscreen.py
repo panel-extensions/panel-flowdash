@@ -4,7 +4,7 @@ import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -33,13 +33,13 @@ COMPONENTS = {"Test/note": note, "Test/name_field": name_field}
 
 
 def _serve(page, *, components=("Test/note",), query="", header_layout="compact"):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id=component, x=0, y=i)
+        AssetItem(instance_id=f"n{i}", component_id=component, x=0, y=i)
         for i, component in enumerate(components)
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -52,7 +52,7 @@ def _serve(page, *, components=("Test/note",), query="", header_layout="compact"
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}{query}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}{query}")
     page.get_by_text("note tile").wait_for()
     return apps[0]
 

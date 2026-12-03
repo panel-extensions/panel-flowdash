@@ -26,7 +26,7 @@ def _agent():
 def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
     page.keyboard.press("Control+k")
@@ -43,7 +43,7 @@ def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
 
 def test_a_short_query_that_matches_keeps_the_question_last(page):
     store, (dash,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{dash}", agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
     page.keyboard.press("Control+k")
@@ -56,7 +56,7 @@ def test_a_short_query_that_matches_keeps_the_question_last(page):
 def test_ask_looks_like_the_buttons_beside_it(page):
     # On a dashboard the bar's Ask stands in for the top bar's Assistant.
     store, (dash,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{dash}", agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", agent=_agent())
     page.get_by_text("note tile").first.wait_for()
     expect(page.get_by_role("button", name="Assistant", exact=True)).to_have_count(0)
 
@@ -77,7 +77,7 @@ def test_ask_looks_like_the_buttons_beside_it(page):
 def test_opening_the_drawer_folds_the_inspector_and_closing_restores_it(page):
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     inspector = apps[0]._editor._inspector
     wait_until(lambda: inspector.visible and not inspector.collapsed, page, timeout=10000)
@@ -92,7 +92,7 @@ def test_below_1600_px_the_drawer_and_the_sidecar_share_one_slot(page):
     page.set_viewport_size({"width": 1280, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
@@ -119,7 +119,7 @@ def test_narrowing_the_window_leaves_one_of_the_drawer_and_the_sidecar(page):
     page.set_viewport_size({"width": 1920, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
@@ -137,7 +137,7 @@ def test_in_a_wide_window_the_drawer_opens_beside_the_sidecar(page):
     page.set_viewport_size({"width": 1920, "height": 900})
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=_agent())
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
@@ -156,7 +156,7 @@ def test_in_a_wide_window_the_drawer_opens_beside_the_sidecar(page):
 def test_asking_from_the_palette_in_view_mode_leaves_ask_off_after_editing(page):
     store, (dash,) = _store_with("Plant")
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=_agent())
     page.get_by_text("note tile").first.wait_for()
     ask_button(page).click()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")

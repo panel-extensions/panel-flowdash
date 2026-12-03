@@ -15,12 +15,12 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart, ToolReturnPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-from panel_flowdash.dashboard_store import Permission
+from panel_flowdash.asset_store import Permission
 
 from .test_agent_ops import _editor
 from .test_agent_tools import _app, _runner, scripted
@@ -69,7 +69,7 @@ COMPONENTS = {**FILTER_COMPONENTS, "T/Count": Count, "T/Kpi": Kpi, "T/ByColumn":
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -249,9 +249,9 @@ class TestSetTitle:
         assert current.title == "US wind fleet"
         assert yaml.safe_load(ops.get_dashboard())["title"] == "US wind fleet"
         assert ops.editor.dirty
-        assert store._load_any(current.dashboard_id).title == "Untitled"
+        assert store._load_any(current.asset_id).title == "Untitled"
         ops.editor.save()
-        assert store._load_any(current.dashboard_id).title == "US wind fleet"
+        assert store._load_any(current.asset_id).title == "US wind fleet"
 
     def test_undo_and_revert_take_the_title_back(self, ops):
         ops.editor.save()
@@ -287,10 +287,10 @@ class TestSetTitle:
         editor.dispose()
 
     def test_an_editor_who_does_not_own_it_cannot_rename(self, store):
-        bob = store.create_dashboard("bob", "Bob's")
-        store.set_permission(bob.dashboard_id, Permission(allow_edit_users={"alice"}))
+        bob = store.create_asset("bob", "Bob's")
+        store.set_permission(bob.asset_id, Permission(allow_edit_users={"alice"}))
         editor = _editor(store)
-        editor.load(bob.dashboard_id)
+        editor.load(bob.asset_id)
         ops = DashboardOps(editor)
         with pytest.raises(PermissionError, match="owner or an administrator"):
             ops.set_title("Hijacked")
@@ -299,14 +299,14 @@ class TestSetTitle:
         assert editor.dashboard.title == "Bob's"
         ops.add_node("T/number")
         editor.save()
-        assert store._load_any(bob.dashboard_id).title == "Bob's"
+        assert store._load_any(bob.asset_id).title == "Bob's"
         editor.dispose()
 
     def test_an_editor_who_does_not_own_it_may_change_the_description(self, store):
-        bob = store.create_dashboard("bob", "Bob's")
-        store.set_permission(bob.dashboard_id, Permission(allow_edit_users={"alice"}))
+        bob = store.create_asset("bob", "Bob's")
+        store.set_permission(bob.asset_id, Permission(allow_edit_users={"alice"}))
         editor = _editor(store)
-        editor.load(bob.dashboard_id)
+        editor.load(bob.asset_id)
         assert DashboardOps(editor).set_title("Bob's", "Wind fleet") == "Bob's"
         assert editor.settings.description == "Wind fleet"
         editor.set_title("Bob's")
@@ -325,24 +325,24 @@ class TestSetTitle:
         assert ops.set_title("Wind\tfleet\n overview") == "Wind fleet overview"
 
     def test_authorize_rename_decides(self, store):
-        bob = store.create_dashboard("bob", "Bob's")
+        bob = store.create_asset("bob", "Bob's")
         editor = _editor(store, authorize_rename=lambda model: model.owner == "bob")
-        editor.load(bob.dashboard_id)
+        editor.load(bob.asset_id)
         DashboardOps(editor).set_title("Fleet")
         editor.save()
-        assert store._load_any(bob.dashboard_id).title == "Fleet"
+        assert store._load_any(bob.asset_id).title == "Fleet"
         editor.dispose()
 
     def test_a_rename_in_the_store_survives_undo(self, ops, store):
         editor = ops.editor
         editor.save()
         ops.add_node("T/Count", {}, name="other")
-        store.rename_dashboard("alice", editor.dashboard.dashboard_id, "Renamed")
+        store.rename_asset("alice", editor.dashboard.asset_id, "Renamed")
         editor.title_renamed("Renamed")
         editor.undo(whole_runs=False)
         assert editor.dashboard.title == "Renamed"
         editor.save()
-        assert store._load_any(editor.dashboard.dashboard_id).title == "Renamed"
+        assert store._load_any(editor.dashboard.asset_id).title == "Renamed"
 
     def test_renaming_and_renaming_back_then_undo(self, ops):
         editor = ops.editor
@@ -367,31 +367,31 @@ class TestSetTitle:
     def test_the_rename_action_back_and_forth_then_undo(self, ops, store):
         editor = ops.editor
         editor.save()
-        dashboard_id = editor.dashboard.dashboard_id
+        asset_id = editor.dashboard.asset_id
         ops.add_node("T/Count", {}, name="other")
         for title in ("B", "Untitled"):
-            store.rename_dashboard("alice", dashboard_id, title)
+            store.rename_asset("alice", asset_id, title)
             editor.title_renamed(title)
         assert editor._store_renames == {"B": "Untitled"}
         editor.undo(whole_runs=False)
         assert editor.dashboard.title == "Untitled"
         for title in ("B", "C"):
-            store.rename_dashboard("alice", dashboard_id, title)
+            store.rename_asset("alice", asset_id, title)
             editor.title_renamed(title)
         assert editor._store_renames == {"Untitled": "C", "B": "C"}
         editor.redo()
         assert editor.dashboard.title == "C"
 
     async def test_the_apps_rename_back_and_forth_then_undo(self, store, monkeypatch):
-        mine = store.create_dashboard("alice", "A")
+        mine = store.create_asset("alice", "A")
         app = _app(store, monkeypatch)
-        app._load_dashboard_sync(mine.dashboard_id, edit=True)
+        app._load_dashboard_sync(mine.asset_id, edit=True)
         LiveDashboardOps(app).add_node("T/number")
-        assert app._rename_dashboard(mine.dashboard_id, "B")
-        assert app._rename_dashboard(mine.dashboard_id, "A")
+        assert app._rename_dashboard(mine.asset_id, "B")
+        assert app._rename_dashboard(mine.asset_id, "A")
         app._editor.undo(whole_runs=False)
         assert app._current_dashboard.title == "A"
-        assert store._load_any(mine.dashboard_id).title == "A"
+        assert store._load_any(mine.asset_id).title == "A"
 
     @pytest.mark.parametrize(
         "renames", [{"Untitled": "Untitled"}, {"Untitled": "B", "B": "Untitled"}]
@@ -407,10 +407,10 @@ class TestSetTitle:
     def test_saving_keeps_a_rename_made_elsewhere(self, ops, store):
         editor = ops.editor
         editor.save()
-        store.rename_dashboard("alice", editor.dashboard.dashboard_id, "Elsewhere")
+        store.rename_asset("alice", editor.dashboard.asset_id, "Elsewhere")
         ops.add_node("T/Count", {}, name="other")
         editor.save()
-        assert store._load_any(editor.dashboard.dashboard_id).title == "Elsewhere"
+        assert store._load_any(editor.dashboard.asset_id).title == "Elsewhere"
 
     async def test_the_tool(self, ops):
         output = await _runner(ops, ("set_title", {"title": "Fleet"})).run("Name it")
@@ -418,29 +418,29 @@ class TestSetTitle:
         assert ops.editor.dashboard.title == "Fleet"
 
     async def test_live_rename_needs_administrator_rights(self, store, monkeypatch):
-        theirs = store.create_dashboard("bob", "Bob's")
-        mine = store.create_dashboard("alice", "Mine")
+        theirs = store.create_asset("bob", "Bob's")
+        mine = store.create_asset("alice", "Mine")
         app = _app(store, monkeypatch)
         ops = LiveDashboardOps(app)
-        app._load_dashboard_sync(mine.dashboard_id)
+        app._load_dashboard_sync(mine.asset_id)
         ops.set_title("Alice's fleet")
         assert app._current_dashboard.title == "Alice's fleet"
-        assert store._load_any(mine.dashboard_id).title == "Mine"
+        assert store._load_any(mine.asset_id).title == "Mine"
         ops.save()
-        assert store._load_any(mine.dashboard_id).title == "Alice's fleet"
-        store.set_permission(theirs.dashboard_id, Permission(allow_edit_users={"alice"}))
-        app._load_dashboard_sync(theirs.dashboard_id, edit=True)
+        assert store._load_any(mine.asset_id).title == "Alice's fleet"
+        store.set_permission(theirs.asset_id, Permission(allow_edit_users={"alice"}))
+        app._load_dashboard_sync(theirs.asset_id, edit=True)
         with pytest.raises(PermissionError, match="owner or an administrator"):
             ops.set_title("Mine now")
         assert app._current_dashboard.title == "Bob's"
-        assert store._load_any(theirs.dashboard_id).title == "Bob's"
+        assert store._load_any(theirs.asset_id).title == "Bob's"
 
     async def test_a_refused_live_edit_leaves_view_mode(self, store, monkeypatch):
-        theirs = store.create_dashboard("bob", "Bob's")
-        store.set_permission(theirs.dashboard_id, Permission(allow_edit_users={"alice"}))
+        theirs = store.create_asset("bob", "Bob's")
+        store.set_permission(theirs.asset_id, Permission(allow_edit_users={"alice"}))
         app = _app(store, monkeypatch)
         ops = LiveDashboardOps(app)
-        app._load_dashboard_sync(theirs.dashboard_id)
+        app._load_dashboard_sync(theirs.asset_id)
         assert not app._editor.editable
         with pytest.raises(PermissionError, match="owner or an administrator"):
             ops.set_title("Mine now")

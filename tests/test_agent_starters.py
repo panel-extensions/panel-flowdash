@@ -12,7 +12,7 @@ pytest.importorskip("pydantic_ai")
 from panel.viewable import Viewer
 from pydantic_ai import Agent
 
-from panel_flowdash import Identity, MemoryDashboardStore, register
+from panel_flowdash import Identity, MemoryAssetStore, register
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     StarterContext,
@@ -114,7 +114,7 @@ def test_tables_refused_by_the_projects_placement_rules_are_left_out():
 def _context(tables=("Sales", "Orders", "Stock"), origin="blank"):
     return StarterContext(
         identity=Identity(user="alice"),
-        dashboard_id="d",
+        asset_id="d",
         title="Fresh",
         origin=origin,
         template=None if origin == "blank" else "kpi",
@@ -184,7 +184,7 @@ def test_a_hooks_result_offers_valid_questions_only(found, questions, caplog):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _agent():
@@ -216,9 +216,9 @@ async def test_ask_already_on_keeps_the_drawer_open_with_the_starters(store, mon
 
 @pytest.mark.parametrize("ask", [False, True])
 async def test_view_mode_keeps_its_own_ask_after_a_new_dashboard(store, monkeypatch, ask):
-    model = store.create_dashboard("alice", "Plant")
+    model = store.create_asset("alice", "Plant")
     app = _session_app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     app._editor.ask = ask
     assert app._create_new_dashboard("Fresh")
     assert app._editor.ask and app._agent_session.drawer.open
@@ -228,9 +228,9 @@ async def test_view_mode_keeps_its_own_ask_after_a_new_dashboard(store, monkeypa
 
 
 async def test_a_new_dashboard_from_the_explore_view_opens_the_assistant(store, monkeypatch):
-    model = store.create_dashboard("alice", "Plant")
+    model = store.create_asset("alice", "Plant")
     app = _session_app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     app._editor.surface = "explore"
     assert app._create_new_dashboard("Fresh")
     assert app._editor.surface == "workspace" and not app._editor.explore
@@ -293,10 +293,10 @@ async def test_leaving_edit_mode_ends_the_starters(store, monkeypatch):
 
 
 async def test_another_dashboard_ends_the_starters(store, monkeypatch):
-    other = store.create_dashboard("alice", "Other")
+    other = store.create_asset("alice", "Other")
     app = _session_app(store, monkeypatch)
     app._create_new_dashboard("Fresh")
-    app._load_dashboard_sync(other.dashboard_id, edit=True)
+    app._load_dashboard_sync(other.asset_id, edit=True)
     assert not app._agent_session.starters.shown
 
 
@@ -311,9 +311,9 @@ async def test_the_starters_show_on_the_drawers_chat_only(store, monkeypatch):
 
 
 async def test_an_existing_dashboard_opens_without_starters(store, monkeypatch):
-    model = store.create_dashboard("alice", "Plant")
+    model = store.create_asset("alice", "Plant")
     app = _session_app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    app._load_dashboard_sync(model.asset_id, edit=True)
     assert not app._editor.ask and not app._agent_session.starters.shown
 
 
@@ -325,18 +325,18 @@ async def test_a_dashboard_from_a_template_opens_with_ask_once_loaded(store, mon
         {"flowdash": FORMAT_VERSION}, "From template", "kpi"
     )
     assert not session.starters.shown
-    await app._load_dashboard(created.dashboard_id, edit=True)
+    await app._load_dashboard(created.asset_id, edit=True)
     assert app._editor.ask and session.drawer.open
     (context,) = seen
-    assert (context.origin, context.template, context.dashboard_id) == (
+    assert (context.origin, context.template, context.asset_id) == (
         "template",
         "kpi",
-        created.dashboard_id,
+        created.asset_id,
     )
     assert session.starters.questions == default_starter_questions(context)
     # Only once: opening it again later is an ordinary open.
     app._show_view_mode()
-    app._load_dashboard_sync(created.dashboard_id, edit=True)
+    app._load_dashboard_sync(created.asset_id, edit=True)
     assert not session.starters.shown
 
 
@@ -346,7 +346,7 @@ async def test_a_template_dashboard_left_before_it_loaded_opens_later_as_any_oth
     app = _session_app(store, monkeypatch)
     created = app._new_dashboard_from_document({"flowdash": FORMAT_VERSION}, "From template")
     app._leave_dashboard()
-    app._load_dashboard_sync(created.dashboard_id, edit=True)
+    app._load_dashboard_sync(created.asset_id, edit=True)
     assert not app._editor.ask and not app._agent_session.starters.shown
 
 
@@ -375,7 +375,7 @@ async def test_the_hook_is_told_who_asks_about_which_dashboard(store, monkeypatc
     (context,) = seen
     assert context.identity.user == "alice" and context.identity is app._identity
     assert (context.title, context.origin, context.template) == ("Fresh", "blank", None)
-    assert context.dashboard_id == app._editor.dashboard.dashboard_id
+    assert context.asset_id == app._editor.dashboard.asset_id
     assert context.tables == ("Sales", "Orders", "Stock")
     assert app._agent_session.starters.questions == ["One?", "Two?", "Three?"]
     assert STARTER_LIMIT == 3
@@ -443,10 +443,10 @@ async def test_awaited_starters_are_given_up_on_leaving_edit_mode(store, monkeyp
 
 
 async def test_awaited_starters_are_given_up_on_another_dashboard(store, monkeypatch):
-    other = store.create_dashboard("alice", "Other")
+    other = store.create_asset("alice", "Other")
     gate = asyncio.Event()
     app, task = await _waiting(store, monkeypatch, gate)
-    app._load_dashboard_sync(other.dashboard_id, edit=True)
+    app._load_dashboard_sync(other.asset_id, edit=True)
     gate.set()
     with pytest.raises(asyncio.CancelledError):
         await task
@@ -584,7 +584,7 @@ async def test_a_dashboard_the_assistant_creates_mid_request_gets_no_starters(st
 
     session.runner.state.apply(ev.RunStarted(run_id="r"))
     assert session.runner.state.running
-    app._load_dashboard_sync(created.dashboard_id, edit=True)
+    app._load_dashboard_sync(created.asset_id, edit=True)
     assert app._editor.ask and not session.starters.shown
 
 

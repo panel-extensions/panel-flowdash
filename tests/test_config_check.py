@@ -816,15 +816,15 @@ class TestPlacement:
 
     async def test_run_command_checks_the_defaults_of_a_component(self, monkeypatch):
         pytest.importorskip("pydantic_ai")
-        from panel_flowdash import MemoryDashboardStore
+        from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.actions import palette_actions
 
         from .test_agent_tools import _app
 
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "Mine")
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "Mine")
         app = _app(store, monkeypatch, components=COMPONENTS)
-        app._load_dashboard_sync(model.dashboard_id)
+        app._load_dashboard_sync(model.asset_id)
         app._show_edit_mode()
         registry = palette_actions(app)
         with pytest.raises(ValueError, match="'Drop query' was not placed"):
@@ -837,16 +837,16 @@ class TestPlacement:
         pytest.importorskip("pydantic_ai")
         from pydantic_ai import Agent
 
-        from panel_flowdash import MemoryDashboardStore
+        from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
         from .test_agent_tools import _app, scripted
 
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "Live")
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "Live")
         app = _app(store, monkeypatch, components=COMPONENTS)
-        app._load_dashboard_sync(model.dashboard_id)
+        app._load_dashboard_sync(model.asset_id)
         agent = Agent(
             scripted(
                 ("add_node", {"component": QUERY, "name": "q", "config": {"sql": "SELECT PAUSE"}})
@@ -970,16 +970,16 @@ class TestRestore:
         pytest.importorskip("pydantic_ai")
         from pydantic_ai import Agent
 
-        from panel_flowdash import MemoryDashboardStore
+        from panel_flowdash import MemoryAssetStore
         from panel_flowdash.agent.session import AgentSession
         from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
         from .test_agent_tools import _app, scripted
 
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "Live")
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "Live")
         app = _app(store, monkeypatch, components=COMPONENTS, editor_options={"history": history})
-        app._load_dashboard_sync(model.dashboard_id)
+        app._load_dashboard_sync(model.asset_id)
         agent = Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
         session = AgentSession(app, agent)
         await session.runner.run("Build")

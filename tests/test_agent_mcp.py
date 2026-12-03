@@ -35,8 +35,8 @@ from panel_flowdash.agent.mcp import (
 )
 from panel_flowdash.agent.tools import approval_policy
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.mcp import (
     MCP_CHECKS,
     MCPServerConfig,
@@ -564,7 +564,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
         app = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             agent=agent,
@@ -615,7 +615,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
         app = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             agent=Agent(FunctionModel(stream_function=stream_delete), name="Test"),
@@ -674,7 +674,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
         app2 = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             agent=Agent(FunctionModel(stream_function=stream_add), name="Test"),
@@ -707,7 +707,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
         app = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             agent=Agent(FunctionModel(stream_function=stream_fn), name="Test"),
@@ -754,7 +754,7 @@ class TestAgentSessionDynamicHooksAndApprovals:
         app = FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
             agent=agent,

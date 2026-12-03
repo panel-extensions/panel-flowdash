@@ -10,7 +10,7 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.highlight import TILE_CLASSES
 
 from .test_exploration import _agent, _exploring, _open as _seeded
@@ -25,7 +25,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _nodes(editor):
@@ -445,14 +445,14 @@ async def test_a_wait_after_leaving_the_explore_view_shows_on_the_notice(store, 
 async def test_undo_after_saving_leaves_the_add_unsaved_in_edit_mode(store, monkeypatch):
     app, _ = await _add_from_the_dock(store, monkeypatch)
     session, editor = app._agent_session, app._editor
-    dashboard_id = editor.dashboard.dashboard_id
+    asset_id = editor.dashboard.asset_id
     assert editor._on_save_clicked()
-    stored = [i.instance_id for i in store._load_any(dashboard_id).items]
+    stored = [i.instance_id for i in store._load_any(asset_id).items]
     assert "explored" in stored and session.handover.notice.visible
     session.handover.undo()
     # The store still holds the add, so taking it back is a change to save or discard.
     assert "explored" not in _nodes(editor) and editor.dirty and editor.editable
-    assert "explored" in [i.instance_id for i in store._load_any(dashboard_id).items]
+    assert "explored" in [i.instance_id for i in store._load_any(asset_id).items]
 
 
 async def test_discarding_ends_the_handover(store, monkeypatch):

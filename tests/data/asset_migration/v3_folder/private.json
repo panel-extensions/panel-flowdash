@@ -1,0 +1,20 @@
+{
+  "version": 3,
+  "dashboard_id": "private",
+  "user_id": "bob",
+  "title": "Private",
+  "items": [],
+  "edges": [],
+  "tile_layout": [],
+  "breakpoints": [],
+  "responsive_layouts": {},
+  "reference_width": null,
+  "permission": {
+    "allow_users": [],
+    "allow_groups": [
+      "ops"
+    ],
+    "deny_users": [],
+    "deny_groups": []
+  }
+}

@@ -4,7 +4,7 @@ import asyncio
 
 import yaml
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, export_filename
 from panel_flowdash.ui.launcher import parse_dashboard_file
 
@@ -49,8 +49,8 @@ async def test_the_launcher_reads_yaml_files():
 
 async def test_the_launcher_downloads_yaml(store, monkeypatch):  # noqa: F811
     app = _app(store, monkeypatch)
-    (model,) = store._all_dashboards()
-    assert app._download_dashboard(model.dashboard_id, "yaml")
+    (model,) = store._all_assets()
+    assert app._download_dashboard(model.asset_id, "yaml")
     assert app._downloader.filename.endswith(".yaml")
     text = app._downloader.callback().getvalue()
     assert yaml.safe_load(text)["nodes"]["r1"]["component"] == RESTRICTED_COMPONENT_ID
@@ -58,7 +58,7 @@ async def test_the_launcher_downloads_yaml(store, monkeypatch):  # noqa: F811
 
 
 async def test_the_launcher_imports_yaml_files(monkeypatch):
-    empty = MemoryDashboardStore()
+    empty = MemoryAssetStore()
     app = _app(empty, monkeypatch)
     model = app._import_dashboard_file("board.yaml", YAML_FILE)
-    assert [i.component_id for i in empty._load_any(model.dashboard_id).items] == ["T/open"]
+    assert [i.component_id for i in empty._load_any(model.asset_id).items] == ["T/open"]

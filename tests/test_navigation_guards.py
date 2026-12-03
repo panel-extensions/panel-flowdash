@@ -5,8 +5,8 @@ import sys
 import panel as pn
 import pytest
 
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.dashboard_store import DashboardStore
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
+from panel_flowdash.asset_store import AssetStore
 
 from .test_navigation import FakeLocation, _create_project
 
@@ -18,7 +18,7 @@ async def app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
         await instance._ensure_components_loaded()
         # Navigations run the page load synchronously, so the tests can await it.
@@ -31,11 +31,11 @@ async def app(tmp_path):
 
 
 def _open(app, title="Plant", edit=True):
-    model = app.store.create_dashboard(app._user_id, title)
+    model = app.store.create_asset(app._user_id, title)
     pn.state.location.param.update(
-        pathname=f"{DASH_ROUTE_PREFIX}{model.dashboard_id}", search="?edit=true" if edit else ""
+        pathname=f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true" if edit else ""
     )
-    app._load_dashboard_sync(model.dashboard_id, edit=edit)
+    app._load_dashboard_sync(model.asset_id, edit=edit)
     return model
 
 
@@ -63,7 +63,7 @@ class TestLeavingADashboardLeavesEditMode:
     async def test_missing_dashboard(self, app):
         _open(app)
 
-        await _arrive(app, f"{DASH_ROUTE_PREFIX}000000000000")
+        await _arrive(app, f"{ASSET_ROUTE_PREFIX}000000000000")
 
         assert app._current_dashboard is None
         assert not app._editor.editable
@@ -88,11 +88,11 @@ class TestCurrentDashboardWhileEditing:
     @pytest.mark.parametrize("entry", ["palette", "switcher", "menu"])
     async def test_unsaved_changes_ask_first(self, app, entry):
         model = _open(app)
-        path = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        path = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._editor.add_component("Analytics/selector")
 
         if entry == "palette":
-            app._command_palette.run(f"dashboard:{model.dashboard_id}")
+            app._command_palette.run(f"dashboard:{model.asset_id}")
         elif entry == "switcher":
             app._shell._on_switch({"label": "Plant", "path": path})
         else:
@@ -107,18 +107,18 @@ class TestCurrentDashboardWhileEditing:
     async def test_leave_reloads_the_saved_dashboard_in_view_mode(self, app):
         model = _open(app)
         app._editor.add_component("Analytics/selector")
-        app._command_palette.run(f"dashboard:{model.dashboard_id}")
+        app._command_palette.run(f"dashboard:{model.asset_id}")
 
         app._unsaved_view.leave_button.clicks += 1
 
         assert not app._dirty
         assert pn.state.location.search == ""
-        assert app._loads == [f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"]
+        assert app._loads == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
     async def test_keep_editing_stays(self, app):
         model = _open(app)
         app._editor.add_component("Analytics/selector")
-        app._command_palette.run(f"dashboard:{model.dashboard_id}")
+        app._command_palette.run(f"dashboard:{model.asset_id}")
 
         app._unsaved_view.stay_button.clicks += 1
 
@@ -131,7 +131,7 @@ class TestCurrentDashboardWhileEditing:
     async def test_without_changes_switches_to_view_mode(self, app):
         model = _open(app)
 
-        app._command_palette.run(f"dashboard:{model.dashboard_id}")
+        app._command_palette.run(f"dashboard:{model.asset_id}")
 
         assert not app._unsaved_dialog.open
         assert not app._editor.editable
@@ -140,7 +140,7 @@ class TestCurrentDashboardWhileEditing:
     async def test_in_view_mode_does_nothing(self, app):
         model = _open(app, edit=False)
 
-        app._command_palette.run(f"dashboard:{model.dashboard_id}")
+        app._command_palette.run(f"dashboard:{model.asset_id}")
 
         assert not app._unsaved_dialog.open
         assert app._loads == []
@@ -149,7 +149,7 @@ class TestCurrentDashboardWhileEditing:
         model = _open(app)
         app._editor.add_component("Analytics/selector")
 
-        app._on_dashboard_action("Edit", model.dashboard_id, model.title)
+        app._on_dashboard_action("Edit", model.asset_id, model.title)
 
         assert not app._unsaved_dialog.open
         assert app._dirty
@@ -172,7 +172,7 @@ class TestCreateWithUnsavedChanges:
         assert not app._dialog.open
         assert app._unsaved_dialog.open
         assert app._unsaved_view.changes == [("add_circle", "Added selector")]
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert not app.store.title_exists(app._user_id, "Depot")
 
     async def test_keep_editing_creates_nothing(self, app):
@@ -182,7 +182,7 @@ class TestCreateWithUnsavedChanges:
 
         app._unsaved_view.stay_button.clicks += 1
 
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert app._dirty
         assert len(app._editor._tile_items) == 1
         assert not app.store.title_exists(app._user_id, "Depot")
@@ -196,7 +196,7 @@ class TestCreateWithUnsavedChanges:
 
         assert app._current_dashboard.title == "Depot"
         assert app._editor._tile_items == []
-        assert app.store.load_dashboard(app._user_id, model.dashboard_id).items == []
+        assert app.store.load_asset(app._user_id, model.asset_id).items == []
 
     async def test_save_stores_the_edits_then_creates(self, app):
         model = _open(app)
@@ -206,7 +206,7 @@ class TestCreateWithUnsavedChanges:
         app._unsaved_view.save_button.clicks += 1
 
         assert app._current_dashboard.title == "Depot"
-        stored = app.store.load_dashboard(app._user_id, model.dashboard_id)
+        stored = app.store.load_asset(app._user_id, model.asset_id)
         assert [item.component_id for item in stored.items] == ["Analytics/selector"]
 
     async def test_without_changes_creates_right_away(self, app):

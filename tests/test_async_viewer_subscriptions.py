@@ -11,7 +11,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import current_dashboard, register
-from panel_flowdash.dashboard_store import DashboardModel
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import FlowDash
 
 FIRED: list[str] = []
@@ -123,7 +123,7 @@ async def test_loading_another_dashboard_ends_the_subscriptions(editor, componen
     editor.add_component(component)
     await _settle()
 
-    editor.load_model(DashboardModel(dashboard_id="next", user_id="alice", title="Next"))
+    editor.load_model(AssetModel(asset_id="next", user_id="alice", title="Next"))
     editor.param.trigger("refresh")
 
     assert FIRED == []

@@ -13,10 +13,10 @@ import pytest
 from panel.command.serve import Serve as PanelServe
 
 from panel_flowdash.app import FlowDashApp, build_registry
+from panel_flowdash.asset_store import AssetStore, MemoryAssetStore
 from panel_flowdash.command.serve import Serve, _load_project_init, _resolve_store
-from panel_flowdash.dashboard_store import DashboardStore, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -157,7 +157,7 @@ def package_project(tmp_path, monkeypatch):
     section = project_dir / "PkgSection"
     section.mkdir(parents=True)
     (project_dir / "__init__.py").write_text(
-        "from panel_flowdash import MemoryDashboardStore\n\nstore = MemoryDashboardStore()\n"
+        "from panel_flowdash import MemoryAssetStore\n\nstore = MemoryAssetStore()\n"
     )
     (section / "__init__.py").write_text("")
     (section / "chart.py").write_text(
@@ -224,13 +224,13 @@ class TestBuildRegistryPackage:
 
     async def test_app_threads_package_to_the_registry(self, package_project):
         package, project_dir = package_project
-        app = FlowDashApp(project_dir=project_dir, package=package, store=MemoryDashboardStore())
+        app = FlowDashApp(project_dir=project_dir, package=package, store=MemoryAssetStore())
         assert app._registry["PkgSection/chart"].module_name == f"{package}.PkgSection.chart"
 
     async def test_build_routes_threads_package_to_the_registry(self, package_project):
         package, project_dir = package_project
         routes = FlowDashApp.build_routes(
-            project_dir=project_dir, package=package, store=MemoryDashboardStore()
+            project_dir=project_dir, package=package, store=MemoryAssetStore()
         )
         assert "/PkgSection/overview" in routes
 
@@ -239,7 +239,7 @@ class TestBuildRegistryPackage:
         init_mod = _load_project_init(project_dir, package)
 
         assert init_mod is importlib.import_module(package)
-        assert isinstance(init_mod.store, MemoryDashboardStore)
+        assert isinstance(init_mod.store, MemoryAssetStore)
 
     def test_serve_invoke_uses_the_package(self, package_project, monkeypatch):
         package, project_dir = package_project
@@ -280,7 +280,7 @@ class TestFlowDashApp:
         sys.path.insert(0, str(tmp_path))
         try:
             db_path = tmp_path / "test.db"
-            store = DashboardStore(db_path)
+            store = AssetStore(db_path)
             app = FlowDashApp(project_dir=tmp_path, store=store, title="Test App")
         finally:
             sys.path.remove(str(tmp_path))
@@ -294,7 +294,7 @@ class TestFlowDashApp:
         _create_project(tmp_path)
         app = FlowDashApp(
             project_dir=tmp_path,
-            store=DashboardStore(tmp_path / "widgets.db"),
+            store=AssetStore(tmp_path / "widgets.db"),
             include_builtin_components=False,
         )
         assert len(app._component_entries) == 2
@@ -308,7 +308,7 @@ class TestFlowDashApp:
         extra = pmui.Button(label="Extra")
         app = FlowDashApp(
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             editor_options={
                 "value_repr": value_repr,
                 "breakpoints": [600],
@@ -326,7 +326,7 @@ class TestFlowDashApp:
         with pytest.raises(ValueError, match=f"editor_options may not set '{key}'"):
             FlowDashApp(
                 project_dir=tmp_path,
-                store=MemoryDashboardStore(),
+                store=MemoryAssetStore(),
                 editor_options={key: None},
             )
 
@@ -338,7 +338,7 @@ class TestFlowDashApp:
 
         app = FlowDashApp(
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             editor_class=CustomFlowDash,
             editor_options={"popup_trigger": "click"},
         )
@@ -350,18 +350,18 @@ class TestFlowDashApp:
     @pytest.mark.failures
     async def test_propagate_failures_reaches_the_editor(self, tmp_path):
         _create_project(tmp_path)
-        store = DashboardStore(tmp_path / "failures.db")
+        store = AssetStore(tmp_path / "failures.db")
 
         assert FlowDashApp(project_dir=tmp_path, store=store)._editor.propagate_failures is False
         app = FlowDashApp(project_dir=tmp_path, store=store, propagate_failures=True)
         assert app._editor.propagate_failures is True
         assert app._editor.graph.propagate_failures is True
 
-    @pytest.mark.parametrize("backend", [MemoryDashboardStore, JSONFolderDashboardStore])
+    @pytest.mark.parametrize("backend", [MemoryAssetStore, JSONFolderAssetStore])
     async def test_accepts_any_store_backend(self, tmp_path, backend):
         _create_project(tmp_path)
-        store = backend() if backend is MemoryDashboardStore else backend(tmp_path / "json")
-        store.create_dashboard("local", "Sales")
+        store = backend() if backend is MemoryAssetStore else backend(tmp_path / "json")
+        store.create_asset("local", "Sales")
         app = FlowDashApp(project_dir=tmp_path, store=store)
 
         assert app.store is store
@@ -371,7 +371,7 @@ class TestFlowDashApp:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             app = FlowDashApp(project_dir=tmp_path, store=store, home_dashboard="Sales")
         finally:
             sys.path.remove(str(tmp_path))
@@ -383,50 +383,50 @@ class TestFlowDashApp:
         sys.path.insert(0, str(tmp_path))
         try:
             db_path = tmp_path / "test.db"
-            store = DashboardStore(db_path)
+            store = AssetStore(db_path)
             routes = FlowDashApp.build_routes(project_dir=tmp_path, store=store)
         finally:
             sys.path.remove(str(tmp_path))
 
         assert "/" in routes
         assert "/components" in routes
-        assert "/dash/[^/]+" in routes
+        assert "/asset/[^/]+" in routes
         assert "/Analytics/page" in routes
 
     async def test_db_defaults_to_project_dir(self, tmp_path):
         _create_project(tmp_path)
-        db_path = tmp_path / "dashboards.db"
-        DashboardStore(db_path)
+        db_path = tmp_path / "assets.db"
+        AssetStore(db_path)
         assert db_path.exists()
 
 
 class TestResolveStore:
     def test_defaults_to_sqlite_in_project_dir(self, tmp_path):
         store, description = _resolve_store(None, tmp_path, None)
-        assert isinstance(store, DashboardStore)
-        assert (tmp_path / "dashboards.db").exists()
-        assert str(tmp_path / "dashboards.db") in description
+        assert isinstance(store, AssetStore)
+        assert (tmp_path / "assets.db").exists()
+        assert str(tmp_path / "assets.db") in description
 
     def test_db_path_overrides_the_default_location(self, tmp_path):
         db_path = tmp_path / "elsewhere.db"
         store, _ = _resolve_store(types.SimpleNamespace(), tmp_path, str(db_path))
-        assert isinstance(store, DashboardStore)
+        assert isinstance(store, AssetStore)
         assert db_path.exists()
 
     def test_project_store_is_used(self, tmp_path):
-        mine = JSONFolderDashboardStore(tmp_path / "dashboards")
+        mine = JSONFolderAssetStore(tmp_path / "dashboards")
         store, description = _resolve_store(types.SimpleNamespace(store=mine), tmp_path, None)
         assert store is mine
-        assert "JSONFolderDashboardStore" in description
-        assert not (tmp_path / "dashboards.db").exists()
+        assert "JSONFolderAssetStore" in description
+        assert not (tmp_path / "assets.db").exists()
 
     def test_project_store_must_be_a_store(self, tmp_path, capsys):
         with pytest.raises(SystemExit):
             _resolve_store(types.SimpleNamespace(store="dashboards.db"), tmp_path, None)
-        assert "must be a BaseDashboardStore" in capsys.readouterr().err
+        assert "must be a BaseAssetStore" in capsys.readouterr().err
 
     def test_db_path_conflicts_with_project_store(self, tmp_path, capsys):
-        init_mod = types.SimpleNamespace(store=MemoryDashboardStore())
+        init_mod = types.SimpleNamespace(store=MemoryAssetStore())
         with pytest.raises(SystemExit):
             _resolve_store(init_mod, tmp_path, str(tmp_path / "x.db"))
         assert "--db-path conflicts" in capsys.readouterr().err
@@ -491,14 +491,14 @@ class TestCLI:
         assert result.returncode != 0
 
 
-class _CountingStore(MemoryDashboardStore):
+class _CountingStore(MemoryAssetStore):
     def __init__(self):
         super().__init__()
         self.loads = 0
 
-    def _load_any(self, dashboard_id):
+    def _load_any(self, asset_id):
         self.loads += 1
-        return super()._load_any(dashboard_id)
+        return super()._load_any(asset_id)
 
 
 class TestDashboardListings:
@@ -507,7 +507,7 @@ class TestDashboardListings:
         _create_project(tmp_path)
         store = _CountingStore()
         for n in range(5):
-            store.create_dashboard("someone", f"Dash {n}")
+            store.create_asset("someone", f"Dash {n}")
         app = FlowDashApp(project_dir=tmp_path, store=store)
         store.loads = 0
         return app

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, port_types
+from panel_flowdash import FlowDash, MemoryAssetStore, port_types
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore"}
@@ -39,7 +39,7 @@ def editor(fresh_port_types, tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
-    editor = FlowDash(str(EXAMPLE), store=MemoryDashboardStore(), notifications=False)
+    editor = FlowDash(str(EXAMPLE), store=MemoryAssetStore(), notifications=False)
     yield editor
     editor.dispose()
     project.store.close()

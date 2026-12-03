@@ -9,7 +9,7 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import Placeholder
 from panel_flowdash.ui.node_card import (
@@ -509,11 +509,11 @@ class TestInspector:
 
     async def test_placeholder_selection(self, editor):
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d",
+            AssetModel(
+                asset_id="d",
                 user_id="u",
                 title="Kept",
-                items=[DashboardItem(instance_id="gone", component_id="Gone/widget", x=0, y=0)],
+                items=[AssetItem(instance_id="gone", component_id="Gone/widget", x=0, y=0)],
             )
         )
         select_on_canvas(editor._flow, node_id="gone")
@@ -536,11 +536,11 @@ class TestInspector:
             authorize_component=lambda entry: entry.app_id != SELECTOR,
         )
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d",
+            AssetModel(
+                asset_id="d",
                 user_id="u",
                 title="Kept",
-                items=[DashboardItem(instance_id="p", component_id=component_id, x=0, y=0)],
+                items=[AssetItem(instance_id="p", component_id=component_id, x=0, y=0)],
             )
         )
         (item,) = editor._tile_items

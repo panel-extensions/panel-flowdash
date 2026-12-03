@@ -1,7 +1,7 @@
 import pytest
 from panel_agents import RunState, events as ev
 
-from panel_flowdash.dashboard_store import MemoryDashboardStore
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui.provenance import NOT_RECORDED
 
@@ -10,7 +10,7 @@ from .test_agent_ops import _editor
 
 @pytest.fixture
 def editor():
-    editor = _editor(MemoryDashboardStore(), finance=True)
+    editor = _editor(MemoryAssetStore(), finance=True)
     editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="mine")
     with agent_edits(run="run-1", question="Double it"):
@@ -109,7 +109,7 @@ def test_viewers_see_someone_elses_request_redacted_and_their_own_in_full(viewin
 
 
 def test_a_request_that_made_a_restricted_node_is_redacted():
-    editor = _editor(MemoryDashboardStore(), finance=True)
+    editor = _editor(MemoryAssetStore(), finance=True)
     editor.new_dashboard("Pay")
     with agent_edits(run="run-s", question="Show salaries"):
         editor.add_component("T/secret", instance_id="secret")
@@ -210,7 +210,7 @@ def test_the_sheet_follows_a_change_of_read_only(viewing):
 
 
 def test_a_request_that_changed_a_restricted_node_is_redacted():
-    editor = _editor(MemoryDashboardStore(), finance=True)
+    editor = _editor(MemoryAssetStore(), finance=True)
     editor.new_dashboard("Pay")
     editor.add_component("T/secret", instance_id="secret")
     editor.add_component("T/doubler", instance_id="double")

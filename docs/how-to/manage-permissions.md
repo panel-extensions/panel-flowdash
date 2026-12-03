@@ -232,9 +232,9 @@ Opening the link to a dashboard you may not see explains that it is not shared
 with you and names its owner (their login, so you know whom to ask), but never
 its title or contents. A link to a dashboard that does not exist says so instead
 and suggests accessible dashboards with a similar title or id. With
-`JSONFolderDashboardStore`, whose ids are derived from titles and so can be
+`JSONFolderAssetStore`, whose ids are derived from titles and so can be
 guessed, a dashboard you may not see gets that same not-found page, so trying
-`/dash/<some-title>` does not reveal whether such a dashboard exists or who owns
+`/asset/<some-title>` does not reveal whether such a dashboard exists or who owns
 it. The same goes in any store for a dashboard saved under an id you chose
 yourself, such as the slugs an example seeds its dashboards under, rather than
 one the store made. A custom store whose ids can be guessed opts into this by
@@ -260,7 +260,7 @@ and no view rules still follows the project default policy for everyone else.
 from panel_flowdash import Permission
 
 store.set_permission(
-    dashboard_id,
+    asset_id,
     Permission.from_spec(allow_groups=["sales"], allow_edit_groups=["sales-leads"]),
 )
 ```

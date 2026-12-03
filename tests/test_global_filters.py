@@ -12,14 +12,14 @@ import pytest
 import yaml
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, Predicate, register, request_filters
+from panel_flowdash import FlowDash, MemoryAssetStore, Predicate, register, request_filters
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
     dashboard_from_yaml,
     dashboard_to_dict,
 )
-from panel_flowdash.dashboard_store import DashboardModel, DashboardStore
+from panel_flowdash.asset_store import AssetModel, AssetStore
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
@@ -31,7 +31,7 @@ from panel_flowdash.global_filters import (
     resolve_view,
     skipped_filters,
 )
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import change_labels
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
@@ -631,45 +631,45 @@ class TestYAML:
 
 class TestStores:
     def _model(self):
-        model = DashboardModel(dashboard_id="d1", user_id="alice", title="T")
+        model = AssetModel(asset_id="d1", user_id="alice", title="T")
         model.filters = [{"column": "state", "value": ["TX"], "exclude": ["n1"]}]
         return model
 
     def test_an_older_model_loads_without_filters(self):
-        data = {"dashboard_id": "d", "user_id": "u", "title": "T", "version": 3, "items": []}
-        assert DashboardModel.from_dict(data).filters == []
-        assert "filters" not in DashboardModel.from_dict(data).to_dict()
+        data = {"asset_id": "d", "user_id": "u", "title": "T", "version": 3, "items": []}
+        assert AssetModel.from_dict(data).filters == []
+        assert "filters" not in AssetModel.from_dict(data).to_dict()
 
     def test_memory_store(self):
-        store = MemoryDashboardStore()
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").filters == self._model().filters
+        store = MemoryAssetStore()
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").filters == self._model().filters
 
     def test_sqlite_store_drops_malformed_filters(self, tmp_path):
-        store = DashboardStore(tmp_path / "db.sqlite")
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").filters == self._model().filters
+        store = AssetStore(tmp_path / "db.sqlite")
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").filters == self._model().filters
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute("UPDATE dashboards SET filters_json = '[{\"column\": 1}]'")
-        assert store.load_dashboard("alice", "d1").filters == []
+            conn.execute("UPDATE assets SET filters_json = '[{\"column\": 1}]'")
+        assert store.load_asset("alice", "d1").filters == []
 
     def test_json_store_drops_malformed_filters(self, tmp_path):
-        store = JSONFolderDashboardStore(tmp_path)
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").filters == self._model().filters
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").filters == self._model().filters
         path = next(tmp_path.glob("*.json"))
         data = json.loads(path.read_text())
         data["filters"] = {"bad": True}
         path.write_text(json.dumps(data))
-        assert store.load_dashboard("alice", "d1").filters == []
+        assert store.load_asset("alice", "d1").filters == []
 
     def test_saved_and_loaded_by_the_editor(self, ops):
         editor = ops.editor
-        editor.store = MemoryDashboardStore()
+        editor.store = MemoryAssetStore()
         editor.set_filters([{"column": "state", "value": ["TX"]}])
         model = editor.save()
         other = FlowDash(COMPONENTS, notifications=False, store=editor.store)
-        other.load(model.dashboard_id)
+        other.load(model.asset_id)
         assert other.filters == editor.filters
         table = other._component_instances[ops._instance("by_state")].table
         assert table["mw"].tolist() == [1.0, 3.0]

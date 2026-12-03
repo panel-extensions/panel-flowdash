@@ -14,7 +14,7 @@ from panel_agents import RunState, events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.dashboard_store import MemoryDashboardStore
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.turns import agent_edits
 
 from ..test_agent_ops import _editor
@@ -54,7 +54,7 @@ def _ask_for_a_note(page, apps=None):
         toolsets=[dashboard_toolset()],
     )
     apps = [] if apps is None else apps
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))
@@ -154,7 +154,7 @@ def test_the_side_sheet_closes_when_editing_starts(page):
 
 
 def test_someone_elses_request_is_redacted_for_viewers_and_for_restricted_nodes(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store, finance=True)
     editor.new_dashboard("Pay")
     with agent_edits(run="run-a", question="Double the number"):

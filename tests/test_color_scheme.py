@@ -6,8 +6,8 @@ import pytest
 from panel_flowdash import project as project_module
 from panel_flowdash.admin.sections import project_overrides
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 
@@ -16,7 +16,7 @@ def _app(tmp_path, **params):
     return FlowDashApp(
         registry={},
         project_dir=tmp_path,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         auth_config=AuthConfig(),
         **params,
     )
