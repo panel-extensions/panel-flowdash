@@ -146,3 +146,7 @@ def test_make_a_standalone_report_from_a_dashboards_report(page, tmp_path):
     expect(view).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(view).to_contain_text("Plant review")
     expect(page.locator(".fd-output-switch")).to_be_hidden()
+
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="From Plant").click()
+    wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)

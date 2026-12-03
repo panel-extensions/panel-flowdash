@@ -584,8 +584,8 @@ class BaseAssetStore(ABC):
     def all_assets(self, kind: str | None = None) -> list[AssetModel]:
         """Every stored dashboard regardless of owner, most recently updated first.
 
-        *kind* keeps only dashboards of that kind (``"dashboard"`` or
-        ``"chat"``); ``None`` keeps both. No access check is applied: use
+        *kind* keeps only assets of that kind (``"dashboard"``, ``"report"``
+        or ``"chat"``); ``None`` keeps every kind. No access check is applied: use
         :meth:`list_accessible` for what a user may open. Some stores hand out
         shared, cached models, so copy one (or load it with
         :meth:`load_asset`) before changing it. Custom stores implement
@@ -596,7 +596,8 @@ class BaseAssetStore(ABC):
     def list_assets(self, user_id: str, kind: str | None = DASHBOARD_KIND) -> list[AssetModel]:
         """Dashboards of *kind* owned by *user_id*, most recently updated first.
 
-        Pass ``kind="chat"`` for the user's chats, or ``None`` for both kinds.
+        Pass ``kind="chat"`` for the user's chats, ``kind="report"`` for their
+        reports, or ``None`` for every kind.
         """
         return [m for m in self.all_assets(kind) if m.user_id == user_id]
 

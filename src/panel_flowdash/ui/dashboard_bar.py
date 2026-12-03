@@ -347,6 +347,28 @@ class DashboardBar(Viewer):
         dashboard's report in view mode, and only when this is set.""",
     )
 
+    may_make_standalone_report = param.Callable(
+        default=None,
+        doc="""
+        Called with the open dashboard; "Make a standalone report" is offered
+        only when it returns True. When unset, every dashboard may.""",
+    )
+
+    report_source = param.Callable(
+        default=None,
+        doc="""
+        Called with an opened standalone report; returns the title of the
+        dashboard it was made from, or None to show no link, e.g. when that
+        dashboard is gone or the viewer may not open it.""",
+    )
+
+    on_open_source = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user follows a standalone report's
+        link back to the dashboard it was made from.""",
+    )
+
     layout = param.Selector(
         default="compact",
         objects=["compact", "full"],
@@ -370,6 +392,7 @@ class DashboardBar(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._saved_at: str | None = None
+        self._source_title: str | None = None
 
         self.title = pmui.Typography(
             variant="subtitle1",
@@ -790,6 +813,11 @@ class DashboardBar(Viewer):
     def _menu_items(self) -> list[dict]:
         """Entries of the overflow menu on every screen."""
         editor = self.editor
+        source = (
+            [{"label": f"From {self._source_title}", "icon": "dashboard", "action": "open_source"}]
+            if self._source_title and self.on_open_source is not None and editor.is_report
+            else []
+        )
         if not editor.editable:
             standalone = (
                 [_STANDALONE_REPORT]
@@ -797,12 +825,16 @@ class DashboardBar(Viewer):
                 and editor.surface == "report"
                 and not editor.is_report
                 and editor.dashboard is not None
+                and (
+                    self.may_make_standalone_report is None
+                    or self.may_make_standalone_report(editor.dashboard)
+                )
                 else []
             )
             if editor.read_only:
-                return standalone
-            return [*standalone, _DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
-        items = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+                return [*source, *standalone]
+            return [*source, *standalone, _DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
+        items = [*source, _DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
         if editor._tile_items:
             items += [None, _CLEAR]
         return items
@@ -840,6 +872,8 @@ class DashboardBar(Viewer):
             self.editor._settings_view.show("general")
         elif action == "standalone_report" and self.on_standalone_report is not None:
             self.on_standalone_report()
+        elif action == "open_source" and self.on_open_source is not None:
+            self.on_open_source()
 
     # ------------------------------------------------------------------
     # State
@@ -1002,6 +1036,12 @@ class DashboardBar(Viewer):
 
     def _on_dashboard_changed(self, _event):
         self._saved_at = None
+        editor = self.editor
+        self._source_title = (
+            self.report_source(editor.dashboard)
+            if editor.is_report and self.report_source is not None
+            else None
+        )
         self.sync()
 
     def _on_saved(self, _event):

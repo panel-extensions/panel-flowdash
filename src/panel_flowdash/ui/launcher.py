@@ -292,6 +292,8 @@ def copy_dashboard(store: BaseAssetStore, source: AssetModel, user: str, title: 
     model.asset_id, model.user_id = created.asset_id, created.user_id
     model.title, model.revision = created.title, created.revision
     model.kind = created.kind
+    # A copy was made from *source*, not from the dashboard *source* was made from.
+    model.source = None
     model.permission = Permission()
     model.updated_at = None
     try:
@@ -336,6 +338,8 @@ def parse_dashboard_file(content: str | bytes, user: str) -> AssetModel:
                 "revision": None,
                 # A file may hold a report; anything else imports as a dashboard.
                 "kind": REPORT_KIND if data.get("kind") == REPORT_KIND else None,
+                # The id it links to belongs to the project the file came from.
+                "source": None,
             }
         )
     except (AttributeError, KeyError, TypeError, ValueError) as exc:
@@ -824,6 +828,11 @@ class Launcher(Viewer):
         doc="Which kind of asset is listed, or all of them.",
     )
 
+    fixed_kind = param.Boolean(
+        default=False,
+        doc="Whether `kind` is fixed, as on the Reports page, so the kind chips are hidden.",
+    )
+
     filter = param.Selector(
         default="all",
         objects=["all", "owned", "shared"],
@@ -1017,7 +1026,11 @@ class Launcher(Viewer):
         return sections
 
     def _toolbar(self):
-        chips = [chip for key, chip in self._chips.items() if key == "all" or key in self._kinds()]
+        chips = [
+            chip
+            for key, chip in self._chips.items()
+            if not self.fixed_kind and (key == "all" or key in self._kinds())
+        ]
         return pn.FlexBox(
             *chips,
             pn.Spacer(styles={"flex": "1 1 0"}, width=0, margin=0),
@@ -1366,9 +1379,6 @@ class Launcher(Viewer):
     def _set_kind(self, key: str, *_):
         self.kind = key
 
-    def _set_filter(self, key: str, *_):
-        self.filter = key
-
     def _owner_name(self, model: AssetModel) -> str:
         return "You" if self._owned(model) else model.owner
 
@@ -1436,7 +1446,9 @@ class Launcher(Viewer):
         items: list[dict | None] = [OPEN_ACTION]
         if model.kind == CHAT_KIND:
             actions = [
-                a for a in app._dashboard_menu_actions(model) if a["label"] in _CHAT_ACTIONS
+                a
+                for a in app._dashboard_menu_actions(model)
+                if app._action_key(a) in _CHAT_ACTIONS
             ]
         else:
             actions = list(app._dashboard_menu_actions(model))

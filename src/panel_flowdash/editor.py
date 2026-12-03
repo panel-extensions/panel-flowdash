@@ -8825,12 +8825,12 @@ class FlowDash(Viewer):
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
-        # Read the layout through `layout` and the pending-config fields so that
-        # saving from wiring mode, where the grid is off screen, cannot clobber a
-        # layout that was loaded from storage but never rendered.
         if model.kind == REPORT_KIND:
             # A report has no tile grid, so it keeps no layout for one.
             return model
+        # Read the layout through `layout` and the pending-config fields so that
+        # saving from wiring mode, where the grid is off screen, cannot clobber a
+        # layout that was loaded from storage but never rendered.
         model.tile_layout = self.layout
         config = self._grid_config()
         model.breakpoints = config["breakpoints"]

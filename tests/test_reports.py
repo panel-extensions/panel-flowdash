@@ -1,5 +1,6 @@
 """Tests for standalone reports: assets of kind "report", their listings and "Make a standalone report"."""
 
+import json
 import sqlite3
 import sys
 from contextlib import closing
@@ -132,6 +133,18 @@ class TestFiles:
             asset_id="r", user_id="ana", title="R", kind=REPORT_KIND, report={"blocks": []}
         )
         assert parse_dashboard_file(dashboard_to_yaml(model), "bo").kind == REPORT_KIND
+
+    @pytest.mark.parametrize("to_text", [dashboard_to_yaml, lambda m: json.dumps(m.to_dict())])
+    def test_an_imported_report_drops_its_link_to_another_projects_dashboard(self, to_text):
+        model = AssetModel(
+            asset_id="r",
+            user_id="ana",
+            title="R",
+            kind=REPORT_KIND,
+            report={"blocks": []},
+            source="fleet",
+        )
+        assert parse_dashboard_file(to_text(model), "bo").source is None
 
 
 def _fleet() -> AssetModel:
@@ -315,6 +328,7 @@ class TestApp:
         assert isinstance(page, Launcher)
         assert page.kind == REPORT_KIND
         assert [m.title for m in page.assets] == ["Board deck"]
+        assert not set(page._chips.values()) & set(page._toolbar())
         assert app._reports_page() is page
 
     async def test_creating_a_report_opens_its_editor(self, app):
@@ -445,9 +459,51 @@ class TestApp:
 
     async def test_duplicating_a_report_keeps_it_a_report(self, app):
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
+        report.source = "fleet"
+        app.store.save_asset(report)
         copy = app._duplicate_dashboard(report.asset_id)
         assert copy.kind == REPORT_KIND
         assert copy.title == "Board deck copy"
+        assert copy.source is None
+        assert app._duplicate_dashboard(report.asset_id).title == "Board deck copy 2"
+
+    async def test_make_a_standalone_report_is_only_offered_when_the_viewer_may_copy(self, app):
+        fleet = _save_fleet(app)
+        bar = app._editor._dashboard_bar
+        assert bar.may_make_standalone_report == app._can_copy_dashboard
+        app._load_dashboard_sync(fleet.asset_id)
+        app._editor.surface = "report"
+        bar.may_make_standalone_report = lambda model: False
+        bar.sync()
+        assert "standalone_report" not in {i["action"] for i in bar._overflow_items() if i}
+
+    async def test_a_standalone_report_links_back_to_its_dashboard(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        app._editor.surface = "report"
+        report = app._make_standalone_report()
+        app._load_dashboard_sync(report.asset_id, edit=True)
+        bar = app._editor._dashboard_bar
+        (link,) = [i for i in bar._overflow_items() if i and i["action"] == "open_source"]
+        assert link["label"] == "From Fleet"
+        bar._on_overflow(link)
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
+
+    @pytest.mark.parametrize("gone", [True, False])
+    async def test_the_link_is_hidden_when_the_dashboard_is_gone_or_not_readable(self, app, gone):
+        source = app.store.create_asset("zed", "Secret plans")
+        if gone:
+            app.store.delete_asset("zed", source.asset_id)
+        else:
+            source.permission = Permission(allow_users=frozenset({"zed"}))
+            app.store.save_asset(source)
+        report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
+        report.source = source.asset_id
+        app.store.save_asset(report)
+        app._load_dashboard_sync(report.asset_id, edit=True)
+        items = app._editor._dashboard_bar._overflow_items()
+        assert "open_source" not in {i["action"] for i in items if i}
+        assert not any("Secret plans" in i["label"] for i in items if i)
 
     async def test_deleting_a_report_says_report(self, app):
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)

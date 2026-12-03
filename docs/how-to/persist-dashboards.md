@@ -325,7 +325,9 @@ report is shown, turns it into a report asset: the new report holds copies of
 only the nodes the report uses (its node, group and turn blocks and the nodes
 its text placeholders read) and every node upstream of them, keeping their
 instance ids, so the document needs no rewriting. From then on it is
-independent of the dashboard, which its `source` attribute names. The same
+independent of the dashboard, which its `source` attribute names; the report's
+overflow menu offers **From <dashboard>** to open it again, for anyone who may
+open that dashboard. A duplicated or imported report does not keep `source`. The same
 clone is available as
 `panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
 

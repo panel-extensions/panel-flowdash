@@ -860,7 +860,11 @@ class FlowDashApp(Viewer):
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
-        self._editor._dashboard_bar.on_standalone_report = self._make_standalone_report
+        bar = self._editor._dashboard_bar
+        bar.on_standalone_report = self._make_standalone_report
+        bar.may_make_standalone_report = self._can_copy_dashboard
+        bar.report_source = self._report_source_title
+        bar.on_open_source = self._open_report_source
         self._editor.show_in_editor = self._show_in_editor
         self._editor.param.watch(self._on_fullscreen, "fullscreen")
         self._preset_tasks: set[asyncio.Task] = set()
@@ -2025,7 +2029,7 @@ class FlowDashApp(Viewer):
                 on_home=partial(self._request_navigation, "/"),
             )
         if self._reports_launcher is None:
-            self._reports_launcher = Launcher(app=self, kind=REPORT_KIND)
+            self._reports_launcher = Launcher(app=self, kind=REPORT_KIND, fixed_kind=True)
         else:
             self._reports_launcher.refresh()
         return self._reports_launcher
@@ -2691,6 +2695,20 @@ class FlowDashApp(Viewer):
         self._notify("success", f'Created the report "{model.title}".', duration=3000)
         self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
+
+    def _report_source_title(self, report: AssetModel) -> str | None:
+        """Return the title of the dashboard *report* was made from, if the current identity may open it."""
+        if report.source is None:
+            return None
+        source = self.store.load_for_access(
+            self._identity, report.source, default_allow=self._default_allow()
+        )
+        return source.title if source is not None and source.kind == DASHBOARD_KIND else None
+
+    def _open_report_source(self):
+        current = self._current_dashboard
+        if current is not None and current.source is not None:
+            self._request_navigation(f"{ASSET_ROUTE_PREFIX}{current.source}")
 
     def _start_asking(self, origin: str, template: str | None = None):
         """Turn Ask on for a new dashboard, opening the assistant with questions to start from.
@@ -3383,7 +3401,7 @@ class FlowDashApp(Viewer):
         source = self._copyable_dashboard(asset_id)
         if source is None:
             return None
-        title = unique_title(self.store, self._user_id, f"{source.title} copy")
+        title = unique_title(self.store, self._user_id, f"{source.title} copy", source.kind)
         try:
             model = copy_dashboard(self.store, source, self._user_id, title)
         except Exception as exc:
