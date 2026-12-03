@@ -418,3 +418,71 @@ class TestChatPage:
         assert [c.id for c in chat_scope(app._editor.dashboard)] == ["t", "w"]
         assert feed.scope_chip.highlighted
         assert DataChip("w", "windfarm") in feed.scope_chip.scope
+
+    async def test_the_offered_data_chips_are_read_once_per_chat(self, chats_app):
+        app = chats_app
+        calls = []
+
+        def chips(identity):
+            calls.append(identity)
+            return [{"id": "t", "label": "turbines"}]
+
+        app.data_chips = chips
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        feed = app._editor.explore_feed
+        feed.shown = True
+        for _ in range(5):
+            feed.sync()
+        assert len(calls) == 1 and [c.id for c in feed.scope_chip.offered] == ["t"]
+        other = app.store.create_asset(app._user_id, "R", kind=CHAT_KIND)
+        app._load_dashboard_sync(other.asset_id)
+        feed.sync()
+        feed.sync()
+        assert len(calls) == 2
+
+    async def test_a_host_notice_action_gets_the_item_picked_and_the_feed(self, chats_app):
+        from panel_flowdash.agent.step_text import (
+            NOTICE_ACTIONS,
+            NoticeAction,
+            register_notice_action,
+        )
+
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        feed = app._editor.explore_feed
+        handled = []
+        register_notice_action(
+            "open_table",
+            lambda arguments, **context: handled.append((arguments, context)),
+        )
+        try:
+            action = NoticeAction(
+                "Open in Data",
+                "open_table",
+                {"source": "windfarm"},
+                menu=({"label": "turbines", "table": "turbines"},),
+            )
+            feed._notice_action(action, "r1", {"label": "turbines", "table": "turbines"})
+        finally:
+            NOTICE_ACTIONS.pop("open_table", None)
+        ((arguments, context),) = handled
+        assert arguments == {"source": "windfarm"}
+        assert context == {
+            "picked": {"label": "turbines", "table": "turbines"},
+            "run_id": "r1",
+            "feed": feed,
+        }
+
+    async def test_a_scope_notice_highlights_the_scope_chip(self, chats_app):
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        feed = app._editor.explore_feed
+        feed.shown = True
+        feed.sync()
+        feed.chat.scope_notice = True
+        assert feed.scope_chip.highlighted
+        feed.chat.scope_notice = False
+        assert not feed.scope_chip.highlighted

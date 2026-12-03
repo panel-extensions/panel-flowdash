@@ -309,6 +309,8 @@ class ExploreFeed(Viewer):
         self._make.on_click(lambda _event: self.make_dashboard())
         # The dashboards made from the open chat, by its id, looked up again only after a copy.
         self._made_models: tuple[str | None, list] | None = None
+        # The data chips the host offers for the chat's scope, read once per chat.
+        self._offered_chips: list | None = None
         # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
         self.page_actions: dict[str, t.Callable] = {}
         self._chat_bar = ChatBar(
@@ -336,6 +338,7 @@ class ExploreFeed(Viewer):
     def _on_dashboard(self, *_events):
         self._first = None
         self._made_models = None
+        self._offered_chips = None
         self._schedule()
 
     def show_earlier(self):
@@ -385,6 +388,8 @@ class ExploreFeed(Viewer):
             # already on the page, each card is a patch of its own, and under load the
             # browser can miss some of them.
             self._chat = self._build_chat(composer=key[0])
+            if isinstance(self._chat, AnswerChat):
+                self._chat.param.watch(self._on_scope_notice, "scope_notice")
             self._chat.feed._chat_log.param.watch(self._sync_outline_active, "visible_range")
             self._frame_chat()
         return self._chat
@@ -1506,12 +1511,13 @@ class ExploreFeed(Viewer):
             self.maker.offer()
 
     def _refresh_chat_bar(self):
-        in_chat = self._in_chat() and self.explorations is not None
-        self._make.visible = in_chat and not self.editor.read_only
+        self._make.visible = (
+            self._in_chat() and self.explorations is not None and not self.editor.read_only
+        )
         if not self._in_chat():
             return
         made = []
-        if in_chat:
+        if self.explorations is not None:
             key = self._dashboard_id()
             if self._made_models is None or self._made_models[0] != key:
                 self._made_models = (key, self.explorations.made_dashboards())
@@ -1628,10 +1634,19 @@ class ExploreFeed(Viewer):
     def _sync_scope(self):
         from panel_flowdash.home import chat_scope
 
-        chips = self.page_actions.get("data_chips")
-        offered = list(chips()) if chips is not None else []
+        if self._offered_chips is None:
+            chips = self.page_actions.get("data_chips")
+            self._offered_chips = list(chips()) if chips is not None else []
         scope = chat_scope(self.editor.dashboard)
-        self.scope_chip.param.update(scope=scope, offered=offered)
+        self.scope_chip.param.update(scope=scope, offered=self._offered_chips)
+
+    def _on_scope_notice(self, event):
+        self.scope_chip.highlighted = event.new
+
+    @property
+    def model_id(self) -> str | None:
+        """The model the chat asks with, if it has a composer."""
+        return getattr(self._chat, "model_id", None) if self._chat is not None else None
 
     def _set_scope(self, chips):
         set_scope = self.page_actions.get("set_scope")
@@ -1657,7 +1672,7 @@ class ExploreFeed(Viewer):
             if ask is not None and question:
                 ask(question, arguments.get("chips") or [])
         elif action.action in NOTICE_ACTIONS:
-            NOTICE_ACTIONS[action.action](**arguments)
+            NOTICE_ACTIONS[action.action](arguments, picked=picked, run_id=run_id, feed=self)
 
     def _open_trace(self, run_id: str):
         from panel_agents.components.span import SpanView

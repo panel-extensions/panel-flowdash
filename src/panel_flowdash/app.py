@@ -1809,8 +1809,6 @@ class FlowDashApp(Viewer):
                 toggle.css_classes = classes
             # Beside a dashboard's actions, the bar's Ask opens the assistant.
             toggle.visible = mode is None
-            if mode == "chat":
-                toggle.visible = False
 
     def _begin_navigation(self) -> int:
         """Start a navigation, superseding the one in flight, and return its generation."""
@@ -2999,7 +2997,7 @@ class FlowDashApp(Viewer):
     def _ask_in_new_chat(self, question: str, chips: t.Sequence[DataChip] = ()) -> bool:
         """Ask *question* in a new chat, with the open chat's model."""
         feed = self._editor.explore_feed
-        model_id = getattr(feed._chat, "model_id", None) if feed._chat is not None else None
+        model_id = feed.model_id
         return self._ask_from_home(question, [DataChip.coerce(c) for c in chips], model_id)
 
     def _offered_chips(self) -> list[DataChip]:

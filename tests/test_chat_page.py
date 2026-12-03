@@ -2,10 +2,12 @@
 
 from datetime import UTC, datetime, timedelta
 
+import panel_material_ui as pmui
 import pytest
 from panel_agents import RunState, events as ev
 
 from panel_flowdash.agent.step_text import (
+    NOTICE_ACTIONS,
     NOTICES,
     STEP_TEXT,
     ChatNotice,
@@ -24,12 +26,11 @@ from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
 
 @pytest.fixture(autouse=True)
 def _restore_registries():
-    steps, notices = dict(STEP_TEXT), dict(NOTICES)
+    saved = [(registry, dict(registry)) for registry in (STEP_TEXT, NOTICES, NOTICE_ACTIONS)]
     yield
-    STEP_TEXT.clear()
-    STEP_TEXT.update(steps)
-    NOTICES.clear()
-    NOTICES.update(notices)
+    for registry, before in saved:
+        registry.clear()
+        registry.update(before)
 
 
 def _call(run, cid, tool, args, result="ok", at=0.0, took=0.1, failed=False):
@@ -346,6 +347,93 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
         {"model_id": "gpt-other"},
     )
     assert chat.model_id == "gpt-other"
+
+
+def test_a_read_only_chat_offers_no_retry_and_asks_nothing():
+    _, chat = _chat(
+        _run(error="Boom"), readonly=True, models=["gpt-test", "gpt-other"], model_id="gpt-test"
+    )
+    (notice,) = [v for v in chat._views.values() if isinstance(v, Notice)]
+    assert [b.label for b in notice.buttons] == ["Show details"]
+    questions = len(chat.state.messages)
+    chat._retry(NoticeAction("Retry", "retry"), _error(chat))
+    chat.notice_action(NoticeAction("Ask", "ask", {"question": "And by state?"}), "r1")
+    assert len(chat.state.messages) == questions
+
+
+async def test_a_read_only_chat_never_adds_a_question():
+    state, chat = _chat(_run(), readonly=True)
+    before = len(state.messages)
+    await chat.submit("And by state?")
+    assert len(state.messages) == before and chat.queued is None
+
+
+def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
+    _, chat = _chat(
+        _run(
+            calls=[
+                _call(
+                    "r1",
+                    "c1",
+                    "connect",
+                    {"source": "a.x", "target": "b.y"},
+                    "The connection succeeded but the query failed.",
+                    failed=True,
+                )
+            ]
+        )
+    )
+    (group,) = _groups(chat)
+    assert group.failed_note.object == "· 1 failed"
+
+
+async def test_a_notice_pointing_at_the_scope_highlights_it_until_the_next_question():
+    register_chat_notice(
+        "list_tables",
+        lambda args, result: ChatNotice("info", "Outside the scope", highlight_scope=True),
+    )
+    _, chat = _chat(_run(calls=[_call("r1", "c1", "list_tables", {})]), callback=lambda text: None)
+    assert chat.scope_notice
+    await chat.submit("And by state?")
+    assert not chat.scope_notice
+
+
+_HOSTILE = "<img src=x onerror=alert(1)> <script>alert(2)</script> *x*"
+
+
+def _assert_inert(text):
+    assert "<img" not in text and "<script" not in text and "<em>" not in text
+    assert "&lt;img" in text and "&lt;script" in text
+
+
+def test_model_host_and_user_text_render_as_text():
+    register_step_text({"list_tables": StepText(_HOSTILE, detail=_HOSTILE)})
+    register_chat_notice(
+        "list_tables", lambda args, result: ChatNotice("warning", _HOSTILE, _HOSTILE)
+    )
+    events = [
+        *_run(calls=[_call("r1", "c1", "list_tables", {})], finished=False, question=_HOSTILE),
+        *_answer("r1", _HOSTILE),
+        ev.RunFinished(run_id="r1", timestamp=3.6),
+        *_run("r2", error=_HOSTILE),
+    ]
+    state, chat = _chat(events, models=["gpt-test"], model_id="gpt-test")
+    group = next(g for g in _groups(chat) if g.run_id == "r1")
+    group.toggle()
+    _assert_inert(group.steps.object)
+    (notice,) = group.notice_views
+    title, text = notice._layout[1][:2]
+    _assert_inert(title.object)
+    _assert_inert(text.object)
+    (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]
+    _assert_inert(failed.details.object)
+    answer = chat._messages[id(state.messages["r1-a"])].object
+    _assert_inert(answer._transform_object(answer.object)["object"].replace("&amp;", "&"))
+    chat.queued = _HOSTILE
+    chat._sync_queue()
+    _assert_inert(chat.queue_note.object)
+    bar = ChatBar(make=pmui.Button(label="Make"), title=_HOSTILE)
+    _assert_inert(bar.heading.object)
 
 
 def _error(chat):

@@ -37,6 +37,8 @@ from panel_flowdash.agent.step_text import (
     notice_for,
     summary_parts,
 )
+from panel_flowdash.agent.steps import RETRIED
+from panel_flowdash.ui.text import escape_markdown, text_typography
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -90,6 +92,11 @@ _BOX_CSS = """
 :host(.fd-what-i-did.open) { border: 1px solid var(--mui-palette-divider); border-radius: 10px;
   padding: 4px 14px 8px 10px; }
 :host(.fd-what-i-did) { width: 100%; box-sizing: border-box; }
+"""
+
+_DETAILS_CSS = """
+.fd-notice-details-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace;
+  font-size: 0.8rem; color: var(--mui-palette-text-secondary); }
 """
 
 _NOTICE_CSS = """
@@ -244,24 +251,27 @@ class Notice(pn.viewable.Viewer):
                 )
                 button.on_click(lambda _event, a=action: on_action and on_action(a, None))
             self.buttons.append(button)
-        self.details = pmui.Typography(
-            notice.details,
-            variant="body2",
+        self.details = pn.pane.HTML(
+            f'<pre class="fd-notice-details-text">{escape(notice.details or "")}</pre>',
             visible=False,
             margin=(8, 0, 0, 0),
-            sx={
-                "whiteSpace": "pre-wrap",
-                "fontFamily": "monospace",
-                "fontSize": "0.8rem",
-                "color": "text.secondary",
-            },
+            sizing_mode="stretch_width",
+            stylesheets=[_DETAILS_CSS],
             css_classes=["fd-notice-details"],
         )
         body = pn.Column(
-            pmui.Typography(
+            text_typography(
                 notice.title, variant="subtitle2", margin=0, css_classes=["fd-notice-title"]
             ),
-            *([pmui.Typography(notice.text, variant="body2", margin=0)] if notice.text else []),
+            *(
+                [
+                    text_typography(
+                        notice.text, variant="body2", margin=0, css_classes=["fd-notice-text"]
+                    )
+                ]
+                if notice.text
+                else []
+            ),
             *([pn.Row(*self.buttons, margin=(10, 0, 0, 0))] if self.buttons else []),
             self.details,
             margin=0,
@@ -326,7 +336,11 @@ class WhatIDid:
         )
         self.sql_links = pn.Row(margin=(0, 0, 0, 32), css_classes=["fd-step-sql-links"])
         self.model_label = pmui.Typography(
-            "", variant="caption", margin=0, sx={"color": "text.secondary", "alignSelf": "center"}
+            "",
+            variant="caption",
+            margin=0,
+            disable_math=True,
+            sx={"color": "text.secondary", "alignSelf": "center"},
         )
         self.models_button = pmui.Button(
             label="Show model calls",
@@ -480,7 +494,7 @@ class WhatIDid:
             parts.append(duration)
         note = ""
         if failed and not running:
-            retried = [c for c in failed if "succeeded" in (c.error or "")]
+            retried = [c for c in failed if RETRIED in (c.error or "")]
             n = len(failed)
             if retried and len(retried) == n:
                 note = f"{n} failed and {'was' if n == 1 else 'were'} fixed"
@@ -518,7 +532,9 @@ class WhatIDid:
             models = self.model_calls_of
             names = sorted({c.model for c in models if c.model})
             calls = f"{len(models)} model call{'s' * (len(models) != 1)}"
-            self.model_label.object = " · ".join([*names[:2], calls]) if models else ""
+            self.model_label.object = (
+                escape_markdown(" · ".join([*names[:2], calls])) if models else ""
+            )
             self.models_button.param.update(
                 visible=bool(models),
                 label="Hide model calls" if self._show_models else "Show model calls",
@@ -572,6 +588,7 @@ class WhatIDid:
             for _, n in found
         ]
         self.notices[:] = [view.__panel__() for view in self.notice_views]
+        self.chat._sync_scope_notice()
 
     def _toggle_models(self):
         self._show_models = not self._show_models
@@ -592,7 +609,14 @@ class WhatIDid:
 
 
 class AnswerChat(AgentChat):
-    """An ``AgentChat`` whose runs say what they did in a :class:`WhatIDid` block each."""
+    """An ``AgentChat`` whose runs say what they did in a :class:`WhatIDid` block each.
+
+    It overrides ``AgentChat`` internals, which is why panel-agents is capped
+    below 0.2. ``_regroup`` is panel-agents' own with ``WhatIDid`` in place of
+    its step row; once panel-agents' ``step_group`` factory
+    (panel-extensions/panel-agents#69) is released, ``step_group=WhatIDid``
+    replaces the copy, with ``WhatIDid.update`` hiding its members' messages.
+    """
 
     on_show_sql = param.Callable(
         default=None,
@@ -633,6 +657,13 @@ class AnswerChat(AgentChat):
         doc="The composer's placeholder while an answer is being made.",
     )
 
+    scope_notice = param.Boolean(
+        default=False,
+        doc="""
+        Whether the latest answer raised a notice pointing at the chat's scope
+        (``ChatNotice.highlight_scope``), until the next question is asked.""",
+    )
+
     column_width = param.Integer(
         default=None,
         allow_None=True,
@@ -655,6 +686,7 @@ class AnswerChat(AgentChat):
         self._idle_placeholder = self.placeholder
         self.queue_note = pmui.Typography(
             "",
+            disable_math=True,
             variant="caption",
             visible=False,
             margin=(0, 0, 4, 0),
@@ -707,16 +739,34 @@ class AnswerChat(AgentChat):
 
     async def submit(self, text: str):
         text = (text or "").strip()
-        if text and self.state.running and not self.readonly:
+        if text and self.readonly:
+            return
+        if text and self.state.running:
             self.queued = text
             self._sync_queue()
             return
+        if text:
+            self.scope_notice = False
         await super().submit(text)
+
+    def _sync_scope_notice(self):
+        roots = [run for run in self.state.runs.values() if run.parent_run_id is None]
+        if not roots:
+            return
+        latest = roots[-1].run_id
+        self.scope_notice = any(
+            notice.highlight_scope
+            for group in self._groups.values()
+            if isinstance(group, WhatIDid) and group.run_id == latest
+            for _, notice in group._notice_keys
+        )
 
     def _sync_queue(self):
         queued = self.queued
         self.queue_note.param.update(
-            object=f"Next: “{queued}”, asked when this answer is done" if queued else "",
+            object=f"Next: “{escape_markdown(queued)}”, asked when this answer is done"
+            if queued
+            else "",
             visible=bool(queued),
         )
 
@@ -872,11 +922,13 @@ class AnswerChat(AgentChat):
             for choice in (ModelChoice.coerce(m) for m in self.models)
             if choice.id != self.model_id
         ]
-        actions = [NoticeAction("Retry", "retry", icon="refresh", primary=True)]
-        if others:
-            actions.append(
-                NoticeAction("Retry with another model", "retry_with", menu=tuple(others))
-            )
+        actions = []
+        if not self.readonly:
+            actions.append(NoticeAction("Retry", "retry", icon="refresh", primary=True))
+            if others:
+                actions.append(
+                    NoticeAction("Retry with another model", "retry_with", menu=tuple(others))
+                )
         actions.append(NoticeAction("Show details", "details", quiet=True))
         return ChatNotice("error", title, text, tuple(actions), details=error)
 
@@ -898,15 +950,18 @@ class AnswerChat(AgentChat):
                 view.toggle_details()
             return
         question = self._question(item.run_id)
-        if not question:
+        if not question or self.readonly:
             return
         if action.action == "retry_with" and isinstance(picked, dict) and picked.get("model_id"):
             self.model_id = picked["model_id"]
 
+        self._ask(question)
+
+    def _ask(self, question: str):
         async def run():
             await self.submit(question)
 
-        pn.state.execute(run)
+        pn.state.execute(run, schedule=True)
 
     # ------------------------------------------------------------------
     # Notices and the trace
@@ -915,12 +970,8 @@ class AnswerChat(AgentChat):
     def notice_action(self, action: NoticeAction, run_id: str | None, picked: t.Any = None):
         """Carry out a notice's *action*, or hand it to ``on_notice_action``."""
         if action.action == "ask" and action.arguments.get("question"):
-            question = str(action.arguments["question"])
-
-            async def run():
-                await self.submit(question)
-
-            pn.state.execute(run)
+            if not self.readonly:
+                self._ask(str(action.arguments["question"]))
             return
         if self.on_notice_action is not None:
             self.on_notice_action(action, run_id, picked)

@@ -21,6 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+from panel_flowdash.ui.text import escape_markdown
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = 820
@@ -100,6 +101,7 @@ class ChatBar(Viewer):
         self.heading = pmui.Typography(
             "",
             variant="subtitle1",
+            disable_math=True,
             margin=0,
             sx={
                 "fontWeight": 500,
@@ -179,7 +181,7 @@ class ChatBar(Viewer):
 
     @param.depends("title", "meta", "editable", watch=True)
     def _sync(self):
-        self.heading.object = self.title
+        self.heading.object = escape_markdown(self.title)
         self.note.object = self.meta
         self.rename.visible = (
             self.editable and self._on_rename is not None and not self.field.visible

@@ -12,11 +12,23 @@ A tool nobody described falls back on its label in the assistant's steps
 
 from __future__ import annotations
 
+import logging
 import typing as t
 from dataclasses import dataclass, field, replace
 
 if t.TYPE_CHECKING:
     from panel_agents.state import ToolCallState
+
+logger = logging.getLogger(__name__)
+
+# The host hooks that raised, logged once each rather than on every redraw.
+_FAILED: set[tuple[str, str]] = set()
+
+
+def _log_failure(kind: str, tool: str) -> None:
+    if (kind, tool) not in _FAILED:
+        _FAILED.add((kind, tool))
+        logger.exception("The %s for the tool %r raised", kind, tool)
 
 
 @dataclass(frozen=True)
@@ -75,9 +87,7 @@ def _add_node(args: dict, _result: t.Any) -> StepText:
 
 #: FlowDash's tools in plain words, by tool name.
 STEP_TEXT: dict[str, Describer] = {
-    "list_components": StepText(
-        "Looked up the components", summary="", running="Looking up components"
-    ),
+    "list_components": StepText("Looked up the components", running="Looking up components"),
     "get_dashboard": StepText("Read the dashboard", running="Reading the dashboard"),
     "list_dashboards": StepText("Looked at the dashboards", running="Looking at the dashboards"),
     "preview_dashboard": StepText(
@@ -133,6 +143,7 @@ def _label(call: ToolCallState) -> str:
         try:
             label = label(call.args or {})
         except Exception:
+            _log_failure("tool label", call.tool_name)
             label = None
     return str(label) if label else _humanise(call.tool_name)
 
@@ -146,6 +157,7 @@ def describe(call: ToolCallState) -> StepText:
         try:
             text = described(dict(call.args or {}), result)
         except Exception:
+            _log_failure("step text", call.tool_name)
             text = None
     else:
         text = described
@@ -206,7 +218,7 @@ class NoticeAction:
         A Material icon name; a filled button; a text button.
     menu
         Items of a menu the button opens instead, as dicts with a ``label``;
-        the action gets the item picked.
+        the action gets the item picked (``picked`` for a host's handler).
     """
 
     label: str
@@ -278,10 +290,21 @@ def register_chat_notice(tool: str, notice: t.Callable[[dict, t.Any], ChatNotice
 
 
 def register_notice_action(action: str, handler: t.Callable[..., t.Any]) -> None:
-    """Carry out the notice action *action* with *handler*, called with the action's arguments.
+    """Carry out the notice action *action* with *handler*.
 
-    E.g. ``register_notice_action("open_table", lambda table: ...)`` for a
-    ``NoticeAction("Open scada_raw in Data", "open_table", {"table": "scada_raw"})``.
+    *handler* is called as ``handler(arguments, picked=..., run_id=..., feed=...)``:
+    the action's arguments, the menu item picked (None for a button), the id
+    of the run whose answer raised the notice, and the
+    :class:`~panel_flowdash.explore.ExploreFeed` it was clicked in, which
+    belongs to the session of the person who clicked. E.g.::
+
+        def open_table(arguments, picked=None, run_id=None, feed=None):
+            table = (picked or {}).get("table") or arguments["table"]
+            ...
+
+        register_notice_action("open_table", open_table)
+
+    for ``NoticeAction("Open scada_raw in Data", "open_table", {"table": "scada_raw"})``.
     """
     NOTICE_ACTIONS[action] = handler
 
@@ -294,6 +317,7 @@ def notice_for(call: ToolCallState) -> ChatNotice | None:
     try:
         found = notice(dict(call.args or {}), call.result)
     except Exception:
+        _log_failure("chat notice", call.tool_name)
         return None
     return found if isinstance(found, ChatNotice) else None
 
