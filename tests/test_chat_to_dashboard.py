@@ -300,14 +300,14 @@ async def test_inside_a_dashboard_add_to_dashboard_is_unchanged(store, monkeypat
     assert not feed.add_target.dialog.open
     assert "twice" in [i["instance_id"] for i in app._editor._tile_items]
     assert feed._placed(card) == "On dashboard as twice" and feed._openable(card) is None
-    assert not feed._make.visible and feed._chat_bar not in feed._layout.objects
+    assert not feed._make.visible and feed._chat_bar.__panel__() not in feed._layout.objects
 
 
 async def test_make_a_dashboard_picks_the_added_answers_and_links_the_result(store, monkeypatch):
     app, run, feed, opened = await _feed(store, monkeypatch)
     feed.sync()
-    assert feed._chat_bar in feed._layout.objects and feed._make.visible
-    assert feed._made.objects == []
+    assert feed._chat_bar.__panel__() in feed._layout.objects and feed._make.visible
+    assert not any(item and item["action"] == "open" for item in feed._chat_bar.menu.items)
     feed.make_dashboard()
     maker = feed.maker
     assert maker.dialog.open
@@ -324,9 +324,10 @@ async def test_make_a_dashboard_picks_the_added_answers_and_links_the_result(sto
     made = maker.done
     assert _nodes(store._load_any(made)) == ["again", "n", "twice"]
     assert maker.status.object == "Made Wind speeds from 2 answers."
-    labels = [getattr(o, "label", None) for o in feed._made.objects]
-    assert labels == [None, "Wind speeds"]
-    feed._made.objects[1].clicks += 1
+    # The chat's menu opens what was made from it.
+    (item,) = [i for i in feed._chat_bar.menu.items if i and i["action"] == "open"]
+    assert item["label"] == "Open Wind speeds"
+    feed._on_chat_menu(item)
     assert opened == [f"/asset/{made}"]
 
 

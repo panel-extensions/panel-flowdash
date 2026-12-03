@@ -164,7 +164,7 @@ async def test_the_add_to_dialog_groups_new_and_recent_targets_and_remembers_a_r
 
 async def test_a_report_is_made_from_the_chosen_answers_in_their_order(store, monkeypatch):
     app, _, feed, _ = await _feed(store, monkeypatch)
-    assert feed._make.label == "Make a dashboard or report"
+    assert feed._make.label == "Make a dashboard"
     feed.make_dashboard()
     maker = feed.maker
     assert maker.kind.visible and maker.kind.value == "dashboard"
@@ -178,8 +178,8 @@ async def test_a_report_is_made_from_the_chosen_answers_in_their_order(store, mo
     chat = store._load_any(app._editor.dashboard.asset_id)
     assert chat.settings[MADE_SETTING] == [made.asset_id]
     feed.sync()
-    (button,) = feed._made.objects[1:]
-    assert button.icon == "article"
+    (item,) = [i for i in feed._chat_bar.menu.items if i and i["action"] == "open"]
+    assert item["icon"] == "article"
 
 
 async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monkeypatch):

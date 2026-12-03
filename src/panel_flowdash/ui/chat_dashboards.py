@@ -5,7 +5,7 @@ exploration like any Explore view, but its "Add to…" asks where to: a new
 dashboard or a new report named from the question, or one of the person's
 recent dashboards and reports, the one the chat last added to first
 (:class:`AddTargetDialog`). On a report the answer becomes a block at its
-end. "Make a dashboard or report" makes a new one from the answers picked,
+end. "Make a dashboard" makes a new one from the answers picked,
 a dashboard laid out, a report with a block per answer
 (:class:`MakeDashboardDialog`). Both copy through
 :class:`~panel_flowdash.agent.exploration.ExplorationOps`.

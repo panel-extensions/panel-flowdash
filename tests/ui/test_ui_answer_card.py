@@ -213,14 +213,17 @@ def test_on_a_phone_add_to_opens_a_sheet_and_the_tabs_move_into_the_menu(page):
     _shot(page, "phone-sheet")
 
 
-def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page):
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     store = MemoryAssetStore()
     user = resolve_identity().user
     fleet = store.create_asset(user, "Fleet Overview")
     store.create_asset(user, "Turbine health")
     apps = []
+    page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": 1440, "height": 900})
-    _serve(page, store, f"/asset/{fleet.asset_id}", apps)
+    _serve(page, store, f"/asset/{fleet.asset_id}", apps,
+           page_options={"dark_theme": scheme == "dark"})  # fmt: skip
     ask = ask_button(page)
     expect(ask).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     ask.click()
@@ -232,7 +235,7 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page):
     add.hover()
     slot = page.locator(".explore-drop-slot")
     expect(slot).to_contain_text("New capacity by year online goes here")
-    _shot(page, "docked")
+    _shot(page, f"docked-{scheme}")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
     card.get_by_role("button", name="Other dashboards and reports").click()
@@ -246,3 +249,20 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page):
     editor = apps[0]._editor
     wait_until(lambda: "capacity_chart" in [i["instance_id"] for i in editor._tile_items], page,
                timeout=DASHBOARD_LOAD_TIMEOUT)  # fmt: skip
+
+
+def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+    tabs = card.locator(".answer-card-tabs")
+    expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
+
+    page.locator(".fd-what-i-did-summary button").click()
+    page.locator(".fd-sql-on-card button").first.click()
+
+    expect(tabs.get_by_role("button", name="SQL")).to_have_attribute("aria-pressed", "true")
+    expect(card.locator(".answer-card-sql")).to_contain_text("GROUP BY p_year")

@@ -64,6 +64,14 @@ from panel_flowdash.ui.answer_card import (
     find_sql,
 )
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
+from panel_flowdash.ui.chat_page import (
+    READING_WIDTH,
+    ChatBar,
+    ChatOutline,
+    ScopeChip,
+    answers_meta,
+)
+from panel_flowdash.ui.chat_steps import AnswerChat
 from panel_flowdash.ui.text import escape_markdown, text_typography
 
 if t.TYPE_CHECKING:
@@ -104,6 +112,9 @@ HISTORY_TITLE = "Earlier requests and edits"
 # Who the leading entry is from, with a dashboard for an avatar.
 EARLIER_AGENT = "Dashboard"
 
+# The outline's icon of an answer, by its card's kind.
+_ANSWER_ICONS = {"view": "insights", "data": "table_chart", "control": "tune", "output": "article"}
+
 #: The title of a card whose node uses a component the person may not use.
 RESTRICTED_TITLE = "Restricted output"
 
@@ -133,6 +144,12 @@ _ARTIFACT_EVENTS = (ev.ArtifactPublished, ev.ArtifactApplied, ev.ArtifactVersion
 
 # The chat feed's frame in Ask's dock, which draws its own edge.
 _DOCKED_FRAME = {"sx": {"boxShadow": "none", "borderRadius": 0}, "margin": 0}
+
+# The feed on a chat page, which is the page itself.
+_PAGE_FRAME = {
+    "sx": {"boxShadow": "none", "borderRadius": 0, "bgcolor": "transparent"},
+    "margin": 0,
+}
 
 # How long forwarded events are gathered before the feed catches up, in milliseconds.
 _COALESCE_MS = 50
@@ -202,7 +219,7 @@ def _answer_value(value: t.Any) -> bool:
 _UNSET = object()
 
 
-class _FeedChat(AgentChat):
+class _FeedChat(AnswerChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
 
     def _make_cell(self, artifact):
@@ -264,6 +281,9 @@ class ExploreFeed(Viewer):
         Called with a column name to label it in words on a card's Data tab,
         returning None to keep the default, e.g. from a table's descriptions.""",
     )
+
+    #: The chat showing the feed: an ``AgentChat`` whose runs say what they did in plain words.
+    chat_class: type[AnswerChat] = _FeedChat
 
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
@@ -356,7 +376,7 @@ class ExploreFeed(Viewer):
             lambda: self.explorations, self._open_copy, on_done=self._after_copy
         )
         self._make = pmui.Button(
-            label="Make a dashboard or report",
+            label="Make a dashboard",
             icon="dashboard_customize",
             variant="outlined",
             size="small",
@@ -365,16 +385,30 @@ class ExploreFeed(Viewer):
             css_classes=["explore-make-dashboard"],
         )
         self._make.on_click(lambda _event: self.make_dashboard())
-        self._made = pn.Row(margin=0, css_classes=["explore-made-dashboards"])
         # The dashboards made from the open chat, by its id, looked up again only after a copy.
         self._made_models: tuple[str | None, list] | None = None
-        self._chat_bar = pn.Row(
-            self._made,
-            pn.layout.HSpacer(),
-            self._make,
-            margin=(4, 10),
-            sizing_mode="stretch_width",
-            css_classes=["explore-chat-bar"],
+        # The data chips the host offers for the chat's scope, read once per chat.
+        self._offered_chips: list | None = None
+        # What the chat page asks of the app: rename, delete, back, a new chat, the data chips.
+        self.page_actions: dict[str, t.Callable] = {}
+        self._chat_bar = ChatBar(
+            self._make, on_rename=self._rename_chat, on_menu=self._on_chat_menu, on_back=self._back
+        )
+        self.outline = ChatOutline(on_pick=self._show_answer)
+        self.scope_chip = ScopeChip(on_change=self._set_scope)
+        self._chat_column = pn.Column(
+            margin=0, sizing_mode="stretch_both", css_classes=["fd-chat-column"]
+        )
+        self._chat_row = pn.Row(
+            self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
+        )
+        self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._trace = pmui.Dialog(
+            self._trace_body,
+            title="The trace of this answer",
+            close_on_click=True,
+            width=900,
+            css_classes=["fd-answer-trace"],
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
@@ -382,6 +416,7 @@ class ExploreFeed(Viewer):
     def _on_dashboard(self, *_events):
         self._first = None
         self._made_models = None
+        self._offered_chips = None
         self._schedule()
 
     def show_earlier(self):
@@ -424,13 +459,16 @@ class ExploreFeed(Viewer):
     @property
     def chat(self) -> AgentChat:
         """The chat showing the feed, built for the person's rights and the attached agent."""
-        key = (self.runner is not None and not self.editor.read_only, self.runner)
+        key = (self.runner is not None and not self.editor.read_only, self.runner, self._in_chat())
         if self._chat is None or self._chat_key != key:
             self._chat_key = key
             # Shown by the next sync, once it holds the feed's runs and cards: added to a chat
             # already on the page, each card is a patch of its own, and under load the
             # browser can miss some of them.
             self._chat = self._build_chat(composer=key[0])
+            if isinstance(self._chat, AnswerChat):
+                self._chat.param.watch(self._on_scope_notice, "scope_notice")
+            self._chat.feed._chat_log.param.watch(self._sync_outline_active, "visible_range")
             self._frame_chat()
         return self._chat
 
@@ -441,28 +479,42 @@ class ExploreFeed(Viewer):
         feed = self._chat.feed
         if self._card_frame is None:
             self._card_frame = {"sx": feed.sx, "margin": feed.margin}
-        frame = _DOCKED_FRAME if self.docked else self._card_frame
+        # A chat page is one reading column on the page itself, unframed as in the dock.
+        frame = (
+            _DOCKED_FRAME if self.docked else _PAGE_FRAME if self._in_chat() else self._card_frame
+        )
         feed.param.update(**frame)
 
     def _build_chat(self, composer: bool) -> AgentChat:
         params: dict[str, t.Any] = {}
+        in_chat = self._in_chat()
         if composer:
             params.update(
                 runner=self.runner,
                 approval_factory=self._approval,
-                placeholder="Ask a question about this dashboard…",
+                placeholder="Ask a follow-up…"
+                if in_chat
+                else "Ask a question about this dashboard…",
                 **self._chat_params,
             )
+            if in_chat:
+                params["footer_lead"] = [self.scope_chip]
         # As in the assistant's chat: questions as bubbles on the right, no avatars or names.
-        params.update(
-            user_placement="right", message_params={"show_avatar": False, "show_user": False}
-        )
+        # A chat reads as one column; a dashboard's Explore keeps its cards' full width.
+        message_params: dict[str, t.Any] = {"show_avatar": False, "show_user": False}
+        if in_chat:
+            message_params.update(max_width=READING_WIDTH, align="center")
+        params.update(user_placement="right", message_params=message_params)
         from panel_flowdash.agent.chrome import TOOL_LABELS
         from panel_flowdash.agent.steps import mark_refusals
 
         mark_refusals(self.state)
-        chat = _FeedChat(
+        chat = self.chat_class(
             self.state,
+            on_trace=self._open_trace,
+            on_notice_action=self._notice_action,
+            on_show_sql=self._show_sql,
+            column_width=READING_WIDTH if in_chat else None,
             layout="document",
             readonly=not composer,
             user="You",
@@ -989,7 +1041,19 @@ class ExploreFeed(Viewer):
             else [self._empty]
         )
         if self._in_chat():
-            content = [self._chat_bar, *content, self.add_target, self.maker]
+            column = [*content, self.chat.queue_note]
+            if list(self._chat_column.objects) != column:
+                self._chat_column.objects = column
+            # The dashboard bar, which holds the phone query, is hidden on a chat.
+            phone_query = self.editor._dashboard_bar._phone_query
+            content = [
+                self._chat_bar,
+                self._chat_row,
+                self.add_target,
+                self.maker,
+                self._trace,
+                phone_query,
+            ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
         content.append(self.snackbar)
@@ -1934,38 +1998,200 @@ class ExploreFeed(Viewer):
             self.maker.offer()
 
     def _refresh_chat_bar(self):
-        in_chat = self._in_chat() and self.explorations is not None
-        self._make.visible = in_chat and not self.editor.read_only
+        self._make.visible = (
+            self._in_chat() and self.explorations is not None and not self.editor.read_only
+        )
+        if not self._in_chat():
+            return
         made = []
-        if in_chat:
+        if self.explorations is not None:
             key = self._dashboard_id()
             if self._made_models is None or self._made_models[0] != key:
                 self._made_models = (key, self.explorations.made_dashboards())
             made = self._made_models[1]
-        buttons = []
-        for model in made:
-            button = pmui.Button(
-                label=model.title,
-                icon="article" if model.kind == REPORT_KIND else "space_dashboard",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"textTransform": "none"},
-                css_classes=["explore-made-dashboard"],
-            )
-            button.on_click(lambda _event, asset_id=model.asset_id: self._open_copy(asset_id))
-            buttons.append(button)
-        objects = (
-            [
-                pmui.Typography("Made from this chat:", variant="body2", margin=(6, 4, 0, 0)),
-                *buttons,
-            ]
-            if buttons
-            else []
+        dashboard = self.editor.dashboard
+        answers = self._answers()
+        runs = [
+            r
+            for r in self.state.runs.values()
+            if r.parent_run_id is None and r.run_id != _EARLIER_RUN
+        ]
+        last = max((r.started_at for r in runs if r.started_at), default=None)
+        stamp = datetime.fromtimestamp(last).astimezone() if last else None
+        if stamp is None and dashboard is not None:
+            stamp = getattr(dashboard, "updated_at", None)
+        bar = self._chat_bar
+        bar.param.update(
+            title=dashboard.title if dashboard is not None else "",
+            meta=answers_meta(len(answers), stamp, bool(self.state.running)),
+            editable=not self.editor.read_only and "rename" in self.page_actions,
         )
-        labels = [getattr(o, "label", None) for o in self._made.objects]
-        if labels != [getattr(o, "label", None) for o in objects]:
-            self._made.objects = objects
+        items: list = []
+        if not self.editor.read_only and "rename" in self.page_actions:
+            items.append({"label": "Rename", "icon": "edit", "action": "rename"})
+        if self._make.visible:
+            # On a phone the bar has no room for the button, so the menu offers it.
+            items.append(
+                {"label": "Make a dashboard", "icon": "dashboard_customize", "action": "make"}
+            )
+        if made:
+            items.append(None)
+            items += [
+                {
+                    "label": f"Open {model.title}",
+                    "icon": "article" if model.kind == REPORT_KIND else "space_dashboard",
+                    "action": "open",
+                    "asset_id": model.asset_id,
+                }
+                for model in made
+            ]
+        if not self.editor.read_only and "delete" in self.page_actions:
+            items += [None, {"label": "Delete chat", "icon": "delete", "action": "delete"}]
+        while items and items[0] is None:
+            items.pop(0)
+        bar.menu.param.update(items=items, visible=bool(items))
+        self.outline.items = [
+            {"label": title, "icon": _ANSWER_ICONS.get(kind, "insights"), "key": aid}
+            for aid, title, kind in answers
+        ]
+        self._sync_outline_active()
+        self._sync_scope()
+
+    def _sync_outline_active(self, *_events):
+        """Mark in the outline the answer in view: the first one shown, else the last above the view."""
+        items = self.outline.items
+        if not items or self._chat is None:
+            self.outline.active = None
+            return
+        objects = list(self.chat.feed.objects)
+        rows = self.chat._cell_rows
+        positions = []
+        for item in items:
+            event = self._published.get(item["key"])
+            row = rows.get(event.run_id) if event is not None else None
+            index = next(
+                (i for i, o in enumerate(objects) if row is not None and o is row.message), None
+            )
+            positions.append(index)
+        shown = self.chat.feed._chat_log.visible_range
+        active = len(items) - 1
+        if shown:
+            start, end = shown[0], shown[-1]
+            inside = [k for k, i in enumerate(positions) if i is not None and start <= i <= end]
+            above = [k for k, i in enumerate(positions) if i is not None and i < start]
+            if inside:
+                active = inside[0]
+            elif above:
+                active = above[-1]
+        self.outline.active = active
+
+    def _answers(self) -> list[tuple[str, str, str]]:
+        """Return the chat's answers in order, as (artifact id, title, kind)."""
+        cells = sorted(
+            (e for aid, e in self._published.items() if aid.startswith(("explore:", "node:"))),
+            key=lambda e: e.timestamp or 0,
+        )
+        return [(e.artifact_id, e.title or "Answer", e.kind) for e in cells]
+
+    def _on_chat_menu(self, item):
+        action = item.get("action") if isinstance(item, dict) else None
+        if action == "rename":
+            self._chat_bar.start_rename()
+        elif action == "make":
+            self.make_dashboard()
+        elif action == "open" and item.get("asset_id"):
+            self._open_copy(item["asset_id"])
+        elif action == "delete" and "delete" in self.page_actions:
+            self.page_actions["delete"]()
+
+    def _rename_chat(self, title: str):
+        rename = self.page_actions.get("rename")
+        if rename is not None and rename(title):
+            self._refresh_chat_bar()
+
+    def _back(self):
+        back = self.page_actions.get("back")
+        if back is not None:
+            back()
+
+    # ------------------------------------------------------------------
+    # The chat's scope, notices and the trace
+    # ------------------------------------------------------------------
+
+    def _sync_scope(self):
+        from panel_flowdash.home import chat_scope
+
+        if self._offered_chips is None:
+            chips = self.page_actions.get("data_chips")
+            self._offered_chips = list(chips()) if chips is not None else []
+        scope = chat_scope(self.editor.dashboard)
+        self.scope_chip.param.update(scope=scope, offered=self._offered_chips)
+
+    def _on_scope_notice(self, event):
+        self.scope_chip.highlighted = event.new
+
+    @property
+    def model_id(self) -> str | None:
+        """The model the chat asks with, if it has a composer."""
+        return getattr(self._chat, "model_id", None) if self._chat is not None else None
+
+    def _set_scope(self, chips):
+        set_scope = self.page_actions.get("set_scope")
+        if set_scope is not None:
+            set_scope(list(chips))
+        self._sync_scope()
+
+    def _notice_action(self, action, run_id: str | None, picked=None):
+        """Carry out a notice's action: change the scope, ask in a new chat, or the host's own."""
+        from panel_flowdash.agent.step_text import NOTICE_ACTIONS
+        from panel_flowdash.home import DataChip, chat_scope
+
+        arguments = dict(action.arguments)
+        if action.action == "add_to_scope" and arguments.get("chip"):
+            chip = DataChip.coerce(arguments["chip"])
+            scope = chat_scope(self.editor.dashboard)
+            if all(c.id != chip.id for c in scope):
+                self._set_scope([*scope, chip])
+            self.scope_chip.highlighted = True
+        elif action.action == "new_chat":
+            ask = self.page_actions.get("new_chat")
+            question = arguments.get("question") or self.chat._question(run_id)
+            if ask is not None and question:
+                ask(question, arguments.get("chips") or [])
+        elif action.action in NOTICE_ACTIONS:
+            NOTICE_ACTIONS[action.action](arguments, picked=picked, run_id=run_id, feed=self)
+
+    def _open_trace(self, run_id: str):
+        from panel_agents.components.span import SpanView
+
+        self._trace_body[:] = [SpanView(state=self.state, run_id=run_id)]
+        self._trace.open = True
+
+    def _show_sql(self, run_id: str, _call=None):
+        """Show the SQL tab of the card of the run's first answer, and bring the card into view."""
+        if self.explorations is not None:
+            for answer in self.explorations.answers(self._dashboard_id(), run_id):
+                card = self.answer_card(run_id, answer.node)
+                if card is not None:
+                    card.show_tab("sql")
+                    break
+        self._scroll_to_run(run_id)
+
+    def _show_answer(self, item: dict):
+        event = self._published.get(item.get("key"))
+        if event is not None and event.run_id:
+            self._scroll_to_run(event.run_id)
+
+    def _scroll_to_run(self, run_id: str):
+        if self._chat is None:
+            return
+        row = self.chat._cell_rows.get(run_id)
+        feed = self.chat.feed
+        objects = list(feed.objects)
+        for i, obj in enumerate(objects):
+            if row is not None and obj is row.message:
+                feed._chat_log.scroll_to(i)
+                return
 
     def _show_on_dashboard(self, name: str) -> str:
         """Show the tiles and point out the dashboard node *name*."""
