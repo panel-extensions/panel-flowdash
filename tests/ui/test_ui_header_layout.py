@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -48,8 +48,8 @@ def _serve(page, store, dash, width=1440, edit=False, **params):
             registry=normalize_components(COMPONENTS), store=store, notifications=False, **params
         )
 
-    suffix = f"/dash/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix)
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     if not edit:
         page.locator(".flowdash-tile").filter(visible=True).first.wait_for()
 
@@ -99,11 +99,11 @@ def test_tiles_start_below_the_controls(page):
 
 @pytest.mark.parametrize(("header_layout", "top"), [("compact", 80), ("full", 160)])
 def test_first_tile_offset_without_controls(page, header_layout, top):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="chart", component_id="Test/chart")]
-    store.save_dashboard(model)
-    _serve(page, store, model.dashboard_id, header_layout=header_layout)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="chart", component_id="Test/chart")]
+    store.save_asset(model)
+    _serve(page, store, model.asset_id, header_layout=header_layout)
 
     expect(page.locator(".fd-controls-bar")).to_be_hidden()
     assert _first_tile_top(page) <= top

@@ -2,9 +2,9 @@
 
 import pytest
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.auth import Permission
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
 from tests.test_import_restricted_components import (  # noqa: F401
     SECRET,
     _edges,
@@ -74,10 +74,10 @@ class TestUnknownComponents:
         assert model.edges == []
 
     def test_a_stored_item_of_an_unknown_component_keeps_its_stored_config(self, store):  # noqa: F811
-        model = store._all_dashboards()[0]
-        model = store._load_any(model.dashboard_id)
+        model = store._all_assets()[0]
+        model = store._load_any(model.asset_id)
         model.items[0].component_id = "Other/secret"
-        store.save_dashboard(model)
+        store.save_asset(model)
         editor, did = _loaded(store, allowed=True)
         editor.import_unknown_components = False
         editor.import_dashboard(
@@ -98,16 +98,16 @@ class TestUnknownComponents:
 class TestCallerChosenIds:
     @pytest.fixture
     def seeded(self):
-        seeded = MemoryDashboardStore()
-        seeded.save_dashboard(
-            DashboardModel(dashboard_id="wind-data-quality", user_id="alice", title="Quality")
+        seeded = MemoryAssetStore()
+        seeded.save_asset(
+            AssetModel(asset_id="wind-data-quality", user_id="alice", title="Quality")
         )
         seeded.set_permission("wind-data-quality", Permission.from_spec(allow_users=["alice"]))
         return seeded
 
     def test_store_reports_caller_chosen_ids_as_guessable(self, seeded):
-        created = seeded.create_dashboard("alice", "Random")
-        assert not seeded.guessable_id(created.dashboard_id)
+        created = seeded.create_asset("alice", "Random")
+        assert not seeded.guessable_id(created.asset_id)
         assert seeded.guessable_id("wind-data-quality")
 
     async def test_denied_page_does_not_name_the_owner_of_a_chosen_id(self, seeded, location):  # noqa: F811
@@ -120,10 +120,10 @@ class TestCallerChosenIds:
 
 class TestRepeatedIdsOnLoad:
     def _load(self, store, items):  # noqa: F811
-        model = store._load_any(store._all_dashboards()[0].dashboard_id)
-        model.items = [DashboardItem(**item) for item in items]
+        model = store._load_any(store._all_assets()[0].asset_id)
+        model.items = [AssetItem(**item) for item in items]
         model.edges = []
-        store.save_dashboard(model)
+        store.save_asset(model)
         editor, did = _loaded(store, allowed=True)
         return editor, did
 

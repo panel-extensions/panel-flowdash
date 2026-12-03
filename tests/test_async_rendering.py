@@ -13,7 +13,7 @@ import panel as pn
 import pytest
 
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.dashboard_store import DashboardStore
+from panel_flowdash.asset_store import AssetStore
 
 PAGES = {
     "sync_page.py": (
@@ -56,7 +56,7 @@ async def app(tmp_path):
     _create_project(tmp_path)
     sys.path.insert(0, str(tmp_path))
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store)
         await instance._ensure_components_loaded()
         yield instance

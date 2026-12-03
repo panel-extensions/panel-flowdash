@@ -24,7 +24,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.live import LiveDashboardOps
 from panel_flowdash.agent.tools import (
@@ -252,7 +252,7 @@ def _resolve(state, approved):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -326,16 +326,16 @@ async def test_saving_waits_for_the_users_approval(ops, store, approved):
     output = await runner.run("Add a number and save")
     request = next(iter(runner.state.approvals.values()))
     assert request.tool_name == "save_dashboard"
-    stored = store._load_any(ops.editor.dashboard.dashboard_id)
+    stored = store._load_any(ops.editor.dashboard.asset_id)
     assert [i.component_id for i in stored.items] == (["T/number"] if approved else [])
     assert ("Saved dashboard" in output) is approved
 
 
 async def test_a_viewers_agent_is_refused(store):
-    model = store.create_dashboard("bob", "Bob's")
-    editor = _editor(store, access={model.dashboard_id: "view"})
+    model = store.create_asset("bob", "Bob's")
+    editor = _editor(store, access={model.asset_id: "view"})
     ops = DashboardOps(editor)
-    ops.open_dashboard(model.dashboard_id)
+    ops.open_dashboard(model.asset_id)
     runner = _runner(ops, ("add_node", {"component": "T/number"}))
     assert "Refused: You may only view this dashboard" in await runner.run("Add a number")
     assert editor._tile_items == [] and not runner.state.artifacts
@@ -382,15 +382,15 @@ def _app(store, monkeypatch, user="alice", components=COMPONENTS, **params):
 
 
 async def test_live_edits_switch_the_app_to_edit_mode(store, monkeypatch):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     assert not app._editor.editable
     ops = LiveDashboardOps(app)
     ops.add_node("T/number")
     assert app._editor.editable and app._has_unsaved_changes()
-    assert ops.save() == model.dashboard_id
-    assert [i.component_id for i in store._load_any(model.dashboard_id).items] == ["T/number"]
+    assert ops.save() == model.asset_id
+    assert [i.component_id for i in store._load_any(model.asset_id).items] == ["T/number"]
 
 
 async def test_live_edits_need_an_open_dashboard(store, monkeypatch):
@@ -400,21 +400,19 @@ async def test_live_edits_need_an_open_dashboard(store, monkeypatch):
 
 
 async def test_live_delete_and_share_need_administrator_rights(store, monkeypatch):
-    theirs = store.create_dashboard("bob", "Bob's")
-    mine = store.create_dashboard("alice", "Mine")
+    theirs = store.create_asset("bob", "Bob's")
+    mine = store.create_asset("alice", "Mine")
     ops = LiveDashboardOps(_app(store, monkeypatch))
     with pytest.raises(PermissionError):
-        ops.delete_dashboard(theirs.dashboard_id)
+        ops.delete_dashboard(theirs.asset_id)
     with pytest.raises(PermissionError):
-        ops.share_dashboard(theirs.dashboard_id, add_viewers=["mallory"])
-    ops.share_dashboard(
-        mine.dashboard_id, add_viewers=["carol"], add_editors=["dave"], everyone=False
-    )
-    permission = store._load_any(mine.dashboard_id).permission
+        ops.share_dashboard(theirs.asset_id, add_viewers=["mallory"])
+    ops.share_dashboard(mine.asset_id, add_viewers=["carol"], add_editors=["dave"], everyone=False)
+    permission = store._load_any(mine.asset_id).permission
     assert permission.allow_users == {"carol"} and permission.allow_edit_users == {"dave"}
-    ops.delete_dashboard(mine.dashboard_id)
-    assert store._load_any(mine.dashboard_id) is None
-    assert store._load_any(theirs.dashboard_id) is not None
+    ops.delete_dashboard(mine.asset_id)
+    assert store._load_any(mine.asset_id) is None
+    assert store._load_any(theirs.asset_id) is not None
 
 
 class TestSharing:
@@ -422,8 +420,8 @@ class TestSharing:
 
     @pytest.fixture
     async def shared(self, store, monkeypatch):
-        mine = store.create_dashboard("alice", "Mine")
-        return LiveDashboardOps(_app(store, monkeypatch)), mine.dashboard_id
+        mine = store.create_asset("alice", "Mine")
+        return LiveDashboardOps(_app(store, monkeypatch)), mine.asset_id
 
     def _can_view(self, store, did, user):
         from panel_flowdash.auth import is_authorized
@@ -481,42 +479,42 @@ def _live_runner(app, *calls, policy=None, model=None):
 async def test_deleting_and_sharing_wait_for_approval_and_show_the_title(
     store, monkeypatch, approved
 ):
-    mine = store.create_dashboard("alice", "Quarterly")
+    mine = store.create_asset("alice", "Quarterly")
     runner, _ = _live_runner(
         _app(store, monkeypatch),
         (
             "share_dashboard",
-            {"dashboard_id": mine.dashboard_id, "title": "Quarterly", "everyone": True},
+            {"dashboard_id": mine.asset_id, "title": "Quarterly", "everyone": True},
         ),
-        ("delete_dashboard", {"dashboard_id": mine.dashboard_id, "title": "Quarterly"}),
+        ("delete_dashboard", {"dashboard_id": mine.asset_id, "title": "Quarterly"}),
     )
     _resolve(runner.state, approved)
     await runner.run("Share and delete")
     requests = list(runner.state.approvals.values())
     assert [r.tool_name for r in requests] == ["share_dashboard", "delete_dashboard"]
     assert all(r.args["title"] == "Quarterly" for r in requests)
-    stored = store._load_any(mine.dashboard_id)
+    stored = store._load_any(mine.asset_id)
     assert (stored is None) is approved
     if not approved:
         assert stored.permission == mine.permission
 
 
 async def test_a_wrong_title_is_sent_back(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Quarterly")
+    mine = store.create_asset("alice", "Quarterly")
     runner, _ = _live_runner(
         _app(store, monkeypatch),
-        ("delete_dashboard", {"dashboard_id": mine.dashboard_id, "title": "Scratch"}),
+        ("delete_dashboard", {"dashboard_id": mine.asset_id, "title": "Scratch"}),
     )
     _resolve(runner.state, True)
     output = await runner.run("Delete Scratch")
     assert "is titled 'Quarterly', not 'Scratch'" in output
-    assert store._load_any(mine.dashboard_id) is not None
+    assert store._load_any(mine.asset_id) is not None
 
 
 async def test_the_save_approval_lists_what_is_stored(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id)
+    app._load_dashboard_sync(mine.asset_id)
     runner, _ = _live_runner(
         app,
         ("add_node", {"component": "T/number"}),
@@ -532,9 +530,9 @@ async def test_the_save_approval_lists_what_is_stored(store, monkeypatch):
 
 
 async def test_sensitive_components_need_approval(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id)
+    app._load_dashboard_sync(mine.asset_id)
     runner, ops = _live_runner(app, ("add_node", {"component": "T/scaled"}))
     runner.approval_policy = approval_policy(sensitive_components=["T/scaled"], ops=ops)
     _resolve(runner.state, False)
@@ -551,13 +549,13 @@ async def test_sensitive_components_need_approval(store, monkeypatch):
 
 
 async def test_a_run_stops_when_the_user_opens_another_dashboard(store, monkeypatch):
-    first = store.create_dashboard("alice", "First")
-    second = store.create_dashboard("alice", "Second")
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(first.dashboard_id)
+    app._load_dashboard_sync(first.asset_id)
 
     def switch(results):
-        app._load_dashboard_sync(second.dashboard_id)
+        app._load_dashboard_sync(second.asset_id)
         return {"component": "T/number"}
 
     runner, _ = _live_runner(app, ("get_dashboard", {}), ("add_node", switch))
@@ -585,9 +583,9 @@ class TestSensitiveComponents:
     @pytest.fixture
     async def live(self, store, monkeypatch):
         FETCHED.clear()
-        mine = store.create_dashboard("alice", "Mine")
+        mine = store.create_asset("alice", "Mine")
         app = _app(store, monkeypatch, components=WITH_FETCH)
-        app._load_dashboard_sync(mine.dashboard_id)
+        app._load_dashboard_sync(mine.asset_id)
         return app
 
     def _run(self, app, *calls, patterns=("T/fetch",)):
@@ -872,11 +870,11 @@ class TestPinning:
 
     @pytest.fixture
     async def two(self, store, monkeypatch):
-        first = store.create_dashboard("alice", "First")
-        second = store.create_dashboard("alice", "Second")
+        first = store.create_asset("alice", "First")
+        second = store.create_asset("alice", "Second")
         app = _app(store, monkeypatch)
-        app._load_dashboard_sync(first.dashboard_id)
-        return app, first.dashboard_id, second.dashboard_id
+        app._load_dashboard_sync(first.asset_id)
+        return app, first.asset_id, second.asset_id
 
     async def test_the_pin_is_taken_when_the_request_is_sent(self, two):
         app, _, second = two
@@ -906,7 +904,7 @@ class TestPinning:
         assert app._editor._tile_items == []
 
     async def test_opening_another_dashboard_itself_moves_the_pin(self, ops, store):
-        second = store.create_dashboard("alice", "Second").dashboard_id
+        second = store.create_asset("alice", "Second").asset_id
         runner = _runner(
             ops,
             ("open_dashboard", {"dashboard_id": second}),
@@ -914,7 +912,7 @@ class TestPinning:
         )
         runner.deps.start_request()
         assert "Added node" in await runner.run("Open Second and add a number")
-        assert ops.editor.dashboard.dashboard_id == second
+        assert ops.editor.dashboard.asset_id == second
         assert len(ops.editor._tile_items) == 1
         runner.deps.end_request()
         assert runner.deps.check_pin() is None
@@ -923,8 +921,8 @@ class TestPinning:
 class TestSharingNames:
     @pytest.fixture
     async def shared(self, store, monkeypatch):
-        mine = store.create_dashboard("alice", "Mine")
-        return LiveDashboardOps(_app(store, monkeypatch)), mine.dashboard_id
+        mine = store.create_asset("alice", "Mine")
+        return LiveDashboardOps(_app(store, monkeypatch)), mine.asset_id
 
     @pytest.mark.parametrize("name", ["", " ", "group:", "group: ", " bob"])
     async def test_empty_names_are_refused(self, shared, store, name):
@@ -938,15 +936,15 @@ class TestSharingNames:
         ops, did = shared
         model = store._load_any(did)
         model.permission = model.permission.__class__.from_spec(deny_users=["mallory"])
-        store.save_dashboard(model)
+        store.save_asset(model)
         assert ops.share_dashboard(did, remove=["mallory"])["blocked"] == ["mallory"]
         assert ops.share_dashboard(did, unblock=["mallory"])["blocked"] == []
 
 
 async def test_a_save_after_an_edit_in_the_same_response_is_asked_again(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id)
+    app._load_dashboard_sync(mine.asset_id)
     runner, _ = _live_runner(
         app,
         model=responses(
@@ -962,13 +960,13 @@ async def test_a_save_after_an_edit_in_the_same_response_is_asked_again(store, m
     first, second = runner.state.approvals.values()
     assert "viewers_can_inspect" not in first.description
     assert "viewers_can_inspect set to true" in second.description
-    assert store._load_any(mine.dashboard_id).settings["viewers_can_inspect"] is True
+    assert store._load_any(mine.asset_id).settings["viewers_can_inspect"] is True
 
 
 async def test_the_save_approval_leaves_out_settings_at_their_defaults(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id)
+    app._load_dashboard_sync(mine.asset_id)
     runner, _ = _live_runner(app, ("save_dashboard", {}))
     _resolve(runner.state, False)
     await runner.run("Save")
@@ -977,13 +975,13 @@ async def test_the_save_approval_leaves_out_settings_at_their_defaults(store, mo
 
 
 async def test_without_start_request_each_run_is_pinned_on_its_own(store, monkeypatch):
-    first = store.create_dashboard("alice", "First")
-    second = store.create_dashboard("alice", "Second")
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(first.dashboard_id, edit=True)
+    app._load_dashboard_sync(first.asset_id, edit=True)
     runner, _ = _live_runner(app, ("add_node", {"component": "T/number"}))
     await runner.run("Add a number")
-    app._load_dashboard_sync(second.dashboard_id, edit=True)
+    app._load_dashboard_sync(second.asset_id, edit=True)
     again = AgentRunner(
         Agent(
             scripted(("add_node", {"component": "T/number"})),

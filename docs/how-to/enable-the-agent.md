@@ -254,7 +254,7 @@ without the assistant.
 A project that knows its tables better, such as one served by Lumen, passes
 `agent_starters`, a callable that takes a read-only `StarterContext` and returns the
 questions, or an awaitable of them. The context has the signed-in person's `identity`
-(their user name, groups and login claims), the new dashboard's `dashboard_id` and
+(their user name, groups and login claims), the new dashboard's `asset_id` and
 `title`, its `origin` (`"blank"` or `"template"`) and `template` id, and the `tables`
 the person may place. Returning None offers the default questions and an empty list
 none; a hook that fails, returns something other than a list of questions, or, with
@@ -339,6 +339,10 @@ the grid. The copy is one turn of the Explore request, with its question, and on
 Undo; the card then says "On dashboard as `name`", and **Show** goes to the dashboard and
 marks the tile. When the dashboard shows that answer already, nothing is added and the
 card says "Already on dashboard as `name`". A failed addition takes back what it wrote.
+On a standalone report the button reads **Add to report**: the answer's nodes go into the
+report's graph the same way, and a block showing the answer is appended to the end of the
+report document; the card then says "In report as `name`". The component palette does the
+same on a report, so a component added there is shown as a block at the end.
 
 An answer added in view mode is handed to the assistant. Edit mode opens on the Layout
 tab with the new tile marked and scrolled into view, and the assistant's drawer opens
@@ -511,7 +515,7 @@ editor's rights:
 from panel_flowdash import FlowDash
 from panel_flowdash.agent import DashboardOps
 
-editor = FlowDash("my_project/", store="dashboards.db", user="alice")
+editor = FlowDash("my_project/", store="assets.db", user="alice")
 ops = DashboardOps(editor)
 # Refuses while the editor has unsaved changes, unless discard=True.
 ops.open_dashboard("wind-overview")

@@ -4,7 +4,7 @@ import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.tile_layout import tile_entry
 
@@ -64,7 +64,7 @@ def _select_tile(page, editor, instance_id):
 
 
 def test_frame_option_in_the_layout_tab_frames_the_tile_in_view_mode(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = FlowDash({"Test/chart": chart}, notifications=False, store=store, user="alice")
     model = editor.new_dashboard("Frames")
     chart_id = editor.add_component("Test/chart")
@@ -98,7 +98,7 @@ def test_frame_option_in_the_layout_tab_frames_the_tile_in_view_mode(page):
     assert not _framed(tiles.nth(0))
     radius = tiles.nth(1).evaluate("el => getComputedStyle(el).borderTopLeftRadius")
     assert radius == "12px"
-    saved = store.load_dashboard("alice", model.dashboard_id)
+    saved = store.load_asset("alice", model.asset_id)
     saved = {e["instance_id"]: e.get("framed") for e in saved.tile_layout}
     assert saved == {chart_id: False, divider_id: True}
 

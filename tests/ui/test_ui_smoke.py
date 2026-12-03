@@ -6,11 +6,11 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import serve_component, wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import DashboardEdge
 from tests.test_editor import CHART, COMPONENTS, SHOUTER
 
 from .util import DASHBOARD_LOAD_TIMEOUT
@@ -22,34 +22,34 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def _store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id="shout", component_id=SHOUTER, x=0, y=0),
-        DashboardItem(instance_id="chart", component_id=CHART, x=320, y=0),
+        AssetItem(instance_id="shout", component_id=SHOUTER, x=0, y=0),
+        AssetItem(instance_id="chart", component_id=CHART, x=320, y=0),
     ]
-    model.edges = [DashboardEdge("shout", "shouted", "chart", "ticker")]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    model.edges = [AssetEdge("shout", "shouted", "chart", "ticker")]
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def test_launcher_view_edit_and_back(page):
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("console", lambda msg: msg.type == "error" and errors.append(msg.text))
-    store, dashboard_id = _store()
+    store, asset_id = _store()
 
     def factory():
         return FlowDashApp(
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/": factory, "/components": factory, "/dash/[^/]+": factory})
+    serve_component(page, {"/": factory, "/components": factory, "/asset/[^/]+": factory})
 
     card = page.locator(".flowdash-dashboard-card")
     expect(card).to_have_count(1)
     card.get_by_text("Plant", exact=True).click()
-    wait_until(lambda: urlparse(page.url).path == f"/dash/{dashboard_id}", page)
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{asset_id}", page)
     expect(page.get_by_text("chart", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(0)
 

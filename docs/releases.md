@@ -100,6 +100,27 @@ Serving and API:
 - A plain (non-async) `suggest_questions` hook runs on a small thread pool of its own, possibly while an older call is still running, so it must be thread-safe (a shared DuckDB connection needs a cursor per call), and an awaitable it returns must be a coroutine. An `async` hook runs on the session's event loop
 - Embedders who serve `FlowDashApp` with their own route dict instead of `FlowDashApp.build_routes` add `"/dashboards"` with the same factory as `"/"`, or the Dashboards rail entry leads to a missing page
 
+### Upgrading: dashboards and chats are assets
+
+Dashboards and chats are one stored model told apart by its `kind`, and their umbrella name is now *asset*, all the way down to storage. "Dashboard" still names a dashboard: the editor (`FlowDash`, `new_dashboard`, `export_dashboard`, `current_dashboard`, `dashboard_context`), `DashboardOps`, `DashboardSettings`, `DashboardParameter`, `DashboardGroup`, the YAML functions and the assistant's tools keep their names, since they work on dashboards. The old names below keep working for this release and raise a `DeprecationWarning` naming the new one; they will be removed in the next.
+
+| Old | New |
+| --- | --- |
+| `panel_flowdash.dashboard_store` | `panel_flowdash.asset_store` |
+| `DashboardModel`, `DashboardItem`, `DashboardEdge`, `DashboardTurn` | `AssetModel`, `AssetItem`, `AssetEdge`, `AssetTurn` |
+| `BaseDashboardStore`, `DashboardStore`, `MemoryDashboardStore`, `JSONFolderDashboardStore` | `BaseAssetStore`, `AssetStore`, `MemoryAssetStore`, `JSONFolderAssetStore` |
+| `DashboardStoreError`, `DashboardConflictError` | `AssetStoreError`, `AssetConflictError` |
+| `dashboard_id` (model field, `AssetConflictError` and `StarterContext` attribute, and keyword of every store method, `FlowDash.load`, `artifact_id_for` and `UsageLedger.opened`) | `asset_id` |
+| `UsageLedger.forget_dashboards(dashboard_ids=)` | `forget_dashboards(asset_ids=)` |
+| `save_dashboard`, `load_dashboard`, `create_dashboard`, `delete_dashboard`, `rename_dashboard` | `save_asset`, `load_asset`, `create_asset`, `delete_asset`, `rename_asset` |
+| `all_dashboards(kind=)`, `list_dashboards(user, kind=)`, `_all_dashboards` | `all_assets(kind=)`, `list_assets(user, kind=)`, `_all_assets` |
+| `/dash/<id>` | `/asset/<id>` |
+| Admin, Dashboards (`/admin/dashboards`) | Admin, Assets (`/admin/assets`) |
+
+A custom store written against the old method names keeps working: its overrides of `save_dashboard`, `_all_dashboards` and the others serve as the new methods, with a `DeprecationWarning` when the class is defined. `/dash/<id>` links redirect to `/asset/<id>`, which is also the route layout hooks and section callbacks now see. `dashboards` still names the Assets section in `/admin/dashboards`, `admin_hidden_sections` and `admin_section_redirects`. The Assets section filters by kind with a Kind select, which replaces its Show chats switch.
+
+Stores migrate in place, and the stored model stays at version 4: `AssetStore` renames the `dashboards` and `dashboard_history` tables and their `dashboard_id` columns to `assets`, `asset_history` and `asset_id` in one transaction when it opens an older database; `JSONFolderAssetStore` reads `dashboard_id` or `asset_id` and writes `asset_id` from a file's first write, so read-only folders stay as they are; `.flowdash/usage.json` reads its `dashboards` keys as `assets`. New projects get `assets.db`, while a project folder with a `dashboards.db` keeps using it. Model version 3 stores and files from 0.1.0rc2 still load. Once migrated, a database cannot be opened by an earlier release.
+
 ### Components and ports
 
 - `@register` decorator for component/page registration
@@ -128,6 +149,7 @@ Serving and API:
 - Components can apply global filters themselves, e.g. in SQL, through `__flowdash_columns__()`, `__flowdash_apply_filters__(filters)` (which may return `{column: reason}` for filters it skips) and optionally `__flowdash_column_values__(column)`; `request_filters(component)` hands a component its filters again when its columns change. Without the protocol, FlowDash filters the DataFrames arriving at a Viewer's inputs
 - A Viewer or Viewable component can define `on_connect(self, port, upstream)` and return config changes, which FlowDash applies in the same history entry as an edge drawn on the canvas, a palette drop onto a port or the agent's `connect`; `upstream` is a `panel_flowdash.Upstream` with the upstream node's name, component id, port, type and value. Loading, undo and plain `FlowDash.connect` calls do not fire it unless `connect(..., adjust_target=True)`
 - A `Viewable` component's own params, such as a `JSComponent` subclass's `value = param.Number()`, are input ports like a Viewer's, while the params of the Panel classes it builds on stay out
+- `register(...)` returns a `Registration`, a decorator whose `record` is the metadata it will attach, so a class factory can read the registered title while it builds the class. Refusals raised during registration name the title when one is given
 
 ### Dataflow
 
@@ -239,6 +261,7 @@ Serving and API:
 - The `energy_transition` example is an offline project on Our World in Data's CO₂ and energy data for 223 countries, with three dashboards (one from its own dashboard template, one built by the assistant), linked selections between a world map, a ranking and charts, a global filter, parameters and a report whose prose is filled from the dashboard's tables
 - The app shell follows the browser's `prefers-color-scheme`, including live OS changes, until the user toggles the theme, whose pick is remembered for later visits
 - A model in Admin, AI can have a `person_limit`, a monthly amount in US dollars for each person, counted per signed-in user; at it, that person's requests use the model's fallback or are refused, and the drawer shows the top spenders and how many people are at their limit. An admin opening a project with no settings yet at its home page for the first time is taken to the setup wizard
+- The model menus in the assistant drawer, the Explore view and Ask tag the project's default model, list models that cannot be used with the reason, and give admins a "Manage models in Admin" entry that opens Admin, AI. With a single model an admin still gets the menu, for that entry.
 - Admin sections, forms and drawers fit a 390 px phone screen, with wide tables scrolling inside their card, and launcher thumbnails and template previews draw controls as a sidebar column or top strip, where the dashboard shows them
 - `FlowDashApp(home="explore")` opens `/` on an Ask | Browse switch, remembered per person. Ask is a composer with the Explore model picker, the project's data as chips, suggested questions and recent chats, and asking starts a chat on the Explore feed. Hosts fill it with `data_chips(identity)`, an optional `add_data` action and `suggest_questions(chips)`; the chips picked are stored on the chat as its scope and passed to the Explore agent's tools as `ctx.deps.scope`
 - Chats: `DashboardModel.kind` is `"dashboard"` or `"chat"`, persisted by every store and in YAML only for chats. Listings leave chats out by default (`all_dashboards`, `list_dashboards` and `list_accessible` take `kind=`), a chat is private to its owner and cannot be shared, and with `FlowDashApp(chats=True)` (on with `home="explore"`) a Chats section in the rail and a `/chats` page list them. Admin, Dashboards shows them with "Show chats"
@@ -246,6 +269,12 @@ Serving and API:
 - In a chat, "Add to dashboard" asks for a target: a new dashboard titled from the question, or one of up to five recent dashboards the person may edit, with the chat's last pick offered first, and then offers Open dashboard. "Make a dashboard" builds one new dashboard from the answers picked (those already added, else all), and the chat links to the dashboards made from it
 - A chat stores its answers as the nodes, edges and turns of its own graph, so reopening it in a new session rebuilds them (rerunning their queries) and they can still be added to a dashboard. Sessions on the same chat merge by request, and a chat whose answers could not be rebuilt is never saved over
 - The Ask home shows what an async `suggest_questions` hook returns on load and after every chip change; only the newest call's questions are shown, a failing call keeps the last ones, and the suggestions dim while a call runs
+- The Ask landing follows the home mockups: a centred Ask | Browse switch, the data chips and model picker inside the composer, suggestions as cards showing the columns they use, a "Your data" card filled by a new `data_overview(identity)` hook (run like `suggest_questions`: async hooks awaited, plain ones off the event loop, hidden until it answers or if it fails), and recent chats. `suggest_questions` may return `{"text", "columns", "icon"}` dicts or `Suggestion`s as well as strings, and a chip may carry a short `detail`. On a phone the composer wraps and "Your data" is left out
+- Without a model, nothing offers to chat: Home opens on Browse, people with earlier chats get a read-only Ask tab listing them, an admin also gets "Set up a model" (Admin, AI), and anyone else sees no switch and no Chats in the rail
+- Reports are their own kind of asset (`kind: "report"`): a report has its own graph and report document and no tile layout, opens in the report editor, and is listed under Reports in the rail. A blank report can be created, and "Make a standalone report" on a dashboard's report copies only the nodes the report uses plus their upstream, remaps its references and shows a link back to the dashboard. Duplicates are numbered among assets of the same kind
+- Browse follows the mockups: kind (All, Dashboards, Reports, Chats, with counts) and owner filters, sort, grid or list, a New menu (dashboard, report, from a template, import a file), a preview per kind and a first-run state for an empty project. Components are no longer listed on Browse
+- `FlowDashApp.overlay` is a column placed beside the main content on every page the app lays out, so an embedder's own dialog opens over the page in the page palette instead of the header's; it exists without a served document and is not closed on navigation
+- The favicon is configurable wherever the logo is (`page_options`, the project file's `theme.favicon`, Admin, Theme and the setup wizard). Without one, it is generated from the logo (an SVG logo as is, other images padded to a 32 px square, plus a 180 px Apple touch icon), embedded in the page so it works offline. Admin, Theme shows the favicon pages get, with Upload and "Generate from logo", and saving updates the open tab
 
 ### Sharing and permissions
 
@@ -270,6 +299,7 @@ Serving and API:
 - One malformed dashboard file or SQLite row, or a project module that is not UTF-8, is skipped with a warning instead of breaking the listing or `flowdash serve`
 - Dashboard listings check admin rights through the new `BaseDashboardStore.can_administer_model` instead of loading each dashboard again, and `DashboardStore` reuses one SQLite connection per thread (`DashboardStore.close()` releases them; safe across `--num-procs` forks)
 - `BaseDashboardStore.all_dashboards()` lists every stored dashboard regardless of owner, most recently updated first; stores keep implementing `_all_dashboards()`
+- `JSONFolderAssetStore(create=False)` never creates its folder: while it is missing the store lists nothing and writes raise an `AssetStoreError` naming the folder. Files and history lines are written with sorted keys for stable diffs, `scan()`, `load(asset_id)` and `parse_file(path)` let a store that unions several folders delegate to one store per folder (the stores how-to has an example), and an unreadable file is skipped with a warning naming it and the reason
 
 ### Serving
 

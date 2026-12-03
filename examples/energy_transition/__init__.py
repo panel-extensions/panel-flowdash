@@ -6,7 +6,7 @@ from pathlib import Path
 
 import panel as pn
 
-from panel_flowdash import DashboardModel, DashboardStore, register_port_type, resolve_identity
+from panel_flowdash import AssetModel, AssetStore, register_port_type, resolve_identity
 from panel_flowdash.agent import dashboard_from_yaml
 
 pn.extension("tabulator", "vega")
@@ -30,19 +30,19 @@ def seed_dashboards(store, owner, seed_dir=SEED_DIR):
     """
     imported = []
     for path in sorted(seed_dir.glob("*.yaml")):
-        dashboard_id = path.stem
-        if store.find_by_id_or_title(dashboard_id) is not None:
+        asset_id = path.stem
+        if store.find_by_id_or_title(asset_id) is not None:
             continue
         data = dashboard_from_yaml(path.read_text(encoding="utf-8"))
-        model = DashboardModel.from_dict({**data, "dashboard_id": dashboard_id, "user_id": owner})
-        store.save_dashboard(model)
-        imported.append(dashboard_id)
+        model = AssetModel.from_dict({**data, "asset_id": asset_id, "user_id": owner})
+        store.save_asset(model)
+        imported.append(asset_id)
     return imported
 
 
-store = DashboardStore(os.environ.get("ENERGY_DB") or PROJECT_DIR / "dashboards.db")
-for dashboard_id in seed_dashboards(store, resolve_identity().user):
-    log.info("Imported the example dashboard %r", dashboard_id)
+store = AssetStore(os.environ.get("ENERGY_DB") or PROJECT_DIR / "assets.db")
+for asset_id in seed_dashboards(store, resolve_identity().user):
+    log.info("Imported the example dashboard %r", asset_id)
 
 # The account running the server is an analyst unless ENERGY_ANALYSTS lists
 # other users (empty for nobody); only analysts may place the Country Table.

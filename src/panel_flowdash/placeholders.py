@@ -14,7 +14,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.viewable import Viewable
 
-from panel_flowdash.dashboard_store import DashboardEdge
+from panel_flowdash.asset_store import AssetEdge
 from panel_flowdash.failure_overlay import restricted_placeholder
 from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_alert
 
@@ -52,7 +52,7 @@ class Placeholder:
 class UnresolvedEdge:
     """A saved edge that could not be wired, kept to be saved unchanged."""
 
-    edge: DashboardEdge
+    edge: AssetEdge
     reason: str
 
 

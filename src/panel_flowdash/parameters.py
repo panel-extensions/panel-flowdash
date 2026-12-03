@@ -89,7 +89,7 @@ class DashboardParameter:
     Attributes
     ----------
     node
-        The node: its instance id in a :class:`~panel_flowdash.DashboardModel`,
+        The node: its instance id in a :class:`~panel_flowdash.AssetModel`,
         its name in the YAML.
     field
         A dotted path into the node's config, e.g. ``ref`` or

@@ -8,11 +8,11 @@ pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.exploration import OperationError
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.asset_store import CHAT_KIND, AssetItem, Permission
 from panel_flowdash.auth import Identity
-from panel_flowdash.dashboard_store import CHAT_KIND, DashboardItem, Permission
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING
 
 from .test_agent_tools import _app, scripted
@@ -26,7 +26,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _agent(*calls):
@@ -45,11 +45,11 @@ _TWO_ANSWERS = _agent(
 
 async def _chat(store, monkeypatch, explore_agent=_TWO_ANSWERS, user="alice"):
     """Open a chat of *user*'s and ask one question in it; return the app and the run."""
-    chat = store.create_dashboard(user, "Wind speeds", kind=CHAT_KIND)
+    chat = store.create_asset(user, "Wind speeds", kind=CHAT_KIND)
     app = _app(
         store, monkeypatch, user=user, agent=_agent(), explore_agent=explore_agent, chats=True
     )
-    app._load_dashboard_sync(chat.dashboard_id)
+    app._load_dashboard_sync(chat.asset_id)
     session = app._agent_session
     await session.explore_runner.run("How windy is it?")
     return app, session.explore_runner.run_id
@@ -62,13 +62,13 @@ def _nodes(model):
 async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_first(
     store, monkeypatch
 ):
-    older = store.create_dashboard("alice", "Older")
-    shared = store.create_dashboard("bob", "Shared with me")
+    older = store.create_asset("alice", "Older")
+    shared = store.create_asset("bob", "Shared with me")
     shared.permission = Permission(allow_edit_users=frozenset({"alice"}))
-    store.save_dashboard(shared)
-    store.create_dashboard("bob", "Bob's only")
-    newer = store.create_dashboard("alice", "Newer")
-    store.create_dashboard("alice", "Other chat", kind=CHAT_KIND)
+    store.save_asset(shared)
+    store.create_asset("bob", "Bob's only")
+    newer = store.create_asset("alice", "Newer")
+    store.create_asset("alice", "Other chat", kind=CHAT_KIND)
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
     titles = [m.title for m in ops.add_targets()]
@@ -76,14 +76,14 @@ async def test_the_targets_are_own_then_shared_dashboards_with_the_last_pick_fir
     assert "Bob's only" not in titles and "Other chat" not in titles
     assert "Wind speeds" not in titles
     assert ops.last_target() is None
-    await ops.add_to_other(run, "twice", older.dashboard_id)
-    assert ops.last_target() == older.dashboard_id
+    await ops.add_to_other(run, "twice", older.asset_id)
+    assert ops.last_target() == older.asset_id
     assert ops.add_targets()[0].title == "Older"
     assert len(ops.add_targets(limit=2)) == 2
     # The pick is stored on the chat, so a new session offers it first too.
-    chat = store._load_any(app._editor.dashboard.dashboard_id)
-    assert chat.settings[ADD_TARGET_SETTING] == older.dashboard_id
-    assert newer.dashboard_id != older.dashboard_id
+    chat = store._load_any(app._editor.dashboard.asset_id)
+    assert chat.settings[ADD_TARGET_SETTING] == older.asset_id
+    assert newer.asset_id != older.asset_id
 
 
 async def test_an_answer_is_copied_onto_a_new_dashboard_named_from_its_question(
@@ -93,7 +93,7 @@ async def test_an_answer_is_copied_onto_a_new_dashboard_named_from_its_question(
     ops = app._agent_session.explorations
     model, name = await ops.add_to_other(run, "twice")
     assert name == "twice"
-    stored = store._load_any(model.dashboard_id)
+    stored = store._load_any(model.asset_id)
     assert stored.kind == "dashboard" and stored.title == "How windy is it?"
     assert stored.user_id == "alice"
     assert _nodes(stored) == ["n", "twice"]
@@ -103,24 +103,24 @@ async def test_an_answer_is_copied_onto_a_new_dashboard_named_from_its_question(
     assert any(tile["instance_id"] == "twice" for tile in stored.tile_layout)
     # The chat itself is unchanged, and the answer knows where it went.
     assert app._editor._tile_items == []
-    answer = ops.answer(app._editor.dashboard.dashboard_id, run, "twice")
-    assert (answer.added_to, answer.added_to_title) == (model.dashboard_id, "How windy is it?")
+    answer = ops.answer(app._editor.dashboard.asset_id, run, "twice")
+    assert (answer.added_to, answer.added_to_title) == (model.asset_id, "How windy is it?")
     # A second new dashboard from the same question gets a title of its own.
     again, _ = await ops.add_to_other(run, "again", title="How windy is it?")
     assert again.title == "How windy is it? (2)"
 
 
 async def test_adding_to_an_existing_dashboard_reuses_the_nodes_it_has(store, monkeypatch):
-    target = store.create_dashboard("alice", "Board")
-    target.items.append(DashboardItem("base", "T/number"))
-    target.items.append(DashboardItem("kept", "T/scaled", config={"factor": 7}))
-    store.save_dashboard(target)
+    target = store.create_asset("alice", "Board")
+    target.items.append(AssetItem("base", "T/number"))
+    target.items.append(AssetItem("kept", "T/scaled", config={"factor": 7}))
+    store.save_asset(target)
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
-    await ops.add_to_other(run, "twice", target.dashboard_id)
-    model, name = await ops.add_to_other(run, "again", target.dashboard_id)
-    assert name == "again" and model.dashboard_id == target.dashboard_id
-    stored = store._load_any(target.dashboard_id)
+    await ops.add_to_other(run, "twice", target.asset_id)
+    model, name = await ops.add_to_other(run, "again", target.asset_id)
+    assert name == "again" and model.asset_id == target.asset_id
+    stored = store._load_any(target.asset_id)
     # The dashboard's own number is the same node as the answers', so both read it.
     assert _nodes(stored) == ["again", "base", "kept", "twice"]
     assert sorted((e.source, e.target) for e in stored.edges) == [
@@ -128,28 +128,28 @@ async def test_adding_to_an_existing_dashboard_reuses_the_nodes_it_has(store, mo
         ("base", "twice"),
     ]
     # Adding the same answer again changes nothing.
-    await ops.add_to_other(run, "twice", target.dashboard_id)
-    assert _nodes(store._load_any(target.dashboard_id)) == _nodes(stored)
+    await ops.add_to_other(run, "twice", target.asset_id)
+    assert _nodes(store._load_any(target.asset_id)) == _nodes(stored)
 
 
 async def test_a_dashboard_the_person_may_not_edit_is_refused(store, monkeypatch):
-    theirs = store.create_dashboard("bob", "Bob's")
+    theirs = store.create_asset("bob", "Bob's")
     theirs.permission = Permission(allow_users=frozenset({"alice"}))
-    store.save_dashboard(theirs)
-    other_chat = store.create_dashboard("alice", "Another chat", kind=CHAT_KIND)
+    store.save_asset(theirs)
+    other_chat = store.create_asset("alice", "Another chat", kind=CHAT_KIND)
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
-    for dashboard_id in (theirs.dashboard_id, other_chat.dashboard_id, "missing"):
+    for asset_id in (theirs.asset_id, other_chat.asset_id, "missing"):
         with pytest.raises(PermissionError):
-            await ops.add_to_other(run, "twice", dashboard_id)
-    assert store._load_any(theirs.dashboard_id).items == []
+            await ops.add_to_other(run, "twice", asset_id)
+    assert store._load_any(theirs.asset_id).items == []
     assert ops.last_target() is None
 
 
 async def test_a_failed_copy_keeps_no_new_dashboard(store, monkeypatch):
     app, run = await _chat(store, monkeypatch)
     ops = app._agent_session.explorations
-    before = {m.dashboard_id for m in store.all_dashboards()}
+    before = {m.asset_id for m in store.all_assets()}
 
     def fail(*_args, **_kwargs):
         raise OperationError("no room")
@@ -157,13 +157,13 @@ async def test_a_failed_copy_keeps_no_new_dashboard(store, monkeypatch):
     monkeypatch.setattr(type(ops), "_write", fail)
     with pytest.raises(OperationError, match="no room"):
         await ops.add_to_other(run, "twice")
-    assert {m.dashboard_id for m in store.all_dashboards()} == before
+    assert {m.asset_id for m in store.all_assets()} == before
 
 
 async def test_only_a_chat_adds_to_another_dashboard(store, monkeypatch):
-    model = store.create_dashboard("alice", "Plain")
+    model = store.create_asset("alice", "Plain")
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
     await session.explore_runner.run("How windy is it?")
     ops = session.explorations
@@ -180,22 +180,22 @@ async def test_a_dashboard_is_made_from_the_picked_answers_and_linked_from_the_c
     answers = ops.chat_answers()
     assert [(a.run, a.node) for a in answers] == [(run, "twice"), (run, "again")]
     model = await ops.make_dashboard([(a.run, a.node) for a in answers])
-    stored = store._load_any(model.dashboard_id)
+    stored = store._load_any(model.asset_id)
     assert stored.title == "Wind speeds" and stored.kind == "dashboard"
     assert _nodes(stored) == ["again", "n", "twice"]
     # Laid out like the agent lays out a dashboard: both answers are tiles.
     shown = {tile["instance_id"] for tile in stored.tile_layout}
     assert {"twice", "again"} <= shown
-    chat_id = app._editor.dashboard.dashboard_id
-    assert store._load_any(chat_id).settings[MADE_SETTING] == [model.dashboard_id]
-    assert [m.dashboard_id for m in ops.made_dashboards()] == [model.dashboard_id]
+    chat_id = app._editor.dashboard.asset_id
+    assert store._load_any(chat_id).settings[MADE_SETTING] == [model.asset_id]
+    assert [m.asset_id for m in ops.made_dashboards()] == [model.asset_id]
     # The chat stays as it was: its stored answers, and no tiles.
     assert app._editor._tile_items == []
     assert _nodes(store._load_any(chat_id)) == ["again", "n", "twice"]
     assert store._load_any(chat_id).tile_layout == []
     # Picking one answer makes a dashboard of it alone, under the title given.
     one = await ops.make_dashboard([(run, "again")], title="Just again")
-    assert _nodes(store._load_any(one.dashboard_id)) == ["again", "n"]
+    assert _nodes(store._load_any(one.asset_id)) == ["again", "n"]
     assert [m.title for m in ops.made_dashboards()] == ["Wind speeds", "Just again"]
     with pytest.raises(OperationError):
         await ops.make_dashboard([])
@@ -206,9 +206,9 @@ async def test_saving_the_chat_after_adding_keeps_what_it_remembers(store, monke
     ops = app._agent_session.explorations
     model, _ = await ops.add_to_other(run, "twice")
     app._editor.save()
-    chat = store._load_any(app._editor.dashboard.dashboard_id)
+    chat = store._load_any(app._editor.dashboard.asset_id)
     assert chat.kind == CHAT_KIND
-    assert chat.settings[ADD_TARGET_SETTING] == model.dashboard_id
+    assert chat.settings[ADD_TARGET_SETTING] == model.asset_id
 
 
 def _card(feed, run, node):
@@ -226,7 +226,7 @@ async def _feed(store, monkeypatch):
 
 
 async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     _, run, feed, opened = await _feed(store, monkeypatch)
     card = _card(feed, run, "twice")
     placement = feed._placement(card)
@@ -236,51 +236,51 @@ async def test_a_chats_add_to_dashboard_asks_where_and_offers_to_open_it(store, 
     dialog = feed.add_target
     assert dialog.dialog.open and dialog.answer == (run, "twice")
     # New dashboard first, named from the question, then the recent dashboards.
-    assert list(dialog.target.options.values()) == ["__new__", mine.dashboard_id]
+    assert dialog.target.values == ["__new__", "__new_report__", mine.asset_id]
     assert dialog.target.value == "__new__" and dialog.title.visible
     assert dialog.title.value == "How windy is it?"
     dialog.title.value = "Wind"
     await dialog.submit()
-    (made,) = [m for m in store.all_dashboards() if m.title == "Wind"]
+    (made,) = [m for m in store.all_assets() if m.title == "Wind"]
     assert _nodes(made) == ["n", "twice"]
     assert dialog.status.object == "Added twice to Wind."
     assert dialog.open_button.visible and not dialog.confirm.visible
     assert dialog.target.disabled and dialog.title.disabled
     # The card keeps Add to dashboard and offers to open where it went.
     assert feed._placement(card) is not None and feed._placed(card) is None
-    assert feed._openable(card) == {"dashboard_id": made.dashboard_id}
+    assert feed._openable(card) == {"asset_id": made.asset_id}
     await feed.actions.invoke("open_added", feed._openable(card))
-    assert opened == [f"/dash/{made.dashboard_id}"]
+    assert opened == [f"/asset/{made.asset_id}"]
     dialog.open_result()
-    assert opened[-1] == f"/dash/{made.dashboard_id}" and not dialog.dialog.open
+    assert opened[-1] == f"/asset/{made.asset_id}" and not dialog.dialog.open
     # Next time the chat offers the last pick first, already chosen.
     await feed.actions.invoke("add_to_dashboard", feed._placement(_card(feed, run, "again")))
-    assert dialog.target.value == made.dashboard_id and not dialog.title.visible
-    assert list(dialog.target.options.values())[:2] == ["__new__", made.dashboard_id]
+    assert dialog.target.value == made.asset_id and not dialog.title.visible
+    assert dialog.target.values[:3] == ["__new__", "__new_report__", made.asset_id]
     await dialog.submit()
-    assert _nodes(store._load_any(made.dashboard_id)) == ["again", "n", "twice"]
+    assert _nodes(store._load_any(made.asset_id)) == ["again", "n", "twice"]
 
 
 async def test_the_add_dialog_shows_why_nothing_was_added(store, monkeypatch):
-    theirs = store.create_dashboard("bob", "Bob's")
+    theirs = store.create_asset("bob", "Bob's")
     theirs.permission = Permission(allow_edit_users=frozenset({"alice"}))
-    store.save_dashboard(theirs)
+    store.save_asset(theirs)
     _, run, feed, _ = await _feed(store, monkeypatch)
     await feed.actions.invoke("add_to_dashboard", feed._placement(_card(feed, run, "twice")))
     dialog = feed.add_target
-    dialog.target.value = theirs.dashboard_id
+    dialog.target.value = theirs.asset_id
     # Edit access is taken away after the dialog opened.
     theirs.permission = Permission(allow_users=frozenset({"alice"}))
-    store.save_dashboard(theirs)
+    store.save_asset(theirs)
     await dialog.submit()
     assert "may not edit" in dialog.status.object and dialog.confirm.visible
-    assert store._load_any(theirs.dashboard_id).items == []
+    assert store._load_any(theirs.asset_id).items == []
 
 
 async def test_inside_a_dashboard_add_to_dashboard_is_unchanged(store, monkeypatch):
-    model = store.create_dashboard("alice", "Plain")
+    model = store.create_asset("alice", "Plain")
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
     await session.explore_runner.run("How windy is it?")
     feed = app._editor.explore_feed
@@ -317,13 +317,13 @@ async def test_make_a_dashboard_picks_the_added_answers_and_links_the_result(sto
     labels = [getattr(o, "label", None) for o in feed._made.objects]
     assert labels == [None, "Wind speeds"]
     feed._made.objects[1].clicks += 1
-    assert opened == [f"/dash/{made}"]
+    assert opened == [f"/asset/{made}"]
 
 
 async def test_a_chat_without_answers_has_nothing_to_make_a_dashboard_from(store, monkeypatch):
-    chat = store.create_dashboard("alice", "Empty", kind=CHAT_KIND)
+    chat = store.create_asset("alice", "Empty", kind=CHAT_KIND)
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
-    app._load_dashboard_sync(chat.dashboard_id)
+    app._load_dashboard_sync(chat.asset_id)
     feed = app._editor.explore_feed
     feed.shown = True
     feed.make_dashboard()
@@ -333,41 +333,41 @@ async def test_a_chat_without_answers_has_nothing_to_make_a_dashboard_from(store
 async def test_an_admin_is_offered_their_own_and_shared_dashboards_not_everyones(
     store, monkeypatch
 ):
-    shared = store.create_dashboard("bob", "Shared")
+    shared = store.create_asset("bob", "Shared")
     shared.permission = Permission(allow_edit_users=frozenset({"alice"}))
-    store.save_dashboard(shared)
-    bobs = store.create_dashboard("bob", "Bob's only")
-    store.create_dashboard("alice", "Mine")
+    store.save_asset(shared)
+    bobs = store.create_asset("bob", "Bob's only")
+    store.create_asset("alice", "Mine")
     app, run = await _chat(store, monkeypatch)
     app._identity = Identity(user="alice", oauth_user="alice", groups=frozenset({"admins"}))
     monkeypatch.setattr(app, "_session_admin_groups", lambda: frozenset({"admins"}))
     ops = app._agent_session.explorations
     assert [m.title for m in ops.add_targets()] == ["Mine", "Shared"]
     # Picked by id, an admin may still add to any dashboard.
-    model, _ = await ops.add_to_other(run, "twice", bobs.dashboard_id)
-    assert _nodes(store._load_any(model.dashboard_id)) == ["n", "twice"]
+    model, _ = await ops.add_to_other(run, "twice", bobs.asset_id)
+    assert _nodes(store._load_any(model.asset_id)) == ["n", "twice"]
     # Without an identity, only the person's own dashboards are offered.
     ops.identity = None
     assert [m.title for m in ops.add_targets()] == ["Mine"]
 
 
 async def test_a_read_only_chat_copies_nothing(store, monkeypatch):
-    mine = store.create_dashboard("alice", "Mine")
+    mine = store.create_asset("alice", "Mine")
     app, run, feed, _ = await _feed(store, monkeypatch)
     placement = feed._placement(_card(feed, run, "twice"))
     app._editor.read_only = True
     ops = app._agent_session.explorations
     with pytest.raises(PermissionError):
-        await ops.add_to_other(run, "twice", mine.dashboard_id)
+        await ops.add_to_other(run, "twice", mine.asset_id)
     with pytest.raises(PermissionError):
         await ops.make_dashboard([(run, "twice")])
     assert await feed.actions.invoke("add_to_dashboard", placement) == (
         "This chat is read-only here."
     )
     assert not feed.add_target.dialog.open
-    chat = store._load_any(app._editor.dashboard.dashboard_id)
+    chat = store._load_any(app._editor.dashboard.asset_id)
     assert ADD_TARGET_SETTING not in chat.settings and MADE_SETTING not in chat.settings
-    assert store._load_any(mine.dashboard_id).items == []
+    assert store._load_any(mine.asset_id).items == []
 
 
 async def test_a_double_click_on_add_makes_one_dashboard(store, monkeypatch):
@@ -376,6 +376,6 @@ async def test_a_double_click_on_add_makes_one_dashboard(store, monkeypatch):
     dialog = feed.add_target
     dialog.title.value = "Gusts"
     await asyncio.gather(dialog.submit(), dialog.submit())
-    assert [m.title for m in store.all_dashboards() if m.title.startswith("Gusts")] == ["Gusts"]
-    chat = store._load_any(feed.editor.dashboard.dashboard_id)
+    assert [m.title for m in store.all_assets() if m.title.startswith("Gusts")] == ["Gusts"]
+    chat = store._load_any(feed.editor.dashboard.asset_id)
     assert chat.settings[ADD_TARGET_SETTING] is not None

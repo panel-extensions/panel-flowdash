@@ -54,6 +54,42 @@ def app(config):
 | `aliases` | `list[str]` | `[]` | Ids the component was registered under before. See [Renaming components and ports](#renaming-components-and-ports). |
 | `port_aliases` | `dict[str, str]` | `{}` | Former port or config names mapped to the current ones. See [Renaming components and ports](#renaming-components-and-ports). |
 
+### Registering classes built by a factory
+
+`register(...)` returns its decorator before applying it, and the decorator's
+`record` holds the metadata it will attach, so a function that builds
+component classes from declarations can read the registered title (or any
+other field) while it builds the class, and refuse a bad declaration in terms
+the author recognizes:
+
+```python
+import param
+from panel.viewable import Viewer
+
+from panel_flowdash import register
+
+
+def chart_component(spec):
+    registration = register(page=False, component=True, title=spec["title"])
+    title = registration.record.title
+    if not spec.get("columns"):
+        raise ValueError(f"{title}: declares no columns to plot.")
+    namespace = {column: param.String() for column in spec["columns"]}
+    namespace["__panel__"] = lambda self: ...
+    return registration(type(spec["name"], (Viewer,), namespace))
+```
+
+The refusals `register` raises itself use the title too when one is given: an
+invalid argument reads `Revenue by region: framed must be ...`, and a
+`param.Parameterized` class that is not a `Viewer` is named by its title
+rather than by a generated class name.
+
+The project's source scan only finds modules whose classes or functions carry
+an `@register(...)` decorator, so a module in a project section folder that
+registers its classes through a factory is skipped without a warning. Export
+factory-built classes from a [component library](#components-from-an-installed-library)
+instead, for example a mapping named as `"my_library:COMPONENTS"`.
+
 ---
 
 ## The component palette

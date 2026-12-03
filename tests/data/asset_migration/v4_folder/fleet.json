@@ -1,0 +1,356 @@
+{
+  "breakpoints": [
+    768,
+    1200
+  ],
+  "dashboard_id": "fleet",
+  "edges": [
+    {
+      "source": "turbines",
+      "source_port": "turbines",
+      "target": "filter",
+      "target_port": "turbines"
+    },
+    {
+      "source": "years",
+      "source_port": "years",
+      "target": "filter",
+      "target_port": "years"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "projects",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "kpi_turbines",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "kpi_capacity",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "kpi_projects",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "kpi_year",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "map",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "timeline",
+      "target_port": "turbines"
+    },
+    {
+      "source": "filter",
+      "source_port": "filtered",
+      "target": "manufacturers",
+      "target_port": "turbines"
+    },
+    {
+      "source": "projects",
+      "source_port": "projects",
+      "target": "largest",
+      "target_port": "table",
+      "transform": [
+        {
+          "ascending": false,
+          "column": "capacity_mw",
+          "op": "sort"
+        },
+        {
+          "n": 10,
+          "op": "head"
+        }
+      ]
+    }
+  ],
+  "filters": [
+    {
+      "column": "state",
+      "exclude": [
+        "filter"
+      ],
+      "value": [
+        "TX"
+      ]
+    }
+  ],
+  "groups": [
+    {
+      "collapsed": true,
+      "id": "g",
+      "label": "Inputs",
+      "nodes": [
+        "turbines",
+        "years"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "component_id": "Sources/turbines",
+      "config": {},
+      "instance_id": "turbines",
+      "origin": "t1",
+      "x": 0,
+      "y": 320
+    },
+    {
+      "component_id": "Controls/year_range",
+      "config": {},
+      "instance_id": "years",
+      "origin": "t1",
+      "x": 0,
+      "y": 0
+    },
+    {
+      "component_id": "Transforms/filter_turbines",
+      "config": {},
+      "instance_id": "filter",
+      "origin": "t1",
+      "x": 520,
+      "y": 160
+    },
+    {
+      "component_id": "Transforms/project_summary",
+      "config": {},
+      "instance_id": "projects",
+      "origin": "t1",
+      "x": 1040,
+      "y": 900
+    },
+    {
+      "component_id": "Views/kpi",
+      "config": {
+        "metric": "turbines"
+      },
+      "instance_id": "kpi_turbines",
+      "origin": "t1",
+      "x": 1040,
+      "y": 0
+    },
+    {
+      "component_id": "Views/kpi",
+      "config": {
+        "metric": "capacity"
+      },
+      "instance_id": "kpi_capacity",
+      "origin": "t1",
+      "x": 1040,
+      "y": 220
+    },
+    {
+      "component_id": "Views/kpi",
+      "config": {
+        "metric": "projects"
+      },
+      "instance_id": "kpi_projects",
+      "origin": "t1",
+      "x": 1040,
+      "y": 440
+    },
+    {
+      "component_id": "Views/kpi",
+      "config": {
+        "metric": "median_year"
+      },
+      "instance_id": "kpi_year",
+      "origin": "t1",
+      "x": 1040,
+      "y": 660
+    },
+    {
+      "component_id": "Views/turbine_map",
+      "config": {},
+      "instance_id": "map",
+      "origin": "t1",
+      "x": 1560,
+      "y": 0
+    },
+    {
+      "component_id": "Views/capacity_timeline",
+      "config": {},
+      "instance_id": "timeline",
+      "origin": "t1",
+      "x": 1560,
+      "y": 560
+    },
+    {
+      "component_id": "Views/manufacturers",
+      "config": {
+        "top_n": 8
+      },
+      "instance_id": "manufacturers",
+      "origin": "t1",
+      "x": 2160,
+      "y": 560
+    },
+    {
+      "component_id": "Views/data_table",
+      "config": {
+        "columns": [
+          "project",
+          "state",
+          "year",
+          "turbines",
+          "capacity_mw"
+        ],
+        "label": "Largest projects",
+        "page_size": 10
+      },
+      "instance_id": "largest",
+      "origin": "t1",
+      "x": 1560,
+      "y": 1000
+    }
+  ],
+  "parameters": {
+    "p": {
+      "description": "P",
+      "expects": {
+        "k": [
+          1
+        ]
+      },
+      "field": "value",
+      "node": "filter",
+      "type": "number"
+    }
+  },
+  "permission": {
+    "allow_edit_groups": [],
+    "allow_edit_users": [],
+    "allow_groups": [],
+    "allow_users": [
+      "bob"
+    ],
+    "deny_groups": [],
+    "deny_users": []
+  },
+  "reference_width": 1200,
+  "report": {
+    "blocks": [
+      {
+        "text": "Hello"
+      },
+      {
+        "node": "filter"
+      }
+    ],
+    "title": "Fleet report"
+  },
+  "responsive_layouts": {},
+  "revision": 1,
+  "settings": {
+    "refresh_period": 5
+  },
+  "tile_layout": [
+    {
+      "height": 130,
+      "index": 0,
+      "instance_id": "kpi_turbines",
+      "visible": true,
+      "width": 25
+    },
+    {
+      "height": 130,
+      "index": 1,
+      "instance_id": "kpi_capacity",
+      "visible": true,
+      "width": 25
+    },
+    {
+      "height": 130,
+      "index": 2,
+      "instance_id": "kpi_projects",
+      "visible": true,
+      "width": 25
+    },
+    {
+      "height": 130,
+      "index": 3,
+      "instance_id": "kpi_year",
+      "visible": true,
+      "width": 25
+    },
+    {
+      "height": 460,
+      "index": 4,
+      "instance_id": "map",
+      "visible": true,
+      "width": 62
+    },
+    {
+      "height": 460,
+      "index": 5,
+      "instance_id": "manufacturers",
+      "visible": true,
+      "width": 38
+    },
+    {
+      "height": 400,
+      "index": 6,
+      "instance_id": "timeline",
+      "visible": true,
+      "width": 55
+    },
+    {
+      "height": 400,
+      "index": 7,
+      "instance_id": "largest",
+      "visible": true,
+      "width": 45
+    },
+    {
+      "height": 150,
+      "index": 8,
+      "instance_id": "turbines",
+      "visible": false,
+      "width": 33.33
+    },
+    {
+      "height": 150,
+      "index": 9,
+      "instance_id": "filter",
+      "visible": false,
+      "width": 33.33
+    },
+    {
+      "height": 150,
+      "index": 10,
+      "instance_id": "projects",
+      "visible": false,
+      "width": 33.33
+    }
+  ],
+  "title": "Fleet Overview",
+  "turns": [
+    {
+      "actor": "user",
+      "at": "2026-11-20T10:00:00Z",
+      "id": "t1",
+      "question": "Show the fleet"
+    }
+  ],
+  "user_id": "alice",
+  "version": 4
+}

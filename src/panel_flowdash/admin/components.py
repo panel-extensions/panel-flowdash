@@ -23,8 +23,8 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import DRAWER_SX, Table, caption, cell, chip, esc, lock
+from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import dump_components, load_components
-from panel_flowdash.dashboard_store import DASHBOARD_KIND
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.ui.gallery import ROLE_FILTERS, GalleryEntry, gallery_entry, usage_index
 from panel_flowdash.ui.palette import editor_presets
@@ -226,7 +226,7 @@ class ComponentsSettings(Viewer):
         if self._app is None or self._app.store is None:
             return []
         try:
-            return self._app.store.all_dashboards(DASHBOARD_KIND)
+            return self._app.store.all_assets(DASHBOARD_KIND)
         except Exception:
             return []
 

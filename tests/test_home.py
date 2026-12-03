@@ -14,17 +14,17 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DataAction, DataChip, MemoryDashboardStore
+from panel_flowdash import DataAction, DataChip, MemoryAssetStore, Suggestion
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import (
-    DASH_ROUTE_PREFIX,
+    ASSET_ROUTE_PREFIX,
     LAUNCHER_ROUTE,
     LAUNCHER_ROUTES,
     FlowDashApp,
 )
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
     HOME_PREFERENCE,
     SCOPE_SETTING,
@@ -36,7 +36,7 @@ from panel_flowdash.home import (
     set_chat_scope,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, HomePage
+from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, ChatsToReread, HomePage
 from panel_flowdash.ui.launcher import Launcher
 from tests.test_agent_tools import _app
 from tests.test_navigation import FakeLocation
@@ -74,7 +74,7 @@ def location():
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _model(prompts: list | None = None) -> FunctionModel:
@@ -121,6 +121,10 @@ def _served_doc():
     return doc
 
 
+def _texts(landing):
+    return [suggestion.text for suggestion in landing.suggestions]
+
+
 async def _settle():
     for _ in range(20):
         await asyncio.sleep(0.01)
@@ -140,8 +144,37 @@ class TestChips:
         assert "not a list of chips" in caplog.text
 
     def test_questions_are_trimmed_deduplicated_and_limited(self):
-        assert read_questions([" A ", "A", "", 3, "B", "C", "D", "E"]) == ["A", "B", "C", "D"]
+        found = read_questions([" A ", "A", "", 3, "B", "C", "D", "E"])
+        assert [q.text for q in found] == ["A", "B", "C", "D"]
         assert read_questions("A") == []
+
+    def test_a_question_may_name_the_columns_it_uses(self):
+        found = read_questions(
+            [
+                "Plain?",
+                {"text": "Most built?", "columns": ["t_manu"], "icon": "bar_chart"},
+                {"text": " Over time? ", "columns": ["p_year", "", 3, "t_cap"]},
+                {"text": "One column?", "columns": "t_state"},
+                Suggestion("Made?", ("t_rd",)),
+                {"columns": ["no text"]},
+                {"text": "Plain?", "columns": ["dupe"]},
+            ]
+        )
+        assert found == [
+            Suggestion("Plain?"),
+            Suggestion("Most built?", ("t_manu",), "bar_chart"),
+            Suggestion("Over time?", ("p_year", "t_cap")),
+            Suggestion("One column?", ("t_state",)),
+        ]
+
+    def test_a_suggestion_takes_one_column_as_a_string(self):
+        assert Suggestion("Most built?", "t_manu").columns == ("t_manu",)
+
+    def test_a_chip_may_carry_a_detail(self):
+        (chip,) = read_chips([{"id": "a", "label": "turbines", "detail": "2 tables"}])
+        assert chip.detail == "2 tables"
+        assert chip.to_dict() == {"id": "a", "label": "turbines", "detail": "2 tables"}
+        assert DataChip.coerce({"id": "b", "detail": " "}).detail is None
 
     def test_a_data_action_needs_a_label_and_an_action(self):
         assert DataAction("Add a file", "/upload").icon == "add"
@@ -153,10 +186,10 @@ class TestChips:
 
 class TestScope:
     def test_a_chat_keeps_its_scope_in_its_settings(self, store):
-        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        chat = store.create_asset("alice", "Q", kind=CHAT_KIND)
         set_chat_scope(chat, [CHIPS[0], DataChip("csv:prices", "prices")])
-        store.save_dashboard(chat)
-        stored = store._load_any(chat.dashboard_id)
+        store.save_asset(chat)
+        stored = store._load_any(chat.asset_id)
         assert stored.settings[SCOPE_SETTING] == [
             {"id": "duckdb:turbines", "label": "turbines", "group": "Wind"},
             {"id": "csv:prices", "label": "prices"},
@@ -168,7 +201,7 @@ class TestScope:
 
     def test_a_dashboard_or_nothing_has_no_scope(self, store):
         assert chat_scope(None) == []
-        assert chat_scope(store.create_dashboard("alice", "Fleet")) == []
+        assert chat_scope(store.create_asset("alice", "Fleet")) == []
 
     def test_the_instructions_name_the_scope_only_when_there_is_one(self):
         assert scope_instructions([]) == ""
@@ -196,9 +229,7 @@ class TestOption:
         assert app._launcher_path() == LAUNCHER_ROUTE
 
     def test_explore_routes_serve_chats_and_both_launcher_routes(self):
-        routes = FlowDashApp.build_routes(
-            registry={}, store=MemoryDashboardStore(), home="explore"
-        )
+        routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")
         assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
 
     def test_the_rail_entry_is_called_browse(self, store, monkeypatch):
@@ -211,7 +242,7 @@ class TestRoutes:
     def test_browse_is_served_with_dashboards_as_an_alias(self):
         assert LAUNCHER_ROUTE == "/browse"
         assert LAUNCHER_ROUTES == ("/browse", "/dashboards")
-        routes = FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore())
+        routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore())
         assert {"/browse", "/dashboards"} <= set(routes)
 
     @pytest.mark.parametrize("route", ["browse", "dashboards", "browse/x"])
@@ -222,7 +253,7 @@ class TestRoutes:
             id="mine", label="Mine", icon="x", route=route, view=lambda c, p: "x"
         )
         with pytest.raises(ValueError, match="clashes with the launcher"):
-            FlowDashApp.build_routes(registry={}, store=MemoryDashboardStore(), sections=[section])
+            FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), sections=[section])
 
     @pytest.mark.parametrize("path", ["/browse", "/dashboards"])
     async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
@@ -278,7 +309,7 @@ class TestLanding:
     async def test_no_hooks_show_no_chips_and_no_suggestions(self, store, monkeypatch, location):
         landing = AskLanding(_home_app(store, monkeypatch))
         assert landing.chips == [] and not landing._chip_row.visible
-        assert landing.suggestions == [] and not landing._suggestion_list.visible
+        assert _texts(landing) == [] and not landing._suggestion_list.visible
         assert not landing.composer.disabled
 
     async def test_chips_from_the_hook_are_shown_grouped(self, store, monkeypatch, location):
@@ -310,9 +341,9 @@ class TestLanding:
 
         app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
         landing = AskLanding(app)
-        assert landing.suggestions == ["About everything?"]
+        assert _texts(landing) == ["About everything?"]
         landing.toggle("duckdb:sites")
-        assert landing.suggestions == ["About sites?"]
+        assert _texts(landing) == ["About sites?"]
         assert landing._chip_widgets["duckdb:sites"].variant == "filled"
         landing.toggle("duckdb:sites")
         assert asked == [[], ["duckdb:sites"], []]
@@ -325,8 +356,8 @@ class TestLanding:
 
         landing = AskLanding(_home_app(store, monkeypatch, suggest_questions=suggest))
         await _settle()
-        assert landing.suggestions == ["What changed?"]
-        assert [b.label for b in landing._suggestion_list.objects] == ["What changed?"]
+        assert _texts(landing) == ["What changed?"]
+        assert [i["label"] for i in landing._suggestion_list.items] == ["What changed?"]
 
     async def test_a_superseded_call_is_dropped(self, store, monkeypatch, location):
         released: dict[tuple, asyncio.Event] = {}
@@ -352,7 +383,7 @@ class TestLanding:
         released[()].set()
         released[("duckdb:sites",)].set()
         await _settle()
-        assert landing.suggestions == ["About duckdb:sites?"]
+        assert _texts(landing) == ["About duckdb:sites?"]
         assert not landing._suggesting_note.visible
 
     async def test_an_answer_arriving_after_a_newer_call_is_dropped(
@@ -374,7 +405,7 @@ class TestLanding:
         await _settle()
         first.set_result(["About everything?"])
         await _settle()
-        assert landing.suggestions == ["About prices?"]
+        assert _texts(landing) == ["About prices?"]
         assert landing._suggestion_list.styles == {"opacity": "1"}
 
     async def test_a_served_landing_runs_a_plain_hook_on_its_own_threads(
@@ -394,7 +425,7 @@ class TestLanding:
         landing._doc = _served_doc()
         landing._suggest()
         await _settle()
-        assert landing.suggestions == ["About everything?"]
+        assert _texts(landing) == ["About everything?"]
         try:
             for _ in range(SUGGEST_THREADS):
                 landing.toggle("duckdb:sites")
@@ -409,7 +440,7 @@ class TestLanding:
         finally:
             release.set()
         await _settle()
-        assert landing.suggestions == ["About sites?"]
+        assert _texts(landing) == ["About sites?"]
         assert landing._suggestion_list.styles == {"opacity": "1"}
         assert len(threads) == SUGGEST_THREADS + 1
         assert all(name.startswith("flowdash-suggest") for name in threads)
@@ -426,11 +457,11 @@ class TestLanding:
         app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
         landing = AskLanding(app)
         await _settle()
-        assert landing.suggestions == ["What data is there?"]
+        assert _texts(landing) == ["What data is there?"]
         landing.toggle("duckdb:sites")
         assert landing._suggestion_list.styles == {"opacity": "0.6"}
         await _settle()
-        assert landing.suggestions == ["What data is there?"]
+        assert _texts(landing) == ["What data is there?"]
         assert landing._suggestion_list.styles == {"opacity": "1"}
         assert "The suggested questions hook failed" in caplog.text
         assert "warehouse down" in caplog.text
@@ -442,24 +473,181 @@ class TestLanding:
         landing = AskLanding(
             _home_app(store, monkeypatch, data_chips=broken, suggest_questions=broken)
         )
-        assert landing.chips == [] and landing.suggestions == []
+        assert landing.chips == [] and _texts(landing) == []
 
     async def test_recent_chats_are_the_persons_newest_five(self, store, monkeypatch, location):
         for i in range(6):
-            store.create_dashboard("alice", f"Chat {i}", kind=CHAT_KIND)
-        store.create_dashboard("alice", "Fleet")
-        store.create_dashboard("bob", "Theirs", kind=CHAT_KIND)
+            store.create_asset("alice", f"Chat {i}", kind=CHAT_KIND)
+        store.create_asset("alice", "Fleet")
+        store.create_asset("bob", "Theirs", kind=CHAT_KIND)
         landing = AskLanding(_home_app(store, monkeypatch))
         labels = [item["label"] for item in landing._recent.items]
         assert len(labels) == 5
         assert "Fleet" not in labels and "Theirs" not in labels
 
-    async def test_without_an_explore_agent_asking_is_off(self, store, monkeypatch, location):
-        landing = AskLanding(_home_app(store, monkeypatch, explore_agent=False))
-        assert landing.composer.disabled
-        assert landing._no_model.visible
-        assert not landing.ask("Anything?")
-        assert store.list_dashboards("alice", CHAT_KIND) == []
+    async def test_chips_and_the_picker_sit_in_the_composer(self, store, monkeypatch, location):
+        chips = [{"id": "t", "label": "turbines", "detail": "2 tables"}]
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: chips)
+        landing = AskLanding(app)
+        assert landing.composer.footer_objects[0] is landing._chip_row
+        assert [w.label for w in landing._chip_row.objects] == ["turbines · 2 tables"]
+        landing.toggle("t")
+        assert landing._chip_widgets["t"].icon == "check"
+
+    async def test_suggestions_show_the_columns_they_use(self, store, monkeypatch, location):
+        def suggest(_chips):
+            return [{"text": "Most built?", "columns": ["t_manu", "t_cap"], "icon": "bar_chart"}]
+
+        landing = AskLanding(_home_app(store, monkeypatch, suggest_questions=suggest))
+        (item,) = landing._suggestion_list.items
+        assert item["label"] == "Most built?"
+        assert item["secondary"] == "t_manu · t_cap"
+        assert item["icon"] == "bar_chart"
+        assert landing._suggestions_title.visible
+        asked = []
+        monkeypatch.setattr(landing, "ask", asked.append)
+        landing._on_suggestion(item)
+        assert asked == ["Most built?"]
+
+    async def test_your_data_comes_from_the_host(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch))
+        assert not landing._data.visible and not landing._lower.visible
+        seen = []
+
+        def overview(identity):
+            seen.append(identity.user)
+            return "turbines: 72,357 rows"
+
+        landing = AskLanding(_home_app(store, monkeypatch, data_overview=overview))
+        assert seen == ["alice"]
+        assert landing._data.visible and landing._lower.visible
+        assert landing._data.objects[1].object == "turbines: 72,357 rows"
+
+    async def test_a_failing_overview_hook_leaves_the_card_out(self, store, monkeypatch, location):
+        def broken(_identity):
+            raise RuntimeError("boom")
+
+        landing = AskLanding(_home_app(store, monkeypatch, data_overview=broken))
+        assert not landing._data.visible
+
+    async def test_an_async_overview_hook_is_awaited(self, store, monkeypatch, location):
+        async def overview(identity):
+            await asyncio.sleep(0)
+            return f"{identity.user}'s turbines"
+
+        landing = AskLanding(_home_app(store, monkeypatch, data_overview=overview))
+        assert not landing._data.visible
+        await _settle()
+        assert landing._data.visible and landing._lower.visible
+        assert landing._data.objects[1].object == "alice's turbines"
+
+    async def test_a_slow_plain_overview_hook_runs_off_the_loop(
+        self, store, monkeypatch, location
+    ):
+        release = threading.Event()
+        threads = []
+
+        def overview(_identity):
+            threads.append(threading.current_thread().name)
+            release.wait(5)
+            return "turbines: 72,357 rows"
+
+        landing = AskLanding(_home_app(store, monkeypatch))
+        landing._app.data_overview = overview
+        landing._doc = _served_doc()
+        try:
+            landing.load_overview()
+            await _settle()
+            assert not landing._data.visible
+            assert await asyncio.wait_for(asyncio.sleep(0, "free"), 1) == "free"
+        finally:
+            release.set()
+        for _ in range(50):
+            if landing._data.visible:
+                break
+            await asyncio.sleep(0.02)
+        assert landing._data.objects[1].object == "turbines: 72,357 rows"
+        assert threads[-1].startswith("flowdash-suggest")
+
+
+def _no_model_home(store, monkeypatch, admin=False, **params):
+    monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: admin)
+    app = _home_app(store, monkeypatch, explore_agent=False, **params)
+    assert not app._can_ask() and app.is_admin == admin
+    return app
+
+
+class TestNoModel:
+    async def test_a_person_with_no_chats_gets_browse_and_no_switch(
+        self, store, monkeypatch, location, ledger
+    ):
+        ledger.set_preference("alice", HOME_PREFERENCE, "ask")
+        app = _no_model_home(store, monkeypatch)
+        home = HomePage(app)
+        assert home.choice == "browse" and not home.switch.visible
+        assert home.ask is None and home.reread is None
+        assert home._body.objects == [app._launcher.__panel__()]
+        assert not app._chats_offered()
+
+    async def test_earlier_chats_are_listed_to_reread(self, store, monkeypatch, location):
+        store.create_asset("alice", "Which manufacturers built the most turbines?", kind=CHAT_KIND)
+        app = _no_model_home(store, monkeypatch)
+        home = HomePage(app)
+        assert home.choice == "browse" and home.switch.visible
+        assert app._chats_offered()
+        home.switch.value = "ask"
+        assert isinstance(home.reread, ChatsToReread) and home.ask is None
+        assert home._body.objects == [home.reread.__panel__()]
+        labels = [item["label"] for item in home.reread._list.items]
+        assert labels == ["Which manufacturers built the most turbines?"]
+        assert home.reread._chats.visible and not home.reread._setup.visible
+
+    async def test_an_admin_with_no_chats_gets_set_up_a_model(self, store, monkeypatch, location):
+        app = _no_model_home(store, monkeypatch, admin=True)
+        shown = []
+        monkeypatch.setattr(app, "_show_admin_section", shown.append)
+        home = HomePage(app)
+        assert home.choice == "browse" and home.switch.visible
+        home.switch.value = "ask"
+        reread = home.reread
+        assert reread._setup.visible and not reread._chats.visible
+        button = reread._setup.objects[-1]
+        button.clicks += 1
+        assert shown == ["ai"]
+
+    async def test_a_model_set_up_or_removed_swaps_ask(self, store, monkeypatch, location):
+        monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
+        app = _home_app(store, monkeypatch)
+        home = HomePage(app)
+        assert home.choice == "ask" and isinstance(home.ask, AskLanding)
+        feed = app._editor.explore_feed
+        runner = feed.runner
+        built = []
+        launcher = app._build_launcher
+        monkeypatch.setattr(app, "_build_launcher", lambda: built.append(1) or launcher())
+
+        feed.runner = None
+        home.refresh()
+        assert home.choice == "browse" and home.ask is None and home.switch.value == "browse"
+        assert home.switch.visible and len(built) == 1
+        home.switch.value = "ask"
+        assert isinstance(home.reread, ChatsToReread)
+        assert home._body.objects == [home.reread.__panel__()]
+
+        feed.runner = runner
+        home.refresh()
+        assert home.choice == "ask" and home.reread is None
+        assert isinstance(home.ask, AskLanding)
+        assert home._body.objects == [home.ask.__panel__()]
+
+    async def test_deleting_the_last_chat_takes_ask_away(self, store, monkeypatch, location):
+        chat = store.create_asset("alice", "Earlier", kind=CHAT_KIND)
+        app = _no_model_home(store, monkeypatch)
+        home = HomePage(app)
+        home.switch.value = "ask"
+        store.delete_asset("alice", chat.asset_id)
+        home.refresh()
+        assert home.choice == "browse" and not home.switch.visible
 
 
 class TestAsking:
@@ -476,12 +664,12 @@ class TestAsking:
         landing = AskLanding(app)
         landing.toggle("duckdb:turbines")
         assert landing.ask("  How many turbines are there?  ")
-        (chat,) = store.list_dashboards("alice", CHAT_KIND)
+        (chat,) = store.list_assets("alice", CHAT_KIND)
         assert chat.title == "How many turbines are there?"
-        assert chat_scope(store._load_any(chat.dashboard_id)) == [CHIPS[0]]
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}"
+        assert chat_scope(store._load_any(chat.asset_id)) == [CHIPS[0]]
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{chat.asset_id}"
         await _settle()
-        app._load_dashboard_sync(chat.dashboard_id)
+        app._load_dashboard_sync(chat.asset_id)
         assert app._editor.explore
         runner = app._agent_session.explore_runner
         for _ in range(100):
@@ -502,14 +690,14 @@ class TestAsking:
         landing = page.ask
         assert landing.ask("What changed?")
         assert not landing.ask("What changed?")
-        assert len(store.list_dashboards("alice", CHAT_KIND)) == 1
+        assert len(store.list_assets("alice", CHAT_KIND)) == 1
         assert landing.composer.disabled
-        assert all(b.disabled for b in landing._suggestion_list.objects)
+        assert landing._suggestion_list.disabled
         page.refresh()
         assert not landing.composer.disabled
-        assert not any(b.disabled for b in landing._suggestion_list.objects)
+        assert not landing._suggestion_list.disabled
         assert landing.ask("And before?")
-        assert len(store.list_dashboards("alice", CHAT_KIND)) == 2
+        assert len(store.list_assets("alice", CHAT_KIND)) == 2
 
     async def test_showing_home_again_loads_chips_added_since(self, store, monkeypatch, location):
         chips = [CHIPS[0]]
@@ -522,21 +710,21 @@ class TestAsking:
     async def test_an_empty_question_starts_nothing(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         assert not app._ask_from_home("   ")
-        assert store.list_dashboards("alice", CHAT_KIND) == []
+        assert store.list_assets("alice", CHAT_KIND) == []
 
     async def test_a_dashboard_tells_the_agent_no_scope(self, store, monkeypatch):
         prompts: list[str] = []
-        model = store.create_dashboard("alice", "Fleet")
+        model = store.create_asset("alice", "Fleet")
         app = _home_app(store, monkeypatch, explore_agent=_answering(prompts))
-        app._load_dashboard_sync(model.dashboard_id)
+        app._load_dashboard_sync(model.asset_id)
         await app._agent_session.explore_runner.run("Anything?")
         assert "The open dashboard is 'Fleet'." in prompts[0]
         assert "This chat is about" not in prompts[0]
 
     async def test_the_deps_expose_the_open_chats_scope(self, store, monkeypatch, location):
-        chat = store.create_dashboard("alice", "Q", kind=CHAT_KIND)
+        chat = store.create_asset("alice", "Q", kind=CHAT_KIND)
         set_chat_scope(chat, [CHIPS[0]])
-        store.save_dashboard(chat)
+        store.save_asset(chat)
         app = _home_app(store, monkeypatch)
-        app._load_dashboard_sync(chat.dashboard_id)
+        app._load_dashboard_sync(chat.asset_id)
         assert app._agent_session.explore_runner.deps.scope == [CHIPS[0]]

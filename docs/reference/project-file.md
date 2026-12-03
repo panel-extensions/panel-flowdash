@@ -53,7 +53,17 @@ theme:
   border_radius: 6
   title: Wind Energy Explorer
   logo: logo.svg             # a URL, or a path relative to the project file
+  favicon: favicon.png       # the same; without one, it is made from the logo
 ```
+
+Without a `favicon`, the browser tab shows one made from the logo: an SVG
+logo as it is, any other image padded to a 32 px square. The Apple touch
+icon (180 px, on white) is made from the logo too. Both are embedded in the
+page, so they work offline. A `favicon` file that is missing or isn't an
+image is not used. Admin › Theme can upload a favicon or write one made
+from the logo into the project directory; saving it updates the open tab's
+icon without a reload. In code, `page_options` takes `favicon` and
+`apple_touch_icon`.
 
 The `ai` section lists the model providers and the models people may pick
 in the assistant and Explore. Models given in code (`agent_models`,
@@ -132,9 +142,9 @@ components:
     approval: true
 ```
 
-The admin view's Dashboards page works on the dashboard store rather than
-the project file: it lists every dashboard with its owner, history and
-access, and lets admins share, change the owner of, download, prune the
+The admin view's Assets page works on the asset store rather than the
+project file: it lists every dashboard (or, with its Kind filter, every
+chat, or both) with its owner, history and access, and lets admins share, change the owner of, download, prune the
 history of and delete several at once. Each of these asks for
 confirmation, checks again that the caller is an admin, and is noted with
 who made it and when in the admin log in `.flowdash/usage.json`, which

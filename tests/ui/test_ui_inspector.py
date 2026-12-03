@@ -145,15 +145,15 @@ def test_fields_are_compact_and_a_number_shares_a_row(page):
 
 @pytest.mark.parametrize("width", [1024, 900, 880])
 def test_the_header_actions_stay_on_screen_in_a_narrow_window(page, width):
-    from panel_flowdash import DashboardItem, MemoryDashboardStore
+    from panel_flowdash import AssetItem, MemoryAssetStore
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.auth import resolve_identity
     from panel_flowdash.component_library import normalize_components
 
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Rows")
-    model.items = [DashboardItem(instance_id="table", component_id=TABLE, x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Rows")
+    model.items = [AssetItem(instance_id="table", component_id=TABLE, x=0, y=0)]
+    store.save_asset(model)
 
     def factory():
         return FlowDashApp(
@@ -163,8 +163,8 @@ def test_the_header_actions_stay_on_screen_in_a_narrow_window(page, width):
     page.set_viewport_size({"width": width, "height": 800})
     serve_component(
         page,
-        {"/": factory, "/dash/[^/]+": factory},
-        suffix=f"/dash/{model.dashboard_id}?edit=true",
+        {"/": factory, "/asset/[^/]+": factory},
+        suffix=f"/asset/{model.asset_id}?edit=true",
     )
     done = page.get_by_role("button", name="Done")
     done.wait_for()

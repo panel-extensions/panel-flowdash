@@ -123,6 +123,7 @@ class AgentSession:
         explore_models: list | None = None,
         entries: t.Sequence[ModelEntry] = (),
         ledger: UsageLedger | None = None,
+        model_actions: t.Sequence[dict[str, t.Any]] = (),
     ):
         self.app = app
         # The models' limits, fallbacks and settings, by id, and where their spend is counted.
@@ -176,7 +177,9 @@ class AgentSession:
         self._checks: set[asyncio.Task] = set()
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
-        chat_params = {"models": list(models), "model_id": model} if models else {}
+        # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
+        actions = {"model_actions": list(model_actions)} if model_actions else {}
+        chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
         preferences = editor._split_view.preferences
@@ -199,6 +202,7 @@ class AgentSession:
                 explore_params = {
                     "models": list(explore_models),
                     "model_id": explore_models[0].id if explore_models else None,
+                    **actions,
                 }
                 if len(explore_models) > 1:
                     explore_params["remember_model"] = f"{MODEL_KEY}-explore"
@@ -232,7 +236,7 @@ class AgentSession:
                 only = explore_model or agent_model_choice(explore_agent)
                 editor.explore_feed.attach(
                     self.explore_runner,
-                    chat_params={"models": [only], "model_id": only.id} if only else {},
+                    chat_params={"models": [only], "model_id": only.id, **actions} if only else {},
                     foreign=self._drawer_run,
                     explorations=self.explorations,
                     add=self.add_answer,
@@ -282,9 +286,9 @@ class AgentSession:
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
-        self.app._request_navigation(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+        self.app._request_navigation(f"{ASSET_ROUTE_PREFIX}{dashboard_id}")
 
     def _copied_from_chat(self):
         # A new dashboard is listed in the rail at once.
@@ -536,8 +540,13 @@ class AgentSession:
         self.handover.hand_over(name, surface, saved)
 
     def show_answer(self, name: str):
-        """Show the tiles, leaving the Explore view or the report, and mark the dashboard node *name*, e.g. an answer just added."""
+        """Show the tiles, leaving the Explore view or the report, and mark the dashboard node *name*, e.g. an answer just added.
+
+        A standalone report has no tiles, so it stays on its document.
+        """
         editor = self.app._editor
+        if editor.is_report:
+            return
         if editor.editable and editor.mode == "wiring":
             editor.mode = "dashboard"
         editor.surface = "workspace"
@@ -615,7 +624,7 @@ class AgentSession:
         current = self.app._current_dashboard
         if current is None:
             return
-        artifact_id = f"dashboard:{current.dashboard_id}"
+        artifact_id = f"dashboard:{current.asset_id}"
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
@@ -644,7 +653,7 @@ class AgentSession:
         if history.active:
             return await self._restore(history, artifact, version)
         current = self.app._current_dashboard
-        if current is None or artifact.artifact_id != f"dashboard:{current.dashboard_id}":
+        if current is None or artifact.artifact_id != f"dashboard:{current.asset_id}":
             raise ValueError("That version belongs to a dashboard that is not open.")
         latest = artifact.applied_version
         based_on = read_revision(latest.value) if latest is not None else None

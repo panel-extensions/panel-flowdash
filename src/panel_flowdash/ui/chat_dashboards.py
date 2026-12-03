@@ -1,10 +1,12 @@
-"""From a chat's answers to dashboards: where to add an answer, and making a dashboard from several.
+"""From a chat's answers to dashboards and reports: where to add an answer, and making one from several.
 
 A chat, a dashboard of kind ``"chat"``, builds its answers in an
-exploration like any Explore view, but its "Add to dashboard" asks where to:
-a new dashboard named from the question, or one of the person's recent
-dashboards, the one the chat last added to first (:class:`AddTargetDialog`).
-"Make a dashboard" lays out a new dashboard from the answers picked
+exploration like any Explore view, but its "Add to…" asks where to: a new
+dashboard or a new report named from the question, or one of the person's
+recent dashboards and reports, the one the chat last added to first
+(:class:`AddTargetDialog`). On a report the answer becomes a block at its
+end. "Make a dashboard or report" makes a new one from the answers picked,
+a dashboard laid out, a report with a block per answer
 (:class:`MakeDashboardDialog`). Both copy through
 :class:`~panel_flowdash.agent.exploration.ExplorationOps`.
 """
@@ -18,24 +20,44 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+
 if t.TYPE_CHECKING:
     from panel_flowdash.agent.exploration import Answer, ExplorationOps
-    from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.asset_store import AssetModel
 
 logger = logging.getLogger(__name__)
 
 #: The target choice that makes a new dashboard.
 NEW_DASHBOARD = "__new__"
+#: The target choice that makes a new report.
+NEW_REPORT = "__new_report__"
+
+#: The kind of asset each "new" target choice makes.
+NEW_KINDS = {NEW_DASHBOARD: DASHBOARD_KIND, NEW_REPORT: REPORT_KIND}
+
+_NOUNS = {DASHBOARD_KIND: "dashboard", REPORT_KIND: "report"}
 
 
-def _target_options(targets: list[DashboardModel], user: str | None) -> dict[str, str]:
-    options = {"New dashboard": NEW_DASHBOARD}
+def _target_groups(targets: list[AssetModel], user: str | None) -> dict[str, dict[str, str]]:
+    """Group the choices: New (a dashboard or a report), then recent dashboards and recent reports.
+
+    A label is unique across groups, as the picker tells choices apart by label.
+    """
+    groups: dict[str, dict[str, str]] = {
+        "New": {"New dashboard": NEW_DASHBOARD, "New report": NEW_REPORT}
+    }
+    labels = set(groups["New"])
     for model in targets:
+        group = groups.setdefault(
+            "Recent reports" if model.kind == REPORT_KIND else "Recent dashboards", {}
+        )
         label = model.title if model.user_id == user else f"{model.title} ({model.user_id})"
-        if label in options:
-            label = f"{label} [{model.dashboard_id[:8]}]"
-        options[label] = model.dashboard_id
-    return options
+        if label in labels:
+            label = f"{label} [{model.asset_id[:8]}]"
+        labels.add(label)
+        group[label] = model.asset_id
+    return groups
 
 
 class _ChatDialog(Viewer):
@@ -75,7 +97,7 @@ class _ChatDialog(Viewer):
             css_classes=["fd-chat-confirm"],
         )
         self.open_button = pmui.Button(
-            label="Open dashboard",
+            label="Open",
             icon="open_in_new",
             color="primary",
             variant="contained",
@@ -104,7 +126,7 @@ class _ChatDialog(Viewer):
 
     @property
     def done(self) -> str | None:
-        """The dashboard the last copy went to, by id, until the dialog opens again."""
+        """The dashboard or report the last copy went to, by id, until the dialog opens again."""
         return self._done
 
     def _reset(self):
@@ -122,19 +144,22 @@ class _ChatDialog(Viewer):
     def _fail(self, message: str):
         self.status.param.update(object=message, visible=True, sx={"color": "error.main"})
 
-    def _finished(self, model: DashboardModel, message: str):
-        self._done = model.dashboard_id
+    def _finished(self, model: AssetModel, message: str):
+        self._done = model.asset_id
         self.status.param.update(object=message, visible=True, sx={})
         self.confirm.visible = False
         for widget in self._inputs():
             widget.disabled = True
         self.cancel.label = "Close"
-        self.open_button.visible = self._open_dashboard is not None
+        self.open_button.param.update(
+            label=f"Open {_NOUNS.get(model.kind, 'dashboard')}",
+            visible=self._open_dashboard is not None,
+        )
         if self._on_done is not None:
             self._on_done()
 
     def open_result(self):
-        """Open the dashboard the answers were copied onto."""
+        """Open the dashboard or report the answers were copied onto."""
         if self._done is not None and self._open_dashboard is not None:
             self.close()
             self._open_dashboard(self._done)
@@ -164,18 +189,22 @@ class _ChatDialog(Viewer):
 
 
 class AddTargetDialog(_ChatDialog):
-    """Asks which dashboard a chat's answer goes to: a new one, or a recent one, the last pick first."""
+    """Asks where a chat's answer goes: a new dashboard or report, or a recent one, the last pick first."""
 
     def __init__(self, ops, open_dashboard=None, on_done=None, **params):
-        self.target = pmui.RadioBoxGroup(
-            options={}, value=None, inline=False, margin=(0, 10), css_classes=["fd-add-target"]
+        self.target = pmui.Select(
+            label="Add to",
+            groups={"New": {"New dashboard": NEW_DASHBOARD}},
+            value=NEW_DASHBOARD,
+            sizing_mode="stretch_width",
+            css_classes=["fd-add-target"],
         )
         self._answer: tuple[str, str] | None = None
         super().__init__(
             ops,
             open_dashboard,
             on_done=on_done,
-            dialog_title="Add to dashboard",
+            dialog_title="Add to…",
             css_class="fd-add-target-dialog",
             **params,
         )
@@ -198,34 +227,46 @@ class AddTargetDialog(_ChatDialog):
         self._reset()
         targets = ops.add_targets()
         user = ops.dashboard.editor.user
-        options = _target_options(targets, user)
+        groups = _target_groups(targets, user)
         last = ops.last_target(targets)
-        self.target.param.update(options=options, value=last or NEW_DASHBOARD)
+        self.target.param.update(groups=groups, value=last or NEW_DASHBOARD)
         self.title.value = question or node
         self._on_target()
         self.dialog.open = True
 
     def _on_target(self):
-        self.title.visible = self.target.value == NEW_DASHBOARD
+        self.title.visible = self.target.value in NEW_KINDS
 
     async def _copy(self, ops):
         if self._answer is None:
             return
         run, node = self._answer
         target = self.target.value
-        new = target == NEW_DASHBOARD
+        kind = NEW_KINDS.get(target)
+        new = kind is not None
         model, name = await ops.add_to_other(
-            run, node, None if new else target, title=self.title.value if new else None
+            run,
+            node,
+            None if new else target,
+            title=self.title.value if new else None,
+            kind=kind or DASHBOARD_KIND,
         )
         self._finished(model, f"Added {name} to {model.title}.")
 
 
 class MakeDashboardDialog(_ChatDialog):
-    """Picks a chat's answers and makes one new, laid out dashboard from them."""
+    """Picks a chat's answers and makes one new dashboard, laid out, or report from them."""
 
-    confirm_label = "Make dashboard"
+    confirm_label = "Make"
 
     def __init__(self, ops, open_dashboard=None, on_done=None, **params):
+        self.kind = pmui.RadioButtonGroup(
+            options={"Dashboard": DASHBOARD_KIND, "Report": REPORT_KIND},
+            value=DASHBOARD_KIND,
+            size="small",
+            margin=(0, 10, 8, 10),
+            css_classes=["fd-make-kind"],
+        )
         self.picked = pmui.CheckBoxGroup(
             options={}, value=[], inline=False, margin=(0, 10), css_classes=["fd-make-answers"]
         )
@@ -240,13 +281,13 @@ class MakeDashboardDialog(_ChatDialog):
             ops,
             open_dashboard,
             on_done=on_done,
-            dialog_title="Make a dashboard from this chat",
+            dialog_title="Make from this chat",
             css_class="fd-make-dashboard-dialog",
             **params,
         )
 
     def _body(self):
-        return [self.empty, self.picked, self.title, self.status]
+        return [self.empty, self.kind, self.picked, self.title, self.status]
 
     def offer(self):
         """Open the dialog with the chat's answers, picking those added somewhere, else all."""
@@ -267,7 +308,7 @@ class MakeDashboardDialog(_ChatDialog):
         chat = ops.dashboard.editor.dashboard
         self.title.value = chat.title if chat is not None else ""
         self.empty.visible = not answers
-        self.picked.visible = self.title.visible = bool(answers)
+        self.kind.visible = self.picked.visible = self.title.visible = bool(answers)
         self.confirm.disabled = not answers
         self.dialog.open = True
 
@@ -276,11 +317,13 @@ class MakeDashboardDialog(_ChatDialog):
         if not picked:
             self._fail("Pick at least one answer.")
             return
-        model = await ops.make_dashboard([(a.run, a.node) for a in picked], self.title.value)
+        model = await ops.make_dashboard(
+            [(a.run, a.node) for a in picked], self.title.value, kind=self.kind.value
+        )
         count = len(picked)
         self._finished(
             model, f"Made {model.title} from {count} answer{'s' if count != 1 else ''}."
         )
 
 
-__all__ = ["NEW_DASHBOARD", "AddTargetDialog", "MakeDashboardDialog"]
+__all__ = ["NEW_DASHBOARD", "NEW_REPORT", "AddTargetDialog", "MakeDashboardDialog"]

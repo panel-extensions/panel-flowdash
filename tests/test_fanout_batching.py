@@ -9,7 +9,7 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc, state
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 
 
@@ -61,10 +61,10 @@ CONSUMERS = ["viewer", "viewer", "viewer", "function", "function"]
 
 
 def _dashboard(control):
-    items = [DashboardItem("control", control)]
-    items += [DashboardItem(f"tile{i}", f"t/{kind}") for i, kind in enumerate(CONSUMERS)]
-    edges = [DashboardEdge("control", "value", f"tile{i}", "value") for i in range(len(CONSUMERS))]
-    return DashboardModel(dashboard_id="d", user_id="u", title="Fan-out", items=items, edges=edges)
+    items = [AssetItem("control", control)]
+    items += [AssetItem(f"tile{i}", f"t/{kind}") for i, kind in enumerate(CONSUMERS)]
+    edges = [AssetEdge("control", "value", f"tile{i}", "value") for i in range(len(CONSUMERS))]
+    return AssetModel(asset_id="d", user_id="u", title="Fan-out", items=items, edges=edges)
 
 
 @pytest.fixture

@@ -162,11 +162,11 @@ class TestCheck:
 
     async def test_a_kpi_saved_with_unreadable_values_stays_editable(self):
         from panel_flowdash.agent import DashboardOps
-        from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+        from panel_flowdash.asset_store import AssetItem, AssetModel
 
-        model = DashboardModel("d", "local", "Old")
+        model = AssetModel("d", "local", "Old")
         model.items = [
-            DashboardItem(
+            AssetItem(
                 "kpi",
                 "Widgets/KPI",
                 config={"format": "garbage", "thresholds": [[50, "error"], [2]]},

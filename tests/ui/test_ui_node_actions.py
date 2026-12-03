@@ -4,7 +4,7 @@ import param
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -246,10 +246,10 @@ class _Capped(Measured):
 
 
 def test_escape_closes_a_pinned_warning_and_stays_in_edit_mode(page):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="capped", component_id="T/capped", x=0, y=0)]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="capped", component_id="T/capped", x=0, y=0)]
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -259,8 +259,8 @@ def test_escape_closes_a_pinned_warning_and_stays_in_edit_mode(page):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{model.dashboard_id}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     page.get_by_role("button", name="Layout").click()
     page.locator(".flowdash-tile").first.get_by_text("measured").click()

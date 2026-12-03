@@ -184,10 +184,10 @@ class ChangeHighlighter:
 
     def _on_edit(self, before: str | None, after: str):
         current = self.session.app._current_dashboard
-        dashboard_id = current.dashboard_id if current is not None else None
-        if dashboard_id != self._run_dashboard:
+        asset_id = current.asset_id if current is not None else None
+        if asset_id != self._run_dashboard:
             self._run_marks = {}
-            self._run_dashboard = dashboard_id
+            self._run_dashboard = asset_id
         for name, kind in changed_nodes(dashboard_changes(before, after)).items():
             if self._run_marks.get(name) != "add":
                 self._run_marks[name] = kind

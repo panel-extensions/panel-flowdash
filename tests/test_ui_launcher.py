@@ -5,22 +5,25 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import panel as pn
+import panel_material_ui as pmui
 import param
 import pytest
 
 from panel_flowdash import register
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.auth import AuthConfig, Permission
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    DashboardStoreError,
-    MemoryDashboardStore,
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    REPORT_KIND,
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    AssetStoreError,
+    MemoryAssetStore,
 )
+from panel_flowdash.auth import AuthConfig, Permission
 from panel_flowdash.editor import export_model
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.launcher import (
     Launcher,
@@ -83,20 +86,20 @@ async def app(tmp_path, location):
     sys.path.insert(0, str(tmp_path))
     try:
         yield FlowDashApp(
-            project_dir=tmp_path, store=DashboardStore(tmp_path / "test.db"), notifications=False
+            project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"), notifications=False
         )
     finally:
         sys.path.remove(str(tmp_path))
 
 
 def _dashboard(app, title, owner=None, items=(), **fields):
-    model = app.store.create_dashboard(owner or app._user_id, title)
+    model = app.store.create_asset(owner or app._user_id, title)
     model.items = [
-        DashboardItem(instance_id=f"{cid}_{i}", component_id=cid) for i, cid in enumerate(items)
+        AssetItem(instance_id=f"{cid}_{i}", component_id=cid) for i, cid in enumerate(items)
     ]
     for name, value in fields.items():
         setattr(model, name, value)
-    app.store.save_dashboard(model)
+    app.store.save_asset(model)
     return model
 
 
@@ -147,98 +150,96 @@ class TestRelativeTime:
 
 class TestStoreTimestamps:
     def test_sqlite_store_reports_last_write(self, tmp_path):
-        store = DashboardStore(tmp_path / "t.db")
-        model = store.create_dashboard("alice", "A")
-        loaded = store.load_dashboard("alice", model.dashboard_id)
+        store = AssetStore(tmp_path / "t.db")
+        model = store.create_asset("alice", "A")
+        loaded = store.load_asset("alice", model.asset_id)
         assert loaded.updated_at is not None
         assert loaded.updated_at.tzinfo is UTC
         assert abs(datetime.now(UTC) - loaded.updated_at) < timedelta(minutes=1)
 
     def test_json_store_reports_file_time(self, tmp_path):
-        store = JSONFolderDashboardStore(tmp_path / "dashboards")
-        model = store.create_dashboard("alice", "A")
-        (loaded,) = store.list_dashboards("alice")
-        assert loaded.dashboard_id == model.dashboard_id
+        store = JSONFolderAssetStore(tmp_path / "dashboards")
+        model = store.create_asset("alice", "A")
+        (loaded,) = store.list_assets("alice")
+        assert loaded.asset_id == model.asset_id
         assert abs(datetime.now(UTC) - loaded.updated_at) < timedelta(minutes=1)
 
     def test_memory_store_stamps_saves(self):
-        store = MemoryDashboardStore()
-        model = store.create_dashboard("alice", "A")
-        assert store.load_dashboard("alice", model.dashboard_id).updated_at is not None
+        store = MemoryAssetStore()
+        model = store.create_asset("alice", "A")
+        assert store.load_asset("alice", model.asset_id).updated_at is not None
 
     def test_timestamp_is_not_content(self):
-        a = DashboardModel(dashboard_id="d", user_id="u", title="T", updated_at=NOW)
-        b = DashboardModel(dashboard_id="d", user_id="u", title="T")
+        a = AssetModel(asset_id="d", user_id="u", title="T", updated_at=NOW)
+        b = AssetModel(asset_id="d", user_id="u", title="T")
         assert a == b
         assert "updated_at" not in a.to_dict()
 
 
 class TestCopyDashboard:
     def test_copies_contents_under_new_identity(self):
-        store = MemoryDashboardStore()
-        source = store.create_dashboard("alice", "Sales")
-        source.items = [DashboardItem(instance_id="n1", component_id="A/source")]
-        source.edges = [DashboardEdge("n1", "out", "n2", "in")]
+        store = MemoryAssetStore()
+        source = store.create_asset("alice", "Sales")
+        source.items = [AssetItem(instance_id="n1", component_id="A/source")]
+        source.edges = [AssetEdge("n1", "out", "n2", "in")]
         source.tile_layout = [{"instance_id": "n1", "width": 50, "height": 300}]
         source.settings = {"refresh_period": 5}
         source.permission = Permission.from_spec(allow_users=["carol"])
-        store.save_dashboard(source)
+        store.save_asset(source)
 
-        copy = copy_dashboard(
-            store, store.load_dashboard("alice", source.dashboard_id), "bob", "X"
-        )
+        copy = copy_dashboard(store, store.load_asset("alice", source.asset_id), "bob", "X")
 
-        stored = store.load_dashboard("bob", copy.dashboard_id)
-        assert copy.dashboard_id != source.dashboard_id
+        stored = store.load_asset("bob", copy.asset_id)
+        assert copy.asset_id != source.asset_id
         assert (stored.user_id, stored.title) == ("bob", "X")
         assert stored.permission == Permission()
         assert stored.items == source.items
         assert stored.edges == source.edges
         assert stored.tile_layout == source.tile_layout
         assert stored.settings == source.settings
-        assert store.load_dashboard("alice", source.dashboard_id).title == "Sales"
+        assert store.load_asset("alice", source.asset_id).title == "Sales"
 
     def test_json_store_copy(self, tmp_path):
-        store = JSONFolderDashboardStore(tmp_path / "dashboards")
-        source = store.create_dashboard("alice", "Sales")
+        store = JSONFolderAssetStore(tmp_path / "dashboards")
+        source = store.create_asset("alice", "Sales")
         copy = copy_dashboard(store, source, "alice", "Sales copy")
-        assert copy.dashboard_id == "sales-copy"
-        assert store.load_dashboard("alice", "sales-copy").title == "Sales copy"
+        assert copy.asset_id == "sales-copy"
+        assert store.load_asset("alice", "sales-copy").title == "Sales copy"
 
     def test_failed_save_leaves_no_empty_dashboard(self):
-        class FailingStore(MemoryDashboardStore):
-            def save_dashboard(self, dashboard):
+        class FailingStore(MemoryAssetStore):
+            def save_asset(self, dashboard):
                 if dashboard.items:
-                    raise DashboardStoreError("disk full")
-                super().save_dashboard(dashboard)
+                    raise AssetStoreError("disk full")
+                super().save_asset(dashboard)
 
         store = FailingStore()
-        source = DashboardModel(
-            dashboard_id="s",
+        source = AssetModel(
+            asset_id="s",
             user_id="alice",
             title="S",
-            items=[DashboardItem(instance_id="n1", component_id="A/source")],
+            items=[AssetItem(instance_id="n1", component_id="A/source")],
         )
-        with pytest.raises(DashboardStoreError):
+        with pytest.raises(AssetStoreError):
             copy_dashboard(store, source, "alice", "S copy")
-        assert store.list_dashboards("alice") == []
+        assert store.list_assets("alice") == []
 
     def test_unique_title_numbers_taken_titles(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         assert unique_title(store, "alice", "Sales copy") == "Sales copy"
-        store.create_dashboard("alice", "Sales copy")
-        store.create_dashboard("alice", "Sales copy 2")
-        store.create_dashboard("bob", "Sales copy 3")
+        store.create_asset("alice", "Sales copy")
+        store.create_asset("alice", "Sales copy 2")
+        store.create_asset("bob", "Sales copy 3")
         assert unique_title(store, "alice", "Sales copy") == "Sales copy 3"
 
 
 class TestParseDashboardFile:
     def test_round_trips_an_export(self):
-        model = DashboardModel(
-            dashboard_id="d",
+        model = AssetModel(
+            asset_id="d",
             user_id="alice",
             title="Sales",
-            items=[DashboardItem(instance_id="n1", component_id="A/source")],
+            items=[AssetItem(instance_id="n1", component_id="A/source")],
         )
         parsed = parse_dashboard_file(json.dumps(export_model(model)), "bob")
         assert (parsed.user_id, parsed.title) == ("bob", "Sales")
@@ -264,11 +265,11 @@ class TestParseDashboardFile:
 
 class TestThumbnail:
     def _model(self, layout, items=("a", "b", "c"), edges=()):
-        return DashboardModel(
-            dashboard_id="d",
+        return AssetModel(
+            asset_id="d",
             user_id="u",
             title="T",
-            items=[DashboardItem(instance_id=i, component_id=f"S/{i}") for i in items],
+            items=[AssetItem(instance_id=i, component_id=f"S/{i}") for i in items],
             edges=list(edges),
             tile_layout=layout,
         )
@@ -329,7 +330,7 @@ class TestThumbnail:
     def test_icons_from_metadata_then_wiring(self):
         model = self._model(
             [],
-            edges=[DashboardEdge("a", "out", "b", "in"), DashboardEdge("b", "out", "c", "in")],
+            edges=[AssetEdge("a", "out", "b", "in"), AssetEdge("b", "out", "c", "in")],
         )
         html = thumbnail_html(model, {"S/a": None, "S/b": None, "S/c": "map"})
         assert [icon in html for icon in ("storage", "filter_alt", "map")] == [True] * 3
@@ -380,10 +381,8 @@ class TestLauncher:
         _dashboard(app, "Older")
         _dashboard(app, "Newer")
         with app.store._get_conn() as conn:
-            conn.execute("UPDATE dashboards SET updated_at = datetime('now', '-1 day')")
-            conn.execute(
-                "UPDATE dashboards SET updated_at = datetime('now') WHERE title = 'Newer'"
-            )
+            conn.execute("UPDATE assets SET updated_at = datetime('now', '-1 day')")
+            conn.execute("UPDATE assets SET updated_at = datetime('now') WHERE title = 'Newer'")
         assert _card_titles(app._build_launcher()) == ["Newer", "Older"]
 
     async def test_sort_by_name(self, app):
@@ -400,28 +399,73 @@ class TestLauncher:
         _click(launcher._sort_menu, "Name")
         assert launcher.sort == "name"
 
-    async def test_filters(self, app):
+    async def test_owner_filter(self, app):
         _dashboard(app, "Mine")
         _dashboard(app, "Theirs", owner="maya")
         launcher = app._build_launcher()
         assert sorted(_card_titles(launcher)) == ["Mine", "Theirs"]
-        assert launcher._chips["all"].label == "All 2"
+        assert launcher._owner_menu.label == "Anyone"
 
-        launcher._chips["owned"].clicks += 1
+        _click(launcher._owner_menu, "Me")
         assert launcher.filter == "owned"
         assert _card_titles(launcher) == ["Mine"]
-        assert launcher._chips["owned"].variant == "filled"
+        assert launcher._owner_menu.label == "Me"
+
+        _click(launcher._owner_menu, "Shared with me")
+        assert _card_titles(launcher) == ["Theirs"]
+
+    async def test_kind_chips_count_and_filter_each_kind(self, app):
+        app.chats = True
+        _dashboard(app, "Sales")
+        _dashboard(app, "Board deck", kind=REPORT_KIND)
+        _dashboard(app, "Wind overview", kind=REPORT_KIND)
+        _dashboard(app, "Which state?", kind=CHAT_KIND)
+        _dashboard(app, "Their chat", owner="maya", kind=CHAT_KIND)
+        launcher = app._build_launcher()
+        assert {key: chip.label for key, chip in launcher._chips.items()} == {
+            "all": "All 4",
+            "dashboard": "Dashboards 1",
+            "report": "Reports 2",
+            "chat": "Chats 1",
+        }
+        assert launcher._chips["all"].variant == "filled"
+
+        launcher._chips["report"].clicks += 1
+        assert launcher.kind == "report"
+        assert sorted(_card_titles(launcher)) == ["Board deck", "Wind overview"]
+        assert launcher._chips["report"].variant == "filled"
         assert launcher._chips["all"].variant == "outlined"
 
-        launcher._chips["shared"].clicks += 1
-        assert _card_titles(launcher) == ["Theirs"]
+        launcher._chips["chat"].clicks += 1
+        assert _card_titles(launcher) == ["Which state?"]
+
+    async def test_chats_are_left_out_unless_the_app_lists_them(self, app):
+        _dashboard(app, "Sales")
+        _dashboard(app, "A question", kind=CHAT_KIND)
+        launcher = app._build_launcher()
+        assert _card_titles(launcher) == ["Sales"]
+        assert launcher._chips["all"].label == "All 1"
+        toolbar = launcher._layout[0]
+        assert launcher._chips["chat"] not in list(toolbar)
+        assert launcher._chips["report"] in list(toolbar)
+
+    async def test_search_keeps_titles_with_the_text(self, app):
+        for title in ("Fleet overview", "Turbine health", "Wind overview"):
+            _dashboard(app, title)
+        launcher = app._build_launcher()
+        launcher._search_input._process_events({"value_input": "OVERVIEW"})
+        assert launcher.search == "OVERVIEW"
+        assert sorted(_card_titles(launcher)) == ["Fleet overview", "Wind overview"]
 
     async def test_filter_without_matches_says_so(self, app):
         _dashboard(app, "Mine")
         launcher = app._build_launcher()
         launcher.filter = "shared"
         assert launcher._menus == {}
-        assert "No dashboards match" in launcher._cards[0].object
+        assert "No assets match" in launcher._cards[0].object
+        launcher.filter = "all"
+        launcher.kind = "report"
+        assert launcher._cards[0].object == "No reports yet."
 
     async def test_filter_survives_refresh(self, app):
         _dashboard(app, "Mine")
@@ -434,7 +478,13 @@ class TestLauncher:
         launcher = app._build_launcher()
         launcher._view_toggle.value = "list"
         assert launcher.view_mode == "list"
-        assert '<div class="card row">' in _card_html(launcher)
+        html = _card_html(launcher)
+        assert '<div class="card row">' in html
+        assert ">Dashboard<" in html and ">You<" in html and ">Everyone<" in html
+        head = launcher._cards[0][0]
+        assert "flowdash-browse-list-head" in head.css_classes
+        for column in ("Name", "Kind", "Owner", "Last edited", "Shared with"):
+            assert f"<div>{column}</div>" in head.object
 
     async def test_card_text(self, app):
         _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
@@ -442,8 +492,8 @@ class TestLauncher:
         html = _card_html(app._build_launcher())
         assert "Edited just now by you" in html
         assert "Edited just now by maya" in html
-        assert ">Empty<" in html
-        assert "1 component<" in html
+        assert '<span class="badge">' in html and "Dashboard</span>" in html
+        assert ">MA</span>" in html
 
     async def test_title_is_escaped(self, app):
         _dashboard(app, "<b>Bold</b>")
@@ -517,20 +567,20 @@ class TestLauncher:
         launcher = app._build_launcher()
         card = launcher._cards[0][0]
         card[0].clicks += 1
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
 
     async def test_menu_open_navigates(self, app, location):
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
-        _click(app._build_launcher()._menus[model.dashboard_id], "Open")
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        _click(app._build_launcher()._menus[model.asset_id], "Open")
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
 
     async def test_menu_share_opens_share_dialog(self, app):
         model = _dashboard(app, "Mine")
-        _click(app._build_launcher()._menus[model.dashboard_id], "Share")
+        _click(app._build_launcher()._menus[model.asset_id], "Share")
         assert app._share_dialog.open is True
-        assert app._editor._settings_view._target_id == model.dashboard_id
+        assert app._editor._settings_view._target_id == model.asset_id
         assert app._editor._settings_view.section == "sharing"
 
     async def test_share_dialog_is_mounted_on_the_launcher(self, app, location):
@@ -540,14 +590,14 @@ class TestLauncher:
 
     async def test_menu_delete_opens_delete_dialog(self, app):
         model = _dashboard(app, "Mine")
-        _click(app._build_launcher()._menus[model.dashboard_id], "Delete")
+        _click(app._build_launcher()._menus[model.asset_id], "Delete")
         assert app._dialog.open is True
-        assert app._dialog_context == {"action": "delete", "dashboard_id": model.dashboard_id}
+        assert app._dialog_context == {"action": "delete", "asset_id": model.asset_id}
 
     async def test_rename_refreshes_open_launcher(self, app):
         model = _dashboard(app, "Old")
         launcher = app._build_launcher()
-        assert app._rename_dashboard(model.dashboard_id, "New")
+        assert app._rename_dashboard(model.asset_id, "New")
         assert _card_titles(launcher) == ["New"]
 
     async def test_pages_section_lists_pages_but_not_components(self, app):
@@ -558,58 +608,75 @@ class TestLauncher:
         assert "Overview" in html
         assert "Chart" not in html
 
-    async def test_components_section_features_most_used(self, app):
+    async def test_components_are_not_on_browse(self, app):
         _dashboard(app, "One", items=["Analytics/chart"])
-        _dashboard(app, "Two", items=["Analytics/chart", "Analytics/source"])
         launcher = app._build_launcher()
-        components = _section(launcher, "flowdash-launcher-components")
-        heading, grid = components
-        captions = [card[0].object.object for card in grid]
-        assert "Chart" in captions[0] and "Used in 2 dashboards" in captions[0]
-        assert "Source" in captions[1] and "Used in 1 dashboard<" in captions[1]
-        browse = heading[-1]
-        assert browse.label == f"Browse all {len(app._component_entries)}"
-        assert "Select" not in " ".join(captions)
-
-    async def test_restricted_components_are_not_shown(self, app):
-        _dashboard(app, "One", items=["Analytics/chart"])
-        app._can_use_component = lambda entry: entry.title != "Chart"
-        launcher = app._build_launcher()
-        heading, grid = _section(launcher, "flowdash-launcher-components")
-        captions = " ".join(card[0].object.object for card in grid)
-        assert "Chart" not in captions
-        assert heading[-1].label == f"Browse all {len(app._component_entries) - 1}"
-
-    async def test_browse_components_navigates(self, app, location):
-        _dashboard(app, "One")
-        app._load_page_layout = lambda: None
-        heading, _ = _section(app._build_launcher(), "flowdash-launcher-components")
-        heading[-1].clicks += 1
-        assert location.pathname == "/components"
+        assert _section(launcher, "flowdash-launcher-components") is None
 
 
 class TestEmptyState:
     async def test_first_run(self, app):
         launcher = app._build_launcher()
-        (empty,) = [o for o in launcher._layout if "flowdash-launcher-empty" in o.css_classes]
-        texts = " ".join(str(getattr(o, "object", "")) for o in empty)
-        assert "Build your first dashboard" in texts
-        assert "Connect components like Chart and Source" in texts
-        assert "Select" not in texts
-        actions = empty[-1]
-        assert [o.label for o in actions] == [
-            "New dashboard",
-            "Import a file",
-            f"Browse {len(app._component_entries)} components",
-        ]
+        empty = _section(launcher, "flowdash-launcher-empty")
+        assert empty[0].object == "Nothing here yet"
+        steps = empty[2]
+        assert [step[1].label for step in steps] == ["New dashboard", "New report"]
+        assert steps[0][1].variant == "contained"
         assert _section(launcher, "flowdash-launcher-components") is None
         assert _section(launcher, "flowdash-launcher-pages") is not None
+        # The toolbar stays, so New is in the same place before and after.
+        assert "flowdash-browse-toolbar" in launcher._layout[0].css_classes
+
+    async def test_first_run_offers_ask_with_the_ask_home(self, app, location):
+        app.home = "explore"
+        app._load_page_layout = lambda: None
+        launcher = app._build_launcher()
+        steps = _section(launcher, "flowdash-launcher-empty")[2]
+        assert [step[1].label for step in steps] == ["Go to Ask", "New dashboard", "New report"]
+        steps[0][1].clicks += 1
+        assert app._home_choice() == "ask"
+
+    async def test_first_run_lists_the_templates(self, app):
+        launcher = app._build_launcher()
+        empty = _section(launcher, "flowdash-launcher-empty")
+        assert empty[3].object == "Or start from a template"
+        cards = list(empty[4])
+        assert cards and all("flowdash-template-card" in c.css_classes for c in cards)
+        cards[0][0].clicks += 1
+        assert app._dialog.open is True
+        assert app._template_picker.visible is True
+        assert app._template_picker.template is not None
 
     async def test_new_dashboard_opens_create_dialog(self, app):
         launcher = app._build_launcher()
-        launcher._new_button.clicks += 1
+        _click(launcher._new_menu, "Dashboard")
         assert app._dialog.open is True
+        assert app._dialog.title == "Create dashboard"
         assert app._dialog_context == {"action": "create"}
+        assert app._template_picker.visible is False
+
+    async def test_new_report_opens_create_dialog(self, app):
+        launcher = app._build_launcher()
+        _click(launcher._new_menu, "Report")
+        assert app._dialog.open is True
+        assert app._dialog.title == "Create report"
+        assert app._dialog_context == {"action": "create", "kind": "report"}
+        assert app._template_picker.visible is False
+
+    async def test_new_menu(self, app):
+        launcher = app._build_launcher()
+        assert _labels(launcher._new_menu.items) == [
+            "Dashboard",
+            "Report",
+            "---",
+            "From a template",
+            "Import a file",
+        ]
+        _click(launcher._new_menu, "From a template")
+        assert app._dialog.open is True
+        assert app._template_picker.visible is True
+        _click(launcher._new_menu, "Import a file")
+        assert launcher._import_dialog.open is True
 
     async def test_first_dashboard_replaces_empty_state(self, app):
         launcher = app._build_launcher()
@@ -623,29 +690,29 @@ class TestDuplicate:
     async def test_duplicate_from_card(self, app):
         source = _dashboard(app, "Sales", items=["Analytics/chart"])
         launcher = app._build_launcher()
-        _click(launcher._menus[source.dashboard_id], "Duplicate")
-        (copy,) = [m for m in app.store.list_dashboards(app._user_id) if m.title == "Sales copy"]
+        _click(launcher._menus[source.asset_id], "Duplicate")
+        (copy,) = [m for m in app.store.list_assets(app._user_id) if m.title == "Sales copy"]
         assert copy.items == source.items
         assert sorted(_card_titles(launcher)) == ["Sales", "Sales copy"]
 
     async def test_duplicate_twice_numbers_the_copy(self, app):
         source = _dashboard(app, "Sales")
-        app._duplicate_dashboard(source.dashboard_id)
-        app._duplicate_dashboard(source.dashboard_id)
-        titles = sorted(m.title for m in app.store.list_dashboards(app._user_id))
+        app._duplicate_dashboard(source.asset_id)
+        app._duplicate_dashboard(source.asset_id)
+        titles = sorted(m.title for m in app.store.list_assets(app._user_id))
         assert titles == ["Sales", "Sales copy", "Sales copy 2"]
 
     async def test_viewer_duplicates_into_own_unshared_dashboard(self, app):
         source = _dashboard(app, "Theirs", owner="maya")
-        copy = app._duplicate_dashboard(source.dashboard_id)
+        copy = app._duplicate_dashboard(source.asset_id)
         assert copy.user_id == app._user_id
         assert copy.permission == Permission()
 
     async def test_duplicate_inaccessible_dashboard_is_refused(self, app):
         source = _dashboard(app, "Private", owner="maya")
-        app.store.set_permission(source.dashboard_id, Permission.from_spec(allow_users=["x"]))
-        assert app._duplicate_dashboard(source.dashboard_id) is None
-        assert app.store.list_dashboards(app._user_id) == []
+        app.store.set_permission(source.asset_id, Permission.from_spec(allow_users=["x"]))
+        assert app._duplicate_dashboard(source.asset_id) is None
+        assert app.store.list_assets(app._user_id) == []
 
     async def test_store_failure_is_reported(self, app):
         source = _dashboard(app, "Sales")
@@ -653,51 +720,49 @@ class TestDuplicate:
         app._notify = lambda severity, message, duration=3000: messages.append(message)
 
         def refuse(user_id, title):
-            raise DashboardStoreError("Quota reached.")
+            raise AssetStoreError("Quota reached.")
 
-        app.store.create_dashboard = refuse
-        assert app._duplicate_dashboard(source.dashboard_id) is None
+        app.store.create_asset = refuse
+        assert app._duplicate_dashboard(source.asset_id) is None
         assert messages == ["Quota reached."]
 
     async def test_duplicate_from_nav_drawer(self, app):
         source = _dashboard(app, "Sales")
         app._refresh_sidebar_dashboards()
         app._on_nav_menu_action(
-            "Duplicate", {"label": "Sales", "path": f"{DASH_ROUTE_PREFIX}{source.dashboard_id}"}
+            "Duplicate", {"label": "Sales", "path": f"{ASSET_ROUTE_PREFIX}{source.asset_id}"}
         )
-        assert any(m.title == "Sales copy" for m in app.store.list_dashboards(app._user_id))
+        assert any(m.title == "Sales copy" for m in app.store.list_assets(app._user_id))
 
 
 class TestDownload:
     async def test_download_sends_the_editor_export(self, app):
         source = _dashboard(app, "Sales Q3/Q4", items=["Analytics/chart"])
-        _click(app._build_launcher()._menus[source.dashboard_id], "Download as file")
+        _click(app._build_launcher()._menus[source.asset_id], "Download as file")
         downloader = app._downloader
         assert downloader in app._page_dialogs
         assert downloader.filename == "Sales_Q3_Q4.json"
         assert downloader.data is not None
         payload = json.loads(downloader.callback().getvalue())
-        stored = app.store.load_dashboard(app._user_id, source.dashboard_id)
+        stored = app.store.load_asset(app._user_id, source.asset_id)
         assert payload == export_model(stored)
-        assert "dashboard_id" not in payload
+        assert "asset_id" not in payload
         assert payload["items"][0]["component_id"] == "Analytics/chart"
 
     async def test_download_inaccessible_dashboard_is_refused(self, app):
         source = _dashboard(app, "Private", owner="maya")
-        app.store.set_permission(source.dashboard_id, Permission.from_spec(allow_users=["x"]))
-        assert app._download_dashboard(source.dashboard_id) is False
+        app.store.set_permission(source.asset_id, Permission.from_spec(allow_users=["x"]))
+        assert app._download_dashboard(source.asset_id) is False
         assert app._downloader.data is None
 
 
 class TestImport:
     def _export(self, title="Imported", items=("Analytics/chart",)):
-        model = DashboardModel(
-            dashboard_id="x",
+        model = AssetModel(
+            asset_id="x",
             user_id="someone",
             title=title,
-            items=[
-                DashboardItem(instance_id=f"n{i}", component_id=c) for i, c in enumerate(items)
-            ],
+            items=[AssetItem(instance_id=f"n{i}", component_id=c) for i, c in enumerate(items)],
         )
         return json.dumps(export_model(model)).encode()
 
@@ -705,17 +770,17 @@ class TestImport:
         app._load_page_layout = lambda: None
         launcher = app._build_launcher()
         launcher._import_input.param.update(filename="sales.json", value=self._export())
-        (model,) = app.store.list_dashboards(app._user_id)
+        (model,) = app.store.list_assets(app._user_id)
         assert model.title == "Imported"
         assert [item.component_id for item in model.items] == ["Analytics/chart"]
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert launcher._import_input.value is None
 
     async def test_import_keeps_titles_unique(self, app):
         _dashboard(app, "Imported")
         app._load_page_layout = lambda: None
         app._import_dashboard_file("x.json", self._export())
-        titles = sorted(m.title for m in app.store.list_dashboards(app._user_id))
+        titles = sorted(m.title for m in app.store.list_assets(app._user_id))
         assert titles == ["Imported", "Imported 2"]
 
     async def test_invalid_file_is_reported(self, app):
@@ -723,12 +788,12 @@ class TestImport:
         app._notify = lambda severity, message, duration=3000: messages.append(message)
         assert app._import_dashboard_file("notes.json", b"not json") is None
         assert messages and messages[0].startswith("Could not import notes.json: Not valid JSON")
-        assert app.store.list_dashboards(app._user_id) == []
+        assert app.store.list_assets(app._user_id) == []
 
 
 def _card_html(launcher):
     cards = launcher._cards[0]
-    return "".join(card[0].object.object for card in cards)
+    return "".join(card[0].object.object for card in cards if isinstance(card, pmui.Paper))
 
 
 def _section(launcher, css_class):

@@ -15,7 +15,7 @@ from pydantic_ai import Agent
 from pydantic_ai.messages import ModelRequest, UserPromptPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.highlight import TILE_CLASSES
 from panel_flowdash.app import FlowDashApp
@@ -67,13 +67,13 @@ def _serve(page, *, width=1400, scheme="light", tiles=4, prompts=None, name="mem
     """Serve a dashboard of *tiles* tall panels, whose Explore agent answers with a tile of its own."""
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": 844 if width == PHONE else 900})
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id=f"panel_{i}", component_id="Test/panel", x=0, y=200 * i)
+        AssetItem(instance_id=f"panel_{i}", component_id="Test/panel", x=0, y=200 * i)
         for i in range(tiles)
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     explore = Agent(
         scripted(("add_node", {"component": "Test/answer", "name": name})),
         deps_type=FlowDashDeps,
@@ -94,7 +94,7 @@ def _serve(page, *, width=1400, scheme="light", tiles=4, prompts=None, name="mem
         return app
 
     serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps

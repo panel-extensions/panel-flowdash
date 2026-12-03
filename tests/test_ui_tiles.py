@@ -11,7 +11,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.agent.preview import node_health, output_failures, preview_editor, sample_value
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.failure_overlay import (
@@ -217,10 +217,10 @@ class TestTileFrame:
         )
         assert editor.settings.tile_cards is False
         assert not editor.dirty
-        editor.load_model(DashboardModel(dashboard_id="a", user_id="u", title="A"))
+        editor.load_model(AssetModel(asset_id="a", user_id="u", title="A"))
         assert editor.settings.tile_cards is False
         editor.load_model(
-            DashboardModel(dashboard_id="b", user_id="u", title="B", settings={"tile_cards": True})
+            AssetModel(asset_id="b", user_id="u", title="B", settings={"tile_cards": True})
         )
         assert editor.settings.tile_cards is True
 
@@ -279,11 +279,11 @@ class TestTileFrame:
     def test_title_falls_back_to_the_nodes_name(self):
         editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d",
+            AssetModel(
+                asset_id="d",
                 user_id="u",
                 title="D",
-                items=[DashboardItem(instance_id="busiest_routes", component_id="Test/source")],
+                items=[AssetItem(instance_id="busiest_routes", component_id="Test/source")],
                 settings={"tile_titles": True},
             )
         )
@@ -392,11 +392,11 @@ class TestTileFrame:
             authorize_component=lambda entry: False,
         )
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d",
+            AssetModel(
+                asset_id="d",
                 user_id="u",
                 title="D",
-                items=[DashboardItem(instance_id="s1", component_id="Test/source")],
+                items=[AssetItem(instance_id="s1", component_id="Test/source")],
             )
         )
         (tile,) = _view_tiles(editor).values()

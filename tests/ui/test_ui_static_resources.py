@@ -38,7 +38,7 @@ def _serve(page, suffix):
 
     responses = []
     page.on("response", lambda response: responses.append(response))
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix.format(dash=dash))
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix.format(dash=dash))
     return dash, responses
 
 
@@ -53,7 +53,7 @@ def _extension_requests(responses):
 
 
 def test_a_dashboard_route_loads_its_resources_from_the_root(page):
-    _, responses = _serve(page, "/dash/{dash}")
+    _, responses = _serve(page, "/asset/{dash}")
     expect(page.locator(".flowdash-tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
     _extension_requests(responses)
@@ -64,7 +64,7 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
     raises=AssertionError,
     reason=(
         "A dashboard opened from home requests some stylesheets relative to the new "
-        "route, e.g. /dash/static/extensions/..., with Panel 1.11.1; the cause is not "
+        "route, e.g. /asset/static/extensions/..., with Panel 1.11.1; the cause is not "
         "narrowed down yet. `flowdash serve` answers them with a catch-all static "
         "route; drop that route once this passes"
     ),
@@ -74,7 +74,7 @@ def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):
     page.get_by_role("button", name="Browse", exact=True).click()
     page.get_by_text(TITLE, exact=True).first.click()
     opened = len(responses)
-    wait_until(lambda: page.evaluate("location.pathname") == f"/dash/{dash}", page, timeout=10000)
+    wait_until(lambda: page.evaluate("location.pathname") == f"/asset/{dash}", page, timeout=10000)
     expect(page.locator(".flowdash-tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
     # The dashboard's own stylesheets are requested after the route changed.

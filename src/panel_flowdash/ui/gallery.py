@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import pathlib
 import typing as t
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from html import escape
@@ -15,9 +15,10 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
-from panel_flowdash.dashboard_store import DashboardModel
 from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
 
@@ -43,10 +44,11 @@ ROLE_NAMES = {
     "other": "Component",
 }
 
-_NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "dashboard_id": None}
+_NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "asset_id": None}
+_NEW_REPORT = {"label": "New report", "icon": "note_add", "asset_id": None, "kind": REPORT_KIND}
 
 # The dashboard routes' prefix; not imported from the app, which imports this module.
-_DASH_ROUTE_PREFIX = "/dash/"
+_ASSET_ROUTE_PREFIX = "/asset/"
 
 _ICON_CSS = """
 .mi {
@@ -233,14 +235,15 @@ class GalleryPort:
 
 @dataclass(frozen=True)
 class DashboardRef:
-    """A dashboard a component is placed in."""
+    """A dashboard or report a component is placed in."""
 
-    dashboard_id: str
+    asset_id: str
     title: str
+    kind: str = DASHBOARD_KIND
 
     @property
     def path(self) -> str:
-        return f"{_DASH_ROUTE_PREFIX}{self.dashboard_id}"
+        return f"{_ASSET_ROUTE_PREFIX}{self.asset_id}"
 
 
 @dataclass(frozen=True)
@@ -272,10 +275,10 @@ class GalleryEntry:
     @property
     def usage(self) -> str:
         """The usage line of a card, e.g. "In 3 dashboards" or "Built in"."""
-        count = len(self.used_in)
+        places = _places(self.used_in)
         if self.builtin:
-            return "Built in" if not count else f"Built in, in {_dashboards(count)}"
-        return f"In {_dashboards(count)}" if count else "Not used yet"
+            return f"Built in, in {places}" if places else "Built in"
+        return f"In {places}" if places else "Not used yet"
 
     def input_types(self) -> set[str]:
         return {normalize_port_type(p.type) for p in self.inputs if p.type} - {None}
@@ -303,8 +306,16 @@ class GalleryEntry:
         return all(word in haystack for word in words)
 
 
-def _dashboards(count: int) -> str:
-    return f"{count} dashboard{'' if count == 1 else 's'}"
+def _places(refs: Sequence[DashboardRef]) -> str:
+    """Count *refs* by kind, e.g. "2 dashboards and 1 report", or "" for none."""
+    reports = sum(ref.kind == REPORT_KIND for ref in refs)
+    dashboards = len(refs) - reports
+    counts = [
+        f"{n} {noun}{'' if n == 1 else 's'}"
+        for n, noun in ((dashboards, "dashboard"), (reports, "report"))
+        if n
+    ]
+    return " and ".join(counts)
 
 
 def _ports(spec: ComponentSpec | None, entry: RegistryEntry):
@@ -372,7 +383,7 @@ def gallery_entry(
 
 
 def usage_index(
-    dashboards: Iterable[DashboardModel], entries: Mapping[str, RegistryEntry]
+    dashboards: Iterable[AssetModel], entries: Mapping[str, RegistryEntry]
 ) -> dict[str, list[DashboardRef]]:
     """Map component ids to the dashboards placing them, from the stored models alone.
 
@@ -381,7 +392,7 @@ def usage_index(
     aliases = {alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases}
     usage: dict[str, list[DashboardRef]] = {}
     for model in dashboards:
-        ref = DashboardRef(model.dashboard_id, model.title)
+        ref = DashboardRef(model.asset_id, model.title, model.kind)
         for cid in dict.fromkeys(aliases.get(i.component_id, i.component_id) for i in model.items):
             usage.setdefault(cid, []).append(ref)
     return usage
@@ -461,7 +472,7 @@ class ComponentGallery(Viewer):
         self._app = app
         self._entries: dict[str, GalleryEntry] = {}
         self._cards: dict[str, pmui.Paper] = {}
-        self._editable: list[DashboardModel] = []
+        self._editable: list[AssetModel] = []
 
         self.search = pmui.TextInput(
             placeholder="Search by name, description, tag or port",
@@ -530,7 +541,7 @@ class ComponentGallery(Viewer):
         )
         self.close_button.on_click(lambda _event: self.param.update(selected=None))
         self.add_menu = pmui.MenuButton(
-            label="Add to dashboard",
+            label="Add to…",
             icon="add",
             variant="contained",
             margin=0,
@@ -605,7 +616,13 @@ class ComponentGallery(Viewer):
         """Rebuild the entries and cards from the registry and one dashboard listing."""
         app = self._app
         usable = self._usable()
-        dashboards = app.store.list_accessible(app._identity, default_allow=app._default_allow())
+        dashboards = [
+            d
+            for d in app.store.list_accessible(
+                app._identity, default_allow=app._default_allow(), kind=None
+            )
+            if d.kind in (DASHBOARD_KIND, REPORT_KIND)
+        ]
         self._editable = [d for d in dashboards if app._can_edit_dashboard(d)]
         usage = usage_index(dashboards, usable)
         specs = app._editor._component_specs
@@ -750,17 +767,26 @@ class ComponentGallery(Viewer):
             if entry is None:
                 self.detail.visible = False
                 return
+            dashboards = [d for d in self._editable if d.kind != REPORT_KIND]
+            reports = [d for d in self._editable if d.kind == REPORT_KIND]
             self.add_menu.items = [
                 *(
-                    {"label": d.title, "icon": "dashboard", "dashboard_id": d.dashboard_id}
-                    for d in self._editable
+                    {"label": d.title, "icon": "dashboard", "asset_id": d.asset_id}
+                    for d in dashboards
                 ),
-                *([None] if self._editable else []),
+                *([None] if dashboards else []),
+                *({"label": d.title, "icon": "article", "asset_id": d.asset_id} for d in reports),
+                *([None] if reports else []),
                 dict(_NEW_DASHBOARD),
+                dict(_NEW_REPORT),
             ]
             self.page_button.visible = entry.page_path is not None
             self.used_in.items = [
-                {"label": ref.title, "icon": "space_dashboard", "path": ref.path}
+                {
+                    "label": ref.title,
+                    "icon": "article" if ref.kind == REPORT_KIND else "space_dashboard",
+                    "path": ref.path,
+                }
                 for ref in entry.used_in
             ]
             self._detail_body.objects = [
@@ -831,7 +857,7 @@ class ComponentGallery(Viewer):
         return self._section(
             "Used in",
             pmui.Typography(
-                "Not used in any dashboard you can open yet.",
+                "Not used in any dashboard or report you can open yet.",
                 variant="body2",
                 margin=0,
                 sx={"color": "text.secondary"},
@@ -854,56 +880,74 @@ class ComponentGallery(Viewer):
     def _on_add(self, item: dict):
         if not isinstance(item, dict) or self.selected is None:
             return
-        pn.state.execute(partial(self.add_to_dashboard, self.selected, item.get("dashboard_id")))
+        pn.state.execute(
+            partial(
+                self.add_to_dashboard,
+                self.selected,
+                item.get("asset_id"),
+                kind=item.get("kind", DASHBOARD_KIND),
+            )
+        )
 
-    def _new_dashboard_title(self, entry: GalleryEntry) -> str:
-        app = self._app
-        base = f"{entry.title} dashboard"
-        title, n = base, 1
-        while app.store.title_exists(app._user_id, title):
-            n += 1
-            title = f"{base} {n}"
-        return title
+    def _new_dashboard_title(self, entry: GalleryEntry, kind: str = DASHBOARD_KIND) -> str:
+        noun = "report" if kind == REPORT_KIND else "dashboard"
+        return unique_title(self._app.store, self._app._user_id, f"{entry.title} {noun}", kind)
 
     # Locked for the same reason as FlowDashApp._load_page_layout.
     @pn.io.with_lock
-    async def add_to_dashboard(self, component_id: str, dashboard_id: str | None = None):
-        """Open a dashboard in the editor with *component_id* placed on it.
+    async def add_to_dashboard(
+        self, component_id: str, asset_id: str | None = None, *, kind: str = DASHBOARD_KIND
+    ):
+        """Open a dashboard or report in the editor with *component_id* placed on it.
 
-        Without *dashboard_id* a new dashboard named after the component is
-        created first. The placement is left unsaved, like any edit. Returns
-        the new instance id, or None if nothing was placed.
+        Without *asset_id* a new dashboard, or report with *kind*, named
+        after the component is created first. On a report the component is
+        shown as a block at its end. The placement is left unsaved, like any
+        edit. Returns the new instance id, or None if nothing was placed.
         """
         app = self._app
         entry = self._entries.get(component_id)
         if entry is None:
             return None
-        if dashboard_id is None:
+        if asset_id is None and kind == REPORT_KIND:
+            try:
+                created = app.store.create_asset(
+                    app._user_id, self._new_dashboard_title(entry, REPORT_KIND), kind=REPORT_KIND
+                )
+            except Exception as exc:
+                app._notify_store_failure("create", exc)
+                return None
+            app._refresh_sidebar_dashboards()
+            asset_id = created.asset_id
+        if asset_id is None:
             # The component goes on it, so it is no blank dashboard to start with a question.
             if not app._create_new_dashboard(self._new_dashboard_title(entry), ask=False):
                 return None
         else:
             if pn.state.location is not None:
                 pn.state.location.param.update(
-                    pathname=f"{_DASH_ROUTE_PREFIX}{dashboard_id}", search="?edit=true"
+                    pathname=f"{_ASSET_ROUTE_PREFIX}{asset_id}", search="?edit=true"
                 )
             generation = app._begin_navigation()
             await app._run_navigation_task(
-                app._load_dashboard(dashboard_id, edit=True, generation=generation)
+                app._load_dashboard(asset_id, edit=True, generation=generation)
             )
             current = app._current_dashboard
             if (
                 not app._is_current_navigation(generation)
                 or current is None
-                or current.dashboard_id != dashboard_id
+                or current.asset_id != asset_id
             ):
                 return None
         editor = app._editor
         if not editor.editable or editor.read_only:
-            app._notify("error", "You cannot edit this dashboard.", duration=4000)
+            noun = "report" if editor.is_report else "dashboard"
+            app._notify("error", f"You cannot edit this {noun}.", duration=4000)
             return None
         try:
             instance_id = editor.add_component(component_id)
+            if editor.is_report:
+                editor.show_in_report(instance_id)
         except (KeyError, PermissionError, ValueError) as exc:
             app._notify("error", error_text(exc).strip("'\""), duration=5000)
             return None

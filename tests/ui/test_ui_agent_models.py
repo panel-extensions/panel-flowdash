@@ -1,5 +1,6 @@
 """UI tests of the assistant's model picker."""
 
+import getpass
 import re
 
 import pytest
@@ -14,6 +15,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+from panel_flowdash.project import PROJECT_FILE
 
 from .test_ui_shell import _serve_app, _store_with
 from .util import ask_button, open_assistant
@@ -38,7 +40,7 @@ def _open(page, **params):
     store, (dash,) = _store_with("Plant")
     apps = []
     agent = Agent(answering("fast-model"), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, **params)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, **params)
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     return apps
@@ -59,7 +61,7 @@ def test_one_model_is_named_without_a_picker(page):
 def test_one_labelled_model_shows_its_id_in_a_tooltip(page):
     store, (dash,) = _store_with("Plant")
     models = [ModelChoice("test", label="Fast")]
-    _serve_app(page, store, f"/dash/{dash}", agent=True, agent_models=models)
+    _serve_app(page, store, f"/asset/{dash}", agent=True, agent_models=models)
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     label = page.locator(".pa-model-fixed")
@@ -160,7 +162,7 @@ def test_a_viewer_without_the_assistant_sees_no_picker(page):
     _serve_app(
         page,
         store,
-        f"/dash/{dash}",
+        f"/asset/{dash}",
         agent=agent,
         agent_models=MODELS,
         agent_authorize=lambda _: False,
@@ -178,7 +180,7 @@ def test_explore_offers_the_same_models_and_shares_the_pick(page):
     store, (dash,) = _store_with("Plant")
     apps = []
     agent = Agent(answering("fast-model"), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, agent_models=MODELS)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, agent_models=MODELS)
     page.get_by_text("note tile").first.wait_for()
     ask_button(page).click()
     explore = page.locator(".flowdash-explore")
@@ -196,3 +198,21 @@ def test_explore_offers_the_same_models_and_shares_the_pick(page):
     # In edit mode Ask is the drawer, which has the same pick.
     open_assistant(page)
     expect(page.get_by_role("button", name="Model: Deep")).to_be_visible()
+
+
+def test_an_admin_reaches_the_ai_settings_from_the_model_menu(page, tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+    store, (dash,) = _store_with("Plant")
+    models = [ModelChoice("test", label="Fast"), "bogus:x"]
+    _serve_app(
+        page, store, f"/asset/{dash}", project_dir=tmp_path, agent=True, agent_models=models
+    )
+    page.get_by_text("note tile").first.wait_for()
+    open_assistant(page)
+    page.get_by_role("button", name="Model: Fast").click()
+    listbox = page.get_by_role("listbox", name="Model")
+    expect(listbox.get_by_role("option", name=re.compile("^bogus:x"))).to_have_attribute(
+        "aria-disabled", "true"
+    )
+    page.get_by_role("button", name="Manage models in Admin").click()
+    wait_until(lambda: page.evaluate("location.pathname") == "/admin/ai", page)

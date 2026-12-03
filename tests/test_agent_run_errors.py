@@ -10,7 +10,7 @@ from panel_agents import ModelCallCard
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.session import AgentSession
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
@@ -42,10 +42,10 @@ def no_model(monkeypatch):
 
 @pytest.mark.parametrize("on_dashboard", [False, True])
 async def test_a_failed_request_shows_in_the_chat_and_the_log(monkeypatch, caplog, on_dashboard):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     app = _app(store, monkeypatch)
     if on_dashboard:
-        app._load_dashboard_sync(store.create_dashboard("alice", "Live").dashboard_id)
+        app._load_dashboard_sync(store.create_asset("alice", "Live").asset_id)
     session = AgentSession(app, _refusing_agent())
 
     with caplog.at_level(logging.ERROR):

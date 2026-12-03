@@ -9,7 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.auth import resolve_identity
 
@@ -56,18 +56,18 @@ def _agent():
 
 
 def _store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id=f"n{i}", component_id="Test/note", x=0, y=0) for i in range(3)
+        AssetItem(instance_id=f"n{i}", component_id="Test/note", x=0, y=0) for i in range(3)
     ]
     model.tile_layout = [
         {"instance_id": "n0", "index": 0, "width": 50, "height": 200, "visible": True},
         {"instance_id": "n1", "index": 1, "width": 50, "height": 200, "visible": True},
         {"instance_id": "n2", "index": 2, "width": 100, "height": 200, "visible": True},
     ]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def _settled_state(page):
@@ -87,7 +87,7 @@ def _settled_state(page):
 def test_tiles_keep_the_same_spacing_from_ask_as_from_the_rail(page, width):
     page.set_viewport_size({"width": width, "height": 900})
     store, dash = _store()
-    _serve_app(page, store, f"/dash/{dash}", agent=_agent())
+    _serve_app(page, store, f"/asset/{dash}", agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
     state = _settled_state(page)
@@ -112,7 +112,7 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     page.set_viewport_size({"width": 1440, "height": 900})
     store, dash = _store()
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
     page.get_by_text("note tile").first.wait_for()
     viewed = _settled_state(page)
 

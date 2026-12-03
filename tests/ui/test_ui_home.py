@@ -13,17 +13,17 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DataAction, DataChip, MemoryDashboardStore, register
+from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import CHAT_KIND
 from panel_flowdash.home import chat_scope
 
-from .util import serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -74,8 +74,8 @@ def _serve(page, store, **params):
 
 
 def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(
         page,
         store,
@@ -101,13 +101,14 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     composer.fill("How many turbines are there?")
     composer.press("Enter")
 
-    wait_until(lambda: urlparse(page.url).path.startswith("/dash/"), page, timeout=10000)
-    (chat,) = store.list_dashboards(resolve_identity().user, CHAT_KIND)
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    (chat,) = store.list_assets(resolve_identity().user, CHAT_KIND)
     assert chat.title == "How many turbines are there?"
-    assert [c.id for c in chat_scope(store._load_any(chat.dashboard_id))] == ["duckdb:turbines"]
-    assert urlparse(page.url).path == f"/dash/{chat.dashboard_id}"
+    assert [c.id for c in chat_scope(store._load_any(chat.asset_id))] == ["duckdb:turbines"]
+    assert urlparse(page.url).path == f"/asset/{chat.asset_id}"
     explore = page.locator(".flowdash-explore")
-    expect(explore).to_be_visible()
+    # The new chat loads like any dashboard once the route has changed.
+    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(explore.get_by_text("How many turbines are there?")).to_be_visible(timeout=10000)
     expect(explore.get_by_text("There are 12 turbines.")).to_be_visible(timeout=10000)
 
@@ -116,8 +117,8 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
 
 
 def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
@@ -131,11 +132,13 @@ def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
     wait_until(lambda: ledger.preference(resolve_identity().user, "home") == "browse", page)
 
     page.reload()
+    wait_for_page(page)
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
     for route in ("/browse", "/dashboards"):
         page.goto(urlparse(page.url)._replace(path=route).geturl())
+        wait_for_page(page)
         expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
         expect(page.locator(".flowdash-home-switch")).to_have_count(0)
 
@@ -148,7 +151,7 @@ async def _suggest_slowly(chips):
 def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, ledger):
     _serve(
         page,
-        MemoryDashboardStore(),
+        MemoryAssetStore(),
         data_chips=lambda _i: CHIPS,
         suggest_questions=_suggest_slowly,
     )
@@ -174,8 +177,8 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
             release.wait(10)
         return [f"Sync about {chip.label}?" for chip in chips] or ["Sync about everything?"]
 
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
 
     suggestions = page.locator(".flowdash-home-suggestions")
@@ -191,3 +194,165 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
     expect(suggestions).to_have_css("opacity", "1")
+
+
+def _suggest_with_columns(_chips):
+    return [
+        {"text": "Which manufacturers built the most turbines?", "columns": ["t_manu"]},
+        {"text": "How has capacity changed by year?", "columns": ["p_year", "t_cap"]},
+    ]
+
+
+def _landing(page, store, **params):
+    _serve(
+        page,
+        store,
+        data_chips=lambda _i: [
+            DataChip("turbines", "turbines", detail="2 tables"),
+            DataChip("windfarm", "windfarm", detail="1 table"),
+        ],
+        suggest_questions=_suggest_with_columns,
+        data_overview=lambda _i: "turbines: 72,357 rows",
+        agent_models=["test", "openai:b"],
+        **params,
+    )
+
+
+def _selected_colours(page) -> tuple[str, str]:
+    return page.locator(".flowdash-home-switch .Mui-selected").evaluate(
+        "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]"
+    )
+
+
+def _luminance(colour: str) -> float:
+    channels = [int(c) / 255 for c in re.findall(r"\d+", colour)[:3]]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(a: str, b: str) -> float:
+    high, low = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    store = MemoryAssetStore()
+    store.create_asset(
+        resolve_identity().user, "Which states have the most turbines?", kind=CHAT_KIND
+    )
+    _landing(page, store)
+
+    expect(page.get_by_text("What do you want to know?")).to_be_visible()
+    composer = page.locator(".flowdash-home-composer")
+    expect(composer.get_by_text("turbines · 2 tables")).to_be_visible()
+    expect(composer.get_by_text("windfarm · 1 table")).to_be_visible()
+    expect(composer.get_by_role("button", name=re.compile("^Model:"))).to_be_visible()
+
+    suggestions = page.locator(".flowdash-home-suggestions")
+    card = suggestions.get_by_role("button", name=re.compile("most turbines"))
+    expect(card).to_be_visible()
+    expect(card.get_by_text("t_manu")).to_be_visible()
+    expect(suggestions.get_by_text("p_year · t_cap")).to_be_visible()
+
+    expect(page.locator(".flowdash-home-recent").get_by_text("Which states have")).to_be_visible()
+    expect(
+        page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
+    ).to_be_visible()
+
+    white = "rgb(255, 255, 255)"
+    background, colour = _selected_colours(page)
+    assert (background == white) == (scheme == "light"), background
+    assert _contrast(background, colour) >= 3, (background, colour)
+
+    card.click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+def test_on_a_phone_the_composer_wraps_and_your_data_is_left_out(page, ledger):
+    _landing(page, MemoryAssetStore())
+    expect(
+        page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
+    ).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    composer = page.locator(".flowdash-home-composer")
+    chip = composer.get_by_text("windfarm · 1 table")
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    expect(chip).to_be_visible()
+    expect(page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")).to_be_hidden()
+    wait_until(
+        lambda: (
+            picker.bounding_box()["y"] > chip.bounding_box()["y"] + chip.bounding_box()["height"]
+        ),
+        page,
+    )
+    box = composer.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+def _no_model(page, store):
+    routes = FlowDashApp.build_routes(
+        registry=normalize_components(COMPONENTS),
+        store=store,
+        notifications=False,
+        home="explore",
+        explore_agent=False,
+        data_chips=lambda _identity: CHIPS,
+        suggest_questions=_suggest,
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes)
+
+
+def test_without_a_model_earlier_chats_are_listed_to_reread(page, ledger):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(
+        resolve_identity().user, "Which manufacturers built the most?", kind=CHAT_KIND
+    )
+    _no_model(page, store)
+
+    cards = page.locator(".flowdash-dashboard-card")
+    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    switch = page.locator(".flowdash-home-switch")
+    switch.get_by_role("button", name="Ask").click()
+
+    earlier = page.locator(".flowdash-home-earlier-chats")
+    expect(
+        earlier.get_by_text("Asking is off until an admin sets up a model.", exact=False)
+    ).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    expect(page.locator(".flowdash-home-suggestions")).to_have_count(0)
+    expect(page.locator(".flowdash-home-setup")).to_be_hidden()
+    earlier.get_by_text("Which manufacturers built the most?").click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, ledger):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    _no_model(page, store)
+
+    expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
+    expect(page.locator(".flowdash-home-switch")).to_be_hidden()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    nav = page.get_by_role("navigation")
+    expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="Chats", exact=True)).to_have_count(0)
+
+
+def test_without_a_model_an_admin_is_offered_to_set_one_up(page, ledger, monkeypatch):
+    monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
+    monkeypatch.setattr(FlowDashApp, "_project_is_new", lambda self: False)
+    _no_model(page, MemoryAssetStore())
+
+    switch = page.locator(".flowdash-home-switch")
+    expect(switch).to_be_visible()
+    switch.get_by_role("button", name="Ask").click()
+    setup = page.locator(".flowdash-home-setup")
+    expect(setup.get_by_text("Set up a model to start asking")).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    setup.get_by_role("button", name="Set up a model").click()
+    wait_until(lambda: urlparse(page.url).path == "/admin/ai", page, timeout=10000)

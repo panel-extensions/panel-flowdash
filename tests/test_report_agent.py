@@ -12,7 +12,7 @@ pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import REPORT_TOOLS, DashboardOps, OperationError, tools
 from panel_flowdash.agent.assistant import INSTRUCTIONS
 from panel_flowdash.agent.ops import read_revision
@@ -320,7 +320,7 @@ class TestRunPending:
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 @pytest.fixture
@@ -543,8 +543,8 @@ class TestFenced:
 
 
 async def test_the_run_button_asks_the_assistant_as_the_questions_request(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(
         scripted(
             ("add_node", {"component": "T/doubler", "name": "twice"}),
@@ -554,7 +554,7 @@ async def test_the_run_button_asks_the_assistant_as_the_questions_request(monkey
         toolsets=[dashboard_toolset()],
     )
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
     editor = app._editor
     assert editor.run_pending == session.run_pending
@@ -579,11 +579,11 @@ async def test_the_run_button_asks_the_assistant_as_the_questions_request(monkey
 
 
 async def test_running_a_question_twice_asks_once(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     session, editor = app._agent_session, app._editor
     sent = []
     release = asyncio.Event()
@@ -620,7 +620,7 @@ def test_the_apps_report_hooks_reach_the_sessions_ops(monkeypatch):
         return "catalogue"
 
     app = _app(
-        MemoryDashboardStore(),
+        MemoryAssetStore(),
         monkeypatch,
         agent_placeholder_hint=hint,
         agent_report_context=context,

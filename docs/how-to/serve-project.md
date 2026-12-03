@@ -16,7 +16,7 @@ This:
 1. Adds `my_project/` to `sys.path` (unless it is served with `--package`)
 2. Scans subdirectories for modules with `@register`-decorated `app` exports
 3. Builds the component registry and specs
-4. Creates a `DashboardStore` at `my_project/dashboards.db`
+4. Creates an `AssetStore` at `my_project/assets.db`
 5. Serves the app on `http://0.0.0.0:5006`
 
 The landing page lists the saved dashboards you can open as cards, each with a
@@ -47,7 +47,7 @@ flowdash serve <directory> [options]
 | `--nav-variant` | `rail` | How navigation is rendered: `rail`, `left`, `right` or `menubar`. See [Navigation](#navigation). |
 | `--package` | none | Serve the project as this importable package, naming modules `<package>.<Section>.<name>` instead of adding the directory to `sys.path`. See [Serving a package](#serving-a-package). |
 | `--project` | `flowdash.yaml` | The project file whose sections configure the app. Without it FlowDash reads `flowdash.yaml` in the project directory. See [Project File](../reference/project-file.md). |
-| `--db-path` | `<dir>/dashboards.db` | Path to the SQLite database. Conflicts with a `store` defined in the project. |
+| `--db-path` | `<dir>/assets.db` | Path to the SQLite database. Conflicts with a `store` defined in the project. |
 | `--warm` | off | Import all modules at startup instead of lazily on first visit. |
 | `--dev` | off | Enable autoreload for development. |
 | `--admin` | off | Enable the Panel admin interface. |
@@ -95,16 +95,16 @@ flowdash serve my_project/ --db-path /var/data/flowdash.db
 ## Custom dashboard store
 
 To keep dashboards somewhere other than SQLite, define `store` in the project's
-`__init__.py`. It can be any `BaseDashboardStore`, such as a folder of JSON
+`__init__.py`. It can be any `BaseAssetStore`, such as a folder of JSON
 files that lives with the project:
 
 ```python
 # my_project/__init__.py
 from pathlib import Path
 
-from panel_flowdash import JSONFolderDashboardStore
+from panel_flowdash import JSONFolderAssetStore
 
-store = JSONFolderDashboardStore(Path(__file__).parent / "dashboards")
+store = JSONFolderAssetStore(Path(__file__).parent / "dashboards")
 ```
 
 See [Persist dashboards](persist-dashboards.md) for the available stores.
@@ -141,16 +141,16 @@ breadcrumb open. `/dashboards` shows it too, so older links keep working.
 
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
 homepage a place to ask about the project's data. A switch at the top reads
-**Ask | Browse**: Ask shows a composer with the Explore view's model picker,
-the data as chips, suggested questions and the person's recent chats, and
-Browse shows the launcher, which stays at `/browse`. The choice each person
+**Ask | Browse**: Ask shows a composer holding the data as chips and the
+Explore view's model picker, suggested questions as cards, the person's recent
+chats and a "Your data" card, and Browse shows the launcher, which stays at `/browse`. The choice each person
 made last is remembered in the project's usage ledger, so someone who mostly
 browses lands on Browse. Without a project directory the choice is kept only
 while the server runs. `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
-at `/dash/<id>`, where the question is asked. Two hooks fill the page; without
-them it shows no chips and no suggestions:
+at `/asset/<id>`, where the question is asked. Three hooks fill the page; without
+them it shows no chips, no suggestions and no "Your data" card:
 
 ```python
 # my_project/__init__.py
@@ -163,8 +163,13 @@ def data_chips(identity):
             {"id": "csv:prices", "label": "prices"}]
 
 async def suggest_questions(chips):
-    names = [chip.label for chip in chips] or ["turbines"]
-    return [f"How has {names[0]} changed over time?"]
+    return [
+        {"text": "Which manufacturers built the most turbines?", "columns": ["t_manu"]},
+        "How has capacity changed over time?",
+    ]
+
+def data_overview(identity):
+    return "**turbines**: 72,357 rows, 14 columns"
 
 def open_upload(app):
     ...  # e.g. open the host's own upload dialog
@@ -173,10 +178,13 @@ add_data = DataAction("Add a file", open_upload)
 ```
 
 `data_chips` is called with the session's `Identity` and returns
-`DataChip`s or mappings with `id`, `label` and an optional `group`; chips of a
-group are shown together. `suggest_questions` is called with the chips picked
-(empty when none is, which means all of the data) whenever they change, and
-returns a few questions, or an awaitable of them. An `async` hook is awaited on
+`DataChip`s or mappings with `id`, `label`, an optional `group` and an
+optional `detail` shown after the label (e.g. "2 tables"); chips of a group are
+shown together. `suggest_questions` is called with the chips picked (empty when
+none is, which means all of the data) whenever they change, and returns a few
+questions, or an awaitable of them. A question is a string, or a mapping (or a
+`Suggestion`) with its `text`, the `columns` it uses, shown below it, and an
+optional Material `icon`. An `async` hook is awaited on
 the server's event loop and a plain function runs on a worker thread, so a slow
 hook never holds up the page; the landing shows the questions of the newest
 call and keeps the last ones if a call fails. A plain function may run while an
@@ -185,29 +193,45 @@ thread-safe (a shared database connection needs a cursor per call, for example);
 make it `async` to run it on the event loop instead. If a plain function returns
 an awaitable, it must be a coroutine rather than a future bound to a loop. `add_data` is an action shown
 after the chips: a callable given the app, or a route or URL the host serves.
+`data_overview` is called with the session's `Identity` and returns anything
+Panel can show, or an awaitable of it, which fills the "Your data" card. Like
+`suggest_questions`, an `async` hook is awaited on the event loop and a plain
+function runs on a worker thread, so reading the sources' metadata never holds
+up the page; the card appears once the hook answers, and is left out if it
+fails or returns None. The card is left out at phone width.
+
+Without a model there is nothing to ask with, so Home shows no composer, chips
+or suggestions and opens on Browse. The Ask tab stays only for someone with
+earlier chats, listing them to reread, and for admins, with a **Set up a
+model** button that opens Admin › AI. Anyone else sees no Ask tab, and Chats
+leaves the rail.
 
 The chips picked when asking are stored on the chat (in its settings, under
 `data_scope`) as the chat's scope. The default Explore agent is told the scope,
 and tools read it as `ctx.deps.scope`. FlowDash does not keep the agent to it:
 a host whose tools reach the data does that.
 
-### From a chat to dashboards
+### From a chat to dashboards and reports
 
-A chat's answers are not on any dashboard until someone adds them. On a
-chat's answer, **Add to dashboard** asks where to: a new dashboard, titled
-from the question, or one of the person's most recently changed dashboards
-they may edit. The chat remembers the last dashboard picked (in its settings,
-under `add_target`) and offers it first next time. The answer is copied the
-same way Add to dashboard copies it inside a dashboard's own Explore view,
-with the nodes it is built from, reusing those the dashboard already has, and
-the dashboard is saved at once. The card then offers **Open dashboard**.
+A chat's answers are not on any dashboard or report until someone adds them.
+On a chat's answer, **Add to…** asks where to, in three groups: New
+(a new dashboard or a new report, titled from the question), the person's
+most recently changed dashboards they may edit, and their recent reports
+they may edit. The chat remembers the last pick (in its settings, under
+`add_target`) and offers it first next time. The answer is copied the same
+way Add to dashboard copies it inside a dashboard's own Explore view, with
+the nodes it is built from, reusing those the target already has, and the
+target is saved at once. On a dashboard the answer gets a tile; on a report
+it gets a block at the end of the report document. The card then offers
+**Open dashboard** or **Open report**.
 
-**Make a dashboard**, at the top of a chat, picks some of its answers (those
-already added somewhere, else all) and makes one new dashboard from them,
-titled from the chat and laid out like the assistant lays out a dashboard.
-The chat stays as it was and links to the dashboards made from it (kept under
-`made_dashboards`). Nothing in a chat becomes visible to anyone else except
-by being copied onto a dashboard they can open.
+**Make a dashboard or report**, at the top of a chat, picks some of its
+answers (those already added somewhere, else all) and makes one new
+dashboard or report from them, titled from the chat. A dashboard is laid out
+like the assistant lays out a dashboard; a report shows a block per answer,
+in the order picked. The chat stays as it was and links to what was made
+from it (kept under `made_dashboards`). Nothing in a chat becomes visible to
+anyone else except by being copied onto a dashboard or report they can open.
 
 A chat stores its answers on itself, as the nodes of its own graph (never
 laid out as tiles) with the turns that made them, as each request ends.
@@ -276,7 +300,7 @@ missing or set to `None` keeps its default.
 
 | Name | Type | Description |
 |------|------|-------------|
-| `store` | `BaseDashboardStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
+| `store` | `BaseAssetStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
 | `add_data` | `DataAction` | The Ask homepage's "add data" action, see [Ask on the homepage](#ask-on-the-homepage). |
 | `breakpoints` | `list` | Responsive breakpoints of the tile grid. Default `[768, 1200]`. |
 | `chats` | `bool` | List each person's chats in the rail and at `/chats`, see [Sidebar sections](#sidebar-sections). |
@@ -309,14 +333,14 @@ The authorization names `group_claims`, `user_groups`, `resolve_groups`,
 # my_project/__init__.py
 import param
 
-from panel_flowdash import DashboardSettings, JSONFolderDashboardStore
+from panel_flowdash import DashboardSettings, JSONFolderAssetStore
 
 
 class SalesSettings(DashboardSettings):
     currency = param.Selector(default="EUR", objects=["EUR", "USD", "GBP"])
 
 
-store = JSONFolderDashboardStore("dashboards")
+store = JSONFolderAssetStore("dashboards")
 settings_class = SalesSettings
 propagate_failures = True
 editor_options = {"popup_trigger": "hover"}
@@ -383,7 +407,7 @@ project at its home page; a link to any other page still opens that page.
 It walks through
 Welcome, Data (the served data folder, or the data sources an extension
 such as Lumen adds), AI (a provider, its key and a model), Theme (colour,
-title and logo), People (admins, `admin_groups` and `default_allow`) and
+title, logo and favicon), People (admins, `admin_groups` and `default_allow`) and
 Review. Review shows what will be written to `flowdash.yaml`, line by line,
 and nothing is written until you click Finish there; Cancel or Skip setup
 leaves the file as it was. Each step can be skipped, and the wizard can be
@@ -568,7 +592,7 @@ switching to edit mode or to another page leaves it.
 
 Browsers only grant full screen in response to a click or key press, so a link
 cannot open it. Add `?kiosk=1` to a dashboard's URL, for example
-`/dash/<id>?kiosk=1`, to open it in the same layout covering the browser
+`/asset/<id>?kiosk=1`, to open it in the same layout covering the browser
 window, which is what a wall display running the browser in its own kiosk
 mode needs. <kbd>F</kbd> then switches to real full screen, and
 <kbd>Esc</kbd> or the exit button returns to the normal page.
@@ -668,10 +692,21 @@ those endpoints and cannot reload them directly.
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
 Home and before Browse. It lists the signed-in person's chats, newest first
 with when each last changed, and links to `/chats`, which lists them with
-Rename and Delete. A chat opens at `/dash/<id>` on the Explore view. Chats are
+Rename and Delete. A chat opens at `/asset/<id>` on the Explore view. Chats are
 private to their owner and never shared, see
 [Chats](persist-dashboards.md#chats). The section is off by default, so plain
 FlowDash shows no Chats entry.
+
+A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
+in the rail. It lists the [reports](persist-dashboards.md#reports) the person
+may open, by title, offers New report, and `/reports` shows Browse with only
+reports listed. A report opens at `/asset/<id>` on the report editor.
+
+Browse lists every asset the person may open, dashboards, reports and (with
+chats on) their chats, with a kind filter showing how many there are of each,
+an owner filter (Anyone, Me, Shared with me), a search, the sort, grid or list
+and **New**: a blank dashboard, a blank report, a dashboard from a template, or
+an imported file. An empty project shows its first steps and the templates.
 
 Section items are cached per refresh so navigation does not re-query on every
 route change. Call `app.refresh_sections(section_id=None)` (or `ctx.refresh()`)
@@ -698,9 +733,9 @@ def configure_layout(app, content, route):
     Called on every navigation with:
       app     - the FlowDashApp instance (set app.sidebar / app.contextbar)
       content - the resolved view for this route (page, editor, gallery or launcher)
-      route   - the current pathname, e.g. "/", "/components", "/dash/<id>"
+      route   - the current pathname, e.g. "/", "/components", "/asset/<id>"
     """
-    if route.startswith("/dash/"):
+    if route.startswith("/asset/"):
         app.sidebar = [pmui.Typography("Dashboard tools", variant="overline")]
         app.contextbar = []
     else:
@@ -721,7 +756,7 @@ in the contextbar is there when the user wants it rather than taking space on
 every page. Set `app.contextbar_open` in the hook only to open it deliberately.
 
 The `route` argument distinguishes the built-in routes (`/` for the launcher,
-`/components` for the component gallery, `/dash/<id>` for a saved dashboard) from page
+`/components` for the component gallery, `/asset/<id>` for a saved dashboard) from page
 routes (`/<Section>/<name>`). Use `content` when the sidebar needs to reach into
 the rendered view itself.
 

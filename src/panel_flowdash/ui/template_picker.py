@@ -171,6 +171,12 @@ class TemplatePicker(Viewer):
         self._preview.object = preview_html(None, self._icons)
         self._show_step()
 
+    def pick(self, template_id: str):
+        """Choose the template *template_id*, as clicking it in the list does."""
+        ids = list(self._templates)
+        if template_id in ids:
+            self._list.index = ids.index(template_id) + 1
+
     def _on_pick(self, event):
         index = event.new or 0
         ids = list(self._templates)

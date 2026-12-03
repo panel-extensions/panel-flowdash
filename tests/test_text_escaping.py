@@ -11,10 +11,10 @@ import pytest
 from panel.io.notifications import NotificationArea
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, Permission, register
+from panel_flowdash import MemoryAssetStore, Permission, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.dashboard_store import DashboardModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.failure_overlay import FailureMessage, FailureOverlay
 from panel_flowdash.placeholders import Placeholder, broken_edges_panel, placeholder_view
@@ -74,7 +74,7 @@ def editor():
         include_builtin_components=False,
         inspect_outputs=True,
     )
-    editor.load_model(DashboardModel(dashboard_id="d", user_id="u", title=PAYLOAD))
+    editor.load_model(AssetModel(asset_id="d", user_id="u", title=PAYLOAD))
     return editor
 
 
@@ -183,20 +183,20 @@ class TestStatesAndPlaceholders:
 
 class TestApp:
     async def test_share_entry_names_and_dialog_subtitle(self, monkeypatch):
-        store = MemoryDashboardStore()
-        dashboard = store.create_dashboard("alice", PAYLOAD)
-        store.set_permission(dashboard.dashboard_id, Permission.from_spec(allow_users=[PAYLOAD]))
+        store = MemoryAssetStore()
+        dashboard = store.create_asset("alice", PAYLOAD)
+        store.set_permission(dashboard.asset_id, Permission.from_spec(allow_users=[PAYLOAD]))
         identity = Identity(user="alice", oauth_user="alice")
         monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
         app = FlowDashApp(registry={}, store=store, auth_config=AuthConfig(), notifications=False)
-        app._editor.load_model(store._load_any(dashboard.dashboard_id))
-        app._open_share_dialog(dashboard.dashboard_id, PAYLOAD)
+        app._editor.load_model(store._load_any(dashboard.asset_id))
+        app._open_share_dialog(dashboard.asset_id, PAYLOAD)
         view = app._editor._settings_view
         _assert_shown_as_text(view._people)
         _assert_shown_as_text(view._subtitle)
 
     async def test_unknown_page_names_its_path_as_text(self):
-        app = FlowDashApp(registry={}, store=MemoryDashboardStore(), notifications=False)
+        app = FlowDashApp(registry={}, store=MemoryAssetStore(), notifications=False)
         _assert_shown_as_text(pn.panel(await app._render_page(("x", PAYLOAD))))
 
 

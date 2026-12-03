@@ -178,7 +178,7 @@ def register(
     deny_users: list[str] | None = None,
     deny_groups: list[str] | None = None,
     authorize: Callable | None = None,
-):
+) -> Registration:
     """Metadata-only decorator for app exports.
 
     Annotates an app object/callable without altering runtime behavior.
@@ -280,63 +280,92 @@ def register(
     present the identity must match at least one; with no rules the project's
     default policy applies. Pass ``authorize`` for a custom callable taking the
     resolved ``Identity`` and returning a bool (resolved on import).
-    """
-    metadata = PanelAppMetadata(
-        page=page,
-        component=component,
-        sidebar=sidebar,
-        title=title,
-        icon=icon,
-        description=description,
-        tags=list(tags or []),
-        extensions=list(extensions or []),
-        default_size=default_size,
-        min_size=min_size,
-        max_size=max_size,
-        framed=_framed(framed),
-        singleton=singleton,
-        provides=list(provides or []),
-        requires=list(requires or []),
-        placeholder=placeholder,
-        config_schema=config_schema,
-        config=list(config or []),
-        config_editor=config_editor,
-        check_config=check_config,
-        contract=contract,
-        config_choices=config_choices,
-        config_completions=config_completions,
-        palette_presets=palette_presets,
-        handles_failures=list(handles_failures or []),
-        aliases=_name_list(aliases),
-        port_aliases=_port_aliases(port_aliases),
-        allow_users=_name_list(allow_users),
-        allow_groups=_name_list(allow_groups),
-        deny_users=_name_list(deny_users),
-        deny_groups=_name_list(deny_groups),
-        authorize=authorize,
-    )
 
-    def _decorator(app):
-        if component:
-            _check_component_class(app)
+    The returned decorator exposes the metadata as its ``record`` before it is
+    applied, so a factory that builds the class can read the registered title
+    and the rest of the declaration while it builds it::
+
+        registration = register(component=True, title=spec["title"])
+        if not spec.get("columns"):
+            raise ValueError(f"{registration.record.title}: declares no columns.")
+        return registration(type(name, (Viewer,), namespace))
+
+    Arguments ``register`` refuses, and a component class it refuses, are
+    named by their ``title`` when one is given rather than by the Python name.
+    """
+    try:
+        metadata = PanelAppMetadata(
+            page=page,
+            component=component,
+            sidebar=sidebar,
+            title=title,
+            icon=icon,
+            description=description,
+            tags=list(tags or []),
+            extensions=list(extensions or []),
+            default_size=default_size,
+            min_size=min_size,
+            max_size=max_size,
+            framed=_framed(framed),
+            singleton=singleton,
+            provides=list(provides or []),
+            requires=list(requires or []),
+            placeholder=placeholder,
+            config_schema=config_schema,
+            config=list(config or []),
+            config_editor=config_editor,
+            check_config=check_config,
+            contract=contract,
+            config_choices=config_choices,
+            config_completions=config_completions,
+            palette_presets=palette_presets,
+            handles_failures=list(handles_failures or []),
+            aliases=_name_list(aliases),
+            port_aliases=_port_aliases(port_aliases),
+            allow_users=_name_list(allow_users),
+            allow_groups=_name_list(allow_groups),
+            deny_users=_name_list(deny_users),
+            deny_groups=_name_list(deny_groups),
+            authorize=authorize,
+        )
+    except TypeError as exc:
+        if title:
+            raise TypeError(f"{title}: {exc}") from None
+        raise
+    return Registration(metadata)
+
+
+class Registration:
+    """The decorator :func:`register` returns, holding the metadata it attaches.
+
+    ``record`` is the :class:`PanelAppMetadata` that applying the decorator
+    attaches to the app, readable before the app exists.
+    """
+
+    __slots__ = ("record",)
+
+    def __init__(self, record: PanelAppMetadata):
+        self.record = record
+
+    def __call__(self, app):
+        if self.record.component:
+            _check_component_class(app, self.record.title)
         try:
             ref = weakref.ref(app)
         except TypeError:
             ref = app
-        _APP_METADATA_BY_ID[id(app)] = (ref, metadata)
+        _APP_METADATA_BY_ID[id(app)] = (ref, self.record)
         try:
-            app.__panel_app_metadata__ = metadata
+            app.__panel_app_metadata__ = self.record
         except Exception:
             pass
         return app
-
-    return _decorator
 
 
 panel_app = register
 
 
-def _check_component_class(app: Any) -> None:
+def _check_component_class(app: Any, title: str | None = None) -> None:
     """Refuse a ``param.Parameterized`` class that is neither a Panel ``Viewer`` nor a ``Viewable``.
 
     A Parameterized class that is not a Viewer gets no input ports from its
@@ -349,8 +378,9 @@ def _check_component_class(app: Any) -> None:
     from panel.viewable import Viewable, Viewer
 
     if issubclass(app, param.Parameterized) and not issubclass(app, (Viewer, Viewable)):
+        name = f"{title}: this" if title else app.__qualname__
         raise TypeError(
-            f"{app.__qualname__} is a param.Parameterized class, which cannot be a "
+            f"{name} is a param.Parameterized class, which cannot be a "
             "component: its parameters would not become input ports. Subclass "
             "panel.viewable.Viewer instead, with a __panel__ method returning the "
             "component's view."
@@ -452,7 +482,7 @@ class RegistryEntry:
         if metadata == PanelAppMetadata():
             metadata = PanelAppMetadata(page=False, component=True)
         if metadata.component:
-            _check_component_class(app)
+            _check_component_class(app, metadata.title)
 
         name = name or _app_name(app)
         if app_id is not None:

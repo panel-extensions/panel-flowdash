@@ -5,7 +5,7 @@ from panel.tests.util import wait_until
 
 pytest.importorskip("playwright")
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -21,10 +21,10 @@ def panel(config):
 
 
 def _serve(page, **options):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="panel", component_id="Test/panel")]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="panel", component_id="Test/panel")]
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -38,7 +38,7 @@ def _serve(page, **options):
         return app
 
     serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     _toggle(page).wait_for()
     return apps

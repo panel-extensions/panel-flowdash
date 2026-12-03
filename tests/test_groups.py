@@ -8,14 +8,14 @@ import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
     dashboard_from_yaml,
     dashboard_to_dict,
 )
-from panel_flowdash.dashboard_store import DashboardModel, DashboardStore
+from panel_flowdash.asset_store import AssetModel, AssetStore
 from panel_flowdash.groups import (
     DashboardGroup,
     GroupError,
@@ -25,7 +25,7 @@ from panel_flowdash.groups import (
     group_ports,
     unique_group_id,
 )
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 
 
 class TableConfig(param.Parameterized):
@@ -437,32 +437,32 @@ class TestEditor:
 
 class TestStores:
     def _model(self):
-        model = DashboardModel(dashboard_id="d1", user_id="alice", title="T")
+        model = AssetModel(asset_id="d1", user_id="alice", title="T")
         model.groups = [DashboardGroup("g", "G", ["a"], True)]
         return model
 
     def test_memory_store(self):
-        store = MemoryDashboardStore()
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").groups == self._model().groups
+        store = MemoryAssetStore()
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").groups == self._model().groups
 
     def test_sqlite_store_and_malformed_rows(self, tmp_path):
-        store = DashboardStore(tmp_path / "db.sqlite")
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").groups == self._model().groups
+        store = AssetStore(tmp_path / "db.sqlite")
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").groups == self._model().groups
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute("UPDATE dashboards SET groups_json = '[{\"id\": 1}]'")
-        assert store.load_dashboard("alice", "d1").groups == []
+            conn.execute("UPDATE assets SET groups_json = '[{\"id\": 1}]'")
+        assert store.load_asset("alice", "d1").groups == []
 
     def test_json_store(self, tmp_path):
-        store = JSONFolderDashboardStore(tmp_path)
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").groups == self._model().groups
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").groups == self._model().groups
         path = next(tmp_path.glob("*.json"))
         data = json.loads(path.read_text())
         data["groups"] = "bad"
         path.write_text(json.dumps(data))
-        assert store.load_dashboard("alice", "d1").groups == []
+        assert store.load_asset("alice", "d1").groups == []
 
 
 class TestOps:

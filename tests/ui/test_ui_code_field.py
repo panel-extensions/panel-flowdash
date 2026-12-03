@@ -64,13 +64,13 @@ def test_the_expand_button_opens_a_large_editor(page):
 
 
 def _saved_editor():
-    from panel_flowdash import MemoryDashboardStore
+    from panel_flowdash import MemoryAssetStore
 
     editor = FlowDash(
         COMPONENTS,
         notifications=False,
         include_builtin_components=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
     )
     editor.new_dashboard("Queries")
     return editor
@@ -99,7 +99,7 @@ def test_save_while_typing_stores_the_checked_text(page):
     save.click()
     wait_until(
         lambda: (
-            editor.store.load_dashboard(editor.user, editor.dashboard.dashboard_id)
+            editor.store.load_asset(editor.user, editor.dashboard.asset_id)
             .items[0]
             .config.get("sql")
             == "SELECT 10"

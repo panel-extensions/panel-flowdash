@@ -12,7 +12,7 @@ from panel.viewable import Viewable
 from panel_agents import RunState, SpanView
 
 from panel_flowdash.node_actions import Provenance
-from panel_flowdash.turns import DashboardTurn
+from panel_flowdash.turns import AssetTurn
 from panel_flowdash.ui.text import text_alert, text_typography
 
 NOT_RECORDED = "The model and tool calls of this request are only kept while the session that made it is open."
@@ -35,7 +35,7 @@ def recorded(state: RunState | None, run_id: str | None) -> bool:
     return bool(state.span(run_id).steps)
 
 
-def _fallback(turn: DashboardTurn, redacted: bool) -> Viewable:
+def _fallback(turn: AssetTurn, redacted: bool) -> Viewable:
     objects: list[Viewable] = []
     if turn.question and not redacted:
         objects.append(
@@ -56,7 +56,7 @@ def _fallback(turn: DashboardTurn, redacted: bool) -> Viewable:
     )
 
 
-def later_summary(later: Sequence[DashboardTurn], more: bool = False) -> str:
+def later_summary(later: Sequence[AssetTurn], more: bool = False) -> str:
     """Say how many requests and manual edits changed a node after it was made, e.g. "Changed later by 2 requests"."""
     requests = sum(t.actor == "agent" for t in later)
     edits = len(later) - requests
@@ -69,9 +69,9 @@ def later_summary(later: Sequence[DashboardTurn], more: bool = False) -> str:
 
 
 def _later(
-    later: Sequence[DashboardTurn],
-    on_open: Callable[[DashboardTurn], None] | None,
-    openable: Callable[[DashboardTurn], bool],
+    later: Sequence[AssetTurn],
+    on_open: Callable[[AssetTurn], None] | None,
+    openable: Callable[[AssetTurn], bool],
     more: bool,
 ) -> Viewable:
     requests = [t for t in later if t.actor == "agent"]
@@ -105,12 +105,12 @@ def _later(
 
 
 def provenance_objects(
-    turn: DashboardTurn,
+    turn: AssetTurn,
     state: RunState | None,
     *,
     redacted: bool,
-    later: Sequence[DashboardTurn] = (),
-    on_open: Callable[[DashboardTurn], None] | None = None,
+    later: Sequence[AssetTurn] = (),
+    on_open: Callable[[AssetTurn], None] | None = None,
     more: bool = False,
 ) -> tuple[list[Viewable], SpanView | None]:
     """Show the agent request *turn* records and the turns that changed the node since.

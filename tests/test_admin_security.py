@@ -27,8 +27,8 @@ from panel_flowdash.admin.access import (
     shared_password_sign_in,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.ui.states import EmptyState
 
@@ -90,7 +90,7 @@ def _app(tmp_path, text=None, doc=None, **params):
     build = lambda: FlowDashApp(
         registry={},
         project_dir=tmp_path,
-        store=params.pop("store", MemoryDashboardStore()),
+        store=params.pop("store", MemoryAssetStore()),
         include_builtin_components=False,
         **params,
     )
@@ -217,11 +217,11 @@ class TestWithoutSignInAdminIsLocal:
         remote = _app(tmp_path, doc=_doc(REMOTE), auth_config=config)
         assert not remote._is_admin
         # Nor do the admin groups give it rights over other people's dashboards.
-        theirs = remote.store.create_dashboard("ana", "Theirs")
-        assert not remote._can_administer_dashboard(theirs.dashboard_id)
-        assert not remote._can_edit_dashboard(theirs.dashboard_id)
-        mine = remote.store.create_dashboard(ME, "Mine")
-        assert remote._can_administer_dashboard(mine.dashboard_id)
+        theirs = remote.store.create_asset("ana", "Theirs")
+        assert not remote._can_administer_dashboard(theirs.asset_id)
+        assert not remote._can_edit_dashboard(theirs.asset_id)
+        mine = remote.store.create_asset(ME, "Mine")
+        assert remote._can_administer_dashboard(mine.asset_id)
 
     def test_a_forged_session_token_does_not_make_a_proxied_session_local(
         self, tmp_path, sections
@@ -327,7 +327,7 @@ class TestNamespacedAdmins:
         assert people[ME]["role"] == "Admin"
         assert "alice" not in people
         assert not any(":" in name for name in people)
-        dashboards = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        dashboards = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         assert {ME, "alice"} <= set(dashboards._known_people())
 
 
@@ -434,13 +434,13 @@ class TestTheTokenIsNeverLogged:
 
 class TestDownloadYaml:
     def test_download_asks_first_and_is_recorded(self, tmp_path, sections):
-        store = MemoryDashboardStore()
-        theirs = store.create_dashboard("ana", "Theirs")
+        store = MemoryAssetStore()
+        theirs = store.create_asset("ana", "Theirs")
         app = _app(tmp_path, f"general:\n  admins: [local:{ME}]\n", store=store)
-        view = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         sent = []
         app._downloader.transfer = lambda **_kw: sent.append(app._downloader.filename)
-        view.select(theirs.dashboard_id)
+        view.select(theirs.asset_id)
         view.ask("download")
         assert view._dialog.open and view._confirm.label == "Download"
         assert "admin log" in view._dialog_text.object
@@ -451,15 +451,15 @@ class TestDownloadYaml:
         assert len(sent) == 1 and not view._dialog.open
         (entry,) = app._usage_ledger().admin_log()
         assert entry["user"] == ME and entry["action"] == "downloaded"
-        assert [d["title"] for d in entry["dashboards"]] == ["Theirs"]
+        assert [d["title"] for d in entry["assets"]] == ["Theirs"]
 
     def test_download_refuses_once_the_admin_was_removed(self, tmp_path, sections):
-        store = MemoryDashboardStore()
-        theirs = store.create_dashboard("ana", "Theirs")
+        store = MemoryAssetStore()
+        theirs = store.create_asset("ana", "Theirs")
         app = _app(tmp_path, f"general:\n  admins: [local:{ME}]\n", store=store)
-        view = app._admin_view(f"{ADMIN_ROUTE}/dashboards").view("dashboards")
+        view = app._admin_view(f"{ADMIN_ROUTE}/assets").view("assets")
         app._downloader.transfer = lambda **_kw: pytest.fail("downloaded")
-        view.ask("download", [theirs.dashboard_id])
+        view.ask("download", [theirs.asset_id])
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [local:someone-else]\n")
         assert not view.confirm()
         assert view._dialog.open and "Only admins" in view._dialog_alert.object

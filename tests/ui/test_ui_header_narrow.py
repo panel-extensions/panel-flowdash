@@ -80,8 +80,8 @@ def _serve(page, width, edit):
             agent=_agent(),
         )
 
-    suffix = f"/dash/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix)
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     # With an assistant, edit mode has Ask too, which opens it.
     names = [*([*EDIT_ACTIONS, "Ask"] if edit else VIEW_ACTIONS), *TOP_BAR]
     if width < SETTINGS_MENU_BREAKPOINT:
@@ -181,7 +181,7 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     title = page.get_by_role("button", name="Fleet Overview")
     expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     stable_box(title, page)

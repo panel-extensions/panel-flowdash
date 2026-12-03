@@ -8,7 +8,7 @@ import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardModel
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import _INSTANTIATING, FlowDash
 from panel_flowdash.widgets import BUILTIN_COMPONENTS, Image, safe_image_url
 
@@ -472,7 +472,7 @@ def test_config_round_trips_through_json(editor):
 
     restored = FlowDash(SOURCES, notifications=False)
     try:
-        restored.load_model(DashboardModel.from_dict(model))
+        restored.load_model(AssetModel.from_dict(model))
         for item, (component_id, config) in zip(
             restored._tile_items, CONFIGS.items(), strict=True
         ):

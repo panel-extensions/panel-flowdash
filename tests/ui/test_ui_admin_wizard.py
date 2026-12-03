@@ -7,7 +7,7 @@ import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryDashboardStore, project as project_module
+from panel_flowdash import MemoryAssetStore, project as project_module
 from panel_flowdash.admin import WizardStep, access
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.project import PROJECT_FILE, ProjectSection, load_project
@@ -37,7 +37,7 @@ def _serve(page, tmp_path, suffix="/admin/setup", admin=True):
         return FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
         )

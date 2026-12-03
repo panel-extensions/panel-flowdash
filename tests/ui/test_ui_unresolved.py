@@ -2,7 +2,7 @@
 
 import pytest
 
-from panel_flowdash import DashboardEdge, DashboardItem, DashboardModel, register
+from panel_flowdash import AssetEdge, AssetItem, AssetModel, register
 from panel_flowdash.editor import FlowDash
 
 from .util import serve_component
@@ -26,16 +26,16 @@ def _editor(**params):
         **params,
     )
     editor.load_model(
-        DashboardModel(
-            dashboard_id="d",
+        AssetModel(
+            asset_id="d",
             user_id="u",
             title="Partly missing",
             items=[
-                DashboardItem(instance_id="s1", component_id="Test/source", x=0, y=0),
-                DashboardItem(instance_id="g1", component_id="Gone/widget", x=320, y=0),
+                AssetItem(instance_id="s1", component_id="Test/source", x=0, y=0),
+                AssetItem(instance_id="g1", component_id="Gone/widget", x=320, y=0),
             ],
             edges=[
-                DashboardEdge(source="s1", source_port="value", target="g1", target_port="in"),
+                AssetEdge(source="s1", source_port="value", target="g1", target_port="in"),
             ],
         )
     )

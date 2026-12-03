@@ -2,7 +2,7 @@
 
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, Permission
+from panel_flowdash import AssetItem, MemoryAssetStore, Permission
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
 from panel_flowdash.editor import FlowDash
@@ -80,9 +80,9 @@ BOB = Identity(user="bob", oauth_user="bob")
 
 @pytest.fixture
 def store():
-    store = MemoryDashboardStore()
-    dashboard = store.create_dashboard("alice", "Plant")
-    store.set_permission(dashboard.dashboard_id, Permission.from_spec(allow_edit_users=["bob"]))
+    store = MemoryAssetStore()
+    dashboard = store.create_asset("alice", "Plant")
+    store.set_permission(dashboard.asset_id, Permission.from_spec(allow_edit_users=["bob"]))
     return store
 
 
@@ -99,10 +99,10 @@ def _app(store, identity, monkeypatch, **params):
 
 def _loaded(store, identity, monkeypatch):
     app = _app(store, identity, monkeypatch)
-    (dashboard,) = store._all_dashboards()
-    app._editor.read_only = not app._can_edit_dashboard(dashboard.dashboard_id)
+    (dashboard,) = store._all_assets()
+    app._editor.read_only = not app._can_edit_dashboard(dashboard.asset_id)
     app._editor.load_model(dashboard)
-    return app, dashboard.dashboard_id
+    return app, dashboard.asset_id
 
 
 class TestDialog:
@@ -214,7 +214,7 @@ class TestDialog:
 
     async def test_rename_refuses_a_duplicate_title(self, store, monkeypatch):
         app, did = _loaded(store, ALICE, monkeypatch)
-        store.create_dashboard("alice", "Taken")
+        store.create_asset("alice", "Taken")
         view = app._editor._settings_view
         app._editor._settings_dialog.open = True
         view._title_input.value = "Taken"
@@ -232,18 +232,18 @@ class TestDialog:
         app._editor._settings_view._delete_button.clicks += 1
         assert not app._editor._settings_dialog.open
         assert app._dialog.open
-        assert app._dialog_context == {"action": "delete", "dashboard_id": did}
+        assert app._dialog_context == {"action": "delete", "asset_id": did}
 
     async def test_switch_is_hidden_without_a_default_allow_policy(self, store, monkeypatch):
         app = _app(store, ALICE, monkeypatch)
         app.auth_config = AuthConfig(default_allow=False)
-        (dashboard,) = store._all_dashboards()
-        app._open_share_dialog(dashboard.dashboard_id, "Plant")
+        (dashboard,) = store._all_assets()
+        app._open_share_dialog(dashboard.asset_id, "Plant")
         view = app._editor._settings_view
         assert not view._everyone_row.visible
         view._add_input.value = "erin"
         view._save_button.clicks += 1
-        assert store._load_any(dashboard.dashboard_id).permission == Permission.from_spec(
+        assert store._load_any(dashboard.asset_id).permission == Permission.from_spec(
             allow_users=["erin"], allow_edit_users=["bob"]
         )
 
@@ -254,16 +254,16 @@ class TestDialog:
         assert "Last refresh took" in editor._settings_view._refresh_info.object
 
     async def test_dialog_for_another_dashboard_only_offers_its_sharing(self, monkeypatch):
-        store = MemoryDashboardStore()
-        other = store.create_dashboard("alice", "Other")
-        current = store.create_dashboard("alice", "Current")
-        current.items = [DashboardItem(instance_id="x", component_id="missing")]
+        store = MemoryAssetStore()
+        other = store.create_asset("alice", "Other")
+        current = store.create_asset("alice", "Current")
+        current.items = [AssetItem(instance_id="x", component_id="missing")]
         app = _app(store, ALICE, monkeypatch)
         app._editor.load_model(current)
-        app._open_share_dialog(other.dashboard_id, "Other")
+        app._open_share_dialog(other.asset_id, "Other")
         view = app._editor._settings_view
         assert [item["label"] for item in view._nav.items] == ["General", "Sharing"]
         view._title_input.value = "Renamed"
         view._save_button.clicks += 1
-        assert store._load_any(other.dashboard_id).title == "Renamed"
+        assert store._load_any(other.asset_id).title == "Renamed"
         assert app._current_dashboard.title == "Current"

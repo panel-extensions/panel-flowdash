@@ -4,7 +4,7 @@ dismisses, the canvas selection ring, and collapsing cards as view state."""
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -28,13 +28,13 @@ COMPONENTS = {"Test/note": note}
 
 
 def _serve(page, width=1440):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0),
-        DashboardItem(instance_id="n2", component_id="Test/note", x=300, y=0),
+        AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0),
+        AssetItem(instance_id="n2", component_id="Test/note", x=300, y=0),
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -45,10 +45,10 @@ def _serve(page, width=1440):
         return app
 
     page.set_viewport_size({"width": width, "height": 900})
-    routes = {"/": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{model.dashboard_id}?edit=true")
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}?edit=true")
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    return apps[0], store, model.dashboard_id
+    return apps[0], store, model.asset_id
 
 
 def _node(page, instance_id):

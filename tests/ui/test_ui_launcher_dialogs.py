@@ -3,7 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardEdge, DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore, register
 
 from .util import serve_component
 
@@ -24,20 +24,20 @@ def _serve_launcher(page):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.component_library import normalize_components
 
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
 
     def app():
         app = FlowDashApp(
             registry=normalize_components({"Test/note": note}), store=store, notifications=False
         )
-        if not store.list_dashboards(app._user_id):
-            model = store.create_dashboard(app._user_id, "Sales")
+        if not store.list_assets(app._user_id):
+            model = store.create_asset(app._user_id, "Sales")
             model.items = [
-                DashboardItem(instance_id="a", component_id="Test/note"),
-                DashboardItem(instance_id="b", component_id="Test/note"),
+                AssetItem(instance_id="a", component_id="Test/note"),
+                AssetItem(instance_id="b", component_id="Test/note"),
             ]
-            model.edges = [DashboardEdge("a", "value", "b", "value")]
-            store.save_dashboard(model)
+            model.edges = [AssetEdge("a", "value", "b", "value")]
+            store.save_asset(model)
         return app
 
     serve_component(page, app)
@@ -53,13 +53,14 @@ def _card_action(page, action):
 
 
 def _titles(store):
-    return sorted(m.title for m in store._all_dashboards())
+    return sorted(m.title for m in store._all_assets())
 
 
 def test_create_validates_after_typing_and_submits_on_enter(page):
     store = _serve_launcher(page)
 
-    page.get_by_text("New Dashboard").first.click()
+    page.get_by_role("button", name="New", exact=True).click()
+    page.get_by_role("menuitem", name="Dashboard").click()
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Create dashboard")).to_be_visible()
     create = dialog.get_by_role("button", name="Create", exact=True)

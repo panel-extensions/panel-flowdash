@@ -14,14 +14,14 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import (
-    DashboardModel,
-    MemoryDashboardStore,
+    AssetModel,
+    MemoryAssetStore,
     port_type_color,
     register,
     register_port_type,
 )
 from panel_flowdash.agent.yaml_format import FORMAT_VERSION, dashboard_from_yaml, dashboard_to_yaml
-from panel_flowdash.dashboard_store import MODEL_VERSION
+from panel_flowdash.asset_store import MODEL_VERSION
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _ALIASES, _COLORS, _SUPERTYPES
 from panel_flowdash.ui import node_card as node_card_module, node_preview as node_preview_module
@@ -406,7 +406,7 @@ class TestCardBehavior:
         assert MODEL_VERSION == 4
         assert FORMAT_VERSION == 1
         editor = FlowDash(
-            COMPONENTS, notifications=False, node_previews=True, store=MemoryDashboardStore()
+            COMPONENTS, notifications=False, node_previews=True, store=MemoryAssetStore()
         )
         src = editor.add_component("Demo/src", instance_id="turbines")
         sql = editor.add_component("Demo/sql", instance_id="turbines_by_year")
@@ -429,8 +429,8 @@ class TestCardBehavior:
         assert "flowdash: 1" in text
         assert "preview_output: pipeline" in text
         assert "collapsed: true" in text
-        reloaded = DashboardModel.from_dict(
-            {"dashboard_id": "d1", "user_id": "u", **dashboard_from_yaml(text)}
+        reloaded = AssetModel.from_dict(
+            {"asset_id": "d1", "user_id": "u", **dashboard_from_yaml(text)}
         )
         editor2 = FlowDash(COMPONENTS, notifications=False, node_previews=True)
         editor2.load_model(reloaded)
@@ -438,10 +438,10 @@ class TestCardBehavior:
         assert _card(editor2, src).collapsed is True
 
         # Backward compatibility: v3 model without new fields loads cleanly
-        v3 = DashboardModel.from_dict(
+        v3 = AssetModel.from_dict(
             {
                 "version": 3,
-                "dashboard_id": "old",
+                "asset_id": "old",
                 "user_id": "u",
                 "title": "Legacy",
                 "items": [{"instance_id": "n1", "component_id": "Demo/src", "x": 0, "y": 0}],
@@ -542,7 +542,7 @@ class TestCardViewEdits:
 
     async def test_collapsing_is_no_edit(self):
         editor = FlowDash(
-            COMPONENTS, notifications=False, history_coalesce=0, store=MemoryDashboardStore()
+            COMPONENTS, notifications=False, history_coalesce=0, store=MemoryAssetStore()
         )
         src = editor.add_component("Demo/src", instance_id="turbines")
         sql = editor.add_component("Demo/sql", instance_id="turbines_by_year")

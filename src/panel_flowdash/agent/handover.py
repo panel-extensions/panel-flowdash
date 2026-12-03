@@ -155,13 +155,16 @@ class AddHandover:
         phone = editor._phone
         self._surface = None
         self.session.show_answer(name)
-        self._scroll.scroll_to(TILE_CLASSES["add"])
+        if not editor.is_report:
+            self._scroll.scroll_to(TILE_CLASSES["add"])
         self.name, self._saved = name, saved
         self._surface = surface if surface != "workspace" else None
         self._mention(name)
         # A phone has room for the name and the actions only.
         self._text.object = escape_markdown(
-            f"Added {name}" if phone else f"Added {name} to the dashboard"
+            f"Added {name}"
+            if phone
+            else f"Added {name} to the {'report' if editor.is_report else 'dashboard'}"
         )
         # Only the edit history takes back the add alone.
         self.undo_button.visible = editor.edit_history.active
@@ -265,7 +268,7 @@ class AddHandover:
     def _on_dashboard(self, event):
         # Another dashboard, or this one loaded again, e.g. on discarding, ends the handover;
         # saving or an undo replaces the model of the same dashboard and leaves it.
-        old, new = (getattr(model, "dashboard_id", None) for model in (event.old, event.new))
+        old, new = (getattr(model, "asset_id", None) for model in (event.old, event.new))
         editor = self._editor
         if old != new or new is None or (editor._hydrating and not editor._history_quiet):
             self._end()

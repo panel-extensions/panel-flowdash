@@ -273,6 +273,9 @@ class SettingsForm(Viewer):
     Settings whose ``target`` the app was given in code, and those the
     project context lists under ``locked_settings[section]`` (a mapping of
     key to where it is set), are read-only with that source shown.
+    ``aside`` is shown next to the groups and ``below`` maps a setting's
+    key to a function that, given the form, returns a component to show
+    under the setting's row.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a control differs from the saved value.")
@@ -292,6 +295,7 @@ class SettingsForm(Viewer):
         to_form: Callable[[t.Any], Mapping[str, t.Any]] | None = None,
         from_form: Callable[[dict[str, t.Any]], t.Any] | None = None,
         aside: t.Any = None,
+        below: Mapping[str, Callable[[SettingsForm], t.Any]] | None = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
@@ -312,6 +316,8 @@ class SettingsForm(Viewer):
             object="", alert_type="error", visible=False, sizing_mode="stretch_width"
         )
         self._initial = self._read()
+        self._below = dict(below or {})
+        self._below_views: dict[str, t.Any] = {}
         self._layout = self._build(aside)
         self._sync_dirty()
 
@@ -345,6 +351,10 @@ class SettingsForm(Viewer):
     def locks(self) -> dict[str, str]:
         """Return where each locked setting is set, by key."""
         return dict(self._locks)
+
+    def widget(self, key: str) -> t.Any:
+        """Return the control that edits the setting *key*."""
+        return self._widgets[key]
 
     def changes(self) -> dict[str, t.Any]:
         """Return the settings changed in the controls since the form was loaded or saved."""
@@ -491,7 +501,12 @@ class SettingsForm(Viewer):
         for group in self.groups:
             column = columns[min(group.column, len(columns) - 1)]
             column.append(self._heading(group))
-            column.extend(self._row(setting) for setting in group.settings)
+            for setting in group.settings:
+                column.append(self._row(setting))
+                if setting.key in self._below:
+                    view = self._below[setting.key](self)
+                    self._below_views[setting.key] = view
+                    column.append(view)
         panes = [
             pn.Column(
                 *items,

@@ -3,7 +3,7 @@
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -40,19 +40,19 @@ DASHBOARDS = {"Plant": "State", "Depot": "Project"}
 
 
 def _store():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
     for title, control in DASHBOARDS.items():
-        model = store.create_dashboard(user, title)
+        model = store.create_asset(user, title)
         model.items = [
-            DashboardItem(instance_id="c1", component_id=f"Test/{control.lower()}", x=0, y=0),
-            DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=200),
+            AssetItem(instance_id="c1", component_id=f"Test/{control.lower()}", x=0, y=0),
+            AssetItem(instance_id="n1", component_id="Test/note", x=0, y=200),
         ]
         model.tile_layout = [
             {"instance_id": "c1", "area": "sidebar"},
             {"instance_id": "n1", "width": 100, "height": 200},
         ]
-        store.save_dashboard(model)
+        store.save_asset(model)
     return store
 
 
@@ -72,7 +72,7 @@ def _serve_app(page, **params):
         "/": factory,
         "/browse": factory,
         "/dashboards": factory,
-        "/dash/[^/]+": factory,
+        "/asset/[^/]+": factory,
     }
     serve_component(page, routes)
 
@@ -107,7 +107,7 @@ def test_controls_show_after_every_move_between_dashboards(page, mode):
             page.get_by_role("menuitem", name=target).click()
         else:
             page.get_by_role("button", name="Browse", exact=True).first.click()
-            page.get_by_text("Dataflow dashboards built").wait_for()
+            page.locator(".flowdash-browse-toolbar").wait_for()
             page.get_by_text(target, exact=True).last.click()
         _expect_controls(page, target)
         current = target

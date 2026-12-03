@@ -9,9 +9,9 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
-from panel_flowdash.dashboard_store import CHAT_KIND, DashboardStore, MemoryDashboardStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, Crumb
@@ -26,7 +26,7 @@ def editor():
 
 @pytest.fixture
 def store_editor():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = FlowDash(COMPONENTS, notifications=False, store=store, user="alice")
     editor.new_dashboard("Plant")
     editor.add_component(SELECTOR)
@@ -345,7 +345,7 @@ async def app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store)
         await instance._ensure_components_loaded()
         yield instance
@@ -355,10 +355,10 @@ async def app(tmp_path):
 
 
 def _open(app, title="Plant", edit=False):
-    model = app.store.create_dashboard(app._user_id, title)
-    path = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+    model = app.store.create_asset(app._user_id, title)
+    path = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
     pn.state.location.pathname = path
-    app._load_dashboard_sync(model.dashboard_id, edit=edit)
+    app._load_dashboard_sync(model.asset_id, edit=edit)
     return model
 
 
@@ -401,7 +401,7 @@ class TestAppShell:
 
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert list(items) == ["home", "dashboards", "components", "pages", "help"]
+        assert list(items) == ["home", "dashboards", "reports", "components", "pages", "help"]
         assert items["components"]["path"] == COMPONENTS_ROUTE
         assert [i["label"] for i in items["pages"]["items"]] == ["Overview"]
         assert items["help"]["href"] == DOCS_URL
@@ -528,19 +528,19 @@ class TestAppShell:
         assert shell.dashboard_switcher in shell.breadcrumb.objects
         labels = [i["label"] for i in shell.dashboard_switcher.items if i]
         assert labels == ["Depot", "Plant", "All dashboards"]
-        assert model.dashboard_id in shell.dashboard_switcher.items[1]["path"]
+        assert model.asset_id in shell.dashboard_switcher.items[1]["path"]
         assert shell.dashboard_switcher.items[-1]["path"] == "/"
 
     async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
-        chat = app.store.create_dashboard(app._user_id, "Turbine growth", kind=CHAT_KIND)
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}"
-        app._load_dashboard_sync(chat.dashboard_id)
+        chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{chat.asset_id}"
+        app._load_dashboard_sync(chat.asset_id)
         shell = app._shell
-        shell.sync(f"{DASH_ROUTE_PREFIX}{chat.dashboard_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert shell._active() == "chats"
         assert shell.crumbs() == [Crumb("Chats", "/chats"), Crumb("Turbine growth")]
         model = _open(app, "Plant")
-        shell.sync(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell._active() == "dashboards"
         assert shell.crumbs()[0] == Crumb("Browse", "/")
 
@@ -548,7 +548,7 @@ class TestAppShell:
         model = _open(app, "Plant")
         app.home_dashboard = "Plant"
         shell = app._shell
-        shell.sync(f"{DASH_ROUTE_PREFIX}{model.dashboard_id}")
+        shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell.crumbs() == [Crumb("Browse", LAUNCHER_ROUTE), Crumb("Plant")]
         assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
         shell.sync(LAUNCHER_ROUTE)
@@ -557,7 +557,7 @@ class TestAppShell:
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")
-        app._shell.sync(f"{DASH_ROUTE_PREFIX}other")
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}other")
         assert app._shell.crumbs()[-1] == Crumb("Dashboard")
 
     @pytest.mark.parametrize(
@@ -582,7 +582,7 @@ class TestAppShell:
 
     async def test_rename_updates_the_breadcrumb_and_bar(self, app):
         model = _open(app)
-        app._rename_dashboard(model.dashboard_id, "Renamed")
+        app._rename_dashboard(model.asset_id, "Renamed")
         assert app._shell.dashboard_switcher.label == "Renamed"
         assert app._editor._dashboard_bar.title.object == "Renamed"
 
@@ -625,7 +625,7 @@ class TestAppShell:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             app = FlowDashApp(project_dir=tmp_path, store=store, header_layout="full")
             assert app._editor.header_layout == "full"
             assert app._editor._dashboard_bar.layout == "full"
@@ -636,7 +636,7 @@ class TestAppShell:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             app = FlowDashApp(project_dir=tmp_path, store=store, controls_position="left")
             assert app._editor.controls_position == "left"
             assert app._editor._view_controls.position == "left"
@@ -647,7 +647,7 @@ class TestAppShell:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             for variant in ("left", "right", "menubar"):
                 app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant=variant)
                 assert app._shell is None
@@ -694,7 +694,7 @@ class TestAppModes:
         app._editor.add_component("Analytics/selector")
         app._on_dashboard_bar_mode("view")
         assert app._unsaved_dialog.open
-        assert app._pending_navigation == (f"{DASH_ROUTE_PREFIX}{model.dashboard_id}", "")
+        assert app._pending_navigation == (f"{ASSET_ROUTE_PREFIX}{model.asset_id}", "")
         assert app._editor.editable
 
     async def test_bar_routes_through_the_app(self, app):
@@ -720,7 +720,7 @@ class TestAppModes:
 
 class TestSidebarSections:
     async def test_default_sections_is_only_dashboards_with_same_items(self, app):
-        assert [section.id for section in app.sections] == ["dashboards"]
+        assert [section.id for section in app.sections] == ["dashboards", "reports"]
         dashboards = app.sections[0]
         assert dashboards.label == "Browse"
         assert dashboards.icon == "space_dashboard"
@@ -732,10 +732,10 @@ class TestSidebarSections:
         items = dashboards.items(ctx)
         assert items == [
             SidebarItem(
-                title="Depot", url=f"{DASH_ROUTE_PREFIX}{depot.dashboard_id}", icon="dashboard"
+                title="Depot", url=f"{ASSET_ROUTE_PREFIX}{depot.asset_id}", icon="dashboard"
             ),
             SidebarItem(
-                title="Plant", url=f"{DASH_ROUTE_PREFIX}{plant.dashboard_id}", icon="dashboard"
+                title="Plant", url=f"{ASSET_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
             ),
         ]
         assert [i["label"] for i in app._shell._dashboard_items()] == ["Depot", "Plant"]
@@ -746,7 +746,7 @@ class TestSidebarSections:
         previous = pn.state._location
         pn.state._location = FakeLocation()
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             seen_contexts: list[SidebarContext] = []
 
             def list_reports(ctx: SidebarContext):
@@ -1117,7 +1117,7 @@ class TestSidebarSections:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             reports = SidebarSection(
                 id="reports",
                 label="Reports",
@@ -1190,7 +1190,7 @@ class TestSidebarSections:
         previous = pn.state._location
         pn.state._location = FakeLocation()
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             seen: list[tuple[str, str]] = []
 
             def report_view(ctx: SidebarContext, subpath: str):

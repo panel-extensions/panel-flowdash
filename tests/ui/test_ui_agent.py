@@ -16,9 +16,9 @@ from pydantic_ai.exceptions import ApprovalRequired
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 
 from ..test_agent_tools import responses, scripted
 from ..untrusted_payloads import ALL, PAYLOADS
@@ -39,7 +39,7 @@ def test_the_agent_adds_a_component_from_the_drawer(page):
     apps = []
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -72,7 +72,7 @@ def test_untrusted_text_reaches_the_drawer_as_text(page):
     store, (dash,) = _store_with("Plant " + PAYLOADS["raw_html"] + " " + PAYLOADS["dd_href"])
     model = store._load_any(dash)
     model.description = ALL
-    store.save_dashboard(model)
+    store.save_asset(model)
     agent = Agent(
         responses(
             [("get_dashboard", {}), ("list_dashboards", {})],
@@ -99,7 +99,7 @@ def test_untrusted_text_reaches_the_drawer_as_text(page):
         apps.append(app)
         return app
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{dash}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
     chat = page.get_by_placeholder(re.compile("^Ask the agent"))
@@ -138,7 +138,7 @@ def test_the_full_screen_notice_shows_a_tools_description_as_text(page):
     page.on("request", lambda r: requests.append(r.url) if "evil.test" in r.url else None)
     page.route("**/*evil.test*/**", lambda route: route.abort())
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     # Asked from the command palette, the drawer opens in view mode, which has Full screen.
@@ -170,7 +170,7 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
         toolsets=[dashboard_toolset(), FunctionToolset([fetch_rows])],
     )
     store, (dash,) = _store_with("Plant")
-    _serve_app(page, store, f"/dash/{dash}", agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -194,16 +194,16 @@ def test_a_refused_step_shows_its_reason_and_the_retry_that_followed(page, monke
 
 def test_a_build_on_the_canvas_ends_fitted_at_no_more_than_100_percent(page):
     # A lone node first fitted at React Flow's bound of 200% stayed that large.
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Empty")
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Empty")
+    store.save_asset(model)
     agent = Agent(
         scripted(("add_node", {"component": "Test/note", "name": "first"})),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{model.dashboard_id}?edit=true", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{model.asset_id}?edit=true", apps, agent=agent)
     page.get_by_role("button", name="Dataflow").first.click()
     expect(page.locator(".react-flow").filter(visible=True).first).to_be_visible()
     open_assistant(page)
