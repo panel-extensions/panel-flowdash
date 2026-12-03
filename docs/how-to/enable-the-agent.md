@@ -178,7 +178,9 @@ with the reason and whether a later call of the same tool on the same node, dash
 or column retried it, and when a request ends with steps refused or failed and not
 redone, the agent is told to name them in its answer. Hosts name their own tools'
 steps with `panel_flowdash.agent.register_tool_labels({"run_sql": "Query the data"})`,
-where a label may also be a callable taking the call's arguments. On a phone the
+where a label may also be a callable taking the call's arguments, and describe them
+for a chat's "What I did" with `register_step_text` (see
+[the chat page](serve-project.md#the-chat-page)). On a phone the
 drawer opens over the page instead of beside it. The agent's edits appear on the
 user's canvas as they happen, as unsaved changes:
 a dashboard shown in view mode switches to edit mode, and Save, Discard and the

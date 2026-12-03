@@ -1,0 +1,315 @@
+"""What an agent's steps did, in plain words, for the "What I did" summary of a chat's answer.
+
+Each tool call is described by a :class:`StepText`: a title that says what the
+step did ("Added Capacity Over Time"), what it touched ("as capacity_by_year")
+and a short fragment for the one-sentence summary of the whole answer ("drew a
+chart"). FlowDash describes its own tools; a host describes its tools with
+:func:`register_step_text`, e.g. Lumen's ``run_sql`` as "Ran a query".
+
+A tool nobody described falls back on its label in the assistant's steps
+(:data:`~panel_flowdash.agent.chrome.TOOL_LABELS`), and else on its name.
+"""
+
+from __future__ import annotations
+
+import typing as t
+from dataclasses import dataclass, field, replace
+
+if t.TYPE_CHECKING:
+    from panel_agents.state import ToolCallState
+
+
+@dataclass(frozen=True)
+class StepText:
+    """A step of an answer in plain words.
+
+    Attributes
+    ----------
+    title
+        What the step did, in the past tense, e.g. ``"Ran a query"``.
+    detail
+        What it touched, e.g. ``"capacity_by_year: 13 rows by 3 columns"``.
+    summary
+        A fragment for the answer's one-sentence summary, e.g. ``"ran 1 query"``.
+        Steps with the same fragment are said once; empty leaves the step out.
+    running
+        What the step is doing while it runs, e.g. ``"Running a query"``.
+        Empty derives it from the tool's label.
+    sql
+        The SQL the step ran, if any: the step then links to its answer's SQL.
+    """
+
+    title: str
+    detail: str = ""
+    summary: str = ""
+    running: str = ""
+    sql: str = ""
+
+
+#: A tool's description: a :class:`StepText`, a title, or a callable taking the
+#: call's arguments and result and returning either.
+Describer = StepText | str | t.Callable[[dict, t.Any], "StepText | str | None"]
+
+
+def _component(args: dict) -> str:
+    return str(args.get("component") or "a component").split("/")[-1].replace("_", " ")
+
+
+def _node(value: t.Any) -> str:
+    return str(value or "").split(".")[0] or "a node"
+
+
+def _add_node(args: dict, _result: t.Any) -> StepText:
+    component = str(args.get("component") or "")
+    section = component.split("/")[0].lower() if "/" in component else ""
+    name = args.get("name")
+    detail = f"as {name}" if name else ""
+    if section in ("sources", "source"):
+        return StepText(f"Looked at {_component(args)}", detail, f"looked at {_component(args)}")
+    if section in ("views", "view", "charts"):
+        return StepText(f"Drew {_component(args)}", detail, "drew a chart")
+    if section in ("transforms", "transform"):
+        return StepText(f"Shaped the data with {_component(args)}", detail, "shaped the data")
+    return StepText(f"Added {_component(args)}", detail, f"added {_component(args)}")
+
+
+#: FlowDash's tools in plain words, by tool name.
+STEP_TEXT: dict[str, Describer] = {
+    "list_components": StepText(
+        "Looked up the components", summary="", running="Looking up components"
+    ),
+    "get_dashboard": StepText("Read the dashboard", running="Reading the dashboard"),
+    "list_dashboards": StepText("Looked at the dashboards", running="Looking at the dashboards"),
+    "preview_dashboard": StepText(
+        "Looked at the data", summary="looked at the data", running="Looking at the data"
+    ),
+    "validate_dashboard": StepText("Checked the answer", running="Checking the answer"),
+    "add_node": _add_node,
+    "set_config": lambda a, _r: StepText(
+        f"Changed {a.get('name') or 'a node'}", summary="adjusted it"
+    ),
+    "connect": lambda a, _r: StepText(
+        f"Connected {_node(a.get('source'))} to {_node(a.get('target'))}"
+    ),
+    "disconnect": lambda a, _r: StepText(
+        f"Disconnected {_node(a.get('source'))} from {_node(a.get('target'))}"
+    ),
+    "remove_node": lambda a, _r: StepText(f"Removed {a.get('name') or 'a node'}"),
+    "set_transform": lambda a, _r: StepText(
+        f"Shaped the data from {_node(a.get('source'))}", summary="shaped the data"
+    ),
+}
+
+
+def register_step_text(texts: t.Mapping[str, Describer]) -> None:
+    """Describe a host's tools in the "What I did" of a chat's answers.
+
+    *texts* maps tool names to a :class:`StepText`, a past-tense title, or a
+    callable taking the call's arguments and its result (None while it runs)
+    and returning either, e.g.::
+
+        register_step_text({
+            "run_sql": lambda args, result: StepText(
+                "Ran a query", detail=args.get("name", ""), summary="ran 1 query",
+                running="Running a query", sql=args.get("sql", ""),
+            ),
+        })
+
+    A description given for one of FlowDash's tools replaces FlowDash's.
+    """
+    STEP_TEXT.update(texts)
+
+
+def _humanise(name: str) -> str:
+    words = name.replace("_", " ").strip()
+    return words[:1].upper() + words[1:] if words else "A step"
+
+
+def _label(call: ToolCallState) -> str:
+    from .chrome import TOOL_LABELS
+
+    label = TOOL_LABELS.get(call.tool_name)
+    if callable(label):
+        try:
+            label = label(call.args or {})
+        except Exception:
+            label = None
+    return str(label) if label else _humanise(call.tool_name)
+
+
+def describe(call: ToolCallState) -> StepText:
+    """Return what the tool call *call* did, or is doing, in plain words."""
+    described = STEP_TEXT.get(call.tool_name)
+    result = call.result if call.status == "success" else None
+    text: StepText | str | None = None
+    if callable(described) and not isinstance(described, StepText):
+        try:
+            text = described(dict(call.args or {}), result)
+        except Exception:
+            text = None
+    else:
+        text = described
+    if isinstance(text, str):
+        text = StepText(text)
+    if text is None:
+        text = StepText(_label(call))
+    if not text.running:
+        text = replace(text, running=_label(call))
+    return text
+
+
+def summary_parts(calls: t.Sequence[ToolCallState]) -> list[str]:
+    """Return the fragments of the one-sentence summary of *calls*, each said once, in order."""
+    parts: list[str] = []
+    queries = 0
+    for call in calls:
+        text = describe(call)
+        if text.sql:
+            queries += 1
+            continue
+        if text.summary and text.summary not in parts:
+            parts.append(text.summary)
+    if queries:
+        parts.append("ran 1 query" if queries == 1 else f"ran {queries} queries")
+    return parts
+
+
+def format_duration(seconds: float | None) -> str:
+    """Return *seconds* as ``"121 ms"``, ``"3.6 s"`` or ``"1 min 4 s"``."""
+    if seconds is None or seconds < 0:
+        return ""
+    if seconds < 1:
+        return f"{round(seconds * 1000)} ms"
+    if seconds < 60:
+        return f"{seconds:.1f} s"
+    minutes, rest = divmod(round(seconds), 60)
+    return f"{minutes} min {rest} s" if rest else f"{minutes} min"
+
+
+@dataclass(frozen=True)
+class NoticeAction:
+    """A button on a :class:`ChatNotice`.
+
+    Attributes
+    ----------
+    label
+        What the button reads, e.g. ``"Add windfarm to this chat"``.
+    action
+        What it does. The chat page carries out ``"add_to_scope"`` (adds
+        ``arguments["chip"]``, a data chip, to the chat's scope),
+        ``"new_chat"`` (asks ``arguments["question"]`` in a new chat) and
+        ``"ask"`` (asks ``arguments["question"]`` here); any other is handed
+        to the host, see :func:`register_notice_action`.
+    arguments
+        What the action needs.
+    icon, primary, quiet
+        A Material icon name; a filled button; a text button.
+    menu
+        Items of a menu the button opens instead, as dicts with a ``label``;
+        the action gets the item picked.
+    """
+
+    label: str
+    action: str
+    arguments: dict[str, t.Any] = field(default_factory=dict)
+    icon: str = ""
+    primary: bool = False
+    quiet: bool = False
+    menu: tuple[dict[str, t.Any], ...] = ()
+
+
+@dataclass(frozen=True)
+class ChatNotice:
+    """A notice under an answer, e.g. that the data asked about is outside the chat's scope.
+
+    Attributes
+    ----------
+    severity
+        ``"info"``, ``"warning"`` or ``"error"``; it sets the colour and icon.
+    title, text
+        What happened, in a line and a sentence or two.
+    actions
+        What to do about it, as :class:`NoticeAction` buttons.
+    details
+        Text shown on Show details, e.g. the error.
+    highlight_scope
+        Whether the composer's scope chip is highlighted while the notice is
+        the latest, so it is clear where to change the scope.
+    """
+
+    severity: str
+    title: str
+    text: str = ""
+    actions: tuple[NoticeAction, ...] = ()
+    details: str = ""
+    highlight_scope: bool = False
+
+
+#: The notices a tool's call may raise, by tool name: callables taking the
+#: call's arguments and result and returning a :class:`ChatNotice` or None.
+NOTICES: dict[str, t.Callable[[dict, t.Any], ChatNotice | None]] = {}
+
+#: The host's handlers of notice actions the chat page does not carry out, by action name.
+NOTICE_ACTIONS: dict[str, t.Callable[..., t.Any]] = {}
+
+
+def register_chat_notice(tool: str, notice: t.Callable[[dict, t.Any], ChatNotice | None]) -> None:
+    """Show a notice under an answer whose step called *tool*, when *notice* returns one.
+
+    *notice* is called with the call's arguments and its result once it
+    succeeded, e.g. to say that a table is outside the chat's scope::
+
+        def out_of_scope(args, result):
+            if isinstance(result, dict) and result.get("out_of_scope"):
+                table = result["table"]
+                return ChatNotice(
+                    "info", "That needs a table outside this chat's scope",
+                    f"{table} is not in this chat's scope, so I didn't look there.",
+                    actions=(
+                        NoticeAction("Add it to this chat", "add_to_scope", {"chip": {"id": table, "label": table}}, primary=True),
+                        NoticeAction("Ask in a new chat", "new_chat", {"question": result["question"]}),
+                    ),
+                    highlight_scope=True,
+                )
+
+        register_chat_notice("run_sql", out_of_scope)
+    """
+    NOTICES[tool] = notice
+
+
+def register_notice_action(action: str, handler: t.Callable[..., t.Any]) -> None:
+    """Carry out the notice action *action* with *handler*, called with the action's arguments.
+
+    E.g. ``register_notice_action("open_table", lambda table: ...)`` for a
+    ``NoticeAction("Open scada_raw in Data", "open_table", {"table": "scada_raw"})``.
+    """
+    NOTICE_ACTIONS[action] = handler
+
+
+def notice_for(call: ToolCallState) -> ChatNotice | None:
+    """Return the notice the finished call *call* raises, if any."""
+    notice = NOTICES.get(call.tool_name)
+    if notice is None or call.status not in ("success", "failed"):
+        return None
+    try:
+        found = notice(dict(call.args or {}), call.result)
+    except Exception:
+        return None
+    return found if isinstance(found, ChatNotice) else None
+
+
+__all__ = [
+    "NOTICES",
+    "NOTICE_ACTIONS",
+    "STEP_TEXT",
+    "ChatNotice",
+    "NoticeAction",
+    "StepText",
+    "describe",
+    "format_duration",
+    "notice_for",
+    "register_chat_notice",
+    "register_notice_action",
+    "register_step_text",
+    "summary_parts",
+]

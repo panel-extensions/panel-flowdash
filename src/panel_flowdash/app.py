@@ -68,9 +68,12 @@ from panel_flowdash.home import (
     HOME_ASK,
     HOME_BROWSE,
     HOME_PREFERENCE,
+    SCOPE_SETTING,
     DataAction,
     DataChip,
     chat_title,
+    note_on_chat,
+    read_chips,
     set_chat_scope,
 )
 from panel_flowdash.permissions import (
@@ -89,7 +92,13 @@ from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList, chats_section, own_chats
+from panel_flowdash.ui.chats import (
+    CHATS_ROUTE,
+    CHATS_SECTION_ID,
+    ChatList,
+    chats_section,
+    own_chats,
+)
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.dashboard_bar import (
@@ -884,6 +893,14 @@ class FlowDashApp(Viewer):
         bar.report_source = self._report_source_title
         bar.on_open_source = self._open_report_source
         self._editor.show_in_editor = self._show_in_editor
+        self._editor.explore_feed.page_actions = {
+            "rename": self._rename_open_chat,
+            "delete": self._delete_open_chat,
+            "back": lambda: self._request_navigation(f"/{CHATS_ROUTE}"),
+            "new_chat": self._ask_in_new_chat,
+            "data_chips": self._offered_chips,
+            "set_scope": self._set_open_chat_scope,
+        }
         self._editor.param.watch(self._on_fullscreen, "fullscreen")
         self._preset_tasks: set[asyncio.Task] = set()
         self._preset_loading: set[str] = set()
@@ -1765,11 +1782,20 @@ class FlowDashApp(Viewer):
 
     def _header_sx(self) -> dict:
         """Return the page's ``sx``, making room for a dashboard's actions in the top bar."""
-        header_sx = {None: {}, "view": DASHBOARD_HEADER_SX, "edit": DASHBOARD_EDIT_HEADER_SX}
+        header_sx = {
+            None: {},
+            "chat": {},
+            "view": DASHBOARD_HEADER_SX,
+            "edit": DASHBOARD_EDIT_HEADER_SX,
+        }
         return {**self._page_sx, **header_sx[self._dashboard_header]}
 
     def _set_dashboard_header(self, mode: str | None):
-        """Make room in the top bar for the dashboard's "view" or "edit" actions, or None."""
+        """Make room in the top bar for the dashboard's "view" or "edit" actions, or None.
+
+        A ``"chat"`` has no actions there: its own bar holds them, and its
+        composer is where to ask, so the assistant's toggle is left out.
+        """
         self._dashboard_header = mode
         if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
             self._page.sx = sx
@@ -1783,6 +1809,8 @@ class FlowDashApp(Viewer):
                 toggle.css_classes = classes
             # Beside a dashboard's actions, the bar's Ask opens the assistant.
             toggle.visible = mode is None
+            if mode == "chat":
+                toggle.visible = False
 
     def _begin_navigation(self) -> int:
         """Start a navigation, superseding the one in flight, and return its generation."""
@@ -2954,6 +2982,41 @@ class FlowDashApp(Viewer):
         self._refresh_sidebar_dashboards()
         self._navigate_to(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         return True
+
+    def _open_chat_id(self) -> str | None:
+        current = self._current_dashboard
+        return current.asset_id if current is not None and current.kind == CHAT_KIND else None
+
+    def _rename_open_chat(self, title: str) -> bool:
+        asset_id = self._open_chat_id()
+        return asset_id is not None and self._rename_dashboard(asset_id, title)
+
+    def _delete_open_chat(self):
+        asset_id = self._open_chat_id()
+        if asset_id is not None:
+            self._open_delete_dialog(asset_id, self._current_dashboard.title)
+
+    def _ask_in_new_chat(self, question: str, chips: t.Sequence[DataChip] = ()) -> bool:
+        """Ask *question* in a new chat, with the open chat's model."""
+        feed = self._editor.explore_feed
+        model_id = getattr(feed._chat, "model_id", None) if feed._chat is not None else None
+        return self._ask_from_home(question, [DataChip.coerce(c) for c in chips], model_id)
+
+    def _offered_chips(self) -> list[DataChip]:
+        """Return the data chips a chat may be scoped to, from the `data_chips` hook."""
+        if self.data_chips is None:
+            return []
+        try:
+            return read_chips(self.data_chips(self._identity))
+        except Exception:
+            logger.exception("The data chips hook failed")
+            return []
+
+    def _set_open_chat_scope(self, chips: t.Sequence[DataChip]):
+        if self._open_chat_id() is not None and not self._editor.read_only:
+            note_on_chat(
+                self._editor, SCOPE_SETTING, [DataChip.coerce(c).to_dict() for c in chips]
+            )
 
     def _ask_pending_question(self, asset_id: str):
         """Ask the question a chat was started with on the Ask home, once the chat is open."""

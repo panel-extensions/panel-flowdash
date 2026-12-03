@@ -29,6 +29,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.sidebar import SidebarAction
+from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList
 from panel_flowdash.ui.launcher import parse_dashboard_file
 from tests.test_admin_components_dashboards import ME, _app, _section, sections  # noqa: F401
@@ -361,3 +362,59 @@ class TestAdmin:
 def test_chat_list_is_empty_without_chats(chats_app):
     page = ChatList(chats_app)
     assert page.chats == [] and page._empty.visible
+
+
+class TestChatPage:
+    async def test_a_chat_has_its_own_bar_instead_of_the_dashboards(self, chats_app):
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
+        assert app._editor.is_chat and not app._editor._dashboard_bar.visible
+        # Chats, then the title, with no dashboard switcher and none of a dashboard's actions.
+        crumbs = [getattr(o, "label", None) for o in app._shell.breadcrumb]
+        assert crumbs == ["Chats", None, "Turbine growth"]
+        assert app._shell.dashboard_switcher not in list(app._shell.breadcrumb)
+        assert list(app._shell.dashboard_actions) == [] and app._dashboard_header == "chat"
+        feed = app._editor.explore_feed
+        feed.shown = True
+        feed.sync()
+        assert feed._chat_bar.title == "Turbine growth"
+        assert feed.chat.message_params["max_width"] == READING_WIDTH
+        assert feed.chat.column_width == READING_WIDTH
+        dash = app.store.create_asset(app._user_id, "Fleet")
+        app._load_dashboard_sync(dash.asset_id)
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")
+        assert not app._editor.is_chat and app._editor._dashboard_bar.visible
+        # A dashboard's Explore keeps its cards' full width.
+        feed.sync()
+        assert "max_width" not in feed.chat.message_params and feed.chat.column_width is None
+        assert app._shell.dashboard_switcher in list(app._shell.breadcrumb)
+
+    async def test_the_chat_bar_renames_and_the_scope_chip_changes_the_scope(self, chats_app):
+        from panel_flowdash.agent.step_text import NoticeAction
+        from panel_flowdash.home import DataChip, chat_scope
+
+        app = chats_app
+        app.data_chips = lambda identity: [{"id": "t", "label": "turbines"}]
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        feed = app._editor.explore_feed
+        feed.shown = True
+        feed.sync()
+        assert [c.id for c in feed.scope_chip.offered] == ["t"]
+        assert feed._rename_chat("Turbine growth") is None
+        assert app.store._load_any(chat.asset_id).title == "Turbine growth"
+        assert feed._chat_bar.title == "Turbine growth"
+
+        feed.scope_chip._picked({"chip": "t"})
+        assert [c.id for c in chat_scope(app.store._load_any(chat.asset_id))] == ["t"]
+        assert feed.scope_chip.button.label == "turbines"
+        # A notice adds what the question needs to the scope and points at the chip.
+        action = NoticeAction(
+            "Add windfarm", "add_to_scope", {"chip": {"id": "w", "label": "windfarm"}}
+        )
+        feed._notice_action(action, None)
+        assert [c.id for c in chat_scope(app._editor.dashboard)] == ["t", "w"]
+        assert feed.scope_chip.highlighted
+        assert DataChip("w", "windfarm") in feed.scope_chip.scope

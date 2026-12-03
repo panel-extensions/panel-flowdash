@@ -4689,6 +4689,15 @@ class FlowDash(Viewer):
         return self._report_view
 
     @property
+    def is_chat(self) -> bool:
+        """Whether the loaded asset is a chat, which shows its own bar in place of the dashboard bar."""
+        return self.dashboard is not None and self.dashboard.kind == CHAT_KIND
+
+    @param.depends("dashboard", watch=True)
+    def _hide_bar_on_chat(self):
+        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not self.is_chat
+
+    @property
     def is_report(self) -> bool:
         """Whether the loaded asset is a standalone report, which has no tile grid."""
         return self.dashboard is not None and self.dashboard.kind == REPORT_KIND
@@ -4868,7 +4877,7 @@ class FlowDash(Viewer):
             return
         presenting = self.fullscreen
         self._fullscreen.param.update(active=presenting, disabled=self.editable)
-        self._dashboard_bar.visible = self.toolbar and not presenting
+        self._dashboard_bar.visible = self.toolbar and not presenting and not self.is_chat
 
     def _mark_rearranged(self, label: str = "Changed the tile layout", op: str = "layout"):
         if self.editable:
@@ -5361,7 +5370,7 @@ class FlowDash(Viewer):
         split = self.editable and self.mode == "split"
         showing_grid = split or self.mode == "dashboard" or not self.editable
         showing_canvas = split or not showing_grid
-        self._dashboard_bar.visible = self.toolbar and not self.fullscreen
+        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not self.is_chat
         self._dashboard_bar.sync()
         # The sidecar is one panel in every tab that edits: Dataflow, Split and Layout.
         self._inspector.visible = showing_canvas or (interactive and showing_grid)

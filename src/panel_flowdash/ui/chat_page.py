@@ -1,0 +1,357 @@
+"""The chat page's chrome: the chat bar, the "In this chat" outline and the composer's scope chip.
+
+A chat is read, not edited like a dashboard, so it has none of a dashboard's
+chrome (Dashboard | Report, Edit, Refresh, full screen). Its bar holds the
+editable title, how many answers it has and when it was last asked, Make a
+dashboard and an overflow menu; on a phone it is a back button, the title and
+the menu. The outline lists the chat's answers to the right of the reading
+column at desktop width and marks the one in view. The scope chip in the
+composer is the one place to see and change the data the chat reads.
+"""
+
+from __future__ import annotations
+
+import typing as t
+from datetime import UTC, datetime
+
+import panel as pn
+import panel_material_ui as pmui
+import param
+from panel.viewable import Viewer
+
+from panel_flowdash.home import DataChip
+from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
+
+#: The width of the chat page's reading column, in pixels.
+READING_WIDTH = 820
+
+#: Below this window width the outline is left out, as the column needs the room.
+OUTLINE_BREAKPOINT = 1280
+
+_ON_PHONE_ONLY = (
+    f"@media (min-width: {PHONE_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
+)
+_OFF_PHONE = (
+    f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+)
+_OUTLINE_CSS = f"@media (max-width: {OUTLINE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+
+_OVERFLOW_SX = {
+    "minWidth": 0,
+    "px": 1,
+    "& .MuiButton-startIcon": {"m": 0},
+    "& .MuiButton-endIcon": {"display": "none"},
+}
+
+_BAR_CSS = """
+:host { border-bottom: 1px solid var(--mui-palette-divider); box-sizing: border-box; }
+"""
+
+
+def answers_meta(
+    count: int, last: datetime | None, working: bool, now: datetime | None = None
+) -> str:
+    """Return the chat bar's note: ``"3 answers · today 10:45"``, or ``"working"`` while asking."""
+    parts = []
+    if count:
+        parts.append(f"{count} answer{'s' * (count != 1)}")
+    if working:
+        parts.append("working")
+    elif last is not None:
+        now = now or datetime.now(UTC)
+        local = last.astimezone()
+        if local.date() == now.astimezone().date():
+            parts.append(f"today {local:%H:%M}")
+        else:
+            parts.append(f"{local:%d %b} {local:%H:%M}".lstrip("0"))
+    return " · ".join(parts)
+
+
+class ChatBar(Viewer):
+    """The bar above a chat: its title, answer count and time, Make a dashboard and a menu."""
+
+    title = param.String(default="", doc="The chat's title.")
+
+    meta = param.String(default="", doc="How many answers it has and when it was last asked.")
+
+    editable = param.Boolean(default=True, doc="Whether the title may be changed.")
+
+    def __init__(
+        self,
+        make: pmui.Button,
+        on_rename: t.Callable[[str], t.Any] | None = None,
+        on_menu: t.Callable[[dict], t.Any] | None = None,
+        on_back: t.Callable[[], t.Any] | None = None,
+        **params,
+    ):
+        super().__init__(**params)
+        self._on_rename = on_rename
+        self._on_back = on_back
+        self.make = make
+        self.back = pmui.IconButton(
+            icon="arrow_back",
+            description="Back to chats",
+            size="small",
+            margin=(0, 4, 0, 0),
+            stylesheets=[_ON_PHONE_ONLY],
+            css_classes=["fd-chat-back"],
+        )
+        self.back.on_click(lambda _event: self._on_back and self._on_back())
+        self.heading = pmui.Typography(
+            "",
+            variant="subtitle1",
+            margin=0,
+            sx={
+                "fontWeight": 500,
+                "fontSize": "1.05rem",
+                "whiteSpace": "nowrap",
+                "overflow": "hidden",
+                "textOverflow": "ellipsis",
+            },
+            align="center",
+            min_width=0,
+            styles={"flex": "0 1 auto", "min-width": "0"},
+            css_classes=["fd-chat-title"],
+        )
+        self.rename = pmui.IconButton(
+            icon="edit",
+            description="Rename the chat",
+            size="small",
+            margin=(0, 4),
+            sx={
+                "color": "text.secondary",
+                "& .MuiSvgIcon-root, & .material-icons": {"fontSize": 16},
+            },
+            stylesheets=[_OFF_PHONE],
+            css_classes=["fd-chat-rename"],
+        )
+        self.rename.on_click(lambda _event: self.start_rename())
+        self.field = pmui.TextInput(
+            visible=False,
+            size="small",
+            margin=0,
+            sizing_mode="stretch_width",
+            max_width=520,
+            css_classes=["fd-chat-title-field"],
+        )
+        self.field.param.watch(self._renamed, "enter_pressed")
+        self.note = pmui.Typography(
+            "",
+            variant="caption",
+            margin=(0, 8),
+            align="center",
+            sx={"color": "text.secondary", "whiteSpace": "nowrap"},
+            stylesheets=[_OFF_PHONE],
+            css_classes=["fd-chat-meta"],
+        )
+        self.menu = pmui.MenuButton(
+            label="",
+            icon="more_vert",
+            variant="text",
+            color="default",
+            size="small",
+            margin=(0, 0, 0, 8),
+            sx=_OVERFLOW_SX,
+            description="More chat actions",
+            css_classes=["fd-chat-menu"],
+        )
+        if on_menu is not None:
+            self.menu.on_click(on_menu)
+        make.stylesheets = [*make.stylesheets, _OFF_PHONE]
+        self._layout = pn.Row(
+            self.back,
+            self.heading,
+            self.field,
+            self.rename,
+            self.note,
+            pn.layout.HSpacer(),
+            self.make,
+            self.menu,
+            margin=0,
+            align="center",
+            min_width=0,
+            styles={"padding": "10px 16px 10px 28px", "align-items": "center"},
+            sizing_mode="stretch_width",
+            css_classes=["fd-chat-bar"],
+            stylesheets=[_BAR_CSS],
+        )
+        self._sync()
+
+    @param.depends("title", "meta", "editable", watch=True)
+    def _sync(self):
+        self.heading.object = self.title
+        self.note.object = self.meta
+        self.rename.visible = (
+            self.editable and self._on_rename is not None and not self.field.visible
+        )
+
+    def start_rename(self):
+        """Swap the title for a field to type the new one in; Enter keeps it."""
+        if not self.editable or self._on_rename is None:
+            return
+        self.field.value = self.title
+        self.field.visible = True
+        self.heading.visible = False
+        self.rename.visible = False
+
+    def _renamed(self, _event):
+        title = (self.field.value_input or self.field.value or "").strip()
+        self.field.visible = False
+        self.heading.visible = True
+        if title and title != self.title and self._on_rename is not None:
+            self._on_rename(title)
+        self._sync()
+
+    def __panel__(self):
+        """Render it."""
+        return self._layout
+
+
+class ChatOutline(Viewer):
+    """The chat's answers, listed to the right of the reading column, with the one in view marked."""
+
+    items = param.List(default=[], doc="Dicts with a ``label``, an ``icon`` and a ``key``.")
+
+    active = param.Integer(default=None, allow_None=True, doc="The index of the answer in view.")
+
+    def __init__(self, on_pick: t.Callable[[dict], t.Any] | None = None, **params):
+        super().__init__(**params)
+        self._on_pick = on_pick
+        self.list = pmui.MenuList(items=[], dense=True, margin=0, sizing_mode="stretch_width")
+        self.list.param.watch(self._picked, "active")
+        self._layout = pn.Column(
+            pmui.Typography(
+                "In this chat",
+                variant="overline",
+                margin=(0, 0, 4, 12),
+                sx={"color": "text.secondary", "letterSpacing": "0.08em"},
+            ),
+            self.list,
+            width=240,
+            margin=(24, 16, 0, 8),
+            visible=False,
+            css_classes=["fd-chat-outline"],
+            stylesheets=[_OUTLINE_CSS],
+        )
+        self._syncing = False
+        self._sync()
+
+    @param.depends("items", "active", watch=True)
+    def _sync(self):
+        self._syncing = True
+        try:
+            items = [
+                {"label": i["label"], "icon": i.get("icon") or "insights"} for i in self.items
+            ]
+            if self.list.items != items:
+                self.list.items = items
+            active = (
+                (self.active,) if self.active is not None and self.active < len(items) else None
+            )
+            if self.list.active != active:
+                self.list.active = active
+        finally:
+            self._syncing = False
+        self._layout.visible = len(self.items) > 1
+
+    def _picked(self, event):
+        if self._syncing or event.new is None:
+            return
+        index = event.new[0] if isinstance(event.new, (list, tuple)) else event.new
+        if not isinstance(index, int) or not 0 <= index < len(self.items):
+            return
+        self.active = index
+        if self._on_pick is not None:
+            self._on_pick(self.items[index])
+
+    def __panel__(self):
+        """Render it."""
+        return self._layout
+
+
+class ScopeChip(Viewer):
+    """The chat's scope in its composer: the data it reads, and a menu to add or take some out."""
+
+    scope = param.List(default=[], item_type=DataChip, doc="The data chips the chat is scoped to.")
+
+    offered = param.List(default=[], item_type=DataChip, doc="The data chips that may be added.")
+
+    highlighted = param.Boolean(
+        default=False, doc="Whether the chip is pointed out, e.g. by a notice."
+    )
+
+    def __init__(self, on_change: t.Callable[[list[DataChip]], t.Any] | None = None, **params):
+        super().__init__(**params)
+        self._on_change = on_change
+        self.button = pmui.MenuButton(
+            label="",
+            icon="dataset",
+            variant="outlined",
+            color="default",
+            size="small",
+            margin=0,
+            css_classes=["fd-chat-scope"],
+        )
+        self.button.on_click(self._picked)
+        self._sync()
+
+    @param.depends("scope", "offered", "highlighted", watch=True)
+    def _sync(self):
+        scope = self.scope
+        label = ", ".join(chip.label for chip in scope[:2]) or "All data"
+        if len(scope) > 2:
+            label += f" +{len(scope) - 2}"
+        picked = {chip.id for chip in scope}
+        items: list = [
+            {
+                "label": chip.label,
+                "icon": "check_box" if chip.id in picked else "check_box_outline_blank",
+                "chip": chip.id,
+            }
+            for chip in [*scope, *(c for c in self.offered if c.id not in picked)]
+        ]
+        if scope:
+            items += [None, {"label": "All data", "icon": "select_all", "chip": None}]
+        self.button.visible = bool(scope or self.offered)
+        self.button.param.update(
+            label=label,
+            items=items,
+            description=f"This chat reads: {label}. Change what it reads",
+            disabled=not items,
+            sx={
+                "textTransform": "none",
+                "borderRadius": "16px",
+                "height": 30,
+                "py": 0,
+                **(
+                    {
+                        "boxShadow": "0 0 0 2px var(--mui-palette-primary-main)",
+                        "borderColor": "primary.main",
+                    }
+                    if self.highlighted
+                    else {}
+                ),
+            },
+        )
+
+    def _picked(self, item):
+        if not isinstance(item, dict) or "chip" not in item:
+            return
+        chip_id = item["chip"]
+        if chip_id is None:
+            scope: list[DataChip] = []
+        elif any(c.id == chip_id for c in self.scope):
+            scope = [c for c in self.scope if c.id != chip_id]
+        else:
+            chip = next((c for c in self.offered if c.id == chip_id), None)
+            scope = [*self.scope, chip] if chip is not None else list(self.scope)
+        self.highlighted = False
+        if self._on_change is not None:
+            self._on_change(scope)
+
+    def __panel__(self):
+        """Render it."""
+        return self.button
+
+
+__all__ = ["READING_WIDTH", "ChatBar", "ChatOutline", "ScopeChip", "answers_meta"]

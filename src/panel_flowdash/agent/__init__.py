@@ -18,6 +18,14 @@ from panel_flowdash.agent.ops import (
 )
 from panel_flowdash.agent.schema import SCHEMA_ID, component_schema, dashboard_schema
 from panel_flowdash.agent.starters import StarterContext, default_starter_questions
+from panel_flowdash.agent.step_text import (
+    ChatNotice,
+    NoticeAction,
+    StepText,
+    register_chat_notice,
+    register_notice_action,
+    register_step_text,
+)
 from panel_flowdash.agent.validation import Issue, validate_dashboard
 from panel_flowdash.agent.yaml_format import (
     FORMAT_VERSION,
@@ -70,6 +78,7 @@ __all__ = [
     "REPORT_TOOLS",
     "SCHEMA_ID",
     "TOOL_LABELS",
+    "ChatNotice",
     "DashboardOps",
     "DashboardYAMLError",
     "ExplorationOps",
@@ -78,10 +87,12 @@ __all__ = [
     "MCPApprovalRule",
     "NotApplied",
     "NotFound",
+    "NoticeAction",
     "OperationError",
     "OutputUnavailable",
     "ResilientMCPToolset",
     "StarterContext",
+    "StepText",
     "ToolAuthorizeCapability",
     "approval_policy",
     "build_mcp_toolset",
@@ -97,6 +108,9 @@ __all__ = [
     "mcp_approval_rules",
     "palette_actions",
     "read_revision",
+    "register_chat_notice",
+    "register_notice_action",
+    "register_step_text",
     "register_tool_labels",
     "validate_dashboard",
 ]
