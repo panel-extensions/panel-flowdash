@@ -1,9 +1,9 @@
 """What the Ask home page offers, and the data a chat started there is scoped to.
 
 With ``FlowDashApp(home="explore")`` Home asks a question about the
-project's data. The host lists that data as chips (`FlowDashApp.data_chips`)
-and may suggest questions for the chips picked
-(`FlowDashApp.suggest_questions`). Asking makes a chat, a dashboard of kind
+project's data. The host lists that data as chips (`FlowDashApp.data_chips`),
+may suggest questions for the chips picked (`FlowDashApp.suggest_questions`)
+and may describe the data in a "Your data" card (`FlowDashApp.data_overview`). Asking makes a chat, a dashboard of kind
 ``"chat"``, which keeps the chips picked as its scope (see `chat_scope`) and
 continues on the Explore view. FlowDash only passes the scope on to the
 Explore agent; keeping the agent to it is the host's job, in its tools.
@@ -59,11 +59,14 @@ class DataChip:
         What the chip reads, e.g. ``"turbines"``.
     group
         Chips of the same group are shown together under it, e.g. the source.
+    detail
+        A short note shown after the label, e.g. ``"2 tables"``.
     """
 
     id: str
     label: str
     group: str | None = None
+    detail: str | None = None
 
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.id, str) or not self.id.strip():
@@ -81,14 +84,65 @@ class DataChip:
         if isinstance(value, DataChip):
             return value
         if isinstance(value, t.Mapping):
-            group = value.get("group")
+            group, detail = value.get("group"), value.get("detail")
             return cls(
                 id=value.get("id"),
                 label=value.get("label") or value.get("id"),
                 group=group if isinstance(group, str) and group else None,
+                detail=detail if isinstance(detail, str) and detail.strip() else None,
             )
         raise TypeError(
             f"A data chip must be a DataChip or a mapping, got {type(value).__name__}."
+        )
+
+
+@dataclass(frozen=True)
+class Suggestion:
+    """A question the Ask home suggests, with the columns it is about.
+
+    Attributes
+    ----------
+    text
+        The question, e.g. ``"Which manufacturers built the most turbines?"``.
+    columns
+        The columns the question uses, shown below it, e.g. ``("t_manu",)``.
+    icon
+        Material icon name shown beside the question, e.g. ``"bar_chart"``.
+    """
+
+    text: str
+    columns: tuple[str, ...] = ()
+    icon: str | None = None
+
+    def __post_init__(self):  # noqa: D105
+        if not isinstance(self.text, str) or not self.text.strip():
+            raise ValueError("Suggestion.text must be a non-empty string.")
+        object.__setattr__(self, "text", self.text.strip())
+        object.__setattr__(
+            self,
+            "columns",
+            tuple(c.strip() for c in self.columns if isinstance(c, str) and c.strip()),
+        )
+
+    @classmethod
+    def coerce(cls, value: Suggestion | str | t.Mapping[str, t.Any]) -> Suggestion:
+        """Return *value*, a suggestion, a question or a mapping with ``text``, ``columns`` and ``icon``."""
+        if isinstance(value, Suggestion):
+            return value
+        if isinstance(value, str):
+            return cls(value)
+        if isinstance(value, t.Mapping):
+            columns = value.get("columns") or ()
+            if isinstance(columns, str) or not isinstance(columns, t.Iterable):
+                columns = (columns,) if isinstance(columns, str) else ()
+            icon = value.get("icon")
+            return cls(
+                text=value.get("text"),
+                columns=tuple(columns),
+                icon=icon if isinstance(icon, str) and icon else None,
+            )
+        raise TypeError(
+            f"A suggested question must be a string or a mapping, got {type(value).__name__}."
         )
 
 
@@ -142,8 +196,12 @@ def read_chips(found: t.Any) -> list[DataChip]:
     return list(chips.values())
 
 
-def read_questions(found: t.Any, limit: int = SUGGESTION_LIMIT) -> list[str]:
-    """Return at most *limit* questions a `FlowDashApp.suggest_questions` hook returned."""
+def read_questions(found: t.Any, limit: int = SUGGESTION_LIMIT) -> list[Suggestion]:
+    """Return at most *limit* questions a `FlowDashApp.suggest_questions` hook returned.
+
+    Each may be a string, a mapping with ``text`` and optional ``columns`` and
+    ``icon``, or a :class:`Suggestion`; ones that are none of these are skipped.
+    """
     if found is None:
         return []
     if isinstance(found, (str, bytes, t.Mapping)) or not isinstance(found, t.Iterable):
@@ -152,13 +210,16 @@ def read_questions(found: t.Any, limit: int = SUGGESTION_LIMIT) -> list[str]:
             type(found).__name__,
         )
         return []
-    questions: list[str] = []
+    questions: dict[str, Suggestion] = {}
     for item in itertools.islice(found, 50):
-        if isinstance(item, str) and item.strip() and item.strip() not in questions:
-            questions.append(item.strip())
-            if len(questions) == limit:
-                break
-    return questions
+        try:
+            suggestion = Suggestion.coerce(item)
+        except (TypeError, ValueError):
+            continue
+        questions.setdefault(suggestion.text, suggestion)
+        if len(questions) == limit:
+            break
+    return list(questions.values())
 
 
 async def resolve(found: t.Any) -> t.Any:

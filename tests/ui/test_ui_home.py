@@ -191,3 +191,138 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
     expect(suggestions).to_have_css("opacity", "1")
+
+
+def _suggest_with_columns(_chips):
+    return [
+        {"text": "Which manufacturers built the most turbines?", "columns": ["t_manu"]},
+        {"text": "How has capacity changed by year?", "columns": ["p_year", "t_cap"]},
+    ]
+
+
+def _landing(page, store, **params):
+    _serve(
+        page,
+        store,
+        data_chips=lambda _i: [
+            DataChip("turbines", "turbines", detail="2 tables"),
+            DataChip("windfarm", "windfarm", detail="1 table"),
+        ],
+        suggest_questions=_suggest_with_columns,
+        data_overview=lambda _i: "turbines: 72,357 rows",
+        agent_models=["test", "openai:b"],
+        **params,
+    )
+
+
+def _selected_background(page) -> str:
+    return page.locator(".flowdash-home-switch .Mui-selected").evaluate(
+        "el => getComputedStyle(el).backgroundColor"
+    )
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    store = MemoryAssetStore()
+    store.create_asset(
+        resolve_identity().user, "Which states have the most turbines?", kind=CHAT_KIND
+    )
+    _landing(page, store)
+
+    expect(page.get_by_text("What do you want to know?")).to_be_visible()
+    composer = page.locator(".flowdash-home-composer")
+    expect(composer.get_by_text("turbines · 2 tables")).to_be_visible()
+    expect(composer.get_by_text("windfarm · 1 table")).to_be_visible()
+    expect(composer.get_by_role("button", name=re.compile("^Model:"))).to_be_visible()
+
+    suggestions = page.locator(".flowdash-home-suggestions")
+    card = suggestions.get_by_role("button", name=re.compile("most turbines"))
+    expect(card).to_be_visible()
+    expect(card.get_by_text("t_manu")).to_be_visible()
+    expect(suggestions.get_by_text("p_year · t_cap")).to_be_visible()
+
+    expect(page.locator(".flowdash-home-recent").get_by_text("Which states have")).to_be_visible()
+    expect(
+        page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
+    ).to_be_visible()
+
+    white = "rgb(255, 255, 255)"
+    background = _selected_background(page)
+    assert (background == white) == (scheme == "light"), background
+
+    card.click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+def test_on_a_phone_the_composer_wraps_and_your_data_is_left_out(page, ledger):
+    _landing(page, MemoryAssetStore())
+    expect(
+        page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
+    ).to_be_visible()
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    composer = page.locator(".flowdash-home-composer")
+    chip = composer.get_by_text("windfarm · 1 table")
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    expect(chip).to_be_visible()
+    expect(page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")).to_be_hidden()
+    wait_until(
+        lambda: (
+            picker.bounding_box()["y"] > chip.bounding_box()["y"] + chip.bounding_box()["height"]
+        ),
+        page,
+    )
+    box = composer.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+def _no_model(page, store):
+    routes = FlowDashApp.build_routes(
+        registry=normalize_components(COMPONENTS),
+        store=store,
+        notifications=False,
+        home="explore",
+        explore_agent=False,
+        data_chips=lambda _identity: CHIPS,
+        suggest_questions=_suggest,
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes)
+
+
+def test_without_a_model_earlier_chats_are_listed_to_reread(page, ledger):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(
+        resolve_identity().user, "Which manufacturers built the most?", kind=CHAT_KIND
+    )
+    _no_model(page, store)
+
+    cards = page.locator(".flowdash-dashboard-card")
+    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    switch = page.locator(".flowdash-home-switch")
+    switch.get_by_role("button", name="Ask").click()
+
+    earlier = page.locator(".flowdash-home-earlier-chats")
+    expect(
+        earlier.get_by_text("Asking is off until an admin sets up a model.", exact=False)
+    ).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    expect(page.locator(".flowdash-home-suggestions")).to_have_count(0)
+    expect(page.locator(".flowdash-home-setup")).to_be_hidden()
+    earlier.get_by_text("Which manufacturers built the most?").click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, ledger):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    _no_model(page, store)
+
+    expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
+    expect(page.locator(".flowdash-home-switch")).to_be_hidden()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    nav = page.get_by_role("navigation")
+    expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="Chats", exact=True)).to_have_count(0)
