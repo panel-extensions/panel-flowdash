@@ -35,7 +35,7 @@ from .exploration import ExplorationOps
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
-from .models import PICKER_ACTIONS, agent_model_choice
+from .models import agent_model_choice
 from .ops import OperationError, read_revision
 from .starters import StarterQuestions
 from .tools import ARTIFACT_KIND, AgentEditLock, FlowDashDeps, approval_policy
@@ -178,9 +178,7 @@ class AgentSession:
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
-        actions = (
-            {"model_actions": list(model_actions)} if model_actions and PICKER_ACTIONS else {}
-        )
+        actions = {"model_actions": list(model_actions)} if model_actions else {}
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY

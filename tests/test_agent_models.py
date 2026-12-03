@@ -7,8 +7,6 @@ from panel_agents import ModelChoice
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.models import (
-    PICKER_ACTIONS,
-    PICKER_TAGS,
     agent_model_choice,
     configured_models,
     parse_models,
@@ -216,13 +214,6 @@ async def test_viewers_without_the_assistant_get_no_picker(store, monkeypatch):
     assert app._agent_session is None
 
 
-picker_features = pytest.mark.skipif(
-    not (PICKER_TAGS and PICKER_ACTIONS),
-    reason="panel-agents without model picker tags and actions",
-)
-
-
-@picker_features
 async def test_the_project_default_is_tagged_in_every_menu(store, monkeypatch):
     project = {"ai": {"default": "openai:b", "models": [{"id": "test"}, {"id": "openai:b"}]}}
     monkeypatch.setattr(FlowDashApp, "_project_section", lambda self, name: project.get(name, {}))
@@ -231,7 +222,6 @@ async def test_the_project_default_is_tagged_in_every_menu(store, monkeypatch):
     assert [(c.id, c.tag) for c in choices] == [("test", None), ("openai:b", "project default")]
 
 
-@picker_features
 @pytest.mark.parametrize("admin", [True, False])
 async def test_admins_get_a_way_to_the_ai_settings_in_every_menu(store, monkeypatch, admin):
     monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: admin)
@@ -255,7 +245,6 @@ async def test_admins_get_a_way_to_the_ai_settings_in_every_menu(store, monkeypa
         assert shown == ["ai"] * 3
 
 
-@picker_features
 async def test_admins_get_the_menu_with_a_single_model(store, monkeypatch):
     monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
     monkeypatch.setenv("FLOWDASH_AGENT_MODEL", "test")

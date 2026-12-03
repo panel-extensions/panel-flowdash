@@ -44,7 +44,7 @@ panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
 panel_tiles = ">=0.6.0"
-panel-agents = ">=0.1.0"
+panel-agents = ">=0.1.1"
 
 [feature.test.dependencies]
 pytest = ">=6"
@@ -71,7 +71,7 @@ test = "pytest"
 test-coverage = "pytest -n auto --cov=panel_flowdash --cov-report=xml --cov-report=term-missing"
 
 [feature.agent.pypi-dependencies]
-panel-agents = { version = ">=0.1.0", extras = ["pydantic-ai"] }
+panel-agents = { version = ">=0.1.1", extras = ["pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }

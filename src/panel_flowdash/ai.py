@@ -50,7 +50,7 @@ import threading
 import time
 import typing as t
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from panel_flowdash._deprecated import accepts_dashboard_id, accepts_old_keyword
@@ -466,12 +466,10 @@ def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str
     """
     from panel_agents import ModelChoice
 
-    from panel_flowdash.agent.models import DEFAULT_TAG, PICKER_TAGS
+    from panel_flowdash.agent.models import DEFAULT_TAG
 
-    choice = ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai))
-    if PICKER_TAGS and default is not None and entry.id == default:
-        choice = replace(choice, tag=DEFAULT_TAG)
-    return choice
+    tag = DEFAULT_TAG if default is not None and entry.id == default else None
+    return ModelChoice(entry.id, entry.label, entry.description, model_object(entry, ai), tag=tag)
 
 
 # ---------------------------------------------------------------------------
