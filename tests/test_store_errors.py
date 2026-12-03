@@ -6,9 +6,9 @@ import sys
 import panel as pn
 import pytest
 
-from panel_flowdash import DashboardStoreError, JSONFolderDashboardStore, Permission
-from panel_flowdash.app import DASH_ROUTE_PREFIX, FlowDashApp
-from panel_flowdash.dashboard_store import MemoryDashboardStore
+from panel_flowdash import AssetStoreError, JSONFolderAssetStore, Permission
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -16,65 +16,65 @@ REFUSAL = "Dashboards cannot be changed right now."
 LOGGED = "Could not {} the dashboard. The error has been logged."
 
 
-class RefusingStore(MemoryDashboardStore):
+class RefusingStore(MemoryAssetStore):
     """Raises ``error`` from every store operation named in ``refuse``."""
 
     def __init__(self):
         super().__init__()
         self.refuse: set[str] = set()
-        self.error: Exception = DashboardStoreError(REFUSAL)
+        self.error: Exception = AssetStoreError(REFUSAL)
 
     def _check(self, operation):
         if operation in self.refuse:
             raise self.error
 
-    def get_owner(self, dashboard_id):
+    def get_owner(self, asset_id):
         self._check("get_owner")
-        return super().get_owner(dashboard_id)
+        return super().get_owner(asset_id)
 
-    def create_dashboard(self, user_id, title):
+    def create_asset(self, user_id, title):
         self._check("create")
-        return super().create_dashboard(user_id, title)
+        return super().create_asset(user_id, title)
 
-    def save_dashboard(self, dashboard):
+    def save_asset(self, dashboard):
         self._check("save")
-        super().save_dashboard(dashboard)
+        super().save_asset(dashboard)
 
-    def delete_dashboard(self, user_id, dashboard_id):
+    def delete_asset(self, user_id, asset_id):
         self._check("delete")
-        return super().delete_dashboard(user_id, dashboard_id)
+        return super().delete_asset(user_id, asset_id)
 
-    def rename_dashboard(self, user_id, dashboard_id, new_title):
+    def rename_asset(self, user_id, asset_id, new_title):
         self._check("rename")
-        return super().rename_dashboard(user_id, dashboard_id, new_title)
+        return super().rename_asset(user_id, asset_id, new_title)
 
-    def set_permission(self, dashboard_id, permission):
+    def set_permission(self, asset_id, permission):
         self._check("share")
-        return super().set_permission(dashboard_id, permission)
+        return super().set_permission(asset_id, permission)
 
 
-class DecliningStore(MemoryDashboardStore):
+class DecliningStore(MemoryAssetStore):
     """Reports failure through the return value instead of raising."""
 
-    def delete_dashboard(self, user_id, dashboard_id):
+    def delete_asset(self, user_id, asset_id):
         return False
 
-    def rename_dashboard(self, user_id, dashboard_id, new_title):
+    def rename_asset(self, user_id, asset_id, new_title):
         return False
 
-    def set_permission(self, dashboard_id, permission):
+    def set_permission(self, asset_id, permission):
         return False
 
 
-class VanishingStore(MemoryDashboardStore):
+class VanishingStore(MemoryAssetStore):
     """Loses the dashboard to another session between the access check and the write."""
 
-    def delete_dashboard(self, user_id, dashboard_id):
-        super().delete_dashboard(user_id, dashboard_id)
+    def delete_asset(self, user_id, asset_id):
+        super().delete_asset(user_id, asset_id)
         return False
 
-    def rename_dashboard(self, user_id, dashboard_id, new_title):
-        super().delete_dashboard(user_id, dashboard_id)
+    def rename_asset(self, user_id, asset_id, new_title):
+        super().delete_asset(user_id, asset_id)
         return False
 
 
@@ -112,8 +112,8 @@ def make_app(tmp_path, location):
 
 async def _app_with_dashboard(make_app, store, title="Sales"):
     app = await make_app(store)
-    model = store.create_dashboard(app._user_id, title)
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    model = store.create_asset(app._user_id, title)
+    app._load_dashboard_sync(model.asset_id, edit=True)
     app.notices.clear()
     return app, model
 
@@ -130,20 +130,20 @@ class TestCreateRefused:
         sidebar = list(app._page.sidebar)
         menu = app._menu_list.items
         main = list(app._page.main)
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         store.refuse.add("create")
 
         app._create_new_dashboard("Fresh")
 
         assert app.notices == [("error", REFUSAL)]
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert len(app._editor._flow.nodes) == 1
         assert app._dirty
         assert list(app._page.sidebar) == sidebar
         assert app._menu_list.items == menu
         assert list(app._page.main) == main
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
-        assert [m.title for m in store.list_dashboards(app._user_id)] == ["Sales"]
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert [m.title for m in store.list_assets(app._user_id)] == ["Sales"]
 
     async def test_unexpected_error_is_logged_with_traceback(self, make_app, caplog):
         store = RefusingStore()
@@ -173,7 +173,7 @@ class TestCreateRefused:
         ]
 
     async def test_read_only_json_folder_refusal_is_shown(self, make_app, tmp_path):
-        app = await make_app(JSONFolderDashboardStore(tmp_path / "dashboards", read_only=True))
+        app = await make_app(JSONFolderAssetStore(tmp_path / "dashboards", read_only=True))
 
         app._create_new_dashboard("Fresh")
 
@@ -211,20 +211,20 @@ class TestDashboardDialog:
     async def test_rename_refusal_keeps_dialog_open_with_inline_error(self, make_app):
         store = RefusingStore()
         app, model = await _app_with_dashboard(make_app, store)
-        app._open_rename_dialog(model.dashboard_id, "Sales")
+        app._open_rename_dialog(model.asset_id, "Sales")
         app._dialog_name_input.value = "Renamed"
         store.refuse.add("rename")
 
         app._on_dialog_confirm(None)
 
         assert app._dialog.open
-        assert app._dialog_context == {"action": "rename", "dashboard_id": model.dashboard_id}
+        assert app._dialog_context == {"action": "rename", "asset_id": model.asset_id}
         assert app._dialog_name_input.error_state
         assert app._dialog_name_input.helper_text == REFUSAL
 
     async def test_rename_closes_dialog_on_success(self, make_app):
         app, model = await _app_with_dashboard(make_app, RefusingStore())
-        app._open_rename_dialog(model.dashboard_id, "Sales")
+        app._open_rename_dialog(model.asset_id, "Sales")
         app._dialog_name_input.value = "Renamed"
 
         app._on_dialog_confirm(None)
@@ -236,7 +236,7 @@ class TestDashboardDialog:
     async def test_delete_refusal_keeps_dialog_open(self, make_app):
         store = RefusingStore()
         app, model = await _app_with_dashboard(make_app, store)
-        app._open_delete_dialog(model.dashboard_id, "Sales")
+        app._open_delete_dialog(model.asset_id, "Sales")
         app._dialog_delete_input.value = "Sales"
         store.refuse.add("delete")
 
@@ -244,7 +244,7 @@ class TestDashboardDialog:
 
         assert app.notices == [("error", REFUSAL)]
         assert app._dialog.open
-        assert app._dialog_context == {"action": "delete", "dashboard_id": model.dashboard_id}
+        assert app._dialog_context == {"action": "delete", "asset_id": model.asset_id}
 
 
 class TestRenameRefused:
@@ -254,17 +254,17 @@ class TestRenameRefused:
         menu = app._menu_list.items
         store.refuse.add("rename")
 
-        app._rename_dashboard(model.dashboard_id, "Renamed")
+        app._rename_dashboard(model.asset_id, "Renamed")
 
         assert app.notices == [("error", REFUSAL)]
         assert app._current_dashboard.title == "Sales"
-        assert store.load_dashboard(app._user_id, model.dashboard_id).title == "Sales"
+        assert store.load_asset(app._user_id, model.asset_id).title == "Sales"
         assert app._menu_list.items == menu
 
     async def test_false_return_is_reported(self, make_app):
         app, model = await _app_with_dashboard(make_app, DecliningStore())
 
-        app._rename_dashboard(model.dashboard_id, "Renamed")
+        app._rename_dashboard(model.asset_id, "Renamed")
 
         assert app.notices == [("error", "The dashboard could not be renamed.")]
         assert app._current_dashboard.title == "Sales"
@@ -274,7 +274,7 @@ class TestRenameRefused:
         app._refresh_sidebar_dashboards()
         assert "Sales" in _menu_labels(app)
 
-        assert app._rename_dashboard(model.dashboard_id, "Renamed") is False
+        assert app._rename_dashboard(model.asset_id, "Renamed") is False
 
         assert "Sales" not in _menu_labels(app)
 
@@ -285,7 +285,7 @@ class TestRenameRefused:
         store.error = OSError("connection lost")
 
         with caplog.at_level(logging.ERROR, logger="panel_flowdash"):
-            assert app._rename_dashboard(model.dashboard_id, "Renamed") is False
+            assert app._rename_dashboard(model.asset_id, "Renamed") is False
 
         assert app.notices == [("error", LOGGED.format("rename"))]
         assert any(r.message == "Failed to rename dashboard" for r in caplog.records)
@@ -297,32 +297,32 @@ class TestDeleteRefused:
         store = RefusingStore()
         app, model = await _app_with_dashboard(make_app, store)
         app._editor.add_component("Analytics/selector")
-        location.pathname = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         store.refuse.add("delete")
 
-        app._delete_dashboard(model.dashboard_id)
+        app._delete_dashboard(model.asset_id)
 
         assert app.notices == [("error", REFUSAL)]
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert len(app._editor._flow.nodes) == 1
         assert app._dirty
-        assert store.load_dashboard(app._user_id, model.dashboard_id) is not None
-        assert location.pathname == f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
+        assert store.load_asset(app._user_id, model.asset_id) is not None
+        assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
 
     async def test_false_return_is_reported(self, make_app):
         app, model = await _app_with_dashboard(make_app, DecliningStore())
 
-        app._delete_dashboard(model.dashboard_id)
+        app._delete_dashboard(model.asset_id)
 
         assert app.notices == [("error", "The dashboard could not be deleted.")]
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
 
     async def test_vanished_dashboard_leaves_the_menu(self, make_app):
         app, model = await _app_with_dashboard(make_app, VanishingStore())
         app._refresh_sidebar_dashboards()
         assert "Sales" in _menu_labels(app)
 
-        assert app._delete_dashboard(model.dashboard_id) is False
+        assert app._delete_dashboard(model.asset_id) is False
 
         assert "Sales" not in _menu_labels(app)
 
@@ -331,17 +331,17 @@ class TestDeleteRefused:
         app, model = await _app_with_dashboard(make_app, store)
         store.refuse.add("get_owner")
 
-        assert app._delete_dashboard(model.dashboard_id) is False
+        assert app._delete_dashboard(model.asset_id) is False
 
         assert app.notices == [("error", REFUSAL)]
-        assert store.load_dashboard(app._user_id, model.dashboard_id) is not None
+        assert store.load_asset(app._user_id, model.asset_id) is not None
 
 
 class TestShareRefused:
     async def test_refusal_is_shown_and_dialog_stays_open(self, make_app):
         store = RefusingStore()
         app, model = await _app_with_dashboard(make_app, store)
-        app._open_share_dialog(model.dashboard_id, model.title)
+        app._open_share_dialog(model.asset_id, model.title)
         app._editor._settings_view._add_input.value = "someone"
         store.refuse.add("share")
 
@@ -349,13 +349,13 @@ class TestShareRefused:
 
         assert app.notices == [("error", REFUSAL)]
         assert app._share_dialog.open
-        assert app._editor._settings_view._target_id == model.dashboard_id
+        assert app._editor._settings_view._target_id == model.asset_id
         assert app._current_dashboard.permission == Permission()
-        assert store.load_dashboard(app._user_id, model.dashboard_id).permission == Permission()
+        assert store.load_asset(app._user_id, model.asset_id).permission == Permission()
 
     async def test_false_return_is_reported(self, make_app):
         app, model = await _app_with_dashboard(make_app, DecliningStore())
-        app._open_share_dialog(model.dashboard_id, model.title)
+        app._open_share_dialog(model.asset_id, model.title)
         app._editor._settings_view._add_input.value = "someone"
 
         app._editor._settings_view._save_button.clicks += 1
@@ -376,7 +376,7 @@ class TestSaveRefused:
 
         assert app.notices == [("error", REFUSAL)]
         assert app._dirty
-        assert store.load_dashboard(app._user_id, model.dashboard_id).items == []
+        assert store.load_asset(app._user_id, model.asset_id).items == []
 
     async def test_save_and_continue_stays_when_save_is_refused(self, make_app):
         store = RefusingStore()
@@ -394,7 +394,7 @@ class TestSaveRefused:
         assert navigated == []
         assert app._pending_navigation is None
         assert app._dirty
-        assert app._current_dashboard.dashboard_id == model.dashboard_id
+        assert app._current_dashboard.asset_id == model.asset_id
         assert ("error", REFUSAL) in app.notices
 
     async def test_save_and_continue_navigates_after_saving(self, make_app):

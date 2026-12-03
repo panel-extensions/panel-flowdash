@@ -1,7 +1,7 @@
-"""The Dashboards section of the admin view: every dashboard in the store, whoever owns it.
+"""The Assets section of the admin view: every dashboard and chat in the store, whoever owns it.
 
-It works on the dashboard store, not the project file. Share, Change
-owner, Prune history and Delete act on the selected dashboards after a
+It works on the asset store, not the project file. Share, Change
+owner, Prune history and Delete act on the selected assets after a
 confirmation; each checks again that the caller is an admin before it
 changes anything and is written to the admin log with who did it and when.
 """
@@ -27,13 +27,13 @@ from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
 from panel_flowdash.admin.permissions import _AVATAR_COLORS, _PERSON_CSS, _initials
-from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
-from panel_flowdash.dashboard_store import (
+from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
-    DashboardModel,
-    DashboardStore,
+    AssetModel,
+    AssetStore,
 )
+from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.value_text import error_text
@@ -50,6 +50,9 @@ FILTERS = {
     "issues": "Has issues",
     "stale": "Not opened in 90 days",
 }
+
+#: The kinds the section's kind filter offers; "all" lists every kind.
+KIND_FILTERS = {"all": "All kinds", DASHBOARD_KIND: "Dashboards", CHAT_KIND: "Chats"}
 
 STALE_DAYS = 90
 
@@ -120,10 +123,10 @@ def _parse_time(value: t.Any) -> dt.datetime | None:
 
 
 @dataclasses.dataclass
-class DashboardRow:
-    """What the Dashboards table shows for one dashboard."""
+class AssetRow:
+    """What the Assets table shows for one asset."""
 
-    model: DashboardModel
+    model: AssetModel
     versions: int = 0
     history_bytes: int = 0
     edited_by: str | None = None
@@ -135,7 +138,7 @@ class DashboardRow:
 
     @property
     def id(self) -> str:
-        return self.model.dashboard_id
+        return self.model.asset_id
 
 
 def history_stats(records: t.Sequence[dict[str, t.Any]]) -> tuple[int, int, str | None]:
@@ -151,14 +154,18 @@ def history_stats(records: t.Sequence[dict[str, t.Any]]) -> tuple[int, int, str 
     return len(published), sum(map(_size, published)), by
 
 
-class DashboardsAdmin(Viewer):
-    """The Dashboards section: the table, its filters, the bulk bar and their dialogs."""
+class AssetsAdmin(Viewer):
+    """The Assets section: the table, its filters, the bulk bar and their dialogs."""
 
     filter = param.Selector(default="all", objects=list(FILTERS))
 
     page = param.Integer(default=0, bounds=(0, None))
 
-    chats = param.Boolean(default=False, doc="Whether the table lists people's chats too.")
+    kind = param.Selector(
+        default=DASHBOARD_KIND,
+        objects=list(KIND_FILTERS),
+        doc="The kind of asset the table lists, or all of them.",
+    )
 
     def __init__(self, project: Project, editable: bool = True, **params):
         super().__init__(**params)
@@ -167,7 +174,7 @@ class DashboardsAdmin(Viewer):
         self._app: FlowDashApp | None = current_app()
         self.selection: set[str] = set()
         self._syncing = False
-        self._rows: list[DashboardRow] = []
+        self._rows: list[AssetRow] = []
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -180,12 +187,17 @@ class DashboardsAdmin(Viewer):
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
         self._store_note = caption("", styles={"white-space": "nowrap"})
-        self._chats_switch = pmui.Switch.from_param(
-            self.param.chats, label="Show chats", margin=0, css_classes=["show-chats"]
+        self._kind_select = pmui.Select.from_param(
+            self.param.kind,
+            label="Kind",
+            options={label: key for key, label in KIND_FILTERS.items()},
+            width=160,
+            margin=0,
+            css_classes=["kind-filter"],
         )
         chips = pn.Row(
             *self._chips.values(),
-            self._chats_switch,
+            self._kind_select,
             pn.layout.HSpacer(),
             self._store_note,
             margin=(0, 0, 16, 0),
@@ -198,7 +210,7 @@ class DashboardsAdmin(Viewer):
         self._table = Table(
             [
                 (self._select_page, "40px"),
-                ("Dashboard", "2.4fr"),
+                ("Asset", "2.4fr"),
                 ("Owner", "1.4fr"),
                 ("Last edited", "1.3fr"),
                 ("Versions", "0.9fr"),
@@ -208,8 +220,8 @@ class DashboardsAdmin(Viewer):
             ],
             toolbar=self._bulk,
             footer=self._build_pager(),
-            empty="No dashboards match.",
-            css_classes=["flowdash-admin-dashboards"],
+            empty="No assets match.",
+            css_classes=["flowdash-admin-assets"],
         )
         self._log = cell("", stylesheets=[_LOG_CSS])
         self._build_dialog()
@@ -222,7 +234,7 @@ class DashboardsAdmin(Viewer):
             self._dialog,
             margin=0,
             sizing_mode="stretch_width",
-            css_classes=["flowdash-admin-dashboards-section"],
+            css_classes=["flowdash-admin-assets-section"],
         )
         self.refresh()
 
@@ -256,7 +268,7 @@ class DashboardsAdmin(Viewer):
             return None
         return self._app._code_setting_source("home_dashboard")
 
-    def _issues(self, model: DashboardModel) -> tuple[int, tuple[str, ...]]:
+    def _issues(self, model: AssetModel) -> tuple[int, tuple[str, ...]]:
         app = self._app
         if app is None:
             return len(model.items), ()
@@ -276,7 +288,7 @@ class DashboardsAdmin(Viewer):
                 issues.append(f"{item.instance_id}: {entry.title} is {TURNED_OFF}")
         return len(model.items), tuple(issues)
 
-    def _access(self, model: DashboardModel) -> tuple[tuple[str, ...], bool]:
+    def _access(self, model: AssetModel) -> tuple[tuple[str, ...], bool]:
         """Return who can view *model*, as chips, and whether only its owner can."""
         permission = model.permission
         names = tuple(sorted(permission.allow_groups)) + tuple(
@@ -288,37 +300,35 @@ class DashboardsAdmin(Viewer):
             return ("Private",), True
         return ("Everyone",), False
 
-    def load_rows(self) -> list[DashboardRow]:
-        """Read every dashboard in the store with its history, access and health."""
+    def load_rows(self) -> list[AssetRow]:
+        """Read every asset of the chosen kind in the store with its history, access and health."""
         store = self._store()
         if store is None:
             return []
         try:
-            models = store.all_dashboards(None if self.chats else DASHBOARD_KIND)
+            models = store.all_assets(None if self.kind == "all" else self.kind)
         except Exception as exc:
             logger.exception("Could not list the dashboards")
-            self._show_error(f"Could not list the dashboards: {error_text(exc)}")
+            self._show_error(f"Could not list the assets: {error_text(exc)}")
             return []
         ledger = self._ledger()
         opened = ledger.dashboards() if ledger is not None else {}
         rows = []
         for model in models:
             try:
-                records = store.load_history(model.dashboard_id)
+                records = store.load_history(model.asset_id)
             except Exception:
                 records = []
             versions, size, by = history_stats(records)
             access, private = self._access(model)
             tiles, issues = self._issues(model)
             rows.append(
-                DashboardRow(
+                AssetRow(
                     model=model,
                     versions=versions,
                     history_bytes=size,
                     edited_by=by,
-                    last_opened=_parse_time(
-                        (opened.get(model.dashboard_id) or {}).get("last_opened")
-                    ),
+                    last_opened=_parse_time((opened.get(model.asset_id) or {}).get("last_opened")),
                     access=access,
                     private=private,
                     tiles=tiles,
@@ -327,7 +337,7 @@ class DashboardsAdmin(Viewer):
             )
         return rows
 
-    def _passes(self, row: DashboardRow, key: str) -> bool:
+    def _passes(self, row: AssetRow, key: str) -> bool:
         if key == "mine":
             return row.model.owner in self._user_names()
         if key == "private":
@@ -344,19 +354,19 @@ class DashboardsAdmin(Viewer):
         return True
 
     def counts(self) -> dict[str, int]:
-        """Return how many dashboards each filter chip shows."""
+        """Return how many assets each filter chip shows."""
         return {key: sum(self._passes(r, key) for r in self._rows) for key in FILTERS}
 
-    def visible(self) -> list[DashboardRow]:
-        """Return the dashboards the filter chip passes."""
+    def visible(self) -> list[AssetRow]:
+        """Return the assets the filter chip passes."""
         return [r for r in self._rows if self._passes(r, self.filter)]
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
 
-    @param.depends("chats", watch=True)
-    def _on_chats(self):
+    @param.depends("kind", watch=True)
+    def _on_kind(self):
         self.page = 0
         self.refresh()
 
@@ -403,7 +413,7 @@ class DashboardsAdmin(Viewer):
         store = self._store()
         if store is None:
             return ""
-        if isinstance(store, DashboardStore):
+        if isinstance(store, AssetStore):
             path = Path(store._db_path)
             try:
                 size = f" · {_bytes(os.path.getsize(path))}"
@@ -415,7 +425,7 @@ class DashboardsAdmin(Viewer):
             return f"Store: {Path(folder).name}/ (JSON files)"
         return f"Store: {type(store).__name__}"
 
-    def _cells(self, row: DashboardRow) -> list:
+    def _cells(self, row: AssetRow) -> list:
         model = row.model
         check = pmui.Checkbox(value=row.id in self.selection, margin=0, label="")
         check.param.watch(lambda event, did=row.id: self.select(did, event.new), "value")
@@ -423,7 +433,7 @@ class DashboardsAdmin(Viewer):
         home = self.home_dashboard()
         if model.kind == CHAT_KIND:
             home_chip = chip("Chat", "outlined")
-        elif home in (model.dashboard_id, model.title):
+        elif home in (model.asset_id, model.title):
             home_chip = chip("Home", "primary")
         else:
             home_chip = ""
@@ -482,7 +492,7 @@ class DashboardsAdmin(Viewer):
         menu.on_click(lambda item, did=row.id: self.run(item.get("action"), did))
         return [check, title, who, edited, versions, cell(access), health, menu]
 
-    def _menu_items(self, row: DashboardRow) -> list[dict[str, t.Any]]:
+    def _menu_items(self, row: AssetRow) -> list[dict[str, t.Any]]:
         # A chat is private to its owner, so it is not opened, copied or made the home page.
         if row.model.kind == CHAT_KIND:
             return []
@@ -515,7 +525,7 @@ class DashboardsAdmin(Viewer):
         lines = []
         for entry in reversed(entries):
             titles = ", ".join(
-                d.get("title") or d.get("id", "") for d in entry.get("dashboards") or []
+                d.get("title") or d.get("id", "") for d in entry.get("assets") or []
             )
             what = titles or entry.get("component", "")
             extra = f" to {entry['owner']}" if entry.get("owner") else ""
@@ -594,12 +604,12 @@ class DashboardsAdmin(Viewer):
         self._bulk.visible = bool(count)
         self._bulk_count.object = f"{count} selected"
 
-    def select(self, dashboard_id: str, selected: bool = True):
-        """Add *dashboard_id* to the selection, or take it out."""
+    def select(self, asset_id: str, selected: bool = True):
+        """Add *asset_id* to the selection, or take it out."""
         if selected:
-            self.selection.add(dashboard_id)
+            self.selection.add(asset_id)
         else:
-            self.selection.discard(dashboard_id)
+            self.selection.discard(asset_id)
         self._sync_bulk()
         shown = self._shown_ids()
         self._set_page_box(bool(shown) and all(i in self.selection for i in shown))
@@ -630,7 +640,7 @@ class DashboardsAdmin(Viewer):
         self.selection.clear()
         self._render()
 
-    def _selected_rows(self) -> list[DashboardRow]:
+    def _selected_rows(self) -> list[AssetRow]:
         return [r for r in self._rows if r.id in self.selection]
 
     # ------------------------------------------------------------------
@@ -696,14 +706,14 @@ class DashboardsAdmin(Viewer):
         people.discard("anonymous")
         return sorted(people)
 
-    def ask(self, action: str, dashboard_ids: t.Sequence[str] | None = None):
+    def ask(self, action: str, asset_ids: t.Sequence[str] | None = None):
         """Open the confirmation of *action* (``share``, ``owner``, ``download``, ``prune``, ``delete``)."""
-        ids = list(dashboard_ids) if dashboard_ids is not None else sorted(self.selection)
+        ids = list(asset_ids) if asset_ids is not None else sorted(self.selection)
         rows = [r for r in self._rows if r.id in ids]
         if not rows:
             return
         n = len(rows)
-        noun = f"{n} dashboard{'' if n == 1 else 's'}"
+        noun = f"{n} asset{'' if n == 1 else 's'}"
         titles = ", ".join(r.model.title for r in rows[:5]) + (" and more" if n > 5 else "")
         self._pending = (action, ids)
         widgets = {
@@ -815,7 +825,7 @@ class DashboardsAdmin(Viewer):
     def _allowed(self) -> bool:
         if self._app is not None and self.editable and self._app._still_admin():
             return True
-        self._show_error("Only admins can change other people's dashboards.")
+        self._show_error("Only admins can change other people's assets.")
         return False
 
     def _record(self, action: str, ids: t.Sequence[str], **details):
@@ -836,7 +846,7 @@ class DashboardsAdmin(Viewer):
             self._app._notify("success", message)
         self.refresh()
 
-    def share(self, dashboard_ids: t.Sequence[str], who: str, names: t.Sequence[str] = ()) -> bool:
+    def share(self, asset_ids: t.Sequence[str], who: str, names: t.Sequence[str] = ()) -> bool:
         """Set who can view the dashboards: ``everyone``, the ``owner`` only or ``names``."""
         if not self._allowed():
             return False
@@ -846,7 +856,7 @@ class DashboardsAdmin(Viewer):
         groups = set(self._app._known_groups())
         store = self._store()
         changed = []
-        for did in dashboard_ids:
+        for did in asset_ids:
             model = store._load_any(did)
             if model is None or model.kind == CHAT_KIND:
                 continue
@@ -870,8 +880,8 @@ class DashboardsAdmin(Viewer):
         self._done(f"Shared {len(changed)} dashboard{'' if len(changed) == 1 else 's'}.")
         return True
 
-    def change_owner(self, dashboard_ids: t.Sequence[str], owner: str) -> bool:
-        """Give the dashboards to *owner*."""
+    def change_owner(self, asset_ids: t.Sequence[str], owner: str) -> bool:
+        """Give the assets to *owner*."""
         if not self._allowed():
             return False
         owner = owner.strip()
@@ -880,7 +890,7 @@ class DashboardsAdmin(Viewer):
             return False
         store = self._store()
         changed = []
-        for did in dashboard_ids:
+        for did in asset_ids:
             try:
                 if store.set_owner(did, owner):
                     changed.append(did)
@@ -888,17 +898,17 @@ class DashboardsAdmin(Viewer):
                 self._show_error(f"Could not change the owner: {error_text(exc)}")
                 return False
         self._record("gave", changed, owner=owner)
-        self._done(f"{owner} now owns {len(changed)} dashboard{'' if len(changed) == 1 else 's'}.")
+        self._done(f"{owner} now owns {len(changed)} asset{'' if len(changed) == 1 else 's'}.")
         return True
 
-    def prune(self, dashboard_ids: t.Sequence[str], keep: int) -> bool:
+    def prune(self, asset_ids: t.Sequence[str], keep: int) -> bool:
         """Drop all but the latest *keep* versions of each dashboard's history."""
         if not self._allowed():
             return False
         keep = max(1, int(keep))
         store = self._store()
         dropped = 0
-        for did in dashboard_ids:
+        for did in asset_ids:
             before = history_stats(store.load_history(did))[0]
             try:
                 kept = store.rewrite_history(did, lambda records: compact(records, keep, None))
@@ -906,23 +916,23 @@ class DashboardsAdmin(Viewer):
                 self._show_error(f"Could not prune the history: {error_text(exc)}")
                 return False
             dropped += before - history_stats(kept)[0]
-        self._record("pruned the history of", dashboard_ids, kept=keep, dropped=dropped)
+        self._record("pruned the history of", asset_ids, kept=keep, dropped=dropped)
         self._done(f"Dropped {dropped} version{'' if dropped == 1 else 's'}.")
         return True
 
-    def delete(self, dashboard_ids: t.Sequence[str]) -> bool:
-        """Delete the dashboards and their history."""
+    def delete(self, asset_ids: t.Sequence[str]) -> bool:
+        """Delete the assets and their history."""
         if not self._allowed():
             return False
         store = self._store()
         titles = {r.id: r.model.title for r in self._rows}
         deleted = []
-        for did in dashboard_ids:
+        for did in asset_ids:
             owner = store.get_owner(did)
             if owner is None:
                 continue
             try:
-                if store.delete_dashboard(owner, did):
+                if store.delete_asset(owner, did):
                     deleted.append(did)
             except Exception as exc:
                 self._show_error(f"Could not delete {titles.get(did, did)}: {error_text(exc)}")
@@ -934,10 +944,10 @@ class DashboardsAdmin(Viewer):
                 ledger.forget_dashboards(deleted)
             self._forget_home(deleted, titles)
         self.selection -= set(deleted)
-        if len(deleted) < len(dashboard_ids) and self._alert.visible:
+        if len(deleted) < len(asset_ids) and self._alert.visible:
             self.refresh()
             return False
-        self._done(f"Deleted {len(deleted)} dashboard{'' if len(deleted) == 1 else 's'}.")
+        self._done(f"Deleted {len(deleted)} asset{'' if len(deleted) == 1 else 's'}.")
         return True
 
     def _forget_home(self, deleted: t.Sequence[str], titles: dict[str, str]):
@@ -960,8 +970,8 @@ class DashboardsAdmin(Viewer):
         if self._app is not None:
             self._app.home_dashboard = None
 
-    def download(self, dashboard_ids: t.Sequence[str]) -> bool:
-        """Download the dashboards as YAML, several in a zip file."""
+    def download(self, asset_ids: t.Sequence[str]) -> bool:
+        """Download the assets as YAML, several in a zip file."""
         if not self._allowed():
             return False
         from panel_flowdash.ui.launcher import export_filename, export_model, export_text
@@ -969,7 +979,7 @@ class DashboardsAdmin(Viewer):
         store = self._store()
         files = []
         downloaded = []
-        for did in dashboard_ids:
+        for did in asset_ids:
             model = store._load_any(did)
             if model is not None:
                 downloaded.append(did)
@@ -997,20 +1007,20 @@ class DashboardsAdmin(Viewer):
                     used.add(filename)
                     archive.writestr(filename, text)
             buffer.seek(0)
-            name, payload = "dashboards.zip", buffer
+            name, payload = "assets.zip", buffer
         downloader.data = None
         downloader.param.update(callback=lambda: payload, filename=name)
         downloader.transfer(download=True)
         self._record("downloaded", downloaded)
-        self._done(f"Downloaded {len(files)} dashboard{'' if len(files) == 1 else 's'}.")
+        self._done(f"Downloaded {len(files)} asset{'' if len(files) == 1 else 's'}.")
         return True
 
-    def run(self, action: str | None, dashboard_id: str):
-        """Run the row menu's *action* on *dashboard_id*."""
+    def run(self, action: str | None, asset_id: str):
+        """Run the row menu's *action* on *asset_id*."""
         app = self._app
         if app is None or action is None:
             return
-        path = f"/dash/{dashboard_id}"
+        path = f"/asset/{asset_id}"
         if action == "open":
             app._navigate_to(path)
         elif action == "history":
@@ -1018,18 +1028,18 @@ class DashboardsAdmin(Viewer):
         elif action == "settings":
             app._navigate_to(path, "?edit=true&open=settings")
         elif action == "duplicate":
-            self.duplicate(dashboard_id)
+            self.duplicate(asset_id)
         elif action == "home":
-            self.make_home(dashboard_id)
+            self.make_home(asset_id)
 
-    def duplicate(self, dashboard_id: str) -> str | None:
+    def duplicate(self, asset_id: str) -> str | None:
         """Copy a dashboard as ``"<title> copy"``, owned by the admin and not shared."""
         if not self._allowed():
             return None
         from panel_flowdash.ui.launcher import copy_dashboard, unique_title
 
         store = self._store()
-        source = store._load_any(dashboard_id)
+        source = store._load_any(asset_id)
         if source is None or source.kind == CHAT_KIND:
             return None
         user = self._app._user_id
@@ -1040,12 +1050,12 @@ class DashboardsAdmin(Viewer):
         except Exception as exc:
             self._show_error(f"Could not duplicate {source.title}: {error_text(exc)}")
             return None
-        self._record("duplicated", [dashboard_id])
+        self._record("duplicated", [asset_id])
         self._done(f'Created "{model.title}".')
-        return model.dashboard_id
+        return model.asset_id
 
-    def make_home(self, dashboard_id: str) -> bool:
-        """Make *dashboard_id* the app's home page, in the project file's ``general`` section."""
+    def make_home(self, asset_id: str) -> bool:
+        """Make *asset_id* the app's home page, in the project file's ``general`` section."""
         if not self._allowed():
             return False
         locked = self.home_locked()
@@ -1054,7 +1064,7 @@ class DashboardsAdmin(Viewer):
             return False
         try:
             general = dict(current_section(self.project, "general") or {})
-            general["home_dashboard"] = dashboard_id
+            general["home_dashboard"] = asset_id
             self.project.set("general", general)
         except ProjectError as exc:
             self._show_error("\n\n".join(p.message for p in exc.problems))
@@ -1062,8 +1072,8 @@ class DashboardsAdmin(Viewer):
         except OSError as exc:
             self._show_error(f"Could not write the project file: {error_text(exc)}")
             return False
-        self._app.home_dashboard = dashboard_id
-        self._record("made the home page", [dashboard_id])
+        self._app.home_dashboard = asset_id
+        self._record("made the home page", [asset_id])
         self._done("Home page changed.")
         return True
 
@@ -1072,22 +1082,25 @@ class DashboardsAdmin(Viewer):
         return self._layout
 
 
-def dashboards_admin(project: Project, editable: bool) -> DashboardsAdmin:
-    """Build the Dashboards section of the admin view."""
-    return DashboardsAdmin(project, editable)
+def assets_admin(project: Project, editable: bool) -> AssetsAdmin:
+    """Build the Assets section of the admin view."""
+    return AssetsAdmin(project, editable)
 
 
 def _no_section(section):
-    raise ProjectError([Problem("`dashboards` is not a project file section.")])
+    raise ProjectError([Problem("`assets` is not a project file section.")])
 
+
+#: The name the Assets section had before, still accepted in links and app settings.
+OLD_SECTION_NAMES = {"dashboards": "assets"}
 
 # Listed in the admin view, but not a section of the project file: it is not registered.
-DASHBOARDS = ProjectSection(
-    "dashboards",
+ASSETS = ProjectSection(
+    "assets",
     _no_section,
-    title="Dashboards",
+    title="Assets",
     icon="dashboard",
-    description="Every dashboard in the store, whoever owns it.",
-    settings_view=dashboards_admin,
+    description="Every dashboard and chat in the store, whoever owns it.",
+    settings_view=assets_admin,
     group="Content",
 )

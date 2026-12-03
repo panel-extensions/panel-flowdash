@@ -8,7 +8,7 @@ from panel_agents.adapters.pydantic_ai import AgentRunner
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import (
     _FILTERS,
@@ -147,23 +147,23 @@ async def test_edit_in_a_subset_publishes_an_artifact_and_calls_listeners(ops): 
 
 
 async def test_viewer_is_refused_in_a_subset(store):  # noqa: F811
-    model = store.create_dashboard("bob", "Bob's")
-    editor = _editor(store, access={model.dashboard_id: "view"})
+    model = store.create_asset("bob", "Bob's")
+    editor = _editor(store, access={model.asset_id: "view"})
     viewer = DashboardOps(editor)
-    viewer.open_dashboard(model.dashboard_id)
+    viewer.open_dashboard(model.asset_id)
     runner = _runner(viewer, ["add_node"], ("add_node", {"component": "T/number"}))
     assert "Refused: You may only view" in await runner.run("Add a number")
 
 
 async def test_request_pin_holds_in_a_subset(monkeypatch):
-    dashboards = MemoryDashboardStore()
-    first = dashboards.create_dashboard("alice", "First")
-    second = dashboards.create_dashboard("alice", "Second")
+    dashboards = MemoryAssetStore()
+    first = dashboards.create_asset("alice", "First")
+    second = dashboards.create_asset("alice", "Second")
     app = _app(dashboards, monkeypatch)
-    app._load_dashboard_sync(first.dashboard_id)
+    app._load_dashboard_sync(first.asset_id)
     runner = _runner(LiveDashboardOps(app), ["add_node"], ("add_node", {"component": "T/number"}))
     runner.deps.start_request()
-    app._load_dashboard_sync(second.dashboard_id)
+    app._load_dashboard_sync(second.asset_id)
     assert "switched to another dashboard" in await runner.run("Add a number")
 
 
@@ -176,7 +176,7 @@ async def test_app_can_leave_the_palette_tools_out(monkeypatch, palette):
         yield "ok"
 
     app = _app(
-        MemoryDashboardStore(),
+        MemoryAssetStore(),
         monkeypatch,
         agent=create_agent(FunctionModel(stream_function=stream)),
         agent_palette=palette,

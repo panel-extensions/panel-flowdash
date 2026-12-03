@@ -7,7 +7,7 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardModel
+from panel_flowdash.asset_store import AssetModel
 from panel_flowdash.editor import FlowDash
 
 from .util import serve_component
@@ -61,7 +61,7 @@ def test_dashboard_tile_and_column_text_is_not_rendered_as_html(page):
         # The full layout shows the description as text rather than in a tooltip.
         header_layout="full",
     )
-    editor.load_model(DashboardModel(dashboard_id="d", user_id="u", title=PAYLOAD))
+    editor.load_model(AssetModel(asset_id="d", user_id="u", title=PAYLOAD))
     editor.settings.description = PAYLOAD
     editor.settings.tile_titles = True
     instance_id = editor.add_component("Test/payload", config={"title": PAYLOAD})

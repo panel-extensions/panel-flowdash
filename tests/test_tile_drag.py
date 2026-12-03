@@ -16,13 +16,13 @@ from panel_flowdash.agent.yaml_format import (
     dashboard_from_yaml,
     dashboard_to_dict,
 )
-from panel_flowdash.dashboard_store import (
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    MemoryDashboardStore,
+from panel_flowdash.asset_store import (
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    MemoryAssetStore,
 )
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.ui.status_bar import select_on_canvas
 from panel_flowdash.ui.tile_layout import (
     GRID,
@@ -63,7 +63,7 @@ def _ids(items) -> list[str]:
 
 @pytest.fixture
 def editor():
-    editor = _editor(store=MemoryDashboardStore(), user="alice")
+    editor = _editor(store=MemoryAssetStore(), user="alice")
     editor.new_dashboard("Drag")
     editor.add_component("T/region", instance_id="region")
     editor.add_component("Widgets/Select", instance_id="select")
@@ -212,9 +212,9 @@ class TestHistory:
 @pytest.mark.parametrize(
     "store_factory",
     [
-        lambda tmp_path: MemoryDashboardStore(),
-        lambda tmp_path: DashboardStore(tmp_path / "d.db"),
-        lambda tmp_path: JSONFolderDashboardStore(tmp_path / "dashboards"),
+        lambda tmp_path: MemoryAssetStore(),
+        lambda tmp_path: AssetStore(tmp_path / "d.db"),
+        lambda tmp_path: JSONFolderAssetStore(tmp_path / "dashboards"),
     ],
     ids=["memory", "sqlite", "json"],
 )
@@ -232,7 +232,7 @@ def test_stores_round_trip_the_areas(tmp_path, store_factory):
     editor.save()
 
     other = _editor(store=store, user="alice")
-    other.load_model(store.load_dashboard("alice", model.dashboard_id))
+    other.load_model(store.load_asset("alice", model.asset_id))
     other.mode = "dashboard"
     assert _areas(other) == {GRID: ["region", "chart"], TOP: [], SIDEBAR: ["kpi", "heading"]}
     assert other._grid_ids == ["region", "chart"]
@@ -240,13 +240,13 @@ def test_stores_round_trip_the_areas(tmp_path, store_factory):
 
 class TestYAML:
     def _model(self, tile_layout):
-        return DashboardModel(
-            dashboard_id="d1",
+        return AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Areas",
             items=[
-                DashboardItem(instance_id="r", component_id="T/region"),
-                DashboardItem(instance_id="c", component_id="T/chart"),
+                AssetItem(instance_id="r", component_id="T/region"),
+                AssetItem(instance_id="c", component_id="T/chart"),
             ],
             tile_layout=tile_layout,
         )
@@ -530,21 +530,21 @@ class TestAutoLayout:
 
 class TestPlaceholders:
     def test_a_placeholder_keeps_its_area_when_saved(self):
-        store = MemoryDashboardStore()
-        model = DashboardModel(
-            dashboard_id="d1",
+        store = MemoryAssetStore()
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Areas",
             items=[
-                DashboardItem(instance_id="r", component_id="T/region"),
-                DashboardItem(instance_id="c", component_id="T/chart"),
+                AssetItem(instance_id="r", component_id="T/region"),
+                AssetItem(instance_id="c", component_id="T/chart"),
             ],
             tile_layout=[
                 {"instance_id": "c", "index": 0},
                 {"instance_id": "r", "index": 1, "area": "sidebar"},
             ],
         )
-        store.save_dashboard(model)
+        store.save_asset(model)
         editor = _editor(
             store=store,
             user="alice",

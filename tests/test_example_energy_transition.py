@@ -7,7 +7,7 @@ from pathlib import Path
 import panel as pn
 import pytest
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, Predicate, Selection
+from panel_flowdash import FlowDash, MemoryAssetStore, Predicate, Selection
 from panel_flowdash.agent import dashboard_from_yaml
 from panel_flowdash.export import export_report
 from panel_flowdash.registry import build_registry
@@ -44,7 +44,7 @@ def project(tmp_path, monkeypatch):
 
 @pytest.fixture
 def editor(project):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     project.seed_dashboards(store, "demo")
     editor = FlowDash(str(EXAMPLE), store=store, **project.editor_options)
     yield editor
@@ -76,14 +76,14 @@ def test_about_page_renders(project):
 
 
 def test_seeding_is_idempotent(project):
-    assert sorted(project.seed_dashboards(MemoryDashboardStore(), "demo")) == SEEDS
+    assert sorted(project.seed_dashboards(MemoryAssetStore(), "demo")) == SEEDS
     assert project.seed_dashboards(project.store, "demo") == []
 
 
-@pytest.mark.parametrize("dashboard_id", SEEDS)
-def test_seeded_dashboard_loads_and_computes(editor, dashboard_id):
-    doc = dashboard_from_yaml((EXAMPLE / "_dashboards" / f"{dashboard_id}.yaml").read_text())
-    editor.load(dashboard_id)
+@pytest.mark.parametrize("asset_id", SEEDS)
+def test_seeded_dashboard_loads_and_computes(editor, asset_id):
+    doc = dashboard_from_yaml((EXAMPLE / "_dashboards" / f"{asset_id}.yaml").read_text())
+    editor.load(asset_id)
 
     assert editor._placeholders() == {}
     assert editor._unresolved_edges == []
@@ -139,14 +139,14 @@ def test_project_template_fills_a_working_country_profile(project):
         template,
         {"data": DataBinding("Sources/owid", port="countries"), "measure": "co2_per_capita"},
     )
-    store = MemoryDashboardStore()
-    from panel_flowdash import DashboardModel
+    store = MemoryAssetStore()
+    from panel_flowdash import AssetModel
     from panel_flowdash.templates import to_dashboard_dict
 
-    model = DashboardModel.from_dict(
-        {**to_dashboard_dict(doc), "dashboard_id": "profile", "user_id": "demo"}
+    model = AssetModel.from_dict(
+        {**to_dashboard_dict(doc), "asset_id": "profile", "user_id": "demo"}
     )
-    store.save_dashboard(model)
+    store.save_asset(model)
     editor = FlowDash(str(EXAMPLE), store=store)
     try:
         editor.load("profile")

@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from panel_flowdash import DashboardEdge, DashboardItem, MemoryDashboardStore
+from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -45,16 +45,16 @@ _HITS_ITSELF = """
 
 
 def _store(title=LONG_TITLE):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, title)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, title)
     model.items = [
-        DashboardItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
-        DashboardItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
-        DashboardItem(instance_id="waiting", component_id="Test/chart", x=300, y=200),
+        AssetItem(instance_id="picker", component_id="Test/picker", x=0, y=0),
+        AssetItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
+        AssetItem(instance_id="waiting", component_id="Test/chart", x=300, y=200),
     ]
-    model.edges = [DashboardEdge("picker", "picked", "wired", "unit")]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def _serve(page, width, edit):
@@ -66,8 +66,8 @@ def _serve(page, width, edit):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    suffix = f"/dash/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory}, suffix=suffix)
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     if edit:
         expect(page.get_by_text("All changes saved")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     else:

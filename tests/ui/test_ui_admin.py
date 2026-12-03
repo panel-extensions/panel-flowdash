@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.admin import access
 from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
@@ -23,7 +23,7 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=None, **params):
-    store = store if store is not None else MemoryDashboardStore()
+    store = store if store is not None else MemoryAssetStore()
     if admin:
         (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
 
@@ -42,6 +42,7 @@ def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=Non
         "/components": factory,
         "/admin": factory,
         "/admin/[^/]+": factory,
+        "/asset/[^/]+": factory,
         "/dash/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
@@ -298,18 +299,18 @@ def test_the_component_drawer_saves_who_needs_approval(page, tmp_path):
 
 
 def _dashboards(*specs):
-    store = MemoryDashboardStore()
-    models = [store.create_dashboard(owner, title) for owner, title in specs]
+    store = MemoryAssetStore()
+    models = [store.create_asset(owner, title) for owner, title in specs]
     return store, models
 
 
 def _row(page, model):
-    return page.locator(f".flowdash-admin-row-{model.dashboard_id}")
+    return page.locator(f".flowdash-admin-row-{model.asset_id}")
 
 
 def test_bulk_delete_asks_first_and_deletes_for_everyone(page, tmp_path):
     store, (a, b, keep) = _dashboards(("ana", "Fleet"), ("bo", "Old ops"), ("cy", "Keep"))
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     for model in (a, b):
         _row(page, model).locator("input[type=checkbox]").check()
     bulk = page.locator(".flowdash-admin-bulk")
@@ -317,17 +318,17 @@ def test_bulk_delete_asks_first_and_deletes_for_everyone(page, tmp_path):
 
     bulk.get_by_role("button", name="Delete").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog).to_contain_text("Delete 2 dashboards?")
+    expect(dialog).to_contain_text("Delete 2 assets?")
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_be_hidden()
-    assert len(store._all_dashboards()) == 3
+    assert len(store._all_assets()) == 3
 
     bulk.get_by_role("button", name="Delete").click()
-    dialog.get_by_role("button", name="Delete 2 dashboards").click()
+    dialog.get_by_role("button", name="Delete 2 assets").click()
     expect(_row(page, a)).to_have_count(0)
     expect(_row(page, keep)).to_be_visible()
-    assert [m.dashboard_id for m in store._all_dashboards()] == [keep.dashboard_id]
-    expect(page.locator(".flowdash-admin-dashboards-section")).to_contain_text(
+    assert [m.asset_id for m in store._all_assets()] == [keep.asset_id]
+    expect(page.locator(".flowdash-admin-assets-section")).to_contain_text(
         f"{getpass.getuser()} deleted"
     )
 
@@ -336,10 +337,10 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
     store, (model,) = _dashboards(("ana", "Fleet"))
     for i in range(5):
         store.append_history(
-            model.dashboard_id,
+            model.asset_id,
             {"type": "ARTIFACT_PUBLISHED", "value": "x", "metadata": {"version_id": f"v{i}"}},
         )
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     row = _row(page, model)
     expect(row).to_contain_text("ana")
     row.locator("input[type=checkbox]").check()
@@ -350,7 +351,7 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
     dialog.get_by_label("New owner").fill("bo")
     dialog.get_by_role("button", name="Change owner").click()
     expect(dialog).to_be_hidden()
-    wait_until(lambda: store.get_owner(model.dashboard_id) == "bo", page)
+    wait_until(lambda: store.get_owner(model.asset_id) == "bo", page)
     expect(row).to_contain_text("bo")
 
     row.locator("input[type=checkbox]").check()
@@ -358,22 +359,22 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
     dialog.get_by_label("Versions to keep").fill("2")
     dialog.get_by_role("button", name="Prune history").click()
     expect(dialog).to_be_hidden()
-    wait_until(lambda: len(store.load_history(model.dashboard_id)) == 2, page)
+    wait_until(lambda: len(store.load_history(model.asset_id)) == 2, page)
 
 
 def test_download_yaml_asks_first_and_is_logged(page, tmp_path):
     store, (model,) = _dashboards(("ana", "Fleet"))
-    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
     _row(page, model).locator("input[type=checkbox]").check()
     bulk = page.locator(".flowdash-admin-bulk")
 
     bulk.get_by_role("button", name="Download YAML").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog).to_contain_text("Download 1 dashboard as YAML?")
+    expect(dialog).to_contain_text("Download 1 asset as YAML?")
     expect(dialog).to_contain_text("admin log")
     dialog.get_by_role("button", name="Cancel").click()
     expect(dialog).to_be_hidden()
-    section = page.locator(".flowdash-admin-dashboards-section")
+    section = page.locator(".flowdash-admin-assets-section")
     expect(section).not_to_contain_text("downloaded")
 
     bulk.get_by_role("button", name="Download YAML").click()
@@ -396,9 +397,31 @@ def test_without_sign_in_admin_is_refused_to_a_proxied_visitor(page, tmp_path):
 def test_someone_who_is_not_an_admin_cannot_open_the_dashboards_section(page, tmp_path):
     store, _models = _dashboards(("ana", "Secret plans"))
     (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [someone-else]\n")
-    _serve(page, tmp_path, suffix="/admin/dashboards", admin=False, store=store)
+    _serve(page, tmp_path, suffix="/admin/assets", admin=False, store=store)
     expect(page.get_by_text("You don't have access to Admin")).to_be_visible()
     expect(page.get_by_text("Secret plans")).to_have_count(0)
+
+
+def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_path):
+    store, (dash,) = _dashboards(("ana", "Fleet"))
+    chat = store.create_asset("ana", "Wind question", kind="chat")
+    _serve(page, tmp_path, suffix="/admin/dashboards", store=store)
+    assert urlparse(page.url).path == "/admin/assets"
+    expect(_row(page, dash)).to_be_visible()
+    expect(_row(page, chat)).to_have_count(0)
+    page.locator(".kind-filter").get_by_role("combobox").click()
+    page.get_by_role("option", name="Chats").click()
+    expect(_row(page, chat)).to_be_visible()
+    expect(_row(page, dash)).to_have_count(0)
+
+
+def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path):
+    store, (dash,) = _dashboards((getpass.getuser(), "Fleet"))
+    _serve(page, tmp_path, suffix=f"/dash/{dash.asset_id}", store=store)
+    expect(page).to_have_url(
+        f"{urlparse(page.url).scheme}://{urlparse(page.url).netloc}/asset/{dash.asset_id}"
+    )
+    expect(page.get_by_text("Fleet").first).to_be_visible()
 
 
 PHONE = 390
@@ -502,7 +525,7 @@ def test_an_app_without_a_project_dir_says_where_its_settings_are_saved(
     def factory():
         return FlowDashApp(
             registry={},
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
         )

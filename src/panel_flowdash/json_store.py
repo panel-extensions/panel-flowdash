@@ -21,19 +21,20 @@ except ImportError:  # Windows
     fcntl = None
     import msvcrt
 
-from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.dashboard_store import (
+from panel_flowdash._deprecated import module_getattr, old_names
+from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
-    BaseDashboardStore,
-    DashboardModel,
-    DashboardStoreError,
+    AssetModel,
+    AssetStoreError,
+    BaseAssetStore,
     _decode_revision,
     check_revision,
     decode_kind,
     decode_settings,
     initial_permission,
 )
+from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.global_filters import decode_filters
 from panel_flowdash.groups import decode_groups
 from panel_flowdash.parameters import decode_parameters
@@ -61,11 +62,11 @@ _LOCK_FILE = ".flowdash.lock"
 _HISTORY_DIR = ".history"
 
 
-class _ReadOnlyError(DashboardStoreError, PermissionError):
+class _ReadOnlyError(AssetStoreError, PermissionError):
     pass
 
 
-class _MissingFolderError(DashboardStoreError, FileNotFoundError):
+class _MissingFolderError(AssetStoreError, FileNotFoundError):
     pass
 
 
@@ -121,21 +122,21 @@ def _claim(tmp: str, target: Path) -> None:
             os.unlink(tmp)
 
 
-class JSONFolderDashboardStore(BaseDashboardStore):
-    """Stores each dashboard as ``<folder>/<dashboard_id>.json``.
+class JSONFolderAssetStore(BaseAssetStore):
+    """Stores each dashboard as ``<folder>/<asset_id>.json``.
 
-    The files are plain, human-readable ``DashboardModel`` JSON, so a folder can
+    The files are plain, human-readable ``AssetModel`` JSON, so a folder can
     be reviewed, diffed and versioned alongside the project that serves it, or
     shipped read-only with a deployment. Every listing scans the folder, so
     files edited or added outside the application show up on the next request;
     only files whose size, modification time or inode changed since the last
     listing are parsed again. Models returned by listings are shared with that
-    cache and must not be mutated; ``load_dashboard`` and the other single
+    cache and must not be mutated; ``load_asset`` and the other single
     dashboard lookups return a private copy.
 
     New dashboards get an id derived from their title (``Sales Overview`` becomes
     ``sales-overview``, then ``sales-overview-2`` and so on), which keeps file
-    names and ``/dash/<id>`` URLs readable. A file whose ``dashboard_id`` differs
+    names and ``/asset/<id>`` URLs readable. A file whose ``asset_id`` differs
     from its name, or that cannot be parsed, is skipped with one warning.
 
     Writes are atomic, so a reader never sees a half-written file. Several
@@ -145,7 +146,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     they replace. Saving
     never replaces a file that belongs to another user, and each file stores
     a ``revision`` that saving checks and increments, so a save based on an
-    outdated copy raises :class:`DashboardConflictError`. Edit the files by
+    outdated copy raises :class:`AssetConflictError`. Edit the files by
     hand only while no server writes to the folder; a hand edit that keeps
     the ``revision`` is not detected as a conflict.
 
@@ -162,11 +163,11 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     create
         Create the folder if it is missing. With False the store never
         creates it: while it is missing the store lists no dashboards and
-        writes raise a ``DashboardStoreError`` (also a ``FileNotFoundError``)
+        writes raise an ``AssetStoreError`` (also a ``FileNotFoundError``)
         naming the folder.
     read_only
         Serve the dashboards without allowing changes. Writes raise
-        ``PermissionError`` (also a ``DashboardStoreError``) and nobody may
+        ``PermissionError`` (also an ``AssetStoreError``) and nobody may
         edit or administer a dashboard, so the editor offers no way to modify,
         rename, share or delete one.
     """
@@ -180,31 +181,31 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         self.read_only = read_only
         self._create = create
         self._warned: set[tuple[Path, int]] = set()
-        self._cache: dict[Path, tuple[tuple[int, int, int], DashboardModel | None]] = {}
+        self._cache: dict[Path, tuple[tuple[int, int, int], AssetModel | None]] = {}
         self._unreachable = False
         self._thread_lock = threading.Lock()
         self._lock_warned = False
         if create and not read_only:
             self.path.mkdir(parents=True, exist_ok=True)
 
-    def save_dashboard(self, dashboard: DashboardModel) -> None:
+    def save_asset(self, dashboard: AssetModel) -> None:
         """Write *dashboard*, refusing to replace a file another user owns.
 
-        Raises :class:`DashboardConflictError` if the file holds a different
+        Raises :class:`AssetConflictError` if the file holds a different
         revision than *dashboard* was loaded at.
         """
         self._check_writable()
-        if not _SAFE_ID.match(dashboard.dashboard_id):
+        if not _SAFE_ID.match(dashboard.asset_id):
             raise ValueError(
-                f"Dashboard id {dashboard.dashboard_id!r} cannot be used as a file name; "
+                f"Dashboard id {dashboard.asset_id!r} cannot be used as a file name; "
                 "use letters, digits, '.', '_' and '-', starting with a letter or digit."
             )
         with self._locked():
-            stored = self._fields_on_disk(self.path / f"{dashboard.dashboard_id}.json")
+            stored = self._fields_on_disk(self.path / f"{dashboard.asset_id}.json")
             owner = stored.get("user_id")
             if isinstance(owner, str) and owner != dashboard.user_id:
-                raise DashboardStoreError(
-                    f"The dashboard id {dashboard.dashboard_id!r} is already used by another user."
+                raise AssetStoreError(
+                    f"The dashboard id {dashboard.asset_id!r} is already used by another user."
                 )
             revision = _decode_revision(stored.get("revision"))
             if stored and revision is None:
@@ -213,26 +214,26 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             self._write(dataclasses.replace(dashboard, revision=revision))
         dashboard.revision = revision
 
-    def load(self, dashboard_id: str) -> DashboardModel | None:
+    def load(self, asset_id: str) -> AssetModel | None:
         """Load a dashboard by id whoever owns it, or None if it is missing or unusable.
 
         Ids that cannot be file names give None without touching the disk.
         No access check is applied.
         """
-        return self._load_any(dashboard_id)
+        return self._load_any(asset_id)
 
-    def _load_any(self, dashboard_id: str) -> DashboardModel | None:
-        if not _SAFE_ID.match(dashboard_id):
+    def _load_any(self, asset_id: str) -> AssetModel | None:
+        if not _SAFE_ID.match(asset_id):
             return None
         try:
-            return self.parse_file(self.path / f"{dashboard_id}.json")
+            return self.parse_file(self.path / f"{asset_id}.json")
         except OSError:
             return None
 
-    def _all_dashboards(self) -> list[DashboardModel]:
+    def _all_assets(self) -> list[AssetModel]:
         return [model for _, model in self.scan()]
 
-    def scan(self) -> list[tuple[Path, DashboardModel]]:
+    def scan(self) -> list[tuple[Path, AssetModel]]:
         """Every usable dashboard file in the folder with its model, most recently updated first.
 
         Only files whose size, modification time or inode changed since the
@@ -283,32 +284,32 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         found = [
             (path, key[1], model) for path, (key, model) in cache.items() if model is not None
         ]
-        found.sort(key=lambda f: (-f[1], f[2].dashboard_id))
+        found.sort(key=lambda f: (-f[1], f[2].asset_id))
         return [(path, model) for path, _, model in found]
 
-    def delete_dashboard(self, user_id: str, dashboard_id: str) -> bool:
+    def delete_asset(self, user_id: str, asset_id: str) -> bool:
         self._check_writable()
         with self._locked():
-            model = self._load_any(dashboard_id)
+            model = self._load_any(asset_id)
             if model is None or model.user_id != user_id:
                 return False
-            (self.path / f"{dashboard_id}.json").unlink(missing_ok=True)
-            self._history_path(dashboard_id).unlink(missing_ok=True)
+            (self.path / f"{asset_id}.json").unlink(missing_ok=True)
+            self._history_path(asset_id).unlink(missing_ok=True)
         return True
 
-    def _keeps_history(self, dashboard_id: str) -> bool:
-        if self.read_only or not _SAFE_ID.match(dashboard_id):
+    def _keeps_history(self, asset_id: str) -> bool:
+        if self.read_only or not _SAFE_ID.match(asset_id):
             return False
         return self._create or self.path.is_dir()
 
-    def _history_path(self, dashboard_id: str) -> Path:
-        return self.path / _HISTORY_DIR / f"{dashboard_id}.jsonl"
+    def _history_path(self, asset_id: str) -> Path:
+        return self.path / _HISTORY_DIR / f"{asset_id}.jsonl"
 
-    def load_history(self, dashboard_id: str) -> list[dict]:
-        if not _SAFE_ID.match(dashboard_id):
+    def load_history(self, asset_id: str) -> list[dict]:
+        if not _SAFE_ID.match(asset_id):
             return []
         try:
-            text = self._history_path(dashboard_id).read_text(encoding="utf-8")
+            text = self._history_path(asset_id).read_text(encoding="utf-8")
         except OSError:
             return []
         records = []
@@ -322,39 +323,39 @@ class JSONFolderDashboardStore(BaseDashboardStore):
                 records.append(record)
         return records
 
-    def append_history(self, dashboard_id: str, record: dict) -> None:
-        if not self._keeps_history(dashboard_id):
+    def append_history(self, asset_id: str, record: dict) -> None:
+        if not self._keeps_history(asset_id):
             return
         line = json.dumps(record, ensure_ascii=False, sort_keys=True) + "\n"
         with self._locked():
-            if not (self.path / f"{dashboard_id}.json").exists():
+            if not (self.path / f"{asset_id}.json").exists():
                 return
-            path = self._history_path(dashboard_id)
+            path = self._history_path(asset_id)
             path.parent.mkdir(exist_ok=True)
             with open(path, "a", encoding="utf-8", newline="\n") as f:
                 f.write(line)
 
-    def replace_history(self, dashboard_id: str, records: list[dict]) -> None:
-        if not self._keeps_history(dashboard_id):
+    def replace_history(self, asset_id: str, records: list[dict]) -> None:
+        if not self._keeps_history(asset_id):
             return
         with self._locked():
-            self._write_history(dashboard_id, records)
+            self._write_history(asset_id, records)
 
-    def rewrite_history(self, dashboard_id, rewrite):
-        if not self._keeps_history(dashboard_id):
-            return rewrite(self.load_history(dashboard_id))
+    def rewrite_history(self, asset_id, rewrite):
+        if not self._keeps_history(asset_id):
+            return rewrite(self.load_history(asset_id))
         with self._locked():
-            records = self.load_history(dashboard_id)
+            records = self.load_history(asset_id)
             kept = rewrite(records)
             if kept is not records:
-                self._write_history(dashboard_id, kept)
+                self._write_history(asset_id, kept)
         return kept
 
-    def _write_history(self, dashboard_id: str, records: list[dict]) -> None:
+    def _write_history(self, asset_id: str, records: list[dict]) -> None:
         """Atomically replace a dashboard's history file, holding the folder lock."""
-        if not (self.path / f"{dashboard_id}.json").exists():
+        if not (self.path / f"{asset_id}.json").exists():
             return
-        target = self._history_path(dashboard_id)
+        target = self._history_path(asset_id)
         target.parent.mkdir(exist_ok=True)
         handle, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
@@ -367,49 +368,47 @@ class JSONFolderDashboardStore(BaseDashboardStore):
                 os.unlink(tmp)
             raise
 
-    def delete_history(self, dashboard_id: str) -> None:
-        if not self._keeps_history(dashboard_id):
+    def delete_history(self, asset_id: str) -> None:
+        if not self._keeps_history(asset_id):
             return
         with self._locked():
-            self._history_path(dashboard_id).unlink(missing_ok=True)
+            self._history_path(asset_id).unlink(missing_ok=True)
 
-    def rename_dashboard(self, user_id: str, dashboard_id: str, new_title: str) -> bool:
+    def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         self._check_writable()
         with self._locked():
-            model = self._load_any(dashboard_id)
+            model = self._load_any(asset_id)
             if model is None or model.user_id != user_id:
                 return False
             self._write(dataclasses.replace(model, title=new_title))
         return True
 
-    def set_permission(self, dashboard_id: str, permission: Permission) -> bool:
+    def set_permission(self, asset_id: str, permission: Permission) -> bool:
         self._check_writable()
         with self._locked():
-            model = self._load_any(dashboard_id)
+            model = self._load_any(asset_id)
             if model is None:
                 return False
             self._write(dataclasses.replace(model, permission=permission))
         return True
 
-    def set_owner(self, dashboard_id: str, owner: str) -> bool:
+    def set_owner(self, asset_id: str, owner: str) -> bool:
         self._check_writable()
         with self._locked():
-            model = self._load_any(dashboard_id)
+            model = self._load_any(asset_id)
             if model is None:
                 return False
             self._write(dataclasses.replace(model, user_id=owner))
         return True
 
-    def create_dashboard(
-        self, user_id: str, title: str, kind: str = DASHBOARD_KIND
-    ) -> DashboardModel:
+    def create_asset(self, user_id: str, title: str, kind: str = DASHBOARD_KIND) -> AssetModel:
         self._check_writable()
         kind = decode_kind(kind)
         slug = _slug(title) or kind
         for n in itertools.count(1):
-            dashboard_id = slug if n == 1 else f"{slug}-{n}"
-            dashboard = DashboardModel(
-                dashboard_id=dashboard_id,
+            asset_id = slug if n == 1 else f"{slug}-{n}"
+            dashboard = AssetModel(
+                asset_id=asset_id,
                 user_id=user_id,
                 title=title,
                 revision=1,
@@ -426,7 +425,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def can_administer_model(
         self,
         identity: Identity,
-        dashboard: DashboardModel,
+        dashboard: AssetModel,
         admin_groups: frozenset[str] = frozenset(),
     ) -> bool:
         if self.read_only:
@@ -474,7 +473,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
     def can_edit_model(
         self,
         identity: Identity,
-        dashboard: DashboardModel,
+        dashboard: AssetModel,
         admin_groups: frozenset[str] = frozenset(),
     ) -> bool:
         if self.read_only:
@@ -487,7 +486,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         if not self._create and not self.path.is_dir():
             raise _MissingFolderError(f"The dashboard folder {self.path} does not exist.")
 
-    def parse_file(self, path: str | Path) -> DashboardModel | None:
+    def parse_file(self, path: str | Path) -> AssetModel | None:
         """Parse one dashboard file, or return None if it cannot be used.
 
         A file that is malformed, holds another dashboard id than its name or
@@ -501,7 +500,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         path = Path(path)
         return self._parse(path, path.stat())
 
-    def _parse(self, path: Path, stat: os.stat_result) -> DashboardModel | None:
+    def _parse(self, path: Path, stat: os.stat_result) -> AssetModel | None:
         """Parse one file whose *stat* was just read.
 
         Raises ``OSError`` if the file cannot be read, so callers do not cache
@@ -531,7 +530,7 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             groups = fields.pop("groups", None) if isinstance(fields, dict) else None
             report = fields.pop("report", None) if isinstance(fields, dict) else None
             filters = fields.pop("filters", None) if isinstance(fields, dict) else None
-            model = DashboardModel.from_dict(fields)
+            model = AssetModel.from_dict(fields)
         except MALFORMED_ERRORS as exc:
             self._warn_once(path, mtime, "Skipping dashboard file %s: malformed (%r)", exc)
             return None
@@ -572,12 +571,12 @@ class JSONFolderDashboardStore(BaseDashboardStore):
         if model.revision is None:
             model.revision = 0
         model.updated_at = datetime.fromtimestamp(mtime / 1e9, UTC)
-        if model.dashboard_id != path.stem:
+        if model.asset_id != path.stem:
             self._warn_once(
                 path,
                 mtime,
                 "Skipping dashboard file %s: it holds dashboard id %r but is named for %r",
-                model.dashboard_id,
+                model.asset_id,
                 path.stem,
             )
             return None
@@ -603,9 +602,9 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             self._warned.add((path, mtime))
             log.warning(message, path, *args)
 
-    def _write(self, model: DashboardModel, *, exclusive: bool = False) -> None:
+    def _write(self, model: AssetModel, *, exclusive: bool = False) -> None:
         """Atomically write *model*; with *exclusive*, raise FileExistsError if it exists."""
-        target = self.path / f"{model.dashboard_id}.json"
+        target = self.path / f"{model.asset_id}.json"
         handle, tmp = tempfile.mkstemp(dir=self.path, prefix=f".{target.name}.", suffix=".tmp")
         with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
             json.dump(model.to_dict(), f, indent=2, ensure_ascii=False, sort_keys=True)
@@ -621,3 +620,6 @@ class JSONFolderDashboardStore(BaseDashboardStore):
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
             raise
+
+
+__getattr__ = module_getattr(__name__, old_names(globals()))

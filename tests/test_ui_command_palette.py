@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import panel as pn
 import pytest
 
-from panel_flowdash.app import COMPONENTS_ROUTE, DASH_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
-from panel_flowdash.dashboard_store import DashboardStore
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
     PLACEHOLDER,
     SHORTCUTS,
@@ -31,7 +31,7 @@ async def app(tmp_path):
     # Toggling a page's theme sets the global one, which the next page starts from.
     theme = pn.config.theme
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
         await instance._ensure_components_loaded()
         yield instance
@@ -42,9 +42,9 @@ async def app(tmp_path):
 
 
 def _open(app, title="Plant", edit=False, components=()):
-    model = app.store.create_dashboard(app._user_id, title)
-    pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
-    app._load_dashboard_sync(model.dashboard_id, edit=True)
+    model = app.store.create_asset(app._user_id, title)
+    pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+    app._load_dashboard_sync(model.asset_id, edit=True)
     for component_id in components:
         app._editor.add_component(component_id)
     if components:
@@ -74,7 +74,7 @@ class TestPlacement:
         _create_project(tmp_path)
         sys.path.insert(0, str(tmp_path))
         try:
-            store = DashboardStore(tmp_path / "test.db")
+            store = AssetStore(tmp_path / "test.db")
             app = FlowDashApp(project_dir=tmp_path, store=store, nav_variant="left")
             assert app._command_palette is None
         finally:
@@ -83,10 +83,10 @@ class TestPlacement:
 
 class TestItems:
     async def test_launcher(self, app):
-        app.store.create_dashboard(app._user_id, "Depot")
+        app.store.create_asset(app._user_id, "Depot")
         controller = app._command_palette
         assert _ids(controller, "Dashboards") == [
-            f"dashboard:{d.dashboard_id}" for d in app.store.list_accessible(app._identity)
+            f"dashboard:{d.asset_id}" for d in app.store.list_accessible(app._identity)
         ]
         depot = controller.items()[0]
         assert (depot["title"], depot["subtitle"]) == ("Depot", "Owned by you")
@@ -108,7 +108,7 @@ class TestItems:
     async def test_view_mode(self, app):
         model = _open(app)
         controller = app._command_palette
-        current = _item(controller, f"dashboard:{model.dashboard_id}")
+        current = _item(controller, f"dashboard:{model.asset_id}")
         assert current["subtitle"] == "Current dashboard"
         assert _ids(controller, "Actions") == [
             "action:refresh",
@@ -252,9 +252,9 @@ class TestRun:
 
     async def test_dashboard_navigates(self, app, navigations):
         _open(app)
-        other = app.store.create_dashboard(app._user_id, "Depot")
-        app._command_palette.run(f"dashboard:{other.dashboard_id}")
-        assert navigations == [f"{DASH_ROUTE_PREFIX}{other.dashboard_id}"]
+        other = app.store.create_asset(app._user_id, "Depot")
+        app._command_palette.run(f"dashboard:{other.asset_id}")
+        assert navigations == [f"{ASSET_ROUTE_PREFIX}{other.asset_id}"]
 
     async def test_component_opens_the_library_outside_edit_mode(self, app, navigations):
         _open(app)
@@ -383,7 +383,7 @@ class TestRun:
         app._editor.add_component(SELECTOR)
         app._command_palette.run("action:save")
         assert not app._editor.dirty
-        assert len(app.store._load_any(model.dashboard_id).items) == 1
+        assert len(app.store._load_any(model.asset_id).items) == 1
 
     async def test_settings_opens_the_dialog(self, app):
         _open(app)
@@ -529,7 +529,7 @@ class TestShortcuts:
         app._show_edit_mode()
         app._command_palette.run("shortcut:save")
         assert not editor.dirty
-        assert len(app.store._load_any(model.dashboard_id).items) == 1
+        assert len(app.store._load_any(model.asset_id).items) == 1
 
     async def test_save_refused_for_a_viewer(self, app):
         _open(app, edit=True)

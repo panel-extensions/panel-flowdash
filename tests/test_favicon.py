@@ -11,8 +11,8 @@ from PIL import Image
 from panel_flowdash import project as project_module
 from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.favicon import (
     APPLE_TOUCH_SIZE,
     FAVICON_SIZE,
@@ -56,7 +56,7 @@ def _image(data):
 
 def _app(tmp_path, **params):
     params.setdefault("auth_config", ADMINS)
-    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryDashboardStore(), **params)
+    return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
 
 
 def _theme(app):

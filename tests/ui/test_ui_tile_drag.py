@@ -6,7 +6,7 @@ import pytest
 from panel.tests.util import wait_until
 
 from panel_flowdash import FlowDash, register
-from panel_flowdash.dashboard_store import MemoryDashboardStore
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui.tile_layout import GRID, SIDEBAR, TOP, area_items
 
 from .util import center, serve_component, stable_box, tile_sizes_match
@@ -192,7 +192,7 @@ def test_a_chart_is_refused_beside_the_grid(page):
 
 def test_a_moved_tile_is_saved_and_reloaded(page):
     page.set_viewport_size({"width": 1400, "height": 900})
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store)
     serve_component(page, editor)
     grid = _grid_box(page)
@@ -202,7 +202,7 @@ def test_a_moved_tile_is_saved_and_reloaded(page):
     wait_until(lambda: not editor.dirty, page, timeout=8000)
 
     reloaded = FlowDash(components=COMPONENTS, notifications=False, store=store, user="alice")
-    reloaded.load_model(store.load_dashboard("alice", editor.dashboard.dashboard_id))
+    reloaded.load_model(store.load_asset("alice", editor.dashboard.asset_id))
     reloaded.editable = False
     serve_component(page, reloaded)
     panel = page.locator(".fd-controls-panel")

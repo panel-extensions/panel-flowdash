@@ -6,7 +6,7 @@ from panel_agents import RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardItem, MemoryDashboardStore
+from panel_flowdash.asset_store import AssetItem, MemoryAssetStore
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.explore import EARLIER_AGENT, EARLIER_KIND, ExploreFeed
 from panel_flowdash.turns import agent_edits
@@ -25,7 +25,7 @@ def editor():
         components={**COMPONENTS, "T/note": note},
         include_builtin_components=False,
         notifications=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         user="alice",
     )
     editor.new_dashboard("Mine")
@@ -85,12 +85,12 @@ def test_each_turn_is_a_run_with_its_question_summary_and_cards(editor):
 
 
 def test_nodes_without_a_recorded_turn_are_listed_in_a_leading_cell():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Old")
-    model.items = [DashboardItem("old", "T/number"), DashboardItem("older", "T/number")]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Old")
+    model.items = [AssetItem("old", "T/number"), AssetItem("older", "T/number")]
+    store.save_asset(model)
     editor = _editor(store)
-    editor.load_model(store.find_by_id_or_title(model.dashboard_id))
+    editor.load_model(store.find_by_id_or_title(model.asset_id))
     feed = _feed(editor)
     (run_id,) = feed.state.runs
     (earlier,) = feed.state.artifacts

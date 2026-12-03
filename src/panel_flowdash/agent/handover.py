@@ -265,7 +265,7 @@ class AddHandover:
     def _on_dashboard(self, event):
         # Another dashboard, or this one loaded again, e.g. on discarding, ends the handover;
         # saving or an undo replaces the model of the same dashboard and leaves it.
-        old, new = (getattr(model, "dashboard_id", None) for model in (event.old, event.new))
+        old, new = (getattr(model, "asset_id", None) for model in (event.old, event.new))
         editor = self._editor
         if old != new or new is None or (editor._hydrating and not editor._history_quiet):
             self._end()

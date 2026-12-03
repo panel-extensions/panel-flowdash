@@ -8,7 +8,7 @@ import pytest
 from bokeh.document import Document
 
 from panel_flowdash import FlowDash, register
-from panel_flowdash.dashboard_store import MemoryDashboardStore
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.tile import Tile
 
@@ -48,7 +48,7 @@ def editor(request):
         propagate_failures=request.param,
         notifications=False,
         history_coalesce=0,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         user="alice",
     )
     editor.new_dashboard("Hidden")
@@ -176,7 +176,7 @@ def test_a_hidden_tile_whose_wiring_was_released_gets_a_new_frame(propagate_fail
         propagate_failures=propagate_failures,
         notifications=False,
         history_coalesce=0,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         user="alice",
     )
     try:

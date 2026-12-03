@@ -43,6 +43,17 @@ from panel_agents import RunState
 from panel_tiles import TileGrid
 
 from panel_flowdash import auto_layout
+from panel_flowdash._deprecated import accepts_dashboard_id
+from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    AssetConflictError,
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    AssetStoreError,
+    BaseAssetStore,
+)
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import TURNED_OFF
@@ -56,16 +67,6 @@ from panel_flowdash.component_spec import (
     is_view_class,
 )
 from panel_flowdash.config_choices import spec_fields
-from panel_flowdash.dashboard_store import (
-    CHAT_KIND,
-    BaseDashboardStore,
-    DashboardConflictError,
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    DashboardStoreError,
-)
 from panel_flowdash.dataflow_engine import (
     DataflowGraph,
     InputFailure,
@@ -149,7 +150,7 @@ from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transform_editor import TransformEditor
 from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.turns import (
-    DashboardTurn,
+    AssetTurn,
     TurnLog,
     _agent_source,
     agent_edits,
@@ -304,7 +305,7 @@ def _add_all(add_many, add_one, items: list[dict]):
                 logger.exception("Skipping invalid canvas item '%s'", item.get("id"))
 
 
-class _ReadOnlyEditorError(DashboardStoreError, RuntimeError):
+class _ReadOnlyEditorError(AssetStoreError, RuntimeError):
     pass
 
 
@@ -527,7 +528,7 @@ _TILE_DROP_WAIT = 3.0
 # Left out of exports: they tie a dashboard to one store, owner and audience, and
 # importing a file must not let it claim another dashboard's id, sharing rules or
 # the revision a save is checked against.
-_IDENTITY_FIELDS = ("dashboard_id", "user_id", "permission", "revision")
+_IDENTITY_FIELDS = ("asset_id", "user_id", "permission", "revision")
 # What `ReactFlow.add_node` fills in, applied when nodes are added in bulk instead.
 _NODE_DEFAULTS = {
     "type": "panel",
@@ -784,7 +785,7 @@ _MISSING = object()
 
 
 def export_model(
-    model: DashboardModel, restricted: t.Collection[str] = (), *, questions: bool = True
+    model: AssetModel, restricted: t.Collection[str] = (), *, questions: bool = True
 ) -> dict:
     """Serialize *model* as a dashboard file, without its identity fields.
 
@@ -986,7 +987,7 @@ class PlacementRefused(PermissionError, ValueError):
     """An imported dashboard adds components `refuse_placement` keeps this session from adding."""
 
 
-def _drop_repeated_ids(model: DashboardModel) -> int:
+def _drop_repeated_ids(model: AssetModel) -> int:
     """Keep only the first item of *model* with each instance id, returning how many were dropped."""
     seen: set[str] = set()
     unique = []
@@ -1235,7 +1236,7 @@ def _same_signature(before: tuple | None, after: tuple) -> bool:
 _GRAPH_FIELDS = ("items", "edges", "turns", "groups", "tile_layout", "responsive_layouts")
 
 
-def _without_graph(model: DashboardModel) -> DashboardModel:
+def _without_graph(model: AssetModel) -> AssetModel:
     """Return a copy of *model* with no nodes, edges, turns, groups or tiles."""
     shown = copy.copy(model)
     for name in _GRAPH_FIELDS:
@@ -1243,7 +1244,7 @@ def _without_graph(model: DashboardModel) -> DashboardModel:
     return shown
 
 
-def _copy_graph(source: DashboardModel, target: DashboardModel):
+def _copy_graph(source: AssetModel, target: AssetModel):
     """Give *target* the nodes, edges, turns, groups and tiles of *source*."""
     for name in _GRAPH_FIELDS:
         setattr(target, name, copy.deepcopy(getattr(source, name)))
@@ -1308,7 +1309,7 @@ class FlowDash(Viewer):
     authorize_dashboard = param.Callable(
         default=None,
         doc="""
-        Called with the stored `DashboardModel` and the access it needs,
+        Called with the stored `AssetModel` and the access it needs,
         ``"view"`` or ``"edit"``, to decide whether this session may still
         read or overwrite it. `save` asks for ``"edit"`` against the
         dashboard's current sharing rules, so edit rights revoked from another
@@ -1324,7 +1325,7 @@ class FlowDash(Viewer):
     authorize_rename = param.Callable(
         default=None,
         doc="""
-        Called with the stored `DashboardModel` to decide whether this session
+        Called with the stored `AssetModel` to decide whether this session
         may rename it, as an administrator of the dashboard. `set_title` asks
         before renaming and `save` before storing a new title. `FlowDashApp`
         supplies one that checks the signed-in user. None lets only the
@@ -1444,12 +1445,12 @@ class FlowDash(Viewer):
     )
 
     dashboard = param.ClassSelector(
-        class_=DashboardModel,
+        class_=AssetModel,
         default=None,
         doc="""
         The dashboard currently loaded. Updated by `load`, `load_model`,
         `new_dashboard` and `save`. May be passed at construction as either a
-        DashboardModel or, when a store is configured, a dashboard id or title.""",
+        AssetModel or, when a store is configured, a dashboard id or title.""",
     )
 
     code_drafts = param.Boolean(
@@ -1741,7 +1742,7 @@ class FlowDash(Viewer):
     )
 
     store = param.ClassSelector(
-        class_=BaseDashboardStore,
+        class_=BaseAssetStore,
         default=None,
         doc="""
         Dashboard persistence backend. Accepts a store instance or a path to a
@@ -1809,7 +1810,7 @@ class FlowDash(Viewer):
         if components is not None:
             params["components"] = components
         if isinstance(params.get("store"), (str, pathlib.Path)):
-            params["store"] = DashboardStore(params["store"])
+            params["store"] = AssetStore(params["store"])
         # Held back until the canvas exists, and resolved from an id if needed.
         dashboard = params.pop("dashboard", None)
         params["settings"] = params.get("settings_class", type(self).settings_class)()
@@ -1971,8 +1972,8 @@ class FlowDash(Viewer):
         self._queued_lock = threading.Lock()
         self.param.watch(self._on_dirty, "dirty", onlychanged=False)
         self._history = EditHistory(self)
-        self._restricted_seen: dict[str, DashboardItem] = {}
-        self._restricted_seen_edges: list[DashboardEdge] = []
+        self._restricted_seen: dict[str, AssetItem] = {}
+        self._restricted_seen_edges: list[AssetEdge] = []
         # Set while the canvas is loaded as part of an edit or an undo, which opens no new history.
         self._history_quiet = False
 
@@ -2137,14 +2138,14 @@ class FlowDash(Viewer):
 
     def _init_dashboard(self, dashboard):
         """Resolve the ``dashboard`` constructor argument to a loaded model."""
-        if isinstance(dashboard, DashboardModel):
+        if isinstance(dashboard, AssetModel):
             self.load_model(dashboard)
         elif self.store is not None:
             self.load(dashboard)
         else:
             raise ValueError(
                 f"Cannot load dashboard {dashboard!r} without a store; pass a "
-                "DashboardModel or configure store=."
+                "AssetModel or configure store=."
             )
 
     # ------------------------------------------------------------------
@@ -3202,7 +3203,7 @@ class FlowDash(Viewer):
             self._inspect_dialog.param.update(open=False, objects=[])
             reserve_space(self._workspace_area, False)
 
-    def origin_turn(self, instance_id: str) -> DashboardTurn | None:
+    def origin_turn(self, instance_id: str) -> AssetTurn | None:
         """Return a copy of the turn that created a node, or None if no turn is recorded."""
         origin = self._origins.get(instance_id)
         turn = next((t for t in self._turn_log.turns if t.id == origin), None)
@@ -3380,7 +3381,7 @@ class FlowDash(Viewer):
         """Whether views show provenance labels now, in edit mode or as ``provenance_labels`` says; warnings always."""
         return self._action_mode() == "edit" or self.provenance_labels
 
-    def later_turns(self, instance_id: str) -> list[DashboardTurn]:
+    def later_turns(self, instance_id: str) -> list[AssetTurn]:
         """Return copies of the turns after a node's origin whose summary says they changed it."""
         origin = self._origins.get(instance_id)
         turns = self._turn_log.turns
@@ -3437,7 +3438,7 @@ class FlowDash(Viewer):
             or any(changes_node(turn, name) for turn in turns)
         )
 
-    def _turn_redacted(self, turn: DashboardTurn, instance_id: str) -> bool:
+    def _turn_redacted(self, turn: AssetTurn, instance_id: str) -> bool:
         if turn.run is not None and turn.run in self._own_runs:
             return False
         return self._node_restricted(instance_id) or self.run_redacted(turn.run)
@@ -4371,7 +4372,7 @@ class FlowDash(Viewer):
         from panel_flowdash.ui.report_export import ReportExport
 
         self._report_export = ReportExport(editor=self)
-        self._pending_import: DashboardModel | None = None
+        self._pending_import: AssetModel | None = None
         self._import_message = markdown_pane()
         self._import_dialog = self._build_import_dialog()
         self._transform_offer = TransformOffer(self)
@@ -6159,7 +6160,7 @@ class FlowDash(Viewer):
     # ------------------------------------------------------------------
 
     @property
-    def turns(self) -> list[DashboardTurn]:
+    def turns(self) -> list[AssetTurn]:
         """The turns of the open dashboard, oldest first, as copies.
 
         A turn is one request to the agent, or one batch of the person's edits
@@ -6298,7 +6299,7 @@ class FlowDash(Viewer):
             blocks.append({**plain, "origin": origin} if origin is not None else plain)
         return {**report, "blocks": blocks}, written
 
-    def answer_pending(self, turn_id: str, run_id: str | None = None) -> DashboardTurn:
+    def answer_pending(self, turn_id: str, run_id: str | None = None) -> AssetTurn:
         """Make the pending turn *turn_id* the turn of the agent request *run_id*'s next edits.
 
         The request's edits so far stay in its own turn. Its next edit runs
@@ -7202,7 +7203,7 @@ class FlowDash(Viewer):
 
     def _on_dashboard_title(self, event):
         old, new = event.old, event.new
-        if old is None or new is None or old.dashboard_id != new.dashboard_id:
+        if old is None or new is None or old.asset_id != new.asset_id:
             self._store_renames = {}
         self._stored_title = new.title if new is not None else None
 
@@ -7214,7 +7215,7 @@ class FlowDash(Viewer):
         current = self.dashboard
         if current is None or self.read_only:
             return False
-        stored = self.store._load_any(current.dashboard_id) if self.store is not None else None
+        stored = self.store._load_any(current.asset_id) if self.store is not None else None
         if stored is None:
             return True
         if self.authorize_rename is None:
@@ -7222,7 +7223,7 @@ class FlowDash(Viewer):
         try:
             return bool(self.authorize_rename(stored))
         except Exception:
-            logger.exception("authorize_rename failed for '%s'", stored.dashboard_id)
+            logger.exception("authorize_rename failed for '%s'", stored.asset_id)
             return False
 
     def set_title(self, title: str):
@@ -7352,7 +7353,7 @@ class FlowDash(Viewer):
         op: str = "edit",
         args: dict[str, t.Any] | None = None,
         created: t.Iterable[str] = (),
-    ) -> DashboardTurn | None:
+    ) -> AssetTurn | None:
         """Mark the canvas changed, note the change in its turn and record it in the history.
 
         *op* and *args* name the edit in its history version (see
@@ -7380,7 +7381,7 @@ class FlowDash(Viewer):
             self._global_filters.apply()
         return turn
 
-    def _note_turn(self, *labels: str) -> DashboardTurn:
+    def _note_turn(self, *labels: str) -> AssetTurn:
         turn = self._turn_log.record(*labels)
         self._turn_log.prune(set(self._origins.values()) | report_turns(self._report))
         return turn
@@ -8720,8 +8721,8 @@ class FlowDash(Viewer):
     # Persistence
     # ------------------------------------------------------------------
 
-    def to_model(self, title: str | None = None) -> DashboardModel:
-        """Serialize the current canvas into a :class:`DashboardModel`.
+    def to_model(self, title: str | None = None) -> AssetModel:
+        """Serialize the current canvas into an :class:`AssetModel`.
 
         The returned model is detached from the editor, so this is the seam to
         use when persisting to something other than the configured store.
@@ -8731,8 +8732,8 @@ class FlowDash(Viewer):
             node_id: (position.get("x", 0), position.get("y", 0))
             for node_id, position in self._absolute_positions().items()
         }
-        model = DashboardModel(
-            dashboard_id=current.dashboard_id if current else uuid.uuid4().hex[:12],
+        model = AssetModel(
+            asset_id=current.asset_id if current else uuid.uuid4().hex[:12],
             user_id=current.user_id if current else self.user,
             title=title or (current.title if current else "Untitled"),
         )
@@ -8754,7 +8755,7 @@ class FlowDash(Viewer):
             if isinstance(card := node.get("view"), NodeCard)
         }
         model.items = [
-            DashboardItem(
+            AssetItem(
                 instance_id=item["instance_id"],
                 component_id=item["component_id"],
                 x=positions.get(item["instance_id"], (0, 0))[0],
@@ -8795,7 +8796,7 @@ class FlowDash(Viewer):
         )
         model.filters = map_filters(self._global_filters.filters, {iid: iid for iid in placed})
         model.edges = [
-            DashboardEdge(
+            AssetEdge(
                 source=edge["source"],
                 source_port=edge["source_port"],
                 target=edge["target"],
@@ -8814,8 +8815,8 @@ class FlowDash(Viewer):
         model.reference_width = config["reference_width"]
         return model
 
-    def load_model(self, model: DashboardModel):
-        """Hydrate the canvas from a :class:`DashboardModel`.
+    def load_model(self, model: AssetModel):
+        """Hydrate the canvas from an :class:`AssetModel`.
 
         Items and edges that cannot be restored, such as a component this editor
         does not offer or an edge whose port no longer exists, do not abort the
@@ -8829,7 +8830,7 @@ class FlowDash(Viewer):
         self.ensure_components_loaded(self._model_component_ids(model))
         self._hydrate_model(self._shown_model(model))
 
-    async def load_model_async(self, model: DashboardModel):
+    async def load_model_async(self, model: AssetModel):
         """Async :meth:`load_model`, importing the model's components off the event loop."""
         await self.ensure_components_loaded_async(self._model_component_ids(model))
         self._hydrate_model(self._shown_model(model))
@@ -8837,7 +8838,7 @@ class FlowDash(Viewer):
     #: Whether this editor loads a chat's nodes and turns, as only a chat's exploration does.
     _loads_chat_graph: t.ClassVar[bool] = False
 
-    def _shown_model(self, model: DashboardModel) -> DashboardModel:
+    def _shown_model(self, model: AssetModel) -> AssetModel:
         """Return *model* as this editor loads it: a chat without its graph.
 
         A chat's nodes are its answers, which its Explore view rebuilds and
@@ -8848,11 +8849,11 @@ class FlowDash(Viewer):
         return _without_graph(model)
 
     @staticmethod
-    def _model_component_ids(model: DashboardModel) -> set[str]:
+    def _model_component_ids(model: AssetModel) -> set[str]:
         """Return the ids of the components a dashboard model places."""
         return {item.component_id for item in model.items}
 
-    def _hydrate_model(self, model: DashboardModel, keep_open_turns: bool = False):
+    def _hydrate_model(self, model: AssetModel, keep_open_turns: bool = False):
         """Populate the canvas from *model*, assuming its components are loaded.
 
         The model's turns replace the editor's. With *keep_open_turns* the
@@ -8886,18 +8887,18 @@ class FlowDash(Viewer):
             self._history_quiet = quiet
 
     @pn.io.hold()
-    def _hydrate(self, model: DashboardModel, keep_open_turns: bool):
+    def _hydrate(self, model: AssetModel, keep_open_turns: bool):
         with self._holding_controls():
             self._hydrate_items(model, keep_open_turns)
 
-    def _hydrate_items(self, model: DashboardModel, keep_open_turns: bool):
+    def _hydrate_items(self, model: AssetModel, keep_open_turns: bool):
         # Every placement path, placeholders included, then sees one item per id,
         # so the canvas and the tiles agree and a save does not write repeats back.
         if duplicates := _drop_repeated_ids(model):
             logger.warning(
                 "Dashboard '%s' has %d item(s) repeating the id of an earlier item; "
                 "only the first item with each id is loaded.",
-                model.dashboard_id,
+                model.asset_id,
                 duplicates,
             )
         with self._muted_canvas():
@@ -8995,7 +8996,7 @@ class FlowDash(Viewer):
         spec = self._component_specs.get(self._component_id_for_instance(instance_id) or "")
         return spec.resolve_name(port) if spec is not None else port
 
-    def _item_placeholder(self, item: DashboardItem, component_id: str) -> Placeholder | None:
+    def _item_placeholder(self, item: AssetItem, component_id: str) -> Placeholder | None:
         """Return the placeholder to show instead of placing a saved item, or None to place it.
 
         Parameters
@@ -9026,7 +9027,7 @@ class FlowDash(Viewer):
             "dashboard and comes back once the component is offered again.",
         )
 
-    def _place_placeholder(self, item: DashboardItem, placeholder: Placeholder) -> str:
+    def _place_placeholder(self, item: AssetItem, placeholder: Placeholder) -> str:
         """Show a saved item that cannot be placed as a placeholder node and tile.
 
         The item's component id and config are kept as saved, so the next save
@@ -9111,7 +9112,7 @@ class FlowDash(Viewer):
         message, self._unresolved_notice = self._unresolved_notice, None
         self._notify("warning", message, duration=8000)
 
-    def _turned_off_summary(self, model: DashboardModel) -> str | None:
+    def _turned_off_summary(self, model: AssetModel) -> str | None:
         """Return the notice for the components *model* places that an admin turned off, if any."""
         aliases = self._component_aliases()
         titles = []
@@ -9138,7 +9139,7 @@ class FlowDash(Viewer):
         message, self._turned_off_notice = self._turned_off_notice, None
         self._notify("warning", message, duration=8000)
 
-    def _legacy_layout_ids(self, model: DashboardModel) -> list[str]:
+    def _legacy_layout_ids(self, model: AssetModel) -> list[str]:
         """Return the tiles an untagged layout saved with *model* lines up with, in grid order.
 
         Older versions saved entries by grid position, over every item except
@@ -9160,27 +9161,26 @@ class FlowDash(Viewer):
             ids.append(item.instance_id)
         return ids
 
-    def load(self, dashboard_id: str):
+    @accepts_dashboard_id
+    def load(self, asset_id: str):
         """Load a dashboard from the configured store, by id or title."""
         if self.store is None:
             raise ValueError("Cannot load a dashboard without a store.")
-        model = self.store.find_by_id_or_title(dashboard_id)
+        model = self.store.find_by_id_or_title(asset_id)
         if model is None:
-            raise KeyError(f"Dashboard not found: {dashboard_id}")
+            raise KeyError(f"Dashboard not found: {asset_id}")
         self.load_model(model)
 
-    def new_dashboard(self, title: str) -> DashboardModel:
+    def new_dashboard(self, title: str) -> AssetModel:
         """Start a new empty dashboard, persisting it if a store is configured."""
         if self.store is not None:
-            model = self.store.create_dashboard(self.user, title)
+            model = self.store.create_asset(self.user, title)
         else:
-            model = DashboardModel(
-                dashboard_id=uuid.uuid4().hex[:12], user_id=self.user, title=title
-            )
+            model = AssetModel(asset_id=uuid.uuid4().hex[:12], user_id=self.user, title=title)
         self._start_dashboard(model)
         return model
 
-    def _start_dashboard(self, model: DashboardModel):
+    def _start_dashboard(self, model: AssetModel):
         """Show an empty canvas for a newly created *model*."""
         self._reset_canvas()
         self._pending_tile_layout = []
@@ -9193,7 +9193,7 @@ class FlowDash(Viewer):
         self._note_restricted()
         self._history.opened()
 
-    def save(self, title: str | None = None) -> DashboardModel:
+    def save(self, title: str | None = None) -> AssetModel:
         """Persist the current canvas and return the saved model.
 
         With no store configured the model is still built and returned, so the
@@ -9213,7 +9213,7 @@ class FlowDash(Viewer):
             If :attr:`read_only` is set, or :attr:`authorize_dashboard` no
             longer grants edit access to the stored dashboard (which also sets
             :attr:`read_only`).
-        DashboardConflictError
+        AssetConflictError
             If the store holds a newer revision of the dashboard than the one
             loaded into the editor, because another session saved it since.
             Nothing is written; reload the dashboard or use :meth:`save_as`.
@@ -9225,7 +9225,7 @@ class FlowDash(Viewer):
         self._compute_expects()
         model = self.to_model(title=title)
         if self.store is not None:
-            stored = self.store._load_any(model.dashboard_id)
+            stored = self.store._load_any(model.asset_id)
             if stored is not None and not self._dashboard_authorized(stored, "edit"):
                 self.read_only = True
                 raise _ReadOnlyEditorError(
@@ -9240,7 +9240,7 @@ class FlowDash(Viewer):
                         logger.debug(
                             "Saving chat %s keeps its stored answers; the %d nodes put on its "
                             "canvas are not stored",
-                            model.dashboard_id,
+                            model.asset_id,
                             len(model.items),
                         )
                     _copy_graph(stored, model)
@@ -9249,14 +9249,14 @@ class FlowDash(Viewer):
                     model.title = stored.title
             else:
                 model.user_id = self.user
-            self.store.save_dashboard(model)
+            self.store.save_asset(model)
         self.dashboard = model
         self.dirty = False
         self._history.saved()
         self.param.trigger("saved")
         return model
 
-    def save_as(self, title: str) -> DashboardModel:
+    def save_as(self, title: str) -> AssetModel:
         """Persist the current canvas as a new dashboard titled *title* and switch to it.
 
         The new dashboard is owned by this editor's :attr:`user` and not
@@ -9275,12 +9275,12 @@ class FlowDash(Viewer):
         model = self.to_model(title=title)
         model.permission = Permission()
         if self.store is not None:
-            created = self.store.create_dashboard(self.user, title)
-            model.dashboard_id, model.user_id = created.dashboard_id, created.user_id
+            created = self.store.create_asset(self.user, title)
+            model.asset_id, model.user_id = created.asset_id, created.user_id
             model.title, model.revision = created.title, created.revision
-            self.store.save_dashboard(model)
+            self.store.save_asset(model)
         else:
-            model.dashboard_id, model.user_id = uuid.uuid4().hex[:12], self.user
+            model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
             model.revision = None
         self.dashboard = model
         self.dirty = False
@@ -9375,7 +9375,7 @@ class FlowDash(Viewer):
         self.refresh_provenance()
 
     @pn.io.hold()
-    def _patch_canvas(self, model: DashboardModel) -> bool:
+    def _patch_canvas(self, model: AssetModel) -> bool:
         """Change only what differs between the canvas and *model*, and return whether it could.
 
         Nodes that stay keep their component and its outputs, so restoring a
@@ -9529,7 +9529,7 @@ class FlowDash(Viewer):
         self._sync_toolbar_state()
         return True
 
-    def _match_order(self, model: DashboardModel):
+    def _match_order(self, model: AssetModel):
         """Put the canvas's nodes and edges in *model*'s order, which its YAML, and so its revision, follows."""
         rank = {item.instance_id: i for i, item in enumerate(model.items)}
         order = sorted(
@@ -9716,7 +9716,7 @@ class FlowDash(Viewer):
             return f"That version cannot be read: {error_text(exc)}"
         return None
 
-    def _restore_model(self, text: str, notify: bool = True) -> DashboardModel:
+    def _restore_model(self, text: str, notify: bool = True) -> AssetModel:
         from panel_flowdash.agent.yaml_format import (
             dashboard_from_dict,
             node_names,
@@ -9727,10 +9727,10 @@ class FlowDash(Viewer):
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         current = self.to_model()
         data = dashboard_from_dict(read_dashboard_text(text), base=self.export_dashboard())
-        model = DashboardModel.from_dict(
+        model = AssetModel.from_dict(
             {
                 **data,
-                "dashboard_id": current.dashboard_id,
+                "asset_id": current.asset_id,
                 "user_id": current.user_id,
                 "title": data.get("title") or current.title,
                 "permission": None,
@@ -9760,7 +9760,7 @@ class FlowDash(Viewer):
             item.origin = origins.get(item.instance_id)
         return model
 
-    def _restricted_reference(self, current: DashboardModel) -> DashboardModel:
+    def _restricted_reference(self, current: AssetModel) -> AssetModel:
         """Return the canvas with the restricted nodes it held when the dashboard was opened.
 
         The user cannot place such a node, so these are the only ones a
@@ -9807,7 +9807,7 @@ class FlowDash(Viewer):
 
     def import_dashboard(
         self, data: dict | str | bytes, *, keep_turns: bool = False
-    ) -> DashboardModel:
+    ) -> AssetModel:
         """Replace the canvas with an exported dashboard, as dropping its file does.
 
         *data* is a downloaded dashboard file, as JSON text or a dict, or a
@@ -9894,7 +9894,7 @@ class FlowDash(Viewer):
         return {**report, "blocks": blocks}
 
     def _keep_automatic_layout(
-        self, model: DashboardModel, unplaced: set[str]
+        self, model: AssetModel, unplaced: set[str]
     ) -> tuple[set[str], set[str], dict[str, dict], set[str]]:
         """Work out which nodes and tiles of an imported *model* the editor lays out.
 
@@ -9960,7 +9960,7 @@ class FlowDash(Viewer):
         finally:
             self._recording_edit = False
 
-    def _record_import(self, model: DashboardModel, before: dict, present: set[str]):
+    def _record_import(self, model: AssetModel, before: dict, present: set[str]):
         """Note an imported file that changed the canvas *before* in the turn of whoever imported it.
 
         The turn becomes the origin of the nodes that were not on the canvas
@@ -9984,7 +9984,7 @@ class FlowDash(Viewer):
 
     def _imported_model(
         self, data: dict | str | bytes, unplaced: set[str] | None = None
-    ) -> DashboardModel:
+    ) -> AssetModel:
         """Parse an export into a model that takes the loaded dashboard's identity.
 
         The ids of the nodes a dashboard in the YAML format gives no position
@@ -10008,10 +10008,10 @@ class FlowDash(Viewer):
         if not isinstance(data, dict) or not isinstance(data.get("items"), list):
             raise ValueError("Not a FlowDash dashboard export.")
         try:
-            model = DashboardModel.from_dict(
+            model = AssetModel.from_dict(
                 {
                     **data,
-                    "dashboard_id": current.dashboard_id if current else uuid.uuid4().hex[:12],
+                    "asset_id": current.asset_id if current else uuid.uuid4().hex[:12],
                     "user_id": current.user_id if current else self.user,
                     "title": current.title if current else data.get("title") or "Untitled",
                     "permission": None,
@@ -10023,11 +10023,11 @@ class FlowDash(Viewer):
         if current is not None:
             model.permission = current.permission
             model.revision = current.revision
-        stored = self.store._load_any(current.dashboard_id) if current and self.store else None
+        stored = self.store._load_any(current.asset_id) if current and self.store else None
         self._guard_restricted(model, stored or current)
         return model
 
-    def _restricted_ids(self, model: DashboardModel, unknown: bool = False) -> set[str]:
+    def _restricted_ids(self, model: AssetModel, unknown: bool = False) -> set[str]:
         """Return the ids of the items of *model* whose component this session may not use.
 
         With *unknown*, items whose component this session does not offer at
@@ -10046,7 +10046,7 @@ class FlowDash(Viewer):
                 restricted.add(item.instance_id)
         return restricted
 
-    def _refuse_new_placements(self, model: DashboardModel, reference: DashboardModel | None):
+    def _refuse_new_placements(self, model: AssetModel, reference: AssetModel | None):
         """Raise `PlacementRefused` if importing *model* would add items `refuse_placement` refuses.
 
         An item *reference* (the dashboard as stored, or the canvas) already
@@ -10073,7 +10073,7 @@ class FlowDash(Viewer):
                 f"It adds components you can't add: {', '.join(refused)}. Nothing was imported."
             )
 
-    def _guard_restricted(self, model: DashboardModel, reference: DashboardModel | None):
+    def _guard_restricted(self, model: AssetModel, reference: AssetModel | None):
         """Keep an imported *model* from adding or changing items this session may not use.
 
         Without `import_unknown_components`, items whose component this
@@ -10210,11 +10210,11 @@ class FlowDash(Viewer):
         )
         self._import_dialog.open = True
 
-    def _apply_import(self, model: DashboardModel):
+    def _apply_import(self, model: AssetModel):
         # `_import_from_ui` is a coroutine, so it runs as its own task on the event loop.
         pn.state.execute(partial(self._import_from_ui, model), schedule=True)
 
-    async def _import_from_ui(self, model: DashboardModel):
+    async def _import_from_ui(self, model: AssetModel):
         from panel_flowdash.agent.yaml_format import dashboard_to_dict
 
         before = dashboard_to_dict(self)
@@ -10344,11 +10344,11 @@ class FlowDash(Viewer):
     def _on_save_clicked(self) -> bool:
         try:
             model = self.save()
-        except DashboardConflictError as exc:
+        except AssetConflictError as exc:
             logger.info("Store refused to save dashboard: %s", exc)
             self._notify("error", error_text(exc), duration=5000)
             self._show_save_conflict()
-        except DashboardStoreError as exc:
+        except AssetStoreError as exc:
             logger.info("Store refused to save dashboard: %s", exc)
             self._notify("error", error_text(exc), duration=5000)
         except Exception:
@@ -10397,7 +10397,7 @@ class FlowDash(Viewer):
             ),
         )
 
-    def _dashboard_authorized(self, model: DashboardModel, access: str) -> bool:
+    def _dashboard_authorized(self, model: AssetModel, access: str) -> bool:
         if self.authorize_dashboard is None:
             return True
         try:
@@ -10405,12 +10405,12 @@ class FlowDash(Viewer):
         except Exception:
             logger.exception(
                 "authorize_dashboard failed for '%s'; denying %s access",
-                model.dashboard_id,
+                model.asset_id,
                 access,
             )
             return False
 
-    def _load_stored_dashboard(self) -> DashboardModel | None:
+    def _load_stored_dashboard(self) -> AssetModel | None:
         """Return the stored version of the loaded dashboard if this session may still view it.
 
         Notifies and returns None when it was deleted or is no longer shared
@@ -10419,7 +10419,7 @@ class FlowDash(Viewer):
         current = self.dashboard
         model = None
         if self.store is not None and current is not None:
-            model = self.store._load_any(current.dashboard_id)
+            model = self.store._load_any(current.asset_id)
         if model is None:
             self._notify("error", "The dashboard no longer exists.", duration=5000)
             return None
@@ -10446,7 +10446,7 @@ class FlowDash(Viewer):
     def _save_copy_from_ui(self):
         try:
             model = self.save_as(self._copy_title())
-        except DashboardStoreError as exc:
+        except AssetStoreError as exc:
             logger.info("Store refused to save a copy of the dashboard: %s", exc)
             self._notify("error", error_text(exc), duration=5000)
         except Exception:

@@ -6,26 +6,26 @@ import panel as pn
 import pytest
 
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    MemoryDashboardStore,
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    MemoryAssetStore,
 )
 from tests.test_navigation import FakeLocation, _create_project
 
 
-class RecordingStore(MemoryDashboardStore):
+class RecordingStore(MemoryAssetStore):
     def __init__(self):
         super().__init__()
         self.calls: list[str] = []
 
-    def rename_dashboard(self, user_id, dashboard_id, new_title):
+    def rename_asset(self, user_id, asset_id, new_title):
         self.calls.append("rename")
-        return super().rename_dashboard(user_id, dashboard_id, new_title)
+        return super().rename_asset(user_id, asset_id, new_title)
 
-    def delete_dashboard(self, user_id, dashboard_id):
+    def delete_asset(self, user_id, asset_id):
         self.calls.append("delete")
-        return super().delete_dashboard(user_id, dashboard_id)
+        return super().delete_asset(user_id, asset_id)
 
 
 @pytest.fixture
@@ -50,7 +50,7 @@ def _type(widget, text):
 
 
 def _dashboard(app, title="Sales"):
-    return app.store.create_dashboard(app._user_id, title)
+    return app.store.create_asset(app._user_id, title)
 
 
 def _error(app):
@@ -60,13 +60,13 @@ def _error(app):
 class TestRenameDialog:
     async def test_unchanged_name_is_not_a_duplicate(self, app):
         dash = _dashboard(app)
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         assert _error(app) == (False, "")
         assert app._dialog_confirm_button.disabled is False
 
     async def test_unchanged_name_is_valid_while_editing(self, app):
         dash = _dashboard(app)
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         _type(app._dialog_name_input, "Sale")
         _type(app._dialog_name_input, "Sales")
         assert _error(app) == (False, "")
@@ -76,12 +76,12 @@ class TestRenameDialog:
         dash = _dashboard(app)
         app._open_create_dialog()
         app._dialog.open = False
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         assert _error(app) == (False, "")
 
     async def test_confirm_with_unchanged_name_closes_without_store_call(self, app):
         dash = _dashboard(app)
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         app._on_dialog_confirm(None)
         assert app._dialog.open is False
         assert app.store.calls == []
@@ -89,14 +89,14 @@ class TestRenameDialog:
     async def test_other_dashboard_name_is_a_duplicate(self, app):
         dash = _dashboard(app)
         _dashboard(app, "Costs")
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         _type(app._dialog_name_input, "Costs")
         assert _error(app) == (True, "A dashboard with this name already exists.")
         assert app._dialog_confirm_button.disabled is True
 
     async def test_title_and_action(self, app):
         dash = _dashboard(app)
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         assert app._dialog.title == "Rename dashboard"
         assert app._dialog_confirm_button.label == "Rename"
         assert app._dialog_confirm_button.color == "primary"
@@ -105,7 +105,7 @@ class TestRenameDialog:
 class TestCreateDialog:
     async def test_no_error_before_typing(self, app):
         dash = _dashboard(app)
-        app._open_rename_dialog(dash.dashboard_id, "Sales")
+        app._open_rename_dialog(dash.asset_id, "Sales")
         app._dialog.open = False
         app._open_create_dialog()
         assert _error(app) == (False, "")
@@ -141,7 +141,7 @@ class TestCreateDialog:
         _type(app._dialog_name_input, "Sales")
         app._dialog_name_input.param.trigger("enter_pressed")
         assert app._dialog.open is True
-        assert [d.title for d in app.store.list_dashboards(app._user_id)] == ["Sales"]
+        assert [d.title for d in app.store.list_assets(app._user_id)] == ["Sales"]
 
     async def test_title_and_action(self, app):
         app._open_create_dialog()
@@ -154,7 +154,7 @@ class TestCreateDialog:
 class TestDeleteDialog:
     async def test_is_a_typed_confirmation(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         assert app._dialog.title == "Delete Sales?"
         assert app._dialog_name_input.visible is False
         assert app._dialog_delete_input.visible is True
@@ -167,12 +167,12 @@ class TestDeleteDialog:
     async def test_consequence_counts_components_and_connections(self, app):
         dash = _dashboard(app)
         dash.items = [
-            DashboardItem(instance_id="a", component_id="x"),
-            DashboardItem(instance_id="b", component_id="y"),
+            AssetItem(instance_id="a", component_id="x"),
+            AssetItem(instance_id="b", component_id="y"),
         ]
-        dash.edges = [DashboardEdge("a", "out", "b", "in")]
-        app.store.save_dashboard(dash)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        dash.edges = [AssetEdge("a", "out", "b", "in")]
+        app.store.save_asset(dash)
+        app._open_delete_dialog(dash.asset_id, "Sales")
         assert app._dialog_message.object == (
             "Its 2 components and 1 connection are removed for everyone it is "
             "shared with. This can't be undone."
@@ -181,21 +181,21 @@ class TestDeleteDialog:
 
     async def test_consequence_for_empty_dashboard(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         assert app._dialog_message.object == (
             "It is removed for everyone it is shared with. This can't be undone."
         )
 
     async def test_enabled_only_on_exact_match(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         for text, disabled in (("sales", True), ("Sales ", True), ("Sales", False), ("", True)):
             _type(app._dialog_delete_input, text)
             assert app._dialog_confirm_button.disabled is disabled, text
 
     async def test_confirm_without_match_does_not_delete(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         _type(app._dialog_delete_input, "Sal")
         app._on_dialog_confirm(None)
         app._dialog_delete_input.param.trigger("enter_pressed")
@@ -204,16 +204,16 @@ class TestDeleteDialog:
 
     async def test_enter_deletes_on_match(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         _type(app._dialog_delete_input, "Sales")
         app._dialog_delete_input.param.trigger("enter_pressed")
         assert app.store.calls == ["delete"]
         assert app._dialog.open is False
-        assert app.store.list_dashboards(app._user_id) == []
+        assert app.store.list_assets(app._user_id) == []
 
     async def test_reopening_create_restores_name_field(self, app):
         dash = _dashboard(app)
-        app._open_delete_dialog(dash.dashboard_id, "Sales")
+        app._open_delete_dialog(dash.asset_id, "Sales")
         app._dialog.open = False
         app._open_create_dialog()
         assert app._dialog_name_input.visible is True

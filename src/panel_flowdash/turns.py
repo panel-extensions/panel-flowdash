@@ -26,6 +26,8 @@ from datetime import UTC, datetime
 
 from panel_agents import current_run_id, current_tool_call_id
 
+from panel_flowdash._deprecated import module_getattr, old_names
+
 # Who makes the edits of a turn.
 TURN_ACTORS = ("agent", "user")
 
@@ -57,7 +59,7 @@ class TurnError(ValueError):
 
 
 @dataclass
-class DashboardTurn:
+class AssetTurn:
     """One request to an agent, or one batch of a person's edits, that changed a dashboard.
 
     Attributes
@@ -98,7 +100,7 @@ class DashboardTurn:
         }
 
     @classmethod
-    def from_dict(cls, data: t.Any) -> DashboardTurn:
+    def from_dict(cls, data: t.Any) -> AssetTurn:
         """Read a turn written by :meth:`to_dict`, ignoring keys it does not know.
 
         Raises
@@ -144,8 +146,8 @@ class DashboardTurn:
         return turn
 
 
-def decode_turns(value: t.Any) -> list[DashboardTurn]:
-    """Return stored turns, which may be missing (None), as a list of :class:`DashboardTurn`.
+def decode_turns(value: t.Any) -> list[AssetTurn]:
+    """Return stored turns, which may be missing (None), as a list of :class:`AssetTurn`.
 
     Raises TypeError unless they are a list, and :class:`TurnError` for a
     malformed turn or two turns with the same id. Turns are optional, so the
@@ -156,7 +158,7 @@ def decode_turns(value: t.Any) -> list[DashboardTurn]:
         return []
     if not isinstance(value, list):
         raise TypeError(f"turns must be a list, not {type(value).__name__}")
-    turns = [DashboardTurn.from_dict(item) for item in value]
+    turns = [AssetTurn.from_dict(item) for item in value]
     ids = [turn.id for turn in turns]
     if len(set(ids)) != len(ids):
         duplicate = next(i for i in ids if ids.count(i) > 1)
@@ -281,15 +283,15 @@ class TurnLog:
     """
 
     def __init__(self):
-        self.turns: list[DashboardTurn] = []
-        self._open: dict[tuple, DashboardTurn] = {}
+        self.turns: list[AssetTurn] = []
+        self._open: dict[tuple, AssetTurn] = {}
         self._labels: dict[str, list[str]] = {}
         # The pending turn each agent request answers, by run, see claim_pending.
         self._claims: dict[str | None, str] = {}
         # Pending turns a request took over, as they were, to give back if its edits are taken back.
-        self._claimed: dict[str, DashboardTurn] = {}
+        self._claimed: dict[str, AssetTurn] = {}
 
-    def reset(self, turns: t.Iterable[DashboardTurn], *, keep_open: bool = False):
+    def reset(self, turns: t.Iterable[AssetTurn], *, keep_open: bool = False):
         """Replace the turns, e.g. with a loaded dashboard's; *keep_open* keeps the open ones open."""
         self.turns = [copy.deepcopy(turn) for turn in turns]
         ids = {turn.id for turn in self.turns}
@@ -312,7 +314,7 @@ class TurnLog:
             )
         self._labels = labels
 
-    def snapshot(self) -> list[DashboardTurn]:
+    def snapshot(self) -> list[AssetTurn]:
         """Return copies of the turns, for a model to keep."""
         return copy.deepcopy(self.turns)
 
@@ -351,7 +353,7 @@ class TurnLog:
         else:
             self.turns = [t for t in self.turns if t.id != turn.id]
 
-    def claim_pending(self, turn_id: str, run: str | None) -> DashboardTurn:
+    def claim_pending(self, turn_id: str, run: str | None) -> AssetTurn:
         """Make the pending turn *turn_id* the turn of request *run*'s next edits, and return it.
 
         The request's turn so far is closed. The pending turn stays pending
@@ -371,7 +373,7 @@ class TurnLog:
         self._claims[run] = turn_id
         return turn
 
-    def current(self) -> DashboardTurn:
+    def current(self) -> AssetTurn:
         """Return the turn an edit made now belongs to, opening it if needed."""
         agent = _agent_source()
         if agent is None:
@@ -384,7 +386,7 @@ class TurnLog:
         if turn is None and agent is not None:
             turn = self._take_claim(agent)
         if turn is None:
-            turn = DashboardTurn(
+            turn = AssetTurn(
                 id=self._new_id(),
                 actor="user" if agent is None else "agent",
                 at=_now(),
@@ -398,7 +400,7 @@ class TurnLog:
             turn.question = _question(agent.question)
         return turn
 
-    def _take_claim(self, agent: _AgentEdits) -> DashboardTurn | None:
+    def _take_claim(self, agent: _AgentEdits) -> AssetTurn | None:
         """Open the pending turn request *agent* answers for its edits, if it claimed one."""
         turn_id = self._claims.pop(agent.run, None)
         turn = next((t for t in self.turns if t.id == turn_id), None)
@@ -414,7 +416,7 @@ class TurnLog:
         self._labels[turn.id] = []
         return turn
 
-    def record(self, *labels: str) -> DashboardTurn:
+    def record(self, *labels: str) -> AssetTurn:
         """Note an edit, described by *labels*, in the turn it belongs to, and return that turn."""
         turn = self.current()
         noted = self._labels.setdefault(turn.id, [])
@@ -425,12 +427,12 @@ class TurnLog:
             turn.summary = summarize(noted)
         return turn
 
-    def add_pending(self, question: str) -> DashboardTurn:
+    def add_pending(self, question: str) -> AssetTurn:
         """Add a planned turn asking *question*, not run yet, and return it."""
         text = _question(question)
         if text is None:
             raise TurnError("question", "is required for a pending turn.")
-        turn = DashboardTurn(id=self._new_id(), question=text, status="pending")
+        turn = AssetTurn(id=self._new_id(), question=text, status="pending")
         self.turns.append(turn)
         return turn
 
@@ -462,7 +464,7 @@ class TurnLog:
                 return turn_id
 
 
-def changes_node(turn: DashboardTurn, name: str) -> bool:
+def changes_node(turn: AssetTurn, name: str) -> bool:
     """Whether *turn*'s summary says it changed the node called *name*, beyond adding it.
 
     A summary names at most a few changes, so a turn that changed many nodes
@@ -475,7 +477,7 @@ def changes_node(turn: DashboardTurn, name: str) -> bool:
     )
 
 
-def summary_cut_short(turn: DashboardTurn) -> bool:
+def summary_cut_short(turn: AssetTurn) -> bool:
     """Whether *turn*'s summary left changes out ("And 3 more changes"), so it may not name every node it changed."""
     return any(
         _MORE_LABELS.fullmatch(label.strip())
@@ -575,7 +577,7 @@ __all__ = [
     "TURN_ACTORS",
     "TURN_ID_PATTERN",
     "TURN_STATUSES",
-    "DashboardTurn",
+    "AssetTurn",
     "TurnError",
     "agent_edits",
     "changes_node",
@@ -583,3 +585,6 @@ __all__ = [
     "strip_questions",
     "summary_cut_short",
 ]
+
+
+__getattr__ = module_getattr(__name__, old_names(globals()))

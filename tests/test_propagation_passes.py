@@ -5,7 +5,7 @@ import param
 import pytest
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash, current_dashboard
 
 RUNS: dict[str, list] = {}
@@ -140,12 +140,12 @@ def _runs():
 
 def _editor(items, edges):
     editor = FlowDash(COMPONENTS, include_builtin_components=False, notifications=False)
-    model = DashboardModel(
-        dashboard_id="d",
+    model = AssetModel(
+        asset_id="d",
         user_id="u",
         title="Passes",
-        items=[DashboardItem(iid, f"t/{kind}") for iid, kind in items],
-        edges=[DashboardEdge(*edge) for edge in edges],
+        items=[AssetItem(iid, f"t/{kind}") for iid, kind in items],
+        edges=[AssetEdge(*edge) for edge in edges],
     )
     editor.load_model(model)
     RUNS.clear()

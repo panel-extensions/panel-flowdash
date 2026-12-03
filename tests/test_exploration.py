@@ -12,11 +12,11 @@ pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.exploration import ADD_LABEL, REMOVED, ExplorationOps
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 from panel_flowdash.ui import tile_layout
 
 from .test_agent_ops import COMPONENTS
@@ -32,7 +32,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def _agent(*calls):
@@ -49,11 +49,11 @@ def _exploring(name, source="base.value"):
 
 def _open(store, monkeypatch, explore_agent, agent=None, **params):
     """Open a dashboard with a number ``base`` on it, made before any request."""
-    model = store.create_dashboard("alice", "Live")
-    model.items.append(DashboardItem("base", "T/number"))
-    store.save_dashboard(model)
+    model = store.create_asset("alice", "Live")
+    model.items.append(AssetItem("base", "T/number"))
+    store.save_asset(model)
     app = _app(store, monkeypatch, agent=agent or _agent(), explore_agent=explore_agent, **params)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     return app, model
 
 
@@ -625,7 +625,7 @@ async def test_the_drawer_says_when_it_waits_for_an_answer_being_added(store, mo
         store, monkeypatch, explore_agent=_exploring("twice"), agent=_gated([("a1", None)])
     )
     session = app._agent_session
-    await session.edit_lock.acquire(model.dashboard_id, "add-x", ADD_LABEL)
+    await session.edit_lock.acquire(model.asset_id, "add-x", ADD_LABEL)
     drawer = asyncio.ensure_future(session.runner.run("A please"))
     await _until(lambda: session.wait_notice.visible, drawer)
     assert session.wait_notice.objects[0].object == f"Waiting for {ADD_LABEL} to finish…"
@@ -842,9 +842,9 @@ async def test_opening_another_dashboard_drops_the_exploration(store, monkeypatc
     await session.explore_runner.run("Double it")
     exploration = session.explorations.exploration()
     state = app._editor.graph.get_state("base")
-    other = store.create_dashboard("alice", "Other")
-    app._load_dashboard_sync(other.dashboard_id)
-    assert model.dashboard_id not in session.explorations.explorations()
+    other = store.create_asset("alice", "Other")
+    app._load_dashboard_sync(other.asset_id)
+    assert model.asset_id not in session.explorations.explorations()
     assert exploration.editor._tile_items == []
     assert not state.param.watchers.get("value", {}).get("value")
 
@@ -946,24 +946,24 @@ async def test_opening_another_dashboard_during_an_add_leaves_it_alone(store, mo
     editor = app._editor
     await session.explore_runner.run("Quadruple it")
     run = session.explore_runner.run_id
-    other = store.create_dashboard("alice", "Other")
-    other.items.append(DashboardItem("twice", "T/number"))
-    store.save_dashboard(other)
+    other = store.create_asset("alice", "Other")
+    other.items.append(AssetItem("twice", "T/number"))
+    store.save_asset(other)
     place = session.ops._place_node
 
     def switching(spec, config, position, name):
         added = place(spec, config, position, name)
         if added == "quad":
             # As if the person opened another dashboard between two writes.
-            editor.load_model(store._load_any(other.dashboard_id))
+            editor.load_model(store._load_any(other.asset_id))
         return added
 
     monkeypatch.setattr(session.ops, "_place_node", switching)
     with pytest.raises(Exception, match="Another dashboard was opened"):
         await session.add_answer(run, "quad")
-    assert editor.dashboard.dashboard_id == other.dashboard_id
+    assert editor.dashboard.asset_id == other.asset_id
     assert _nodes(editor) == ["twice"] and editor.graph.get_state("twice").value == 21
-    assert [i.instance_id for i in store._load_any(model.dashboard_id).items] == ["base"]
+    assert [i.instance_id for i in store._load_any(model.asset_id).items] == ["base"]
     assert session.edit_lock._holders == {}
 
 
@@ -1000,14 +1000,14 @@ async def test_a_pruned_answer_keeps_a_card_and_an_added_one_its_place(store, mo
 def _sources_dashboard(store, monkeypatch, configs, explore_agent):
     from .test_agent_tools import WITH_FETCH
 
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     for name, config in configs.items():
-        model.items.append(DashboardItem(name, "P/srca", config=config))
-    store.save_dashboard(model)
+        model.items.append(AssetItem(name, "P/srca", config=config))
+    store.save_asset(model)
     app = _app(
         store, monkeypatch, agent=_agent(), explore_agent=explore_agent, components=WITH_FETCH
     )
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     return app
 
 
@@ -1148,23 +1148,21 @@ def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20, pla
     Unless *placed*, the dashboard stores no tile layout and its grid is auto-arranged.
     Returns the app and the seconds opening the dashboard took.
     """
-    model = store.create_dashboard("alice", "Large")
-    model.items.append(DashboardItem("base", "T/number"))
+    model = store.create_asset("alice", "Large")
+    model.items.append(AssetItem("base", "T/number"))
     for i in range(nodes - 1):
-        model.items.append(
-            DashboardItem(f"d{i}", "T/doubler", x=200 * (i % 10), y=100 * (i // 10))
-        )
+        model.items.append(AssetItem(f"d{i}", "T/doubler", x=200 * (i % 10), y=100 * (i // 10)))
         source = ("base", "value") if i % 10 == 0 else (f"d{i - 1}", "doubled")
-        model.edges.append(DashboardEdge(*source, f"d{i}", "value"))
+        model.edges.append(AssetEdge(*source, f"d{i}", "value"))
     model.tile_layout = [
         {"instance_id": item.instance_id, **({} if i < tiles else {"visible": False})}
         for i, item in enumerate(model.items)
         if placed
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=explore_agent)
     start = time.monotonic()
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     load = time.monotonic() - start
     ops = app._agent_session.ops
     for i in range(edits):

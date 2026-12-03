@@ -53,6 +53,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from panel_flowdash._deprecated import accepts_dashboard_id, accepts_old_keyword
 from panel_flowdash.project import ProjectError, SectionError, _retry_sharing
 from panel_flowdash.secret_store import SecretError, check_secret, describe_secret, resolve_secret
 
@@ -549,7 +550,7 @@ class UsageLedger:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        return data if isinstance(data, dict) else {}
+        return _renamed_keys(data) if isinstance(data, dict) else {}
 
     def _write(self, data: dict[str, t.Any]) -> None:
         if self.path is None:
@@ -667,8 +668,9 @@ class UsageLedger:
         people = self._locked_read().get("people")
         return dict(people) if isinstance(people, dict) else {}
 
-    def opened(self, dashboard_id: str, when: dt.datetime | None = None) -> None:
-        """Note that someone opened the dashboard *dashboard_id*.
+    @accepts_dashboard_id
+    def opened(self, asset_id: str, when: dt.datetime | None = None) -> None:
+        """Note that someone opened the dashboard *asset_id*.
 
         Opens are kept in memory and written together at most every
         ``OPENS_FLUSH_SECONDS`` (and when the process exits), so opening a
@@ -676,9 +678,9 @@ class UsageLedger:
         """
         stamp = (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds")
         with self._opens_lock:
-            previous = self._opens.get(dashboard_id)
+            previous = self._opens.get(asset_id)
             if previous is None or stamp > previous:
-                self._opens[dashboard_id] = stamp
+                self._opens[asset_id] = stamp
             due = time.monotonic() - self._opens_flushed >= OPENS_FLUSH_SECONDS
         if due:
             self.flush_opens()
@@ -693,39 +695,40 @@ class UsageLedger:
         try:
             with self._lock():
                 data = self._read()
-                known = data.setdefault("dashboards", {})
-                for dashboard_id, stamp in opens.items():
-                    previous = (known.get(dashboard_id) or {}).get("last_opened")
+                known = data.setdefault("assets", {})
+                for asset_id, stamp in opens.items():
+                    previous = (known.get(asset_id) or {}).get("last_opened")
                     if not isinstance(previous, str) or stamp > previous:
-                        known[dashboard_id] = {"last_opened": stamp}
+                        known[asset_id] = {"last_opened": stamp}
                 self._write(data)
         except OSError as exc:
             logger.warning("Could not record which dashboards were opened: %s", exc)
 
     def dashboards(self) -> dict[str, dict[str, t.Any]]:
         """Return when each dashboard was last opened, by id, including opens not written yet."""
-        dashboards = self._locked_read().get("dashboards")
+        dashboards = self._locked_read().get("assets")
         result = dict(dashboards) if isinstance(dashboards, dict) else {}
         with self._opens_lock:
             pending = dict(self._opens)
-        for dashboard_id, stamp in pending.items():
-            previous = (result.get(dashboard_id) or {}).get("last_opened")
+        for asset_id, stamp in pending.items():
+            previous = (result.get(asset_id) or {}).get("last_opened")
             if not isinstance(previous, str) or stamp > previous:
-                result[dashboard_id] = {"last_opened": stamp}
+                result[asset_id] = {"last_opened": stamp}
         return result
 
-    def forget_dashboards(self, dashboard_ids: t.Iterable[str]) -> None:
-        """Drop what is noted about the dashboards *dashboard_ids*, e.g. once deleted."""
-        ids = set(dashboard_ids)
+    @accepts_old_keyword("dashboard_ids", "asset_ids")
+    def forget_dashboards(self, asset_ids: t.Iterable[str]) -> None:
+        """Drop what is noted about the dashboards *asset_ids*, e.g. once deleted."""
+        ids = set(asset_ids)
         with self._opens_lock:
-            for dashboard_id in ids:
-                self._opens.pop(dashboard_id, None)
+            for asset_id in ids:
+                self._opens.pop(asset_id, None)
         try:
             with self._lock():
                 data = self._read()
-                opened = data.get("dashboards")
+                opened = data.get("assets")
                 if isinstance(opened, dict) and ids & set(opened):
-                    data["dashboards"] = {k: v for k, v in opened.items() if k not in ids}
+                    data["assets"] = {k: v for k, v in opened.items() if k not in ids}
                     self._write(data)
         except OSError as exc:
             logger.warning("Could not update the record of opened dashboards: %s", exc)
@@ -743,7 +746,7 @@ class UsageLedger:
             "when": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
             "user": user,
             "action": action,
-            "dashboards": [dict(d) for d in dashboards],
+            "assets": [dict(d) for d in dashboards],
             **details,
         }
         logger.info(
@@ -764,6 +767,16 @@ class UsageLedger:
         """Return the admin log, oldest first."""
         log = self._locked_read().get("admin_log")
         return [e for e in log if isinstance(e, dict)] if isinstance(log, list) else []
+
+
+def _renamed_keys(data: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Read a usage file written before dashboards became assets with today's keys."""
+    if "dashboards" in data:
+        data.setdefault("assets", data.pop("dashboards"))
+    for entry in data.get("admin_log") or []:
+        if isinstance(entry, dict) and "dashboards" in entry:
+            entry.setdefault("assets", entry.pop("dashboards"))
+    return data
 
 
 _LEDGERS: dict[str, UsageLedger] = {}

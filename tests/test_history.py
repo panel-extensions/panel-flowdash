@@ -11,14 +11,14 @@ import yaml
 from panel_agents.context import _scope
 from panel_agents.events import RunFinished, RunStarted
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.agent.ops import read_revision
-from panel_flowdash.dashboard_store import (
-    DashboardConflictError,
-    DashboardEdge,
-    DashboardItem,
-    DashboardStore,
+from panel_flowdash.asset_store import (
+    AssetConflictError,
+    AssetEdge,
+    AssetItem,
+    AssetStore,
 )
 from panel_flowdash.history import (
     ARTIFACT_KIND,
@@ -29,7 +29,7 @@ from panel_flowdash.history import (
     decode,
     describe_edits,
 )
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.turns import agent_edits
 
 from .test_agent_ops import _editor as _agent_ops_editor
@@ -51,7 +51,7 @@ class Clock:
 
 @pytest.fixture
 def editor():
-    editor = _editor(MemoryDashboardStore())
+    editor = _editor(MemoryAssetStore())
     editor.new_dashboard("Mine")
     yield editor
     editor.dispose()
@@ -86,7 +86,7 @@ def test_the_first_edit_publishes_the_dashboard_as_opened_first(editor):
     assert opened.metadata["op"] == "open" and opened.metadata["base"] is None
     assert "nodes" not in yaml.safe_load(opened.value)
     assert added.metadata["base"] == opened.metadata["revision"]
-    assert editor.edit_history.artifact_id == artifact_id_for(editor.dashboard.dashboard_id)
+    assert editor.edit_history.artifact_id == artifact_id_for(editor.dashboard.asset_id)
     assert editor.edit_history.artifact.kind == ARTIFACT_KIND
 
 
@@ -192,7 +192,7 @@ def test_marking_the_canvas_dirty_by_hand_is_recorded_too(editor):
 
 
 def test_a_read_only_editor_records_nothing():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store)
     editor.new_dashboard("Mine")
     editor.read_only = True
@@ -202,7 +202,7 @@ def test_a_read_only_editor_records_nothing():
 
 
 def test_history_can_be_turned_off():
-    editor = _editor(MemoryDashboardStore(), history=False)
+    editor = _editor(MemoryAssetStore(), history=False)
     editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="base")
     assert editor.edit_history.versions == [] and not editor.can_undo
@@ -219,7 +219,7 @@ def test_the_history_state_bounds_its_events(editor):
 
 @pytest.fixture
 def clocked():
-    editor = _editor(MemoryDashboardStore(), history_coalesce=BURST_SECONDS)
+    editor = _editor(MemoryAssetStore(), history_coalesce=BURST_SECONDS)
     clock = Clock()
     editor._history._clock = clock
     editor.new_dashboard("Mine")
@@ -515,7 +515,7 @@ def test_a_burst_of_edits_is_relabelled_on_every_edit(editor):
 
 
 def test_a_persons_edit_during_a_request_splits_it_and_loses_nothing():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store)
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="before")
@@ -545,7 +545,7 @@ def test_a_persons_edit_during_a_request_splits_it_and_loses_nothing():
     editor.save()
 
     again = _editor(store)
-    again.load(model.dashboard_id)
+    again.load(model.asset_id)
     assert [v.metadata["op"] for v in again.edit_history.versions] == [
         "open",
         "add_node",
@@ -606,13 +606,13 @@ def test_a_request_outside_a_run_ends_with_its_turn(editor):
 @pytest.fixture(params=["memory", "sqlite", "json"])
 def any_store(request, tmp_path):
     if request.param == "memory":
-        yield MemoryDashboardStore()
+        yield MemoryAssetStore()
     elif request.param == "sqlite":
-        store = DashboardStore(tmp_path / "d.db")
+        store = AssetStore(tmp_path / "d.db")
         yield store
         store.close()
     else:
-        yield JSONFolderDashboardStore(tmp_path / "dashboards")
+        yield JSONFolderAssetStore(tmp_path / "dashboards")
 
 
 def test_the_history_is_kept_across_sessions(any_store):
@@ -624,7 +624,7 @@ def test_the_history_is_kept_across_sessions(any_store):
     first.dispose()
 
     second = _editor(any_store)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     assert _names(second) == ["base", "double"]
     # Only the edits that made the saved dashboard are loaded, not the unsaved one.
     assert [v.metadata["op"] for v in second.edit_history.versions] == [
@@ -646,7 +646,7 @@ def test_reopening_the_saved_last_version_adds_no_version(any_store):
     _two_nodes(first)
     first.save()
     second = _editor(any_store)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     assert len(second.edit_history.versions) == 3
     assert second.undo() and _names(second) == ["base"]
 
@@ -656,7 +656,7 @@ def test_applied_records_name_their_version_by_id(any_store):
     model = editor.new_dashboard("Mine")
     _two_nodes(editor)
     editor.undo()
-    records = any_store.load_history(model.dashboard_id)
+    records = any_store.load_history(model.asset_id)
     applied = [r for r in records if r.get("type") == "ARTIFACT_APPLIED"]
     ids = [r["metadata"]["version_id"] for r in records if r.get("type") == "ARTIFACT_PUBLISHED"]
     assert [r["version_id"] for r in applied] == [ids[1]] and applied[0]["action"] == "undo"
@@ -668,17 +668,17 @@ def test_undo_never_steps_into_another_sessions_unsaved_edits(any_store):
     a.add_component("T/number", instance_id="n")
     a.save()
     b = _editor(any_store, history_coalesce=0)
-    b.load(model.dashboard_id)
+    b.load(model.asset_id)
     a.add_component("T/doubler", instance_id="a1")
     b.add_component("T/scaled", instance_id="b1")
     a.add_component("T/doubler", instance_id="a2")
     b.undo()
     a.save()
-    with pytest.raises(DashboardConflictError):
+    with pytest.raises(AssetConflictError):
         b.add_component("T/scaled", instance_id="b2")
         b.save()
     c = _editor(any_store, history_coalesce=0)
-    c.load(model.dashboard_id)
+    c.load(model.asset_id)
     assert _names(c) == ["a1", "a2", "n"]
     assert c.undo() and _names(c) == ["a1", "n"]
     assert c.undo() and _names(c) == ["n"]
@@ -720,21 +720,21 @@ def test_deleting_a_dashboard_deletes_its_history(any_store):
     editor = _editor(any_store)
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="base")
-    assert any_store.load_history(model.dashboard_id)
-    assert any_store.delete_dashboard("alice", model.dashboard_id)
-    assert any_store.load_history(model.dashboard_id) == []
+    assert any_store.load_history(model.asset_id)
+    assert any_store.delete_asset("alice", model.asset_id)
+    assert any_store.load_history(model.asset_id) == []
     # An editor still showing it writes nothing more.
     editor.add_component("T/number", instance_id="late")
-    assert any_store.load_history(model.dashboard_id) == []
+    assert any_store.load_history(model.asset_id) == []
 
 
 def test_a_store_without_history_still_undoes_within_the_session():
-    from panel_flowdash.dashboard_store import BaseDashboardStore
+    from panel_flowdash.asset_store import BaseAssetStore
 
-    class Minimal(MemoryDashboardStore):
-        load_history = BaseDashboardStore.load_history
-        append_history = BaseDashboardStore.append_history
-        replace_history = BaseDashboardStore.replace_history
+    class Minimal(MemoryAssetStore):
+        load_history = BaseAssetStore.load_history
+        append_history = BaseAssetStore.append_history
+        replace_history = BaseAssetStore.replace_history
 
     editor = _editor(Minimal())
     editor.new_dashboard("Mine")
@@ -775,12 +775,12 @@ def test_a_model_v4_database_gains_a_history(tmp_path):
             "turns_json, revision) VALUES ('old', 'alice', 'Old', 4, ?, ?, 2)",
             (json.dumps(items), json.dumps(turns)),
         )
-    store = DashboardStore(path)
+    store = AssetStore(path)
     with closing(sqlite3.connect(path)) as conn:
         tables = {
             row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
         }
-    assert "dashboard_history" in tables
+    assert "asset_history" in tables
     assert store.load_history("old") == []
     editor = _editor(store)
     editor.load("old")
@@ -789,7 +789,7 @@ def test_a_model_v4_database_gains_a_history(tmp_path):
     editor.save()
     store.close()
 
-    again = _editor(DashboardStore(path))
+    again = _editor(AssetStore(path))
     again.load("old")
     assert [v.metadata["op"] for v in again.edit_history.versions] == ["open", "add_node"]
     assert again.undo() and _names(again) == ["base"]
@@ -801,8 +801,8 @@ def test_a_model_v4_database_gains_a_history(tmp_path):
 # --------------------------------------------------------------------------
 
 
-def _published(store, dashboard_id):
-    return [r for r in store.load_history(dashboard_id) if r.get("type") == "ARTIFACT_PUBLISHED"]
+def _published(store, asset_id):
+    return [r for r in store.load_history(asset_id) if r.get("type") == "ARTIFACT_PUBLISHED"]
 
 
 def test_opening_a_dashboard_keeps_only_the_newest_versions(any_store):
@@ -812,11 +812,11 @@ def test_opening_a_dashboard_keeps_only_the_newest_versions(any_store):
         editor.add_component("T/number", instance_id=f"n{i}")
     editor.save()
     reopened = _editor(any_store, history_limit=5)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     # Loaded at the first look, not when the dashboard opens.
-    assert len(_published(any_store, model.dashboard_id)) == 9
+    assert len(_published(any_store, model.asset_id)) == 9
     assert len(reopened.edit_history.versions) == 5
-    stored = _published(any_store, model.dashboard_id)
+    stored = _published(any_store, model.asset_id)
     assert [r["metadata"]["args"].get("name") for r in stored] == [f"n{i}" for i in range(3, 8)]
     assert len(reopened.edit_history.versions) == 5
     assert reopened.undo() and "n7" not in _names(reopened)
@@ -828,24 +828,24 @@ def test_old_versions_are_dropped_after_max_days(any_store):
     editor.add_component("T/number", instance_id="old")
     editor.add_component("T/number", instance_id="new")
     editor.save()
-    records = any_store.load_history(model.dashboard_id)
+    records = any_store.load_history(model.asset_id)
     assert records[0] == {"flowdash_history": 1}
     for record in records[1:3]:
         record["timestamp"] = time.time() - 100 * 86400
-    any_store.replace_history(model.dashboard_id, records)
+    any_store.replace_history(model.asset_id, records)
     reopened = _editor(any_store, history_max_days=30)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     assert len(reopened.edit_history.versions) == 1
-    assert [r["metadata"]["op"] for r in _published(any_store, model.dashboard_id)] == ["add_node"]
+    assert [r["metadata"]["op"] for r in _published(any_store, model.asset_id)] == ["add_node"]
 
 
 def test_a_long_session_is_trimmed_as_it_goes():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store, history_coalesce=0, history_limit=20)
     model = editor.new_dashboard("Mine")
     for i in range(40):
         editor.add_component("T/number", instance_id=f"n{i}")
-    assert len(_published(store, model.dashboard_id)) <= 20 + 10
+    assert len(_published(store, model.asset_id)) <= 20 + 10
 
 
 def test_compact_keeps_the_runs_and_applied_records_of_kept_versions():
@@ -890,24 +890,24 @@ def test_compact_keeps_the_runs_and_applied_records_of_kept_versions():
 
 @pytest.fixture
 def finance_store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Finance")
-    model.items = [DashboardItem("double", "T/doubler")]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Finance")
+    model.items = [AssetItem("double", "T/doubler")]
+    store.save_asset(model)
+    return store, model.asset_id
 
 
 def test_versions_hide_what_the_loading_user_may_not_see(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.connect("secret", "value", "double", "value")
     banker.save()
     assert "SELECT salary" in banker.edit_history.versions[-1].value
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     for version in alice.edit_history.versions:
         assert "SELECT salary" not in version.value
         assert "secret.value" not in json.dumps(version.metadata)
@@ -917,15 +917,15 @@ def test_versions_hide_what_the_loading_user_may_not_see(finance_store):
 
 
 def test_undo_never_brings_back_a_node_the_user_may_not_use(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True, history_coalesce=0)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.remove_component("secret")
     banker.save()
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     before = DashboardOps(alice).revision()
     with pytest.raises(PermissionError, match="'secret'"):
         alice.undo()
@@ -934,21 +934,21 @@ def test_undo_never_brings_back_a_node_the_user_may_not_use(finance_store):
 
 
 def test_undo_keeps_a_restricted_node_as_it_is(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.connect("secret", "value", "double", "value")
     banker.save()
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     alice.add_component("T/number", instance_id="mine")
     assert alice.undo()
     model = alice.to_model()
     secret = next(item for item in model.items if item.instance_id == "secret")
     assert secret.config == {"query": "SELECT salary"}
-    assert DashboardEdge("secret", "value", "double", "value") in model.edges
+    assert AssetEdge("secret", "value", "double", "value") in model.edges
 
 
 def test_the_agent_cannot_undo_through_the_palette():
@@ -963,18 +963,18 @@ def test_the_agent_cannot_undo_through_the_palette():
 
 
 def test_saving_a_canvas_without_a_dashboard_keeps_its_versions():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store, history_coalesce=0)
     assert editor.dashboard is None
     editor.add_component("T/number", instance_id="a")
     model = editor.save("Fresh")
-    assert editor.edit_history.artifact_id == artifact_id_for(model.dashboard_id)
+    assert editor.edit_history.artifact_id == artifact_id_for(model.asset_id)
     editor.add_component("T/number", instance_id="b")
-    ops = [r["metadata"]["op"] for r in _published(store, model.dashboard_id)]
+    ops = [r["metadata"]["op"] for r in _published(store, model.asset_id)]
     assert ops == ["open", "add_node", "save", "add_node"]
     assert editor.undo() and editor.undo() and editor.undo() and editor._tile_items == []
     again = _editor(store)
-    again.load(model.dashboard_id)
+    again.load(model.asset_id)
     assert again.undo() and _names(again) == ["a"]
     assert again.undo() and again._tile_items == []
 
@@ -1003,42 +1003,42 @@ def test_undo_waits_while_an_agent_request_runs(editor):
 
 
 def test_a_person_can_undo_removing_a_node_they_may_not_use(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.connect("secret", "value", "double", "value")
     banker.save()
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     alice.remove_component("secret")
     assert alice.can_undo and alice.undo()
     model = alice.to_model()
     secret = next(item for item in model.items if item.instance_id == "secret")
     assert (secret.component_id, secret.config) == ("T/secret", {"query": "SELECT salary"})
-    assert DashboardEdge("secret", "value", "double", "value") in model.edges
+    assert AssetEdge("secret", "value", "double", "value") in model.edges
     assert alice.redo() and "secret" not in _names(alice)
 
 
 def test_can_undo_says_no_when_undo_would_be_refused(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True, history_coalesce=0)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.remove_component("secret")
     banker.save()
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     assert not alice.can_undo
 
 
 def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_store):
     from panel_agents.events import RunFinished as Finished
 
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True, history_coalesce=0)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT 1"}, instance_id="secret")
     first = banker.node_origin("secret")
     banker.end_turn()
@@ -1053,21 +1053,21 @@ def test_undo_keeps_the_origin_a_version_gives_a_restricted_node(finance_store):
     banker.save()
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     assert alice.undo()
     assert alice.node_origin("secret") == first
     assert {t.id for t in alice.turns} >= {first}
 
 
 def test_config_keys_of_a_node_the_user_may_not_use_are_hidden(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True, history_coalesce=0)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT 1"}, instance_id="secret")
     banker._apply_config_patch("secret", {"query": "SELECT 2"})
     banker.save()
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     config = [v for v in alice.edit_history.versions if v.metadata["op"] == "set_config"]
     assert config and config[0].metadata["args"] == {"name": "secret"}
 
@@ -1083,7 +1083,7 @@ def test_previews_and_checks_record_no_history(editor):
 async def test_an_artifact_view_stays_in_step_with_a_long_session():
     from panel_agents.components.artifacts import ArtifactView
 
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     editor = _editor(store, history_coalesce=0, history_limit=10)
     editor.new_dashboard("Long")
     editor.add_component("T/scaled", instance_id="n")
@@ -1106,7 +1106,7 @@ async def test_an_artifact_view_stays_in_step_with_a_long_session():
     assert editor._tile_items[0]["config"]["factor"] == expected["factor"]
     applied = [
         r
-        for r in store.load_history(editor.dashboard.dashboard_id)
+        for r in store.load_history(editor.dashboard.asset_id)
         if r.get("type") == "ARTIFACT_APPLIED"
     ]
     assert (
@@ -1118,7 +1118,7 @@ async def test_an_artifact_view_stays_in_step_with_a_long_session():
 def test_the_history_survives_a_change_in_how_the_yaml_reads():
     import param
 
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     first = _editor(store, history_coalesce=0)
     model = first.new_dashboard("Mine")
     _two_nodes(first)
@@ -1128,7 +1128,7 @@ def test_the_history_survives_a_change_in_how_the_yaml_reads():
         accent = param.String(default="blue")
 
     second = _editor(store, history_coalesce=0, settings_class=Settings)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     assert [v.metadata["op"] for v in second.edit_history.versions] == [
         "open",
         "add_node",
@@ -1140,18 +1140,18 @@ def test_the_history_survives_a_change_in_how_the_yaml_reads():
 
 
 def test_without_a_matching_save_the_latest_saved_version_anchors_the_history():
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     first = _editor(store, history_coalesce=0)
     model = first.new_dashboard("Mine")
     _two_nodes(first)
     first.save()
     first.add_component("T/scaled", instance_id="unsaved")
-    stored = store._load_any(model.dashboard_id)
+    stored = store._load_any(model.asset_id)
     stored.title = "Renamed elsewhere"
     stored.revision = None
-    store._dashboards[model.dashboard_id] = stored
+    store._dashboards[model.asset_id] = stored
     second = _editor(store, history_coalesce=0)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     assert [v.metadata["op"] for v in second.edit_history.versions] == [
         "open",
         "add_node",
@@ -1164,27 +1164,25 @@ def test_retention_loses_no_record_appended_meanwhile(kind, tmp_path):
     import threading
 
     store = (
-        DashboardStore(tmp_path / "d.db")
-        if kind == "sqlite"
-        else JSONFolderDashboardStore(tmp_path / "d")
+        AssetStore(tmp_path / "d.db") if kind == "sqlite" else JSONFolderAssetStore(tmp_path / "d")
     )
-    model = store.create_dashboard("alice", "Mine")
-    store.append_history(model.dashboard_id, {"type": "ARTIFACT_PUBLISHED", "n": 1})
+    model = store.create_asset("alice", "Mine")
+    store.append_history(model.asset_id, {"type": "ARTIFACT_PUBLISHED", "n": 1})
     writer = None
 
     def rewrite(records):
         nonlocal writer
         writer = threading.Thread(
             target=store.append_history,
-            args=(model.dashboard_id, {"type": "ARTIFACT_PUBLISHED", "n": 2}),
+            args=(model.asset_id, {"type": "ARTIFACT_PUBLISHED", "n": 2}),
         )
         writer.start()
         writer.join(0.2)
         return []
 
-    store.rewrite_history(model.dashboard_id, rewrite)
+    store.rewrite_history(model.asset_id, rewrite)
     writer.join()
-    assert store.load_history(model.dashboard_id) == [{"type": "ARTIFACT_PUBLISHED", "n": 2}]
+    assert store.load_history(model.asset_id) == [{"type": "ARTIFACT_PUBLISHED", "n": 2}]
 
 
 def test_restoring_changes_only_what_differs(editor):
@@ -1221,7 +1219,7 @@ def test_undo_and_redo_land_exactly_on_each_version(seed):
     from panel_flowdash.history import _value_revision
 
     rnd = random.Random(seed)
-    editor = _editor(MemoryDashboardStore())
+    editor = _editor(MemoryAssetStore())
     editor.new_dashboard("Fuzz")
     ids = []
     for step in range(25):
@@ -1335,7 +1333,7 @@ def test_load_shows_the_stored_history_before_any_edit(any_store):
     first.dispose()
 
     second = _editor(any_store)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     history = second.edit_history
     assert history.artifact is None
     history.load()
@@ -1346,7 +1344,7 @@ def test_load_shows_the_stored_history_before_any_edit(any_store):
     ]
     assert history.artifact.applied == 3
     # Nothing was written by looking.
-    assert len(_published(any_store, model.dashboard_id)) == 3
+    assert len(_published(any_store, model.asset_id)) == 3
 
 
 def test_a_shown_history_loads_each_dashboard_as_it_is_opened(any_store):
@@ -1362,9 +1360,9 @@ def test_a_shown_history_loads_each_dashboard_as_it_is_opened(any_store):
     second = _editor(any_store)
     history = second.edit_history
     history.shown = True
-    second.load(one.dashboard_id)
+    second.load(one.asset_id)
     assert len(history.artifact.versions) == 2
-    second.load(two.dashboard_id)
+    second.load(two.asset_id)
     assert len(history.artifact.versions) == 3
 
 
@@ -1373,47 +1371,47 @@ def _changed_outside(store):
     model = first.new_dashboard("Mine")
     _two_nodes(first)
     first.save()
-    stored = store.load_dashboard(model.user_id, model.dashboard_id)
+    stored = store.load_asset(model.user_id, model.asset_id)
     stored.items = [item for item in stored.items if item.instance_id == "base"]
     stored.edges = []
-    store.save_dashboard(stored)
+    store.save_asset(stored)
     return model
 
 
 def test_a_dashboard_changed_outside_the_editor_becomes_a_version_at_the_first_undo(any_store):
     model = _changed_outside(any_store)
     second = _editor(any_store)
-    second.load(model.dashboard_id)
+    second.load(model.asset_id)
     assert _names(second) == ["base"]
     history = second.edit_history
     history.load()
     assert len(history.artifact.versions) == 3
-    assert len(_published(any_store, model.dashboard_id)) == 3
+    assert len(_published(any_store, model.asset_id)) == 3
     assert second.undo() and _names(second) == ["base", "double"]
     opened = history.artifact.versions[3]
     assert (opened.metadata["op"], opened.metadata["label"]) == ("open", "Opened the dashboard")
-    assert len(_published(any_store, model.dashboard_id)) == 4
+    assert len(_published(any_store, model.asset_id)) == 4
 
 
 def test_viewing_a_dashboard_never_writes_to_its_history(any_store):
     model = _changed_outside(any_store)
-    before = any_store.load_history(model.dashboard_id)
+    before = any_store.load_history(model.asset_id)
     viewer = _editor(any_store, history_limit=1, history_max_bytes=10)
-    viewer.load(model.dashboard_id)
+    viewer.load(model.asset_id)
     viewer.editable = False
     viewer.edit_history.shown = True
     viewer.edit_history.load()
-    viewer.load(model.dashboard_id)
+    viewer.load(model.asset_id)
     assert len(viewer.edit_history.versions) == 1
     viewer.edit_history.close()
-    assert any_store.load_history(model.dashboard_id) == before
+    assert any_store.load_history(model.asset_id) == before
 
 
 def test_the_stored_history_starts_with_its_format(any_store):
     editor = _editor(any_store)
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="a")
-    records = any_store.load_history(model.dashboard_id)
+    records = any_store.load_history(model.asset_id)
     assert records[0] == {"flowdash_history": 1}
     assert sum("flowdash_history" in r for r in records) == 1
     kept = compact(records, 1, None)
@@ -1425,13 +1423,13 @@ def test_a_history_without_a_header_gets_none(any_store):
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="a")
     editor.save()
-    records = any_store.load_history(model.dashboard_id)[1:]
-    any_store.replace_history(model.dashboard_id, records)
+    records = any_store.load_history(model.asset_id)[1:]
+    any_store.replace_history(model.asset_id, records)
 
     reopened = _editor(any_store)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     reopened.add_component("T/number", instance_id="b")
-    stored = any_store.load_history(model.dashboard_id)
+    stored = any_store.load_history(model.asset_id)
     assert not any("flowdash_history" in r for r in stored)
     assert len(reopened.edit_history.versions) == 3
 
@@ -1441,18 +1439,18 @@ def test_a_history_of_a_newer_format_is_neither_shown_nor_extended(any_store, ca
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="a")
     editor.save()
-    records = any_store.load_history(model.dashboard_id)
+    records = any_store.load_history(model.asset_id)
     records[0] = {"flowdash_history": 2}
-    any_store.replace_history(model.dashboard_id, records)
+    any_store.replace_history(model.asset_id, records)
 
     reopened = _editor(any_store, history_limit=1)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     reopened.edit_history.load()
     assert reopened.edit_history.artifact is None
     assert "newer FlowDash" in reopened.edit_history.refused
     assert "format version 2" in caplog.text
     reopened.add_component("T/number", instance_id="b")
-    assert any_store.load_history(model.dashboard_id) == records
+    assert any_store.load_history(model.asset_id) == records
 
 
 def _version(n, size):
@@ -1480,16 +1478,16 @@ def test_a_long_session_keeps_the_stored_history_within_max_bytes(any_store):
     model = editor.new_dashboard("Mine")
     for i in range(30):
         editor.add_component("T/number", instance_id=f"n{i}")
-    published = _published(any_store, model.dashboard_id)
+    published = _published(any_store, model.asset_id)
     size = sum(len(r["value"]) + 512 for r in published)
     assert len(published) < 30
     assert size <= 12000 * 1.1
 
 
 def test_a_node_a_batch_removed_again_shows_no_ports_to_whom_may_not_use_it(finance_store):
-    store, dashboard_id = finance_store
+    store, asset_id = finance_store
     banker = _editor(store, finance=True, history_coalesce=600)
-    banker.load(dashboard_id)
+    banker.load(asset_id)
     banker.add_component("T/secret", {"query": "SELECT salary"}, instance_id="secret")
     banker.connect("secret", "value", "double", "value")
     banker._apply_config_patch("secret", {"query": "SELECT bonus"})
@@ -1499,7 +1497,7 @@ def test_a_node_a_batch_removed_again_shows_no_ports_to_whom_may_not_use_it(fina
     assert "secret.value" in json.dumps(batch.metadata)
 
     alice = _editor(store)
-    alice.load(dashboard_id)
+    alice.load(asset_id)
     for version in alice.edit_history.versions:
         stored = json.dumps(version.metadata)
         assert "secret.value" not in stored and "query" not in stored
@@ -1507,7 +1505,7 @@ def test_a_node_a_batch_removed_again_shows_no_ports_to_whom_may_not_use_it(fina
 
     # Someone who may use every component still sees the edits in full.
     other = _editor(store, finance=True)
-    other.load(dashboard_id)
+    other.load(asset_id)
     assert "secret.value" in json.dumps(other.edit_history.versions[-1].metadata)
 
 
@@ -1537,7 +1535,7 @@ def test_reopening_after_a_large_unsaved_session_finds_the_saved_dashboard(any_s
     editor.dispose()
 
     reopened = _editor(any_store, history_max_bytes=4000)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     assert _names(reopened) == ["saved"]
     versions = reopened.edit_history.versions
     assert versions[-1].metadata["args"].get("name") == "saved"
@@ -1551,15 +1549,15 @@ def test_a_failed_load_adds_no_header_to_the_stored_history(any_store, monkeypat
     model = editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="a")
     editor.save()
-    before = len(any_store.load_history(model.dashboard_id))
+    before = len(any_store.load_history(model.asset_id))
 
     def fail(*args, **kwargs):
         raise RuntimeError("unreadable")
 
     monkeypatch.setattr(history_module, "decode", fail)
     reopened = _editor(any_store)
-    reopened.load(model.dashboard_id)
+    reopened.load(model.asset_id)
     reopened.add_component("T/number", instance_id="b")
-    records = any_store.load_history(model.dashboard_id)
+    records = any_store.load_history(model.asset_id)
     assert len(records) > before
     assert sum("flowdash_history" in r for r in records) == 1

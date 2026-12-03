@@ -7,7 +7,7 @@ from panel.tests.util import wait_until
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -31,10 +31,10 @@ PALETTES = {
 
 def _serve(page, scheme, route, nav_variant):
     page.emulate_media(color_scheme=scheme)
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="panel", component_id="Test/panel")]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="panel", component_id="Test/panel")]
+    store.save_asset(model)
     apps = []
 
     def factory():
@@ -48,9 +48,9 @@ def _serve(page, scheme, route, nav_variant):
         apps.append(app)
         return app
 
-    suffix = f"/dash/{model.dashboard_id}" if route == "dashboard" else "/browse"
+    suffix = f"/asset/{model.asset_id}" if route == "dashboard" else "/browse"
     serve_component(
-        page, {"/": factory, "/browse": factory, "/dash/[^/]+": factory}, suffix=suffix
+        page, {"/": factory, "/browse": factory, "/asset/[^/]+": factory}, suffix=suffix
     )
     wait_until(lambda: apps and apps[-1]._page.dark_theme is (scheme == "dark"), page)
     return apps[-1]

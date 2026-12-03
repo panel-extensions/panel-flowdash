@@ -239,7 +239,7 @@ def scanned_app(tmp_path, monkeypatch):
     import panel as pn
 
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
+    from panel_flowdash.asset_store import MemoryAssetStore
 
     section = tmp_path / "Data"
     section.mkdir()
@@ -247,7 +247,7 @@ def scanned_app(tmp_path, monkeypatch):
     (section / "feed.py").write_text(SCANNED)
     monkeypatch.syspath_prepend(str(tmp_path))
     monkeypatch.setattr(pn.state, "_location", None, raising=False)
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     app = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
     app._editor.context = {"feeds": ["north", "south"]}
     yield app
@@ -266,14 +266,14 @@ async def _settled(app):
 
 
 async def test_opening_a_dashboard_for_editing_shows_scanned_presets(scanned_app):
-    model = scanned_app.store.create_dashboard(scanned_app._user_id, "Feeds")
-    await scanned_app._load_dashboard(model.dashboard_id, edit=True)
+    model = scanned_app.store.create_asset(scanned_app._user_id, "Feeds")
+    await scanned_app._load_dashboard(model.asset_id, edit=True)
     assert "north feed" in _labels(scanned_app) and "south feed" in _labels(scanned_app)
 
 
 async def test_switching_to_edit_mode_shows_scanned_presets(scanned_app):
-    model = scanned_app.store.create_dashboard(scanned_app._user_id, "Feeds")
-    await scanned_app._load_dashboard(model.dashboard_id, edit=False)
+    model = scanned_app.store.create_asset(scanned_app._user_id, "Feeds")
+    await scanned_app._load_dashboard(model.asset_id, edit=False)
     assert "north feed" not in _labels(scanned_app)
     scanned_app._show_edit_mode()
     await _settled(scanned_app)

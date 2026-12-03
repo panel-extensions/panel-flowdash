@@ -20,7 +20,7 @@ from panel.viewable import Viewer
 
 if t.TYPE_CHECKING:
     from panel_flowdash.agent.exploration import Answer, ExplorationOps
-    from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.asset_store import AssetModel
 
 logger = logging.getLogger(__name__)
 
@@ -28,13 +28,13 @@ logger = logging.getLogger(__name__)
 NEW_DASHBOARD = "__new__"
 
 
-def _target_options(targets: list[DashboardModel], user: str | None) -> dict[str, str]:
+def _target_options(targets: list[AssetModel], user: str | None) -> dict[str, str]:
     options = {"New dashboard": NEW_DASHBOARD}
     for model in targets:
         label = model.title if model.user_id == user else f"{model.title} ({model.user_id})"
         if label in options:
-            label = f"{label} [{model.dashboard_id[:8]}]"
-        options[label] = model.dashboard_id
+            label = f"{label} [{model.asset_id[:8]}]"
+        options[label] = model.asset_id
     return options
 
 
@@ -122,8 +122,8 @@ class _ChatDialog(Viewer):
     def _fail(self, message: str):
         self.status.param.update(object=message, visible=True, sx={"color": "error.main"})
 
-    def _finished(self, model: DashboardModel, message: str):
-        self._done = model.dashboard_id
+    def _finished(self, model: AssetModel, message: str):
+        self._done = model.asset_id
         self.status.param.update(object=message, visible=True, sx={})
         self.confirm.visible = False
         for widget in self._inputs():

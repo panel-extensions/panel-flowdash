@@ -8,7 +8,7 @@ from panel_agents import RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.actions import palette_actions
 
 from .test_agent_tools import WITH_FETCH, _app, scripted
@@ -16,8 +16,8 @@ from .test_agent_tools import WITH_FETCH, _app, scripted
 
 @pytest.fixture
 async def app(monkeypatch):
-    store = MemoryDashboardStore()
-    store.create_dashboard("alice", "Mine")
+    store = MemoryAssetStore()
+    store.create_asset("alice", "Mine")
     return _app(store, monkeypatch)
 
 
@@ -71,10 +71,10 @@ async def test_an_agent_saving_through_the_palette_waits_for_approval(monkeypatc
 
     from .test_agent_tools import _resolve
 
-    store = MemoryDashboardStore()
-    mine = store.create_dashboard("alice", "Mine")
+    store = MemoryAssetStore()
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id, edit=True)
+    app._load_dashboard_sync(mine.asset_id, edit=True)
     app._editor.add_component("T/number")
     agent = Agent(
         scripted(("run_command", {"command": "action:save"})),
@@ -85,7 +85,7 @@ async def test_an_agent_saving_through_the_palette_waits_for_approval(monkeypatc
     await runner.run("Save")
     (request,) = runner.state.approvals.values()
     assert request.args == {"command": "action:save"}
-    stored = store._load_any(mine.dashboard_id)
+    stored = store._load_any(mine.asset_id)
     assert [i.component_id for i in stored.items] == (["T/number"] if approved else [])
 
 
@@ -93,7 +93,7 @@ async def test_adding_a_sensitive_component_from_the_palette_needs_approval(monk
     from panel_flowdash.agent.live import LiveDashboardOps
     from panel_flowdash.agent.tools import approval_policy
 
-    app = _app(MemoryDashboardStore(), monkeypatch, components=WITH_FETCH)
+    app = _app(MemoryAssetStore(), monkeypatch, components=WITH_FETCH)
     policy = approval_policy(sensitive_components=["T/fetch"], ops=LiveDashboardOps(app))
     assert policy.requires_approval("run_command", {"command": "component:T/fetch"})
     assert policy.requires_approval("run_command", {"command": "component:Old/fetch"})
@@ -104,15 +104,15 @@ async def test_commands_keep_to_the_dashboard_the_request_was_sent_on(monkeypatc
     from panel_flowdash.agent.live import LiveDashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps
 
-    store = MemoryDashboardStore()
-    first = store.create_dashboard("alice", "First")
-    second = store.create_dashboard("alice", "Second")
+    store = MemoryAssetStore()
+    first = store.create_asset("alice", "First")
+    second = store.create_asset("alice", "Second")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(first.dashboard_id, edit=True)
+    app._load_dashboard_sync(first.asset_id, edit=True)
     deps = FlowDashDeps(LiveDashboardOps(app))
     registry = palette_actions(app, deps=deps)
     deps.start_request()
-    app._load_dashboard_sync(second.dashboard_id, edit=True)
+    app._load_dashboard_sync(second.asset_id, edit=True)
     output = await registry.invoke("run_command", {"command": "component:T/number"})
     assert "switched to another dashboard" in output
     assert app._editor._tile_items == []
@@ -123,10 +123,10 @@ async def test_a_run_with_tools_and_palette_commands_is_one_turn(monkeypatch):
     from panel_flowdash.agent.live import LiveDashboardOps
     from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
-    store = MemoryDashboardStore()
-    mine = store.create_dashboard("alice", "Mine")
+    store = MemoryAssetStore()
+    mine = store.create_asset("alice", "Mine")
     app = _app(store, monkeypatch)
-    app._load_dashboard_sync(mine.dashboard_id, edit=True)
+    app._load_dashboard_sync(mine.asset_id, edit=True)
     deps = FlowDashDeps(LiveDashboardOps(app))
     agent = Agent(
         scripted(

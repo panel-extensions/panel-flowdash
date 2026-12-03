@@ -6,13 +6,13 @@ import textwrap
 import pytest
 
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.component_library import (
     ComponentLibraryError,
     library_components,
     merge_libraries,
 )
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry, build_registry
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -141,7 +141,7 @@ def _project(tmp_path, component="chart", aliases=()):
 def _app(project_dir, identity=None, **params):
     app = FlowDashApp(
         project_dir=project_dir,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         notifications=False,
         **params,
     )
@@ -350,7 +350,7 @@ class TestApp:
     async def test_build_routes_merges_once_for_every_session(self, tmp_path, libraries):
         routes = FlowDashApp.build_routes(
             project_dir=_project(tmp_path),
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             component_libraries=["fdlib_dict:COMPONENTS"],
         )

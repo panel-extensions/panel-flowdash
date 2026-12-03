@@ -260,7 +260,7 @@ class TestMakeAuthorizeCallback:
         with panel_session("alice", {}):
             with patch("panel_flowdash.auth._system_user", return_value=None):
                 assert cb({}, "/components") is True
-                assert cb({}, "/dash/abc123") is True
+                assert cb({}, "/asset/abc123") is True
                 assert cb({}, "/Sec/comp") is True
 
     def test_prefix_stripped(self):
@@ -463,7 +463,7 @@ class TestInAppPendingPermissions:
         self, tmp_path, monkeypatch
     ):
         from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.dashboard_store import MemoryDashboardStore
+        from panel_flowdash.asset_store import MemoryAssetStore
 
         section = f"Gate{uuid.uuid4().hex[:8]}"
         (tmp_path / section).mkdir()
@@ -472,7 +472,7 @@ class TestInAppPendingPermissions:
         monkeypatch.syspath_prepend(str(tmp_path))
 
         with panel_session("bob", {}):
-            app = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore())
+            app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         entry = app._page_entries[f"{section}/secret"]
 
         view = await app._render_page((section, "secret"))
@@ -492,14 +492,14 @@ class TestInAppPendingPermissions:
 
     async def test_listings_never_import_and_show_pages_once_resolved(self, gated_project):
         from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.dashboard_store import MemoryDashboardStore
+        from panel_flowdash.asset_store import MemoryAssetStore
 
         tmp_path, section = gated_project
         with (
             panel_session("carol", {"groups": ["admins"]}),
             patch("importlib.import_module", wraps=importlib.import_module) as spy,
         ):
-            app = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore())
+            app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
             assert app._accessible_page_entries() == {}
             assert not any(call.args[0].startswith(section) for call in spy.call_args_list)
 
@@ -517,11 +517,11 @@ class TestInAppPendingPermissions:
 
     async def test_failed_page_import_is_not_retried_on_render(self, gated_project):
         from panel_flowdash.app import FlowDashApp
-        from panel_flowdash.dashboard_store import MemoryDashboardStore
+        from panel_flowdash.asset_store import MemoryAssetStore
 
         tmp_path, section = gated_project
         with panel_session("carol", {"groups": ["admins"]}):
-            app = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore())
+            app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         with patch("importlib.import_module", wraps=importlib.import_module) as spy:
             for _ in range(2):
                 view = await app._render_page((section, "broken"))

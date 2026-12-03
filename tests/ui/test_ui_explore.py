@@ -62,7 +62,7 @@ def test_a_question_asked_in_ask_shows_its_answer_and_output(page):
     )
     apps, errors = [], []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
 
     _open_ask(page)
@@ -114,14 +114,14 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     # A note like the answer's would be reused rather than added again.
     model = store._load_any(dash)
     model.items = []
-    store.save_dashboard(model)
+    store.save_asset(model)
     agent = Agent(
         scripted(("add_node", {"component": "Test/note", "name": "memo"})),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     _ask(page, apps)
     feed = apps[0]._editor.explore_feed
     wait_until(
@@ -177,7 +177,7 @@ def test_an_approval_waiting_in_the_drawer_shows_a_notice_while_exploring(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
     page.get_by_text("note tile").first.wait_for()
     ask_from_palette(page, "Save it")
     session = apps[0]._agent_session
@@ -214,7 +214,7 @@ def test_each_question_shows_only_where_it_was_asked(page):
         answering("Explore answer."), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()]
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=drawer, explore_agent=explorer)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=drawer, explore_agent=explorer)
     page.get_by_text("note tile").first.wait_for()
 
     _ask(page, apps, "Which plant is largest?")
@@ -295,7 +295,7 @@ def test_cards_stack_within_a_narrow_window(page, width):
     store, (dash,) = _store_with("Plant")
     apps = []
     page.set_viewport_size({"width": width, "height": 900})
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
     page.get_by_text("note tile").first.wait_for()
     editor = apps[0]._editor
     with agent_edits(run="run-1", question="Two notes"):
@@ -350,7 +350,7 @@ def test_a_manual_edit_while_exploring_keeps_the_feed_in_place(page):
     apps, errors = [], []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
     page.set_viewport_size({"width": 1400, "height": 1000})
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
     expect(ask_button(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
 
@@ -413,7 +413,7 @@ def test_a_long_history_shows_its_latest_page_and_loads_earlier_ones(page):
     store, (dash,) = _store_with("Plant")
     apps = []
     page.set_viewport_size({"width": 1400, "height": 1000})
-    _serve_app(page, store, f"/dash/{dash}", apps)
+    _serve_app(page, store, f"/asset/{dash}", apps)
     expect(ask_button(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     for i in range(60):
@@ -501,7 +501,7 @@ def test_the_dock_keeps_to_half_the_window_as_it_narrows(page):
     page.set_viewport_size({"width": 1024, "height": 768})
     store, (dash,) = _store_with("Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
-    _serve_app(page, store, f"/dash/{dash}", [], agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", [], agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
     _open_ask(page)
     # A region named Ask, whose separator says its width from the start.
@@ -533,7 +533,7 @@ def test_done_is_in_reach_beside_the_assistant_in_a_narrow_window(page):
     store, (dash,) = _store_with("Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
     editor, session = apps[0]._editor, apps[0]._agent_session
     _open_ask(page)
@@ -558,7 +558,7 @@ def test_the_assistant_opened_in_edit_mode_leaves_the_dock_closed_after(page):
     store, (dash,) = _store_with("Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent, explore_agent=agent)
     page.get_by_text("note tile").first.wait_for()
     editor, session = apps[0]._editor, apps[0]._agent_session
     page.get_by_role("button", name="Edit", exact=True).click()
@@ -579,7 +579,7 @@ def test_the_assistant_keeps_to_half_the_window_as_it_narrows(page):
     store, (dash,) = _store_with("Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
     apps = []
-    _serve_app(page, store, f"/dash/{dash}?edit=true", apps, agent=agent, explore_agent=agent)
+    _serve_app(page, store, f"/asset/{dash}?edit=true", apps, agent=agent, explore_agent=agent)
     session = apps[0]._agent_session
     expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT

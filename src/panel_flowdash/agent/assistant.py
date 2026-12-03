@@ -9,7 +9,7 @@ import typing as t
 
 from pydantic_ai import Agent, RunContext
 
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import scope_instructions
 
 from .models import MODEL_ENV, default_model

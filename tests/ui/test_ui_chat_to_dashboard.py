@@ -9,10 +9,10 @@ pytest.importorskip("pydantic_ai")
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.auth import resolve_identity
-from panel_flowdash.dashboard_store import CHAT_KIND, DASHBOARD_KIND
 
 from ..test_agent_tools import scripted
 from .test_ui_shell import _serve_app
@@ -25,10 +25,10 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
-    store.create_dashboard(user, "Fleet overview")
-    chat = store.create_dashboard(user, "Notes", kind=CHAT_KIND)
+    store.create_asset(user, "Fleet overview")
+    chat = store.create_asset(user, "Notes", kind=CHAT_KIND)
     agent = Agent(
         scripted(("add_node", {"component": "Test/note", "name": "memo"})),
         deps_type=FlowDashDeps,
@@ -39,7 +39,7 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     _serve_app(
         page,
         store,
-        f"/dash/{chat.dashboard_id}",
+        f"/asset/{chat.asset_id}",
         apps,
         agent=agent,
         explore_agent=agent,
@@ -75,23 +75,21 @@ def test_a_chat_answer_is_added_to_a_new_dashboard_and_opened(page):
     expect(dialog.get_by_text("Added memo to Memo board.")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
-    (made,) = [m for m in store.all_dashboards(DASHBOARD_KIND) if m.title == "Memo board"]
+    (made,) = [m for m in store.all_assets(DASHBOARD_KIND) if m.title == "Memo board"]
     assert [i.instance_id for i in made.items] == ["memo"]
     # The chat keeps its answer, and the card offers to open where it went.
-    assert [i.instance_id for i in store._load_any(chat.dashboard_id).items] == ["memo"]
+    assert [i.instance_id for i in store._load_any(chat.asset_id).items] == ["memo"]
     expect(card.get_by_role("button", name="Open dashboard")).to_be_visible()
 
     dialog.get_by_role("button", name="Open dashboard").click()
-    wait_until(
-        lambda: urlparse(page.url).path == f"/dash/{made.dashboard_id}", page, timeout=10000
-    )
+    wait_until(lambda: urlparse(page.url).path == f"/asset/{made.asset_id}", page, timeout=10000)
     expect(page.get_by_text("note tile")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
 
 def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     user = resolve_identity().user
-    chat = store.create_dashboard(user, "Notes", kind=CHAT_KIND)
+    chat = store.create_asset(user, "Notes", kind=CHAT_KIND)
     agent = Agent(
         scripted(("add_node", {"component": "Test/note", "name": "memo"})),
         deps_type=FlowDashDeps,
@@ -102,7 +100,7 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
     _serve_app(
         page,
         store,
-        f"/dash/{chat.dashboard_id}",
+        f"/asset/{chat.asset_id}",
         apps,
         agent=agent,
         explore_agent=agent,
@@ -123,7 +121,7 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
         page,
         timeout=AGENT_RUN_TIMEOUT,
     )
-    wait_until(lambda: bool(store._load_any(chat.dashboard_id).items), page, timeout=10000)
+    wait_until(lambda: bool(store._load_any(chat.asset_id).items), page, timeout=10000)
 
     page.reload()
     explore = page.locator(".flowdash-explore")
@@ -137,5 +135,5 @@ def test_a_reloaded_chat_shows_its_answer_and_adds_it_to_a_new_dashboard(page):
     expect(dialog.get_by_text("Added memo to Write me a note.")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
-    (made,) = store.all_dashboards(DASHBOARD_KIND)
+    (made,) = store.all_assets(DASHBOARD_KIND)
     assert [i.instance_id for i in made.items] == ["memo"]

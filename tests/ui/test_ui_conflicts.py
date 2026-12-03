@@ -3,7 +3,7 @@
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, DashboardModel, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, AssetModel, MemoryAssetStore, register
 from panel_flowdash.editor import FlowDash
 
 from .util import serve_component
@@ -23,13 +23,13 @@ def note(config):
 
 def _serve_conflict(page):
     """Serve an edited dashboard that another session saved after it was opened."""
-    store = MemoryDashboardStore(
+    store = MemoryAssetStore(
         {
-            "shared": DashboardModel(
-                dashboard_id="shared",
+            "shared": AssetModel(
+                asset_id="shared",
                 user_id="alice",
                 title="Shared",
-                items=[DashboardItem(instance_id="first", component_id="Test/note")],
+                items=[AssetItem(instance_id="first", component_id="Test/note")],
             )
         }
     )
@@ -45,9 +45,9 @@ def _serve_conflict(page):
             mode="dashboard",
         )
         editor.add_component("Test/note")
-        other = store.load_dashboard("alice", "shared")
+        other = store.load_asset("alice", "shared")
         other.items = []
-        store.save_dashboard(other)
+        store.save_asset(other)
         editors.append(editor)
         return editor
 
@@ -66,9 +66,9 @@ def test_save_as_copy_after_conflict(page):
 
     expect(page.get_by_role("dialog")).to_have_count(0)
     wait_until(lambda: editor.dashboard.title == "Shared (copy)", page)
-    copy = store.load_dashboard("alice", editor.dashboard.dashboard_id)
+    copy = store.load_asset("alice", editor.dashboard.asset_id)
     assert len(copy.items) == 2
-    assert store.load_dashboard("alice", "shared").items == []
+    assert store.load_asset("alice", "shared").items == []
 
 
 def test_reload_after_conflict(page):
@@ -79,4 +79,4 @@ def test_reload_after_conflict(page):
     expect(page.get_by_role("dialog")).to_have_count(0)
     wait_until(lambda: editor.dashboard.revision == 2 and not editor._tile_items, page)
     assert not editor.dirty
-    assert [m.title for m in store.list_dashboards("alice")] == ["Shared"]
+    assert [m.title for m in store.list_assets("alice")] == ["Shared"]

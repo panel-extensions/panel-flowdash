@@ -6,7 +6,7 @@ from panel.tests.util import wait_until
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -27,19 +27,17 @@ def serve_long_report(page, sections=30, width=1440, height=900, scheme="light")
     """Serve a dashboard with a control and a report of *sections* headed sections in the app shell."""
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": height})
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [
-        DashboardItem(
-            instance_id="level", component_id="Widgets/Slider", config={"label": "Level"}
-        ),
-        DashboardItem(instance_id="panel", component_id="Test/panel", x=300),
+        AssetItem(instance_id="level", component_id="Widgets/Slider", config={"label": "Level"}),
+        AssetItem(instance_id="panel", component_id="Test/panel", x=300),
     ]
     blocks = []
     for i in range(sections):
         blocks += [{"heading": f"Section {i + 1}"}, {"text": PROSE}]
     model.report = {"title": "Plant review", "blocks": blocks}
-    store.save_dashboard(model)
+    store.save_asset(model)
 
     def factory():
         return FlowDashApp(
@@ -50,7 +48,7 @@ def serve_long_report(page, sections=30, width=1440, height=900, scheme="light")
         )
 
     serve_component(
-        page, {"/": factory, "/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}"
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
     )
     page.get_by_text("panel tile").first.wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     page.get_by_role("button", name="Report", exact=True).click()

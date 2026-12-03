@@ -14,7 +14,7 @@ flowdash serve examples/wind_energy
 On first start the three dashboards in `_dashboards/` are imported into the
 project's store, owned by the account running the server. A dashboard that is
 already in the store is left alone, so your edits survive restarts; delete
-`dashboards.db` to start over. Set `WIND_ENERGY_DB` to keep the database
+`assets.db` to start over. Set `WIND_ENERGY_DB` to keep the database
 somewhere else (the project defines its own `store`, so `--db-path` does not
 apply).
 

@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -35,14 +35,14 @@ def _path(page):
 
 
 def _store():
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Plant")
-    model.items = [DashboardItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
-    store.save_dashboard(model)
-    return store, model.dashboard_id
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(model)
+    return store, model.asset_id
 
 
-def _serve_dirty(page, store, dashboard_id, **params):
+def _serve_dirty(page, store, asset_id, **params):
     """Open the dashboard in edit mode and add a component without saving it."""
     apps = []
 
@@ -53,8 +53,8 @@ def _serve_dirty(page, store, dashboard_id, **params):
         apps.append(app)
         return app
 
-    routes = {"/": factory, "/components": factory, "/dash/[^/]+": factory}
-    serve_component(page, routes, suffix=f"/dash/{dashboard_id}?edit=true")
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{asset_id}?edit=true")
     page.get_by_role("button", name="Done").wait_for()
     app = apps[0]
     app._editor.add_component("Test/note")
@@ -77,8 +77,8 @@ def _palette(page, query):
     return search
 
 
-def _stored_items(store, dashboard_id):
-    return len(store._load_any(dashboard_id).items)
+def _stored_items(store, asset_id):
+    return len(store._load_any(asset_id).items)
 
 
 def test_palette_current_dashboard_asks_and_keeps_editing(page):
@@ -125,7 +125,7 @@ def test_leaving_for_another_page_asks(page, entry):
 
     _unsaved_dialog(page).get_by_role("button", name="Keep editing").click()
     expect(page.get_by_role("dialog")).to_have_count(0)
-    assert _path(page) == f"/dash/{plant}"
+    assert _path(page) == f"/asset/{plant}"
     assert app._dirty
 
 
@@ -149,7 +149,7 @@ def test_drawer_new_dashboard_asks_then_leaves(page):
 
     wait_until(lambda: store.title_exists(app._user_id, "Depot"), page, timeout=10000)
     wait_until(lambda: app._current_dashboard.title == "Depot", page, timeout=10000)
-    wait_until(lambda: _path(page) != f"/dash/{plant}", page, timeout=10000)
+    wait_until(lambda: _path(page) != f"/asset/{plant}", page, timeout=10000)
     assert _stored_items(store, plant) == 1
 
 

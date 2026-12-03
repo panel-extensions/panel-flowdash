@@ -8,7 +8,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.component_spec import build_component_spec
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import RegistryEntry
@@ -95,7 +95,7 @@ async def editor():
         COMPONENTS,
         notifications=False,
         include_builtin_components=False,
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
         history_coalesce=0,
     )
     editor.new_dashboard("Queries")
@@ -283,7 +283,7 @@ class TestInspector:
         assert editor._save_button.loading, "Save shows it waits for the check"
         await _settle(0.8)
         assert not editor._save_button.loading
-        stored = editor.store.load_dashboard(editor.user, editor.dashboard.dashboard_id)
+        stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
         assert stored.items[0].config["sql"] == "SELECT 42 -- SLOW"
         assert not editor.dirty
 

@@ -9,7 +9,7 @@ pytest.importorskip("pydantic_ai")
 from panel_agents import events as ev
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
 from .test_agent_tools import _app, scripted
@@ -17,11 +17,11 @@ from .test_agent_tools import _app, scripted
 
 @pytest.fixture
 async def session(monkeypatch):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     agent = Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
     app = _app(store, monkeypatch, agent=agent)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     return app._agent_session
 
 

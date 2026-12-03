@@ -24,6 +24,7 @@ from panel_flowdash.admin import (
     parse_name_list,
 )
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import (
     AuthConfig,
     Identity,
@@ -31,7 +32,6 @@ from panel_flowdash.auth import (
     evaluate_permission,
     permission_lockout_reason,
 )
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.mcp import (
     MCP_CHECKS,
     SECRET_ENV_VARS_ENV,
@@ -119,7 +119,7 @@ def _app(tmp_path, text="", **params):
     return FlowDashApp(
         registry={},
         project_dir=tmp_path,
-        store=params.pop("store", MemoryDashboardStore()),
+        store=params.pop("store", MemoryAssetStore()),
         notifications=False,
         include_builtin_components=False,
         **params,

@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
@@ -43,17 +43,17 @@ def serve_example(page, tmp_path, monkeypatch):
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
     project.store.close()
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     # Owned by the test user, so the dashboards can be edited.
     project.seed_dashboards(store, resolve_identity().user)
     registry = build_registry(EXAMPLE)
 
-    def serve(dashboard_id):
+    def serve(asset_id):
         def app():
             return FlowDashApp(
                 registry=registry,
                 store=store,
-                home_dashboard=dashboard_id,
+                home_dashboard=asset_id,
                 notifications=False,
                 propagate_failures=project.propagate_failures,
                 settings_class=project.settings_class,

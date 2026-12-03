@@ -18,7 +18,7 @@ from panel_flowdash.ui.text import text_typography
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.dashboard_store import DashboardModel
+    from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.editor import FlowDash
     from panel_flowdash.registry import RegistryEntry
 
@@ -131,8 +131,8 @@ def _button(label: str, on_click: t.Callable | None, variant: str = "contained",
 
 
 def similar_dashboards(
-    ref: str, dashboards: t.Iterable[DashboardModel], limit: int = _SIMILAR_LIMIT
-) -> list[DashboardModel]:
+    ref: str, dashboards: t.Iterable[AssetModel], limit: int = _SIMILAR_LIMIT
+) -> list[AssetModel]:
     """Return the *dashboards* whose id or title is closest to *ref*, best match first.
 
     Matches ignore case. A title containing *ref* (or contained in it) counts
@@ -144,7 +144,7 @@ def similar_dashboards(
         return []
     scored = []
     for model in dashboards:
-        candidates = (model.dashboard_id.lower(), model.title.lower())
+        candidates = (model.asset_id.lower(), model.title.lower())
         score = max(difflib.SequenceMatcher(None, needle, c).ratio() for c in candidates)
         title = candidates[1]
         if len(needle) >= 3 and (needle in title or title in needle):
@@ -156,8 +156,8 @@ def similar_dashboards(
 
 
 def dashboard_not_found(
-    dashboard_id: str,
-    similar: list[DashboardModel],
+    asset_id: str,
+    similar: list[AssetModel],
     *,
     on_open: t.Callable[[str], None],
     on_all: t.Callable[[], None],
@@ -169,9 +169,9 @@ def dashboard_not_found(
             items=[
                 {
                     "label": model.title,
-                    "secondary": model.dashboard_id,
+                    "secondary": model.asset_id,
                     "icon": "space_dashboard",
-                    "dashboard_id": model.dashboard_id,
+                    "asset_id": model.asset_id,
                 }
                 for model in similar
             ],
@@ -179,7 +179,7 @@ def dashboard_not_found(
             margin=0,
             sizing_mode="stretch_width",
         )
-        menu.on_click(lambda item: on_open(item["dashboard_id"]))
+        menu.on_click(lambda item: on_open(item["asset_id"]))
         paper = pmui.Paper(
             pmui.Typography(
                 "Similar dashboards",
@@ -207,7 +207,7 @@ def dashboard_not_found(
         tone="error",
         title="This dashboard does not exist",
         text=(
-            f"No dashboard has the id {dashboard_id}. It may have been deleted, "
+            f"No dashboard has the id {asset_id}. It may have been deleted, "
             "or the link is incomplete."
         ),
         body=body,
@@ -439,7 +439,7 @@ class StartCard(Viewer):
         return self._card
 
 
-def _instance_title(model: DashboardModel, instance_id: str, titles: dict[str, str]) -> str:
+def _instance_title(model: AssetModel, instance_id: str, titles: dict[str, str]) -> str:
     for item in model.items:
         if item.instance_id == instance_id:
             return item.config.get("title") or titles.get(item.component_id, item.component_id)
@@ -451,8 +451,8 @@ def _edge_key(edge) -> tuple[str, str, str, str]:
 
 
 def describe_changes(
-    saved: DashboardModel | None,
-    current: DashboardModel,
+    saved: AssetModel | None,
+    current: AssetModel,
     titles: dict[str, str] | None = None,
 ) -> list[tuple[str, str]]:
     """List what changed from the *saved* dashboard to the *current* canvas.

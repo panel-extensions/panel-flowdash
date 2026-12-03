@@ -8,7 +8,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import FlowDash, MemoryDashboardStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "wind_energy"
 
@@ -27,7 +27,7 @@ def editor(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     project.seed_dashboards(store, "demo")
     editor = FlowDash(
         str(EXAMPLE),
@@ -43,9 +43,9 @@ def editor(tmp_path, monkeypatch):
             del sys.modules[name]
 
 
-def render(editor, dashboard_id):
-    """Render the tiles of *dashboard_id* into a document and collect the changes it receives."""
-    editor.load(dashboard_id)
+def render(editor, asset_id):
+    """Render the tiles of *asset_id* into a document and collect the changes it receives."""
+    editor.load(asset_id)
     doc = Document()
     for view in editor._tile_objects:
         doc.add_root(view.get_root(doc))
@@ -75,15 +75,15 @@ def test_the_page_receives_nothing_until_every_tile_has_its_input(editor):
 
 
 @pytest.mark.parametrize(
-    ("dashboard_id", "changes"),
+    ("asset_id", "changes"),
     [
         ("wind-data-quality", [("state", "state", "TX"), ("state", "state", "DE")]),
         ("wind-overview", [("years", "years", (2000, 2010))]),
         ("wind-state-deep-dive", [("state", "state", "CA"), ("project", "project", "Alta I")]),
     ],
 )
-def test_tiles_update_in_place(editor, dashboard_id, changes):
-    doc, events = render(editor, dashboard_id)
+def test_tiles_update_in_place(editor, asset_id, changes):
+    doc, events = render(editor, asset_id)
     for change in changes:
         with set_curdoc(doc):
             set_control(editor, *change)

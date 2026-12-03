@@ -7,11 +7,11 @@ import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    MemoryDashboardStore,
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    MemoryAssetStore,
 )
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import PLACEHOLDER_NODE_TYPE, Placeholder
@@ -62,24 +62,24 @@ def _editor(**params):
 
 
 def _model():
-    return DashboardModel(
-        dashboard_id="d",
+    return AssetModel(
+        asset_id="d",
         user_id="alice",
         title="Partly broken",
         items=[
-            DashboardItem(instance_id="s1", component_id="T/source", x=1, y=2),
-            DashboardItem(
+            AssetItem(instance_id="s1", component_id="T/source", x=1, y=2),
+            AssetItem(
                 instance_id="g1", component_id="Gone/thing", x=300, y=40, config={"k": [1, 2]}
             ),
-            DashboardItem(instance_id="b1", component_id="T/broken", x=600, y=0),
-            DashboardItem(instance_id="k1", component_id="T/sink"),
-            DashboardItem(instance_id="c1", component_id="T/counter"),
+            AssetItem(instance_id="b1", component_id="T/broken", x=600, y=0),
+            AssetItem(instance_id="k1", component_id="T/sink"),
+            AssetItem(instance_id="c1", component_id="T/counter"),
         ],
         edges=[
-            DashboardEdge(source="s1", source_port="ticker", target="g1", target_port="in"),
-            DashboardEdge(source="s1", source_port="ticker", target="k1", target_port="ticker"),
-            DashboardEdge(source="s1", source_port="ticker", target="c1", target_port="count"),
-            DashboardEdge(
+            AssetEdge(source="s1", source_port="ticker", target="g1", target_port="in"),
+            AssetEdge(source="s1", source_port="ticker", target="k1", target_port="ticker"),
+            AssetEdge(source="s1", source_port="ticker", target="c1", target_port="count"),
+            AssetEdge(
                 source="s1",
                 source_port="old_port",
                 target="k1",
@@ -115,14 +115,14 @@ class TestRoundTrip:
         assert any(entry.get("instance_id") == "g1" for entry in saved.tile_layout)
 
     async def test_save_round_trips_through_a_store(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         editor = _editor(notifications=False, store=store)
         model = _model()
-        store.save_dashboard(model)
+        store.save_asset(model)
         editor.load("d")
         editor.save()
 
-        reloaded = store.load_dashboard("alice", "d")
+        reloaded = store.load_asset("alice", "d")
         assert [i.component_id for i in reloaded.items] == [i.component_id for i in model.items]
         assert len(reloaded.edges) == len(model.edges)
 
@@ -135,17 +135,17 @@ class TestRoundTrip:
         assert len(editor.to_model().edges) == 4
 
     async def test_save_as_keeps_unresolved_items(self):
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         editor = _editor(notifications=False, store=store, user="alice")
-        store.save_dashboard(_model())
-        revision = store.load_dashboard("alice", "d").revision
+        store.save_asset(_model())
+        revision = store.load_asset("alice", "d").revision
         editor.load("d")
         copy = editor.save_as("Copy")
 
-        reloaded = store.load_dashboard("alice", copy.dashboard_id)
+        reloaded = store.load_asset("alice", copy.asset_id)
         assert [i.to_dict() for i in reloaded.items] == [i.to_dict() for i in _model().items]
         assert len(reloaded.edges) == 4
-        assert store.load_dashboard("alice", "d").revision == revision
+        assert store.load_asset("alice", "d").revision == revision
 
 
 class TestPlaceholders:
@@ -231,7 +231,7 @@ class TestPlaceholders:
     async def test_reloading_clears_previous_unresolved_state(self):
         editor = _editor(notifications=False)
         editor.load_model(_model())
-        editor.load_model(DashboardModel(dashboard_id="e", user_id="alice", title="Empty"))
+        editor.load_model(AssetModel(asset_id="e", user_id="alice", title="Empty"))
         assert editor._placeholders() == {}
         assert editor.to_model().edges == []
 
@@ -276,10 +276,10 @@ class TestApp:
     ):
         from panel_flowdash.app import FlowDashApp
 
-        store = MemoryDashboardStore()
+        store = MemoryAssetStore()
         model = _model()
         model.user_id = "local"
-        store.save_dashboard(model)
+        store.save_asset(model)
         app = FlowDashApp(project_dir=tmp_path, store=store)
         # Left editable by a dashboard the user could edit before.
         app._editor.param.update(editable=True, read_only=False)

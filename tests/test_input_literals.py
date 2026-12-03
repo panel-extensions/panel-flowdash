@@ -15,7 +15,7 @@ from panel_flowdash import (
     DataflowGraph,
     FlowDash,
     InputPort,
-    MemoryDashboardStore,
+    MemoryAssetStore,
     OutputPort,
     register,
 )
@@ -23,7 +23,7 @@ from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.schema import dashboard_schema, inputs_schema
 from panel_flowdash.agent.validation import validate_dashboard
 from panel_flowdash.agent.yaml_format import dashboard_from_yaml, dashboard_to_yaml
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import export_model
 from panel_flowdash.input_literals import (
     check_literal,
@@ -138,7 +138,7 @@ def _editor(**params):
 async def editor():
     # Async, so the editor is disposed while the test's event loop still runs:
     # disposing it may schedule work on the loop.
-    editor = _editor(store=MemoryDashboardStore())
+    editor = _editor(store=MemoryAssetStore())
     editor.new_dashboard("Mine")
     yield editor
     editor.dispose()
@@ -331,22 +331,22 @@ class TestEditor:
         item = next(i for i in model.items if i.instance_id == show)
         assert item.inputs == {"span": [2, 3]}
         assert item.to_dict()["inputs"] == {"span": [2, 3]}
-        restored = DashboardModel.from_dict(model.to_dict())
+        restored = AssetModel.from_dict(model.to_dict())
         other = _editor()
         other.load_model(restored)
         assert other.graph.get_state(show).span == (2, 3)
         assert other.input_values(show) == {"span": [2, 3]}
 
     def test_an_item_without_inputs_writes_no_key(self):
-        assert "inputs" not in DashboardItem("a", "D/show").to_dict()
+        assert "inputs" not in AssetItem("a", "D/show").to_dict()
 
     def test_malformed_stored_inputs_are_refused(self):
         with pytest.raises(TypeError):
-            DashboardItem.from_dict({"instance_id": "a", "component_id": "D/show", "inputs": [1]})
+            AssetItem.from_dict({"instance_id": "a", "component_id": "D/show", "inputs": [1]})
 
     def test_a_stored_literal_the_input_refuses_is_kept_for_the_next_save(self):
-        model = DashboardModel("d", "alice", "D")
-        model.items = [DashboardItem("show", "D/show", inputs={"value": 500, "gone": 1})]
+        model = AssetModel("d", "alice", "D")
+        model.items = [AssetItem("show", "D/show", inputs={"value": 500, "gone": 1})]
         editor = _editor()
         editor.load_model(model)
         assert editor.graph.get_state("show").value is None

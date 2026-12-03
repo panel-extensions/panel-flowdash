@@ -9,17 +9,17 @@ import panel as pn
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash.app import ACCESS_DENIED_ROUTE, DASH_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.app import ACCESS_DENIED_ROUTE, ASSET_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.asset_store import (
+    AssetEdge,
+    AssetItem,
+    AssetModel,
+    AssetStore,
+    MemoryAssetStore,
+)
 from panel_flowdash.auth import AuthConfig, Permission, make_authorize_callback
 from panel_flowdash.command import serve as serve_module
 from panel_flowdash.command.serve import _NotFoundHandler
-from panel_flowdash.dashboard_store import (
-    DashboardEdge,
-    DashboardItem,
-    DashboardModel,
-    DashboardStore,
-    MemoryDashboardStore,
-)
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.states import (
@@ -51,7 +51,7 @@ async def app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        store = DashboardStore(tmp_path / "test.db")
+        store = AssetStore(tmp_path / "test.db")
         instance = FlowDashApp(project_dir=tmp_path, store=store, notifications=False)
         await instance._ensure_components_loaded()
         yield instance
@@ -61,9 +61,9 @@ async def app(tmp_path):
 
 
 def _private_dashboard(app, owner="maya", title="Fleet Budget"):
-    model = DashboardModel(dashboard_id="f1ee7f1a2c90", user_id=owner, title=title)
+    model = AssetModel(asset_id="f1ee7f1a2c90", user_id=owner, title=title)
     model.permission = Permission(allow_users=frozenset({owner}))
-    app.store.save_dashboard(model)
+    app.store.save_asset(model)
     return model
 
 
@@ -119,9 +119,9 @@ class TestSimilarDashboards:
     @staticmethod
     def _models():
         return [
-            DashboardModel(dashboard_id="e98eea8f0338", user_id="a", title="US Wind Turbines"),
-            DashboardModel(dashboard_id="b7c41d09aa21", user_id="a", title="Texas Repowering"),
-            DashboardModel(dashboard_id="0123456789ab", user_id="a", title="Solar Farms"),
+            AssetModel(asset_id="e98eea8f0338", user_id="a", title="US Wind Turbines"),
+            AssetModel(asset_id="b7c41d09aa21", user_id="a", title="Texas Repowering"),
+            AssetModel(asset_id="0123456789ab", user_id="a", title="Solar Farms"),
         ]
 
     def test_id_with_a_typo(self):
@@ -139,28 +139,27 @@ class TestSimilarDashboards:
 
     def test_limit(self):
         models = [
-            DashboardModel(dashboard_id=f"wind{i}", user_id="a", title=f"Wind {i}")
-            for i in range(5)
+            AssetModel(asset_id=f"wind{i}", user_id="a", title=f"Wind {i}") for i in range(5)
         ]
         assert len(similar_dashboards("wind", models, limit=2)) == 2
 
 
 class TestNotFoundAndDenied:
     async def test_unknown_id_is_not_found_with_suggestions(self, app):
-        model = app.store.create_dashboard(app._user_id, "US Wind Turbines")
-        typo = model.dashboard_id[:-1] + ("0" if model.dashboard_id[-1] != "0" else "1")
+        model = app.store.create_asset(app._user_id, "US Wind Turbines")
+        typo = model.asset_id[:-1] + ("0" if model.asset_id[-1] != "0" else "1")
         app._load_dashboard_sync(typo)
         state = _main_state(app)
         assert state.title == "This dashboard does not exist"
         assert typo in state.text
         menu = state.suggestions
-        assert [item["dashboard_id"] for item in menu.items] == [model.dashboard_id]
+        assert [item["asset_id"] for item in menu.items] == [model.asset_id]
         assert [b.label for b in state.actions] == ["All dashboards"]
 
     async def test_existing_dashboard_without_access_is_denied_not_missing(self, app):
         """Regression: a dashboard you may not see used to say "Dashboard not found"."""
         private = _private_dashboard(app)
-        app._load_dashboard_sync(private.dashboard_id)
+        app._load_dashboard_sync(private.asset_id)
         state = _main_state(app)
         assert state.title == "You don't have access to this dashboard"
         assert "Ask the owner, maya, to add you." in state.text
@@ -169,7 +168,7 @@ class TestNotFoundAndDenied:
 
     async def test_denied_page_never_shows_the_title(self, app):
         private = _private_dashboard(app, title="Secret Merger Plans")
-        app._load_dashboard_sync(private.dashboard_id)
+        app._load_dashboard_sync(private.asset_id)
         state = _main_state(app)
         assert "Secret" not in _texts(state)
         assert private.title not in str(state.layout)
@@ -182,14 +181,14 @@ class TestNotFoundAndDenied:
         assert state.suggestions is None
 
     async def test_suggestion_opens_the_dashboard(self, app):
-        model = app.store.create_dashboard(app._user_id, "Wind")
+        model = app.store.create_asset(app._user_id, "Wind")
         navigated = []
         app._request_navigation = lambda path, search="": navigated.append(path)
         state = app._missing_dashboard_view("wind")
         (menu,) = state.__panel__().select(pmui.MenuList)
         for callback in menu._on_click_callbacks:
             callback(menu.items[0])
-        assert navigated == [f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"]
+        assert navigated == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
     async def test_go_home(self, app):
         navigated = []
@@ -219,7 +218,7 @@ class TestRoutes:
         assert "/reports/missing" in state.text
 
     async def test_dash_route_without_id(self, app):
-        pn.state.location.pathname = "/dash/"
+        pn.state.location.pathname = "/asset/"
         await app._load_page_layout()
         assert _main_state(app).title == "This page does not exist"
 
@@ -248,7 +247,7 @@ class TestRoutes:
 
     def test_build_routes_serves_the_access_denied_route(self, tmp_path):
         _create_project(tmp_path)
-        routes = FlowDashApp.build_routes(tmp_path, store=MemoryDashboardStore())
+        routes = FlowDashApp.build_routes(tmp_path, store=MemoryAssetStore())
         assert ACCESS_DENIED_ROUTE in routes
 
 
@@ -328,26 +327,26 @@ class TestLoading:
 class TestDescribeChanges:
     @staticmethod
     def _models():
-        saved = DashboardModel(dashboard_id="d", user_id="u", title="T")
+        saved = AssetModel(asset_id="d", user_id="u", title="T")
         saved.items = [
-            DashboardItem("src", "Demo/source", 0, 0, {}),
-            DashboardItem("old", "Demo/chart", 100, 0, {}),
-            DashboardItem("tbl", "Demo/table", 200, 0, {"title": "Turbines"}),
+            AssetItem("src", "Demo/source", 0, 0, {}),
+            AssetItem("old", "Demo/chart", 100, 0, {}),
+            AssetItem("tbl", "Demo/table", 200, 0, {"title": "Turbines"}),
         ]
         saved.edges = [
-            DashboardEdge("src", "out", "old", "in"),
-            DashboardEdge("src", "out", "tbl", "data", [{"op": "head", "n": 5}]),
+            AssetEdge("src", "out", "old", "in"),
+            AssetEdge("src", "out", "tbl", "data", [{"op": "head", "n": 5}]),
         ]
         saved.settings = {"refresh_period": 0}
-        current = DashboardModel(dashboard_id="d", user_id="u", title="T")
+        current = AssetModel(asset_id="d", user_id="u", title="T")
         current.items = [
-            DashboardItem("src", "Demo/source", 0, 0, {}),
-            DashboardItem("tbl", "Demo/table", 200, 0, {"title": "Turbines", "page_size": 5}),
-            DashboardItem("new", "Demo/slider", 0, 100, {}),
+            AssetItem("src", "Demo/source", 0, 0, {}),
+            AssetItem("tbl", "Demo/table", 200, 0, {"title": "Turbines", "page_size": 5}),
+            AssetItem("new", "Demo/slider", 0, 100, {}),
         ]
         current.edges = [
-            DashboardEdge("src", "out", "tbl", "data", [{"op": "head", "n": 10}]),
-            DashboardEdge("new", "value", "src", "n_rows"),
+            AssetEdge("src", "out", "tbl", "data", [{"op": "head", "n": 10}]),
+            AssetEdge("new", "value", "src", "n_rows"),
         ]
         current.settings = {"refresh_period": 60}
         return saved, current
@@ -367,10 +366,9 @@ class TestDescribeChanges:
 
     def test_moves_are_one_entry(self):
         saved, _ = self._models()
-        moved = DashboardModel(**{**saved.__dict__, "items": list(saved.items)})
+        moved = AssetModel(**{**saved.__dict__, "items": list(saved.items)})
         moved.items = [
-            DashboardItem(i.instance_id, i.component_id, i.x + 5, i.y, i.config)
-            for i in saved.items
+            AssetItem(i.instance_id, i.component_id, i.x + 5, i.y, i.config) for i in saved.items
         ]
         assert describe_changes(saved, moved) == [("open_with", "Moved or resized components")]
 
@@ -383,9 +381,9 @@ class TestDescribeChanges:
 class TestUnsavedDialog:
     async def test_lists_the_changes(self, app):
         """Regression: the dialog said only "You have unsaved changes"."""
-        model = app.store.create_dashboard(app._user_id, "Plant")
-        pn.state.location.pathname = f"{DASH_ROUTE_PREFIX}{model.dashboard_id}"
-        app._load_dashboard_sync(model.dashboard_id, edit=True)
+        model = app.store.create_asset(app._user_id, "Plant")
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        app._load_dashboard_sync(model.asset_id, edit=True)
         app._editor.add_component("Analytics/selector")
         app._request_navigation("/")
         assert app._unsaved_dialog.open
@@ -393,8 +391,8 @@ class TestUnsavedDialog:
         assert "Added selector" in app._unsaved_view._changes.object
 
     async def test_unchanged_settings_are_not_reported(self, app):
-        model = app.store.create_dashboard(app._user_id, "Plant")
-        app._load_dashboard_sync(model.dashboard_id, edit=True)
+        model = app.store.create_asset(app._user_id, "Plant")
+        app._load_dashboard_sync(model.asset_id, edit=True)
         assert app._unsaved_changes() == []
 
     async def test_buttons(self, app):
@@ -416,8 +414,8 @@ class TestUnsavedDialog:
         assert "and 3 more changes" in html
 
     async def test_keep_editing_stays(self, app):
-        model = app.store.create_dashboard(app._user_id, "Plant")
-        app._load_dashboard_sync(model.dashboard_id, edit=True)
+        model = app.store.create_asset(app._user_id, "Plant")
+        app._load_dashboard_sync(model.asset_id, edit=True)
         app._editor.add_component("Analytics/selector")
         app._request_navigation("/")
         app._unsaved_view.stay_button.clicks += 1
@@ -429,7 +427,7 @@ class TestUnsavedDialog:
 class TestSaveFeedback:
     @pytest.fixture
     def editor(self):
-        editor = FlowDash(COMPONENTS, notifications=False, store=MemoryDashboardStore())
+        editor = FlowDash(COMPONENTS, notifications=False, store=MemoryAssetStore())
         editor.new_dashboard("Plant")
         editor.add_component(SELECTOR)
         return editor

@@ -282,9 +282,9 @@ class AgentSession:
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
-        from panel_flowdash.app import DASH_ROUTE_PREFIX
+        from panel_flowdash.app import ASSET_ROUTE_PREFIX
 
-        self.app._request_navigation(f"{DASH_ROUTE_PREFIX}{dashboard_id}")
+        self.app._request_navigation(f"{ASSET_ROUTE_PREFIX}{dashboard_id}")
 
     def _copied_from_chat(self):
         # A new dashboard is listed in the rail at once.
@@ -615,7 +615,7 @@ class AgentSession:
         current = self.app._current_dashboard
         if current is None:
             return
-        artifact_id = f"dashboard:{current.dashboard_id}"
+        artifact_id = f"dashboard:{current.asset_id}"
         state = self.runner.state
         artifact = state.artifacts[artifact_id] if artifact_id in state.artifacts else None
         latest = artifact.applied_version if artifact is not None else None
@@ -644,7 +644,7 @@ class AgentSession:
         if history.active:
             return await self._restore(history, artifact, version)
         current = self.app._current_dashboard
-        if current is None or artifact.artifact_id != f"dashboard:{current.dashboard_id}":
+        if current is None or artifact.artifact_id != f"dashboard:{current.asset_id}":
             raise ValueError("That version belongs to a dashboard that is not open.")
         latest = artifact.applied_version
         based_on = read_revision(latest.value) if latest is not None else None

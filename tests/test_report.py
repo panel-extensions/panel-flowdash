@@ -9,14 +9,14 @@ import param
 import pytest
 import yaml
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent.yaml_format import (
     DashboardYAMLError,
     dashboard_from_yaml,
     dashboard_to_dict,
 )
-from panel_flowdash.dashboard_store import DashboardModel, DashboardStore
-from panel_flowdash.json_store import JSONFolderDashboardStore
+from panel_flowdash.asset_store import AssetModel, AssetStore
+from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.report import (
     ReportError,
     check_report,
@@ -285,8 +285,8 @@ class TestModel:
             check_report({"blocks": [{"heading": " "}]})
 
     def test_a_version_3_model_loads_without_a_report(self):
-        data = {"dashboard_id": "d", "user_id": "u", "title": "T", "version": 3, "items": []}
-        assert DashboardModel.from_dict(data).report is None
+        data = {"asset_id": "d", "user_id": "u", "title": "T", "version": 3, "items": []}
+        assert AssetModel.from_dict(data).report is None
 
     def test_a_version_3_database_loads_and_saves_a_report(self, tmp_path):
         from .test_turns import _V3_SCHEMA
@@ -298,49 +298,49 @@ class TestModel:
                 "INSERT INTO dashboards (dashboard_id, user_id, title, version) "
                 "VALUES ('old', 'u', 'Old', 3)"
             )
-        store = DashboardStore(path)
-        model = store.load_dashboard("u", "old")
+        store = AssetStore(path)
+        model = store.load_asset("u", "old")
         assert model.report is None
         model.report = {"blocks": [{"heading": "Hi"}]}
-        store.save_dashboard(model)
-        assert DashboardStore(path).load_dashboard("u", "old").report == model.report
+        store.save_asset(model)
+        assert AssetStore(path).load_asset("u", "old").report == model.report
 
     def _model(self):
-        model = DashboardModel(dashboard_id="d1", user_id="alice", title="T")
+        model = AssetModel(asset_id="d1", user_id="alice", title="T")
         model.report = {"title": "R", "blocks": [{"text": "Hello"}, {"node": "n1"}]}
         return model
 
     def test_memory_store(self):
-        store = MemoryDashboardStore()
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").report == self._model().report
+        store = MemoryAssetStore()
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").report == self._model().report
 
     def test_sqlite_store_drops_a_malformed_report(self, tmp_path):
-        store = DashboardStore(tmp_path / "db.sqlite")
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").report == self._model().report
+        store = AssetStore(tmp_path / "db.sqlite")
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").report == self._model().report
         with closing(sqlite3.connect(tmp_path / "db.sqlite")) as conn, conn:
-            conn.execute('UPDATE dashboards SET report_json = \'{"blocks": [{"node": 1}]}\'')
-        assert store.load_dashboard("alice", "d1").report is None
+            conn.execute('UPDATE assets SET report_json = \'{"blocks": [{"node": 1}]}\'')
+        assert store.load_asset("alice", "d1").report is None
 
     def test_json_store_drops_a_malformed_report(self, tmp_path):
-        store = JSONFolderDashboardStore(tmp_path)
-        store.save_dashboard(self._model())
-        assert store.load_dashboard("alice", "d1").report == self._model().report
+        store = JSONFolderAssetStore(tmp_path)
+        store.save_asset(self._model())
+        assert store.load_asset("alice", "d1").report == self._model().report
         path = next(tmp_path.glob("*.json"))
         data = json.loads(path.read_text())
         data["report"] = {"blocks": "bad"}
         path.write_text(json.dumps(data))
-        loaded = store.load_dashboard("alice", "d1")
+        loaded = store.load_asset("alice", "d1")
         assert loaded is not None and loaded.report is None
 
 
 class TestEditor:
     def test_saved_and_loaded(self, editor):
-        editor.store = MemoryDashboardStore()
+        editor.store = MemoryAssetStore()
         model = editor.save()
         other = _editor(store=editor.store)
-        other.load(model.dashboard_id)
+        other.load(model.asset_id)
         assert other.report == editor.report == model.report
         other.dispose()
 

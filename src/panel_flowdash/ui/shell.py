@@ -14,7 +14,7 @@ from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID
 
@@ -540,9 +540,9 @@ class AppShell:
 
     def _active(self) -> str:
         path = self._path
-        if path.startswith(app_module.DASH_ROUTE_PREFIX) and self._on_chat():
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_chat():
             return CHATS_SECTION_ID
-        if path.startswith(app_module.DASH_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
             return "dashboards"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
@@ -858,7 +858,7 @@ class AppShell:
         """Return the breadcrumb trail for the current route, the current page last."""
         path = self._path
         home = Crumb("Home", "/")
-        if path.startswith(app_module.DASH_ROUTE_PREFIX):
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX):
             if self._on_chat():
                 return [Crumb("Chats", f"/{CHATS_ROUTE}"), Crumb(self._dashboard_title())]
             return [
@@ -899,14 +899,14 @@ class AppShell:
         return (
             current is not None
             and current.kind == CHAT_KIND
-            and self._path == (f"{app_module.DASH_ROUTE_PREFIX}{current.dashboard_id}")
+            and self._path == (f"{app_module.ASSET_ROUTE_PREFIX}{current.asset_id}")
         )
 
     def _dashboard_title(self) -> str:
         current = self._app._current_dashboard
-        prefix = app_module.DASH_ROUTE_PREFIX
+        prefix = app_module.ASSET_ROUTE_PREFIX
         on_route = not self._path.startswith(prefix) or (
-            current is not None and self._path[len(prefix) :] == current.dashboard_id
+            current is not None and self._path[len(prefix) :] == current.asset_id
         )
         # Until the dashboard has loaded, the previous one's title would be wrong.
         return current.title if current is not None and on_route else "Dashboard"
@@ -962,11 +962,11 @@ class AppShell:
 
     def _showing_dashboard(self) -> bool:
         current = self._app._current_dashboard
-        prefix = app_module.DASH_ROUTE_PREFIX
+        prefix = app_module.ASSET_ROUTE_PREFIX
         if current is None:
             return False
         if self._path.startswith(prefix):
-            return self._path[len(prefix) :] == current.dashboard_id
+            return self._path[len(prefix) :] == current.asset_id
         return self._path == "/"
 
     def _render_dashboard_slots(self):
@@ -989,7 +989,7 @@ class AppShell:
         return self._path == route or self._path.startswith(f"{route}/")
 
     def _is_dashboard_route(self) -> bool:
-        return self._path.startswith(app_module.DASH_ROUTE_PREFIX) or (
+        return self._path.startswith(app_module.ASSET_ROUTE_PREFIX) or (
             self._path == "/" and self._app._current_dashboard is not None
         )
 

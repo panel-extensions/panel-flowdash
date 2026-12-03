@@ -10,7 +10,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.templates import PLACEHOLDER_COMPONENT
 
@@ -135,7 +135,7 @@ def wind(tmp_path, monkeypatch):
     spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
-    editor = FlowDash(str(EXAMPLE), store=MemoryDashboardStore())
+    editor = FlowDash(str(EXAMPLE), store=MemoryAssetStore())
     yield editor
     editor.dispose()
     project.store.close()
@@ -153,7 +153,7 @@ def penguins():
             "Views/line": Line,
             "Views/bars": Bars,
         },
-        store=MemoryDashboardStore(),
+        store=MemoryAssetStore(),
     )
     yield editor
     editor.dispose()

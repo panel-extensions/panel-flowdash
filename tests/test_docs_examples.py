@@ -9,7 +9,7 @@ import panel as pn
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash import DashboardEdge, FlowDash, MemoryDashboardStore, register
+from panel_flowdash import AssetEdge, FlowDash, MemoryAssetStore, register
 from panel_flowdash.transforms import TRANSFORMS, parse_transform
 
 ROOT = Path(__file__).parents[1]
@@ -101,7 +101,7 @@ def test_python_blocks_compile(page):
 
 @pytest.mark.parametrize("page", ["docs/quickstart.md", "README.md"])
 def test_quickstart_selector_drives_chart(project, page):
-    editor = FlowDash(str(project(ROOT / page)), store=MemoryDashboardStore())
+    editor = FlowDash(str(project(ROOT / page)), store=MemoryAssetStore())
     selector = editor.add_component("Analytics/selector")
     chart = editor.add_component("Analytics/chart")
 
@@ -137,7 +137,7 @@ def test_index_component_publishes_its_selection():
 
 def test_pipeline_components(project):
     page = DOCS / "examples" / "pipeline.md"
-    editor = FlowDash(str(project(page)), store=MemoryDashboardStore())
+    editor = FlowDash(str(project(page)), store=MemoryAssetStore())
     source = editor.add_component("Pipeline/source")
     squarer = editor.add_component("Pipeline/transform")
     display = editor.add_component("Pipeline/display")
@@ -170,7 +170,7 @@ def test_transform_edges_examples(transforms):
 
 def test_transform_edges_stored_edge():
     (_, stored), *_ = code_blocks(DOCS / "how-to" / "transform-edges.md", lang="json")
-    edge = DashboardEdge.from_dict(json.loads(stored))
+    edge = AssetEdge.from_dict(json.loads(stored))
     assert [step.to_dict() for step in parse_transform(edge.transform)] == edge.transform
 
 

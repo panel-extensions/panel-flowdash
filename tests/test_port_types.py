@@ -14,8 +14,8 @@ from panel_flowdash import (
     register,
     register_port_type,
 )
+from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.component_spec import build_component_spec
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem, DashboardModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _ALIASES, _SUPERTYPES
 from panel_flowdash.registry import RegistryEntry, build_registry
@@ -243,20 +243,18 @@ def _editor():
 
 
 def _old_model():
-    return DashboardModel(
-        dashboard_id="d",
+    return AssetModel(
+        asset_id="d",
         user_id="u",
         title="Old names",
         items=[
-            DashboardItem(instance_id="t1", component_id="Old/ticker"),
-            DashboardItem(instance_id="c1", component_id="New/chart"),
-            DashboardItem(
-                instance_id="r1", component_id="Old/report", config={"heading": "Prices"}
-            ),
+            AssetItem(instance_id="t1", component_id="Old/ticker"),
+            AssetItem(instance_id="c1", component_id="New/chart"),
+            AssetItem(instance_id="r1", component_id="Old/report", config={"heading": "Prices"}),
         ],
         edges=[
-            DashboardEdge(source="t1", source_port="symbol", target="c1", target_port="ticker"),
-            DashboardEdge(source="t1", source_port="symbol", target="r1", target_port="ticker"),
+            AssetEdge(source="t1", source_port="symbol", target="c1", target_port="ticker"),
+            AssetEdge(source="t1", source_port="symbol", target="r1", target_port="ticker"),
         ],
     )
 
@@ -318,11 +316,11 @@ class TestAliases:
         assert registry["Renamed/picker"].metadata.aliases == ["Legacy/picker"]
         editor = FlowDash(tmp_path, notifications=False, include_builtin_components=False)
         editor.load_model(
-            DashboardModel(
-                dashboard_id="d",
+            AssetModel(
+                asset_id="d",
                 user_id="u",
                 title="t",
-                items=[DashboardItem(instance_id="p1", component_id="Legacy/picker")],
+                items=[AssetItem(instance_id="p1", component_id="Legacy/picker")],
             )
         )
         assert [i.component_id for i in editor.to_model().items] == ["Renamed/picker"]

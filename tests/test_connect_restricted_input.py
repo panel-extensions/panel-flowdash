@@ -2,8 +2,8 @@
 
 import pytest
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
+from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 
 @register(page=False, component=True, title="Secret", provides=[{"key": "value", "type": "str"}])
@@ -33,18 +33,18 @@ COMPONENTS = {"T/secret": secret, "T/source": source, "T/sink": sink}
 def editor(request):
     """Alice's editor on a dashboard where a secret source she may not use feeds a sink."""
     secret_id = "secret" if request.param == "readable" else "T__secret_a1b2c3"
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Plant")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Plant")
     model.items = [
-        DashboardItem(secret_id, "T/secret"),
-        DashboardItem("src", "T/source"),
-        DashboardItem("sink", "T/sink"),
+        AssetItem(secret_id, "T/secret"),
+        AssetItem("src", "T/source"),
+        AssetItem("sink", "T/sink"),
     ]
     model.edges = [
-        DashboardEdge(secret_id, "value", "sink", "value"),
-        DashboardEdge(secret_id, "value", "sink", "many"),
+        AssetEdge(secret_id, "value", "sink", "value"),
+        AssetEdge(secret_id, "value", "sink", "many"),
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
     editor = FlowDash(
         components=COMPONENTS,
         include_builtin_components=False,
@@ -53,7 +53,7 @@ def editor(request):
         user="alice",
         authorize_component=lambda entry: entry.app_id != "T/secret",
     )
-    editor.load(model.dashboard_id)
+    editor.load(model.asset_id)
     yield editor
     editor.dispose()
 

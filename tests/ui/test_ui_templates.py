@@ -9,7 +9,7 @@ import pytest
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 
 from .util import serve_component
 
@@ -55,7 +55,7 @@ def _serve(page, **params):
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.component_library import normalize_components
 
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
 
     def app():
         return FlowDashApp(
@@ -92,7 +92,7 @@ def test_blank_is_chosen_and_creates_as_before(page):
     expect(dialog.get_by_text("Start from an empty canvas")).to_be_visible()
     dialog.get_by_label("Name", exact=True).fill("Fresh")
     dialog.get_by_role("button", name="Create", exact=True).click()
-    wait_until(lambda: [m.title for m in store._all_dashboards()] == ["Fresh"], page)
+    wait_until(lambda: [m.title for m in store._all_assets()] == ["Fresh"], page)
 
 
 def test_choose_a_template_bind_its_slots_and_create(page):
@@ -116,11 +116,11 @@ def test_choose_a_template_bind_its_slots_and_create(page):
     create.click()
 
     def created():
-        models = store._all_dashboards()
+        models = store._all_assets()
         return len(models) == 1 and models[0].title == "KPI overview"
 
     wait_until(created, page)
-    model = store._all_dashboards()[0]
+    model = store._all_assets()[0]
     components = {item.instance_id: item.component_id for item in model.items}
     assert components["data"] == "Data/sales" and components["trend"] == "Views/rows"
     assert components["breakdown"] == "Text/Markdown"

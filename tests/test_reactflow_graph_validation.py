@@ -2,7 +2,7 @@
 
 import pytest
 
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from tests.test_editor import COMPONENTS, DISPOSABLE, SELECTOR, Disposable, _place_disposable
 
@@ -22,13 +22,13 @@ class TestReplacingAnInstanceId:
         assert previous.disposals == 1
 
     async def test_replacing_while_loading_keeps_one_node(self, editor):
-        model = DashboardModel(
-            dashboard_id="d1",
+        model = AssetModel(
+            asset_id="d1",
             user_id="alice",
             title="Duplicate ids",
             items=[
-                DashboardItem(instance_id="n1", component_id=DISPOSABLE),
-                DashboardItem(instance_id="n1", component_id=DISPOSABLE),
+                AssetItem(instance_id="n1", component_id=DISPOSABLE),
+                AssetItem(instance_id="n1", component_id=DISPOSABLE),
             ],
         )
         editor.load_model(model)

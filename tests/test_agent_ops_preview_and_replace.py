@@ -8,9 +8,9 @@ import pytest
 import yaml
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.agent import DashboardOps, OperationError, OutputUnavailable
-from panel_flowdash.dashboard_store import DashboardEdge, DashboardItem
+from panel_flowdash.asset_store import AssetEdge, AssetItem
 
 from .test_agent_ops import COMPONENTS, _editor
 
@@ -57,17 +57,17 @@ def _extra_editor(store=None, **params):
 @pytest.fixture
 def generated():
     """A dashboard with generated ids: a restricted source feeding a doubler."""
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Fin")
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Fin")
     model.items = [
-        DashboardItem("T__counted_a1b2c3", "T/counted"),
-        DashboardItem("T__doubler_d4e5f6", "T/doubler"),
+        AssetItem("T__counted_a1b2c3", "T/counted"),
+        AssetItem("T__doubler_d4e5f6", "T/doubler"),
     ]
-    model.edges = [DashboardEdge("T__counted_a1b2c3", "value", "T__doubler_d4e5f6", "value")]
-    store.save_dashboard(model)
+    model.edges = [AssetEdge("T__counted_a1b2c3", "value", "T__doubler_d4e5f6", "value")]
+    store.save_asset(model)
     editor = _extra_editor(store)
     ops = DashboardOps(editor)
-    ops.open_dashboard(model.dashboard_id)
+    ops.open_dashboard(model.asset_id)
     return ops
 
 
@@ -188,13 +188,13 @@ def test_a_new_draft_previews_on_its_own(generated):
 
 @pytest.mark.parametrize("secret_id", ["secret", "T__counted_a1b2c3"])
 def test_connect_refuses_an_input_a_restricted_node_feeds(secret_id):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard("alice", "Fin")
-    model.items = [DashboardItem(secret_id, "T/counted"), DashboardItem("double", "T/doubler")]
-    model.edges = [DashboardEdge(secret_id, "value", "double", "value")]
-    store.save_dashboard(model)
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Fin")
+    model.items = [AssetItem(secret_id, "T/counted"), AssetItem("double", "T/doubler")]
+    model.edges = [AssetEdge(secret_id, "value", "double", "value")]
+    store.save_asset(model)
     ops = DashboardOps(_extra_editor(store))
-    ops.open_dashboard(model.dashboard_id)
+    ops.open_dashboard(model.asset_id)
     number = ops.add_node("T/number")
     with pytest.raises(OperationError, match="already fed by a component you do not have"):
         ops.connect(f"{number}.value", "double.value")

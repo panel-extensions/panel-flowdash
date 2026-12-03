@@ -387,9 +387,9 @@ def test_a_kpi_in_the_top_bar_shows_its_provenance_while_editing():
 
 def test_an_app_editor_asks_the_app_whether_the_session_is_admin(tmp_path):
     from panel_flowdash.app import FlowDashApp
-    from panel_flowdash.dashboard_store import MemoryDashboardStore
+    from panel_flowdash.asset_store import MemoryAssetStore
 
-    app = FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryDashboardStore())
+    app = FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore())
     # The app re-reads the project file each time, so an admin removed meanwhile is refused.
     assert app._editor.authorize_admin == app._authorize_admin
     assert not app._editor.is_admin() and not app._editor.is_admin(fresh=True)

@@ -8,7 +8,7 @@ import param
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import DashboardEdge, DashboardItem, MemoryDashboardStore, register
+from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
@@ -60,16 +60,16 @@ def _content(payload):
 
 
 def test_a_fanned_out_change_arrives_as_one_patch(page):
-    store = MemoryDashboardStore()
-    model = store.create_dashboard(resolve_identity().user, "Fan-out")
-    model.items = [DashboardItem(instance_id="amount", component_id="T/amount", x=0, y=0)] + [
-        DashboardItem(instance_id=f"tile{i}", component_id=c, x=0, y=i + 1)
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Fan-out")
+    model.items = [AssetItem(instance_id="amount", component_id="T/amount", x=0, y=0)] + [
+        AssetItem(instance_id=f"tile{i}", component_id=c, x=0, y=i + 1)
         for i, c in enumerate(CONSUMERS)
     ]
     model.edges = [
-        DashboardEdge("amount", "value", f"tile{i}", "value") for i in range(len(CONSUMERS))
+        AssetEdge("amount", "value", f"tile{i}", "value") for i in range(len(CONSUMERS))
     ]
-    store.save_dashboard(model)
+    store.save_asset(model)
 
     patches = []
     page.on(
@@ -85,7 +85,7 @@ def test_a_fanned_out_change_arrives_as_one_patch(page):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
-    serve_component(page, {"/dash/[^/]+": factory}, suffix=f"/dash/{model.dashboard_id}")
+    serve_component(page, {"/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}")
     page.get_by_text("viewer got 0").first.wait_for()
 
     amount = page.locator("input").filter(visible=True).first

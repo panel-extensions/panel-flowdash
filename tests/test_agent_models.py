@@ -3,7 +3,7 @@
 import pytest
 from panel_agents import ModelChoice
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.models import (
     agent_model_choice,
     configured_models,
@@ -23,7 +23,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def test_models_are_read_as_ids_with_optional_labels():

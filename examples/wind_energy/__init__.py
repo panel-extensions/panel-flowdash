@@ -7,9 +7,9 @@ import panel as pn
 import param
 
 from panel_flowdash import (
-    DashboardModel,
+    AssetModel,
+    AssetStore,
     DashboardSettings,
-    DashboardStore,
     register_port_type,
     resolve_identity,
 )
@@ -50,21 +50,21 @@ def seed_dashboards(store, owner, seed_dir=SEED_DIR):
     """
     imported = []
     for path in sorted(seed_dir.glob("*.json")):
-        dashboard_id = path.stem
-        if store.find_by_id_or_title(dashboard_id) is not None:
+        asset_id = path.stem
+        if store.find_by_id_or_title(asset_id) is not None:
             continue
         data = json.loads(path.read_text(encoding="utf-8"))
-        model = DashboardModel.from_dict({**data, "dashboard_id": dashboard_id, "user_id": owner})
-        store.save_dashboard(model)
-        imported.append(dashboard_id)
+        model = AssetModel.from_dict({**data, "asset_id": asset_id, "user_id": owner})
+        store.save_asset(model)
+        imported.append(asset_id)
     return imported
 
 
-store = DashboardStore(os.environ.get("WIND_ENERGY_DB") or PROJECT_DIR / "dashboards.db")
+store = AssetStore(os.environ.get("WIND_ENERGY_DB") or PROJECT_DIR / "assets.db")
 # Outside a session the identity is the account running the server, which then
 # owns the example dashboards.
-for dashboard_id in seed_dashboards(store, resolve_identity().user):
-    log.info("Imported the example dashboard %r", dashboard_id)
+for asset_id in seed_dashboards(store, resolve_identity().user):
+    log.info("Imported the example dashboard %r", asset_id)
 
 # Only members of "analysts" may use the Raw Data Export component. By default
 # that is the account running the server, i.e. you on a local, auth-less run;

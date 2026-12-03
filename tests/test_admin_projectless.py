@@ -7,8 +7,8 @@ import pytest
 from panel_flowdash import ai, app as app_module
 from panel_flowdash.admin import ADMIN_ROUTE
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import AuthConfig
-from panel_flowdash.dashboard_store import MemoryDashboardStore
 from panel_flowdash.project import PROJECT_FILE, Project
 
 ADMINS = AuthConfig(
@@ -17,7 +17,7 @@ ADMINS = AuthConfig(
 
 
 def _app(**params):
-    return FlowDashApp(registry={}, store=MemoryDashboardStore(), auth_config=ADMINS, **params)
+    return FlowDashApp(registry={}, store=MemoryAssetStore(), auth_config=ADMINS, **params)
 
 
 @pytest.fixture

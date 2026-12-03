@@ -9,7 +9,7 @@ import panel as pn
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash import FlowDash, MemoryDashboardStore
+from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.registry import build_registry
 from panel_flowdash.util import ReactiveError
 
@@ -42,7 +42,7 @@ def project(tmp_path, monkeypatch):
 
 @pytest.fixture
 def editor(project):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     project.seed_dashboards(store, "demo")
     editor = FlowDash(
         str(EXAMPLE),
@@ -90,20 +90,20 @@ def test_pages_render(project):
 
 
 def test_seeding_is_idempotent(project):
-    assert sorted(project.seed_dashboards(MemoryDashboardStore(), "demo")) == SEEDS
+    assert sorted(project.seed_dashboards(MemoryAssetStore(), "demo")) == SEEDS
     # The store the project defines was seeded when its __init__.py ran.
     assert project.seed_dashboards(project.store, "demo") == []
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     project.seed_dashboards(store, "demo")
-    store.rename_dashboard("demo", "wind-overview", "Renamed")
+    store.rename_asset("demo", "wind-overview", "Renamed")
     assert project.seed_dashboards(store, "demo") == []
-    assert store.load_dashboard("demo", "wind-overview").title == "Renamed"
+    assert store.load_asset("demo", "wind-overview").title == "Renamed"
 
 
-@pytest.mark.parametrize("dashboard_id", SEEDS)
-def test_seeded_dashboard_loads(editor, dashboard_id):
-    data = json.loads((EXAMPLE / "_dashboards" / f"{dashboard_id}.json").read_text())
-    editor.load(dashboard_id)
+@pytest.mark.parametrize("asset_id", SEEDS)
+def test_seeded_dashboard_loads(editor, asset_id):
+    data = json.loads((EXAMPLE / "_dashboards" / f"{asset_id}.json").read_text())
+    editor.load(asset_id)
 
     assert editor._placeholders() == {}
     assert editor._unresolved_edges == []
@@ -160,9 +160,9 @@ def test_quality_gate_failure_propagates_and_recovers(editor):
     assert len(editor.graph.get_state("status").checked) > 100
 
 
-@pytest.mark.parametrize("dashboard_id", SEEDS)
-def test_seeded_cards_do_not_overlap_with_previews(editor, dashboard_id):
-    editor.load(dashboard_id)
+@pytest.mark.parametrize("asset_id", SEEDS)
+def test_seeded_cards_do_not_overlap_with_previews(editor, asset_id):
+    editor.load(asset_id)
     editor._show_node_previews(True)
     boxes = [
         (node["position"]["x"], node["position"]["y"], node["view"].height)

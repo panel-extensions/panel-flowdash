@@ -8,7 +8,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import register
 from panel_flowdash.agent import DashboardOps
-from panel_flowdash.dashboard_store import DashboardItem, DashboardModel
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FILL_HEIGHT, FlowDash, _fills_tile
 
 
@@ -51,11 +51,11 @@ def _editor(**kwargs):
 
 
 def _model(items, tile_layout, **kwargs):
-    return DashboardModel(
-        dashboard_id="d1",
+    return AssetModel(
+        asset_id="d1",
         user_id="alice",
         title="Sized",
-        items=[DashboardItem(instance_id=i, component_id=c) for i, c in items],
+        items=[AssetItem(instance_id=i, component_id=c) for i, c in items],
         tile_layout=tile_layout,
         **kwargs,
     )

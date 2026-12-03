@@ -9,7 +9,7 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.admin import MCPSettings, PermissionEditor
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import Identity, Permission, permission_lockout_reason
@@ -28,7 +28,7 @@ SECRET = "mcp-secret-token-typed-in-browser-987654321"
 
 
 def _serve(page, tmp_path, suffix="/admin/mcp", admin=True, **params):
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     if admin and not (tmp_path / PROJECT_FILE).exists():
         (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
 
@@ -47,7 +47,7 @@ def _serve(page, tmp_path, suffix="/admin/mcp", admin=True, **params):
         "/components": factory,
         "/admin": factory,
         "/admin/[^/]+": factory,
-        "/dash/[^/]+": factory,
+        "/asset/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
 

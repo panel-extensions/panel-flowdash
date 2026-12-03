@@ -12,7 +12,7 @@ pytest.importorskip("playwright")
 
 from playwright.sync_api import expect
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.project import PROJECT_FILE
 
@@ -23,9 +23,7 @@ pytestmark = pytest.mark.ui
 
 def _serve(page, **options):
     def factory():
-        return FlowDashApp(
-            registry={}, store=MemoryDashboardStore(), notifications=False, **options
-        )
+        return FlowDashApp(registry={}, store=MemoryAssetStore(), notifications=False, **options)
 
     serve_component(page, {"/": factory})
 
@@ -67,7 +65,7 @@ def test_admin_theme_generates_the_favicon_from_the_logo(page, tmp_path):
         return FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
         )
@@ -91,7 +89,7 @@ def test_saving_the_theme_updates_the_open_tabs_favicon(page, tmp_path):
         return FlowDashApp(
             registry={},
             project_dir=tmp_path,
-            store=MemoryDashboardStore(),
+            store=MemoryAssetStore(),
             notifications=False,
             include_builtin_components=False,
         )

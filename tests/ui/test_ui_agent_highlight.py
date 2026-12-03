@@ -67,7 +67,7 @@ def test_the_added_node_is_outlined_until_the_next_run(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -92,7 +92,7 @@ def test_leaving_edit_mode_leaves_no_outline_on_the_tiles(page):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)
@@ -194,7 +194,7 @@ def test_the_tile_outline_sits_on_the_tiles_visible_edge(page, preview):
         toolsets=[dashboard_toolset()],
     )
     apps = []
-    _serve_app(page, store, f"/dash/{dash}", apps, agent=agent)
+    _serve_app(page, store, f"/asset/{dash}", apps, agent=agent)
 
     page.get_by_text("note tile").first.wait_for()
     open_assistant(page)

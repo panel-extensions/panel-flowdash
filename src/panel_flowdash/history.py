@@ -44,13 +44,14 @@ from panel_agents import (
 )
 from panel_agents.events import ArtifactPublished, RunError, RunFinished
 
+from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.turns import _agent_source, summarize
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact, ArtifactVersion
 
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.turns import DashboardTurn
+    from panel_flowdash.turns import AssetTurn
 
 logger = logging.getLogger(__name__)
 
@@ -103,9 +104,10 @@ def revision_of(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
 
 
-def artifact_id_for(dashboard_id: str | None) -> str:
+@accepts_dashboard_id
+def artifact_id_for(asset_id: str | None) -> str:
     """Return the id of the document artifact a dashboard's versions are published under."""
-    return f"dashboard:{dashboard_id}" if dashboard_id else "dashboard:unsaved"
+    return f"dashboard:{asset_id}" if asset_id else "dashboard:unsaved"
 
 
 def _value_revision(value: t.Any) -> str | None:
@@ -165,7 +167,7 @@ class _Request:
     """
 
     artifact_id: str
-    dashboard_id: str | None
+    asset_id: str | None
     run_id: str | None
     turn_id: str | None
     start: str | None
@@ -560,7 +562,7 @@ class EditHistory:
         """
         self.flush()
         current = self.editor.dashboard
-        self._dashboard_id = current.dashboard_id if current is not None else None
+        self._dashboard_id = current.asset_id if current is not None else None
         self._baseline = None
         self._head = self._saved = None
         self._opened_revision = current.revision if current is not None else None
@@ -592,9 +594,9 @@ class EditHistory:
         """
         self.flush()
         current = self.editor.dashboard
-        dashboard_id = current.dashboard_id if current is not None else None
-        if dashboard_id != self._dashboard_id:
-            self._move_to(dashboard_id)
+        asset_id = current.asset_id if current is not None else None
+        if asset_id != self._dashboard_id:
+            self._move_to(asset_id)
         self._close_requests()
         if self.active and self.artifact is not None:
             # Saving can rename the dashboard, which its YAML holds.
@@ -634,7 +636,7 @@ class EditHistory:
         ):
             return
         self._append(
-            current.dashboard_id,
+            current.asset_id,
             {
                 "type": SAVED_RECORD,
                 "version_id": artifact.applied_version.metadata.get("version_id"),
@@ -643,9 +645,9 @@ class EditHistory:
             },
         )
 
-    def _move_to(self, dashboard_id: str | None):
+    def _move_to(self, asset_id: str | None):
         old = self.artifact
-        self._dashboard_id = dashboard_id
+        self._dashboard_id = asset_id
         self._baseline = None
         if old is None or not self.active:
             return
@@ -671,9 +673,7 @@ class EditHistory:
             )
         logger.debug("Moved %d versions from %s to %s", len(line), old_id, self.artifact_id)
 
-    def record(
-        self, op: str, args: dict[str, t.Any], label: str | None, turn: DashboardTurn | None
-    ):
+    def record(self, op: str, args: dict[str, t.Any], label: str | None, turn: AssetTurn | None):
         """Record an edit the editor just made, as a new version or as part of the gesture in progress.
 
         Parameters
@@ -759,7 +759,7 @@ class EditHistory:
         op: str,
         args: dict[str, t.Any],
         label: str | None,
-        turn: DashboardTurn | None,
+        turn: AssetTurn | None,
     ):
         """Note an agent's edit in its request, whose edits become one version when it ends.
 
@@ -777,7 +777,7 @@ class EditHistory:
             current = self.editor.dashboard
             request = self._requests[key] = _Request(
                 artifact_id=self.artifact_id,
-                dashboard_id=self._dashboard_id,
+                asset_id=self._dashboard_id,
                 run_id=run_id,
                 turn_id=turn_id,
                 start=applied.metadata.get("version_id") if applied is not None else None,
@@ -1199,16 +1199,16 @@ class EditHistory:
         if artifact_id in self._loaded:
             return
         self._loaded.add(artifact_id)
-        store, dashboard_id = self.editor.store, self._dashboard_id
-        if store is None or dashboard_id is None:
+        store, asset_id = self.editor.store, self._dashboard_id
+        if store is None or asset_id is None:
             return
         try:
-            kept = self._retain(dashboard_id)
+            kept = self._retain(asset_id)
             if (version := format_version(kept)) > FORMAT_VERSION:
                 logger.warning(
                     "The edit history of dashboard %r has format version %s; this FlowDash "
                     "reads up to version %s, so it neither shows nor extends it.",
-                    dashboard_id,
+                    asset_id,
                     version,
                     FORMAT_VERSION,
                 )
@@ -1228,14 +1228,14 @@ class EditHistory:
                 )
                 self._adopt_saved_version(kept, artifact_id)
         except Exception:
-            logger.exception("Could not load the edit history of dashboard %r", dashboard_id)
+            logger.exception("Could not load the edit history of dashboard %r", asset_id)
             kept = []
         else:
             # A history stored before the header existed stays without one: it reads as version 1.
-            self._unheaded[dashboard_id] = not kept
-        self._count_stored(dashboard_id, kept)
+            self._unheaded[asset_id] = not kept
+        self._count_stored(asset_id, kept)
         self._recorders[artifact_id] = HistoryRecorder(
-            self.state, partial(self._write, dashboard_id, artifact_id), artifact_ids=[artifact_id]
+            self.state, partial(self._write, asset_id, artifact_id), artifact_ids=[artifact_id]
         )
 
     def _adopt_saved_version(self, records: list[dict], artifact_id: str):
@@ -1258,7 +1258,7 @@ class EditHistory:
         ):
             self._baseline = None
 
-    def _retain(self, dashboard_id: str) -> list[dict]:
+    def _retain(self, asset_id: str) -> list[dict]:
         """Drop what retention no longer keeps from the stored history, and return the rest."""
         editor = self.editor
 
@@ -1270,16 +1270,16 @@ class EditHistory:
         max_age = editor.history_max_days * 86400 if editor.history_max_days else None
         if not editor.editable:
             # Viewing a dashboard never writes to its store.
-            return retain(editor.store.load_history(dashboard_id))
-        return editor.store.rewrite_history(dashboard_id, retain)
+            return retain(editor.store.load_history(asset_id))
+        return editor.store.rewrite_history(asset_id, retain)
 
-    def _append(self, dashboard_id: str, record: dict[str, t.Any]):
+    def _append(self, asset_id: str, record: dict[str, t.Any]):
         store = self.editor.store
-        if self._unheaded.pop(dashboard_id, False):
-            store.append_history(dashboard_id, {HEADER_KEY: FORMAT_VERSION})
-        store.append_history(dashboard_id, record)
+        if self._unheaded.pop(asset_id, False):
+            store.append_history(asset_id, {HEADER_KEY: FORMAT_VERSION})
+        store.append_history(asset_id, record)
 
-    def _write(self, dashboard_id: str, artifact_id: str, record: dict[str, t.Any]):
+    def _write(self, asset_id: str, artifact_id: str, record: dict[str, t.Any]):
         """Store *record* in the dashboard's history; the sink of the dashboard's recorder."""
         kind = record.get("type")
         if kind is None:
@@ -1290,20 +1290,20 @@ class EditHistory:
             if artifact is None or not isinstance(number, int) or number > len(artifact.versions):
                 return
             record["version_id"] = artifact.versions[number - 1].metadata.get("version_id")
-        self._append(dashboard_id, record)
+        self._append(asset_id, record)
         if kind != "ARTIFACT_PUBLISHED":
             return
-        count, size = self._stored.get(dashboard_id, (0, 0))
-        count, size = self._stored[dashboard_id] = (count + 1, size + _size(record))
+        count, size = self._stored.get(asset_id, (0, 0))
+        count, size = self._stored[asset_id] = (count + 1, size + _size(record))
         limit, max_bytes = self.editor.history_limit, self.editor.history_max_bytes
         if (limit and count > limit + max(limit // 10, 10)) or (
             max_bytes is not None and size > max_bytes + max_bytes // 10
         ):
-            self._count_stored(dashboard_id, self._retain(dashboard_id))
+            self._count_stored(asset_id, self._retain(asset_id))
 
-    def _count_stored(self, dashboard_id: str, records: list[dict[str, t.Any]]):
+    def _count_stored(self, asset_id: str, records: list[dict[str, t.Any]]):
         published = [r for r in records if r.get("type") == "ARTIFACT_PUBLISHED"]
-        self._stored[dashboard_id] = (len(published), sum(map(_size, published)))
+        self._stored[asset_id] = (len(published), sum(map(_size, published)))
 
     def _redact(self, record: dict[str, t.Any], restricts: bool | None = None) -> dict[str, t.Any]:
         """Return a stored version as the editor's user may see it.
@@ -1327,16 +1327,16 @@ class EditHistory:
             dashboard_to_yaml,
             parse_yaml,
         )
-        from panel_flowdash.dashboard_store import DashboardModel
+        from panel_flowdash.asset_store import AssetModel
         from panel_flowdash.editor import export_model
 
         editor = self.editor
         try:
             data = dashboard_from_dict(parse_yaml(value))
-            model = DashboardModel.from_dict(
+            model = AssetModel.from_dict(
                 {
                     **data,
-                    "dashboard_id": self._dashboard_id or "",
+                    "asset_id": self._dashboard_id or "",
                     "user_id": "",
                     "title": data.get("title") or "",
                 }

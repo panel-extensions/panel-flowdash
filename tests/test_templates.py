@@ -11,7 +11,7 @@ import pytest
 import yaml
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash, MemoryDashboardStore, register
+from panel_flowdash import FlowDash, MemoryAssetStore, register
 from panel_flowdash.admin.sections import GENERAL_GROUPS
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.app import FlowDashApp
@@ -124,7 +124,7 @@ COMPONENTS = {
 
 def _editor(**params):
     params.setdefault("authorize_component", lambda entry: entry.app_id != "Data/secret")
-    editor = FlowDash(components=COMPONENTS, store=MemoryDashboardStore(), **params)
+    editor = FlowDash(components=COMPONENTS, store=MemoryAssetStore(), **params)
     editor.ensure_components_loaded()
     return editor
 
@@ -519,7 +519,7 @@ async def app(tmp_path):
     previous = pn.state._location
     pn.state._location = FakeLocation()
     try:
-        instance = FlowDashApp(project_dir=tmp_path, store=MemoryDashboardStore())
+        instance = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         await instance._ensure_components_loaded()
         instance._notified = []
         instance._notify = lambda *args, **kwargs: instance._notified.append(args)
@@ -580,7 +580,7 @@ class TestDialog:
         fields["measure"].value = "revenue"
         fields["trend"].value = "Views/rows"
         assert app._create_from_template("Revenue")
-        model = next(m for m in app.store._all_dashboards() if m.title == "Revenue")
+        model = next(m for m in app.store._all_assets() if m.title == "Revenue")
         components = {item.instance_id: item.component_id for item in model.items}
         assert components["data"] == "Data/sales" and components["trend"] == "Views/rows"
         assert components["breakdown"] == "Text/Markdown"
@@ -614,7 +614,7 @@ class TestDialogRobustness:
         await picker.start_binding()
         app.templates = False
         assert not app._create_from_template("Late")
-        assert not app.store._all_dashboards()
+        assert not app.store._all_assets()
 
     async def test_columns_of_earlier_data_never_count(self, app):
         app._open_create_dialog()
@@ -645,7 +645,7 @@ async def test_the_dialog_refuses_views_that_cannot_show_their_data(app, monkeyp
         await asyncio.sleep(0.05)
     picker._fields["trend"].value = "Views/rows"
     await app._confirm_template("Refused")
-    assert not app.store._all_dashboards()
+    assert not app.store._all_assets()
     assert app._dialog.open
     assert any("watts_per_person" in str(args) for args in app._notified), app._notified
 
@@ -812,8 +812,8 @@ class TestAgentRules:
 
         ops = LiveDashboardOps(app)
 
-        async def open_now(dashboard_id):
-            app._load_dashboard_sync(dashboard_id, edit=True)
+        async def open_now(asset_id):
+            app._load_dashboard_sync(asset_id, edit=True)
 
         monkeypatch.setattr(ops, "open_dashboard_async", open_now)
         deps = FlowDashDeps(ops)

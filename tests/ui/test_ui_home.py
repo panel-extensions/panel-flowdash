@@ -13,14 +13,14 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import DataAction, DataChip, MemoryDashboardStore, register
+from panel_flowdash import DataAction, DataChip, MemoryAssetStore, register
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.dashboard_store import CHAT_KIND
 from panel_flowdash.home import chat_scope
 
 from .util import serve_component
@@ -74,8 +74,8 @@ def _serve(page, store, **params):
 
 
 def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(
         page,
         store,
@@ -101,11 +101,11 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     composer.fill("How many turbines are there?")
     composer.press("Enter")
 
-    wait_until(lambda: urlparse(page.url).path.startswith("/dash/"), page, timeout=10000)
-    (chat,) = store.list_dashboards(resolve_identity().user, CHAT_KIND)
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    (chat,) = store.list_assets(resolve_identity().user, CHAT_KIND)
     assert chat.title == "How many turbines are there?"
-    assert [c.id for c in chat_scope(store._load_any(chat.dashboard_id))] == ["duckdb:turbines"]
-    assert urlparse(page.url).path == f"/dash/{chat.dashboard_id}"
+    assert [c.id for c in chat_scope(store._load_any(chat.asset_id))] == ["duckdb:turbines"]
+    assert urlparse(page.url).path == f"/asset/{chat.asset_id}"
     explore = page.locator(".flowdash-explore")
     expect(explore).to_be_visible()
     expect(explore.get_by_text("How many turbines are there?")).to_be_visible(timeout=10000)
@@ -116,8 +116,8 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
 
 
 def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
@@ -148,7 +148,7 @@ async def _suggest_slowly(chips):
 def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, ledger):
     _serve(
         page,
-        MemoryDashboardStore(),
+        MemoryAssetStore(),
         data_chips=lambda _i: CHIPS,
         suggest_questions=_suggest_slowly,
     )
@@ -174,8 +174,8 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
             release.wait(10)
         return [f"Sync about {chip.label}?" for chip in chips] or ["Sync about everything?"]
 
-    store = MemoryDashboardStore()
-    store.create_dashboard(resolve_identity().user, "Fleet overview")
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
 
     suggestions = page.locator(".flowdash-home-suggestions")

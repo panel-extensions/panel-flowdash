@@ -14,7 +14,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
-from panel_flowdash import MemoryDashboardStore, register
+from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.agent.starters import STARTER_CLASS, STARTERS_CLASS
 from panel_flowdash.app import FlowDashApp
@@ -63,7 +63,7 @@ SHOTS = os.environ.get("FLOWDASH_STARTER_SHOTS")
 def _serve(page, width, scheme, **params):
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": 844 if width == PHONE else 900})
-    store = MemoryDashboardStore()
+    store = MemoryAssetStore()
     agent = Agent(
         scripted(("add_node", {"component": "Test/note"})),
         deps_type=FlowDashDeps,
@@ -83,7 +83,7 @@ def _serve(page, width, scheme, **params):
         apps.append(app)
         return app
 
-    serve_component(page, {"/": factory, "/dash/[^/]+": factory})
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory})
     return store, apps
 
 

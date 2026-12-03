@@ -45,7 +45,7 @@ from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
-from panel_flowdash.dashboard_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
@@ -55,7 +55,7 @@ if t.TYPE_CHECKING:
     from panel_agents import Artifact
 
     from panel_flowdash.editor import FlowDash
-    from panel_flowdash.turns import DashboardTurn
+    from panel_flowdash.turns import AssetTurn
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,7 @@ def _narrow_css() -> str:
 """
 
 
-def _turn_time(turn: DashboardTurn) -> float:
+def _turn_time(turn: AssetTurn) -> float:
     try:
         return datetime.fromisoformat((turn.at or "").replace("Z", "+00:00")).timestamp()
     except ValueError:
@@ -539,7 +539,7 @@ class ExploreFeed(Viewer):
 
     def _dashboard_id(self) -> str | None:
         dashboard = self.editor.dashboard
-        return dashboard.dashboard_id if dashboard is not None else None
+        return dashboard.asset_id if dashboard is not None else None
 
     # ------------------------------------------------------------------
     # The agent session's events
@@ -603,7 +603,7 @@ class ExploreFeed(Viewer):
             return self.explorations.exploration()
         return self.explorations.explorations().get(self._dashboard_id())
 
-    def _asked_here(self, turn: DashboardTurn) -> bool:
+    def _asked_here(self, turn: AssetTurn) -> bool:
         """Whether *turn* is a request asked in the Explore view, in this session or earlier."""
         run = turn.run
         if run is None:
@@ -623,7 +623,7 @@ class ExploreFeed(Viewer):
         editor = self.editor
         turns = [turn for turn in editor.turns if turn.status != "pending"]
         asking = self.runner is not None
-        others: list[DashboardTurn] = []
+        others: list[AssetTurn] = []
         if asking:
             # The dashboard's other turns, from the assistant, by hand or asked here before
             # Explore had its own agent, are kept in a collapsed entry at the top.
@@ -663,11 +663,11 @@ class ExploreFeed(Viewer):
                 run_id=_EARLIER_RUN,
                 timestamp=0.0,
             )
-        dashboard_id = self._dashboard_id()
+        asset_id = self._dashboard_id()
         recorded = {
             run_id: events
             for run_id, events in self._recorded.items()
-            if self._run_dashboards.get(run_id) == dashboard_id
+            if self._run_dashboards.get(run_id) == asset_id
         }
         exploration = self._exploration()
         placed = set()
@@ -759,7 +759,7 @@ class ExploreFeed(Viewer):
 
         Their answers are the chat's stored nodes, rebuilt in its exploration.
         """
-        first: dict[str, DashboardTurn] = {}
+        first: dict[str, AssetTurn] = {}
         for turn in exploration.editor.turns:
             if turn.run is not None and turn.run not in recorded and turn.status != "pending":
                 first.setdefault(turn.run, turn)
@@ -787,7 +787,7 @@ class ExploreFeed(Viewer):
             ev.RunFinished(run_id=_EARLIER_RUN, timestamp=0.0),
         ]
 
-    def _history_run(self, others: list[DashboardTurn], nodes: list[str]) -> list[ev.Event]:
+    def _history_run(self, others: list[AssetTurn], nodes: list[str]) -> list[ev.Event]:
         parts = []
         if others:
             n = len(others)
@@ -805,7 +805,7 @@ class ExploreFeed(Viewer):
             ev.RunFinished(run_id=_EARLIER_RUN, timestamp=0.0),
         ]
 
-    def _turn_text(self, turn: DashboardTurn) -> str:
+    def _turn_text(self, turn: AssetTurn) -> str:
         """Describe an earlier turn for the collapsed history: who, what was asked, what changed."""
         redacted = (
             self.editor.run_redacted(turn.run) if turn.actor == "agent" else self.editor.read_only
@@ -821,7 +821,7 @@ class ExploreFeed(Viewer):
         )
         return "\n\n".join(lines)
 
-    def _projected_run(self, turn: DashboardTurn, run_id: str) -> list[ev.Event]:
+    def _projected_run(self, turn: AssetTurn, run_id: str) -> list[ev.Event]:
         at = _turn_time(turn)
         redacted = (
             self.editor.run_redacted(turn.run) if turn.actor == "agent" else self.editor.read_only
@@ -1383,17 +1383,17 @@ class ExploreFeed(Viewer):
         record = self._answer_record(answer)
         if record is None or record.added_to is None:
             return None
-        return {"dashboard_id": record.added_to}
+        return {"asset_id": record.added_to}
 
-    def _open_added(self, dashboard_id: str) -> str:
-        """Open the dashboard *dashboard_id*, which a chat's answer was added to."""
+    def _open_added(self, asset_id: str) -> str:
+        """Open the dashboard *asset_id*, which a chat's answer was added to."""
         if self._open_dashboard is not None:
-            self._open_dashboard(dashboard_id)
+            self._open_dashboard(asset_id)
         return "Opening the dashboard."
 
-    def _open_copy(self, dashboard_id: str):
+    def _open_copy(self, asset_id: str):
         if self._open_dashboard is not None:
-            self._open_dashboard(dashboard_id)
+            self._open_dashboard(asset_id)
 
     def _after_copy(self):
         self._made_models = None
@@ -1426,9 +1426,7 @@ class ExploreFeed(Viewer):
                 sx={"textTransform": "none"},
                 css_classes=["explore-made-dashboard"],
             )
-            button.on_click(
-                lambda _event, dashboard_id=model.dashboard_id: self._open_copy(dashboard_id)
-            )
+            button.on_click(lambda _event, asset_id=model.asset_id: self._open_copy(asset_id))
             buttons.append(button)
         objects = (
             [

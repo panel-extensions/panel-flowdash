@@ -8,7 +8,7 @@ from panel_agents import ModelChoice
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryDashboardStore
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.assistant import (
     EDITING,
     EXPLORE_INSTRUCTIONS,
@@ -33,7 +33,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture
 def store():
-    return MemoryDashboardStore()
+    return MemoryAssetStore()
 
 
 def answering(text):
@@ -52,9 +52,9 @@ def _adding(name):
 
 
 def _open(store, monkeypatch, **params):
-    model = store.create_dashboard("alice", "Live")
+    model = store.create_asset("alice", "Live")
     app = _app(store, monkeypatch, **params)
-    app._load_dashboard_sync(model.dashboard_id)
+    app._load_dashboard_sync(model.asset_id)
     return app, model
 
 
@@ -145,10 +145,10 @@ async def test_explore_turns_are_told_apart_after_a_reload(store, monkeypatch):
     await session.runner.run("Add a number")
     app._editor.end_turn()
     app._editor.add_component("T/number", instance_id="by_hand")
-    assert session.ops.save() == model.dashboard_id
+    assert session.ops.save() == model.asset_id
 
     again = _app(store, monkeypatch, agent=_adding("drawn"), explore_agent=_exploring("explored"))
-    again._load_dashboard_sync(model.dashboard_id)
+    again._load_dashboard_sync(model.asset_id)
     editor = again._editor
     feed = editor.explore_feed
     feed.shown = True
