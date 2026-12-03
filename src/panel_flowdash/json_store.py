@@ -25,10 +25,12 @@ from panel_flowdash._deprecated import module_getattr, old_names
 from panel_flowdash.asset_store import (
     DASHBOARD_KIND,
     MALFORMED_ERRORS,
+    REPORT_KIND,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
     _decode_revision,
+    blank_report,
     check_revision,
     decode_kind,
     decode_settings,
@@ -414,6 +416,7 @@ class JSONFolderAssetStore(BaseAssetStore):
                 revision=1,
                 kind=kind,
                 permission=initial_permission(user_id, kind),
+                report=blank_report() if kind == REPORT_KIND else None,
             )
             try:
                 self._write(dashboard, exclusive=True)

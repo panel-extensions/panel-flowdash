@@ -60,7 +60,7 @@ class OutputSwitch:
     def output(self) -> str:
         """The output on screen: the report or the dashboard, in the Dataflow tab the one it came from."""
         editor = self.editor
-        if editor.surface == "report":
+        if editor.surface == "report" or editor.is_report:
             return "report"
         return self._edited if self._in_dataflow() else "dashboard"
 
@@ -92,6 +92,8 @@ class OutputSwitch:
 
     def menu_items(self, narrow: bool) -> list[dict]:
         """Return the overflow menu's entries for the outputs the switch has no room for."""
+        if self.editor.is_report:
+            return []
         return [REPORT_ITEM] if narrow and self.output != "report" else []
 
     def show(self, output: str):
@@ -99,8 +101,13 @@ class OutputSwitch:
         self.toggle.value = output
 
     def sync(self):
-        """Show the editor's output in the switch, which is not a choice of the person's."""
+        """Show the editor's output in the switch, which is not a choice of the person's.
+
+        A standalone report has only the one output, so it has no switch.
+        """
         editor = self.editor
+        if self.toggle.visible == editor.is_report:
+            self.toggle.visible = not editor.is_report
         if editor.surface == "report":
             self._edited = "report"
         elif editor.surface == "workspace" and editor.mode != "wiring":

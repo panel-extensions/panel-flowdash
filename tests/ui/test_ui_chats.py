@@ -37,7 +37,7 @@ def _store():
     return store, chat
 
 
-def test_a_chat_shows_under_chats_and_not_on_the_launcher(page):
+def test_a_chat_shows_under_chats_and_on_browse(page):
     store, chat = _store()
     routes = FlowDashApp.build_routes(
         registry=normalize_components(COMPONENTS),
@@ -50,7 +50,9 @@ def test_a_chat_shows_under_chats_and_not_on_the_launcher(page):
 
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
-    expect(cards.get_by_text("Turbine growth", exact=True)).to_have_count(0)
+    expect(cards.locator(".title").get_by_text("Turbine growth", exact=True)).to_be_visible()
+    page.get_by_role("button", name="Dashboards 1").click()
+    expect(cards.locator(".title").get_by_text("Turbine growth", exact=True)).to_have_count(0)
 
     nav = page.get_by_role("navigation")
     nav.get_by_role("button", name="Chats", exact=True).click()

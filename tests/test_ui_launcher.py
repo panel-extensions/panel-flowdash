@@ -5,12 +5,15 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import panel as pn
+import panel_material_ui as pmui
 import param
 import pytest
 
 from panel_flowdash import register
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    REPORT_KIND,
     AssetEdge,
     AssetItem,
     AssetModel,
@@ -396,28 +399,73 @@ class TestLauncher:
         _click(launcher._sort_menu, "Name")
         assert launcher.sort == "name"
 
-    async def test_filters(self, app):
+    async def test_owner_filter(self, app):
         _dashboard(app, "Mine")
         _dashboard(app, "Theirs", owner="maya")
         launcher = app._build_launcher()
         assert sorted(_card_titles(launcher)) == ["Mine", "Theirs"]
-        assert launcher._chips["all"].label == "All 2"
+        assert launcher._owner_menu.label == "Anyone"
 
-        launcher._chips["owned"].clicks += 1
+        _click(launcher._owner_menu, "Me")
         assert launcher.filter == "owned"
         assert _card_titles(launcher) == ["Mine"]
-        assert launcher._chips["owned"].variant == "filled"
+        assert launcher._owner_menu.label == "Me"
+
+        _click(launcher._owner_menu, "Shared with me")
+        assert _card_titles(launcher) == ["Theirs"]
+
+    async def test_kind_chips_count_and_filter_each_kind(self, app):
+        app.chats = True
+        _dashboard(app, "Sales")
+        _dashboard(app, "Board deck", kind=REPORT_KIND)
+        _dashboard(app, "Wind overview", kind=REPORT_KIND)
+        _dashboard(app, "Which state?", kind=CHAT_KIND)
+        _dashboard(app, "Their chat", owner="maya", kind=CHAT_KIND)
+        launcher = app._build_launcher()
+        assert {key: chip.label for key, chip in launcher._chips.items()} == {
+            "all": "All 4",
+            "dashboard": "Dashboards 1",
+            "report": "Reports 2",
+            "chat": "Chats 1",
+        }
+        assert launcher._chips["all"].variant == "filled"
+
+        launcher._chips["report"].clicks += 1
+        assert launcher.kind == "report"
+        assert sorted(_card_titles(launcher)) == ["Board deck", "Wind overview"]
+        assert launcher._chips["report"].variant == "filled"
         assert launcher._chips["all"].variant == "outlined"
 
-        launcher._chips["shared"].clicks += 1
-        assert _card_titles(launcher) == ["Theirs"]
+        launcher._chips["chat"].clicks += 1
+        assert _card_titles(launcher) == ["Which state?"]
+
+    async def test_chats_are_left_out_unless_the_app_lists_them(self, app):
+        _dashboard(app, "Sales")
+        _dashboard(app, "A question", kind=CHAT_KIND)
+        launcher = app._build_launcher()
+        assert _card_titles(launcher) == ["Sales"]
+        assert launcher._chips["all"].label == "All 1"
+        toolbar = launcher._layout[0]
+        assert launcher._chips["chat"] not in list(toolbar)
+        assert launcher._chips["report"] in list(toolbar)
+
+    async def test_search_keeps_titles_with_the_text(self, app):
+        for title in ("Fleet overview", "Turbine health", "Wind overview"):
+            _dashboard(app, title)
+        launcher = app._build_launcher()
+        launcher._search_input._process_events({"value_input": "OVERVIEW"})
+        assert launcher.search == "OVERVIEW"
+        assert sorted(_card_titles(launcher)) == ["Fleet overview", "Wind overview"]
 
     async def test_filter_without_matches_says_so(self, app):
         _dashboard(app, "Mine")
         launcher = app._build_launcher()
         launcher.filter = "shared"
         assert launcher._menus == {}
-        assert "No dashboards match" in launcher._cards[0].object
+        assert "No assets match" in launcher._cards[0].object
+        launcher.filter = "all"
+        launcher.kind = "report"
+        assert launcher._cards[0].object == "No reports yet."
 
     async def test_filter_survives_refresh(self, app):
         _dashboard(app, "Mine")
@@ -430,7 +478,13 @@ class TestLauncher:
         launcher = app._build_launcher()
         launcher._view_toggle.value = "list"
         assert launcher.view_mode == "list"
-        assert '<div class="card row">' in _card_html(launcher)
+        html = _card_html(launcher)
+        assert '<div class="card row">' in html
+        assert ">Dashboard<" in html and ">You<" in html and ">Everyone<" in html
+        head = launcher._cards[0][0]
+        assert "flowdash-browse-list-head" in head.css_classes
+        for column in ("Name", "Kind", "Owner", "Last edited", "Shared with"):
+            assert f"<div>{column}</div>" in head.object
 
     async def test_card_text(self, app):
         _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
@@ -438,8 +492,8 @@ class TestLauncher:
         html = _card_html(app._build_launcher())
         assert "Edited just now by you" in html
         assert "Edited just now by maya" in html
-        assert ">Empty<" in html
-        assert "1 component<" in html
+        assert '<span class="badge">' in html and "Dashboard</span>" in html
+        assert ">MA</span>" in html
 
     async def test_title_is_escaped(self, app):
         _dashboard(app, "<b>Bold</b>")
@@ -554,58 +608,75 @@ class TestLauncher:
         assert "Overview" in html
         assert "Chart" not in html
 
-    async def test_components_section_features_most_used(self, app):
+    async def test_components_are_not_on_browse(self, app):
         _dashboard(app, "One", items=["Analytics/chart"])
-        _dashboard(app, "Two", items=["Analytics/chart", "Analytics/source"])
         launcher = app._build_launcher()
-        components = _section(launcher, "flowdash-launcher-components")
-        heading, grid = components
-        captions = [card[0].object.object for card in grid]
-        assert "Chart" in captions[0] and "Used in 2 dashboards" in captions[0]
-        assert "Source" in captions[1] and "Used in 1 dashboard<" in captions[1]
-        browse = heading[-1]
-        assert browse.label == f"Browse all {len(app._component_entries)}"
-        assert "Select" not in " ".join(captions)
-
-    async def test_restricted_components_are_not_shown(self, app):
-        _dashboard(app, "One", items=["Analytics/chart"])
-        app._can_use_component = lambda entry: entry.title != "Chart"
-        launcher = app._build_launcher()
-        heading, grid = _section(launcher, "flowdash-launcher-components")
-        captions = " ".join(card[0].object.object for card in grid)
-        assert "Chart" not in captions
-        assert heading[-1].label == f"Browse all {len(app._component_entries) - 1}"
-
-    async def test_browse_components_navigates(self, app, location):
-        _dashboard(app, "One")
-        app._load_page_layout = lambda: None
-        heading, _ = _section(app._build_launcher(), "flowdash-launcher-components")
-        heading[-1].clicks += 1
-        assert location.pathname == "/components"
+        assert _section(launcher, "flowdash-launcher-components") is None
 
 
 class TestEmptyState:
     async def test_first_run(self, app):
         launcher = app._build_launcher()
-        (empty,) = [o for o in launcher._layout if "flowdash-launcher-empty" in o.css_classes]
-        texts = " ".join(str(getattr(o, "object", "")) for o in empty)
-        assert "Build your first dashboard" in texts
-        assert "Connect components like Chart and Source" in texts
-        assert "Select" not in texts
-        actions = empty[-1]
-        assert [o.label for o in actions] == [
-            "New dashboard",
-            "Import a file",
-            f"Browse {len(app._component_entries)} components",
-        ]
+        empty = _section(launcher, "flowdash-launcher-empty")
+        assert empty[0].object == "Nothing here yet"
+        steps = empty[2]
+        assert [step[1].label for step in steps] == ["New dashboard", "New report"]
+        assert steps[0][1].variant == "contained"
         assert _section(launcher, "flowdash-launcher-components") is None
         assert _section(launcher, "flowdash-launcher-pages") is not None
+        # The toolbar stays, so New is in the same place before and after.
+        assert "flowdash-browse-toolbar" in launcher._layout[0].css_classes
+
+    async def test_first_run_offers_ask_with_the_ask_home(self, app, location):
+        app.home = "explore"
+        app._load_page_layout = lambda: None
+        launcher = app._build_launcher()
+        steps = _section(launcher, "flowdash-launcher-empty")[2]
+        assert [step[1].label for step in steps] == ["Go to Ask", "New dashboard", "New report"]
+        steps[0][1].clicks += 1
+        assert app._home_choice() == "ask"
+
+    async def test_first_run_lists_the_templates(self, app):
+        launcher = app._build_launcher()
+        empty = _section(launcher, "flowdash-launcher-empty")
+        assert empty[3].object == "Or start from a template"
+        cards = list(empty[4])
+        assert cards and all("flowdash-template-card" in c.css_classes for c in cards)
+        cards[0][0].clicks += 1
+        assert app._dialog.open is True
+        assert app._template_picker.visible is True
+        assert app._template_picker.template is not None
 
     async def test_new_dashboard_opens_create_dialog(self, app):
         launcher = app._build_launcher()
-        launcher._new_button.clicks += 1
+        _click(launcher._new_menu, "Dashboard")
         assert app._dialog.open is True
+        assert app._dialog.title == "Create dashboard"
         assert app._dialog_context == {"action": "create"}
+        assert app._template_picker.visible is False
+
+    async def test_new_report_opens_create_dialog(self, app):
+        launcher = app._build_launcher()
+        _click(launcher._new_menu, "Report")
+        assert app._dialog.open is True
+        assert app._dialog.title == "Create report"
+        assert app._dialog_context == {"action": "create", "kind": "report"}
+        assert app._template_picker.visible is False
+
+    async def test_new_menu(self, app):
+        launcher = app._build_launcher()
+        assert _labels(launcher._new_menu.items) == [
+            "Dashboard",
+            "Report",
+            "---",
+            "From a template",
+            "Import a file",
+        ]
+        _click(launcher._new_menu, "From a template")
+        assert app._dialog.open is True
+        assert app._template_picker.visible is True
+        _click(launcher._new_menu, "Import a file")
+        assert launcher._import_dialog.open is True
 
     async def test_first_dashboard_replaces_empty_state(self, app):
         launcher = app._build_launcher()
@@ -722,7 +793,7 @@ class TestImport:
 
 def _card_html(launcher):
     cards = launcher._cards[0]
-    return "".join(card[0].object.object for card in cards)
+    return "".join(card[0].object.object for card in cards if isinstance(card, pmui.Paper))
 
 
 def _section(launcher, css_class):

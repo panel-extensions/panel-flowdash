@@ -41,6 +41,7 @@ from panel_flowdash.ai import UsageLedger, ledger_for
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    REPORT_KIND,
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
@@ -109,6 +110,7 @@ from panel_flowdash.ui.launcher import (
     send_download,
     unique_title,
 )
+from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
 from panel_flowdash.ui.shell import (
     DASHBOARD_EDIT_HEADER_SX,
@@ -858,6 +860,7 @@ class FlowDashApp(Viewer):
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
+        self._editor._dashboard_bar.on_standalone_report = self._make_standalone_report
         self._editor.show_in_editor = self._show_in_editor
         self._editor.param.watch(self._on_fullscreen, "fullscreen")
         self._preset_tasks: set[asyncio.Task] = set()
@@ -887,6 +890,8 @@ class FlowDashApp(Viewer):
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
         self._chat_list: ChatList | None = None
+        # Browse with only reports, the Reports section's page, one per session.
+        self._reports_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
         # Home with `home="explore"`, one per session, and the question a chat
@@ -1598,6 +1603,7 @@ class FlowDashApp(Viewer):
         by_id: dict[str, SidebarSection] = {}
         if self._include_dashboards_section:
             by_id[self._dashboards_section.id] = self._dashboards_section
+            by_id[REPORTS_SECTION_ID] = reports_section()
         if self.chats:
             by_id[CHATS_SECTION_ID] = chats_section()
         for section in sections:
@@ -2010,6 +2016,19 @@ class FlowDashApp(Viewer):
 
     def _is_chat(self, asset_id: str) -> bool:
         return self._kind_of(asset_id) == CHAT_KIND
+
+    def _reports_page(self, subpath: str = ""):
+        """Build the ``/reports`` page: Browse with only reports listed. Paths below it do not exist."""
+        if subpath.strip("/"):
+            return page_not_found(
+                f"/{REPORTS_ROUTE}/{subpath.strip('/')}",
+                on_home=partial(self._request_navigation, "/"),
+            )
+        if self._reports_launcher is None:
+            self._reports_launcher = Launcher(app=self, kind=REPORT_KIND)
+        else:
+            self._reports_launcher.refresh()
+        return self._reports_launcher
 
     def _chats_page(self) -> ChatList:
         """Build the ``/chats`` page, refreshed when a chat is renamed or deleted."""
@@ -2616,6 +2635,63 @@ class FlowDashApp(Viewer):
             self._start_asking("blank")
         return True
 
+    def _create_new_report(self, title: str) -> bool:
+        """Create a blank report and open it for editing, returning whether it was created."""
+        title = title.strip()
+        if not title:
+            self._notify("warning", "Report title cannot be empty.", duration=3000)
+            return False
+        try:
+            report = self.store.create_asset(self._user_id, title, kind=REPORT_KIND)
+        except Exception as exc:
+            self._show_dialog_name_error(self._notify_store_failure("create", exc))
+            return False
+        self._refresh_sidebar_dashboards()
+        self._notify("success", f'Created new report "{report.title}".', duration=3000)
+        self._edit_dashboard(report.asset_id)
+        return True
+
+    def _make_standalone_report(self) -> AssetModel | None:
+        """Make the open dashboard's report a report of its own, open it and return it.
+
+        The new report clones only the nodes the report uses and those
+        upstream of them (see :mod:`panel_flowdash.standalone_report`), is
+        owned by the current user and links back to the dashboard.
+        """
+        from panel_flowdash.report import report_blocks
+        from panel_flowdash.standalone_report import standalone_report
+
+        current = self._current_dashboard
+        if current is None or current.kind != DASHBOARD_KIND:
+            return None
+        source = self._copyable_dashboard(current.asset_id)
+        if source is None:
+            return None
+        resolved = report_blocks(self._editor)
+        title = unique_title(self.store, self._user_id, resolved.title, REPORT_KIND)
+        try:
+            created = self.store.create_asset(self._user_id, title, kind=REPORT_KIND)
+            model = standalone_report(
+                source,
+                resolved.blocks,
+                asset_id=created.asset_id,
+                user_id=created.user_id,
+                title=created.title,
+            )
+            model.revision = created.revision
+            try:
+                self.store.save_asset(model)
+            except Exception:
+                self.store.delete_asset(created.user_id, created.asset_id)
+                raise
+        except Exception as exc:
+            self._notify_store_failure("create", exc)
+            return None
+        self._refresh_sidebar_dashboards()
+        self._notify("success", f'Created the report "{model.title}".', duration=3000)
+        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
+        return model
+
     def _start_asking(self, origin: str, template: str | None = None):
         """Turn Ask on for a new dashboard, opening the assistant with questions to start from.
 
@@ -2740,8 +2816,11 @@ class FlowDashApp(Viewer):
             self._shell.refresh("dashboards")
             if self.chats:
                 self._shell.refresh(CHATS_SECTION_ID)
+            self._shell.refresh(REPORTS_SECTION_ID)
         if self._chat_list is not None:
             self._chat_list.refresh()
+        if self._reports_launcher is not None:
+            self._reports_launcher.refresh()
         self._editor._dashboard_bar.sync()
         if self._launcher is not None and self._on_launcher():
             self._launcher.refresh()
@@ -2786,6 +2865,19 @@ class FlowDashApp(Viewer):
         except OSError:
             choice = None
         return choice if choice in (HOME_ASK, HOME_BROWSE) else HOME_ASK
+
+    def _show_ask_home(self):
+        """Show Home's Ask view, remembered as the view the person lands on."""
+        self._remember_home_choice(HOME_ASK)
+        home = self._home_page
+        if (
+            home is not None
+            and pn.state.location is not None
+            and pn.state.location.pathname == "/"
+        ):
+            home.choice = HOME_ASK
+        else:
+            self._request_navigation("/")
 
     def _remember_home_choice(self, choice: str):
         """Remember *choice*, ``"ask"`` or ``"browse"``, as the Home page the person lands on."""
@@ -3326,7 +3418,7 @@ class FlowDashApp(Viewer):
         except PermissionError as exc:
             self._notify("error", f"Could not import {filename}: {error_text(exc)}", duration=8000)
             return None
-        title = unique_title(self.store, self._user_id, parsed.title)
+        title = unique_title(self.store, self._user_id, parsed.title, parsed.kind)
         try:
             model = copy_dashboard(self.store, parsed, self._user_id, title)
         except Exception as exc:
@@ -3364,10 +3456,10 @@ class FlowDashApp(Viewer):
 
     @staticmethod
     def _dialog_target(action: str, asset_id: str, kind: str) -> dict:
-        """Return the dialog context for *action* on *asset_id*; a chat's says so."""
+        """Return the dialog context for *action* on *asset_id*; a chat's or a report's says so."""
         context = {"action": action, "asset_id": asset_id}
-        if kind == CHAT_KIND:
-            context["kind"] = CHAT_KIND
+        if kind != DASHBOARD_KIND:
+            context["kind"] = kind
         return context
 
     @pn.io.hold()
@@ -3418,12 +3510,23 @@ class FlowDashApp(Viewer):
             self._on_dashboard_action(action, asset_id, item.get("label", ""))
 
     @pn.io.hold()
-    def _open_create_dialog(self):
-        templates = self._offered_templates()
-        self._reset_dialog({"action": "create"}, "")
-        self._template_picker.reset(templates)
-        self._template_picker.visible = bool(templates)
-        self._dialog.title = "Create dashboard"
+    def _open_create_dialog(
+        self, kind: str = DASHBOARD_KIND, templates: bool = True, template: str | None = None
+    ):
+        """Ask for the name of a new dashboard, or a new report with *kind* ``"report"``.
+
+        A dashboard may start from one of the offered templates, *template*
+        picked first if given; pass *templates* False to start it blank. A
+        report always starts blank.
+        """
+        report = kind == REPORT_KIND
+        offered = [] if report else self._offered_templates()
+        self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
+        self._template_picker.reset(offered)
+        self._template_picker.visible = bool(offered) and (templates or template is not None)
+        if template is not None:
+            self._template_picker.pick(template)
+        self._dialog.title = "Create report" if report else "Create dashboard"
         self._dialog.open = True
         self._nav_drawer.open = False
 
@@ -3587,11 +3690,12 @@ class FlowDashApp(Viewer):
         title = title.strip()
         if not title:
             return "Name cannot be empty."
-        if self._dialog_context.get("kind") == CHAT_KIND:
+        kind = self._dialog_context.get("kind", DASHBOARD_KIND)
+        if kind == CHAT_KIND:
             return None
         exclude_id = self._dialog_context.get("asset_id")
-        if self.store.title_exists(self._user_id, title, exclude_id=exclude_id):
-            return "A dashboard with this name already exists."
+        if self.store.title_exists(self._user_id, title, exclude_id=exclude_id, kind=kind):
+            return f"A {kind} with this name already exists."
         return None
 
     def _dialog_valid(self) -> bool:
@@ -3642,7 +3746,9 @@ class FlowDashApp(Viewer):
             return
         done = False
         did = ctx.get("asset_id", "")
-        if action == "create":
+        if action == "create" and ctx.get("kind") == REPORT_KIND:
+            done = self._create_new_report(name)
+        elif action == "create":
             done = self._request_new_dashboard(name)
         elif action == "rename":
             done = name.strip() == self._dialog_subject or (
@@ -4193,6 +4299,8 @@ class FlowDashApp(Viewer):
         }
         if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
             section_list.append(chats_section())
+        if not any(s.id == REPORTS_SECTION_ID for s in section_list):
+            section_list.append(reports_section())
         for section in section_list:
             if section.route:
                 prefix = f"/{section.route}"

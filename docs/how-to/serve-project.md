@@ -673,6 +673,17 @@ private to their owner and never shared, see
 [Chats](persist-dashboards.md#chats). The section is off by default, so plain
 FlowDash shows no Chats entry.
 
+A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
+in the rail. It lists the [reports](persist-dashboards.md#reports) the person
+may open, by title, offers New report, and `/reports` shows Browse with only
+reports listed. A report opens at `/asset/<id>` on the report editor.
+
+Browse lists every asset the person may open, dashboards, reports and (with
+chats on) their chats, with a kind filter showing how many there are of each,
+an owner filter (Anyone, Me, Shared with me), a search, the sort, grid or list
+and **New**: a blank dashboard, a blank report, a dashboard from a template, or
+an imported file. An empty project shows its first steps and the templates.
+
 Section items are cached per refresh so navigation does not re-query on every
 route change. Call `app.refresh_sections(section_id=None)` (or `ctx.refresh()`)
 after mutating items; items also re-fetch automatically when a section's rail

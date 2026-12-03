@@ -309,6 +309,30 @@ store must save and load `kind` too. As a fallback a new chat starts with a
 permission allowing only its owner, so a store that drops `kind` still keeps
 the chat to its owner, though it then lists it as one of their dashboards.
 
+### Reports
+
+A standalone report is an `AssetModel` with `kind="report"`: its own graph of
+nodes and its report document (`report`), with no tile layout. It opens on the
+report editor, whose Layout tab edits the document and whose Dataflow tab
+edits the graph. `store.create_asset(user_id, title, kind="report")` creates
+one with an empty document. Reports are shared like dashboards, are listed in
+the rail's Reports section and on Browse, and are left out of dashboard
+listings unless you pass `kind="report"` or `kind=None`.
+
+A dashboard can still carry a report of its own, which shares the dashboard's
+graph. **Make a standalone report**, in the overflow menu while a dashboard's
+report is shown, turns it into a report asset: the new report holds copies of
+only the nodes the report uses (its node, group and turn blocks and the nodes
+its text placeholders read) and every node upstream of them, keeping their
+instance ids, so the document needs no rewriting. From then on it is
+independent of the dashboard, which its `source` attribute names. The same
+clone is available as
+`panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
+
+Every built-in store persists `source`: the SQLite store gains a
+`source_json` column the first time it opens an older database, and the JSON
+stores write the key only when it is set.
+
 ---
 
 ## CRUD operations
@@ -320,7 +344,7 @@ dashboard = store.create_asset(user_id="user1", title="Sales Overview")
 ```
 
 Generates a dashboard ID and persists an empty dashboard. Pass `kind="chat"` to
-create a [chat](#chats) instead.
+create a [chat](#chats) or `kind="report"` for a [report](#reports) instead.
 
 ### Load
 
