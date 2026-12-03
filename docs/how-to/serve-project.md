@@ -211,6 +211,45 @@ The chips picked when asking are stored on the chat (in its settings, under
 and tools read it as `ctx.deps.scope`. FlowDash does not keep the agent to it:
 a host whose tools reach the data does that.
 
+### The chat page
+
+A chat reads as one document: a column 820 pixels wide, centred, with the
+composer pinned at its foot. Above it, the chat's own bar has its title
+(the pencil renames it), how many answers it has and when it was last asked,
+**Make a dashboard** and a menu with Rename, what was made from the chat and
+Delete chat. A chat has none of a dashboard's chrome: no Dashboard | Report
+switch, Edit, Refresh or full screen. On a phone the bar is a back button,
+the title and the menu, which then also offers Make a dashboard.
+
+Each question is a bubble with its time, and follow-ups stack below it as
+turns, with a divider between them. A new question moves to the top of the
+view and its answer fills in below it. At desktop width, **In this chat**
+lists the answers to the right of the column, marks the one in view, and
+scrolls to the one clicked.
+
+Under each question, "What I did" says in one sentence what the agent did,
+from its tool calls ("Looked at turbines · drew a chart · 2.1 s"). Opened, it
+lists one row per step in plain words, with what the step touched and its
+time, and the model and the number of model calls at its foot, with **Show
+model calls** (tokens and cost per call) and **Open the trace**. Tokens and
+cost are not shown under answers otherwise. While an answer is made, the steps
+show live with the time so far, a dashed placeholder marks where the answer
+will land, and the send button is a Stop button; a question typed meanwhile
+waits and is asked once the answer is done. "What I did" opens itself when a
+step failed and says, in the error colour, whether it was fixed. A run that
+stopped with an error says whether anything in the chat changed and offers
+**Retry**, **Retry with another model** and **Show details**.
+
+The composer has the chat's scope as a chip, with the `data_chips` hook's
+chips to add and the ones in the scope to take out. Hosts describe their own
+tools' steps with `panel_flowdash.agent.register_step_text`, and show a
+notice under an answer with `register_chat_notice`, for example that the
+data asked about is outside the chat's scope, with **Add … to this chat**
+(`add_to_scope`, which also points out the scope chip) and **Ask in a new
+chat** (`new_chat`). Other notice actions go to a handler registered with
+`register_notice_action`. The steps of an earlier session's answers are not
+stored, so a reopened chat shows its questions and answers without them.
+
 ### From a chat to dashboards and reports
 
 A chat's answers are not on any dashboard or report until someone adds them.
@@ -225,7 +264,7 @@ target is saved at once. On a dashboard the answer gets a tile; on a report
 it gets a block at the end of the report document. The card then offers
 **Open dashboard** or **Open report**.
 
-**Make a dashboard or report**, at the top of a chat, picks some of its
+**Make a dashboard**, at the top of a chat, picks some of its
 answers (those already added somewhere, else all) and makes one new
 dashboard or report from them, titled from the chat. A dashboard is laid out
 like the assistant lays out a dashboard; a report shows a block per answer,

@@ -941,7 +941,7 @@ class AppShell:
                         stylesheets=hide_before_last,
                     )
                 )
-            if last and dashboard:
+            if last and dashboard and not self._on_chat():
                 self.dashboard_switcher.param.update(
                     label=crumb.label,
                     # The full title, should the crumb be truncated.
@@ -963,7 +963,12 @@ class AppShell:
                 sx=(_CURRENT_CRUMB_SX if last else _CRUMB_SX)
                 if crumb.path is not None
                 else {**(_CURRENT_CRUMB_SX if last else _CRUMB_SX), "pointerEvents": "none"},
-                stylesheets=[_SHRINK] if last else hide_before_last,
+                stylesheets=(
+                    # A chat's bar shows its title on a phone, where the top bar has no room.
+                    [_SHRINK, _HIDE_WHEN_NARROW] if last and self._on_chat() else [_SHRINK]
+                )
+                if last
+                else hide_before_last,
                 description=crumb.label if last else None,
             )
             if crumb.path is not None:
@@ -984,7 +989,9 @@ class AppShell:
     def _render_dashboard_slots(self):
         """Seat the dashboard bar's parts in the top bar while a dashboard is shown."""
         bar = self._app._editor._dashboard_bar
-        showing = self._showing_dashboard() and bar.in_header
+        chat = self._showing_dashboard() and self._on_chat()
+        # A chat is read, not edited: its own bar has its title and actions.
+        showing = self._showing_dashboard() and bar.in_header and not chat
         lead, actions = ([bar.lead], [bar.actions]) if showing else ([], [])
         if list(self.dashboard_lead) != lead:
             self.dashboard_lead[:] = lead
@@ -994,7 +1001,8 @@ class AppShell:
             if "compact" in palette.param:
                 palette.compact = showing
         editing = self._app._editor.editable
-        self._app._set_dashboard_header(("edit" if editing else "view") if showing else None)
+        mode = ("edit" if editing else "view") if showing else ("chat" if chat else None)
+        self._app._set_dashboard_header(mode)
 
     def _is_admin_route(self) -> bool:
         route = app_module.ADMIN_ROUTE
