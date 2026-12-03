@@ -30,6 +30,7 @@ from panel_flowdash.admin.permissions import _AVATAR_COLORS, _PERSON_CSS, _initi
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    REPORT_KIND,
     AssetModel,
     AssetStore,
 )
@@ -52,7 +53,12 @@ FILTERS = {
 }
 
 #: The kinds the section's kind filter offers; "all" lists every kind.
-KIND_FILTERS = {"all": "All kinds", DASHBOARD_KIND: "Dashboards", CHAT_KIND: "Chats"}
+KIND_FILTERS = {
+    "all": "All kinds",
+    DASHBOARD_KIND: "Dashboards",
+    REPORT_KIND: "Reports",
+    CHAT_KIND: "Chats",
+}
 
 STALE_DAYS = 90
 
@@ -433,6 +439,8 @@ class AssetsAdmin(Viewer):
         home = self.home_dashboard()
         if model.kind == CHAT_KIND:
             home_chip = chip("Chat", "outlined")
+        elif model.kind == REPORT_KIND:
+            home_chip = chip("Report", "outlined")
         elif home in (model.asset_id, model.title):
             home_chip = chip("Home", "primary")
         else:

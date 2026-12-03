@@ -339,6 +339,36 @@ class DashboardBar(Viewer):
         when leaving edit mode with unsaved changes.""",
     )
 
+    on_standalone_report = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user asks to make the dashboard's
+        report a standalone report. The overflow menu offers it on a
+        dashboard's report in view mode, and only when this is set.""",
+    )
+
+    may_make_standalone_report = param.Callable(
+        default=None,
+        doc="""
+        Called with the open dashboard; "Make a standalone report" is offered
+        only when it returns True. When unset, every dashboard may.""",
+    )
+
+    report_source = param.Callable(
+        default=None,
+        doc="""
+        Called with an opened standalone report; returns the title of the
+        dashboard it was made from, or None to show no link, e.g. when that
+        dashboard is gone or the viewer may not open it.""",
+    )
+
+    on_open_source = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user follows a standalone report's
+        link back to the dashboard it was made from.""",
+    )
+
     layout = param.Selector(
         default="compact",
         objects=["compact", "full"],
@@ -362,6 +392,7 @@ class DashboardBar(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._saved_at: str | None = None
+        self._source_title: str | None = None
 
         self.title = pmui.Typography(
             variant="subtitle1",
@@ -758,7 +789,7 @@ class DashboardBar(Viewer):
             items = [
                 {"label": label, "icon": icon, "action": f"tab:{tab}"}
                 for tab, label, icon in _PHONE_TABS
-                if tab != current
+                if tab != current and not (editor.is_report and tab == "dashboard")
             ]
             if editor.assistant:
                 # The drawer stays closed on the Explore view even while Ask is on.
@@ -773,16 +804,37 @@ class DashboardBar(Viewer):
         items = [
             {"label": label, "icon": icon, "action": f"mode:{mode}"}
             for mode, label, icon in _PHONE_MODES
-            if mode != current and not (mode == "edit" and editor.read_only)
+            if mode != current
+            and not (mode == "edit" and editor.read_only)
+            and not (mode == "view" and editor.is_report)
         ]
         return [*items, _PHONE_REFRESH, _PHONE_FULLSCREEN]
 
     def _menu_items(self) -> list[dict]:
         """Entries of the overflow menu on every screen."""
         editor = self.editor
+        source = (
+            [{"label": f"From {self._source_title}", "icon": "dashboard", "action": "open_source"}]
+            if self._source_title and self.on_open_source is not None and editor.is_report
+            else []
+        )
         if not editor.editable:
-            return [] if editor.read_only else [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
-        items = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+            standalone = (
+                [_STANDALONE_REPORT]
+                if self.on_standalone_report is not None
+                and editor.surface == "report"
+                and not editor.is_report
+                and editor.dashboard is not None
+                and (
+                    self.may_make_standalone_report is None
+                    or self.may_make_standalone_report(editor.dashboard)
+                )
+                else []
+            )
+            if editor.read_only:
+                return [*source, *standalone]
+            return [*source, *standalone, _DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
+        items = [*source, _DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
         if editor._tile_items:
             items += [None, _CLEAR]
         return items
@@ -818,6 +870,10 @@ class DashboardBar(Viewer):
             self.editor._clear_dialog.open = True
         elif action == "settings":
             self.editor._settings_view.show("general")
+        elif action == "standalone_report" and self.on_standalone_report is not None:
+            self.on_standalone_report()
+        elif action == "open_source" and self.on_open_source is not None:
+            self.on_open_source()
 
     # ------------------------------------------------------------------
     # State
@@ -980,6 +1036,12 @@ class DashboardBar(Viewer):
 
     def _on_dashboard_changed(self, _event):
         self._saved_at = None
+        editor = self.editor
+        self._source_title = (
+            self.report_source(editor.dashboard)
+            if editor.is_report and self.report_source is not None
+            else None
+        )
         self.sync()
 
     def _on_saved(self, _event):
@@ -1151,6 +1213,11 @@ _DOWNLOAD = {"label": "Download", "icon": "download", "action": "download"}
 _DOWNLOAD_YAML = {"label": "Download as YAML", "icon": "data_object", "action": "download_yaml"}
 _IMPORT = {"label": "Import file", "icon": "upload_file", "action": "import"}
 _SETTINGS = {"label": "Settings", "icon": "tune", "action": "settings"}
+_STANDALONE_REPORT = {
+    "label": "Make a standalone report",
+    "icon": "note_add",
+    "action": "standalone_report",
+}
 # The entries standing in for the top bar's actions on phones.
 _PHONE_MODES = [
     ("explore", "Ask", "forum"),

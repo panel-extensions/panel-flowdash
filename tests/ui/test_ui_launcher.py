@@ -151,10 +151,12 @@ def test_filters_and_sort(page, tmp_path):
     page.get_by_role("menuitem", name="Name").click()
     expect(titles).to_have_text(["Alpha", "beta", "gamma"])
 
-    page.get_by_role("button", name="Owned by me").click()
+    page.get_by_role("button", name="Anyone").click()
+    page.get_by_role("menuitem", name="Me", exact=True).click()
     expect(titles).to_have_text(["beta", "gamma"])
 
-    page.get_by_role("button", name="Shared with me").click()
+    page.get_by_role("button", name="Me", exact=True).click()
+    page.get_by_role("menuitem", name="Shared with me").click()
     expect(titles).to_have_text(["Alpha"])
     expect(page.get_by_text("Edited 1 minute ago by maya")).to_be_visible()
 
@@ -183,9 +185,9 @@ def test_filter_chips_line_up(page, tmp_path):
     assert abs(icon["y"] + icon["height"] / 2 - centres[0]) <= 1
 
     # Selecting another chip moves the check without shifting any chip.
-    page.locator(".MuiChip-root").filter(has_text="Owned by me").click()
+    page.locator(".MuiChip-root").filter(has_text="Reports 0").click()
     expect(
-        page.locator(".MuiChip-root").filter(has_text="Owned by me").locator(".MuiChip-icon")
+        page.locator(".MuiChip-root").filter(has_text="Reports 0").locator(".MuiChip-icon")
     ).to_be_visible()
     wait_until(lambda: [box for box, _ in _chip_boxes(page)] == list(chips), page)
 
@@ -213,12 +215,13 @@ def test_long_title_does_not_reach_the_menu(page, tmp_path):
 def test_empty_state(page, tmp_path):
     _serve(page, tmp_path)
 
-    expect(page.get_by_text("Build your first dashboard")).to_be_visible()
-    expect(page.get_by_role("button", name=re.compile(r"^Browse \d+ components$"))).to_be_visible()
+    expect(page.get_by_text("Nothing here yet")).to_be_visible()
+    expect(page.get_by_text("Or start from a template")).to_be_visible()
 
     page.get_by_role("button", name="New dashboard").click()
 
     expect(page.get_by_role("dialog")).to_be_visible()
+    expect(page.get_by_role("dialog")).to_contain_text("Create dashboard")
 
 
 def test_import_a_file(page, tmp_path):
@@ -231,6 +234,9 @@ def test_import_a_file(page, tmp_path):
     )
     content = json.dumps(export_model(model)).encode()
 
+    page.get_by_role("button", name="New", exact=True).click()
+    page.get_by_role("menuitem", name="Import a file").click()
+    expect(page.get_by_role("dialog")).to_contain_text("Import a file")
     page.locator(".flowdash-import input[type=file]").set_input_files(
         {"name": "imported.json", "mimeType": "application/json", "buffer": content}
     )

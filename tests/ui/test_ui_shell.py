@@ -153,7 +153,7 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     page.get_by_role("button", name="Browse", exact=True).first.click()
 
     wait_until(lambda: _path(page) == "/browse", page, timeout=10000)
-    page.get_by_role("button", name="New dashboard").first.wait_for()
+    page.get_by_role("button", name="New", exact=True).wait_for()
     page.get_by_text("Depot").first.wait_for()
     page.get_by_role("button", name="Home", exact=True).first.click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)

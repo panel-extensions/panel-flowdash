@@ -374,7 +374,7 @@ class TestAppShell:
 
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert list(items) == ["home", "dashboards", "components", "pages", "help"]
+        assert list(items) == ["home", "dashboards", "reports", "components", "pages", "help"]
         assert items["components"]["path"] == COMPONENTS_ROUTE
         assert [i["label"] for i in items["pages"]["items"]] == ["Overview"]
         assert items["help"]["href"] == DOCS_URL
@@ -635,7 +635,7 @@ class TestAppModes:
 
 class TestSidebarSections:
     async def test_default_sections_is_only_dashboards_with_same_items(self, app):
-        assert [section.id for section in app.sections] == ["dashboards"]
+        assert [section.id for section in app.sections] == ["dashboards", "reports"]
         dashboards = app.sections[0]
         assert dashboards.label == "Browse"
         assert dashboards.icon == "space_dashboard"

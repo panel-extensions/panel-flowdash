@@ -69,8 +69,13 @@ def _serve(page, **params):
     return store
 
 
+def _open_from_a_template(page):
+    page.get_by_role("button", name="New", exact=True).click()
+    page.get_by_role("menuitem", name="From a template").click()
+
+
 def _open_dialog(page):
-    page.get_by_role("button", name="New dashboard").first.click()
+    _open_from_a_template(page)
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_text("Create dashboard")).to_be_visible()
     return dialog
@@ -228,7 +233,7 @@ def test_escape_on_the_slot_step_then_reopen(page):
     dialog.get_by_role("button", name="Back", exact=True).focus()
     page.keyboard.press("Escape")
     expect(page.get_by_role("dialog")).to_have_count(0)
-    page.get_by_role("button", name="New dashboard").first.click()
+    _open_from_a_template(page)
     dialog = page.get_by_role("dialog")
     expect(dialog.get_by_role("heading", name="Create dashboard", exact=True)).to_be_visible()
     expect(dialog.get_by_role("radio", name=re.compile("^Blank"))).to_have_attribute(
@@ -238,6 +243,9 @@ def test_escape_on_the_slot_step_then_reopen(page):
 
 def test_templates_turned_off_show_only_the_name(page):
     _serve(page, templates=False)
-    dialog = _open_dialog(page)
+    page.get_by_role("button", name="New", exact=True).click()
+    expect(page.get_by_role("menuitem", name="From a template")).to_have_count(0)
+    page.get_by_role("menuitem", name="Dashboard").click()
+    dialog = page.get_by_role("dialog")
     expect(dialog.get_by_label("Name", exact=True)).to_be_visible()
     expect(dialog.get_by_text("KPI overview", exact=True)).to_have_count(0)

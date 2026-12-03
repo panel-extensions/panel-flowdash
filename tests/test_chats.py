@@ -72,7 +72,7 @@ class TestModel:
     def test_an_unknown_kind_is_refused(self):
         with pytest.raises(ValueError, match="kind"):
             AssetModel.from_dict(
-                {"asset_id": "x", "user_id": "ana", "title": "X", "kind": "report"}
+                {"asset_id": "x", "user_id": "ana", "title": "X", "kind": "slides"}
             )
 
 
@@ -197,7 +197,7 @@ class TestYAML:
 
     def test_an_unknown_kind_is_refused(self):
         with pytest.raises(DashboardYAMLError, match="kind"):
-            dashboard_from_dict({"flowdash": 1, "kind": "report"})
+            dashboard_from_dict({"flowdash": 1, "kind": "slides"})
 
     def test_a_chat_file_dropped_on_the_launcher_becomes_a_dashboard(self):
         chat = AssetModel(asset_id="c", user_id="ana", title="Q", kind=CHAT_KIND)

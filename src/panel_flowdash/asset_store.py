@@ -77,7 +77,13 @@ def decode_settings(value: Any) -> dict[str, Any]:
 
 DASHBOARD_KIND = "dashboard"
 CHAT_KIND = "chat"
-KINDS = (DASHBOARD_KIND, CHAT_KIND)
+REPORT_KIND = "report"
+KINDS = (DASHBOARD_KIND, CHAT_KIND, REPORT_KIND)
+
+
+def blank_report() -> dict[str, Any]:
+    """Return the document a new report starts with: no blocks."""
+    return {"blocks": []}
 
 
 def decode_kind(value: Any) -> str:
@@ -87,6 +93,11 @@ def decode_kind(value: Any) -> str:
     if value not in KINDS:
         raise ValueError(f"kind must be one of {KINDS}, not {value!r}")
     return value
+
+
+def decode_source(value: Any) -> str | None:
+    """Return a stored source asset id, or None when it is missing or not a string."""
+    return value if isinstance(value, str) and value else None
 
 
 def _of_kind(models: list[AssetModel], kind: str | None) -> list[AssetModel]:
@@ -305,9 +316,13 @@ class AssetModel:
     # When the store last wrote the dashboard (UTC), filled in by the store on
     # load. Not part of the dashboard's content, so not serialized or compared.
     updated_at: datetime | None = field(default=None, compare=False)
-    # DASHBOARD_KIND, or CHAT_KIND for a chat: kept out of dashboard listings
-    # and private to its owner, see `may_view`.
+    # DASHBOARD_KIND, CHAT_KIND for a chat (kept out of dashboard listings and
+    # private to its owner, see `may_view`) or REPORT_KIND for a standalone
+    # report, which is its graph and its report document, with no tile layout.
     kind: str = DASHBOARD_KIND
+    # The asset this one was made from, e.g. the dashboard a standalone report
+    # was cloned from; a link back only, nothing is shared with it.
+    source: str | None = None
 
     @property
     def dashboard_id(self) -> str:
@@ -351,6 +366,8 @@ class AssetModel:
             data["filters"] = copy.deepcopy(self.filters)
         if self.kind != DASHBOARD_KIND:
             data["kind"] = self.kind
+        if self.source is not None:
+            data["source"] = self.source
         return data
 
     @classmethod
@@ -383,6 +400,7 @@ class AssetModel:
             filters=decode_filters(data.get("filters")),
             revision=_decode_revision(data.get("revision")),
             kind=decode_kind(data.get("kind")),
+            source=decode_source(data.get("source")),
         )
 
 
@@ -566,8 +584,8 @@ class BaseAssetStore(ABC):
     def all_assets(self, kind: str | None = None) -> list[AssetModel]:
         """Every stored dashboard regardless of owner, most recently updated first.
 
-        *kind* keeps only dashboards of that kind (``"dashboard"`` or
-        ``"chat"``); ``None`` keeps both. No access check is applied: use
+        *kind* keeps only assets of that kind (``"dashboard"``, ``"report"``
+        or ``"chat"``); ``None`` keeps every kind. No access check is applied: use
         :meth:`list_accessible` for what a user may open. Some stores hand out
         shared, cached models, so copy one (or load it with
         :meth:`load_asset`) before changing it. Custom stores implement
@@ -578,7 +596,8 @@ class BaseAssetStore(ABC):
     def list_assets(self, user_id: str, kind: str | None = DASHBOARD_KIND) -> list[AssetModel]:
         """Dashboards of *kind* owned by *user_id*, most recently updated first.
 
-        Pass ``kind="chat"`` for the user's chats, or ``None`` for both kinds.
+        Pass ``kind="chat"`` for the user's chats, ``kind="report"`` for their
+        reports, or ``None`` for every kind.
         """
         return [m for m in self.all_assets(kind) if m.user_id == user_id]
 
@@ -595,13 +614,19 @@ class BaseAssetStore(ABC):
         )
 
     def create_asset(self, user_id: str, title: str, kind: str = DASHBOARD_KIND) -> AssetModel:
-        """Create, persist and return a new empty dashboard (or chat, with *kind*)."""
+        """Create, persist and return a new empty dashboard (or chat or report, with *kind*).
+
+        A report starts with an empty document, so it never reads as the
+        report a dashboard derives from its tiles.
+        """
+        kind = decode_kind(kind)
         dashboard = AssetModel(
             asset_id=uuid.uuid4().hex[:12],
             user_id=user_id,
             title=title,
-            kind=decode_kind(kind),
+            kind=kind,
             permission=initial_permission(user_id, kind),
+            report=blank_report() if kind == REPORT_KIND else None,
         )
         self.save_asset(dashboard)
         return dashboard
@@ -1022,6 +1047,7 @@ class AssetStore(BaseAssetStore):
                 ("report_json", "'null'"),
                 ("filters_json", "'[]'"),
                 ("kind", "'dashboard'"),
+                ("source_json", "'null'"),
             ]
             for col, default in migrations:
                 try:
@@ -1218,6 +1244,7 @@ class AssetStore(BaseAssetStore):
             "report_json": json.dumps(dashboard.report),
             "filters_json": json.dumps(dashboard.filters),
             "kind": dashboard.kind,
+            "source_json": json.dumps(dashboard.source),
         }
         with self._get_conn() as conn:
             # Writing first takes the database's write lock, so the revision
@@ -1326,7 +1353,15 @@ class AssetStore(BaseAssetStore):
             revision=row["revision"] if "revision" in keys else 0,
             updated_at=_parse_sqlite_time(row["updated_at"]),
             kind=decode_kind(row["kind"]) if "kind" in keys else DASHBOARD_KIND,
+            source=self._row_source(row) if "source_json" in keys else None,
         )
+
+    @staticmethod
+    def _row_source(row: sqlite3.Row) -> str | None:
+        try:
+            return decode_source(json.loads(row["source_json"]))
+        except ValueError:
+            return None
 
     def _row_settings(self, row: sqlite3.Row) -> dict[str, Any]:
         """Decode a row's settings, or log (once per revision) and drop them if malformed."""

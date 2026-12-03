@@ -46,6 +46,7 @@ from panel_flowdash import auto_layout
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    REPORT_KIND,
     AssetConflictError,
     AssetEdge,
     AssetItem,
@@ -4687,6 +4688,24 @@ class FlowDash(Viewer):
             self._report_view = ReportView(editor=self)
         return self._report_view
 
+    @property
+    def is_report(self) -> bool:
+        """Whether the loaded asset is a standalone report, which has no tile grid."""
+        return self.dashboard is not None and self.dashboard.kind == REPORT_KIND
+
+    @param.depends("dashboard", "surface", "mode", "editable", watch=True)
+    def _keep_report_surface(self):
+        """Show a report's document in place of the tile grid it does not have.
+
+        The canvas of the Dataflow tab stays reachable in edit mode.
+        """
+        if (
+            self.is_report
+            and self.surface == "workspace"
+            and not (self.editable and self.mode == "wiring")
+        ):
+            self.surface = "report"
+
     @param.depends("explore", watch=True)
     def _explore_to_surface(self):
         if self.explore:
@@ -8742,6 +8761,7 @@ class FlowDash(Viewer):
             model.permission = current.permission
             model.revision = current.revision
             model.kind = current.kind
+            model.source = current.source
         # Keys this editor has no parameter for stay, so saving does not erase
         # settings an application with a richer `settings_class` stored.
         stored = current.settings if current else {}
@@ -8805,6 +8825,9 @@ class FlowDash(Viewer):
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
+        if model.kind == REPORT_KIND:
+            # A report has no tile grid, so it keeps no layout for one.
+            return model
         # Read the layout through `layout` and the pending-config fields so that
         # saving from wiring mode, where the grid is off screen, cannot clobber a
         # layout that was loaded from storage but never rendered.
