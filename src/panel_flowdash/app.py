@@ -30,6 +30,7 @@ from panel_flowdash.admin.access import (
 from panel_flowdash.admin.assets import OLD_SECTION_NAMES
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage
 from panel_flowdash.admin.sections import (
+    AI_SECTION,
     FontLoader,
     claim_admin,
     font_href,
@@ -88,7 +89,7 @@ from panel_flowdash.registry import RegistryEntry, build_registry
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
-from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList, chats_section
+from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList, chats_section, own_chats
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
 from panel_flowdash.ui.dashboard_bar import (
@@ -372,7 +373,9 @@ class FlowDashApp(Viewer):
         doc="""
         Suggests questions on the Ask home: called with the list of
         :class:`~panel_flowdash.home.DataChip` picked (empty when none is),
-        it returns a few questions, or an awaitable of them. Called again
+        it returns a few questions, or an awaitable of them. A question is a
+        string, or a mapping with its ``text``, the ``columns`` it uses
+        (shown below it) and an optional Material ``icon``. Called again
         whenever the chips picked change. A coroutine function is awaited
         on the session's event loop and a plain function runs on a worker
         thread, so neither blocks the page; only the newest call's
@@ -382,6 +385,20 @@ class FlowDashApp(Viewer):
         it ``async`` to run on the event loop instead), and the awaitable
         it returns must be a coroutine, not a future bound to a loop.
         None suggests nothing.""",
+    )
+
+    data_overview = param.Callable(
+        default=None,
+        doc="""
+        Describes the project's data in the Ask home's "Your data" card:
+        called with the session's :class:`~panel_flowdash.auth.Identity`, it
+        returns anything Panel can show, e.g. the sources, their tables and
+        columns, or an awaitable of it. It is called like
+        ``suggest_questions``: a coroutine function is awaited on the
+        session's event loop and a plain function runs on a worker thread,
+        so a slow hook never holds up the page, and the card appears once it
+        answers. None, a hook returning None or a hook that fails leaves the
+        card out. The card is left out at phone width.""",
     )
 
     agent_authorize = param.Callable(
@@ -2336,7 +2353,7 @@ class FlowDashApp(Viewer):
             {
                 "label": "Manage models in Admin",
                 "icon": "tune",
-                "on_click": partial(self._show_admin_section, "ai"),
+                "on_click": partial(self._show_admin_section, AI_SECTION),
             }
         ]
 
@@ -2875,6 +2892,18 @@ class FlowDashApp(Viewer):
         else:
             self._home_page.refresh()
         return self._home_page
+
+    def _can_ask(self) -> bool:
+        """Whether the session has a model to ask questions with on Home and in chats."""
+        return self._editor.explore_feed.runner is not None
+
+    def _chats_offered(self) -> bool:
+        """Whether chats are listed: with a model, to an admin, or to someone with chats to reread.
+
+        Without a model there are no chat features, so someone with no chats
+        and no way to set a model up is not shown Chats at all.
+        """
+        return self._can_ask() or self.is_admin or bool(own_chats(self))
 
     def _home_choice(self) -> str:
         """Return the Home page the session's person chose last, Ask unless they chose Browse."""

@@ -240,9 +240,20 @@ class TestApp:
         assert CHATS_SECTION_ID not in [s.id for s in app.sections]
 
     async def test_the_chats_section_sits_before_dashboards(self, chats_app):
+        chats_app.store.create_asset(chats_app._user_id, "Earlier", kind=CHAT_KIND)
+        chats_app._shell.refresh(CHATS_SECTION_ID)
         assert [s.id for s in chats_app.sections][:2] == [CHATS_SECTION_ID, "dashboards"]
         keys = [item["key"] for item in chats_app._shell.rail_items()]
         assert keys[:3] == ["home", CHATS_SECTION_ID, "dashboards"]
+
+    async def test_without_a_model_chats_are_left_out_for_someone_with_none(self, chats_app):
+        assert not chats_app._can_ask() and not chats_app.is_admin
+        keys = [item["key"] for item in chats_app._shell.rail_items()]
+        assert CHATS_SECTION_ID not in keys
+        chats_app._is_admin = True
+        chats_app._shell.refresh(CHATS_SECTION_ID)
+        keys = [item["key"] for item in chats_app._shell.rail_items()]
+        assert CHATS_SECTION_ID in keys
 
     async def test_the_section_lists_own_chats_newest_first_and_no_dashboards(self, chats_app):
         app = chats_app

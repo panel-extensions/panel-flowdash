@@ -65,6 +65,7 @@ def chats_section() -> SidebarSection:
         new_action=SidebarAction("All chats", f"/{CHATS_ROUTE}", icon="list"),
         route=CHATS_ROUTE,
         view=lambda ctx, _path: ctx.app._chats_page(),
+        visible=lambda ctx: ctx.app._chats_offered(),
     )
 
 

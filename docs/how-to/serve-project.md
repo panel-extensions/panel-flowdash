@@ -141,16 +141,16 @@ breadcrumb open. `/dashboards` shows it too, so older links keep working.
 
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
 homepage a place to ask about the project's data. A switch at the top reads
-**Ask | Browse**: Ask shows a composer with the Explore view's model picker,
-the data as chips, suggested questions and the person's recent chats, and
-Browse shows the launcher, which stays at `/browse`. The choice each person
+**Ask | Browse**: Ask shows a composer holding the data as chips and the
+Explore view's model picker, suggested questions as cards, the person's recent
+chats and a "Your data" card, and Browse shows the launcher, which stays at `/browse`. The choice each person
 made last is remembered in the project's usage ledger, so someone who mostly
 browses lands on Browse. Without a project directory the choice is kept only
 while the server runs. `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
-at `/asset/<id>`, where the question is asked. Two hooks fill the page; without
-them it shows no chips and no suggestions:
+at `/asset/<id>`, where the question is asked. Three hooks fill the page; without
+them it shows no chips, no suggestions and no "Your data" card:
 
 ```python
 # my_project/__init__.py
@@ -163,8 +163,13 @@ def data_chips(identity):
             {"id": "csv:prices", "label": "prices"}]
 
 async def suggest_questions(chips):
-    names = [chip.label for chip in chips] or ["turbines"]
-    return [f"How has {names[0]} changed over time?"]
+    return [
+        {"text": "Which manufacturers built the most turbines?", "columns": ["t_manu"]},
+        "How has capacity changed over time?",
+    ]
+
+def data_overview(identity):
+    return "**turbines**: 72,357 rows, 14 columns"
 
 def open_upload(app):
     ...  # e.g. open the host's own upload dialog
@@ -173,10 +178,13 @@ add_data = DataAction("Add a file", open_upload)
 ```
 
 `data_chips` is called with the session's `Identity` and returns
-`DataChip`s or mappings with `id`, `label` and an optional `group`; chips of a
-group are shown together. `suggest_questions` is called with the chips picked
-(empty when none is, which means all of the data) whenever they change, and
-returns a few questions, or an awaitable of them. An `async` hook is awaited on
+`DataChip`s or mappings with `id`, `label`, an optional `group` and an
+optional `detail` shown after the label (e.g. "2 tables"); chips of a group are
+shown together. `suggest_questions` is called with the chips picked (empty when
+none is, which means all of the data) whenever they change, and returns a few
+questions, or an awaitable of them. A question is a string, or a mapping (or a
+`Suggestion`) with its `text`, the `columns` it uses, shown below it, and an
+optional Material `icon`. An `async` hook is awaited on
 the server's event loop and a plain function runs on a worker thread, so a slow
 hook never holds up the page; the landing shows the questions of the newest
 call and keeps the last ones if a call fails. A plain function may run while an
@@ -185,6 +193,18 @@ thread-safe (a shared database connection needs a cursor per call, for example);
 make it `async` to run it on the event loop instead. If a plain function returns
 an awaitable, it must be a coroutine rather than a future bound to a loop. `add_data` is an action shown
 after the chips: a callable given the app, or a route or URL the host serves.
+`data_overview` is called with the session's `Identity` and returns anything
+Panel can show, or an awaitable of it, which fills the "Your data" card. Like
+`suggest_questions`, an `async` hook is awaited on the event loop and a plain
+function runs on a worker thread, so reading the sources' metadata never holds
+up the page; the card appears once the hook answers, and is left out if it
+fails or returns None. The card is left out at phone width.
+
+Without a model there is nothing to ask with, so Home shows no composer, chips
+or suggestions and opens on Browse. The Ask tab stays only for someone with
+earlier chats, listing them to reread, and for admins, with a **Set up a
+model** button that opens Admin › AI. Anyone else sees no Ask tab, and Chats
+leaves the rail.
 
 The chips picked when asking are stored on the chat (in its settings, under
 `data_scope`) as the chat's scope. The default Explore agent is told the scope,
