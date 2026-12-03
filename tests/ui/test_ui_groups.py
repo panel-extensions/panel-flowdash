@@ -11,7 +11,7 @@ from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.groups import group_node_id
 from tests.test_ui_inspector import ROWS, TABLE, TABLE_COMPONENTS
-from tests.ui.util import serve_component
+from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -154,8 +154,8 @@ def test_connecting_to_a_collapsed_port_wires_the_inner_port(page):
     expect(target).to_have_count(1)
     expect(target).to_have_attribute("data-tooltip", "items (list)")
 
-    source = _node(page, b).locator(".react-flow__handle[data-handleid='items']").bounding_box()
-    end = target.bounding_box()
+    source = stable_box(_node(page, b).locator(".react-flow__handle[data-handleid='items']"), page)
+    end = stable_box(target, page)
     page.mouse.move(source["x"] + source["width"] / 2, source["y"] + source["height"] / 2)
     page.mouse.down()
     page.mouse.move(end["x"] + end["width"] / 2, end["y"] + end["height"] / 2, steps=12)

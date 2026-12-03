@@ -161,7 +161,10 @@ def test_provenance_notes_leave_kpi_and_picker_labels_clear_in_edit_mode(page, s
     page.locator(".flowdash-tile").filter(visible=True).first.wait_for(timeout=LOAD_TIMEOUT)
     page.get_by_role("button", name="Edit").first.click()
     page.get_by_role("button", name="Layout").first.click()
-    expect(page.locator(".flowdash-provenance-chip").filter(visible=True).first).to_be_visible()
+    # Edit mode renders every tile of the example again before the chips show.
+    expect(page.locator(".flowdash-provenance-chip").filter(visible=True).first).to_be_visible(
+        timeout=LOAD_TIMEOUT
+    )
     # The KPIs and the country picker each show where their numbers come from.
     wait_until(lambda: page.evaluate(_NOTE_OVERLAPS)["chips"] >= 4, page)
     assert page.evaluate(_NOTE_OVERLAPS)["overlaps"] == []
@@ -180,8 +183,13 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
     for target in ["Country Profile", "Global Overview"] * 2:
         page.get_by_role("button", name=current, exact=True).click()
         page.get_by_role("menuitem", name=target).click()
-        expect(page.get_by_role("button", name=target, exact=True)).to_be_visible(timeout=15000)
+        # Each swap loads a whole dashboard, as long as the first load can take.
+        expect(page.get_by_role("button", name=target, exact=True)).to_be_visible(
+            timeout=LOAD_TIMEOUT
+        )
         panel = page.locator(".fd-controls-panel")
-        expect(panel.get_by_role("combobox", name=controls[target])).to_be_visible(timeout=15000)
+        expect(panel.get_by_role("combobox", name=controls[target])).to_be_visible(
+            timeout=LOAD_TIMEOUT
+        )
         current = target
     assert errors == []

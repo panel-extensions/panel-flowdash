@@ -23,7 +23,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
 
-from .util import serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -107,7 +107,8 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     assert [c.id for c in chat_scope(store._load_any(chat.asset_id))] == ["duckdb:turbines"]
     assert urlparse(page.url).path == f"/asset/{chat.asset_id}"
     explore = page.locator(".flowdash-explore")
-    expect(explore).to_be_visible()
+    # The new chat loads like any dashboard once the route has changed.
+    expect(explore).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(explore.get_by_text("How many turbines are there?")).to_be_visible(timeout=10000)
     expect(explore.get_by_text("There are 12 turbines.")).to_be_visible(timeout=10000)
 
@@ -131,11 +132,13 @@ def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
     wait_until(lambda: ledger.preference(resolve_identity().user, "home") == "browse", page)
 
     page.reload()
+    wait_for_page(page)
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
     for route in ("/browse", "/dashboards"):
         page.goto(urlparse(page.url)._replace(path=route).geturl())
+        wait_for_page(page)
         expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
         expect(page.locator(".flowdash-home-switch")).to_have_count(0)
 

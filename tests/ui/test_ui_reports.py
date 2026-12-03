@@ -134,7 +134,11 @@ def test_make_a_standalone_report_from_a_dashboards_report(page, tmp_path):
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Make a standalone report").click()
 
-    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
+    # The report is created empty and saved with its blocks after, so wait for the save.
+    wait_until(
+        lambda: [r.source for r in store.list_assets(_user(), REPORT_KIND)] == [plant.asset_id],
+        page,
+    )
     (report,) = store.list_assets(_user(), REPORT_KIND)
     assert report.title == "Plant review"
     assert report.source == plant.asset_id

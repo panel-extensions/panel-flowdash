@@ -12,7 +12,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from .util import serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -53,6 +53,13 @@ def _serve(page, scheme, route, nav_variant):
         page, {"/": factory, "/browse": factory, "/asset/[^/]+": factory}, suffix=suffix
     )
     wait_until(lambda: apps and apps[-1]._page.dark_theme is (scheme == "dark"), page)
+    # The route renders after the page is idle and rebuilds the main area the
+    # overlay sits in, so a dialog opened before that races the route.
+    if route == "dashboard":
+        content = page.get_by_text("panel tile")
+    else:
+        content = page.locator(".flowdash-dashboard-card", has_text="Plant")
+    expect(content).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     return apps[-1]
 
 

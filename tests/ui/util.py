@@ -94,10 +94,15 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     """
     result = _serve_component(page, app, suffix=suffix, wait=False, **kwargs)
     if wait:
-        page.wait_for_function(_DOCUMENTS_IDLE, timeout=30000)
-        page.locator("#loader").wait_for(state="hidden", timeout=30000)
-        page.wait_for_function(_STYLESHEETS_SETTLED, timeout=15000)
+        wait_for_page(page)
     return result
+
+
+def wait_for_page(page):
+    """Wait until a freshly loaded or reloaded page has rendered and takes input."""
+    page.wait_for_function(_DOCUMENTS_IDLE, timeout=30000)
+    page.locator("#loader").wait_for(state="hidden", timeout=30000)
+    page.wait_for_function(_STYLESHEETS_SETTLED, timeout=15000)
 
 
 def stable_box(locator, page=None, timeout=8000):
