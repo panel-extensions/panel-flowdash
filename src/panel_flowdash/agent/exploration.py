@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 import panel as pn
 import param
 
-from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
@@ -69,8 +69,11 @@ REPLACED = "replaced"
 #: What the Add to dashboard edits wait as, for a request waiting on them.
 ADD_LABEL = "an answer being added from Explore"
 
-#: How many of the person's recent dashboards a chat offers to add an answer to.
+#: How many of the person's recent dashboards, and of their recent reports, a chat offers to add an answer to.
 RECENT_TARGETS = 5
+
+#: The kinds of asset an answer can be added to.
+TARGET_KINDS = (DASHBOARD_KIND, REPORT_KIND)
 
 #: The chat setting recording which dashboard each answer was last added to, by run and node.
 ADDED_SETTING = "added_answers"
@@ -120,9 +123,10 @@ class Answer:
     added: str | None = None
     #: Whether the dashboard showed the answer already when it was added.
     already: bool = False
-    #: The other dashboard a chat's answer was last added to, by id, and its title.
+    #: The other dashboard or report a chat's answer was last added to, by id, its title and kind.
     added_to: str | None = None
     added_to_title: str | None = None
+    added_to_kind: str = DASHBOARD_KIND
 
 
 class _ExplorationEditor:
@@ -566,19 +570,21 @@ class ExplorationOps(DashboardOps):
         chat = self._chat()
         added = (chat.settings.get(ADDED_SETTING) if chat is not None else None) or {}
         store = self.dashboard.editor.store
-        titles: dict[str, str | None] = {}
+        targets: dict[str, AssetModel | None] = {}
         for (run, node), answer in self._answers.get(exploration.asset_id, {}).items():
             asset_id = (added.get(run) or {}).get(node)
             if asset_id is None or store is None:
                 continue
-            if asset_id not in titles:
+            if asset_id not in targets:
                 model = store._load_any(asset_id)
                 visible = model is not None and self.dashboard.editor._dashboard_authorized(
                     model, "view"
                 )
-                titles[asset_id] = model.title if visible else None
-            if titles[asset_id] is not None:
-                answer.added_to, answer.added_to_title = asset_id, titles[asset_id]
+                targets[asset_id] = model if visible else None
+            model = targets[asset_id]
+            if model is not None:
+                answer.added_to, answer.added_to_title = asset_id, model.title
+                answer.added_to_kind = model.kind
 
     def save_chat(self, exploration: Exploration) -> bool:
         """Store the answers of *exploration*, the open chat's, on the chat; return whether they were.
@@ -1182,7 +1188,10 @@ class ExplorationOps(DashboardOps):
                     target._set_inputs(added, copy.deepcopy(literals))
             pinned()
             name = target._names()[plan.on_dashboard[node]]
-            target.place_tile(name, visible=True)
+            if target.editor.is_report:
+                target.editor.show_in_report(plan.on_dashboard[node], label=f"Added {name}")
+            else:
+                target.place_tile(name, visible=True)
         except BaseException:
             if _open_id(target.editor) == asset_id:
                 for added in reversed(written):
@@ -1214,7 +1223,7 @@ class ExplorationOps(DashboardOps):
     def _may_add_to(self, model: AssetModel) -> bool:
         editor = self.dashboard.editor
         return (
-            model.kind == DASHBOARD_KIND
+            model.kind in TARGET_KINDS
             and editor._dashboard_authorized(model, "view")
             and editor._dashboard_authorized(model, "edit")
         )
@@ -1226,10 +1235,10 @@ class ExplorationOps(DashboardOps):
         return model.owner in identity.user_names
 
     def _offered(self, model: AssetModel) -> bool:
-        """Whether a dashboard the person may add to is theirs or shared with them to edit.
+        """Whether a dashboard or report the person may add to is theirs or shared with them to edit.
 
-        A dashboard editable only through administrator rights is not
-        offered, and without an identity only the person's own dashboards are.
+        One editable only through administrator rights is not offered, and
+        without an identity only the person's own are.
         """
         if self._own(model):
             return True
@@ -1239,25 +1248,28 @@ class ExplorationOps(DashboardOps):
         )
 
     def add_targets(self, limit: int = RECENT_TARGETS) -> list[AssetModel]:
-        """Return the dashboards the open chat offers to add an answer to.
+        """Return the dashboards and reports the open chat offers to add an answer to.
 
-        These are the person's most recently changed dashboards, then the
-        ones shared with them to edit, at most *limit*, with the one the
-        chat last added to first.
+        For each kind these are the person's most recently changed ones,
+        then the ones shared with them to edit, at most *limit*, with the
+        one the chat last added to first. Dashboards come before reports.
         """
         store = self.dashboard.editor.store
         chat = self._chat()
         if store is None or chat is None:
             return []
-        models = [
-            m for m in store.all_assets(DASHBOARD_KIND) if self._may_add_to(m) and self._offered(m)
-        ]
         last = chat.settings.get(ADD_TARGET_SETTING)
-        models.sort(key=lambda m: (m.asset_id != last, not self._own(m)))
-        return models[:limit]
+        targets = []
+        for kind in TARGET_KINDS:
+            models = [
+                m for m in store.all_assets(kind) if self._may_add_to(m) and self._offered(m)
+            ]
+            models.sort(key=lambda m: (m.asset_id != last, not self._own(m)))
+            targets.extend(models[:limit])
+        return targets
 
     def last_target(self, targets: list[AssetModel] | None = None) -> str | None:
-        """Return the dashboard the open chat last added an answer to, while it is a target.
+        """Return the dashboard or report the open chat last added an answer to, while it is a target.
 
         *targets* are the chat's :meth:`add_targets`, if already fetched.
         """
@@ -1300,16 +1312,19 @@ class ExplorationOps(DashboardOps):
         asset_id: str | None = None,
         *,
         title: str | None = None,
+        kind: str = DASHBOARD_KIND,
     ) -> tuple[AssetModel, str]:
-        """Copy the answer *node* of run *run* in the open chat onto a dashboard and save it.
+        """Copy the answer *node* of run *run* in the open chat onto a dashboard or report and save it.
 
-        *asset_id* names a dashboard the person may edit, or None makes a
-        new one titled *title*, by default the answer's question. The copy is
-        the one :meth:`add_to_dashboard` makes, with the mirrored nodes it
-        reads copied too, and the dashboard is saved at once. The chat
-        remembers the dashboard as the one to offer first next time.
+        *asset_id* names a dashboard or report the person may edit, or None
+        makes a new one of *kind* titled *title*, by default the answer's
+        question. The copy is the one :meth:`add_to_dashboard` makes, with
+        the mirrored nodes it reads copied too, and it is saved at once. On a
+        dashboard the answer is a tile; on a report it is a block at the end
+        of the report. The chat remembers the target as the one to offer
+        first next time.
 
-        Returns the dashboard as saved and the answer's node name on it.
+        Returns the dashboard or report as saved and the answer's node name on it.
 
         Raises
         ------
@@ -1323,20 +1338,25 @@ class ExplorationOps(DashboardOps):
             raise OperationError("Only a chat's answers are added to another dashboard.")
         answer = self._chat_answer(chat, run, node)
         model, (name,) = await self._copy_onto(
-            chat, [answer], asset_id, title or answer.question or answer.title
+            chat, [answer], asset_id, title or answer.question or answer.title, kind=kind
         )
         note_on_chat(self.dashboard.editor, ADD_TARGET_SETTING, model.asset_id)
         return model, name
 
     async def make_dashboard(
-        self, answers: t.Sequence[tuple[str, str]], title: str | None = None
+        self,
+        answers: t.Sequence[tuple[str, str]],
+        title: str | None = None,
+        kind: str = DASHBOARD_KIND,
     ) -> AssetModel:
-        """Make a new dashboard from the open chat's *answers*, given as (run, node) pairs.
+        """Make a new dashboard, or a report with *kind*, from the open chat's *answers*.
 
-        The dashboard is titled *title*, by default the chat's, holds a copy
-        of each answer, with the nodes they share copied once, and is laid
-        out like the agent lays out a dashboard. The chat stays as it is and
-        lists the dashboard as made from it.
+        *answers* are given as (run, node) pairs. The asset is titled
+        *title*, by default the chat's, and holds a copy of each answer, with
+        the nodes they share copied once. A dashboard is laid out like the
+        agent lays out a dashboard; a report shows the answers as blocks in
+        their order. The chat stays as it is and lists the asset as made
+        from it.
         """
         chat = self._editable_chat()
         if chat is None:
@@ -1344,7 +1364,9 @@ class ExplorationOps(DashboardOps):
         if not answers:
             raise OperationError("Pick at least one answer to make a dashboard from.")
         records = [self._chat_answer(chat, run, node) for run, node in answers]
-        model, _ = await self._copy_onto(chat, records, None, title or chat.title, arrange=True)
+        model, _ = await self._copy_onto(
+            chat, records, None, title or chat.title, arrange=kind != REPORT_KIND, kind=kind
+        )
         made = [d for d in chat.settings.get(MADE_SETTING) or [] if d != model.asset_id]
         note_on_chat(self.dashboard.editor, MADE_SETTING, [*made, model.asset_id])
         return model
@@ -1373,13 +1395,14 @@ class ExplorationOps(DashboardOps):
         asset_id: str | None,
         title: str,
         arrange: bool = False,
+        kind: str = DASHBOARD_KIND,
     ) -> tuple[AssetModel, list[str]]:
-        """Copy *answers* of *chat* onto dashboard *asset_id*, or a new one titled *title*, and save it.
+        """Copy *answers* of *chat* onto asset *asset_id*, or a new one of *kind* titled *title*, and save it.
 
-        The dashboard is loaded into a scratch editor nobody sees, the
-        answers are written there as :meth:`add_to_dashboard` writes them,
-        each as one turn of its run, and the result is saved, so a failure
-        leaves the stored dashboard as it was and a new one is not kept.
+        The dashboard or report is loaded into a scratch editor nobody sees,
+        the answers are written there as :meth:`add_to_dashboard` writes
+        them, each as one turn of its run, and the result is saved, so a
+        failure leaves the stored asset as it was and a new one is not kept.
         With *arrange* the tiles are laid out anew, for a new dashboard.
         """
         editor = self.dashboard.editor
@@ -1389,14 +1412,17 @@ class ExplorationOps(DashboardOps):
         exploration = self._explorations[chat.asset_id]
         created = asset_id is None
         if created:
+            if kind not in TARGET_KINDS:
+                raise OperationError(f"Answers cannot be added to a new {kind}.")
             title = " ".join((title or "").split()) or "Untitled"
-            model = store.create_asset(editor.user, _free_title(store, editor.user, title))
+            model = store.create_asset(
+                editor.user, _free_title(store, editor.user, title, kind), kind=kind
+            )
         else:
             model = store._load_any(asset_id)
             if model is None or not self._may_add_to(model):
-                raise PermissionError(
-                    "You may not edit that dashboard, so nothing was added to it."
-                )
+                noun = "report" if model is not None and model.kind == REPORT_KIND else "dashboard"
+                raise PermissionError(f"You may not edit that {noun}, so nothing was added to it.")
         scratch = self.dashboard._scratch_editor()
         scratch.store = store
         try:
@@ -1422,6 +1448,7 @@ class ExplorationOps(DashboardOps):
             scratch.dispose()
         for answer in answers:
             answer.added_to, answer.added_to_title = saved.asset_id, saved.title
+            answer.added_to_kind = saved.kind
         self._note_added(chat, answers, saved.asset_id)
         return saved, names
 
@@ -1501,7 +1528,12 @@ def _open_id(editor: FlowDash) -> str | None:
 
 
 def _placed(editor: FlowDash, instance_id: str) -> bool:
-    """Whether the dashboard shows the node: as a visible tile, above the grid or in its sidebar."""
+    """Whether the dashboard shows the node: as a visible tile, above the grid or in its sidebar.
+
+    A report shows it when a block of the report does.
+    """
+    if editor.is_report:
+        return editor.report_shows(instance_id)
     item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
     if item is None:
         return False
@@ -1565,11 +1597,11 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     )
 
 
-def _free_title(store, user: str, title: str) -> str:
-    if not store.title_exists(user, title):
+def _free_title(store, user: str, title: str, kind: str = DASHBOARD_KIND) -> str:
+    if not store.title_exists(user, title, kind=kind):
         return title
     n = 2
-    while store.title_exists(user, f"{title} ({n})"):
+    while store.title_exists(user, f"{title} ({n})", kind=kind):
         n += 1
     return f"{title} ({n})"
 

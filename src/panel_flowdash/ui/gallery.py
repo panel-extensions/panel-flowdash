@@ -15,7 +15,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.asset_store import AssetModel
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
@@ -44,6 +44,7 @@ ROLE_NAMES = {
 }
 
 _NEW_DASHBOARD = {"label": "New dashboard", "icon": "add", "asset_id": None}
+_NEW_REPORT = {"label": "New report", "icon": "note_add", "asset_id": None, "kind": REPORT_KIND}
 
 # The dashboard routes' prefix; not imported from the app, which imports this module.
 _ASSET_ROUTE_PREFIX = "/asset/"
@@ -530,7 +531,7 @@ class ComponentGallery(Viewer):
         )
         self.close_button.on_click(lambda _event: self.param.update(selected=None))
         self.add_menu = pmui.MenuButton(
-            label="Add to dashboard",
+            label="Add to…",
             icon="add",
             variant="contained",
             margin=0,
@@ -605,7 +606,13 @@ class ComponentGallery(Viewer):
         """Rebuild the entries and cards from the registry and one dashboard listing."""
         app = self._app
         usable = self._usable()
-        dashboards = app.store.list_accessible(app._identity, default_allow=app._default_allow())
+        dashboards = [
+            d
+            for d in app.store.list_accessible(
+                app._identity, default_allow=app._default_allow(), kind=None
+            )
+            if d.kind in (DASHBOARD_KIND, REPORT_KIND)
+        ]
         self._editable = [d for d in dashboards if app._can_edit_dashboard(d)]
         usage = usage_index(dashboards, usable)
         specs = app._editor._component_specs
@@ -750,13 +757,18 @@ class ComponentGallery(Viewer):
             if entry is None:
                 self.detail.visible = False
                 return
+            dashboards = [d for d in self._editable if d.kind != REPORT_KIND]
+            reports = [d for d in self._editable if d.kind == REPORT_KIND]
             self.add_menu.items = [
                 *(
                     {"label": d.title, "icon": "dashboard", "asset_id": d.asset_id}
-                    for d in self._editable
+                    for d in dashboards
                 ),
-                *([None] if self._editable else []),
+                *([None] if dashboards else []),
+                *({"label": d.title, "icon": "article", "asset_id": d.asset_id} for d in reports),
+                *([None] if reports else []),
                 dict(_NEW_DASHBOARD),
+                dict(_NEW_REPORT),
             ]
             self.page_button.visible = entry.page_path is not None
             self.used_in.items = [
@@ -854,30 +866,50 @@ class ComponentGallery(Viewer):
     def _on_add(self, item: dict):
         if not isinstance(item, dict) or self.selected is None:
             return
-        pn.state.execute(partial(self.add_to_dashboard, self.selected, item.get("asset_id")))
+        pn.state.execute(
+            partial(
+                self.add_to_dashboard,
+                self.selected,
+                item.get("asset_id"),
+                kind=item.get("kind", DASHBOARD_KIND),
+            )
+        )
 
-    def _new_dashboard_title(self, entry: GalleryEntry) -> str:
+    def _new_dashboard_title(self, entry: GalleryEntry, kind: str = DASHBOARD_KIND) -> str:
         app = self._app
-        base = f"{entry.title} dashboard"
+        base = f"{entry.title} {'report' if kind == REPORT_KIND else 'dashboard'}"
         title, n = base, 1
-        while app.store.title_exists(app._user_id, title):
+        while app.store.title_exists(app._user_id, title, kind=kind):
             n += 1
             title = f"{base} {n}"
         return title
 
     # Locked for the same reason as FlowDashApp._load_page_layout.
     @pn.io.with_lock
-    async def add_to_dashboard(self, component_id: str, asset_id: str | None = None):
-        """Open a dashboard in the editor with *component_id* placed on it.
+    async def add_to_dashboard(
+        self, component_id: str, asset_id: str | None = None, *, kind: str = DASHBOARD_KIND
+    ):
+        """Open a dashboard or report in the editor with *component_id* placed on it.
 
-        Without *asset_id* a new dashboard named after the component is
-        created first. The placement is left unsaved, like any edit. Returns
-        the new instance id, or None if nothing was placed.
+        Without *asset_id* a new dashboard, or report with *kind*, named
+        after the component is created first. On a report the component is
+        shown as a block at its end. The placement is left unsaved, like any
+        edit. Returns the new instance id, or None if nothing was placed.
         """
         app = self._app
         entry = self._entries.get(component_id)
         if entry is None:
             return None
+        if asset_id is None and kind == REPORT_KIND:
+            try:
+                created = app.store.create_asset(
+                    app._user_id, self._new_dashboard_title(entry, REPORT_KIND), kind=REPORT_KIND
+                )
+            except Exception as exc:
+                app._notify_store_failure("create", exc)
+                return None
+            app._refresh_sidebar_dashboards()
+            asset_id = created.asset_id
         if asset_id is None:
             # The component goes on it, so it is no blank dashboard to start with a question.
             if not app._create_new_dashboard(self._new_dashboard_title(entry), ask=False):
@@ -900,10 +932,13 @@ class ComponentGallery(Viewer):
                 return None
         editor = app._editor
         if not editor.editable or editor.read_only:
-            app._notify("error", "You cannot edit this dashboard.", duration=4000)
+            noun = "report" if editor.is_report else "dashboard"
+            app._notify("error", f"You cannot edit this {noun}.", duration=4000)
             return None
         try:
             instance_id = editor.add_component(component_id)
+            if editor.is_report:
+                editor.show_in_report(instance_id)
         except (KeyError, PermissionError, ValueError) as exc:
             app._notify("error", error_text(exc).strip("'\""), duration=5000)
             return None

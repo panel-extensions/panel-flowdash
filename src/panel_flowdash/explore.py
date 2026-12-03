@@ -23,10 +23,11 @@ recorded turn are listed, collapsed, in a leading cell.
 The answers of the runs asked in this session are not on the dashboard: they
 are nodes of the session's exploration of it (see
 :mod:`panel_flowdash.agent.exploration`), and each card shows one live from
-there, with "Add to dashboard" copying it onto the dashboard. In a chat, a
-dashboard of kind ``"chat"``, "Add to dashboard" asks which dashboard to
-copy it onto instead, and "Make a dashboard" makes a new one from the
-answers picked (see :mod:`panel_flowdash.ui.chat_dashboards`). A chat
+there, with "Add to dashboard" copying it onto the dashboard, or "Add to
+report" onto a report, at the report's end. In a chat, a dashboard of kind
+``"chat"``, "Add to…" asks which dashboard or report to copy it onto
+instead, and "Make a dashboard or report" makes a new one from the answers
+picked (see :mod:`panel_flowdash.ui.chat_dashboards`). A chat
 stores its answers, so the runs of earlier sessions show their questions
 with their answers rebuilt live.
 """
@@ -45,7 +46,7 @@ from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
@@ -70,6 +71,12 @@ NODE_KINDS = {
 
 #: The artifact kind of the leading cell listing nodes made before the first recorded turn.
 EARLIER_KIND = "outputs"
+
+#: The label of an answer's Add action where the open asset is a dashboard, a report or a chat.
+ADD_LABELS = {"dashboard": "Add to dashboard", "report": "Add to report", "chat": "Add to…"}
+
+#: The label of the action opening what a chat's answer was added to, by its kind.
+OPEN_LABELS = {"dashboard": "Open dashboard", REPORT_KIND: "Open report"}
 
 EARLIER_TITLE = "Before the recorded requests"
 
@@ -267,7 +274,7 @@ class ExploreFeed(Viewer):
             lambda: self.explorations, self._open_copy, on_done=self._after_copy
         )
         self._make = pmui.Button(
-            label="Make a dashboard",
+            label="Make a dashboard or report",
             icon="dashboard_customize",
             variant="outlined",
             size="small",
@@ -389,12 +396,15 @@ class ExploreFeed(Viewer):
             cell_renderer=self._render,
             action_registry=self.actions,
             artifact_actions=[
-                ArtifactAction(
-                    "add_to_dashboard",
-                    "Add to dashboard",
-                    icon="add",
-                    arguments=self._placement,
-                    done=self._placed,
+                *(
+                    ArtifactAction(
+                        "add_to_dashboard",
+                        label,
+                        icon="add",
+                        arguments=partial(self._placement_in, target),
+                        done=partial(self._placed_in, target),
+                    )
+                    for target, label in ADD_LABELS.items()
                 ),
                 ArtifactAction(
                     "show_on_dashboard",
@@ -402,11 +412,14 @@ class ExploreFeed(Viewer):
                     icon="visibility",
                     arguments=self._showable,
                 ),
-                ArtifactAction(
-                    "open_added",
-                    "Open dashboard",
-                    icon="open_in_new",
-                    arguments=self._openable,
+                *(
+                    ArtifactAction(
+                        "open_added",
+                        label,
+                        icon="open_in_new",
+                        arguments=partial(self._openable_as, kind),
+                    )
+                    for kind, label in OPEN_LABELS.items()
                 ),
             ],
             **params,
@@ -1277,6 +1290,9 @@ class ExploreFeed(Viewer):
             if not self.explorations.live(self._dashboard_id(), answer[1]):
                 return None
             return {"exploration": answer[0], "node": answer[1]}
+        if self.editor.is_report:
+            # A node of the report itself is a block of it already, or added from the report editor.
+            return None
         instance_id = self._node_of(artifact)
         editor = self.editor
         if instance_id is None or editor.read_only or instance_id not in self._items():
@@ -1308,10 +1324,26 @@ class ExploreFeed(Viewer):
                 return None
             record = self._answer_record(answer)
             already = record is not None and record.already
+            if self.editor.is_report:
+                return f"{'Already in' if already else 'In'} report as {name}"
             return f"{'Already on' if already else 'On'} dashboard as {name}"
         instance_id = self._node_of(artifact)
         item = self._items().get(instance_id) if instance_id is not None else None
+        if item is not None and self.editor.is_report:
+            return "In report" if self.editor.report_shows(instance_id) else None
         return "On dashboard" if item is not None and self._placed_item(item) else None
+
+    def _add_target(self) -> str:
+        """Where an answer's Add goes: ``"chat"`` asks, else the open ``"report"`` or ``"dashboard"``."""
+        if self._in_chat():
+            return "chat"
+        return "report" if self.editor.is_report else "dashboard"
+
+    def _placement_in(self, target: str, artifact: Artifact) -> dict[str, t.Any] | None:
+        return self._placement(artifact) if self._add_target() == target else None
+
+    def _placed_in(self, target: str, artifact: Artifact) -> str | None:
+        return self._placed(artifact) if self._add_target() == target else None
 
     def _ops(self):
         session = getattr(self.runner, "_session", None)
@@ -1335,7 +1367,7 @@ class ExploreFeed(Viewer):
                 return "This chat is read-only here."
             record = self._answer_record((exploration, node))
             self.add_target.offer(exploration, node, record.question if record else None)
-            return "Pick the dashboard to add it to."
+            return "Pick the dashboard or report to add it to."
         editor = self.editor
         viewing, surface, mode = not editor.editable, editor.surface, editor.mode
         handing_over = viewing and self._handover is not None
@@ -1370,7 +1402,7 @@ class ExploreFeed(Viewer):
                 self._handover(name, surface, saved)
             elif self._show is not None:
                 self._show(name)
-        return f"Added {name} to the dashboard."
+        return f"Added {name} to the {'report' if editor.is_report else 'dashboard'}."
 
     # ------------------------------------------------------------------
     # A chat's answers on other dashboards
@@ -1390,11 +1422,19 @@ class ExploreFeed(Viewer):
             return None
         return {"asset_id": record.added_to}
 
+    def _openable_as(self, kind: str, artifact: Artifact) -> dict[str, t.Any] | None:
+        """Return the arguments opening what a chat's answer was added to, while it is of *kind*."""
+        arguments = self._openable(artifact)
+        if arguments is None:
+            return None
+        record = self._answer_record(self._answer_of(artifact))
+        return arguments if record.added_to_kind == kind else None
+
     def _open_added(self, asset_id: str) -> str:
-        """Open the dashboard *asset_id*, which a chat's answer was added to."""
+        """Open the dashboard or report *asset_id*, which a chat's answer was added to."""
         if self._open_dashboard is not None:
             self._open_dashboard(asset_id)
-        return "Opening the dashboard."
+        return "Opening it."
 
     def _open_copy(self, asset_id: str):
         if self._open_dashboard is not None:
@@ -1424,7 +1464,7 @@ class ExploreFeed(Viewer):
         for model in made:
             button = pmui.Button(
                 label=model.title,
-                icon="space_dashboard",
+                icon="article" if model.kind == REPORT_KIND else "space_dashboard",
                 variant="text",
                 size="small",
                 margin=0,
