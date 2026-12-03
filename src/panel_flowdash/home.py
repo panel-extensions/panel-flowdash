@@ -118,10 +118,11 @@ class Suggestion:
         if not isinstance(self.text, str) or not self.text.strip():
             raise ValueError("Suggestion.text must be a non-empty string.")
         object.__setattr__(self, "text", self.text.strip())
+        columns = (self.columns,) if isinstance(self.columns, str) else self.columns
         object.__setattr__(
             self,
             "columns",
-            tuple(c.strip() for c in self.columns if isinstance(c, str) and c.strip()),
+            tuple(c.strip() for c in columns if isinstance(c, str) and c.strip()),
         )
 
     @classmethod
@@ -133,12 +134,12 @@ class Suggestion:
             return cls(value)
         if isinstance(value, t.Mapping):
             columns = value.get("columns") or ()
-            if isinstance(columns, str) or not isinstance(columns, t.Iterable):
-                columns = (columns,) if isinstance(columns, str) else ()
+            if not isinstance(columns, (str, t.Iterable)):
+                columns = ()
             icon = value.get("icon")
             return cls(
                 text=value.get("text"),
-                columns=tuple(columns),
+                columns=columns if isinstance(columns, str) else tuple(columns),
                 icon=icon if isinstance(icon, str) and icon else None,
             )
         raise TypeError(

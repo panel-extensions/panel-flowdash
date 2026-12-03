@@ -194,8 +194,11 @@ make it `async` to run it on the event loop instead. If a plain function returns
 an awaitable, it must be a coroutine rather than a future bound to a loop. `add_data` is an action shown
 after the chips: a callable given the app, or a route or URL the host serves.
 `data_overview` is called with the session's `Identity` and returns anything
-Panel can show, which fills the "Your data" card; the card is left out at
-phone width.
+Panel can show, or an awaitable of it, which fills the "Your data" card. Like
+`suggest_questions`, an `async` hook is awaited on the event loop and a plain
+function runs on a worker thread, so reading the sources' metadata never holds
+up the page; the card appears once the hook answers, and is left out if it
+fails or returns None. The card is left out at phone width.
 
 Without a model there is nothing to ask with, so Home shows no composer, chips
 or suggestions and opens on Browse. The Ask tab stays only for someone with

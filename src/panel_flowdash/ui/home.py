@@ -7,8 +7,7 @@ its Explore view, see :meth:`FlowDashApp._ask_from_home`. Browse is the
 launcher. The person's last choice is remembered in the usage ledger, so it
 is the one they land on.
 
-Without a model there is nothing to ask with (decision 18 of the home
-design): Home opens on Browse, and Ask only lists the person's earlier chats
+Without a model there are no chat features: Home opens on Browse, and Ask only lists the person's earlier chats
 to reread, with a way to set up a model for admins. Someone with neither
 sees no Ask at all.
 """
@@ -29,6 +28,7 @@ import param
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.sections import AI_SECTION
 from panel_flowdash.home import (
     HOME_ASK,
     HOME_BROWSE,
@@ -52,13 +52,13 @@ logger = logging.getLogger(__name__)
 #: How many recent chats the Ask landing lists.
 RECENT_CHATS = 5
 
-#: Seconds the suggested questions hook may take before the landing stops waiting.
+#: Seconds the suggested questions or data overview hook may take before the landing stops waiting.
 SUGGEST_TIMEOUT = 15
 
 #: What a failed call to the suggested questions hook delivers, so the last questions stay.
 _FAILED = object()
 
-#: Threads a plain suggested questions hook runs on. A hook that hangs keeps its thread
+#: Threads a plain suggested questions or data overview hook runs on. A hook that hangs keeps its thread
 #: after the landing stops waiting, so it gets its own pool rather than the loop's
 #: default executor, which Tornado's resolver and other server work share.
 SUGGEST_THREADS = 4
@@ -151,10 +151,6 @@ _DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "1
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
-#: The Admin section a "Set up a model" entry opens.
-AI_SECTION = "ai"
-
-
 _MAX_WIDTH = 820
 
 
@@ -194,7 +190,7 @@ def _centred(layout) -> pn.FlexBox:
 
 
 def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.Row:
-    """Return a section's title, with a way to all the person's chats on the right if *all_chats*."""
+    """Return a section's title, with a link to all the person's chats on the right if *all_chats*."""
     objects: list = [pmui.Typography(title, variant="subtitle2", margin=0, align="center")]
     if all_chats:
         from panel_flowdash.ui.chats import CHATS_ROUTE
@@ -244,6 +240,17 @@ def _is_async(hook) -> bool:
     )
 
 
+async def _call_hook(hook, arg):
+    """Return what *hook* gives for *arg*: a coroutine function is awaited, a plain one runs on the landing's threads."""
+    if _is_async(hook):
+        return await hook(arg)
+    context = contextvars.copy_context()
+    found = await asyncio.get_running_loop().run_in_executor(
+        _suggest_executor(), partial(context.run, hook, arg)
+    )
+    return await resolve(found)
+
+
 class AskLanding(Viewer):
     """The Ask landing: a composer with the data chips and model picker, suggestions, recent chats and the data."""
 
@@ -257,8 +264,10 @@ class AskLanding(Viewer):
         self._chips: list[DataChip] = []
         self._chip_widgets: dict[str, pmui.Chip] = {}
         self._fetching: set[asyncio.Task] = set()
+        self._overview_tasks: set[asyncio.Task] = set()
         # Counts the calls to the suggestions hook, so only the newest call's answer is shown.
         self._generation = 0
+        self._overview_generation = 0
         # The session the landing was built in: widget callbacks may run on a
         # thread where pn.state.curdoc is not set.
         self._doc = pn.state.curdoc
@@ -297,7 +306,6 @@ class AskLanding(Viewer):
             placeholder="Ask a question about your data…",
             enable_upload=False,
             footer_objects=footer,
-            disabled=self._runner is None,
             sizing_mode="stretch_width",
             stylesheets=[_FOOTER_CSS],
             margin=(8, 0, 0, 0),
@@ -352,6 +360,7 @@ class AskLanding(Viewer):
             sx=_DATA_SX,
             margin=0,
             min_width=240,
+            visible=False,
             styles={"flex": "2 1 260px"},
             css_classes=["flowdash-home-data"],
         )
@@ -432,21 +441,86 @@ class AskLanding(Viewer):
         self._sync_chips()
 
     def load_overview(self):
-        """Ask the app's `data_overview` hook for the "Your data" card again."""
+        """Ask the app's `data_overview` hook for the "Your data" card again.
+
+        Like the suggested questions hook it never blocks the event loop: a
+        coroutine function is awaited on the session's loop and a plain function
+        runs on the landing's threads. The card shows what the newest call
+        returns once it arrives; it is left out until the first call answers
+        and when a call fails.
+        """
+        self._overview_generation += 1
+        generation = self._overview_generation
         hook = self._app.data_overview
+        if hook is None:
+            self._show_overview(generation, None)
+            return
+        doc = self._doc
+        if doc is None or doc.session_context is None:
+            self._overview_unserved(generation, hook)
+            return
+        with set_curdoc(doc):
+            param.parameterized.async_executor(
+                partial(self._fetch_overview, generation, hook, None, doc)
+            )
+
+    def _overview_unserved(self, generation: int, hook):
+        # Built outside a server, e.g. in a test: a plain hook is called here.
         found = None
-        if hook is not None:
+        if not _is_async(hook):
             try:
                 found = hook(self._app._identity)
             except Exception:
                 logger.exception("The data overview hook failed")
-        if found is None:
+                self._show_overview(generation, None)
+                return
+            if not inspect.isawaitable(found):
+                self._show_overview(generation, found)
+                return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            if asyncio.iscoroutine(found):
+                found.close()
+            self._show_overview(generation, None)
+            return
+        task = loop.create_task(self._fetch_overview(generation, hook, found, None))
+        self._overview_tasks.add(task)
+        task.add_done_callback(self._overview_tasks.discard)
+
+    async def _fetch_overview(self, generation: int, hook, found, doc):
+        # Runs on the session's loop without its document lock.
+        if generation != self._overview_generation:
+            if asyncio.iscoroutine(found):
+                found.close()
+            return
+        try:
+            async with asyncio.timeout(SUGGEST_TIMEOUT):
+                if found is None:
+                    overview = await _call_hook(hook, self._app._identity)
+                else:
+                    overview = await resolve(found)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("The data overview hook failed")
+            overview = None
+        if doc is None:
+            self._show_overview(generation, overview)
+            return
+        with set_curdoc(doc):
+            pn.state.execute(partial(self._show_overview, generation, overview), schedule=True)
+
+    def _show_overview(self, generation: int, overview):
+        if generation != self._overview_generation:
+            return
+        if overview is None:
             self._data.objects = []
             self._data.visible = False
         else:
             self._data.objects = [
                 pmui.Typography("Your data", variant="subtitle2", margin=(0, 0, 8, 0)),
-                pn.panel(found, sizing_mode="stretch_width"),
+                pn.panel(overview, sizing_mode="stretch_width"),
             ]
             self._data.visible = True
         self._sync_lower()
@@ -567,15 +641,8 @@ class AskLanding(Viewer):
         self._track(current)
         try:
             async with asyncio.timeout(SUGGEST_TIMEOUT):
-                if found is None:
-                    if _is_async(hook):
-                        found = hook(chips)
-                    else:
-                        context = contextvars.copy_context()
-                        found = await asyncio.get_running_loop().run_in_executor(
-                            _suggest_executor(), partial(context.run, hook, chips)
-                        )
-                questions = read_questions(await resolve(found))
+                found = await (_call_hook(hook, chips) if found is None else resolve(found))
+                questions = read_questions(found)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -654,9 +721,8 @@ class AskLanding(Viewer):
 
     def _set_asked(self, asked: bool):
         self._asked = asked
-        disabled = asked or self._runner is None
-        self.composer.disabled = disabled
-        self._suggestion_list.disabled = disabled
+        self.composer.disabled = asked
+        self._suggestion_list.disabled = asked
 
 
 class ChatsToReread(Viewer):
@@ -784,7 +850,7 @@ class HomePage(Viewer):
     @property
     def ask_offered(self) -> bool:
         """Whether Ask is offered: with a model, or without one to an admin or someone with chats."""
-        return self._asking or self._app.is_admin or bool(own_chats(self._app))
+        return self._asking or self._app._chats_offered()
 
     def _sync_switch(self):
         offered = self.ask_offered
@@ -829,10 +895,12 @@ class HomePage(Viewer):
         if asking != self._asking:
             self._asking = asking
             self.ask = self.reread = None
+            choice = self.choice
             if not asking:
                 self.choice = HOME_BROWSE
             self._sync_switch()
-            self._show()
+            if self.choice == choice:
+                self._show()
             return
         self._sync_switch()
         if self.choice == HOME_ASK and self.ask is not None and self._asking:

@@ -30,6 +30,7 @@ from panel_flowdash.admin.access import (
 from panel_flowdash.admin.assets import OLD_SECTION_NAMES
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage
 from panel_flowdash.admin.sections import (
+    AI_SECTION,
     FontLoader,
     claim_admin,
     font_href,
@@ -390,8 +391,12 @@ class FlowDashApp(Viewer):
         Describes the project's data in the Ask home's "Your data" card:
         called with the session's :class:`~panel_flowdash.auth.Identity`, it
         returns anything Panel can show, e.g. the sources, their tables and
-        columns. None, or a hook returning None, leaves the card out. The card
-        is left out at phone width.""",
+        columns, or an awaitable of it. It is called like
+        ``suggest_questions``: a coroutine function is awaited on the
+        session's event loop and a plain function runs on a worker thread,
+        so a slow hook never holds up the page, and the card appears once it
+        answers. None, a hook returning None or a hook that fails leaves the
+        card out. The card is left out at phone width.""",
     )
 
     agent_authorize = param.Callable(
@@ -2325,7 +2330,7 @@ class FlowDashApp(Viewer):
             {
                 "label": "Manage models in Admin",
                 "icon": "tune",
-                "on_click": partial(self._show_admin_section, "ai"),
+                "on_click": partial(self._show_admin_section, AI_SECTION),
             }
         ]
 
@@ -2798,8 +2803,8 @@ class FlowDashApp(Viewer):
     def _chats_offered(self) -> bool:
         """Whether chats are listed: with a model, to an admin, or to someone with chats to reread.
 
-        Without a model there are no chat features (decision 18), so someone
-        with no chats and no way to set a model up is not shown Chats at all.
+        Without a model there are no chat features, so someone with no chats
+        and no way to set a model up is not shown Chats at all.
         """
         return self._can_ask() or self.is_admin or bool(own_chats(self))
 

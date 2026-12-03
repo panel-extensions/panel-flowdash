@@ -167,6 +167,9 @@ class TestChips:
             Suggestion("One column?", ("t_state",)),
         ]
 
+    def test_a_suggestion_takes_one_column_as_a_string(self):
+        assert Suggestion("Most built?", "t_manu").columns == ("t_manu",)
+
     def test_a_chip_may_carry_a_detail(self):
         (chip,) = read_chips([{"id": "a", "label": "turbines", "detail": "2 tables"}])
         assert chip.detail == "2 tables"
@@ -482,12 +485,6 @@ class TestLanding:
         assert len(labels) == 5
         assert "Fleet" not in labels and "Theirs" not in labels
 
-    async def test_without_an_explore_agent_asking_is_off(self, store, monkeypatch, location):
-        landing = AskLanding(_home_app(store, monkeypatch, explore_agent=False))
-        assert landing.composer.disabled
-        assert not landing.ask("Anything?")
-        assert store.list_assets("alice", CHAT_KIND) == []
-
     async def test_chips_and_the_picker_sit_in_the_composer(self, store, monkeypatch, location):
         chips = [{"id": "t", "label": "turbines", "detail": "2 tables"}]
         app = _home_app(store, monkeypatch, data_chips=lambda _i: chips)
@@ -532,6 +529,45 @@ class TestLanding:
 
         landing = AskLanding(_home_app(store, monkeypatch, data_overview=broken))
         assert not landing._data.visible
+
+    async def test_an_async_overview_hook_is_awaited(self, store, monkeypatch, location):
+        async def overview(identity):
+            await asyncio.sleep(0)
+            return f"{identity.user}'s turbines"
+
+        landing = AskLanding(_home_app(store, monkeypatch, data_overview=overview))
+        assert not landing._data.visible
+        await _settle()
+        assert landing._data.visible and landing._lower.visible
+        assert landing._data.objects[1].object == "alice's turbines"
+
+    async def test_a_slow_plain_overview_hook_runs_off_the_loop(
+        self, store, monkeypatch, location
+    ):
+        release = threading.Event()
+        threads = []
+
+        def overview(_identity):
+            threads.append(threading.current_thread().name)
+            release.wait(5)
+            return "turbines: 72,357 rows"
+
+        landing = AskLanding(_home_app(store, monkeypatch))
+        landing._app.data_overview = overview
+        landing._doc = _served_doc()
+        try:
+            landing.load_overview()
+            await _settle()
+            assert not landing._data.visible
+            assert await asyncio.wait_for(asyncio.sleep(0, "free"), 1) == "free"
+        finally:
+            release.set()
+        for _ in range(50):
+            if landing._data.visible:
+                break
+            await asyncio.sleep(0.02)
+        assert landing._data.objects[1].object == "turbines: 72,357 rows"
+        assert threads[-1].startswith("flowdash-suggest")
 
 
 def _no_model_home(store, monkeypatch, admin=False, **params):
@@ -578,6 +614,31 @@ class TestNoModel:
         button = reread._setup.objects[-1]
         button.clicks += 1
         assert shown == ["ai"]
+
+    async def test_a_model_set_up_or_removed_swaps_ask(self, store, monkeypatch, location):
+        monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
+        app = _home_app(store, monkeypatch)
+        home = HomePage(app)
+        assert home.choice == "ask" and isinstance(home.ask, AskLanding)
+        feed = app._editor.explore_feed
+        runner = feed.runner
+        built = []
+        launcher = app._build_launcher
+        monkeypatch.setattr(app, "_build_launcher", lambda: built.append(1) or launcher())
+
+        feed.runner = None
+        home.refresh()
+        assert home.choice == "browse" and home.ask is None and home.switch.value == "browse"
+        assert home.switch.visible and len(built) == 1
+        home.switch.value = "ask"
+        assert isinstance(home.reread, ChatsToReread)
+        assert home._body.objects == [home.reread.__panel__()]
+
+        feed.runner = runner
+        home.refresh()
+        assert home.choice == "ask" and home.reread is None
+        assert isinstance(home.ask, AskLanding)
+        assert home._body.objects == [home.ask.__panel__()]
 
     async def test_deleting_the_last_chat_takes_ask_away(self, store, monkeypatch, location):
         chat = store.create_asset("alice", "Earlier", kind=CHAT_KIND)

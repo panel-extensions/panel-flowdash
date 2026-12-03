@@ -215,10 +215,21 @@ def _landing(page, store, **params):
     )
 
 
-def _selected_background(page) -> str:
+def _selected_colours(page) -> tuple[str, str]:
     return page.locator(".flowdash-home-switch .Mui-selected").evaluate(
-        "el => getComputedStyle(el).backgroundColor"
+        "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]"
     )
+
+
+def _luminance(colour: str) -> float:
+    channels = [int(c) / 255 for c in re.findall(r"\d+", colour)[:3]]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(a: str, b: str) -> float:
+    high, low = sorted((_luminance(a), _luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -248,8 +259,9 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     ).to_be_visible()
 
     white = "rgb(255, 255, 255)"
-    background = _selected_background(page)
+    background, colour = _selected_colours(page)
     assert (background == white) == (scheme == "light"), background
+    assert _contrast(background, colour) >= 3, (background, colour)
 
     card.click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
@@ -326,3 +338,18 @@ def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, 
     nav = page.get_by_role("navigation")
     expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
     expect(nav.get_by_role("button", name="Chats", exact=True)).to_have_count(0)
+
+
+def test_without_a_model_an_admin_is_offered_to_set_one_up(page, ledger, monkeypatch):
+    monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
+    monkeypatch.setattr(FlowDashApp, "_project_is_new", lambda self: False)
+    _no_model(page, MemoryAssetStore())
+
+    switch = page.locator(".flowdash-home-switch")
+    expect(switch).to_be_visible()
+    switch.get_by_role("button", name="Ask").click()
+    setup = page.locator(".flowdash-home-setup")
+    expect(setup.get_by_text("Set up a model to start asking")).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    setup.get_by_role("button", name="Set up a model").click()
+    wait_until(lambda: urlparse(page.url).path == "/admin/ai", page, timeout=10000)
