@@ -128,6 +128,22 @@ class TestCurrentDashboardWhileEditing:
         assert app._pending_navigation is None
         assert app._loads == []
 
+    async def test_keep_editing_after_a_rail_click_keeps_the_rail_on_the_dashboard(self, app):
+        _open(app)
+        app._editor.add_component("Analytics/selector")
+        rail = app._shell.rail
+        dashboard = rail.active
+        components = app._shell._rail_index("components")
+        assert dashboard is not None and components is not None
+        path = list(components) if isinstance(components, tuple) else [components]
+
+        rail._handle_msg({"type": "click", "item": path})
+        assert app._unsaved_dialog.open
+        app._unsaved_view.stay_button.clicks += 1
+
+        assert pn.state.location.search == "?edit=true"
+        assert rail.active == dashboard
+
     async def test_without_changes_switches_to_view_mode(self, app):
         model = _open(app)
 

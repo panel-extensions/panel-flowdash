@@ -502,9 +502,9 @@ class ControlsBar(Viewer):
             compact_inputs(view)
             self._key_count += 1
             key = self.keys[instance_id] = f"{self._uid}-{self._key_count}"
-            # Clear of the floating label an outlined input draws over its top border.
+            # Clear of the floating label, which Material UI fits into the input's top margin.
             note = pn.Row(
-                margin=(0, 0, 10, 10), visible=False, css_classes=["fd-control-provenance"]
+                margin=(0, 0, 6, 10), visible=False, css_classes=["fd-control-provenance"]
             )
             self._provenance[instance_id] = ((None, None), note)
             wrapper = pn.Column(

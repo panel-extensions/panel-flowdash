@@ -26,6 +26,12 @@ logger = logging.getLogger("panel_flowdash")
 
 DOCS_URL = "https://panel-extensions.github.io/panel-flowdash/"
 
+# The rail's sections and the keys of the destinations they group, in order.
+_RAIL_SECTIONS = (
+    ("Assets", (CHATS_SECTION_ID, "dashboards", "reports")),
+    ("Data", ("data", "components")),
+)
+
 
 def _is_external_url(url: str) -> bool:
     return url.startswith(("http://", "https://"))
@@ -99,8 +105,8 @@ _DRAWER_ALIGN_CSS = """
 NARROW_BREAKPOINT = 600
 
 
-class RailMenuObserver(JSComponent):
-    """Browser bridge for rail menu open notifications, narrow-viewport tracking and external links."""
+class ViewportObserver(JSComponent):
+    """Browser bridge for narrow-viewport tracking and external links."""
 
     observer_id = param.String(
         default="",
@@ -115,24 +121,15 @@ class RailMenuObserver(JSComponent):
         doc="True while the viewport matches the narrow-screen drawer breakpoint.",
     )
 
-    _esm = "shell_rail_menu_observer.js"
+    _esm = "shell_viewport_observer.js"
 
-    def __init__(self, on_open: t.Callable[[str], None], **params):
+    def __init__(self, **params):
         params.setdefault("observer_id", uuid.uuid4().hex)
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
-        self._on_open = on_open
 
     def open_url(self, url: str) -> None:
         """Ask the browser to open *url* in a new tab."""
         self._send_msg({"type": "open_url", "url": url})
-
-    def _handle_msg(self, data):
-        if (
-            isinstance(data, dict)
-            and data.get("type") == "opened"
-            and isinstance(data.get("key"), str)
-        ):
-            self._on_open(data["key"])
 
 
 _HIDE_WHEN_NARROW = (
@@ -221,40 +218,6 @@ _SWITCHER_SX = {
     },
 }
 
-_RAIL_ITEM_SX = {
-    "flexDirection": "column",
-    "minWidth": 0,
-    "width": "72px",
-    "px": 0,
-    "py": 0.5,
-    "textTransform": "none",
-    "fontSize": "0.75rem",
-    "fontWeight": 500,
-    "lineHeight": 1.4,
-    "color": "text.secondary",
-    "& .MuiButton-startIcon": {
-        "m": 0,
-        "mb": "4px",
-        "px": "18px",
-        "py": "4px",
-        "borderRadius": "16px",
-        "transition": "background-color 0.15s",
-    },
-    "& .MuiButton-endIcon": {"display": "none"},
-    "&:hover": {"bgcolor": "transparent"},
-    "&:hover .MuiButton-startIcon": {"bgcolor": "action.hover"},
-}
-
-_RAIL_ACTIVE_SX = {
-    **_RAIL_ITEM_SX,
-    "color": "text.primary",
-    "& .MuiButton-startIcon": {
-        **_RAIL_ITEM_SX["& .MuiButton-startIcon"],
-        "color": "primary.text",
-        "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.14)",
-    },
-}
-
 
 class Crumb(t.NamedTuple):
     """One breadcrumb: a label and the path it links to (None for the current page)."""
@@ -299,22 +262,11 @@ class AppShell:
         self.dashboard_lead = pn.Row(margin=(0, 0, 0, 4), align="center", min_width=0)
         self.dashboard_actions = pn.Row(margin=0, align="center")
 
-        self.rail = pmui.Paper(
-            direction="column",
-            elevation=0,
-            margin=0,
-            sizing_mode="stretch_both",
-            sx={
-                "alignItems": "center",
-                "gap": 1,
-                "py": 1.5,
-                "borderRadius": 0,
-                "bgcolor": "transparent",
-            },
-            stylesheets=[_HIDE_WHEN_NARROW],
+        self.rail = pmui.NavigationRail(
+            items=[],
+            stylesheets=[_HIDE_WHEN_NARROW, _RAIL_MENU_ALIGN_CSS],
+            on_click=self._on_rail_click,
         )
-        self._rail_buttons: dict[str, pmui.Button | pmui.MenuButton] = {}
-        self._rail_layout: list[tuple] | None = None
         self._section_visible_cache: dict[str, bool] = {}
         self._section_paths_cache: dict[str, str | None] = {}
         self._section_items_cache: dict[str, list[SidebarItem]] = {}
@@ -335,7 +287,7 @@ class AppShell:
             margin=0,
             stylesheets=[_HIDE_WHEN_WIDE],
         )
-        self._menu_observer = RailMenuObserver(self._on_rail_menu_open)
+        self._viewport = ViewportObserver()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
         app._editor.param.watch(lambda _event: self._render_dashboard_slots(), "editable")
         self._header = [
@@ -359,7 +311,7 @@ class AppShell:
     @property
     def rail_content(self) -> list:
         """Items for the page rail: the rail buttons and, for narrow screens, the list."""
-        return [self.rail, self.nav_list, self._menu_observer]
+        return [self.rail, self.nav_list, self._viewport]
 
     # ------------------------------------------------------------------
     # State
@@ -619,12 +571,21 @@ class AppShell:
         except Exception:
             logger.exception("SidebarSection %r new_action failed", section.id)
 
-    def _on_rail_menu_open(self, key: str):
-        if self._section_by_id(key) is not None:
-            self.refresh(key)
+    def _on_rail_click(self, item):
+        if not isinstance(item, dict):
+            return
+        if "menu" in item:
+            # The destination opens its menu: fetch the section's items as it opens.
+            if self._section_by_id(item["key"]) is not None:
+                self.refresh(item["key"])
+            return
+        self._on_menu_item(item)
+        # The rail selects the clicked item before on_click runs; restore the
+        # route's destination if the navigation was held back (e.g. Keep editing).
+        self._mark_active()
 
     def _on_drawer_open(self, event):
-        if event.new and self._menu_observer.narrow:
+        if event.new and self._viewport.narrow:
             self.refresh()
 
     def _on_nav_list_expanded(self, event):
@@ -724,62 +685,51 @@ class AppShell:
             self._nav_list.expanded = new_expanded
         finally:
             self._updating_nav_list = False
-        layout = [
-            (
-                item["key"],
-                item["label"],
-                item["icon"],
-                item.get("path"),
-                item.get("href"),
-                "items" in item,
-            )
-            for item in items
-        ]
-        if layout == self._rail_layout:
-            # Replacing the buttons would drop a click that reaches the old ones
-            # before the browser renders the new ones, e.g. right after a save.
-            for item in items:
-                if "items" in item:
-                    self._rail_buttons[item["key"]].items = item["items"]
-            return
-        self._rail_layout = layout
-        objects = []
-        self._rail_buttons = {}
-        for item in items:
-            sx = _RAIL_ITEM_SX
-            if "items" in item:
-                button = pmui.MenuButton(
-                    label=item["label"],
-                    icon=item["icon"],
-                    items=item["items"],
-                    variant="text",
-                    color="default",
-                    icon_size="1.5rem",
-                    margin=(0, 4),
-                    sx=sx,
-                    css_classes=[f"fd-rail-menu-{item['key']}"],
-                    stylesheets=[_RAIL_MENU_ALIGN_CSS],
-                )
-                button.on_click(self._on_menu_item)
-            else:
-                button = pmui.Button(
-                    label=item["label"],
-                    icon=item["icon"],
-                    variant="text",
-                    color="default",
-                    icon_size="1.5rem",
-                    margin=(0, 4),
-                    sx=sx,
-                )
-                if "href" in item:
-                    button.param.update(href=item["href"], target="_blank")
-                else:
-                    button.on_click(lambda _event, path=item["path"]: self._navigate(path))
-            if item["key"] == ("admin" if self._app._is_admin else "help"):
-                objects.append(pn.layout.VSpacer())
-            self._rail_buttons[item["key"]] = button
-            objects.append(button)
-        self.rail[:] = objects
+        rail_items = self._navigation_rail_items(items)
+        if rail_items != self.rail.items:
+            self.rail.items = rail_items
+
+    def _navigation_rail_items(self, rail_items: list[dict]) -> list[dict | None]:
+        """Return the rail destinations as NavigationRail items.
+
+        Home comes first, followed by destinations outside the rail's sections
+        (e.g. a host app's own sections and Pages), then the Assets and Data
+        sections, and admin and help at the bottom.
+        """
+        bottom = {"admin", "help"}
+        grouped = {key for _, keys in _RAIL_SECTIONS for key in keys}
+        entries = [self._rail_entry(item) for item in rail_items]
+        items: list[dict | None] = [e for e in entries if e["key"] not in grouped | bottom]
+        for label, keys in _RAIL_SECTIONS:
+            members = [e for e in entries if e["key"] in keys]
+            if members:
+                items.append({"key": f"section-{label.lower()}", "label": label, "items": members})
+        items.append(None)
+        items.extend(e for e in entries if e["key"] in bottom)
+        return items
+
+    @classmethod
+    def _rail_entry(cls, item: dict) -> dict:
+        entry = dict(item)
+        if "items" in entry:
+            entry["menu"] = [None if i is None else cls._rail_entry(i) for i in entry.pop("items")]
+        if "href" in entry:
+            entry.update(target="_blank", selectable=False)
+        elif "section_action" in entry:
+            entry["selectable"] = False
+        return entry
+
+    def _rail_index(self, key: str) -> int | tuple[int, int] | None:
+        """Return the NavigationRail index of a destination, a path if it is in a section."""
+        for i, item in enumerate(self.rail.items):
+            if item is None:
+                continue
+            if item.get("key") == key:
+                return i
+            for j, child in enumerate(item.get("items", [])):
+                if child is not None and child.get("key") == key:
+                    return (i, j)
+        return None
 
     def _nav_list_active(self, active: str) -> tuple[int, ...] | None:
         candidates: list[tuple[str, tuple[int, ...]]] = []
@@ -810,10 +760,9 @@ class AppShell:
 
     def _mark_active(self):
         active = self._active()
-        for key, button in self._rail_buttons.items():
-            sx = _RAIL_ACTIVE_SX if key == active else _RAIL_ITEM_SX
-            if button.sx != sx:
-                button.sx = sx
+        rail_active = self._rail_index(active)
+        if self.rail.active != rail_active:
+            self.rail.active = rail_active
         nav_active = self._nav_list_active(active)
         if self._nav_list.active != nav_active:
             self._nav_list.active = nav_active

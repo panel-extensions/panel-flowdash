@@ -362,6 +362,33 @@ def _open(app, title="Plant", edit=False):
     return model
 
 
+def _rail_destinations(app):
+    for item in app._shell.rail.items:
+        if item is None:
+            continue
+        yield from item.get("items", [item])
+
+
+def _rail_item(app, key):
+    return next(i for i in _rail_destinations(app) if i["key"] == key)
+
+
+def _rail_keys(app):
+    return [i["key"] for i in _rail_destinations(app)]
+
+
+def _rail_layout(items):
+    """The rail's keys with each section as its label followed by its destinations' keys."""
+    keys = []
+    for item in items:
+        if item is not None and "items" in item:
+            keys.append(item["label"])
+            keys.extend(child["key"] for child in item["items"])
+        else:
+            keys.append(None if item is None else item["key"])
+    return keys
+
+
 class TestAppShell:
     async def test_rail_is_the_default(self, app):
         assert app.nav_variant == "rail"
@@ -388,16 +415,14 @@ class TestAppShell:
         assert items["dashboards"]["path"] == LAUNCHER_ROUTE
         assert items["home"]["path"] == "/"
 
-    async def test_refresh_keeps_the_rail_buttons(self, app):
+    async def test_refresh_keeps_the_rail_items(self, app):
         _open(app)
         app.home_dashboard = "Plant"
         app._shell.refresh()
-        buttons = dict(app._shell._rail_buttons)
-        objects = list(app._shell.rail)
+        items = app._shell.rail.items
         _open(app, "Depot")
         app._refresh_sidebar_dashboards()
-        assert app._shell._rail_buttons == buttons
-        assert list(app._shell.rail) == objects
+        assert app._shell.rail.items is items
 
     async def test_refresh_updates_menu_items_in_place(self, app):
         reports = [SidebarItem(title="Q1", url="/reports/q1")]
@@ -409,20 +434,81 @@ class TestAppShell:
                 items=lambda _ctx: list(reports),
             )
         )
-        buttons = dict(app._shell._rail_buttons)
-        objects = list(app._shell.rail)
+        rail = app._shell.rail
         reports.append(SidebarItem(title="Q2", url="/reports/q2"))
         app.refresh_sections("reports")
-        assert app._shell._rail_buttons == buttons
-        assert list(app._shell.rail) == objects
-        assert [i["label"] for i in buttons["reports"].items] == ["Q1", "Q2"]
+        assert app._shell.rail is rail
+        assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == ["Q1", "Q2"]
 
-    async def test_refresh_rebuilds_the_rail_when_its_destinations_change(self, app):
-        buttons = dict(app._shell._rail_buttons)
+    async def test_refresh_updates_the_rail_when_its_destinations_change(self, app):
+        assert _rail_item(app, "dashboards")["path"] == "/"
         _open(app)
         app.home_dashboard = "Plant"
         app._shell.refresh()
-        assert app._shell._rail_buttons["dashboards"] is not buttons["dashboards"]
+        assert _rail_item(app, "dashboards")["path"] == LAUNCHER_ROUTE
+
+    async def test_rail_pages_open_a_menu(self, app):
+        pages = _rail_item(app, "pages")
+        assert "items" not in pages
+        assert [i["label"] for i in pages["menu"]] == ["Overview"]
+
+    async def test_rail_click_on_a_destination_navigates(self, app):
+        navigated = []
+        app._navigate_url = navigated.append
+        app._shell._on_rail_click(_rail_item(app, "components"))
+        assert navigated == [COMPONENTS_ROUTE]
+
+    async def test_rail_keeps_admin_and_help_at_the_bottom(self, app):
+        items = app._shell.rail.items
+        help_item = _rail_item(app, "help")
+        assert items[items.index(help_item) - 1] is None
+        assert items.count(None) == 1
+        assert help_item["href"] == DOCS_URL
+        assert help_item["target"] == "_blank"
+        assert help_item["selectable"] is False
+
+    async def test_rail_groups_destinations_into_sections(self, app):
+        app.add_section(
+            SidebarSection(
+                id="reports",
+                label="Reports",
+                icon="assessment",
+                route="reports",
+                view=lambda ctx, path: "",
+            )
+        )
+        app.add_section(
+            SidebarSection(
+                id="catalog",
+                label="Catalog",
+                icon="book",
+                route="catalog",
+                view=lambda ctx, path: "",
+            )
+        )
+        assert _rail_layout(app._shell.rail.items) == [
+            "home",
+            "catalog",
+            "pages",
+            "Assets",
+            "dashboards",
+            "reports",
+            "Data",
+            "components",
+            None,
+            "help",
+        ]
+
+    async def test_rail_leaves_out_empty_sections(self, app):
+        items = app._shell._navigation_rail_items(
+            [{"key": "home", "label": "Home"}, {"key": "dashboards", "label": "Dashboards"}]
+        )
+        assert _rail_layout(items) == [
+            "home",
+            "Assets",
+            "dashboards",
+            None,
+        ]
 
     @pytest.mark.parametrize(
         ("path", "active"),
@@ -431,8 +517,13 @@ class TestAppShell:
     async def test_active_rail_item(self, app, path, active):
         app._shell.sync(path)
         assert app._shell._active() == active
-        sx = app._shell._rail_buttons[active].sx
-        assert sx["& .MuiButton-startIcon"]["color"] == "primary.text"
+        rail = app._shell.rail
+        assert rail.value["key"] == active
+        assert rail.active == app._shell._rail_index(active)
+
+    async def test_no_active_rail_item_off_the_rail(self, app):
+        app._shell.sync("/nowhere")
+        assert app._shell.rail.active is None
 
     async def test_dashboard_crumbs_and_switcher(self, app):
         _open(app, "Depot")
@@ -772,7 +863,7 @@ class TestSidebarSections:
             app.sections = [clashing]
         assert list(app.sections) == before_sections
         assert [i["key"] for i in app._shell.rail_items()] == before_rail_keys
-        assert "dashboards" in app._shell._rail_buttons
+        assert "dashboards" in _rail_keys(app)
 
     async def test_visible_predicate_receives_context_and_hides_section(self, app):
         seen: list[SidebarContext] = []
@@ -795,14 +886,14 @@ class TestSidebarSections:
 
         assert seen and seen[-1].app is app and seen[-1].section == restricted
         assert "catalog" not in [item["key"] for item in app._shell.rail_items()]
-        assert "catalog" not in app._shell._rail_buttons
+        assert "catalog" not in _rail_keys(app)
         assert "catalog" not in [item["key"] for item in app._shell._nav_list.items]
 
         app._is_admin = True
         app.refresh_sections("catalog")
 
         assert "catalog" in [item["key"] for item in app._shell.rail_items()]
-        assert "catalog" in app._shell._rail_buttons
+        assert "catalog" in _rail_keys(app)
         assert "catalog" in [item["key"] for item in app._shell._nav_list.items]
 
     async def test_new_action_receives_context_and_supports_routes(self, app):
@@ -816,6 +907,7 @@ class TestSidebarSections:
             new_action=SidebarAction(label="New report", action=lambda ctx: received.append(ctx)),
         )
         app.add_section(reports)
+        assert _rail_item(app, "reports")["menu"][-1]["selectable"] is False
 
         rail_reports = next(i for i in app._shell.rail_items() if i["key"] == "reports")
         assert [i["label"] if i is not None else None for i in rail_reports["items"]] == [
@@ -931,15 +1023,15 @@ class TestSidebarSections:
         store_items.append(SidebarItem(title="Q2", url="/reports/q2"))
         app.refresh_sections("reports")
         assert calls == 2
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == ["Q1", "Q2"]
+        assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == ["Q1", "Q2"]
         drawer_reports = next(i for i in app._shell._nav_list.items if i["key"] == "reports")
         assert [i["label"] for i in drawer_reports["items"]] == ["Q1", "Q2"]
 
         # Opening the rail menu or narrow drawer also re-fetches fresh items.
         store_items.append(SidebarItem(title="Q3", url="/reports/q3"))
-        app._shell._on_rail_menu_open("reports")
+        app._shell._on_rail_click(_rail_item(app, "reports"))
         assert calls == 3
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == [
+        assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == [
             "Q1",
             "Q2",
             "Q3",
@@ -947,16 +1039,16 @@ class TestSidebarSections:
 
         # Opening the desktop sidebar (narrow=False) must not re-fetch sections.
         store_items.append(SidebarItem(title="Q4", url="/reports/q4"))
-        assert not app._shell._menu_observer.narrow
+        assert not app._shell._viewport.narrow
         app._page.sidebar_open = True
         assert calls == 3
         app._page.sidebar_open = False
 
         # Opening the narrow-screen drawer (narrow=True) re-fetches fresh items.
-        app._shell._menu_observer.narrow = True
+        app._shell._viewport.narrow = True
         app._page.sidebar_open = True
         assert calls == 4
-        assert [i["label"] for i in app._shell._rail_buttons["reports"].items] == [
+        assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == [
             "Q1",
             "Q2",
             "Q3",
@@ -1005,7 +1097,7 @@ class TestSidebarSections:
         internal: list[tuple[str, str]] = []
         external: list[str] = []
         app._request_navigation = lambda path, search="": internal.append((path, search))
-        app._shell._menu_observer.open_url = lambda url: external.append(url)
+        app._shell._viewport.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
         ctx.navigate("https://example.com/docs?v=1")
