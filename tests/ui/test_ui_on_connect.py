@@ -80,7 +80,8 @@ def test_drawing_an_edge_clears_the_tables_ref(page):
         lambda: [(e["source"], e["target"]) for e in editor.graph.edges] == [("src", "tbl")]
     )
     wait_until(lambda: editor.to_model().items[1].config.get("ref") == "")
-    assert editor.can_undo
+    # The undo entry is recorded just after the config change, so wait for it too.
+    wait_until(lambda: editor.can_undo)
 
 
 def test_drawing_an_edge_into_a_viewables_param_updates_it(page):
