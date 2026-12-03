@@ -1224,13 +1224,27 @@ class ExplorationOps(DashboardOps):
         """Return the open chat, or the open dashboard or report, whose exploration answers are copied from.
 
         A chat must be editable here, as copying notes on it where its answers
-        went; a dashboard or report is only read.
+        went. A dashboard or report is only read, but its answers may only be
+        copied where the dashboard itself may be: a copy is the copier's own,
+        with full edit and inspect rights, so a viewer may only take one when
+        the dashboard does not hide its outputs from viewers.
+
+        Raises
+        ------
+        PermissionError
+            If this session may not change the chat or copy the dashboard.
         """
         chat = self._editable_chat()
         if chat is not None:
             return chat
         current = self.dashboard.editor.dashboard
-        return current if current is not None and current.kind in TARGET_KINDS else None
+        if current is None or current.kind not in TARGET_KINDS:
+            return None
+        if not self._source_visible():
+            raise PermissionError(
+                f"{current.title} hides its outputs from viewers, so nothing was copied from it."
+            )
+        return current
 
     def _may_add_to(self, model: AssetModel) -> bool:
         editor = self.dashboard.editor
@@ -1288,13 +1302,24 @@ class ExplorationOps(DashboardOps):
 
         *targets* are the chat's :meth:`add_targets`, if already fetched.
         """
+        if targets is None:
+            model = self.last_target_model()
+            return model.asset_id if model is not None else None
         chat = self._chat()
         last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
-        if last is None:
-            return None
-        if targets is None:
-            targets = self.add_targets()
         return last if last in {m.asset_id for m in targets} else None
+
+    def last_target_model(self) -> AssetModel | None:
+        """Return the dashboard or report :meth:`last_target` names, loading only that one."""
+        chat = self._chat()
+        store = self.dashboard.editor.store
+        last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
+        if last is None or store is None or last == chat.asset_id:
+            return None
+        model = store._load_any(last)
+        if model is None or not self._may_add_to(model) or not self._offered(model):
+            return None
+        return model
 
     def made_dashboards(self) -> list[AssetModel]:
         """Return the dashboards made from the open chat that are still there to open."""
@@ -1344,13 +1369,17 @@ class ExplorationOps(DashboardOps):
         Raises
         ------
         OperationError
-            If no chat is open or the answer is gone.
+            If no chat or dashboard is open, the answer is gone or *asset_id*
+            is the open dashboard itself.
         PermissionError
-            If the person may not edit the dashboard.
+            If the person may not edit the dashboard, change the open chat or
+            copy from the open dashboard.
         """
         source = self._source()
         if source is None:
             raise OperationError("Only a chat's or a dashboard's answers are added elsewhere.")
+        if asset_id == source.asset_id:
+            raise OperationError(f"The answer is already on {source.title}.")
         answer = self._chat_answer(source, run, node)
         model, (name,) = await self._copy_onto(
             source, [answer], asset_id, title or answer.question or answer.title, kind=kind
@@ -1379,6 +1408,8 @@ class ExplorationOps(DashboardOps):
         ------
         OperationError
             If the dashboard or report is gone or changed since.
+        PermissionError
+            If this session may no longer change or delete it.
         """
         chat = self._source()
         store = self.dashboard.editor.store
@@ -1392,8 +1423,11 @@ class ExplorationOps(DashboardOps):
         if current.revision != saved.revision:
             raise OperationError(f"{saved.title} changed since, so the answer stays on it.")
         if before is None:
-            store.delete_asset(current.user_id, current.asset_id)
+            if not store.delete_asset(self.dashboard.editor.user, current.asset_id):
+                raise PermissionError(f"{saved.title} is not yours, so it stays.")
         else:
+            if not self._may_add_to(current):
+                raise PermissionError(f"You may no longer change {saved.title}.")
             before.revision = current.revision
             store.save_asset(before)
         answer = self.answer(chat.asset_id, run, node)

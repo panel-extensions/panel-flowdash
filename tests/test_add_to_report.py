@@ -48,12 +48,14 @@ async def test_an_answer_goes_to_a_new_report_named_from_its_question(store, mon
     assert (answer.added_to, answer.added_to_kind) == (model.asset_id, REPORT_KIND)
     feed = app._editor.explore_feed
     feed.shown = True
+    opened = []
+    monkeypatch.setattr(app, "_request_navigation", lambda path, *_: opened.append(path))
     _card(feed, run, "twice")
     answer_card = feed.answer_card(run, "twice")
     answer_card.refresh()
     assert answer_card.placed_chip.label == "On How windy is it?"
-    arguments = {"asset_id": model.asset_id, "kind": REPORT_KIND}
-    assert await feed.actions.invoke("open_added", arguments) == "Opening the report."
+    answer_card.placed_chip.clicks += 1
+    assert opened == [f"/asset/{model.asset_id}"]
     # A reloaded chat still knows the answer went to a report.
     reloaded = _app(store, monkeypatch, user="alice", agent=_agent(), chats=True)
     reloaded._load_dashboard_sync(chat_id)

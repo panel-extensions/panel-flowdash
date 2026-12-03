@@ -45,6 +45,9 @@ TABS = {
 
 #: The rows the Data tab shows at most; the download has them all.
 MAX_ROWS = 50
+#: The rows Copy puts on the clipboard. Each card keeps them in the page, so
+#: a large answer's full rows are left to Download.
+COPY_ROWS = 1000
 
 #: How many recent dashboards and reports Add to… lists in each group before a search.
 RECENT_SHOWN = 3
@@ -304,16 +307,24 @@ def _count(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'s' if n != 1 else ''}"
 
 
-def frame_text(frame: t.Any, sep: str = "\t") -> str:
-    """Return *frame* as delimited text with a header, as Copy puts it on the clipboard."""
-    return safe_frame(frame).to_csv(index=False, sep=sep)
+def frame_text(frame: t.Any, sep: str = "\t", max_rows: int | None = None) -> str:
+    """Return *frame*, or its first *max_rows* rows, as delimited text with a header, as Copy puts it on the clipboard."""
+    frame = safe_frame(frame)
+    if max_rows is not None:
+        frame = frame.head(max_rows)
+    return frame.to_csv(index=False, sep=sep)
+
+
+#: How a question names something it is about: ``@`` and a token or a quoted,
+#: JSON-escaped label, then for a card refined on, its node in parentheses.
+MENTION_PATTERN = r'@(?P<label>"(?:[^"\\]|\\.)*"|[^\s"]\S*)(?:\s*\((?P<node>[^()\s]+)\))?'
 
 
 def derive_title(question: str | None, limit: int = 60) -> str | None:
     """Return a card title made from the question asked: its first sentence, capitalised, without the question mark."""
     text = " ".join((question or "").split())
     # A refined follow-up starts with the mentions of what it builds on.
-    text = re.sub(r'^(?:@"[^"]*"\s*|@\S+\s+)+', "", text)
+    text = re.sub(rf"^(?:{MENTION_PATTERN}\s*)+", "", text)
     if not text:
         return None
     text = re.split(r"(?<=[.?!])\s", text)[0].rstrip("?.! ")
@@ -538,9 +549,10 @@ class AddToMenu(Viewer):
                             "secondary": target.detail,
                             "icon": target.icon,
                             "actions": [],
+                            "target": i,
                             **({"color": "primary"} if target.last_used else {}),
                         }
-                        for target in targets
+                        for i, target in enumerate(targets)
                     ],
                     dense=True,
                     margin=0,
@@ -570,9 +582,10 @@ class AddToMenu(Viewer):
     def _picked(self, targets: list[AddTarget], item: dict):
         if not isinstance(item, dict):
             return
-        target = next((t_ for t_ in targets if t_.title == item.get("label")), None)
-        if target is None:
+        index = item.get("target")
+        if not isinstance(index, int) or not 0 <= index < len(targets):
             return
+        target = targets[index]
         self.close()
         self._on_pick(target)
 
@@ -812,7 +825,7 @@ class AnswerCard(Viewer):
 
         # Copy and Download hand over the rows; Copy SQL the query.
         self._clip = ClipboardText(
-            text=frame_text(self._frame) if self._frame is not None else "",
+            text=self._copy_text(),
             width=0,
             height=0,
             margin=0,
@@ -983,6 +996,9 @@ class AnswerCard(Viewer):
             parts.append(kind_label)
         return " · ".join(parts)
 
+    def _copy_text(self) -> str:
+        return frame_text(self._frame, max_rows=COPY_ROWS) if self._frame is not None else ""
+
     def _csv(self):
         frame = self._read()
         return io.StringIO(frame_text(frame, ",") if frame is not None else "")
@@ -991,7 +1007,7 @@ class AnswerCard(Viewer):
         """Read the rows again, e.g. after the answer's node ran anew."""
         self._frame = self._read()
         self._caption.object = text_typography(self._caption_text(self._kind_label)).object
-        self._clip.text = frame_text(self._frame) if self._frame is not None else ""
+        self._clip.text = self._copy_text()
         self._views.pop("data", None)
         if self.tab == "data":
             self._show()
@@ -1029,7 +1045,6 @@ class AnswerCard(Viewer):
                     margin=(8, 16),
                     sx={"color": "text.secondary"},
                 )
-            self._clip.text = frame_text(self._frame)
             return pn.pane.HTML(
                 table_html(self._frame, self._labels),
                 sizing_mode="stretch_width",
@@ -1137,8 +1152,6 @@ class AnswerCard(Viewer):
         if "tab" in item:
             self.show_tab(item["tab"])
         elif item.get("do") == "copy":
-            if self._frame is not None:
-                self._clip.text = frame_text(self._frame)
             self._clip.copy()
         elif item.get("do") == "download":
             self._downloader.data = None
@@ -1185,7 +1198,9 @@ def card_time(timestamp: float | None) -> str:
 
 
 __all__ = [
+    "COPY_ROWS",
     "MAX_ROWS",
+    "MENTION_PATTERN",
     "TABS",
     "AddTarget",
     "AddToMenu",

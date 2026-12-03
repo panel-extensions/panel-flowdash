@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import logging
 import re
 import typing as t
@@ -53,6 +54,7 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.answer_card import (
+    MENTION_PATTERN,
     AddTarget,
     AnswerCard,
     Snackbar,
@@ -197,14 +199,19 @@ def _answer_value(value: t.Any) -> bool:
     return isinstance(value, dict) and "exploration" in value
 
 
+_UNSET = object()
+
+
 class _FeedChat(AgentChat):
     """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
 
     def _make_cell(self, artifact):
         cell = super()._make_cell(artifact)
         if _answer_value(artifact.value):
-            # The cell's first row is its header: the kind chip, the title and the actions.
-            cell.__panel__().objects[0].visible = False
+            # panel-agents has no option to hide a cell's header, so it is found by its class.
+            for row in cell.__panel__().objects:
+                if "artifact-cell-header" in row.css_classes:
+                    row.visible = False
         return cell
 
 
@@ -263,9 +270,13 @@ class ExploreFeed(Viewer):
         self.state = RunState(flush_interval=0)
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
+        self._refreshing = False
+        self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: pn.pane.HTML | None = None
+        self._dock_bar: pmui.Row | None = None
+        self._dock_title = None
         self.runner = None
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
@@ -1009,8 +1020,14 @@ class ExploreFeed(Viewer):
             note.param.update(**describe())
         if self._chat is not None:
             self._chat.refresh_actions()
-        for card in list(self._cards.values()):
-            card.refresh()
+        # The cards share the chat's last target, looked up once per refresh.
+        self._refreshing = True
+        try:
+            for card in list(self._cards.values()):
+                card.refresh()
+        finally:
+            self._refreshing = False
+            self._last_target = _UNSET
         self._refresh_chat_bar()
 
     # ------------------------------------------------------------------
@@ -1109,7 +1126,7 @@ class ExploreFeed(Viewer):
         title = (item.get("config") or {}).get("title")
         if not isinstance(title, str) or not title.strip():
             title = derive_title(question) or entry_title
-        builds_on = self._builds_on(question, title)
+        builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
         card = AnswerCard(
@@ -1190,21 +1207,35 @@ class ExploreFeed(Viewer):
         turn = next((t_ for t_ in exploration.editor.turns if t_.run == run_id), None)
         return _turn_time(turn) or None if turn is not None else None
 
-    def _builds_on(self, question: str | None, title: str) -> tuple[str, str | None] | None:
-        """Return the card a refined follow-up builds on, by the mention its question starts with."""
+    def _builds_on(
+        self, question: str | None, node: str, title: str
+    ) -> tuple[str, str | None] | None:
+        """Return the title and key of the card a refined follow-up builds on, by the mention its question starts with.
+
+        Refine writes the card's node after its title, so the card is found
+        by its node; a mention without one names the card by its title only.
+        """
         if not question:
             return None
-        match = re.match(r'\s*@"([^"]+)"|\s*@(\S+)', question)
+        match = re.match(rf"\s*{MENTION_PATTERN}", question)
         if match is None:
             return None
-        label = match.group(1) or match.group(2)
-        if label == title:
-            return None
-        key = next(
-            (_card_key(answer) for answer, card in self._cards.items() if card.title == label),
-            None,
-        )
-        return label, key
+        on = match.group("node")
+        if on is not None:
+            if on == node:
+                return None
+            found = next(
+                ((answer, card) for answer, card in self._cards.items() if answer[1] == on), None
+            )
+            if found is not None:
+                return found[1].title, _card_key(found[0])
+        label = match.group("label")
+        if label.startswith('"'):
+            try:
+                label = json.loads(label)
+            except ValueError:
+                return None
+        return None if label == title else (label, None)
 
     def refine(self, run_id: str, node: str):
         """Put the answer's card in the composer as a mention, so the next question builds on it."""
@@ -1212,7 +1243,8 @@ class ExploreFeed(Viewer):
         card = self._cards.get((run_id, node))
         if chat is None or card is None or "mentions" not in chat.param:
             return
-        mention = Mention(label=card.title, icon="insights")
+        label = Mention(label=card.title).written
+        mention = Mention(label=card.title, icon="insights", text=f"{label} ({node})")
         if all(m.written != mention.written for m in chat.mentions):
             chat.mentions = [*chat.mentions, mention]
         focus = getattr(chat, "focus", None)
@@ -1292,8 +1324,16 @@ class ExploreFeed(Viewer):
             kind = REPORT_KIND if self.editor.is_report else DASHBOARD_KIND
             title = dashboard.title if dashboard is not None else ""
             return AddTarget(self._dashboard_id(), kind, title, last_used=True)
-        targets = self._add_targets()
-        return next((target for target in targets if target.last_used), None)
+        if self._last_target is not _UNSET:
+            return self._last_target
+        ops = self.explorations
+        model = ops.last_target_model() if ops is not None else None
+        last = None
+        if model is not None:
+            last = AddTarget(model.asset_id, model.kind, model.title, "Last used", True)
+        if self._refreshing:
+            self._last_target = last
+        return last
 
     def _primary_label(self, target: AddTarget) -> str:
         if not self._in_chat():
@@ -1379,7 +1419,7 @@ class ExploreFeed(Viewer):
         """Return the docked feed's header: what it asks about, and the button closing it."""
         dashboard = self.editor.dashboard
         title = dashboard.title if dashboard is not None else "this dashboard"
-        if getattr(self, "_dock_bar", None) is None:
+        if self._dock_bar is None:
             self._dock_title = text_typography(
                 "",
                 variant="subtitle1",

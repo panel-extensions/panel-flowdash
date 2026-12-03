@@ -7,6 +7,7 @@ import pytest
 
 from panel_flowdash.ui.answer_card import (
     AddTarget,
+    AddToMenu,
     answer_kind,
     derive_title,
     find_sql,
@@ -211,12 +212,19 @@ async def test_refine_puts_the_card_in_the_composer(store, monkeypatch):
     _app, feed, card, run = await _asked(store, monkeypatch)
     feed.refine(run, "capacity_chart")
     feed.refine(run, "capacity_chart")
-    assert [m.label for m in feed.chat.mentions] == ["New capacity by year online"]
-    assert feed._builds_on('@"New capacity by year online" since 2015?', "Other") == (
-        "New capacity by year online",
-        card.key,
-    )
-    assert feed._builds_on("Plain question", "Other") is None
+    (mention,) = feed.chat.mentions
+    assert mention.label == "New capacity by year online"
+    # The agent and Builds on read the card's node, not only its title.
+    assert mention.written == '@"New capacity by year online" (capacity_chart)'
+    question = f"{mention.written} since 2015?"
+    assert derive_title(question) == "Since 2015"
+    assert feed._builds_on(question, "other", "Other") == ("New capacity by year online", card.key)
+    assert feed._builds_on(question, "capacity_chart", "Other") is None
+    # A title with quotes is written escaped and still read back.
+    quoted = '@"Say \\"hi\\"" (gone) and more'
+    assert feed._builds_on(quoted, "other", "Other") == ('Say "hi"', None)
+    assert derive_title(quoted) == "And more"
+    assert feed._builds_on("Plain question", "other", "Other") is None
 
 
 async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch):
@@ -234,3 +242,14 @@ async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch
     assert card.placed_chip.label == "On Turbine health"
     feed.snackbar._on_undo()
     assert store._load_any(other.asset_id).items == []
+
+
+def test_add_to_picks_the_clicked_target_among_same_titled_ones():
+    picked = []
+    menu = AddToMenu(picked.append)
+    mine = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
+    theirs = AddTarget("b", "dashboard", "Fleet Overview", "bob · you can edit")
+    menu.offer([mine, theirs], "Capacity")
+    (recent,) = [o for o in menu._lists.objects if "fd-add-to-recent-dashboards" in o.css_classes]
+    recent._process_click(None, 1, recent.items[1])
+    assert picked == [theirs]
