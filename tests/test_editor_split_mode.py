@@ -339,7 +339,7 @@ class TestToggleAndCollapse:
             "spec_text": "yaml",
             "sidecar_width": 360,
             "palette_open": True,
-            "ask_width": 420,
+            "ask_width": 480,
             "assistant_width": 360,
         }
         editor.mode = "wiring"

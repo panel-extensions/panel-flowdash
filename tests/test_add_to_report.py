@@ -47,10 +47,12 @@ async def test_an_answer_goes_to_a_new_report_named_from_its_question(store, mon
     answer = ops.answer(chat_id, run, "twice")
     assert (answer.added_to, answer.added_to_kind) == (model.asset_id, REPORT_KIND)
     feed = app._editor.explore_feed
-    card = _card(feed, run, "twice")
-    arguments = feed._openable_as(REPORT_KIND, card)
-    assert arguments == {"asset_id": model.asset_id, "kind": REPORT_KIND}
-    assert feed._openable_as("dashboard", card) is None
+    feed.shown = True
+    _card(feed, run, "twice")
+    answer_card = feed.answer_card(run, "twice")
+    answer_card.refresh()
+    assert answer_card.placed_chip.label == "On How windy is it?"
+    arguments = {"asset_id": model.asset_id, "kind": REPORT_KIND}
     assert await feed.actions.invoke("open_added", arguments) == "Opening the report."
     # A reloaded chat still knows the answer went to a report.
     reloaded = _app(store, monkeypatch, user="alice", agent=_agent(), chats=True)
@@ -120,9 +122,8 @@ async def test_the_add_to_dialog_groups_new_and_recent_targets_and_remembers_a_r
     weekly = store.create_asset("alice", "Weekly", kind=REPORT_KIND)
     _, run, feed, opened = await _feed(store, monkeypatch)
     card = _card(feed, run, "twice")
-    assert feed._placement_in("chat", card) is not None
-    assert feed._placement_in("dashboard", card) is None
-    assert feed._placement_in("report", card) is None
+    # The answer's card has its own Add to…, so its cell has no header actions.
+    assert feed._placement_in("chat", card) is None
     assert await feed.actions.invoke("add_to_dashboard", feed._placement(card)) == (
         "Pick the dashboard or report to add it to."
     )
@@ -142,9 +143,9 @@ async def test_the_add_to_dialog_groups_new_and_recent_targets_and_remembers_a_r
     assert _shown(store._load_any(made.asset_id)) == ["twice"]
     assert dialog.status.object == "Added twice to Gusts."
     assert dialog.open_button.label == "Open report" and dialog.open_button.visible
-    # The card offers to open the report, under the report's label only.
-    assert feed._openable_as(REPORT_KIND, card) == {"asset_id": made.asset_id, "kind": REPORT_KIND}
-    assert feed._openable_as("dashboard", card) is None
+    answer_card = feed.answer_card(run, "twice")
+    answer_card.refresh()
+    assert answer_card.placed_chip.label == "On Gusts"
     dialog.open_result()
     assert opened == [f"/asset/{made.asset_id}"]
     # Next time the new report is the pick, as the chat remembers it.
@@ -192,8 +193,8 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
     feed = app._editor.explore_feed
     feed.shown = True
     card = _card(feed, session.explore_runner.run_id, "twice")
-    assert feed._placement_in("report", card) is not None
-    assert feed._placement_in("dashboard", card) is None
+    answer_card = feed.answer_card(session.explore_runner.run_id, "twice")
+    assert answer_card.add_button.label == "Add to this report"
     result = await feed.actions.invoke("add_to_dashboard", feed._placement(card))
     assert result == "Added twice to the report."
     editor = app._editor
@@ -201,8 +202,8 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
         "Wind",
         "twice",
     ]
-    assert feed._placed_in("report", card) == "In report as twice"
-    assert feed._placed_in("dashboard", card) is None
+    answer_card.refresh()
+    assert answer_card.placed_chip.label == "In this report"
     assert not feed.add_target.dialog.open
 
 

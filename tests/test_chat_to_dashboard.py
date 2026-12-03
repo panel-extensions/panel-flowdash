@@ -160,16 +160,26 @@ async def test_a_failed_copy_keeps_no_new_dashboard(store, monkeypatch):
     assert {m.asset_id for m in store.all_assets()} == before
 
 
-async def test_only_a_chat_adds_to_another_dashboard(store, monkeypatch):
+async def test_a_dashboards_answer_goes_to_another_dashboard_noting_nothing_on_it(
+    store, monkeypatch
+):
     model = store.create_asset("alice", "Plain")
+    other = store.create_asset("alice", "Other")
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
     app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
     await session.explore_runner.run("How windy is it?")
     ops = session.explorations
-    assert ops.add_targets() == [] and ops.chat_answers() == []
+    assert [m.title for m in ops.add_targets()] == ["Other"] and ops.chat_answers() == []
+    run = session.explore_runner.run_id
+    saved, name = await ops.add_to_other(run, "twice", other.asset_id)
+    assert name == "twice" and "twice" in _nodes(store._load_any(other.asset_id))
+    assert store._load_any(model.asset_id).settings == model.settings
+    assert ops.last_target() is None
+    ops.undo_add_to_other(run, "twice", saved, other)
+    assert _nodes(store._load_any(other.asset_id)) == []
     with pytest.raises(OperationError):
-        await ops.add_to_other(session.explore_runner.run_id, "twice")
+        await ops.add_to_other(run, "nothing")
 
 
 async def test_a_dashboard_is_made_from_the_picked_answers_and_linked_from_the_chat(

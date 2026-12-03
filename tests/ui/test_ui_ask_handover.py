@@ -118,8 +118,8 @@ def _ask_explore(page, apps, phone=False, name="memo"):
         page,
         timeout=AGENT_RUN_TIMEOUT,
     )
-    card = page.locator(".artifact-cell", has_text=name)
-    expect(card.get_by_role("button", name="Add to dashboard")).to_be_visible(
+    card = page.locator(".answer-card").last
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
     return card
@@ -140,7 +140,7 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     prompts = []
     apps = _serve(page, scheme=scheme, prompts=prompts)
     card = _ask_explore(page, apps)
-    card.get_by_role("button", name="Add to dashboard").click()
+    card.get_by_role("button", name="Add to this dashboard").click()
 
     # Edit mode on the Layout tab, the new tile marked and scrolled into view below the others.
     tile = page.locator(f".{TILE_CLASSES['add']}")
@@ -178,10 +178,10 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     page.get_by_role("button", name="Save and leave").click()
     page.get_by_role("button", name="Edit", exact=True).wait_for()
     expect(page.locator(".flowdash-explore")).to_be_visible()
-    expect(card.locator(".artifact-cell-done")).to_have_text(
-        re.compile("On dashboard as memo$"), timeout=DASHBOARD_LOAD_TIMEOUT
+    expect(card.locator(".answer-card-placed")).to_contain_text(
+        "On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT
     )
-    expect(card.get_by_role("button", name="Add to dashboard")).to_have_count(0)
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_have_count(0)
     expect(_notice(page)).to_be_hidden()
     assert editor.ask_docked and not session.drawer.open
     if scheme == "light":
@@ -191,7 +191,7 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
 def test_undo_takes_the_answer_back_and_returns_to_the_docked_feed(page):
     apps = _serve(page)
     card = _ask_explore(page, apps)
-    card.get_by_role("button", name="Add to dashboard").click()
+    card.get_by_role("button", name="Add to this dashboard").click()
     expect(page.locator(f".{TILE_CLASSES['add']}")).to_have_count(
         1, timeout=DASHBOARD_LOAD_TIMEOUT
     )
@@ -201,7 +201,7 @@ def test_undo_takes_the_answer_back_and_returns_to_the_docked_feed(page):
     page.get_by_role("button", name="Edit", exact=True).wait_for(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.get_by_role("button", name="Save and leave")).to_have_count(0)
     expect(page.locator(".flowdash-explore")).to_be_visible()
-    expect(card.get_by_role("button", name="Add to dashboard")).to_be_visible()
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_be_visible()
     expect(page.get_by_text("answer tile")).to_have_count(1)
     editor = apps[0]._editor
     assert not editor.editable and not editor.dirty
@@ -221,7 +221,7 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
 ):
     apps = _serve(page, width=PHONE, scheme=scheme, tiles=2, name=name)
     card = _ask_explore(page, apps, phone=True, name=name)
-    card.get_by_role("button", name="Add to dashboard").click()
+    card.get_by_role("button", name="Add to this dashboard").click()
 
     tile = page.locator(f".{TILE_CLASSES['add']}")
     expect(tile).to_have_count(1, timeout=DASHBOARD_LOAD_TIMEOUT)
@@ -257,12 +257,12 @@ def test_a_phone_keeps_the_new_tile_in_sight_and_opens_the_assistant_from_the_no
 def test_undo_on_a_phone_returns_to_the_explore_view(page):
     apps = _serve(page, width=PHONE, tiles=2)
     card = _ask_explore(page, apps, phone=True)
-    card.get_by_role("button", name="Add to dashboard").click()
+    card.get_by_role("button", name="Add to this dashboard").click()
     expect(page.locator(f".{TILE_CLASSES['add']}")).to_have_count(
         1, timeout=DASHBOARD_LOAD_TIMEOUT
     )
     _notice(page).get_by_role("button", name="Undo").click()
-    expect(card.get_by_role("button", name="Add to dashboard")).to_be_visible(
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
     editor = apps[0]._editor

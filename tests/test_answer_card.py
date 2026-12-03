@@ -1,0 +1,236 @@
+"""The answer card: its words and numbers, and the feed's cards in a chat and on a dashboard."""
+
+import datetime as dt
+
+import pandas as pd
+import pytest
+
+from panel_flowdash.ui.answer_card import (
+    AddTarget,
+    answer_kind,
+    derive_title,
+    find_sql,
+    format_value,
+    humanize,
+    sql_html,
+    table_html,
+)
+
+pytest.importorskip("pydantic_ai")
+
+from pydantic_ai import Agent
+
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
+
+from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS
+from .test_agent_tools import _app, scripted
+
+
+@pytest.mark.parametrize(
+    ("name", "label"),
+    [
+        ("capacity_mw", "Capacity (MW)"),
+        ("new_capacity_mw", "New capacity (MW)"),
+        ("t_manu", "T manu"),
+        ("yearOnline", "Year online"),
+        ("share_pct", "Share (%)"),
+        ("GE", "GE"),
+        ("mw", "Mw"),
+    ],
+)
+def test_column_names_read_as_words(name, label):
+    assert humanize(name) == label
+
+
+@pytest.mark.parametrize(
+    ("value", "column", "text"),
+    [
+        (47852.0, "capacity", "47,852"),
+        (17192.44, "capacity", "17,192.4"),
+        (48.6123, "share", "48.61"),
+        (0.012345, "ratio", "0.0123"),
+        (2010, "p_year", "2010"),
+        (2010, "turbines", "2,010"),
+        (float("nan"), "x", "\u2013"),
+        (None, "x", "\u2013"),
+        (True, "x", "True"),
+        (dt.datetime(2024, 1, 2), "day", "2024-01-02"),
+        ("GE Wind", "t_manu", "GE Wind"),
+    ],
+)
+def test_values_are_formatted_as_people_read_them(value, column, text):
+    assert format_value(value, column) == text
+
+
+def test_the_table_has_words_over_names_and_no_filler():
+    frame = pd.DataFrame({"t_manu": ["GE <b>Wind</b>", "Vestas"], "capacity_mw": [47852.0, 3.5]})
+    html = table_html(frame, labels=lambda name: "Manufacturer" if name == "t_manu" else None)
+    assert '<div>Manufacturer</div><div class="name">t_manu</div>' in html
+    assert "<div>Capacity (MW)</div>" in html and '<td class="num">47,852</td>' in html
+    assert "GE &lt;b&gt;Wind&lt;/b&gt;" in html
+    assert html.count("<tr>") == 3 and "2 rows" in html
+    long = table_html(pd.DataFrame({"x": range(120)}), max_rows=50)
+    assert long.count("<tr>") == 51 and "50 of 120 rows" in long
+
+
+def test_sql_is_escaped_and_marked():
+    html = sql_html("SELECT '<a>' AS x, 10 FROM t")
+    assert '<span class="kw">SELECT</span>' in html
+    assert '<span class="str">&#x27;&lt;a&gt;&#x27;</span>' in html
+    assert '<span class="num">10</span>' in html
+
+
+def test_titles_come_from_the_question_without_its_mentions():
+    assert derive_title("how much new capacity came online each year since 2010?") == (
+        "How much new capacity came online each year since 2010"
+    )
+    assert derive_title('@"New capacity" only since 2015') == "Only since 2015"
+    assert derive_title("") is None
+    assert derive_title("word " * 30).endswith("…")
+
+
+def test_an_answers_kind():
+    assert answer_kind("Line chart", "Test/line", "view", False) == "chart"
+    assert answer_kind("KPI", "Test/kpi", "view", False) == "number"
+    assert answer_kind("SQL query", "Test/sql", "transform", True) == "data"
+    assert answer_kind("Doubler", "T/doubler", "transform", False) == "number"
+
+
+@pytest.fixture(autouse=True)
+def no_model(monkeypatch):
+    monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
+    monkeypatch.delenv("FLOWDASH_AGENT_MODELS", raising=False)
+
+
+@pytest.fixture
+def store():
+    return MemoryAssetStore()
+
+
+def _agent(calls):
+    return Agent(scripted(*calls), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+
+
+async def _asked(store, monkeypatch, calls=CHART_CALLS, kind=CHAT_KIND, question=None):
+    asset = store.create_asset("alice", "Capacity", kind=kind)
+    app = _app(store, monkeypatch, components=COMPONENTS, agent=_agent(calls),
+               explore_agent=_agent(calls), chats=True)  # fmt: skip
+    app._load_dashboard_sync(asset.asset_id)
+    feed = app._editor.explore_feed
+    feed.shown = True
+    runner = app._agent_session.explore_runner
+    await runner.run(question or "How much new capacity came online each year since 2010?")
+    feed.sync()
+    ((run, node),) = list(feed._cards)
+    return app, feed, feed.answer_card(run, node), run
+
+
+async def test_a_chart_answers_card(store, monkeypatch):
+    _app, feed, card, _run = await _asked(store, monkeypatch)
+    assert card.title == "New capacity by year online"
+    assert card._caption.object == "13 rows · from turbines · line chart"
+    assert card.tabs == ["chart", "data", "sql"] and card.tab == "chart"
+    assert find_sql(feed._exploration().editor, ["capacity_chart", "capacity_by_year"]) == (
+        SQL,
+        "capacity_by_year",
+    )
+    card.show_tab("sql")
+    assert card.tab == "sql" and "GROUP" in card._body.objects[0].objects[0].object
+    card.show_tab("number")
+    assert card.tab == "chart"
+    card.show_tab("nonsense")
+    assert card.tab == "chart"
+    # No header actions on an answer's cell: the card has its own.
+    (artifact,) = [a for a in feed.state.artifacts if a.artifact_id.startswith("explore:")]
+    assert feed._placement_in(CHAT_KIND, artifact) is None
+    assert card.add_button.label == "Add to…" and card.add_caret.visible
+
+
+async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, monkeypatch):
+    _app, _feed, card, _run = await _asked(
+        store, monkeypatch, TABLE_CALLS, question="turbines since 2010 by year?"
+    )
+    assert card.kind == "data" and card.tabs == ["data", "sql"]
+    assert card.title == "Turbines since 2010 by year"
+    assert "<div>Year online</div>" in card._body.objects[0].object
+
+
+async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(store, monkeypatch):
+    fleet = store.create_asset("alice", "Fleet Overview")
+    store.create_asset("alice", "Board deck", kind=REPORT_KIND)
+    _app, feed, card, run = await _asked(store, monkeypatch)
+    targets = feed._add_targets()
+    assert {(t.title, t.kind) for t in targets} >= {
+        ("Fleet Overview", "dashboard"),
+        ("Board deck", REPORT_KIND),
+    }
+    await feed._add_answer(
+        (run, "capacity_chart"), next(t for t in targets if t.title == "Fleet Overview")
+    )
+    stored = store._load_any(fleet.asset_id)
+    assert "capacity_chart" in [i.instance_id for i in stored.items]
+    card.refresh()
+    assert card.placed_chip.label == "On Fleet Overview" and card.placed_chip.visible
+    assert card.add_button.label == "Add to Fleet Overview"
+    assert feed.snackbar.paper.visible
+    assert "Added “New capacity by year online” to Fleet Overview" in feed.snackbar.text.object
+
+    feed.snackbar._on_undo()
+    assert store._load_any(fleet.asset_id).items == []
+    card.refresh()
+    assert not card.placed_chip.visible
+
+
+async def test_a_new_dashboard_from_the_card_is_named_after_it_and_undo_deletes_it(
+    store, monkeypatch
+):
+    _app, feed, _card, run = await _asked(store, monkeypatch)
+    await feed._add_answer((run, "capacity_chart"), AddTarget(None, "dashboard", "New dashboard"))
+    (made,) = [m for m in store.all_assets("dashboard")]
+    assert made.title == "New capacity by year online"
+    feed.snackbar._on_undo()
+    assert store.all_assets("dashboard") == []
+
+
+async def test_undo_leaves_a_dashboard_changed_since(store, monkeypatch):
+    fleet = store.create_asset("alice", "Fleet Overview")
+    _app, feed, _card, run = await _asked(store, monkeypatch)
+    target = next(t for t in feed._add_targets() if t.title == "Fleet Overview")
+    await feed._add_answer((run, "capacity_chart"), target)
+    changed = store._load_any(fleet.asset_id)
+    changed.title = "Fleet"
+    store.save_asset(changed)
+    feed.snackbar._on_undo()
+    assert "changed since" in feed.snackbar.text.object
+    assert store._load_any(fleet.asset_id).items
+
+
+async def test_refine_puts_the_card_in_the_composer(store, monkeypatch):
+    _app, feed, card, run = await _asked(store, monkeypatch)
+    feed.refine(run, "capacity_chart")
+    feed.refine(run, "capacity_chart")
+    assert [m.label for m in feed.chat.mentions] == ["New capacity by year online"]
+    assert feed._builds_on('@"New capacity by year online" since 2015?', "Other") == (
+        "New capacity by year online",
+        card.key,
+    )
+    assert feed._builds_on("Plain question", "Other") is None
+
+
+async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch):
+    other = store.create_asset("alice", "Turbine health")
+    app, feed, card, run = await _asked(store, monkeypatch, kind="dashboard")
+    assert card.add_button.label == "Add to this dashboard" and card.add_caret.visible
+    assert not card.placed_chip.visible
+    targets = feed._add_targets()
+    assert [t.title for t in targets] == ["Turbine health"]
+    await feed._add_answer((run, "capacity_chart"), targets[0])
+    assert "capacity_chart" in [i.instance_id for i in store._load_any(other.asset_id).items]
+    # The open dashboard is unchanged, and the card says where the answer went.
+    assert "capacity_chart" not in [i["instance_id"] for i in app._editor._tile_items]
+    card.refresh()
+    assert card.placed_chip.label == "On Turbine health"
+    feed.snackbar._on_undo()
+    assert store._load_any(other.asset_id).items == []
