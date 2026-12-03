@@ -472,10 +472,10 @@ def test_rail_menu_refreshes_its_section_once_after_resizes_and_keyboard(page):
     for _ in range(3):
         page.set_viewport_size({"width": 390, "height": 844})
         expect(reports_button).to_be_hidden()
-        wait_until(lambda: apps[0]._shell._menu_observer.narrow, page, timeout=10000)
+        wait_until(lambda: apps[0]._shell._viewport.narrow, page, timeout=10000)
         page.set_viewport_size({"width": 1280, "height": 800})
         expect(reports_button).to_be_visible()
-        wait_until(lambda: not apps[0]._shell._menu_observer.narrow, page, timeout=10000)
+        wait_until(lambda: not apps[0]._shell._viewport.narrow, page, timeout=10000)
 
     # Opening the rail menu by click must invoke items() exactly once.
     before_click = calls[0]

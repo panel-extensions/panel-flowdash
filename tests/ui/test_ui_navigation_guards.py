@@ -127,6 +127,12 @@ def test_leaving_for_another_page_asks(page, entry):
     expect(page.get_by_role("dialog")).to_have_count(0)
     assert _path(page) == f"/asset/{plant}"
     assert app._dirty
+    if entry == "rail":
+        rail = page.locator(".pmui-navigation-rail")
+        expect(rail.get_by_role("button", name="Components", exact=True)).not_to_have_attribute(
+            "aria-current", "page"
+        )
+        expect(rail.locator("[aria-current='page']")).to_contain_text("Browse")
 
 
 def _create_from_dialog(page, title):

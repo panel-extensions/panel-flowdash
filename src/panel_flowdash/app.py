@@ -4035,7 +4035,7 @@ class FlowDashApp(Viewer):
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""
         if self._shell is not None:
-            self._shell._menu_observer.open_url(url)
+            self._shell._viewport.open_url(url)
 
     def _navigate_url(self, url: str):
         """Navigate to *url*, opening ``http(s)://`` links externally and routes in-app."""

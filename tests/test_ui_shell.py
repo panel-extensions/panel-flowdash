@@ -452,6 +452,12 @@ class TestAppShell:
         assert "items" not in pages
         assert [i["label"] for i in pages["menu"]] == ["Overview"]
 
+    async def test_rail_click_on_a_destination_navigates(self, app):
+        navigated = []
+        app._navigate_url = navigated.append
+        app._shell._on_rail_click(_rail_item(app, "components"))
+        assert navigated == [COMPONENTS_ROUTE]
+
     async def test_rail_keeps_admin_and_help_at_the_bottom(self, app):
         items = app._shell.rail.items
         help_item = _rail_item(app, "help")
@@ -901,6 +907,7 @@ class TestSidebarSections:
             new_action=SidebarAction(label="New report", action=lambda ctx: received.append(ctx)),
         )
         app.add_section(reports)
+        assert _rail_item(app, "reports")["menu"][-1]["selectable"] is False
 
         rail_reports = next(i for i in app._shell.rail_items() if i["key"] == "reports")
         assert [i["label"] if i is not None else None for i in rail_reports["items"]] == [
@@ -1032,13 +1039,13 @@ class TestSidebarSections:
 
         # Opening the desktop sidebar (narrow=False) must not re-fetch sections.
         store_items.append(SidebarItem(title="Q4", url="/reports/q4"))
-        assert not app._shell._menu_observer.narrow
+        assert not app._shell._viewport.narrow
         app._page.sidebar_open = True
         assert calls == 3
         app._page.sidebar_open = False
 
         # Opening the narrow-screen drawer (narrow=True) re-fetches fresh items.
-        app._shell._menu_observer.narrow = True
+        app._shell._viewport.narrow = True
         app._page.sidebar_open = True
         assert calls == 4
         assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == [
@@ -1090,7 +1097,7 @@ class TestSidebarSections:
         internal: list[tuple[str, str]] = []
         external: list[str] = []
         app._request_navigation = lambda path, search="": internal.append((path, search))
-        app._shell._menu_observer.open_url = lambda url: external.append(url)
+        app._shell._viewport.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
         ctx.navigate("https://example.com/docs?v=1")

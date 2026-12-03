@@ -1,5 +1,5 @@
 export function render({ model }) {
-  const registry = (window.__fdRailMenuObservers = window.__fdRailMenuObservers || new Map())
+  const registry = (window.__fdViewportObservers = window.__fdViewportObservers || new Map())
   const id = model.observer_id
   const previous = registry.get(id)
   if (previous) previous()

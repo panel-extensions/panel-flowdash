@@ -105,7 +105,7 @@ _DRAWER_ALIGN_CSS = """
 NARROW_BREAKPOINT = 600
 
 
-class RailMenuObserver(JSComponent):
+class ViewportObserver(JSComponent):
     """Browser bridge for narrow-viewport tracking and external links."""
 
     observer_id = param.String(
@@ -121,7 +121,7 @@ class RailMenuObserver(JSComponent):
         doc="True while the viewport matches the narrow-screen drawer breakpoint.",
     )
 
-    _esm = "shell_rail_menu_observer.js"
+    _esm = "shell_viewport_observer.js"
 
     def __init__(self, **params):
         params.setdefault("observer_id", uuid.uuid4().hex)
@@ -287,7 +287,7 @@ class AppShell:
             margin=0,
             stylesheets=[_HIDE_WHEN_WIDE],
         )
-        self._menu_observer = RailMenuObserver()
+        self._viewport = ViewportObserver()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
         app._editor.param.watch(lambda _event: self._render_dashboard_slots(), "editable")
         self._header = [
@@ -311,7 +311,7 @@ class AppShell:
     @property
     def rail_content(self) -> list:
         """Items for the page rail: the rail buttons and, for narrow screens, the list."""
-        return [self.rail, self.nav_list, self._menu_observer]
+        return [self.rail, self.nav_list, self._viewport]
 
     # ------------------------------------------------------------------
     # State
@@ -580,9 +580,12 @@ class AppShell:
                 self.refresh(item["key"])
             return
         self._on_menu_item(item)
+        # The rail selects the clicked item before on_click runs; restore the
+        # route's destination if the navigation was held back (e.g. Keep editing).
+        self._mark_active()
 
     def _on_drawer_open(self, event):
-        if event.new and self._menu_observer.narrow:
+        if event.new and self._viewport.narrow:
             self.refresh()
 
     def _on_nav_list_expanded(self, event):
@@ -723,10 +726,9 @@ class AppShell:
                 continue
             if item.get("key") == key:
                 return i
-            if "menu" not in item:
-                for j, child in enumerate(item.get("items", [])):
-                    if child is not None and child.get("key") == key:
-                        return (i, j)
+            for j, child in enumerate(item.get("items", [])):
+                if child is not None and child.get("key") == key:
+                    return (i, j)
         return None
 
     def _nav_list_active(self, active: str) -> tuple[int, ...] | None:
