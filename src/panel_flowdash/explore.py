@@ -46,7 +46,7 @@ from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
@@ -73,10 +73,14 @@ NODE_KINDS = {
 EARLIER_KIND = "outputs"
 
 #: The label of an answer's Add action where the open asset is a dashboard, a report or a chat.
-ADD_LABELS = {"dashboard": "Add to dashboard", "report": "Add to report", "chat": "Add to…"}
+ADD_LABELS = {
+    DASHBOARD_KIND: "Add to dashboard",
+    REPORT_KIND: "Add to report",
+    CHAT_KIND: "Add to…",
+}
 
 #: The label of the action opening what a chat's answer was added to, by its kind.
-OPEN_LABELS = {"dashboard": "Open dashboard", REPORT_KIND: "Open report"}
+OPEN_LABELS = {DASHBOARD_KIND: "Open dashboard", REPORT_KIND: "Open report"}
 
 EARLIER_TITLE = "Before the recorded requests"
 
@@ -1334,10 +1338,10 @@ class ExploreFeed(Viewer):
         return "On dashboard" if item is not None and self._placed_item(item) else None
 
     def _add_target(self) -> str:
-        """Where an answer's Add goes: ``"chat"`` asks, else the open ``"report"`` or ``"dashboard"``."""
+        """Where an answer's Add goes: a chat asks, else the open report or dashboard, as a kind."""
         if self._in_chat():
-            return "chat"
-        return "report" if self.editor.is_report else "dashboard"
+            return CHAT_KIND
+        return REPORT_KIND if self.editor.is_report else DASHBOARD_KIND
 
     def _placement_in(self, target: str, artifact: Artifact) -> dict[str, t.Any] | None:
         return self._placement(artifact) if self._add_target() == target else None
@@ -1376,7 +1380,7 @@ class ExploreFeed(Viewer):
         saved = (
             history.snapshot()[1] if handing_over and history.active and not editor.dirty else None
         )
-        if handing_over:
+        if handing_over and not editor.is_report:
             # The tiles are on screen, on the Layout tab, before edit mode starts, so it
             # changes the grid in place rather than building it anew with the canvas between.
             with pn.io.hold():
@@ -1428,13 +1432,13 @@ class ExploreFeed(Viewer):
         if arguments is None:
             return None
         record = self._answer_record(self._answer_of(artifact))
-        return arguments if record.added_to_kind == kind else None
+        return {**arguments, "kind": kind} if record.added_to_kind == kind else None
 
-    def _open_added(self, asset_id: str) -> str:
+    def _open_added(self, asset_id: str, kind: str = DASHBOARD_KIND) -> str:
         """Open the dashboard or report *asset_id*, which a chat's answer was added to."""
         if self._open_dashboard is not None:
             self._open_dashboard(asset_id)
-        return "Opening it."
+        return f"Opening the {'report' if kind == REPORT_KIND else 'dashboard'}."
 
     def _open_copy(self, asset_id: str):
         if self._open_dashboard is not None:

@@ -10193,7 +10193,6 @@ class FlowDash(Viewer):
         try:
             instance_id = self.add_component(component_id, config=config, position=position)
             if self.is_report:
-                # A report has no tiles, so it shows the new node as a block at its end.
                 self.show_in_report(instance_id)
         except KeyError:
             self._notify("warning", "Select a valid component first.", duration=3000)

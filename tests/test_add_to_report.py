@@ -43,7 +43,19 @@ async def test_an_answer_goes_to_a_new_report_named_from_its_question(store, mon
     assert stored.tile_layout == []
     (turn,) = stored.turns
     assert stored.report["blocks"][0]["origin"] == turn.id
-    answer = ops.answer(app._editor.dashboard.asset_id, run, "twice")
+    chat_id = app._editor.dashboard.asset_id
+    answer = ops.answer(chat_id, run, "twice")
+    assert (answer.added_to, answer.added_to_kind) == (model.asset_id, REPORT_KIND)
+    feed = app._editor.explore_feed
+    card = _card(feed, run, "twice")
+    arguments = feed._openable_as(REPORT_KIND, card)
+    assert arguments == {"asset_id": model.asset_id, "kind": REPORT_KIND}
+    assert feed._openable_as("dashboard", card) is None
+    assert await feed.actions.invoke("open_added", arguments) == "Opening the report."
+    # A reloaded chat still knows the answer went to a report.
+    reloaded = _app(store, monkeypatch, user="alice", agent=_agent(), chats=True)
+    reloaded._load_dashboard_sync(chat_id)
+    answer = reloaded._agent_session.explorations.answer(chat_id, run, "twice")
     assert (answer.added_to, answer.added_to_kind) == (model.asset_id, REPORT_KIND)
     # Titles are free per kind: a second new report of the same question is numbered.
     again, _ = await ops.add_to_other(run, "again", kind=REPORT_KIND)
@@ -131,7 +143,7 @@ async def test_the_add_to_dialog_groups_new_and_recent_targets_and_remembers_a_r
     assert dialog.status.object == "Added twice to Gusts."
     assert dialog.open_button.label == "Open report" and dialog.open_button.visible
     # The card offers to open the report, under the report's label only.
-    assert feed._openable_as(REPORT_KIND, card) == {"asset_id": made.asset_id}
+    assert feed._openable_as(REPORT_KIND, card) == {"asset_id": made.asset_id, "kind": REPORT_KIND}
     assert feed._openable_as("dashboard", card) is None
     dialog.open_result()
     assert opened == [f"/asset/{made.asset_id}"]
@@ -192,6 +204,26 @@ async def test_explore_on_an_open_report_adds_the_answer_as_a_block(store, monke
     assert feed._placed_in("report", card) == "In report as twice"
     assert feed._placed_in("dashboard", card) is None
     assert not feed.add_target.dialog.open
+
+
+async def test_an_answer_added_to_a_report_in_view_mode_is_handed_over_on_the_report(
+    store, monkeypatch
+):
+    report = store.create_asset("alice", "Weekly", kind=REPORT_KIND)
+    app = _app(store, monkeypatch, user="alice", agent=_agent(), explore_agent=_TWO_ANSWERS)
+    app._load_dashboard_sync(report.asset_id, edit=False)
+    session = app._agent_session
+    await session.explore_runner.run("How windy is it?")
+    feed = app._editor.explore_feed
+    feed.shown = True
+    card = _card(feed, session.explore_runner.run_id, "twice")
+    result = await feed.actions.invoke("add_to_dashboard", feed._placement(card))
+    assert result == "Added twice to the report."
+    editor = app._editor
+    assert editor.editable and editor.surface == "report"
+    assert _shown(editor) == ["twice"]
+    assert session.handover.notice.visible
+    assert session.handover._text.object == "Added twice to the report"
 
 
 async def test_the_palette_shows_a_component_added_to_a_report_as_a_block(store, monkeypatch):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import inspect
 import pathlib
 import typing as t
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from html import escape
@@ -18,6 +18,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
 
@@ -234,10 +235,11 @@ class GalleryPort:
 
 @dataclass(frozen=True)
 class DashboardRef:
-    """A dashboard a component is placed in."""
+    """A dashboard or report a component is placed in."""
 
     asset_id: str
     title: str
+    kind: str = DASHBOARD_KIND
 
     @property
     def path(self) -> str:
@@ -273,10 +275,10 @@ class GalleryEntry:
     @property
     def usage(self) -> str:
         """The usage line of a card, e.g. "In 3 dashboards" or "Built in"."""
-        count = len(self.used_in)
+        places = _places(self.used_in)
         if self.builtin:
-            return "Built in" if not count else f"Built in, in {_dashboards(count)}"
-        return f"In {_dashboards(count)}" if count else "Not used yet"
+            return f"Built in, in {places}" if places else "Built in"
+        return f"In {places}" if places else "Not used yet"
 
     def input_types(self) -> set[str]:
         return {normalize_port_type(p.type) for p in self.inputs if p.type} - {None}
@@ -304,8 +306,16 @@ class GalleryEntry:
         return all(word in haystack for word in words)
 
 
-def _dashboards(count: int) -> str:
-    return f"{count} dashboard{'' if count == 1 else 's'}"
+def _places(refs: Sequence[DashboardRef]) -> str:
+    """Count *refs* by kind, e.g. "2 dashboards and 1 report", or "" for none."""
+    reports = sum(ref.kind == REPORT_KIND for ref in refs)
+    dashboards = len(refs) - reports
+    counts = [
+        f"{n} {noun}{'' if n == 1 else 's'}"
+        for n, noun in ((dashboards, "dashboard"), (reports, "report"))
+        if n
+    ]
+    return " and ".join(counts)
 
 
 def _ports(spec: ComponentSpec | None, entry: RegistryEntry):
@@ -382,7 +392,7 @@ def usage_index(
     aliases = {alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases}
     usage: dict[str, list[DashboardRef]] = {}
     for model in dashboards:
-        ref = DashboardRef(model.asset_id, model.title)
+        ref = DashboardRef(model.asset_id, model.title, model.kind)
         for cid in dict.fromkeys(aliases.get(i.component_id, i.component_id) for i in model.items):
             usage.setdefault(cid, []).append(ref)
     return usage
@@ -772,7 +782,11 @@ class ComponentGallery(Viewer):
             ]
             self.page_button.visible = entry.page_path is not None
             self.used_in.items = [
-                {"label": ref.title, "icon": "space_dashboard", "path": ref.path}
+                {
+                    "label": ref.title,
+                    "icon": "article" if ref.kind == REPORT_KIND else "space_dashboard",
+                    "path": ref.path,
+                }
                 for ref in entry.used_in
             ]
             self._detail_body.objects = [
@@ -843,7 +857,7 @@ class ComponentGallery(Viewer):
         return self._section(
             "Used in",
             pmui.Typography(
-                "Not used in any dashboard you can open yet.",
+                "Not used in any dashboard or report you can open yet.",
                 variant="body2",
                 margin=0,
                 sx={"color": "text.secondary"},
@@ -876,13 +890,8 @@ class ComponentGallery(Viewer):
         )
 
     def _new_dashboard_title(self, entry: GalleryEntry, kind: str = DASHBOARD_KIND) -> str:
-        app = self._app
-        base = f"{entry.title} {'report' if kind == REPORT_KIND else 'dashboard'}"
-        title, n = base, 1
-        while app.store.title_exists(app._user_id, title, kind=kind):
-            n += 1
-            title = f"{base} {n}"
-        return title
+        noun = "report" if kind == REPORT_KIND else "dashboard"
+        return unique_title(self._app.store, self._app._user_id, f"{entry.title} {noun}", kind)
 
     # Locked for the same reason as FlowDashApp._load_page_layout.
     @pn.io.with_lock

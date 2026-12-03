@@ -195,6 +195,11 @@ class TestEntries:
         assert GalleryEntry("x", "X", "view", used_in=refs[:1]).usage == "In 1 dashboard"
         assert GalleryEntry("x", "X", "view", used_in=refs).usage == "In 2 dashboards"
         assert GalleryEntry("x", "X", "view").usage == "Not used yet"
+        report = DashboardRef("r", "R", REPORT_KIND)
+        assert GalleryEntry("x", "X", "view", used_in=(report,)).usage == "In 1 report"
+        assert GalleryEntry("x", "X", "view", used_in=(*refs, report)).usage == (
+            "In 2 dashboards and 1 report"
+        )
         assert GalleryEntry("x", "X", "widget", builtin=True, used_in=refs).usage == (
             "Built in, in 2 dashboards"
         )

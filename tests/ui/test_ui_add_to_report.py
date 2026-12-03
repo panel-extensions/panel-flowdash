@@ -133,6 +133,7 @@ def test_an_answer_asked_on_a_report_is_added_at_its_end(page):
         timeout=DASHBOARD_LOAD_TIMEOUT,
     )
     assert editor.is_report and editor.surface == "report"
+    expect(page.locator(".fd-added-notice")).to_contain_text("Added memo to the report")
     expect(page.locator(".flowdash-report").get_by_text("note tile")).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )

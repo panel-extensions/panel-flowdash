@@ -540,8 +540,13 @@ class AgentSession:
         self.handover.hand_over(name, surface, saved)
 
     def show_answer(self, name: str):
-        """Show the tiles, leaving the Explore view or the report, and mark the dashboard node *name*, e.g. an answer just added."""
+        """Show the tiles, leaving the Explore view or the report, and mark the dashboard node *name*, e.g. an answer just added.
+
+        A standalone report has no tiles, so it stays on its document.
+        """
         editor = self.app._editor
+        if editor.is_report:
+            return
         if editor.editable and editor.mode == "wiring":
             editor.mode = "dashboard"
         editor.surface = "workspace"

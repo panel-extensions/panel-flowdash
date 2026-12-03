@@ -155,13 +155,16 @@ class AddHandover:
         phone = editor._phone
         self._surface = None
         self.session.show_answer(name)
-        self._scroll.scroll_to(TILE_CLASSES["add"])
+        if not editor.is_report:
+            self._scroll.scroll_to(TILE_CLASSES["add"])
         self.name, self._saved = name, saved
         self._surface = surface if surface != "workspace" else None
         self._mention(name)
         # A phone has room for the name and the actions only.
         self._text.object = escape_markdown(
-            f"Added {name}" if phone else f"Added {name} to the dashboard"
+            f"Added {name}"
+            if phone
+            else f"Added {name} to the {'report' if editor.is_report else 'dashboard'}"
         )
         # Only the edit history takes back the add alone.
         self.undo_button.visible = editor.edit_history.active
