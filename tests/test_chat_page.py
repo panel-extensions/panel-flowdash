@@ -380,11 +380,11 @@ def test_a_step_raises_a_notice_with_actions_handed_to_the_host():
     assert handled == [("add_to_scope", "r1")]
 
 
-def test_a_notice_hook_gets_the_run_id_and_feed():
+def test_a_notice_hook_gets_the_call_id_run_id_and_feed():
     seen = []
 
-    def notice(args, result, run_id=None, feed=None):
-        seen.append((run_id, feed))
+    def notice(args, result, tool_call_id=None, run_id=None, feed=None):
+        seen.append((tool_call_id, run_id, feed))
         return ChatNotice("info", "Refused")
 
     register_chat_notice("run_sql", notice)
@@ -392,7 +392,28 @@ def test_a_notice_hook_gets_the_run_id_and_feed():
     _, chat = _chat(_run(calls=[_call("r1", "c1", "run_sql", {})]), notice_feed=feed)
     (group,) = _groups(chat)
     assert [n.notice.title for n in group.notice_views] == ["Refused"]
-    assert seen and set(seen) == {("r1", feed)}
+    assert seen and set(seen) == {("c1", "r1", feed)}
+
+
+def test_a_notice_hook_for_a_call_in_a_child_run_gets_the_top_level_run():
+    seen = []
+
+    def notice(args, result, tool_call_id=None, run_id=None):
+        seen.append((tool_call_id, run_id))
+        return ChatNotice("info", "Refused")
+
+    register_chat_notice("run_sql", notice)
+    events = _run(
+        calls=[
+            [ev.RunStarted(run_id="child", parent_run_id="r1", timestamp=0.5)],
+            _call("child", "c1", "run_sql", {}),
+            [ev.RunFinished(run_id="child", timestamp=0.9)],
+        ]
+    )
+    _, chat = _chat(events)
+    (group,) = _groups(chat)
+    assert [n.notice.title for n in group.notice_views] == ["Refused"]
+    assert set(seen) == {("c1", "r1")}
 
 
 @pytest.mark.parametrize(
@@ -402,7 +423,7 @@ def test_a_notice_hook_gets_the_run_id_and_feed():
         (lambda args, result, run_id=None: ChatNotice("info", f"Old {run_id}"), "Old r1"),
         (
             lambda args, result, **kwargs: ChatNotice("info", f"Old {sorted(kwargs)}"),
-            "Old ['feed', 'run_id']",
+            "Old ['feed', 'run_id', 'tool_call_id']",
         ),
     ],
     ids=["args-and-result", "run-id-only", "kwargs"],
@@ -416,17 +437,15 @@ def test_a_notice_hook_gets_only_the_keywords_it_takes(notice, title):
 
 
 def test_two_sessions_with_the_same_refusal_get_their_own_notices():
-    refusals = {("alice", "r1"): "Not allowed for alice", ("bob", "r1"): "Not allowed for bob"}
+    refusals = {"alice-c1": "Not allowed for alice", "bob-c1": "Not allowed for bob"}
     register_chat_notice(
         "run_sql",
-        lambda args, result, run_id=None, feed=None: ChatNotice(
-            "warning", refusals[(feed, run_id)]
-        ),
+        lambda args, result, tool_call_id=None: ChatNotice("warning", refusals[tool_call_id]),
     )
-    events = _run(calls=[_call("r1", "c1", "run_sql", {"sql": "SELECT 1"}, "Refused")])
     titles = {}
     for session in ("alice", "bob"):
-        _, chat = _chat(events, notice_feed=session)
+        call = _call("r1", f"{session}-c1", "run_sql", {"sql": "SELECT 1"}, "Refused")
+        _, chat = _chat(_run(calls=[call]))
         (group,) = _groups(chat)
         titles[session] = [v.notice.title for v in group.notice_views]
     assert titles == {"alice": ["Not allowed for alice"], "bob": ["Not allowed for bob"]}

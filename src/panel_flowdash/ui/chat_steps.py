@@ -666,7 +666,7 @@ class AnswerChat(AgentChat):
         doc="""
         Handed to the ``register_chat_notice`` hooks as ``feed=``: the
         :class:`~panel_flowdash.explore.ExploreFeed` showing this chat, so a
-        host can tell which session a notice belongs to.""",
+        hook can reach the session's UI or state.""",
     )
 
     on_trace = param.Callable(
