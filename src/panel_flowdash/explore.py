@@ -528,6 +528,7 @@ class ExploreFeed(Viewer):
             self.state,
             on_trace=self._open_trace,
             on_notice_action=self._notice_action,
+            notice_feed=self,
             on_show_sql=self._show_sql,
             column_width=READING_WIDTH if in_chat else None,
             layout="document",

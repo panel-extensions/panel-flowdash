@@ -12,6 +12,8 @@ A tool nobody described falls back on its label in the assistant's steps
 
 from __future__ import annotations
 
+import functools
+import inspect
 import logging
 import typing as t
 from dataclasses import dataclass, field, replace
@@ -268,18 +270,19 @@ class ChatNotice:
 
 
 #: The notices a tool's call may raise, by tool name: callables taking the
-#: call's arguments and result and returning a :class:`ChatNotice` or None.
-NOTICES: dict[str, t.Callable[[dict, t.Any], ChatNotice | None]] = {}
+#: call's arguments and result (and ``tool_call_id=``, ``run_id=`` and
+#: ``feed=`` when they accept them) and returning a :class:`ChatNotice` or None.
+NOTICES: dict[str, t.Callable[..., ChatNotice | None]] = {}
 
 #: The host's handlers of notice actions the chat page does not carry out, by action name.
 NOTICE_ACTIONS: dict[str, t.Callable[..., t.Any]] = {}
 
 
-def register_chat_notice(tool: str, notice: t.Callable[[dict, t.Any], ChatNotice | None]) -> None:
+def register_chat_notice(tool: str, notice: t.Callable[..., ChatNotice | None]) -> None:
     """Show a notice under an answer whose step called *tool*, when *notice* returns one.
 
     *notice* is called with the call's arguments and its result once it
-    succeeded, e.g. to say that a table is outside the chat's scope::
+    finished, e.g. to say that a table is outside the chat's scope::
 
         def out_of_scope(args, result):
             if isinstance(result, dict) and result.get("out_of_scope"):
@@ -295,6 +298,23 @@ def register_chat_notice(tool: str, notice: t.Callable[[dict, t.Any], ChatNotice
                 )
 
         register_chat_notice("run_sql", out_of_scope)
+
+    When *notice* accepts them (by name or with ``**kwargs``), it also gets
+    ``tool_call_id=``, the id of the call, ``run_id=``, the answer's top-level
+    run (the id :func:`register_notice_action` handlers get, which for a call
+    made in a child run is not the child's id), and ``feed=``, the
+    :class:`~panel_flowdash.explore.ExploreFeed` showing the answer. A host
+    that records something about a call while it runs (a refusal, say)
+    keys it by ``panel_agents.current_tool_call_id()``, which is unique
+    across sessions, and looks it up here by ``tool_call_id`` rather than by
+    the call's text, which another session's call may share::
+
+        def refused(args, result, tool_call_id=None):
+            if (reason := refusals.pop(tool_call_id, None)) is not None:
+                return ChatNotice("warning", "I couldn't run that", reason)
+
+    ``feed`` is for reaching the session's UI or state, not for keying a
+    record; it is None for a chat that isn't shown in an Explore feed.
     """
     NOTICES[tool] = notice
 
@@ -319,13 +339,43 @@ def register_notice_action(action: str, handler: t.Callable[..., t.Any]) -> None
     NOTICE_ACTIONS[action] = handler
 
 
-def notice_for(call: ToolCallState) -> ChatNotice | None:
-    """Return the notice the finished call *call* raises, if any."""
+@functools.lru_cache(maxsize=256)
+def _keywords(hook: t.Callable[..., t.Any]) -> frozenset[str] | None:
+    """Return the keyword names *hook* takes, or None when it takes ``**kwargs``."""
+    try:
+        parameters = inspect.signature(hook).parameters.values()
+    except (TypeError, ValueError):
+        return frozenset()
+    if any(p.kind is p.VAR_KEYWORD for p in parameters):
+        return None
+    return frozenset(
+        p.name for p in parameters if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)
+    )
+
+
+def _accepted(hook: t.Callable[..., t.Any], kwargs: dict[str, t.Any]) -> dict[str, t.Any]:
+    """Return the *kwargs* that *hook* takes, so hooks written before one was added keep working."""
+    try:
+        names = _keywords(hook)
+    except TypeError:
+        names = _keywords.__wrapped__(hook)
+    if names is None:
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in names}
+
+
+def notice_for(
+    call: ToolCallState, *, run_id: str | None = None, feed: t.Any = None
+) -> ChatNotice | None:
+    """Return the notice the finished call *call* of the run *run_id* raises, if any."""
     notice = NOTICES.get(call.tool_name)
     if notice is None or call.status not in ("success", "failed"):
         return None
     try:
-        found = notice(dict(call.args or {}), call.result)
+        extra = _accepted(
+            notice, {"tool_call_id": call.tool_call_id, "run_id": run_id, "feed": feed}
+        )
+        found = notice(dict(call.args or {}), call.result, **extra)
     except Exception:
         _log_failure("chat notice", call.tool_name)
         return None

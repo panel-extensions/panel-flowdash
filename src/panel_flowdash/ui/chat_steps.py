@@ -597,7 +597,12 @@ class WhatIDid:
         self.sql_links.visible = bool(buttons)
 
     def _sync_notices(self):
-        found = [(c.tool_call_id, n) for c in self.tool_calls if (n := notice_for(c)) is not None]
+        run_id, feed = self.run_id, self.chat.notice_feed
+        found = [
+            (c.tool_call_id, n)
+            for c in self.tool_calls
+            if (n := notice_for(c, run_id=run_id, feed=feed)) is not None
+        ]
         keys = [(cid, n) for cid, n in found]
         if keys == self._notice_keys:
             return
@@ -654,6 +659,14 @@ class AnswerChat(AgentChat):
         Called with a notice's :class:`~panel_flowdash.agent.step_text.NoticeAction`,
         the run id and, for a menu, the item picked, for actions the chat does
         not carry out itself.""",
+    )
+
+    notice_feed = param.Parameter(
+        default=None,
+        doc="""
+        Handed to the ``register_chat_notice`` hooks as ``feed=``: the
+        :class:`~panel_flowdash.explore.ExploreFeed` showing this chat, so a
+        hook can reach the session's UI or state.""",
     )
 
     on_trace = param.Callable(
