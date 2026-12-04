@@ -8,6 +8,7 @@ import panel as pn
 import panel_material_ui as pmui
 
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
 if t.TYPE_CHECKING:
@@ -17,6 +18,11 @@ if t.TYPE_CHECKING:
 
 # Each tile carries a unique CSS class with this prefix, so a tile can be found on the page.
 TILE_KEY_PREFIX = "flowdash-tile-key-"
+
+#: The CSS class of a view's own heading. An untitled tile whose view opens
+#: with it floats its notes beside the heading rather than above the view; the
+#: heading keeps ``var(--fd-tile-corner-width)`` free on its right for them.
+VIEW_HEADING_CLASS = "flowdash-view-heading"
 
 # How far below the tile's top edge an untitled tile's notes float.
 _NOTES_TOP = 6
@@ -203,6 +209,25 @@ def status_chip_sx(color: str) -> dict:
     }
 
 
+def heads_itself(view: t.Any) -> bool:
+    """Whether *view* opens with its own heading, marked with :data:`VIEW_HEADING_CLASS`.
+
+    The heading is *view* itself or, going down through columns, the first
+    element of one. The placeholder a gated view shows while it waits for its
+    inputs is passed over: the notes float beside its centred message.
+    """
+    for _ in range(6):
+        if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
+            return True
+        if not isinstance(view, (pn.Column, pmui.Column)):
+            return False
+        objects = [o for o in view.objects if not isinstance(o, WaitingPlaceholder)]
+        if not objects:
+            return False
+        view = objects[0]
+    return False
+
+
 class UnshownView(pn.layout.Spacer):
     """The stand-in for the view of a hidden tile until it is shown, see ``FlowDash._unshown_view``."""
 
@@ -227,7 +252,8 @@ class Tile(pn.Column):
     wrapped view; the tile only moves it into the expand dialog and back, so
     it is never re-created. An untitled tile keeps room above its view for
     the notes floating in its corner, unless it is ``compact``, like a KPI,
-    whose short centred view they do not cover.
+    whose short centred view they do not cover, or its view opens with a
+    heading of its own (see :data:`VIEW_HEADING_CLASS`), beside which they sit.
     """
 
     def __init__(
@@ -246,6 +272,7 @@ class Tile(pn.Column):
     ):
         self.view = view
         self.compact = compact
+        self._headed = heads_itself(view)
         self.on_inspect = on_inspect
         self.on_show_in_editor = on_show_in_editor
         self.on_how_made = on_how_made
@@ -601,6 +628,9 @@ class Tile(pn.Column):
         self.filter_notes.margin = (0, 4, 0, 8) if titled else (below, 0, 0, 0)
         if titled:
             self.body.margin = (0, 8, 8, 8)
+        elif self.filter_notes.visible and self._headed:
+            # The notes sit beside the heading, which keeps their corner free, wherever the handle puts them.
+            self.body.margin = (8 + below, 8, 8, 8)
         elif self.filter_notes.visible and not self.compact:
             # Floating notes would cover the top of the view, e.g. a table's header.
             self.body.margin = (_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8)
@@ -621,7 +651,9 @@ class Tile(pn.Column):
         if self.expanded:
             self.expand_dialog.open = False
         self.view = view
+        self._headed = heads_itself(view)
         self.body[:] = [view]
+        self._sync_margins()
 
     def _on_dialog_open(self, event):
         if event.new:

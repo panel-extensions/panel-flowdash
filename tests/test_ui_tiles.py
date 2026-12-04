@@ -34,7 +34,7 @@ from panel_flowdash.ui.inspect_sheet import (
 )
 from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tile import Tile
+from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, Tile
 from panel_flowdash.ui.waiting import WaitingPlaceholder, join_labels
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
@@ -322,6 +322,38 @@ class TestTileFrame:
 
         tile.set_filters()
         assert tile.body.margin == 8
+
+    def test_floating_notes_sit_beside_the_views_own_heading(self):
+        heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
+        tile = Tile(pn.Column(heading, pn.pane.Markdown("chart")), title="Mix", label="Mix")
+        tile.set_filters(chips=[("f", "Country")])
+        assert tile.body.margin == (8, 8, 8, 8)
+
+        tile.set_chrome(False)
+        assert tile.body.margin == (26, 8, 8, 8)
+
+        tile.set_style(framed=True, titled=True)
+        assert tile.body.margin == (0, 8, 8, 8)
+
+    def test_a_view_without_a_heading_at_its_top_keeps_room_above_it(self):
+        heading = pmui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
+        tile = Tile(pn.Column(pn.pane.Markdown("rows"), heading), title="Rows", label="Rows")
+        tile.set_filters(hint="Not filtered by State")
+        assert tile.body.margin == (32, 8, 8, 8)
+
+        tile.set_view(pmui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
+        assert tile.body.margin == (8, 8, 8, 8)
+
+        tile.set_view(pn.pane.Markdown("rows"))
+        assert tile.body.margin == (32, 8, 8, 8)
+
+    def test_a_gated_view_is_headed_by_the_heading_of_the_view_it_waits_to_show(self):
+        heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
+        view = pn.Column(heading, pn.pane.Markdown("chart"))
+        gated = pn.Column(WaitingPlaceholder(), pn.Column(view, visible=False))
+        tile = Tile(gated, title="Mix", label="Mix")
+        tile.set_filters(chips=[("f", "Country")])
+        assert tile.body.margin == (8, 8, 8, 8)
 
     def test_a_compact_tile_lets_its_notes_float_over_it(self):
         tile = Tile(pn.pane.Markdown("12"), title="KPI", label="KPI", compact=True)

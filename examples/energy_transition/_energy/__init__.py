@@ -198,6 +198,10 @@ def export_spec(spec, width=600, height=320):
     return full_spec(_static(spec), width=width, height=height)
 
 
+# The tile floats its filter and provenance notes beside a heading so marked, in the corner it keeps free.
+_HEADING_CSS = ":host { box-sizing: border-box; padding-right: var(--fd-tile-corner-width, 0px); }"
+
+
 def heading(text, caption=None):
     """A compact heading drawn by the component itself; arguments may be references."""
     parts = [pmui.Typography(text, variant="subtitle2", margin=(4, 10, 0, 10))]
@@ -207,7 +211,13 @@ def heading(text, caption=None):
                 caption, variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
             )
         )
-    return pn.Column(*parts, margin=0, sizing_mode="stretch_width")
+    return pn.Column(
+        *parts,
+        margin=0,
+        sizing_mode="stretch_width",
+        css_classes=["flowdash-view-heading"],
+        stylesheets=[_HEADING_CSS],
+    )
 
 
 def message(text, **params):

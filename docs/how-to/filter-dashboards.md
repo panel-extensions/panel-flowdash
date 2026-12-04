@@ -37,6 +37,21 @@ Two notes on tiles say what applies where:
   or a range on unordered categories), or the view opted out. Hovering over
   it says which.
 
+On a tile without a title row the notes float in its top-right corner, and the
+view moves down so they don't cover its first line, such as a table's header.
+A view that draws its own heading can stay at the top instead: give the
+heading, the view's first element or the first element of its first column,
+the CSS class `flowdash-view-heading` and keep `var(--fd-tile-corner-width)`
+free on its right, and the notes sit beside it:
+
+```python
+heading = pn.Column(
+    pmui.Typography(title, variant="subtitle2"),
+    css_classes=["flowdash-view-heading"],
+    stylesheets=[":host { box-sizing: border-box; padding-right: var(--fd-tile-corner-width, 0px); }"],
+)
+```
+
 Since columns match by name only, two views can hold a column of the same name
 with different types. Values are converted where that is safe: ISO strings to
 dates for a column of dates, numeric strings to numbers for a column of
