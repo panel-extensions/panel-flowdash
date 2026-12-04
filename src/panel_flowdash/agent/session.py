@@ -124,8 +124,13 @@ class AgentSession:
         entries: t.Sequence[ModelEntry] = (),
         ledger: UsageLedger | None = None,
         model_actions: t.Sequence[dict[str, t.Any]] = (),
+        agent_factory: t.Callable | None = None,
+        explore_agent_factory: t.Callable | None = None,
     ):
         self.app = app
+        # The host's agent factories by surface, and the agents they built by surface and model id.
+        self._factories = {"assistant": agent_factory, "explore": explore_agent_factory}
+        self._built: dict[tuple[str, str], Agent] = {}
         # The models' limits, fallbacks and settings, by id, and where their spend is counted.
         self.entries = {entry.id: entry for entry in entries}
         self.ledger = ledger
@@ -134,6 +139,11 @@ class AgentSession:
             for choice in [*(models or ()), *(explore_models or ())]
             if isinstance(choice, ModelChoice)
         }
+        if (default := self.model_id(model)) is not None:
+            if agent_factory is not None:
+                self._built["assistant", default] = agent
+            if explore_agent_factory is not None and explore_agent is not None:
+                self._built["explore", default] = explore_agent
         self.ops = LiveDashboardOps(app)
         # With the Explore view's agent too, one request at a time edits the dashboard.
         self.edit_lock = AgentEditLock() if explore_agent is not None else None
@@ -423,6 +433,28 @@ class AgentSession:
         if entry is not None and entry.settings:
             kwargs["model_settings"] = {**(self.app.agent_model_settings or {}), **entry.settings}
         return chosen, kwargs, note
+
+    def factory_agent(self, surface: str, model_id: str | None, target: t.Any) -> Agent | None:
+        """Return the agent the host's factory for *surface* builds on model *model_id*, or None.
+
+        None when the host gave no factory for *surface*. Each model's agent
+        is built once per session, the first time a request runs on it.
+        """
+        factory = self._factories.get(surface)
+        if factory is None or model_id is None:
+            return None
+        key = (surface, model_id)
+        if key not in self._built:
+            choice = self._choices.get(model_id)
+            if choice is None:
+                entry = self.entries.get(model_id)
+                choice = (
+                    model_choice(entry, self.app._project_section("ai"))
+                    if entry is not None
+                    else ModelChoice(model_id, model=target)
+                )
+            self._built[key] = factory(choice.target, choice)
+        return self._built[key]
 
     def record_spend(self, model_id: str | None, runner: AgentRunner, run_id: str):
         """Count the cost of run *run_id* against *model_id*'s monthly spend and the person's."""
@@ -819,6 +851,20 @@ class _SessionRunner(AgentRunner):
             return None
         # The limit's fallback wins over a model the caller passed.
         kwargs = {**kwargs, **model_kwargs}
+        try:
+            agent = self._session.factory_agent(
+                self._surface, model_id, kwargs.get("model", self.model)
+            )
+        except Exception as exc:
+            logger.exception("The agent for %s could not be built", model_id)
+            self._session.app._notify(
+                "error", f"The model {model_id} cannot be used: {error_text(exc)}", duration=8000
+            )
+            return None
+        if agent is not None:
+            self.agent = agent
+            # The host's agent runs on the model it was built with, e.g. one it wrapped.
+            kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
         self._session.ops.editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)

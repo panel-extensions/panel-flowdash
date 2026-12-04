@@ -159,6 +159,46 @@ agent = create_agent(
 )
 ```
 
+An agent passed as `agent=` runs on its own model, so it leaves out the models of
+`agent_models` and of the project file's `ai` section. To build your own agents on
+those models instead, pass factories. FlowDash calls `agent_factory(model, choice)`
+with the pydantic-ai model (or model string) it resolved and the
+`panel_agents.ModelChoice` naming it, for the default model when a session starts and
+for each other model the person picks, or a spending limit falls back to, the first time
+a request runs on it. `explore_agent_factory` does the same for the Explore view, which
+otherwise gets the default Explore agent on the same model:
+
+```python
+from panel_flowdash import FlowDashApp
+from panel_flowdash.agent import create_agent, create_explore_agent
+
+
+def build_assistant(model, choice):
+    return create_agent(model, toolsets=[my_data_tools], defer_model_check=True)
+
+
+def build_explorer(model, choice):
+    return create_explore_agent(model, toolsets=[my_data_tools], defer_model_check=True)
+
+
+FlowDashApp.build_routes(
+    "my_project/",
+    agent_factory=build_assistant,
+    explore_agent_factory=build_explorer,
+)
+```
+
+Everything else stays FlowDash's: which models each person is offered (`offered_to`
+and `groups`), the picker and its labels, spending limits and fallbacks, and a model
+changed in Admin, AI applying from the next session. Without a model offered to the
+person there is no assistant and the factory is not called. FlowDash's own agents skip
+pydantic-ai's model check while there is a choice of models, so that a default without
+a key does not keep the others from being picked; `defer_model_check=True` does the same
+for yours. A factory that fails when a session starts turns the assistant off for it, as
+an unusable model does; one that fails for a picked model refuses that request with the
+error. Passing a factory together with an explicit `agent` (or `explore_agent`) raises a
+`ValueError`.
+
 ---
 
 ## What the agent can do
