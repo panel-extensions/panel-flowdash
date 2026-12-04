@@ -203,19 +203,60 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     )
     (group,) = _groups(chat)
     assert group.header.label == "Looked at turbines · drew a chart · 3.6 s"
-    assert not group.expanded and not group.body.visible
+    assert not group.open and not group.body.visible
     # No usage line under the answer, and no row per call in the feed.
     assert all(not m.footer_objects for m in chat._messages.values())
     assert not any("ToolCallCard" in type(v).__name__ for v in chat._views.values())
 
     group.toggle()
-    assert group.expanded and group.body.visible
+    assert group.open and group.body.visible
     html = group.steps.object
     assert "Looked at turbines" in html and "as t" in html and "Drew capacity timeline" in html
     assert group.model_label.object == "gpt-test · 1 model call"
     assert group.models_button.visible and not group.model_calls.visible
     group._toggle_models()
     assert group.model_calls.visible and "50 in" in group.model_calls.object
+
+
+def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_the_feed():
+    events = _run(
+        calls=[
+            _call("r1", "c1", "add_node", {"component": "Sources/turbines", "name": "t"}),
+            [
+                ev.TextMessageStart(
+                    message_id="mid", role="assistant", run_id="r1", timestamp=0.5
+                ),
+                ev.TextMessageContent(
+                    message_id="mid", delta="Now the KPI.", run_id="r1", timestamp=0.5
+                ),
+                ev.TextMessageEnd(message_id="mid", run_id="r1", timestamp=0.5),
+            ],
+            _model("r1", "r1-m2", at=0.6),
+            _call("r1", "c2", "add_node", {"component": "Views/kpi", "name": "k"}),
+        ]
+    )
+    _, chat = _chat(events)
+    (group,) = _groups(chat)
+    # The message between them does not split the run's steps, and a lone step folds too.
+    assert [type(c).__name__ for c in group.calls] == [
+        "ModelCallState",
+        "ToolCallState",
+        "ModelCallState",
+        "ToolCallState",
+    ]
+    assert chat.step_group is WhatIDid and group.message in chat.feed.objects
+
+    group.toggle()
+    assert group.open and not group.expanded
+    # The block lists the steps itself, so their own messages stay out of the feed.
+    shown = [m for m in chat.feed.objects if m.visible]
+    assert not any(
+        id(call) in chat._messages and chat._messages[id(call)] in shown for call in group.calls
+    )
+
+    _, single = _chat(_run(calls=[_call("r1", "c1", "add_node", {"component": "Views/kpi"})]))
+    (lone,) = _groups(single)
+    assert len(lone.tool_calls) == 1
 
 
 def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
@@ -234,7 +275,7 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     state.apply_many(events)
     chat = AnswerChat(state, layout="document")
     (group,) = _groups(chat)
-    assert group.expanded
+    assert group.open
     assert group.failed_note.visible and group.failed_note.object == "· 1 failed and was fixed"
     assert "Tried to connect a to b" in group.steps.object
     assert "Refused: no port x." in group.steps.object
@@ -251,7 +292,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     state, chat = _chat(events)
     (group,) = _groups(chat)
     assert group.header.label.startswith("Working · step 2 · ")
-    assert group.expanded and group.placeholder.visible
+    assert group.open and group.placeholder.visible
     assert "running" in group.header.css_classes
     assert "Add kpi…" in group.steps.object
     # Send is Stop, and a question typed meanwhile can be sent.
@@ -266,7 +307,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
             ev.RunFinished(run_id="r1", timestamp=2.0),
         ]
     )
-    assert not group.placeholder.visible and not group.expanded
+    assert not group.placeholder.visible and not group.open
     assert group.header.label == "Looked at turbines · drew a chart · 2.0 s"
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
