@@ -97,6 +97,7 @@ from panel_flowdash.spec_settings import SpecSetting
 from panel_flowdash.transforms import Transform
 from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui.node_preview import PreviewCaller, preview_context, preview_off_loop
+from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 _OLD_NAMES = {old: new for new, old in RENAMED_CLASSES.items()}
 
@@ -116,6 +117,8 @@ except importlib.metadata.PackageNotFoundError as e:  # pragma: no cover
 
 __all__: list[str] = [
     "SELECTION_TYPE",
+    "VIEW_HEADING_CLASS",
+    "VIEW_HEADING_STYLESHEET",
     "AssetConflictError",
     "AssetEdge",
     "AssetItem",

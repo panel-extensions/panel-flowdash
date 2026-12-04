@@ -45,7 +45,7 @@ def serve_example(page, tmp_path, monkeypatch):
     project.seed_dashboards(store, resolve_identity().user)
     registry = build_registry(EXAMPLE)
 
-    def serve(asset_id):
+    def serve(asset_id, dark=False):
         def app():
             return FlowDashApp(
                 registry=registry,
@@ -53,7 +53,7 @@ def serve_example(page, tmp_path, monkeypatch):
                 home_dashboard=asset_id,
                 notifications=False,
                 editor_options=project.editor_options,
-                page_options=project.page_options,
+                page_options={**project.page_options, "dark_theme": dark},
             )
 
         serve_component(page, app)
@@ -168,6 +168,89 @@ def test_provenance_notes_leave_kpi_and_picker_labels_clear_in_edit_mode(page, s
     # The KPIs and the country picker each show where their numbers come from.
     wait_until(lambda: page.evaluate(_NOTE_OVERLAPS)["chips"] >= 4, page)
     assert page.evaluate(_NOTE_OVERLAPS)["overlaps"] == []
+
+
+# Per untitled tile with notes and a heading of its own: how far below the tile's top the
+# heading starts, the heading lines the notes overlap, and how far the heading's content box
+# reaches under the notes beside it (it should keep their corner free, so that a longer
+# heading wraps rather than running under them).
+_HEADING_NOTES = """() => {
+  const deep = (root) => {
+    const found = []
+    const walk = (node) => {
+      for (const el of node.querySelectorAll("*")) {
+        found.push(el)
+        if (el.shadowRoot) walk(el.shadowRoot)
+      }
+    }
+    walk(root.shadowRoot || root)
+    return found
+  }
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const tiles = roots.flatMap((r) => [...r.querySelectorAll(".flowdash-tile-notes-float.flowdash-tile-noted")])
+  const has = (el, ...names) => names.some((name) => el.classList && el.classList.contains(name))
+  const shown = (el) => el.getBoundingClientRect().width > 0
+  const result = []
+  for (const tile of tiles) {
+    const inside = deep(tile)
+    const notes = inside.filter((el) => shown(el) && has(
+      el, "flowdash-tile-filter-chip", "flowdash-tile-filter-hint",
+      "flowdash-provenance-chip", "flowdash-provenance-warning"))
+    const heading = inside.find((el) => shown(el) && has(el, "flowdash-view-heading"))
+    if (!notes.length || !heading) continue
+    const lines = deep(heading).filter((el) => shown(el) && has(el, "MuiTypography-root"))
+    const overlaps = []
+    for (const note of notes) {
+      const a = note.getBoundingClientRect()
+      for (const line of lines) {
+        const range = document.createRange()
+        range.selectNodeContents(line)
+        const b = range.getBoundingClientRect()
+        if (a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) {
+          overlaps.push(line.textContent)
+        }
+      }
+    }
+    const box = heading.getBoundingClientRect()
+    const contentRight = box.right - parseFloat(getComputedStyle(heading).paddingRight)
+    const beside = notes.map((note) => note.getBoundingClientRect())
+      .filter((r) => r.top < box.bottom && box.top < r.bottom)
+    const under = beside.length ? contentRight - Math.min(...beside.map((r) => r.left)) : 0
+    const top = tile.getBoundingClientRect().top
+    result.push({
+      heading: lines.map((line) => line.textContent).join(" / "),
+      band: Math.round(box.top - top),
+      overlaps,
+      under: Math.round(under),
+    })
+  }
+  return result
+}"""
+
+
+@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("asset_id", ["energy-overview", "country-profile"])
+def test_notes_sit_beside_a_views_own_heading(
+    page, serve_example, tmp_path, asset_id, width, dark
+):
+    page.set_viewport_size({"width": width, "height": 900})
+    serve_example(asset_id, dark=dark)
+    page.locator(".flowdash-tile-noted").filter(visible=True).first.wait_for(timeout=LOAD_TIMEOUT)
+    wait_until(lambda: len(page.evaluate(_HEADING_NOTES)) >= 2, page)
+    page.screenshot(
+        path=tmp_path / f"{asset_id}-{width}-{'dark' if dark else 'light'}.png", full_page=True
+    )
+    tiles = page.evaluate(_HEADING_NOTES)
+    # The heading starts at the top of the tile, as on a tile without notes, not below a band.
+    assert [t["heading"] for t in tiles if t["band"] > 16] == []
+    assert [t["overlaps"] for t in tiles if t["overlaps"]] == []
+    assert [t["heading"] for t in tiles if t["under"] > 1] == []
 
 
 def test_controls_follow_the_dashboard_switcher(page, serve_example):

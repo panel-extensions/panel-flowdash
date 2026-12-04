@@ -14,6 +14,8 @@ import pandas as pd
 import panel as pn
 import panel_material_ui as pmui
 
+from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
+
 DATA_DIR = Path(__file__).parent.parent / "_data"
 
 FIRST_YEAR, LAST_YEAR = 1990, 2024
@@ -207,7 +209,14 @@ def heading(text, caption=None):
                 caption, variant="caption", sx={"color": "text.secondary"}, margin=(0, 10)
             )
         )
-    return pn.Column(*parts, margin=0, sizing_mode="stretch_width")
+    return pn.Column(
+        *parts,
+        margin=0,
+        sizing_mode="stretch_width",
+        # Marks the heading the tile floats its notes beside, and keeps their corner free.
+        css_classes=[VIEW_HEADING_CLASS],
+        stylesheets=[VIEW_HEADING_STYLESHEET],
+    )
 
 
 def message(text, **params):
