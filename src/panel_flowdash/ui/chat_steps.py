@@ -301,14 +301,16 @@ class Notice(pn.viewable.Viewer):
 class WhatIDid:
     """The steps of one run as one block: a sentence that opens to a row per step.
 
-    It stands in for panel-agents' folded step group, so it has the group's
-    ``message``, ``calls``, ``expanded``, ``update``, ``toggle`` and ``release``.
+    It is the chat's ``step_group`` row. It lists the steps itself, so
+    ``expanded``, whether the chat shows the steps' own messages, stays False
+    and ``open`` says whether the block is open.
     """
 
     def __init__(self, chat: AnswerChat, user: str):
         self.chat = chat
         self.calls: list = []
         self.expanded = False
+        self.open = False
         # Whether the person opened or closed it, which then sticks.
         self._chosen: bool | None = None
         self._watched: set[int] = set()
@@ -401,13 +403,12 @@ class WhatIDid:
             css_classes=["fd-what-i-did"],
             stylesheets=[_BOX_CSS],
         )
-        self.message = pmui.ChatMessage(
+        self.message = chat.step_message(
             pn.Column(
                 self.box, self.notices, self.placeholder, margin=0, sizing_mode="stretch_width"
             ),
-            **chat._message_params(
-                user, None, compact=True, css_classes=["fd-what-i-did-message"]
-            ),
+            user,
+            css_classes=["fd-what-i-did-message"],
         )
 
     @property
@@ -436,7 +437,7 @@ class WhatIDid:
         self._sync()
 
     def toggle(self):
-        self._chosen = not self.expanded
+        self._chosen = not self.open
         self._sync()
 
     def release(self):
@@ -507,7 +508,7 @@ class WhatIDid:
         running = self._running()
         failed = bool(self._failed())
         expanded = self._chosen if self._chosen is not None else (running or failed)
-        self.expanded = expanded
+        self.open = expanded
         summary, note = self._summary(now)
         run = self._run()
         status = "running" if running else ("failed" if failed else "success")
@@ -608,15 +609,15 @@ class WhatIDid:
             self._tick = None
 
 
-class AnswerChat(AgentChat):
-    """An ``AgentChat`` whose runs say what they did in a :class:`WhatIDid` block each.
+def _folds_into_what_i_did(item) -> bool:
+    if isinstance(item, ToolCallState) and item.approval is not None:
+        # An approval waits on its own card; once decided it is a step like the others.
+        return item.approval.status != "pending"
+    return True
 
-    It overrides ``AgentChat`` internals, which is why panel-agents is capped
-    below 0.2. ``_regroup`` is panel-agents' own with ``WhatIDid`` in place of
-    its step row; once panel-agents' ``step_group`` factory
-    (panel-extensions/panel-agents#69) is released, ``step_group=WhatIDid``
-    replaces the copy, with ``WhatIDid.update`` hiding its members' messages.
-    """
+
+class AnswerChat(AgentChat):
+    """An ``AgentChat`` whose runs say what they did in a :class:`WhatIDid` block each."""
 
     on_show_sql = param.Callable(
         default=None,
@@ -673,6 +674,7 @@ class AnswerChat(AgentChat):
     def __init__(self, state, **params):
         params.setdefault("show_usage", False)
         params.setdefault("show_model_calls", False)
+        params.setdefault("step_group", WhatIDid)
         super().__init__(state, **params)
         if self.column_width and not self.readonly:
             widget = self._feed._widget
@@ -774,62 +776,15 @@ class AnswerChat(AgentChat):
     # Folding every step of a run into its block
     # ------------------------------------------------------------------
 
-    def _foldable(self, item) -> bool:
-        if isinstance(item, ToolCallState) and item.approval is not None:
-            # An approval waits on its own card; once decided it is a step like the others.
-            return item.approval.status != "pending"
-        return True
-
-    def _fold_runs(self) -> dict[int, list]:
+    def fold_steps(self, items: list) -> list[list]:
+        """Fold every step of a run, its sub-runs' too, into the run's block once it has a tool call."""
         runs: dict[str, list] = {}
-        for item in self._rendered:
-            if isinstance(item, _STEP_TYPES) and self._foldable(item):
-                run = root_run_id(self.state.runs, item.run_id)
-                runs.setdefault(run, []).append(item)
-        return {
-            id(calls[0]): calls
-            for calls in runs.values()
-            if any(isinstance(c, ToolCallState) for c in calls)
-        }
-
-    def _step_visible(self, item) -> bool:
-        if id(item) in self._group_of:
-            return False
-        if isinstance(item, ModelCallState):
-            return False
-        return True
-
-    def _regroup(self, *_, new=(), tail_from=None):
-        wanted = self._fold_runs()
-        stale = [key for key in self._groups if key not in wanted]
-        for key in stale:
-            self._groups[key].release()
-        added, group_of = [], {}
-        for key, calls in wanted.items():
-            group = self._groups.get(key)
-            if group is None:
-                group = self._groups[key] = WhatIDid(self, self._agent_name(calls[0].run_id))
-                added.append(group)
-            for call in calls:
-                group_of[id(call)] = group
-        self._group_of = group_of
-        for key, calls in wanted.items():
-            self._groups[key].update(calls)
-        for key in self._built_models:
-            if key not in group_of:
-                self._messages[key].visible = False
-        for item in list(self._messages):
-            if item in group_of and self._messages[item].visible:
-                self._messages[item].visible = False
-        shown = [item for item in self._unbuilt.values() if self._step_visible(item)]
-        for item in shown:
-            self._build_step(item)
-        built = {id(item) for item in shown}
-        placed = [
-            item for item in new if id(item) in self._messages and id(item) not in built
-        ] + shown
-        self._place(placed, tail_from, added, [self._groups.pop(key) for key in stale])
-        self._drop_settled()
+        for item in items:
+            if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
+                runs.setdefault(root_run_id(self.state.runs, item.run_id), []).append(item)
+        return [
+            calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)
+        ]
 
     def _scroll(self):
         # The question stays where it is while its answer streams in below it.
