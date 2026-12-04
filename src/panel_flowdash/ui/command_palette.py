@@ -7,6 +7,7 @@ import logging
 import typing as t
 
 import panel as pn
+import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
@@ -36,6 +37,9 @@ SHORTCUTS = [
     {"group": "Editing", "label": "Collapse or expand all nodes", "keys": ["C"]},
     {"group": "Editing", "label": "Clear the selection, then back to view mode", "keys": ["Esc"]},
 ]
+
+# The page's own shortcut showing or hiding the navigation rail, listed when the page has one.
+RAIL_SHORTCUT = {"group": "Viewing", "label": "Collapse or show navigation", "keys": ["Mod", "\\"]}
 
 # Shortcuts the browser sends, each running the action of the same name.
 _SHORTCUT_ACTIONS = frozenset({"refresh", "edit", "view", "save", "split", "undo", "redo"})
@@ -138,6 +142,8 @@ class CommandPaletteController:
         if shell is None:
             return None
         controller = cls(app)
+        if controller._has_rail_toggle():
+            controller.palette.shortcuts = [SHORTCUTS[0], RAIL_SHORTCUT, *SHORTCUTS[1:]]
         shell.search_slot[:] = [controller.palette]
         return controller
 
@@ -175,6 +181,10 @@ class CommandPaletteController:
             and getattr(editor, "surface", "workspace") == "workspace"
             and getattr(editor, "_status_bar", None) is not None
         )
+
+    def _has_rail_toggle(self) -> bool:
+        """Whether the page can collapse its navigation rail (Page.rail_open, panel-material-ui#866)."""
+        return "rail_open" in pmui.Page.param
 
     def _can_edit(self) -> bool:
         dashboard = self._dashboard()
@@ -425,6 +435,19 @@ class CommandPaletteController:
                         "icon": "tune",
                     }
                 )
+        if self._has_rail_toggle():
+            shown = self._app._page.rail_open
+            actions.append(
+                {
+                    "id": "action:rail",
+                    "title": "Collapse navigation" if shown else "Show navigation",
+                    "icon": "keyboard_double_arrow_left"
+                    if shown
+                    else "keyboard_double_arrow_right",
+                    "keys": ["Mod", "\\"],
+                    "keywords": "rail sidebar menu hide toggle",
+                }
+            )
         dark = self._app._page.dark_theme
         actions.append(
             {
@@ -640,6 +663,8 @@ class CommandPaletteController:
             app._page.dark_theme = not app._page.dark_theme
         elif action == "home":
             self._navigate(app._launcher_path())
+        elif action == "rail" and self._has_rail_toggle():
+            app._page.rail_open = not app._page.rail_open
         elif dashboard is None:
             return
         elif action == "refresh":

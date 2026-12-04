@@ -4,6 +4,7 @@ import json
 import re
 from urllib.parse import urlparse
 
+import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
 
@@ -15,10 +16,12 @@ from panel_flowdash import (
     SidebarSection,
     register,
 )
+from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.shell import RAIL_PREFERENCE
 
 from .util import serve_component, stable_box
 
@@ -193,6 +196,75 @@ def test_rail_collapses_behind_a_menu_button_on_narrow_screens(page):
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     # Navigating closes the drawer again.
     expect(page.locator(".MuiDrawer-paper.sidebar")).to_be_hidden()
+
+
+@pytest.mark.skipif(
+    "rail_open" not in pmui.Page.param, reason="needs Page.rail_open (panel-material-ui#866)"
+)
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatch, scheme):
+    ledger = UsageLedger()
+    monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+    page.emulate_media(color_scheme=scheme)
+    store, _ = _store_with("Plant")
+    _serve_app(page, store, "/")
+
+    page.get_by_role("button", name="Components").click()
+    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    rail = page.locator("nav.rail")
+    expect(rail).to_have_css("width", "80px")
+    header = page.locator(".header")
+    expect(header.get_by_role("button", name="Show navigation")).to_have_count(0)
+
+    collapse = rail.get_by_role("button", name="Collapse navigation")
+    expect(collapse).to_have_attribute("aria-expanded", "true")
+    collapse.click()
+    expect(rail).to_have_css("width", "0px")
+    expect(rail).to_have_css("visibility", "hidden")
+    show = header.get_by_role("button", name="Show navigation")
+    expect(show).to_have_attribute("aria-expanded", "false")
+    # The breadcrumb and the search stay in the top bar.
+    expect(header.get_by_role("button", name="Components", exact=True)).to_be_visible()
+    expect(header.get_by_role("button", name="Search", exact=True)).to_be_visible()
+    wait_until(
+        lambda: (
+            [p.get("preferences", {}).get(RAIL_PREFERENCE) for p in ledger.people().values()]
+            == [False]
+        ),
+        page,
+    )
+
+    page.reload()
+    expect(show).to_be_visible()
+    expect(rail).to_have_css("width", "0px")
+    page.keyboard.press("Control+Backslash")
+    expect(rail).to_have_css("width", "80px")
+    expect(rail.get_by_role("button", name="Components")).to_be_visible()
+    expect(show).to_have_count(0)
+    wait_until(
+        lambda: (
+            [p.get("preferences", {}).get(RAIL_PREFERENCE) for p in ledger.people().values()]
+            == [True]
+        ),
+        page,
+    )
+
+
+@pytest.mark.skipif(
+    "rail_open" not in pmui.Page.param, reason="needs Page.rail_open (panel-material-ui#866)"
+)
+def test_the_command_palette_collapses_and_shows_the_rail(page):
+    store, _ = _store_with("Plant")
+    _serve_app(page, store, "/")
+    rail = page.locator("nav.rail")
+    expect(rail).to_have_css("width", "80px")
+
+    page.keyboard.press("Control+k")
+    page.get_by_role("option").filter(has_text="Collapse navigation").click()
+    expect(rail).to_have_css("width", "0px")
+    page.keyboard.press("Control+k")
+    page.get_by_role("option").filter(has_text="Show navigation").click()
+    expect(rail).to_have_css("width", "80px")
 
 
 def test_standalone_editor_view_mode_offers_edit(page):
