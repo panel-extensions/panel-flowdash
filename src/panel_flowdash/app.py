@@ -2395,8 +2395,14 @@ class FlowDashApp(Viewer):
                 own = agent_model_choice(agent)
                 if own is None or not same_model(configured.id, own.id):
                     configured = None
-            if explore_agent is not None and self.explore_agent in (None, True):
-                explore_model = agent_model_choice(explore_agent, configured)
+            if explore_agent is not None:
+                named = configured
+                if self.explore_agent not in (None, True) and configured is not None:
+                    # A ready-made Explore agent shows the configured label only for its own model.
+                    own = agent_model_choice(explore_agent)
+                    if own is None or not same_model(configured.id, own.id):
+                        named = None
+                explore_model = agent_model_choice(explore_agent, named)
             only = agent_model_choice(agent, configured)
             models, model = ([only], only.id) if only else ([], None)
         return AgentSession(

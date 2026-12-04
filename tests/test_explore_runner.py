@@ -589,3 +589,25 @@ async def test_an_approval_waiting_as_an_add_from_the_dock_starts_edit_mode_open
     _ask_approval(session.runner.state, "run-a", "c1")
     await feed.actions.invoke("add_to_dashboard", {"exploration": run, "node": "explored"})
     assert editor.editable and editor.ask and session.drawer.open
+
+
+async def test_an_explore_agent_passed_in_shows_the_configured_label_for_its_own_model(
+    store, monkeypatch
+):
+    def agent(name):
+        model = answering("Hi")
+        model._model_name = name
+        return Agent(model, deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+
+    luna = [ModelChoice("function:luna", label="Luna")]
+    app, _ = _open(
+        store, monkeypatch, agent=agent("luna"), explore_agent=agent("luna"), agent_models=luna
+    )
+    (shown,) = app._editor.explore_feed._chat_params["models"]
+    assert (shown.id, shown.label) == ("function:luna", "Luna")
+
+    app, _ = _open(
+        store, monkeypatch, agent=agent("luna"), explore_agent=agent("other"), agent_models=luna
+    )
+    (shown,) = app._editor.explore_feed._chat_params["models"]
+    assert shown.id == "function:other" and shown.label != "Luna"
