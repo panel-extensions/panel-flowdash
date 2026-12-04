@@ -609,7 +609,7 @@ class WhatIDid:
             self._tick = None
 
 
-def _foldable(item) -> bool:
+def _folds_into_what_i_did(item) -> bool:
     if isinstance(item, ToolCallState) and item.approval is not None:
         # An approval waits on its own card; once decided it is a step like the others.
         return item.approval.status != "pending"
@@ -780,7 +780,7 @@ class AnswerChat(AgentChat):
         """Fold every step of a run, its sub-runs' too, into the run's block once it has a tool call."""
         runs: dict[str, list] = {}
         for item in items:
-            if isinstance(item, _STEP_TYPES) and _foldable(item):
+            if isinstance(item, _STEP_TYPES) and _folds_into_what_i_did(item):
                 runs.setdefault(root_run_id(self.state.runs, item.run_id), []).append(item)
         return [
             calls for calls in runs.values() if any(isinstance(c, ToolCallState) for c in calls)

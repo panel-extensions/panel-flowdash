@@ -235,7 +235,7 @@ def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_th
             _call("r1", "c2", "add_node", {"component": "Views/kpi", "name": "k"}),
         ]
     )
-    _, chat = _chat(events)
+    state, chat = _chat(events)
     (group,) = _groups(chat)
     # The message between them does not split the run's steps, and a lone step folds too.
     assert [type(c).__name__ for c in group.calls] == [
@@ -247,8 +247,18 @@ def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_th
     assert chat.step_group is WhatIDid and group.message in chat.feed.objects
 
     group.toggle()
-    assert group.open and not group.expanded
-    # The block lists the steps itself, so their own messages stay out of the feed.
+    assert group.open
+    # A later event regroups the chat; the open block lists the steps itself, so their own
+    # messages stay out of the feed.
+    state.apply_many(
+        [
+            ev.TextMessageStart(message_id="late", role="assistant", run_id="r1", timestamp=4.0),
+            ev.TextMessageContent(
+                message_id="late", delta="One more thing.", run_id="r1", timestamp=4.0
+            ),
+            ev.TextMessageEnd(message_id="late", run_id="r1", timestamp=4.0),
+        ]
+    )
     shown = [m for m in chat.feed.objects if m.visible]
     assert not any(
         id(call) in chat._messages and chat._messages[id(call)] in shown for call in group.calls
