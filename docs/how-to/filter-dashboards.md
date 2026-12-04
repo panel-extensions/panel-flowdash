@@ -41,16 +41,24 @@ On a tile without a title row the notes float in its top-right corner, and the
 view moves down so they don't cover its first line, such as a table's header.
 A view that draws its own heading can stay at the top instead: give the
 heading, the view's first element or the first element of its first column,
-the CSS class `flowdash-view-heading` and keep `var(--fd-tile-corner-width)`
-free on its right, and the notes sit beside it:
+the CSS class `VIEW_HEADING_CLASS` and the stylesheet `VIEW_HEADING_STYLESHEET`,
+which keeps the corner free so a long heading wraps beside the notes rather
+than running under them:
 
 ```python
+from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
+
 heading = pn.Column(
     pmui.Typography(title, variant="subtitle2"),
-    css_classes=["flowdash-view-heading"],
-    stylesheets=[":host { box-sizing: border-box; padding-right: var(--fd-tile-corner-width, 0px); }"],
+    css_classes=[VIEW_HEADING_CLASS],
+    stylesheets=[VIEW_HEADING_STYLESHEET],
 )
 ```
+
+The tile looks for the heading when it is given the view, so the heading has
+to be a fixed first element of the view's layout. A view that swaps its first
+element later, or whose heading only appears once a bound function renders,
+keeps the notes above it.
 
 Since columns match by name only, two views can hold a column of the same name
 with different types. Values are converted where that is safe: ISO strings to

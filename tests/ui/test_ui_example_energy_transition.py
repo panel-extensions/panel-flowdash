@@ -171,7 +171,9 @@ def test_provenance_notes_leave_kpi_and_picker_labels_clear_in_edit_mode(page, s
 
 
 # Per untitled tile with notes and a heading of its own: how far below the tile's top the
-# heading starts, and the heading lines the notes overlap.
+# heading starts, the heading lines the notes overlap, and how far the heading's content box
+# reaches under the notes beside it (it should keep their corner free, so that a longer
+# heading wraps rather than running under them).
 _HEADING_NOTES = """() => {
   const deep = (root) => {
     const found = []
@@ -214,11 +216,17 @@ _HEADING_NOTES = """() => {
         }
       }
     }
+    const box = heading.getBoundingClientRect()
+    const contentRight = box.right - parseFloat(getComputedStyle(heading).paddingRight)
+    const beside = notes.map((note) => note.getBoundingClientRect())
+      .filter((r) => r.top < box.bottom && box.top < r.bottom)
+    const under = beside.length ? contentRight - Math.min(...beside.map((r) => r.left)) : 0
     const top = tile.getBoundingClientRect().top
     result.push({
       heading: lines.map((line) => line.textContent).join(" / "),
-      band: Math.round(heading.getBoundingClientRect().top - top),
+      band: Math.round(box.top - top),
       overlaps,
+      under: Math.round(under),
     })
   }
   return result
@@ -242,6 +250,7 @@ def test_notes_sit_beside_a_views_own_heading(
     # The heading starts at the top of the tile, as on a tile without notes, not below a band.
     assert [t["heading"] for t in tiles if t["band"] > 16] == []
     assert [t["overlaps"] for t in tiles if t["overlaps"]] == []
+    assert [t["heading"] for t in tiles if t["under"] > 1] == []
 
 
 def test_controls_follow_the_dashboard_switcher(page, serve_example):

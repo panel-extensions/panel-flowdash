@@ -10,7 +10,7 @@ maps are drawn again from scratch.
 import panel as pn
 import panel_material_ui as pmui
 
-from panel_flowdash import current_dashboard
+from panel_flowdash import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET, current_dashboard
 
 # Axis and legend colours readable on light and dark backgrounds alike.
 _MUTED = "#8a8f98"
@@ -44,10 +44,6 @@ def setting(name, default):
     return default
 
 
-# The tile floats its filter and provenance notes beside a heading so marked, in the corner it keeps free.
-_HEADING_CSS = ":host { box-sizing: border-box; padding-right: var(--fd-tile-corner-width, 0px); }"
-
-
 def heading(text, caption=None):
     """A compact heading drawn by the component itself, in place of a tile title.
 
@@ -64,8 +60,9 @@ def heading(text, caption=None):
         *parts,
         margin=0,
         sizing_mode="stretch_width",
-        css_classes=["flowdash-view-heading"],
-        stylesheets=[_HEADING_CSS],
+        # Marks the heading the tile floats its notes beside, and keeps their corner free.
+        css_classes=[VIEW_HEADING_CLASS],
+        stylesheets=[VIEW_HEADING_STYLESHEET],
     )
 
 

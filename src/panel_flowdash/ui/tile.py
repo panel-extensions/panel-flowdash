@@ -21,8 +21,15 @@ TILE_KEY_PREFIX = "flowdash-tile-key-"
 
 #: The CSS class of a view's own heading. An untitled tile whose view opens
 #: with it floats its notes beside the heading rather than above the view; the
-#: heading keeps ``var(--fd-tile-corner-width)`` free on its right for them.
+#: heading keeps ``var(--fd-tile-corner-width)`` free on its right for them,
+#: e.g. with :data:`VIEW_HEADING_STYLESHEET`.
 VIEW_HEADING_CLASS = "flowdash-view-heading"
+
+#: Keeps the corner of an untitled tile free for its notes, on the element marked
+#: with :data:`VIEW_HEADING_CLASS`: a long heading wraps rather than running under them.
+VIEW_HEADING_STYLESHEET = (
+    ":host { box-sizing: border-box; padding-right: var(--fd-tile-corner-width, 0px); }"
+)
 
 # How far below the tile's top edge an untitled tile's notes float.
 _NOTES_TOP = 6
@@ -209,14 +216,14 @@ def status_chip_sx(color: str) -> dict:
     }
 
 
-def heads_itself(view: t.Any) -> bool:
+def _opens_with_heading(view: t.Any) -> bool:
     """Whether *view* opens with its own heading, marked with :data:`VIEW_HEADING_CLASS`.
 
     The heading is *view* itself or, going down through columns, the first
     element of one. The placeholder a gated view shows while it waits for its
     inputs is passed over: the notes float beside its centred message.
     """
-    for _ in range(6):
+    while True:
         if VIEW_HEADING_CLASS in (getattr(view, "css_classes", None) or ()):
             return True
         if not isinstance(view, (pn.Column, pmui.Column)):
@@ -225,7 +232,6 @@ def heads_itself(view: t.Any) -> bool:
         if not objects:
             return False
         view = objects[0]
-    return False
 
 
 class UnshownView(pn.layout.Spacer):
@@ -272,7 +278,7 @@ class Tile(pn.Column):
     ):
         self.view = view
         self.compact = compact
-        self._headed = heads_itself(view)
+        self._headed = _opens_with_heading(view)
         self.on_inspect = on_inspect
         self.on_show_in_editor = on_show_in_editor
         self.on_how_made = on_how_made
@@ -651,7 +657,7 @@ class Tile(pn.Column):
         if self.expanded:
             self.expand_dialog.open = False
         self.view = view
-        self._headed = heads_itself(view)
+        self._headed = _opens_with_heading(view)
         self.body[:] = [view]
         self._sync_margins()
 
