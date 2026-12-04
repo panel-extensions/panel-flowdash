@@ -497,15 +497,19 @@ Every approval decision, every tool call and model call of the agents, and every
 a component reports running on a source go to one append-only log, each entry with the
 person, the asset they had open, its kind and the time. Arguments are kept with their
 credentials masked and long values cut short; tool results and rows are never logged.
-With a project directory the log is `.flowdash/audit.jsonl` in it; without one it is
-kept in memory until the server stops, and nothing is written to the working directory.
-Pass `audit_sink` (a path, or a callable receiving each entry as a dict) to send it
-elsewhere. Admins read it in Admin's **Audit** section, filtered by person, asset, kind,
+With a project directory the log is `.flowdash/audit.jsonl` in it. Like the usage ledger,
+an app without one whose admin settings were saved to a `flowdash.yaml` in the working
+directory keeps the log in `.flowdash/audit.jsonl` beside that file. Without a project
+directory or a project file it is kept in memory until the server stops, and nothing is
+written to the working directory.
+Pass `audit_sink` (a path, or a callable receiving each entry as a dict, defined once at
+module level so every session shares one log) to send it elsewhere. Admins read it in Admin's **Audit** section, filtered by person, asset, kind,
 tool and time, and export what the filters keep as CSV.
 
 A component that queries a source logs it with
 `panel_flowdash.audit.record_data_access(source, table, node=...)`; pass names, never
-the rows.
+the rows. Work FlowDash runs on its preview threads is logged for its session; from a
+thread of your own, pass the session's document as `document=`.
 
 ---
 

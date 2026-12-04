@@ -4,6 +4,7 @@ import asyncio
 import csv
 import io
 import pathlib
+import threading
 
 import pytest
 from bokeh.document import Document
@@ -17,6 +18,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.audit import AUDIT_FILE, AuditTrail, record_data_access, redact, to_csv
 from panel_flowdash.project import Project
+from panel_flowdash.ui.node_preview import run_off_loop
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +67,73 @@ def test_redact_masks_credentials_and_cuts_long_text():
     assert "hunter2" not in out["url"]
     assert len(out["text"]) == audit.MAX_TEXT
     assert out["rows"] == "<object>"
+
+
+# Built at run time so a scan for committed private keys does not flag the tests.
+_PEM = "-----BEGIN {}PRIVATE" + " KEY-----"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "api_key",
+        "apiKey",
+        "X-Api-Key",
+        "token",
+        "access_token",
+        "accessToken",
+        "refresh_token",
+        "secret",
+        "client_secret",
+        "secret_key",
+        "aws_secret_access_key",
+        "aws_access_key_id",
+        "private_key",
+        "passphrase",
+        "password",
+        "db_password",
+        "Authorization",
+        "auth",
+        "credentials",
+        "cookie",
+        "Set-Cookie",
+        "session_id",
+    ],
+)
+def test_a_credential_key_is_masked(key):
+    assert redact({key: _PEM.format("") + "abc", "q": 1}) == {key: "***", "q": 1}
+
+
+@pytest.mark.parametrize(
+    "key", ["input_tokens", "max_tokens", "author", "channel", "query", "table"]
+)
+def test_an_ordinary_key_stays_readable(key):
+    assert redact({key: "orders"}) == {key: "orders"}
+
+
+@pytest.mark.parametrize(
+    "text, secret",
+    [
+        ("Authorization: Bearer abcdef1234567890xyz", "abcdef1234567890xyz"),
+        ("postgres://me:hunter2@db/x", "hunter2"),
+        ("password=hunter2&db=x", "hunter2"),
+        ('{"api_key": "sk-live-123"}', "sk-live-123"),
+        (
+            _PEM.format("RSA ") + "\nMIIEow\n" + _PEM.format("RSA ").replace("BEGIN", "END"),
+            "MIIEow",
+        ),
+        ("key id AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+    ],
+)
+def test_a_credential_in_text_is_masked(text, secret):
+    assert secret not in redact({"note": text})["note"]
+
+
+def test_the_value_of_a_secret_environment_variable_is_masked(monkeypatch):
+    monkeypatch.setenv("WAREHOUSE_TOKEN", "wh-0123456789")
+    monkeypatch.setenv("WAREHOUSE_HOST", "db.example.com")
+    out = redact({"sql": "connect('wh-0123456789') to db.example.com"})
+    assert out == {"sql": "connect('***') to db.example.com"}
 
 
 def test_an_entry_masks_secret_fields():
@@ -136,6 +205,55 @@ def test_data_access_is_logged_for_the_session_that_ran_the_query():
     assert describe(entry) == "warehouse · orders"
 
 
+def test_data_access_from_a_preview_thread_is_logged_for_its_session():
+    trail = AuditTrail()
+    doc = Document()
+    audit.bind_session(doc, lambda **fields: trail.record("data_access", person="ada", **fields))
+    done = threading.Event()
+
+    def work():
+        try:
+            return record_data_access("warehouse", "orders")
+        finally:
+            done.set()
+
+    run_off_loop(work, lambda result: None, doc)
+    assert done.wait(5)
+    (entry,) = trail.entries()
+    assert entry["person"] == "ada" and entry["table"] == "orders"
+
+
+def test_data_access_names_its_document_from_a_thread_of_its_own():
+    trail = AuditTrail()
+    doc = Document()
+    audit.bind_session(doc, lambda **fields: trail.record("data_access", person="ada", **fields))
+    thread = threading.Thread(
+        target=record_data_access, args=("wh", "t"), kwargs={"document": doc}
+    )
+    thread.start()
+    thread.join()
+    assert [e["table"] for e in trail.entries()] == ["t"]
+
+
+def test_a_destroyed_session_logs_no_more_data_access():
+    trail = AuditTrail()
+    doc = Document()
+    audit.bind_session(doc, lambda **fields: trail.record("data_access", person="ada", **fields))
+    for callback in list(doc.session_destroyed_callbacks):
+        callback(None)
+    with set_curdoc(doc):
+        assert record_data_access("warehouse", "orders") is None
+    assert trail.entries() == []
+
+
+def test_the_latest_entries_are_read_without_the_rest(tmp_path):
+    trail = AuditTrail(tmp_path / "audit.jsonl")
+    for i in range(5):
+        trail.record("data_access", person="ada", table=str(i))
+    assert [e["table"] for e in trail.entries(limit=2)] == ["3", "4"]
+    assert len(trail.entries()) == 5
+
+
 def test_an_app_without_a_project_dir_keeps_the_log_in_memory(cwd):
     app = FlowDashApp(registry={}, store=MemoryAssetStore())
     app._audit("data_access", source="wh", table="t")
@@ -182,6 +300,16 @@ def test_the_log_exports_as_csv():
     row = dict(zip(header, rows[1], strict=True))
     assert row["tool"] == "run_sql" and row["asset_title"] == "Fleet Overview"
     assert '"args": {"q": 1}' in row["details"]
+
+
+@pytest.mark.parametrize("text", ["=1+1", "+1", "-2+3", "@SUM(A1)", "\tx", "\rx"])
+def test_a_formula_in_the_export_is_quoted(text):
+    trail = AuditTrail()
+    trail.record("approval", person=text, asset={"title": text}, reason=text)
+    header, row = csv.reader(io.StringIO(to_csv(trail.entries())))
+    row = dict(zip(header, row, strict=True))
+    assert row["person"] == row["asset_title"] == "'" + text
+    assert row["details"].startswith("{")
 
 
 def _admin_app(cwd, admin=True):

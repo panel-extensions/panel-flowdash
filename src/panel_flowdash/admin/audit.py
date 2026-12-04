@@ -20,7 +20,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import Table, caption, cell, chip, esc
-from panel_flowdash.audit import KINDS, to_csv
+from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 
 if t.TYPE_CHECKING:
@@ -201,7 +201,8 @@ class AuditAdmin(Viewer):
             self._alert.param.update(object="Only admins can read the audit log.", visible=True)
         else:
             self._alert.visible = False
-            self._entries = self._app._audit_trail().entries()
+            # The latest entries are enough to browse; Export CSV reads the whole log.
+            self._entries = self._app._audit_trail().entries(limit=MEMORY_SIZE)
         self._update_options()
         self._show()
 
@@ -228,11 +229,11 @@ class AuditAdmin(Viewer):
                 options[current] = current
             widget.options = options
 
-    def filtered(self) -> list[dict[str, t.Any]]:
-        """Return the entries the filters keep, newest first."""
+    def filtered(self, entries: list[dict[str, t.Any]] | None = None) -> list[dict[str, t.Any]]:
+        """Return the entries the filters keep, newest first, of *entries* or those shown."""
         since = dt.datetime.now(dt.UTC) - dt.timedelta(hours=self.since) if self.since else None
         kept = []
-        for entry in reversed(self._entries):
+        for entry in reversed(self._entries if entries is None else entries):
             if self.person and entry.get("person") != self.person:
                 continue
             if self.asset and entry.get("asset") != self.asset:
@@ -280,16 +281,19 @@ class AuditAdmin(Viewer):
             )
         self._table.set_rows(rows)
         total = len(entries)
-        self._count.object = (
-            f"Showing the latest {SHOWN} of {total:,} entries; Export CSV has them all."
-            if total > SHOWN
-            else f"{total:,} entr{'y' if total == 1 else 'ies'}"
-        )
+        shown = f"{total:,} entr{'y' if total == 1 else 'ies'}"
+        if len(self._entries) >= MEMORY_SIZE:
+            shown += f" among the latest {MEMORY_SIZE:,} in the log"
+        if total > SHOWN:
+            shown = f"Showing the latest {SHOWN} of {shown}"
+        if total > SHOWN or len(self._entries) >= MEMORY_SIZE:
+            shown += "; Export CSV has them all."
+        self._count.object = shown
 
     def _csv_file(self) -> io.StringIO:
         if not self._allowed():
             return io.StringIO("")
-        return io.StringIO(to_csv(self.filtered()))
+        return io.StringIO(to_csv(self.filtered(self._app._audit_trail().entries())))
 
     def __panel__(self):
         """Render the section."""

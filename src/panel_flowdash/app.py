@@ -438,7 +438,8 @@ class FlowDashApp(Viewer):
         goes (see `panel_flowdash.audit`): a JSON Lines file, or a callable
         receiving each entry as a dict, as a panel-agents ``Recorder`` sink.
         None keeps it in the project's ``.flowdash/audit.jsonl``, or in memory
-        without a project directory. Admin lists it in its Audit section.""",
+        without a project directory or project file. A callable should be
+        defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
     )
 
     mcp_servers = param.Dict(

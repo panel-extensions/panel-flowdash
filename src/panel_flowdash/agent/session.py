@@ -179,6 +179,9 @@ class AgentSession:
             trail.watch(runner.state, person=lambda: app._identity.user, asset=app._audit_asset)
             for runner in self.runners
         ]
+        if (doc := pn.state.curdoc) is not None:
+            stops = self._audit_stops
+            doc.on_session_destroyed(lambda session_context: [stop() for stop in stops])
         # Background checks of restored versions, kept so they are not collected while they run.
         self._checks: set[asyncio.Task] = set()
         # A single model is named in the chat; there is

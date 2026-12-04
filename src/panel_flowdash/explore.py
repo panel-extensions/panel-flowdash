@@ -490,7 +490,7 @@ class ExploreFeed(Viewer):
         in_chat = self._in_chat()
         # Every approval shows as the chat's card, deciding or not, so a read-only
         # feed shows what waits without buttons.
-        params["approval_factory"] = self._approval
+        params["approval_factory"] = partial(self._approval, read_only=not composer)
         if composer:
             params.update(
                 runner=self.runner,
@@ -607,17 +607,18 @@ class ExploreFeed(Viewer):
             self._waiting.object = f"Waiting for {waiting} to finish…"
         self._waiting.visible = waiting is not None
 
-    def _approval(self, request, state):
+    def _approval(self, request, state, read_only: bool = False):
         """Decide a forwarded approval on the runner's own request, so the runner hears of it.
 
         This session's runner asks for the person using it, so only they
         decide its approvals, and only where they may ask; any other
-        approval in the feed is shown waiting, without buttons.
+        approval in the feed, and any in a *read_only* feed, is shown
+        waiting, without buttons.
         """
         you = self.editor.user
         params = {
             "you": you,
-            "read_only": self.editor.read_only,
+            "read_only": read_only or self.editor.read_only,
             "attachments": self._attachment_title,
         }
         source = self.runner.state if self.runner is not None else None

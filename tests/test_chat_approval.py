@@ -112,6 +112,16 @@ def test_a_read_only_chat_shows_the_request_without_buttons(editor):
     assert runner.state.approvals["c1"].status == "pending"
 
 
+def test_a_feed_without_a_composer_shows_even_this_sessions_request_without_buttons(editor):
+    feed, runner = _feed(editor)
+    _ask(runner.state)
+    chat = feed._build_chat(composer=False)
+    card = chat.approval_factory(runner.state.approvals["c1"], runner.state)
+    assert card.asked_by == "alice" and not card.mine
+    assert not card._approve.visible and not card.approve()
+    assert runner.state.approvals["c1"].status == "pending"
+
+
 def test_someone_elses_approval_waits_for_them(editor):
     state = RunState(flush_interval=0)
     _ask(state)

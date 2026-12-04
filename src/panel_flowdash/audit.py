@@ -12,9 +12,11 @@ Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
 result reaches the log.
 
-A project directory keeps the log in ``.flowdash/audit.jsonl``. Without one
-the log is kept in memory only, so an app nobody gave a directory writes
-nothing to the working directory. ``FlowDashApp.audit_sink`` replaces the
+A project directory keeps the log in ``.flowdash/audit.jsonl``, as does a
+project file the admin settings were saved to (``flowdash.yaml`` in the
+working directory), as for the usage ledger. Without either the log is kept
+in memory only, so an app nobody gave a directory writes nothing to the
+working directory. ``FlowDashApp.audit_sink`` replaces the
 file with any callable, as a ``Recorder``'s sink, e.g. to send entries to a
 company's own log store.
 """
@@ -75,34 +77,63 @@ MEMORY_SIZE = 5000
 #: The longest text value an entry keeps; anything longer is cut short.
 MAX_TEXT = 300
 
-# A key naming a credential, e.g. ``api_key`` or ``access_token``, but not ``input_tokens``.
+# A key naming a credential anywhere in it, e.g. ``api_key``, ``aws_secret_access_key``,
+# ``private_key`` or ``Set-Cookie``. A token is singular, so ``access_token`` and
+# ``accessToken`` are masked but ``input_tokens`` and ``max_tokens`` stay readable.
 _SECRET_NAME = re.compile(
-    r"(?:password|passwd|pwd|secret|token|api[_-]?key|authorization|credentials?)$", re.I
+    r"password|passwd|pwd|secret|passphrase|credential|cookie|token(?!s)|jwt"
+    r"|api[_-]?key|private[_-]?key|access[_-]?key|session[_-]?id|authorization"
+    r"|(?<![a-z])auth(?![a-z])",
+    re.I,
+)
+# Credentials recognisable by their value alone: a PEM private key and an AWS access key id.
+_SECRET_VALUE = re.compile(
+    r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)"
+    r"|\b(?:AKIA|ASIA)[0-9A-Z]{16}\b",
+    re.S,
 )
 
 AuditSink = str | os.PathLike | Callable[[dict[str, t.Any]], t.Any]
 
 
-def redact(value: t.Any, depth: int = 0) -> t.Any:
+def is_secret_name(key: t.Any) -> bool:
+    """Whether a mapping key names a credential, e.g. ``api_key``, ``apiKey`` or ``Cookie``."""
+    return bool(_SECRET_NAME.search(str(key)))
+
+
+def _secret_env_values() -> list[str]:
+    # The values of the server's secret-named environment variables, longest first,
+    # so a key the model copies into an argument is masked whatever it is called.
+    values = {v for k, v in os.environ.items() if len(v) >= 8 and is_secret_name(k)}
+    return sorted(values, key=len, reverse=True)
+
+
+def redact(value: t.Any, depth: int = 0, _env: list[str] | None = None) -> t.Any:
     """Return a copy of *value* safe to log: secrets masked, long text cut short.
 
-    A mapping's values under a secret-like key (``password``, ``api_key``,
-    ``Authorization``, ...) become ``"***"``; text has a URL's password,
-    tokens and secret assignments masked and is cut to ``MAX_TEXT``
-    characters; anything that is not plain data is named by its type.
+    A mapping's values under a credential-like key (``password``, ``api_key``,
+    ``Authorization``, ``private_key``, ``cookie``, ...) become ``"***"``;
+    text has a URL's password, bearer tokens, secret assignments, private
+    keys, AWS access key ids and the values of the server's secret
+    environment variables masked, and is cut to ``MAX_TEXT`` characters;
+    anything that is not plain data is named by its type.
     """
     if depth > 6:
         return "…"
+    if _env is None:
+        _env = _secret_env_values()
     if isinstance(value, Mapping):
         return {
-            str(k): "***" if _SECRET_NAME.search(str(k)) else redact(v, depth + 1)
+            str(k): "***" if is_secret_name(k) else redact(v, depth + 1, _env)
             for k, v in list(value.items())[:50]
         }
     if isinstance(value, (list, tuple, set, frozenset)):
-        items = [redact(v, depth + 1) for v in list(value)[:50]]
+        items = [redact(v, depth + 1, _env) for v in list(value)[:50]]
         return [*items, "…"] if len(value) > 50 else items
     if isinstance(value, str):
-        text = redact_secrets(value)
+        text = _SECRET_VALUE.sub("***", redact_secrets(value))
+        for secret in _env:
+            text = text.replace(secret, "***")
         return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
     if value is None or isinstance(value, (bool, int, float)):
         return value
@@ -167,22 +198,25 @@ class AuditTrail:
             # Logging must never end an agent run or a query.
             logger.exception("Could not write an audit entry")
 
-    def entries(self) -> list[dict[str, t.Any]]:
-        """Return the entries, oldest first: the file's, or those kept in memory."""
+    def entries(self, limit: int | None = None) -> list[dict[str, t.Any]]:
+        """Return the entries, oldest first: the file's, or those kept in memory.
+
+        *limit* keeps only the latest that many, without parsing the rest of the file.
+        """
         if self.path is None:
             with self._lock:
-                return list(self._memory)
+                memory = list(self._memory)
+            return memory[-limit:] if limit else memory
         if not self.path.is_file():
             return []
-        entries = []
         with self._lock, self.path.open(encoding="utf-8") as f:
-            for line in f:
-                if not line.strip():
-                    continue
-                try:
-                    entries.append(json.loads(line))
-                except ValueError:
-                    logger.warning("Skipping a line of %s that is not JSON", self.path)
+            lines = deque((line for line in f if line.strip()), maxlen=limit or None)
+        entries = []
+        for line in lines:
+            try:
+                entries.append(json.loads(line))
+            except ValueError:
+                logger.warning("Skipping a line of %s that is not JSON", self.path)
         return entries
 
     def watch(
@@ -264,8 +298,21 @@ def _iso(timestamp: t.Any) -> str | None:
     return dt.datetime.fromtimestamp(timestamp, dt.UTC).isoformat(timespec="seconds")
 
 
+def _cell(value: t.Any) -> t.Any:
+    # A spreadsheet runs a cell that starts like a formula, and a cell can hold a
+    # model-chosen argument or a title from the data, so such text is quoted.
+    if value is None:
+        return ""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return "'" + value
+    return value
+
+
 def to_csv(entries: t.Iterable[Mapping[str, t.Any]]) -> str:
-    """Return *entries* as CSV: the common columns, then the rest of each entry as JSON."""
+    """Return *entries* as CSV: the common columns, then the rest of each entry as JSON.
+
+    Text that a spreadsheet would read as a formula is prefixed with ``'``.
+    """
     out = io.StringIO()
     writer = csv.writer(out)
     writer.writerow(CSV_COLUMNS)
@@ -273,9 +320,8 @@ def to_csv(entries: t.Iterable[Mapping[str, t.Any]]) -> str:
     for entry in entries:
         rest = {k: v for k, v in entry.items() if k not in known}
         row = [entry.get(c) for c in CSV_COLUMNS[:-1]]
-        writer.writerow(
-            [*("" if v is None else v for v in row), json.dumps(rest, default=str) if rest else ""]
-        )
+        details = json.dumps(rest, default=str) if rest else None
+        writer.writerow([_cell(v) for v in (*row, details)])
     return out.getvalue()
 
 
@@ -287,6 +333,10 @@ def trail_for(directory: str | os.PathLike | None, sink: AuditSink | None = None
     """Return the audit log of the project in *directory*, or the one writing to *sink*.
 
     Without either, the log is kept in memory, never in the working directory.
+    A callable *sink* is one log for as long as the process runs, so pass the
+    same function each time, e.g. one defined at module level: a fresh lambda
+    per app would make a new log each time, whose Admin view lists only its
+    own entries.
     """
     if sink is not None:
         key: t.Any = (
@@ -310,23 +360,31 @@ _SESSIONS: weakref.WeakKeyDictionary[t.Any, Callable[..., t.Any]] = weakref.Weak
 
 def bind_session(document: t.Any, record: Callable[..., t.Any]):
     """Send the `record_data_access` calls made in *document*'s session to *record*."""
-    if document is not None:
-        _SESSIONS[document] = record
+    if document is None:
+        return
+    _SESSIONS[document] = record
+    document.on_session_destroyed(lambda session_context: _SESSIONS.pop(document, None))
 
 
-def record_data_access(source: str, table: str | None = None, **details: t.Any) -> dict | None:
+def record_data_access(
+    source: str, table: str | None = None, *, document: t.Any = None, **details: t.Any
+) -> dict | None:
     """Log that a node queried *table* of *source* in the current session.
 
     Call it from a component each time it runs a query on a source, e.g.
     ``record_data_access("warehouse", "orders", node="orders_by_month")``.
     The entry names the person and the asset open in the session; pass
-    nothing that holds the rows. Returns the entry, or None outside a
-    FlowDash session.
+    nothing that holds the rows. Work FlowDash runs on its preview threads
+    is in its session too; on a thread of your own, pass the session's
+    document as *document*. Returns the entry, or None outside a FlowDash
+    session.
     """
     import panel as pn
 
-    record = _SESSIONS.get(pn.state.curdoc) if pn.state.curdoc is not None else None
+    doc = document if document is not None else pn.state.curdoc
+    record = _SESSIONS.get(doc) if doc is not None else None
     if record is None:
+        logger.debug("Not logging data access to %s outside a FlowDash session", source)
         return None
     return record(source=source, table=table, **details)
 
@@ -335,6 +393,7 @@ __all__ = [
     "AUDIT_FILE",
     "KINDS",
     "AuditTrail",
+    "is_secret_name",
     "record_data_access",
     "redact",
     "to_csv",

@@ -1618,13 +1618,15 @@ def run_off_loop(work: t.Callable[[], t.Any], then: t.Callable[[t.Any], None], d
 
     *work* should catch its own errors; one it raises is logged and *then* is
     not called. Nothing is delivered once the session has ended. While *work*
-    runs, `preview_off_loop` returns True.
+    runs, `preview_off_loop` returns True and *doc* is the current document,
+    so what *work* logs, e.g. with `audit.record_data_access`, names the session.
     """
 
     def off_loop():
         token = _OFF_LOOP.set(True)
         try:
-            return work()
+            with set_curdoc(doc):
+                return work()
         finally:
             _OFF_LOOP.reset(token)
 
