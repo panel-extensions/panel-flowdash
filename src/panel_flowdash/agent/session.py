@@ -139,11 +139,12 @@ class AgentSession:
             for choice in [*(models or ()), *(explore_models or ())]
             if isinstance(choice, ModelChoice)
         }
-        if (default := self.model_id(model)) is not None:
-            if agent_factory is not None:
-                self._built["assistant", default] = agent
-            if explore_agent_factory is not None and explore_agent is not None:
-                self._built["explore", default] = explore_agent
+        if agent_factory is not None and (default := self.model_id(model)) is not None:
+            self._built["assistant", default] = agent
+        # Explore starts on the first model offered to it, else on the assistant's.
+        explore_default = explore_models[0].id if explore_models else self.model_id(model)
+        if explore_agent_factory is not None and explore_agent is not None and explore_default:
+            self._built["explore", explore_default] = explore_agent
         self.ops = LiveDashboardOps(app)
         # With the Explore view's agent too, one request at a time edits the dashboard.
         self.edit_lock = AgentEditLock() if explore_agent is not None else None

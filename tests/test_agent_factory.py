@@ -153,11 +153,13 @@ async def test_the_explore_factory_builds_on_the_models_offered_to_explore(tmp_p
         explore_agent_factory=explorers,
     )._agent_session
     assert [call[1] for call in agents.calls] == ["test:edit"]
+    assert [call[1] for call in explorers.calls] == ["test:ask"]
     assert session.explore_runner is not None
-    session.explore_runner.model = "test:ask"
     await session.explore_runner.run("What is there?")
-    assert [call[1] for call in explorers.calls][-1] == "test:ask"
-    assert explorers.answered == ["test:ask"] and agents.answered == []
+    session.explore_runner.model = "test:ask"
+    await session.explore_runner.run("And now?")
+    assert [call[1] for call in explorers.calls] == ["test:ask"]
+    assert explorers.answered == ["test:ask", "test:ask"] and agents.answered == []
 
 
 def test_without_an_explore_factory_explore_gets_the_default_agent(tmp_path, monkeypatch):
@@ -172,11 +174,18 @@ def test_without_an_explore_factory_explore_gets_the_default_agent(tmp_path, mon
 @pytest.mark.parametrize(
     ("params", "message"),
     [
-        ({"agent_factory": Factory(), "agent": "test"}, "both agent_factory and agent="),
-        ({"agent_factory": Factory(), "agent": False}, "both agent_factory and agent="),
+        (
+            {"agent_factory": Factory(), "agent": create_agent("test")},
+            "both agent_factory and agent=.*an agent of your own",
+        ),
+        ({"agent_factory": Factory(), "agent": False}, "drop agent_factory"),
         (
             {"explore_agent_factory": Factory(), "explore_agent": False},
-            "both explore_agent_factory and explore_agent=",
+            "drop explore_agent_factory",
+        ),
+        (
+            {"explore_agent_factory": Factory(), "explore_agent": "test:x"},
+            "both explore_agent_factory and explore_agent=.*agent_models",
         ),
     ],
 )
@@ -215,3 +224,86 @@ async def test_a_failing_factory_keeps_credentials_out_of_the_toast(tmp_path, mo
     app._agent_session.runner.model = "test:b"
     assert await app._agent_session.runner.run("Hi") is None
     assert "hunter2" not in notes[0]
+
+
+def test_a_model_string_as_agent_is_the_default_the_factory_builds(tmp_path, monkeypatch):
+    factory = Factory()
+    session = _app(tmp_path, monkeypatch, agent="test:luna", agent_factory=factory)._agent_session
+    assert session is not None
+    assert [call[1] for call in factory.calls] == ["test:luna"]
+
+
+def test_a_factory_that_fails_at_start_turns_off_an_assistant_on_project_models(
+    tmp_path, monkeypatch, caplog
+):
+    def broken(model, choice):
+        raise RuntimeError("no key")
+
+    ai = "ai:\n  models:\n    - id: test:a\n"
+    assert _app(tmp_path, monkeypatch, ai, agent_factory=broken)._agent_session is None
+    assert "The assistant is off" in caplog.text
+
+
+def test_a_factory_that_fails_at_start_on_models_in_code_raises(tmp_path, monkeypatch):
+    def broken(model, choice):
+        raise RuntimeError("no key")
+
+    with pytest.raises(RuntimeError, match="no key"):
+        _app(tmp_path, monkeypatch, agent_models=["test:a"], agent_factory=broken)
+
+
+@pytest.mark.parametrize("source", ["project", "code"])
+def test_an_explore_factory_that_fails_at_start_leaves_the_assistant_on(
+    tmp_path, monkeypatch, caplog, source
+):
+    def broken(model, choice):
+        raise RuntimeError("no key")
+
+    if source == "project":
+        params = {"ai": "ai:\n  models:\n    - id: test:a\n"}
+    else:
+        params = {"agent_models": ["test:a"]}
+    agents = Factory()
+    session = _app(
+        tmp_path, monkeypatch, agent_factory=agents, explore_agent_factory=broken, **params
+    )._agent_session
+    assert session is not None and session.explore_runner is None
+    assert [call[1] for call in agents.calls] == ["test:a"]
+    assert "Asking in Explore is off" in caplog.text
+
+
+async def test_an_explore_factory_that_fails_for_a_pick_turns_the_request_away(
+    tmp_path, monkeypatch
+):
+    explorers = Factory(create_explore_agent)
+
+    def flaky(model, choice):
+        if choice.id == "test:b":
+            raise RuntimeError("no key for b")
+        return explorers(model, choice)
+
+    app = _app(
+        tmp_path,
+        monkeypatch,
+        agent_models=["test:a", "test:b"],
+        agent_factory=Factory(),
+        explore_agent_factory=flaky,
+    )
+    notes = []
+    monkeypatch.setattr(app, "_notify", lambda severity, message, **_kw: notes.append(message))
+    runner = app._agent_session.explore_runner
+    runner.model = "test:b"
+    assert await runner.run("What is there?") is None
+    assert notes == ["The model test:b cannot be used: no key for b"]
+    assert explorers.answered == []
+
+
+def test_an_explore_factory_builds_on_a_ready_made_assistant_s_model(tmp_path, monkeypatch):
+    explorers = Factory(create_explore_agent)
+    agent = create_agent("test")
+    session = _app(
+        tmp_path, monkeypatch, agent=agent, explore_agent_factory=explorers
+    )._agent_session
+    assert session.runner.agent is agent
+    assert session.explore_runner is not None
+    assert [call[0] for call in explorers.calls] == [agent.model]

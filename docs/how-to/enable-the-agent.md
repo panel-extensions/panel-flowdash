@@ -194,10 +194,18 @@ changed in Admin, AI applying from the next session. Without a model offered to 
 person there is no assistant and the factory is not called. FlowDash's own agents skip
 pydantic-ai's model check while there is a choice of models, so that a default without
 a key does not keep the others from being picked; `defer_model_check=True` does the same
-for yours. A factory that fails when a session starts turns the assistant off for it, as
-an unusable model does; one that fails for a picked model refuses that request with the
-error. Passing a factory together with an explicit `agent` (or `explore_agent`) raises a
-`ValueError`.
+for yours. With Explore on, FlowDash's own assistant is told to leave questions about the
+data to Explore; an agent your factory builds gets only the instructions you give it, so
+add your own equivalent if you want that split.
+
+An `agent_factory` that fails when a session starts turns the assistant off for that
+session when the models come from the project file, as an unusable model does; with
+`agent_model` or `agent_models` the error is raised, as it is for a model given in code.
+An `explore_agent_factory` that fails when a session starts turns only asking in Explore
+off and leaves the assistant on. A factory that fails for a picked model refuses that
+request with the error. A model string given as `agent` names the default model and works
+with a factory; passing a factory together with a ready-made agent (or `False`) as `agent`,
+or any explicit `explore_agent` with `explore_agent_factory`, raises a `ValueError`.
 
 ---
 
