@@ -253,3 +253,17 @@ def test_add_to_picks_the_clicked_target_among_same_titled_ones():
     (recent,) = [o for o in menu._lists.objects if "fd-add-to-recent-dashboards" in o.css_classes]
     recent._process_click(None, 1, recent.items[1])
     assert picked == [theirs]
+
+
+def test_the_data_tab_reads_the_first_dataframe_output_not_the_first_output():
+    from types import SimpleNamespace as NS
+
+    from panel_flowdash.explore import _data_port
+
+    # Lumen's SQL node outputs its pipeline before its DataFrame.
+    sql_node = NS(
+        outputs=[NS(name="pipeline", type="Pipeline"), NS(name="data", type="DataFrame")]
+    )
+    assert _data_port(sql_node) == "data"
+    assert _data_port(NS(outputs=[NS(name="chart", type="Viewable")])) is None
+    assert _data_port(None) is None
