@@ -338,6 +338,37 @@ class FlowDashApp(Viewer):
         ``pydantic_ai.Agent`` taking ``FlowDashDeps`` is used as is.""",
     )
 
+    agent_factory = param.Callable(
+        default=None,
+        doc="""
+        Builds the assistant on a model FlowDash resolved, for an app that
+        brings its own agent (with its own tools or instructions) but keeps
+        FlowDash's models: those of `agent_model`, `agent_models` and the
+        project file's ``ai`` section (Admin, AI), offered to each person
+        as their ``offered_to`` and ``groups`` say. Called as
+        ``agent_factory(model, choice)`` with the pydantic-ai model (or
+        model string) and the ``panel_agents.ModelChoice`` naming it, it
+        returns a ``pydantic_ai.Agent`` taking ``FlowDashDeps``. It is called
+        for the default model when a session starts and again for each
+        other model the person picks, or a limit falls back to, the first
+        time a request runs on it. FlowDash keeps the picker, the labels,
+        the limits and fallbacks. Without a model there is no assistant and
+        it is not called. A model string as `agent` names the default model;
+        a ready-made `agent` (or False) cannot be combined with it.""",
+    )
+
+    explore_agent_factory = param.Callable(
+        default=None,
+        doc="""
+        Builds the Explore view's agent on a model FlowDash resolved, called
+        as ``explore_agent_factory(model, choice)`` like `agent_factory`,
+        for the models offered to the person in the Explore view, starting
+        with the first of them. Without it the Explore agent is FlowDash's
+        default one on the same model. If it fails when a session starts,
+        asking in Explore is off and the assistant stays on.
+        Cannot be combined with an explicit `explore_agent`.""",
+    )
+
     chats = param.Boolean(
         default=False,
         doc="""
@@ -2317,6 +2348,7 @@ class FlowDashApp(Viewer):
 
     def _build_agent_session(self):
         """Connect this session to the configured agent, or return None when there is none."""
+        self._check_agent_factories()
         ai = self._project_section("ai")
         if self.agent is False or (
             self.agent is None
@@ -2332,7 +2364,7 @@ class FlowDashApp(Viewer):
         if self._permissions_error is not None or not self._assistant_allowed():
             return None
         try:
-            from panel_flowdash.agent.assistant import EDITING
+            from panel_flowdash.agent.assistant import EDITING, NO_MODEL
             from panel_flowdash.agent.session import (
                 AgentSession,
                 resolve_agent,
@@ -2357,14 +2389,20 @@ class FlowDashApp(Viewer):
         # With a choice the picker names every request's model, so an unusable default must not fail here.
         checks = {"defer_model_check": True} if len(models) > 1 else {}
         exploring = self.explore_agent is not False and (not entries or bool(offered["explore"]))
+        choice = next((m for m in models if m.id == model), None)
         # A model string given as `agent` is the default model, made with the project's provider key.
         try:
-            agent = resolve_agent(
-                None if isinstance(self.agent, str) else self.agent,
-                target,
-                **checks,
-                **({"instructions": EDITING} if exploring else {}),
-            )
+            if self.agent_factory is not None:
+                if target is None and self.agent is True:
+                    raise ValueError(NO_MODEL)
+                agent = self._factory_agent(self.agent_factory, target, choice)
+            else:
+                agent = resolve_agent(
+                    None if isinstance(self.agent, str) else self.agent,
+                    target,
+                    **checks,
+                    **({"instructions": EDITING} if exploring else {}),
+                )
         except Exception as exc:
             if not ai.get("models"):
                 raise
@@ -2374,15 +2412,33 @@ class FlowDashApp(Viewer):
         if agent is None:
             return None
         made = self.agent is None or self.agent is True or isinstance(self.agent, str)
-        # An assistant passed in runs on its own model, and the Explore agent made for it too.
-        explore_agent = (
-            resolve_explore_agent(self.explore_agent, agent, target if made else None, **checks)
-            if exploring
-            else None
-        )
         explore_models = None
         if entries and [e.id for e in offered["explore"]] != ids:
             explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
+        # Explore starts on the first model offered to it, which may not be the assistant's.
+        explore_choice = explore_models[0] if explore_models else choice
+        explore_target = explore_choice.target if explore_models else target
+        # An assistant passed in runs on its own model, and the Explore agent made for it too.
+        if not exploring:
+            explore_agent = None
+        elif self.explore_agent_factory is not None:
+            if explore_target is None and not made:
+                from panel_flowdash.agent.models import agent_model_choice
+
+                explore_choice = agent_model_choice(agent)
+                explore_target = explore_choice.target if explore_choice else None
+            try:
+                explore_agent = self._factory_agent(
+                    self.explore_agent_factory, explore_target, explore_choice
+                )
+            except Exception:
+                # The assistant does not depend on the Explore agent, so it stays on.
+                logger.exception("Asking in Explore is off: its agent could not be built")
+                explore_agent = None
+        else:
+            explore_agent = resolve_explore_agent(
+                self.explore_agent, agent, explore_target if made else None, **checks
+            )
         # With a single model there is nothing to pick, and an agent passed in keeps its own model.
         # The chat names that model as configured when agent_models lists it or the configured id
         # is the agent's own model, else by the agent's model.
@@ -2416,7 +2472,41 @@ class FlowDashApp(Viewer):
             entries=entries,
             ledger=self._usage_ledger(),
             model_actions=self._model_actions(),
+            agent_factory=self.agent_factory,
+            explore_agent_factory=self.explore_agent_factory,
         )
+
+    def _check_agent_factories(self):
+        """Raise a ValueError for an agent factory given together with a ready-made agent.
+
+        A model string given as `agent` names the default model, so it goes with a factory.
+        """
+        for factory, name in (
+            ("agent_factory", "agent"),
+            ("explore_agent_factory", "explore_agent"),
+        ):
+            value = getattr(self, name)
+            if getattr(self, factory) is None or value in (None, True):
+                continue
+            if name == "agent" and isinstance(value, str):
+                continue
+            if value is False:
+                fix = f"drop {factory} to turn the {name.replace('_', ' ')} off"
+            else:
+                fix = f"pass {name} only to use an agent of your own instead"
+                if name == "explore_agent" and isinstance(value, str):
+                    fix = "name its models in agent_models or the project file instead"
+            raise ValueError(
+                f"FlowDashApp got both {factory} and {name}={value!r}. {factory} builds the "
+                f"{name.replace('_', ' ')} on FlowDash's configured models; {fix}."
+            )
+
+    @staticmethod
+    def _factory_agent(factory: t.Callable, target: t.Any, choice: t.Any) -> t.Any:
+        """Return the agent *factory* builds on the resolved model *target*, named by *choice*."""
+        if target is None or choice is None:
+            return None
+        return factory(target, choice)
 
     def _model_actions(self) -> list[dict[str, t.Any]]:
         """Return the entries below the models in the model menus: for admins, a way to the AI settings."""
