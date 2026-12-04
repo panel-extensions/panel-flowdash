@@ -206,6 +206,19 @@ def _card_key(answer: tuple[str, str]) -> str:
     return "answer-card-k" + hashlib.sha1(":".join(answer).encode()).hexdigest()[:12]
 
 
+def _data_port(spec) -> str | None:
+    """Name the first output a card's Data tab can show, which need not be the first output.
+
+    Lumen's SQL node, for one, outputs its pipeline before its DataFrame.
+    """
+    if spec is None:
+        return None
+    return next(
+        (port.name for port in spec.outputs if port_types_compatible(port.type, "DataFrame")),
+        None,
+    )
+
+
 def _file_slug(title: str) -> str:
     """Return a file name, without extension, made from a card's title."""
     slug = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()
@@ -1233,12 +1246,7 @@ class ExploreFeed(Viewer):
         return card
 
     def _tabular(self, item: dict, editor) -> bool:
-        spec = editor._component_specs.get(item["component_id"])
-        return bool(
-            spec is not None
-            and spec.outputs
-            and port_types_compatible(spec.outputs[0].type, "DataFrame")
-        )
+        return _data_port(editor._component_specs.get(item["component_id"])) is not None
 
     @staticmethod
     def _node_value(editor, instance_id: str):
@@ -1249,14 +1257,15 @@ class ExploreFeed(Viewer):
             )
         )
         state = editor._dataflow_graph.get_state(instance_id)
-        if spec is None or not spec.outputs or state is None:
+        port = _data_port(spec)
+        if port is None or state is None:
             return None
-        return getattr(state, spec.outputs[0].name, None)
+        return getattr(state, port, None)
 
     def _watch_data(self, key: str, editor, instance_id: str, card: AnswerCard):
         spec = editor._component_specs.get(self._items(editor)[instance_id]["component_id"])
         state = editor._dataflow_graph.get_state(instance_id)
-        port = spec.outputs[0].name if spec is not None and spec.outputs else None
+        port = _data_port(spec)
         self._unwatch_value(key)
         if state is None or port not in state.param:
             return
