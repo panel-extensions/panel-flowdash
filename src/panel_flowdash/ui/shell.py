@@ -103,6 +103,10 @@ _DRAWER_ALIGN_CSS = """
 # The usage ledger preference remembering whether a person keeps the rail shown.
 RAIL_PREFERENCE = "rail"
 
+# Whether pmui.Page can hide its rail (Page.rail_open, panel-material-ui#866); the
+# rail toggle, its palette command and its remembered choice need it.
+RAIL_TOGGLE = "rail_open" in pmui.Page.param
+
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
 NARROW_BREAKPOINT = 600

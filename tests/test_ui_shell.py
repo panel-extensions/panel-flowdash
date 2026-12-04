@@ -4,7 +4,6 @@ import re
 import sys
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
@@ -16,7 +15,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
+from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, RAIL_TOGGLE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -666,9 +665,7 @@ class TestAppShell:
             sys.path.remove(str(tmp_path))
 
 
-@pytest.mark.skipif(
-    "rail_open" not in pmui.Page.param, reason="needs Page.rail_open (panel-material-ui#866)"
-)
+@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 class TestRailChoice:
     def _app(self, tmp_path, ledger, monkeypatch):
         monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
@@ -703,14 +700,29 @@ class TestRailChoice:
         ledger.set_preference(app._identity.user, RAIL_PREFERENCE, "hidden")
         assert self._app(project, ledger, monkeypatch)._page.rail_open is True
 
-    async def test_other_variants_do_not_remember_the_rail(self, project, monkeypatch):
+    async def test_other_variants_ignore_a_hidden_rail(self, project, monkeypatch):
         ledger = UsageLedger()
+        user = self._app(project, ledger, monkeypatch)._identity.user
+        ledger.set_preference(user, RAIL_PREFERENCE, False)
         monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
         app = FlowDashApp(
             project_dir=project, store=AssetStore(project / "test.db"), nav_variant="left"
         )
+        assert app._page.rail_open is True
         app._page.rail_open = False
-        assert ledger.preference(app._identity.user, RAIL_PREFERENCE) is None
+        app._page.rail_open = True
+        assert ledger.preference(user, RAIL_PREFERENCE) is False
+
+    async def test_an_unwritable_ledger_does_not_break_the_toggle(self, project, monkeypatch):
+        ledger = UsageLedger()
+
+        def fail(*args):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(ledger, "set_preference", fail)
+        app = self._app(project, ledger, monkeypatch)
+        app._page.rail_open = False
+        assert app._page.rail_open is False
 
 
 class TestAppSidebar:

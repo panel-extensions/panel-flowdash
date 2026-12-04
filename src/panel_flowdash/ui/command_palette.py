@@ -7,11 +7,11 @@ import logging
 import typing as t
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
 from panel_flowdash.ui.palette import editor_presets
+from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -22,8 +22,10 @@ logger = logging.getLogger(__name__)
 PLACEHOLDER = "Search dashboards, components and actions"
 
 # Shown in the palette's side column and the `?` list. Only keys that work are listed.
+PALETTE_SHORTCUT = {"group": "Viewing", "label": "Search and commands", "keys": ["Mod", "K"]}
+
 SHORTCUTS = [
-    {"group": "Viewing", "label": "Search and commands", "keys": ["Mod", "K"]},
+    PALETTE_SHORTCUT,
     {"group": "Viewing", "label": "Refresh", "keys": ["R"]},
     {"group": "Viewing", "label": "Edit mode", "keys": ["E"]},
     {"group": "Viewing", "label": "Full screen", "keys": ["F"]},
@@ -142,10 +144,18 @@ class CommandPaletteController:
         if shell is None:
             return None
         controller = cls(app)
-        if controller._has_rail_toggle():
-            controller.palette.shortcuts = [SHORTCUTS[0], RAIL_SHORTCUT, *SHORTCUTS[1:]]
+        if RAIL_TOGGLE:
+            controller._sync_shortcuts()
+            shell._viewport.param.watch(controller._sync_shortcuts, "narrow")
         shell.search_slot[:] = [controller.palette]
         return controller
+
+    def _sync_shortcuts(self, *_):
+        """List the rail's shortcut after the palette's own while the rail can be hidden."""
+        shortcuts = list(SHORTCUTS)
+        if self._has_rail_toggle():
+            shortcuts.insert(SHORTCUTS.index(PALETTE_SHORTCUT) + 1, RAIL_SHORTCUT)
+        self.palette.shortcuts = shortcuts
 
     @property
     def ask(self) -> t.Callable[[str], None] | None:
@@ -183,8 +193,14 @@ class CommandPaletteController:
         )
 
     def _has_rail_toggle(self) -> bool:
-        """Whether the page can collapse its navigation rail (Page.rail_open, panel-material-ui#866)."""
-        return "rail_open" in pmui.Page.param
+        """Whether the page can hide its navigation rail now.
+
+        Below the narrow breakpoint the rail lives in the sidebar drawer and the
+        page ignores ``rail_open``, so toggling it there would only change the
+        choice remembered for wide screens.
+        """
+        shell = self._app._shell
+        return RAIL_TOGGLE and shell is not None and not shell._viewport.narrow
 
     def _can_edit(self) -> bool:
         dashboard = self._dashboard()

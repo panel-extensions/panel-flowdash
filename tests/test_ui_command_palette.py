@@ -5,18 +5,19 @@ import sys
 from types import SimpleNamespace
 
 import panel as pn
-import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
+    PALETTE_SHORTCUT,
     PLACEHOLDER,
     RAIL_SHORTCUT,
     SHORTCUTS,
     CommandPalette,
     CommandPaletteController,
 )
+from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -585,9 +586,7 @@ class TestShortcuts:
         assert not app._editor.editable
 
 
-@pytest.mark.skipif(
-    "rail_open" not in pmui.Page.param, reason="needs Page.rail_open (panel-material-ui#866)"
-)
+@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 class TestRailCommand:
     async def test_collapses_and_shows_the_rail(self, app):
         controller = app._command_palette
@@ -609,17 +608,41 @@ class TestRailCommand:
         app._command_palette.run("action:rail")
         assert app._page.rail_open is False
 
-    async def test_lists_its_shortcut(self, app):
+    async def test_sits_before_the_theme_action(self, app):
+        _open(app)
+        controller = app._command_palette
+        actions = [i["id"] for i in controller.items() if i["group"] == "Actions"]
+        assert actions == [
+            "action:refresh",
+            "action:edit",
+            "action:fullscreen",
+            "action:settings",
+            "action:rail",
+            "action:theme",
+            "action:home",
+        ]
+
+    async def test_lists_its_shortcut_after_the_palette_one(self, app):
         shortcuts = app._command_palette.palette.shortcuts
-        assert (
-            shortcuts[1]
-            == RAIL_SHORTCUT
-            == {
-                "group": "Viewing",
-                "label": "Collapse or show navigation",
-                "keys": ["Mod", "\\"],
-            }
-        )
+        assert shortcuts[:2] == [PALETTE_SHORTCUT, RAIL_SHORTCUT]
+        assert RAIL_SHORTCUT == {
+            "group": "Viewing",
+            "label": "Collapse or show navigation",
+            "keys": ["Mod", "\\"],
+        }
+
+    async def test_not_offered_on_narrow_screens(self, app):
+        # The rail lives in the drawer there and the page ignores rail_open.
+        controller = app._command_palette
+        app._shell._viewport.narrow = True
+        assert "action:rail" not in [i["id"] for i in controller.items()]
+        assert controller.palette.shortcuts == SHORTCUTS
+        controller.run("action:rail")
+        assert app._page.rail_open is True
+
+        app._shell._viewport.narrow = False
+        assert "action:rail" in [i["id"] for i in controller.items()]
+        assert RAIL_SHORTCUT in controller.palette.shortcuts
 
 
 class TestMessages:
