@@ -48,7 +48,6 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, RunState, events as ev
-from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.port_types import port_types_compatible
@@ -63,6 +62,7 @@ from panel_flowdash.ui.answer_card import (
     derive_title,
     find_sql,
 )
+from panel_flowdash.ui.approval import ChatApprovalCard
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
@@ -501,10 +501,12 @@ class ExploreFeed(Viewer):
     def _build_chat(self, composer: bool) -> AgentChat:
         params: dict[str, t.Any] = {}
         in_chat = self._in_chat()
+        # Every approval shows as the chat's card, deciding or not, so a read-only
+        # feed shows what waits without buttons.
+        params["approval_factory"] = partial(self._approval, read_only=not composer)
         if composer:
             params.update(
                 runner=self.runner,
-                approval_factory=self._approval,
                 placeholder="Ask a follow-up…"
                 if in_chat
                 else "Ask a question about this dashboard…",
@@ -618,12 +620,40 @@ class ExploreFeed(Viewer):
             self._waiting.object = f"Waiting for {waiting} to finish…"
         self._waiting.visible = waiting is not None
 
-    def _approval(self, request, state):
-        """Decide a forwarded approval on the runner's own request, so the runner hears of it."""
+    def _approval(self, request, state, read_only: bool = False):
+        """Decide a forwarded approval on the runner's own request, so the runner hears of it.
+
+        This session's runner asks for the person using it, so only they
+        decide its approvals, and only where they may ask; any other
+        approval in the feed, and any in a *read_only* feed, is shown
+        waiting, without buttons.
+        """
+        you = self.editor.user
+        params = {
+            "you": you,
+            "read_only": read_only or self.editor.read_only,
+            "attachments": self._attachment_title,
+        }
         source = self.runner.state if self.runner is not None else None
         if source is not None and request.tool_call_id in source.approvals:
-            return ApprovalCard(request=source.approvals[request.tool_call_id], state=source)
-        return ApprovalCard(request=request, state=state)
+            return ChatApprovalCard(
+                request=source.approvals[request.tool_call_id],
+                state=source,
+                asked_by=you,
+                **params,
+            )
+        return ChatApprovalCard(request=request, state=state, **params)
+
+    def _attachment_title(self, value: str) -> str | None:
+        """Return the title of the answer card *value* names, by its node's id or name."""
+        names = {}
+        exploration = self._exploration() if self.explorations is not None else None
+        if exploration is not None:
+            names = self._names(exploration.editor)
+        for (_run, node), card in self._cards.items():
+            if value in (node, names.get(node)):
+                return card.title or None
+        return None
 
     def attach(
         self,

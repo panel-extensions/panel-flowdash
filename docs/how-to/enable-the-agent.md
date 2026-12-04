@@ -312,6 +312,13 @@ shows a notice whose Review button brings it back, and leaving Explore with an a
 of the drawer's pending opens the drawer on it. People who may only view the dashboard get the feed
 without the question box and without **Add to dashboard**.
 
+In the feed, and on a chat's page, an approval shows the tool (for an MCP tool, its server
+and name), why the project asks, and the arguments, with an argument that names one of the
+chat's answers shown as a chip. Only the person who asked may decide: they get Deny, Edit
+and Approve, and the composer says it waits for their answer. Anyone else, or anyone on a
+read-only chat, sees the request and who it waits for, without the buttons. Once decided,
+"What I did" lists the step with the decision, e.g. "Denied by ada".
+
 The Explore agent's answers stay off the dashboard until someone adds them. Each
 session builds them in an exploration of the open dashboard: a hidden editor holding
 a mirror of each of the dashboard's nodes, whose outputs follow the dashboard node's,
@@ -481,6 +488,28 @@ checks as the app:
 - A viewer's agent only gets the YAML, node details and output samples of a dashboard
   when the dashboard lets viewers inspect its outputs, as for Download and Inspect.
 - Deleting and sharing need the same administrator rights as in the app.
+
+---
+
+## Audit log
+
+Every approval decision, every tool call and model call of the agents, and every query
+a component reports running on a source go to one append-only log, each entry with the
+person, the asset they had open, its kind and the time. Arguments are kept with their
+credentials masked and long values cut short; tool results and rows are never logged.
+With a project directory the log is `.flowdash/audit.jsonl` in it. Like the usage ledger,
+an app without one whose admin settings were saved to a `flowdash.yaml` in the working
+directory keeps the log in `.flowdash/audit.jsonl` beside that file. Without a project
+directory or a project file it is kept in memory until the server stops, and nothing is
+written to the working directory.
+Pass `audit_sink` (a path, or a callable receiving each entry as a dict, defined once at
+module level so every session shares one log) to send it elsewhere. Admins read it in Admin's **Audit** section, filtered by person, asset, kind,
+tool and time, and export what the filters keep as CSV.
+
+A component that queries a source logs it with
+`panel_flowdash.audit.record_data_access(source, table, node=...)`; pass names, never
+the rows. Work FlowDash runs on its preview threads is logged for its session; from a
+thread of your own, pass the session's document as `document=`.
 
 ---
 

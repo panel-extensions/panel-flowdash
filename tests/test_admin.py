@@ -283,6 +283,7 @@ class TestSections:
             "permissions",
             "mcp",
             "assets",
+            "audit",
             "components",
             "sources",
             "limits",

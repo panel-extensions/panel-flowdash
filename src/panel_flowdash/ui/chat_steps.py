@@ -69,6 +69,8 @@ _CSS = """
   font-feature-settings: 'liga'; -webkit-font-feature-settings: 'liga'; }
 .fd-step-icon.success { color: var(--mui-palette-success-main); }
 .fd-step-icon.failed, .fd-step-icon.denied { color: var(--mui-palette-error-main); }
+.fd-step-approval { font-size: 0.8125rem; color: var(--mui-palette-success-main); }
+.fd-step-approval.denied { color: var(--mui-palette-error-main); }
 .fd-step-icon.stopped { color: var(--mui-palette-text-secondary); }
 .fd-step-icon.running, .fd-step-icon.pending { color: var(--mui-palette-primary-main);
   animation: fd-spin 1.2s linear infinite; }
@@ -166,6 +168,22 @@ def _call_time(call: ToolCallState | ModelCallState, now: float | None = None) -
     return end - start
 
 
+def approval_text(call: ToolCallState) -> str | None:
+    """Say how the approval *call* waited for was decided, e.g. "Approved by ada", or None."""
+    request = getattr(call, "approval", None)
+    if request is None or request.status == "pending":
+        return None
+    if request.status == "approved":
+        text = "Approved with edits" if request.edited else "Approved"
+    else:
+        text = "Denied"
+    if request.user:
+        text += f" by {request.user}"
+    if request.reason:
+        text += f": “{request.reason}”"
+    return text
+
+
 def _step_html(call: ToolCallState, now: float, live: bool = True) -> str:
     text = describe(call)
     status = _status(call)
@@ -188,6 +206,8 @@ def _step_html(call: ToolCallState, now: float, live: bool = True) -> str:
         parts.append(f'<div class="fd-step-detail">{escape(text.detail)}</div>')
     if status in ("failed", "denied") and call.error:
         parts.append(f'<div class="fd-step-error">{escape(call.error)}</div>')
+    if (decision := approval_text(call)) is not None:
+        parts.append(f'<div class="fd-step-approval {status}">{escape(decision)}</div>')
     parts.append("</div>")
     seconds = _call_time(call, now) if live or call.ended_at is not None else None
     parts.append(f'<span class="fd-step-time">{escape(format_duration(seconds))}</span>')
@@ -658,6 +678,11 @@ class AnswerChat(AgentChat):
         doc="The composer's placeholder while an answer is being made.",
     )
 
+    approval_placeholder = param.String(
+        default="Waiting for your answer above",
+        doc="The composer's placeholder while the answer waits for an approval in the chat.",
+    )
+
     scope_notice = param.Boolean(
         default=False,
         doc="""
@@ -699,6 +724,7 @@ class AnswerChat(AgentChat):
         if not self.readonly:
             self.param.watch(lambda _event: self._sync_footer(), "footer_lead")
             self._sync_footer()
+            self.state.param.watch(self._update_running, "pending_approvals")
 
     # ------------------------------------------------------------------
     # The composer: the footer's lead, and a question that waits
@@ -721,15 +747,15 @@ class AnswerChat(AgentChat):
         if self.readonly:
             return
         running = self.state.running
+        if running and self.state.pending_approvals:
+            placeholder = self.approval_placeholder
+        elif running:
+            placeholder = self.waiting_placeholder
+        else:
+            placeholder = getattr(self, "_idle_placeholder", self.placeholder)
         # Enter stays on, so a question typed meanwhile waits for the answer; the send button stops it.
         widget = self._feed._widget
-        widget.param.update(
-            disabled_enter=False,
-            loading=running,
-            placeholder=self.waiting_placeholder
-            if running
-            else getattr(self, "_idle_placeholder", self.placeholder),
-        )
+        widget.param.update(disabled_enter=False, loading=running, placeholder=placeholder)
         if not running and getattr(self, "queue_note", None) is not None and self.queued:
             question, self.queued = self.queued, None
             self._sync_queue()

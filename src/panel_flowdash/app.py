@@ -48,6 +48,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     may_view,
 )
+from panel_flowdash.audit import AuditTrail, bind_session, trail_for
 from panel_flowdash.auth import (
     AuthConfig,
     Identity,
@@ -428,6 +429,17 @@ class FlowDashApp(Viewer):
         Returning False hides the tool from the model and refuses execution;
         exceptions fail closed (False). Read dynamically before each run so
         host apps may attach or wrap it after construction.""",
+    )
+
+    audit_sink = param.Parameter(
+        default=None,
+        doc="""
+        Where the audit log of approvals, tool and model calls and data access
+        goes (see `panel_flowdash.audit`): a JSON Lines file, or a callable
+        receiving each entry as a dict, as a panel-agents ``Recorder`` sink.
+        None keeps it in the project's ``.flowdash/audit.jsonl``, or in memory
+        without a project directory or project file. A callable should be
+        defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
     )
 
     mcp_servers = param.Dict(
@@ -852,6 +864,8 @@ class FlowDashApp(Viewer):
         first_visit = self._first_visit()
         self._note_visit()
         self._user_id = self._resolve_user_id()
+        # Components log the queries they run on sources with `audit.record_data_access`.
+        bind_session(pn.state.curdoc, lambda **fields: self._audit("data_access", **fields))
         self._is_admin = (
             self._admin_possible
             and self._permissions_error is None
@@ -1268,6 +1282,32 @@ class FlowDashApp(Viewer):
         project = self._settings_project()
         directory = project.directory if project.path else self.project_dir
         return ledger_for(directory)
+
+    def _audit_trail(self) -> AuditTrail:
+        """Return the audit log of approvals, tool and model calls and data access."""
+        if self.audit_sink is not None:
+            return trail_for(None, self.audit_sink)
+        if (
+            self.project_dir is None
+            and not isinstance(self.project, Project)
+            and not self._settings_file_path().is_file()
+        ):
+            return trail_for(None)
+        project = self._settings_project()
+        return trail_for(project.directory if project.path else self.project_dir)
+
+    def _audit_asset(self) -> dict[str, t.Any] | None:
+        """Return the asset open in this session, as the audit log names it."""
+        model = self._current_dashboard
+        if model is None:
+            return None
+        return {"id": model.asset_id, "title": model.title, "kind": model.kind}
+
+    def _audit(self, kind: str, **fields: t.Any) -> dict[str, t.Any]:
+        """Log an entry of *kind* by this session's person on the asset open now."""
+        return self._audit_trail().record(
+            kind, person=self._identity.user, asset=self._audit_asset(), **fields
+        )
 
     def _first_visit(self) -> bool:
         """Whether this session's user has not opened the app before."""
