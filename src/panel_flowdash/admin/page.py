@@ -18,6 +18,7 @@ from panel_flowdash.admin import (
     permissions as _permissions,  # noqa: F401
 )
 from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
+from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.form import SettingsForm, using_app
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
 from panel_flowdash.admin.wizard import SETUP_SECTION
@@ -88,11 +89,11 @@ _SAVED_ICON = (
 def admin_sections() -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
-    Assets, which works on the asset store rather than the project file, is
-    listed with them.
+    Assets and Audit, which work on the asset store and the audit log
+    rather than the project file, are listed with them.
     """
     registered = [s for s in sections().values() if s.settings_view is not None]
-    registered.append(ASSETS)
+    registered.extend([ASSETS, AUDIT])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
         (s for s in registered if s.name not in BUILTIN_SECTIONS),
