@@ -136,9 +136,18 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     filtered = _node(page, ids["filter"])
     expect(filtered).to_contain_text("5 rows, 4 columns")
 
-    pane = card(editor, ids["filter"]).__panel__()
-    updates = []
+    node_card = card(editor, ids["filter"])
+    pane = node_card.__panel__()
+    coalescer = node_card._coalescer
+    updates, renders = [], []
     pane.param.watch(updates.append, "object")
+    render = coalescer._callback
+
+    def counted():
+        renders.append(time.monotonic())
+        render()
+
+    coalescer._callback = counted
     slider = editor._component_instances[ids["slider"]]
     doc = next(iter(pane._models.values()))[0].document
 
@@ -158,9 +167,14 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
 
     wait_until(lambda: slider.value == values[-1], page, timeout=8000)
     expect(filtered).to_contain_text("1 row, 4 columns")
-    page.wait_for_timeout(500)
-    # The drag lasts at least three times the coalescing delay, and the card
-    # updates at most once per delay, plus once after the last step.
-    windows = (moved[-1] - moved[0]) / card(editor, ids["filter"])._coalescer.delay
-    assert 2 <= len(updates) <= windows + 2
+    quiet = 3 * coalescer.delay
+    wait_until(lambda: time.monotonic() - renders[-1] > quiet, page, timeout=8000)
+    # Most steps leave the card's text as it was (every value up to 1.5 keeps
+    # all 5 rows), so the renders are counted rather than the changes they made.
+    # The drag lasts at least three times the coalescing delay, so the card is
+    # repainted during it, and at most once per delay plus once after it.
+    windows = (moved[-1] - moved[0]) / coalescer.delay
+    assert 2 <= len(renders) <= windows + 2
+    assert renders[0] < moved[-1]
+    assert 1 <= len(updates) <= len(renders)
     assert "1 row, 4 columns" in pane.object and "2.3" not in pane.object
