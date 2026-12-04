@@ -514,3 +514,33 @@ def test_the_feed_shows_the_latest_page_and_earlier_pages_on_request(editor):
     assert len(feed.state.runs) == 8 and not feed._earlier.visible
     editor.new_dashboard("Other")
     assert not feed._earlier.visible
+
+
+def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor):
+    from panel_flowdash.agent.step_text import NOTICES, ChatNotice, register_chat_notice
+
+    seen = []
+
+    def notice(args, result, run_id=None, feed=None):
+        seen.append((run_id, feed))
+        return ChatNotice("info", "Refused")
+
+    saved = dict(NOTICES)
+    register_chat_notice("run_sql", notice)
+    try:
+        runner = _Runner()
+        feed = _feed(editor, runner)
+        assert feed.chat.notice_feed is feed
+        runner.state.apply_many(
+            [
+                ev.RunStarted(run_id="run-7"),
+                ev.ToolCallStart(tool_call_id="c1", tool_name="run_sql", run_id="run-7"),
+                ev.ToolCallEnd(tool_call_id="c1", run_id="run-7"),
+                ev.ToolCallResult(tool_call_id="c1", content="refused", run_id="run-7"),
+                ev.RunFinished(run_id="run-7"),
+            ]
+        )
+        assert ("run-7", feed) in seen
+    finally:
+        NOTICES.clear()
+        NOTICES.update(saved)

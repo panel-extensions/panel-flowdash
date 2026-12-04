@@ -380,6 +380,58 @@ def test_a_step_raises_a_notice_with_actions_handed_to_the_host():
     assert handled == [("add_to_scope", "r1")]
 
 
+def test_a_notice_hook_gets_the_run_id_and_feed():
+    seen = []
+
+    def notice(args, result, run_id=None, feed=None):
+        seen.append((run_id, feed))
+        return ChatNotice("info", "Refused")
+
+    register_chat_notice("run_sql", notice)
+    feed = object()
+    _, chat = _chat(_run(calls=[_call("r1", "c1", "run_sql", {})]), notice_feed=feed)
+    (group,) = _groups(chat)
+    assert [n.notice.title for n in group.notice_views] == ["Refused"]
+    assert seen and set(seen) == {("r1", feed)}
+
+
+@pytest.mark.parametrize(
+    ("notice", "title"),
+    [
+        (lambda args, result: ChatNotice("info", "Old"), "Old"),
+        (lambda args, result, run_id=None: ChatNotice("info", f"Old {run_id}"), "Old r1"),
+        (
+            lambda args, result, **kwargs: ChatNotice("info", f"Old {sorted(kwargs)}"),
+            "Old ['feed', 'run_id']",
+        ),
+    ],
+    ids=["args-and-result", "run-id-only", "kwargs"],
+)
+def test_a_notice_hook_gets_only_the_keywords_it_takes(notice, title):
+    register_chat_notice("run_sql", notice)
+    _, chat = _chat(_run(calls=[_call("r1", "c1", "run_sql", {})]), notice_feed="feed")
+    (group,) = _groups(chat)
+    (view,) = group.notice_views
+    assert view.notice.title == title
+
+
+def test_two_sessions_with_the_same_refusal_get_their_own_notices():
+    refusals = {("alice", "r1"): "Not allowed for alice", ("bob", "r1"): "Not allowed for bob"}
+    register_chat_notice(
+        "run_sql",
+        lambda args, result, run_id=None, feed=None: ChatNotice(
+            "warning", refusals[(feed, run_id)]
+        ),
+    )
+    events = _run(calls=[_call("r1", "c1", "run_sql", {"sql": "SELECT 1"}, "Refused")])
+    titles = {}
+    for session in ("alice", "bob"):
+        _, chat = _chat(events, notice_feed=session)
+        (group,) = _groups(chat)
+        titles[session] = [v.notice.title for v in group.notice_views]
+    assert titles == {"alice": ["Not allowed for alice"], "bob": ["Not allowed for bob"]}
+
+
 def test_a_failed_run_says_nothing_changed_and_offers_retry():
     asked = []
     _, chat = _chat(

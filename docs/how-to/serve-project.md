@@ -247,8 +247,11 @@ notice under an answer with `register_chat_notice`, for example that the
 data asked about is outside the chat's scope, with **Add … to this chat**
 (`add_to_scope`, which also points out the scope chip) and **Ask in a new
 chat** (`new_chat`). Other notice actions go to a handler registered with
-`register_notice_action`. The steps of an earlier session's answers are not
-stored, so a reopened chat shows its questions and answers without them.
+`register_notice_action`. A notice hook that accepts `run_id` and `feed`
+gets the run whose answer made the call and the `ExploreFeed` showing it, so
+a host can tell which session a notice belongs to. The steps of an earlier
+session's answers are not stored, so a reopened chat shows its questions and
+answers without them.
 
 ### From a chat to dashboards and reports
 
