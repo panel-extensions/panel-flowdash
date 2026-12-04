@@ -37,7 +37,6 @@ FLAKY_UI_TESTS = {
     "tests/ui/test_ui_history.py::test_reverting_a_large_dashboard_ends_quickly",
     "tests/ui/test_ui_history.py::test_reverting_from_the_drawer_restores_the_canvas",
     "tests/ui/test_ui_input_literals.py::test_clearing_and_undo",
-    "tests/ui/test_ui_node_previews.py::test_a_burst_of_changes_sends_few_card_updates",
     "tests/ui/test_ui_provenance.py::test_the_tile_menu_shows_it_and_a_viewer_sees_their_own_request_in_full",
     "tests/ui/test_ui_provenance.py::test_the_title_lines_up_with_the_request_in_the_inspector",
     "tests/ui/test_ui_provenance.py::test_the_title_lines_up_with_the_request_in_the_side_sheet",

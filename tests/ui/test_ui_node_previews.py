@@ -143,6 +143,8 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     pane.param.watch(updates.append, "object")
     render = coalescer._callback
 
+    # Coalescing controls how often the card renders; most steps don't change
+    # its text, so the renders are counted rather than the changes they made.
     def counted():
         renders.append(time.monotonic())
         render()
@@ -168,11 +170,12 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     wait_until(lambda: slider.value == values[-1], page, timeout=8000)
     expect(filtered).to_contain_text("1 row, 4 columns")
     quiet = 3 * coalescer.delay
-    wait_until(lambda: time.monotonic() - renders[-1] > quiet, page, timeout=8000)
-    # Most steps leave the card's text as it was (every value up to 1.5 keeps
-    # all 5 rows), so the renders are counted rather than the changes they made.
-    # The drag lasts at least three times the coalescing delay, so the card is
-    # repainted during it, and at most once per delay plus once after it.
+    wait_until(
+        lambda: bool(renders) and time.monotonic() - renders[-1] > quiet, page, timeout=8000
+    )
+    # Every value up to 1.5 keeps all 5 rows, so most steps leave the text as
+    # it was. The drag lasts at least three times the coalescing delay, so a
+    # render starts during it, and at most once per delay plus once after it.
     windows = (moved[-1] - moved[0]) / coalescer.delay
     assert 2 <= len(renders) <= windows + 2
     assert renders[0] < moved[-1]
