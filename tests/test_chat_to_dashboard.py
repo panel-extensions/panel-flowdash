@@ -160,16 +160,26 @@ async def test_a_failed_copy_keeps_no_new_dashboard(store, monkeypatch):
     assert {m.asset_id for m in store.all_assets()} == before
 
 
-async def test_only_a_chat_adds_to_another_dashboard(store, monkeypatch):
+async def test_a_dashboards_answer_goes_to_another_dashboard_noting_nothing_on_it(
+    store, monkeypatch
+):
     model = store.create_asset("alice", "Plain")
+    other = store.create_asset("alice", "Other")
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
     app._load_dashboard_sync(model.asset_id)
     session = app._agent_session
     await session.explore_runner.run("How windy is it?")
     ops = session.explorations
-    assert ops.add_targets() == [] and ops.chat_answers() == []
+    assert [m.title for m in ops.add_targets()] == ["Other"] and ops.chat_answers() == []
+    run = session.explore_runner.run_id
+    saved, name = await ops.add_to_other(run, "twice", other.asset_id)
+    assert name == "twice" and "twice" in _nodes(store._load_any(other.asset_id))
+    assert store._load_any(model.asset_id).settings == model.settings
+    assert ops.last_target() is None
+    ops.undo_add_to_other(run, "twice", saved, other)
+    assert _nodes(store._load_any(other.asset_id)) == []
     with pytest.raises(OperationError):
-        await ops.add_to_other(session.explore_runner.run_id, "twice")
+        await ops.add_to_other(run, "nothing")
 
 
 async def test_a_dashboard_is_made_from_the_picked_answers_and_linked_from_the_chat(
@@ -380,3 +390,51 @@ async def test_a_double_click_on_add_makes_one_dashboard(store, monkeypatch):
     assert [m.title for m in store.all_assets() if m.title.startswith("Gusts")] == ["Gusts"]
     chat = store._load_any(feed.editor.dashboard.asset_id)
     assert chat.settings[ADD_TARGET_SETTING] is not None
+
+
+async def test_a_read_only_session_copies_no_answer_from_a_dashboard_hiding_outputs(
+    store, monkeypatch
+):
+    shared = store.create_asset("bob", "Shared")
+    shared.permission = Permission(allow_edit_users=frozenset({"alice"}))
+    store.save_asset(shared)
+    mine = store.create_asset("alice", "Mine")
+    app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
+    app._editor.inspect_outputs = True
+    app._load_dashboard_sync(shared.asset_id)
+    session = app._agent_session
+    await session.explore_runner.run("How windy is it?")
+    run = session.explore_runner.run_id
+    ops = session.explorations
+    # A session showing the dashboard read-only copies as a viewer would.
+    app._editor.read_only = True
+    before = {m.asset_id for m in store.all_assets()}
+    for asset_id in (mine.asset_id, None):
+        with pytest.raises(PermissionError, match="hides its outputs"):
+            await ops.add_to_other(run, "twice", asset_id)
+    assert _nodes(store._load_any(mine.asset_id)) == []
+    assert {m.asset_id for m in store.all_assets()} == before
+    # Nor through the answer's card, which offers no Add on a read-only dashboard.
+    feed = app._editor.explore_feed
+    feed.shown = True
+    assert feed._answer_placement((run, "twice")) is None
+    target = next(t for t in feed._add_targets() if t.asset_id == mine.asset_id)
+    await feed._add_answer((run, "twice"), target)
+    assert "Nothing was added" in feed.snackbar.text.object
+    assert _nodes(store._load_any(mine.asset_id)) == []
+    # Once the dashboard lets viewers inspect its outputs, a copy is theirs to take.
+    app._editor.settings.viewers_can_inspect = True
+    await ops.add_to_other(run, "twice", mine.asset_id)
+    assert "twice" in _nodes(store._load_any(mine.asset_id))
+
+
+async def test_an_answer_is_not_added_elsewhere_onto_its_own_dashboard(store, monkeypatch):
+    model = store.create_asset("alice", "Plain")
+    app = _app(store, monkeypatch, agent=_agent(), explore_agent=_TWO_ANSWERS, chats=True)
+    app._load_dashboard_sync(model.asset_id)
+    session = app._agent_session
+    await session.explore_runner.run("How windy is it?")
+    with pytest.raises(OperationError, match="already on Plain"):
+        await session.explorations.add_to_other(
+            session.explore_runner.run_id, "twice", model.asset_id
+        )

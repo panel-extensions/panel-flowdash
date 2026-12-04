@@ -34,7 +34,11 @@ with their answers rebuilt live.
 
 from __future__ import annotations
 
+import hashlib
+import html
+import json
 import logging
+import re
 import typing as t
 from datetime import datetime
 from functools import partial
@@ -43,12 +47,22 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.viewable import Viewable, Viewer
-from panel_agents import ActionRegistry, AgentChat, ArtifactAction, RunState, events as ev
+from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, RunState, events as ev
 from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.answer_card import (
+    MENTION_PATTERN,
+    AddTarget,
+    AnswerCard,
+    Snackbar,
+    answer_kind,
+    card_time,
+    derive_title,
+    find_sql,
+)
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.chat_page import (
     READING_WIDTH,
@@ -178,6 +192,46 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
     ]
 
 
+_SLOT_CSS = """
+.slot {
+  border: 2px dashed var(--mui-palette-primary-main); border-radius: 12px; padding: 14px 18px;
+  color: var(--mui-palette-text-secondary); font-size: 0.8125rem;
+}
+.slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
+"""
+
+
+def _card_key(answer: tuple[str, str]) -> str:
+    """Return the CSS class naming an answer's card on the page."""
+    return "answer-card-k" + hashlib.sha1(":".join(answer).encode()).hexdigest()[:12]
+
+
+def _file_slug(title: str) -> str:
+    """Return a file name, without extension, made from a card's title."""
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower()
+    return slug[:60] or "answer"
+
+
+def _answer_value(value: t.Any) -> bool:
+    return isinstance(value, dict) and "exploration" in value
+
+
+_UNSET = object()
+
+
+class _FeedChat(AnswerChat):
+    """The feed's chat: an answer's card has its own header and actions, so its cell's are hidden."""
+
+    def _make_cell(self, artifact):
+        cell = super()._make_cell(artifact)
+        if _answer_value(artifact.value):
+            # panel-agents has no option to hide a cell's header, so it is found by its class.
+            for row in cell.__panel__().objects:
+                if "artifact-cell-header" in row.css_classes:
+                    row.visible = False
+        return cell
+
+
 class ExploreFeed(Viewer):
     """The Explore view of a :class:`~panel_flowdash.editor.FlowDash` editor.
 
@@ -213,12 +267,36 @@ class ExploreFeed(Viewer):
         switching to Explore quick on a dashboard with a long history.""",
     )
 
+    open_sql = param.Callable(
+        default=None,
+        doc="""
+        Called with an answer's query and the node that runs it to open the
+        query in the host's SQL editor. Without it the card's SQL tab offers
+        Copy SQL only.""",
+    )
+
+    column_labels = param.Callable(
+        default=None,
+        doc="""
+        Called with a column name to label it in words on a card's Data tab,
+        returning None to keep the default, e.g. from a table's descriptions.""",
+    )
+
     #: The chat showing the feed: an ``AgentChat`` whose runs say what they did in plain words.
-    chat_class: type[AnswerChat] = AnswerChat
+    chat_class: type[AnswerChat] = _FeedChat
 
     def __init__(self, editor: FlowDash, **params):
         super().__init__(editor=editor, **params)
         self.state = RunState(flush_interval=0)
+        # The answers' cards, by run and node, while they are shown.
+        self._cards: dict[tuple[str, str], AnswerCard] = {}
+        self._refreshing = False
+        self._last_target: AddTarget | None | object = _UNSET
+        self.snackbar = Snackbar()
+        # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
+        self._slot: pn.pane.HTML | None = None
+        self._dock_bar: pmui.Row | None = None
+        self._dock_title = None
         self.runner = None
         self.actions = ActionRegistry()
         self.actions.add(self._add_to_dashboard, name="add_to_dashboard")
@@ -966,7 +1044,19 @@ class ExploreFeed(Viewer):
             column = [*content, self.chat.queue_note]
             if list(self._chat_column.objects) != column:
                 self._chat_column.objects = column
-            content = [self._chat_bar, self._chat_row, self.add_target, self.maker, self._trace]
+            # The dashboard bar, which holds the phone query, is hidden on a chat.
+            phone_query = self.editor._dashboard_bar._phone_query
+            content = [
+                self._chat_bar,
+                self._chat_row,
+                self.add_target,
+                self.maker,
+                self._trace,
+                phone_query,
+            ]
+        if self.docked and not self._in_chat():
+            content = [self._dock_header(), *content]
+        content.append(self.snackbar)
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
@@ -979,6 +1069,7 @@ class ExploreFeed(Viewer):
 
     def _rebuild(self, timeline: list[ev.Event], cells: dict[str, ev.ArtifactPublished]):
         self._notes.clear()
+        self._cards.clear()
         self._release_values()
         self.state.reset()
         self.state.apply_many(timeline)
@@ -993,6 +1084,14 @@ class ExploreFeed(Viewer):
             note.param.update(**describe())
         if self._chat is not None:
             self._chat.refresh_actions()
+        # The cards share the chat's last target, looked up once per refresh.
+        self._refreshing = True
+        try:
+            for card in list(self._cards.values()):
+                card.refresh()
+        finally:
+            self._refreshing = False
+            self._last_target = _UNSET
         self._refresh_chat_bar()
 
     # ------------------------------------------------------------------
@@ -1036,23 +1135,400 @@ class ExploreFeed(Viewer):
         return pn.Column(note, self._output(instance_id), sizing_mode="stretch_width", margin=0)
 
     def _render_answer(self, run_id: str, node: str | None) -> Viewable:
-        """Render an answer of the exploration live, with the nodes it is built from collapsed."""
+        """Render an answer of the exploration live as its card."""
         exploration = self._exploration()
         if exploration is None or node not in exploration._items():
             answer = self.explorations.answer(self._dashboard_id(), run_id, node)
             question = answer.question if answer is not None else None
             text = "This answer is no longer live; ask the question again to rebuild it"
             return self._caption(f"{text}: {question}" if question else f"{text}.")
-        editor = exploration.editor
         note = self._card_note(
             f"explore:{run_id}:{node}", lambda: self._answer_note(exploration, run_id, node)
         )
-        objects = [note, self._output(node, editor, key=f"explore:{node}")]
-        built = [iid for iid in exploration.upstream(node) if not exploration.is_mirror(iid)]
-        if built:
-            objects.append(self._caption("Built from:"))
-            objects.append(self._render_earlier(list(reversed(built)), editor))
-        return pn.Column(*objects, sizing_mode="stretch_width", margin=0)
+        card = self._answer_card(exploration, run_id, node)
+        return pn.Column(note, card, sizing_mode="stretch_width", margin=0)
+
+    def answer_card(self, run_id: str, node: str) -> AnswerCard | None:
+        """Return the card shown for the answer *node* of run *run_id*, e.g. to show its SQL tab."""
+        return self._cards.get((run_id, node))
+
+    def _answer_card(self, exploration, run_id: str, node: str) -> AnswerCard:
+        editor = exploration.editor
+        items = exploration._items()
+        item = items[node]
+        component = item["component_id"]
+        entry = editor._component_entries.get(component)
+        entry_title = entry.title if entry is not None else component
+        record = self.explorations.answer(self._dashboard_id(), run_id, node)
+        question = record.question if record is not None else None
+        chain = [node, *exploration.upstream(node)]
+        data_node = next(
+            (n for n in chain if n in items and self._tabular(items[n], editor)), None
+        )
+        kind = answer_kind(entry_title, component, editor._node_role(component), data_node == node)
+        names = self._names(editor)
+        sources = []
+        for iid in chain:
+            if iid in items and editor._node_role(items[iid]["component_id"]) == "source":
+                table = (items[iid].get("config") or {}).get("table")
+                sources.append(table if isinstance(table, str) and table else names.get(iid, iid))
+        sources = list(dict.fromkeys(reversed(sources)))
+        found = find_sql(editor, chain)
+        sql, sql_node = found if found is not None else (None, None)
+        at = self._run_time(exploration, run_id)
+        ran = None
+        if sql is not None:
+            ran = " ".join(
+                p
+                for p in (
+                    "Ran",
+                    f"at {card_time(at)}" if at else "",
+                    f"on {', '.join(sources)}" if sources else "",
+                )
+                if p
+            )
+        title = (item.get("config") or {}).get("title")
+        if not isinstance(title, str) or not title.strip():
+            title = derive_title(question) or entry_title
+        builds_on = self._builds_on(question, node, title)
+        answer = (run_id, node)
+        may_add = self._answer_placement(answer) is not None
+        card = AnswerCard(
+            title=title,
+            kind=kind,
+            main=None if kind == "data" else self._output(node, editor, key=f"explore:{node}"),
+            kind_label=entry_title.lower() if entry_title else "",
+            data=(lambda: self._node_value(editor, data_node)) if data_node else None,
+            sources=sources,
+            sql=sql,
+            ran=ran,
+            open_sql=(
+                partial(self.open_sql, sql, names.get(sql_node, sql_node))
+                if sql is not None and self.open_sql is not None
+                else None
+            ),
+            builds_on=builds_on[0] if builds_on else None,
+            builds_on_key=builds_on[1] if builds_on else None,
+            placed=partial(self._placed_label, answer),
+            on_placed=partial(self._open_placed, answer),
+            on_hover=(
+                partial(self._show_slot, answer, title)
+                if self.docked and not self._in_chat()
+                else None
+            ),
+            primary=partial(self._primary_target, answer),
+            primary_label=self._primary_label,
+            targets=self._add_targets if self.explorations is not None else None,
+            add=partial(self._add_answer, answer) if may_add else None,
+            refine=partial(self.refine, run_id, node) if self.runner is not None else None,
+            phone=lambda: bool(getattr(self.editor, "_phone", False)),
+            compact=self.docked,
+            labels=self.column_labels,
+            filename=_file_slug(title),
+            key=_card_key(answer),
+        )
+        self._cards[answer] = card
+        if data_node is not None:
+            self._watch_data(f"explore-data:{node}", editor, data_node, card)
+        return card
+
+    def _tabular(self, item: dict, editor) -> bool:
+        spec = editor._component_specs.get(item["component_id"])
+        return bool(
+            spec is not None
+            and spec.outputs
+            and port_types_compatible(spec.outputs[0].type, "DataFrame")
+        )
+
+    @staticmethod
+    def _node_value(editor, instance_id: str):
+        spec = editor._component_specs.get(
+            next(
+                (i["component_id"] for i in editor._tile_items if i["instance_id"] == instance_id),
+                None,
+            )
+        )
+        state = editor._dataflow_graph.get_state(instance_id)
+        if spec is None or not spec.outputs or state is None:
+            return None
+        return getattr(state, spec.outputs[0].name, None)
+
+    def _watch_data(self, key: str, editor, instance_id: str, card: AnswerCard):
+        spec = editor._component_specs.get(self._items(editor)[instance_id]["component_id"])
+        state = editor._dataflow_graph.get_state(instance_id)
+        port = spec.outputs[0].name if spec is not None and spec.outputs else None
+        self._unwatch_value(key)
+        if state is None or port not in state.param:
+            return
+        self._value_watchers[key] = (state, port, lambda *_: card.update_data(), None)
+        if self.shown:
+            self._watch_value(key)
+
+    def _run_time(self, exploration, run_id: str) -> float | None:
+        events = self._recorded.get(run_id)
+        if events:
+            return events[0].timestamp
+        turn = next((t_ for t_ in exploration.editor.turns if t_.run == run_id), None)
+        return _turn_time(turn) or None if turn is not None else None
+
+    def _builds_on(
+        self, question: str | None, node: str, title: str
+    ) -> tuple[str, str | None] | None:
+        """Return the title and key of the card a refined follow-up builds on, by the mention its question starts with.
+
+        Refine writes the card's node after its title, so the card is found
+        by its node; a mention without one names the card by its title only.
+        """
+        if not question:
+            return None
+        match = re.match(rf"\s*{MENTION_PATTERN}", question)
+        if match is None:
+            return None
+        on = match.group("node")
+        if on is not None:
+            if on == node:
+                return None
+            found = next(
+                ((answer, card) for answer, card in self._cards.items() if answer[1] == on), None
+            )
+            if found is not None:
+                return found[1].title, _card_key(found[0])
+        label = match.group("label")
+        if label.startswith('"'):
+            try:
+                label = json.loads(label)
+            except ValueError:
+                return None
+        return None if label == title else (label, None)
+
+    def refine(self, run_id: str, node: str):
+        """Put the answer's card in the composer as a mention, so the next question builds on it."""
+        chat = self._chat
+        card = self._cards.get((run_id, node))
+        if chat is None or card is None or "mentions" not in chat.param:
+            return
+        label = Mention(label=card.title).written
+        mention = Mention(label=card.title, icon="insights", text=f"{label} ({node})")
+        if all(m.written != mention.written for m in chat.mentions):
+            chat.mentions = [*chat.mentions, mention]
+        focus = getattr(chat, "focus", None)
+        if callable(focus):
+            focus()
+
+    # The card's Add to…
+
+    def _answer_placement(self, answer: tuple[str, str]) -> dict[str, t.Any] | None:
+        if self.explorations is None or self.editor.read_only:
+            return None
+        if not self.explorations.live(self._dashboard_id(), answer[1]):
+            return None
+        if self._in_chat():
+            return {"exploration": answer[0], "node": answer[1]}
+        if self._add is None or self._added_as(answer):
+            return None
+        return {"exploration": answer[0], "node": answer[1]}
+
+    def _placed_label(self, answer: tuple[str, str]) -> str | None:
+        """Say where an answer is: the dashboard or report a chat last added it to, or the open one."""
+        record = self._answer_record(answer)
+        if record is None:
+            return None
+        if self._in_chat():
+            return f"On {record.added_to_title}" if record.added_to_title else None
+        if self._added_as(answer) is None:
+            return f"On {record.added_to_title}" if record.added_to_title else None
+        where = "in this report" if self.editor.is_report else "on this dashboard"
+        return f"Already {where}" if record.already else where[:1].upper() + where[1:]
+
+    def _show_slot(self, answer: tuple[str, str], title: str, hovered: bool):
+        """Show, while Add to this dashboard is hovered, a dashed slot below the tiles where the answer lands."""
+        area = getattr(self.editor, "_workspace_area", None)
+        if area is None:
+            return
+        if self._slot is None:
+            self._slot = pn.pane.HTML(
+                "",
+                sizing_mode="stretch_width",
+                margin=(8, 16),
+                stylesheets=[_SLOT_CSS],
+                css_classes=["explore-drop-slot"],
+            )
+        show = (
+            hovered
+            and self.docked
+            and self.editor.surface == "workspace"
+            and self._primary_target(answer) is not None
+        )
+        if show:
+            self._slot.object = (
+                f'<div class="slot"><div class="what">+ {html.escape(title)} goes here</div>'
+                '<div class="why">Add to this dashboard puts it below the tiles.</div></div>'
+            )
+            if self._slot not in area.objects:
+                area.append(self._slot)
+        elif self._slot in area.objects:
+            area.remove(self._slot)
+
+    def _open_placed(self, answer: tuple[str, str]):
+        """Show the answer where it was added: its tile beside the feed, or the dashboard it went to."""
+        name = None if self._in_chat() else self._added_as(answer)
+        if name is not None:
+            self._show_on_dashboard(name)
+            return
+        record = self._answer_record(answer)
+        if record is not None and record.added_to is not None:
+            self._open_copy(record.added_to)
+
+    def _primary_target(self, answer: tuple[str, str]) -> AddTarget | None:
+        """Return where the card's main button adds to: the open dashboard or report, or a chat's last pick."""
+        if not self._in_chat():
+            if self._added_as(answer) is not None:
+                return None
+            dashboard = self.editor.dashboard
+            kind = REPORT_KIND if self.editor.is_report else DASHBOARD_KIND
+            title = dashboard.title if dashboard is not None else ""
+            return AddTarget(self._dashboard_id(), kind, title, last_used=True)
+        if self._last_target is not _UNSET:
+            return self._last_target
+        ops = self.explorations
+        model = ops.last_target_model() if ops is not None else None
+        last = None
+        if model is not None:
+            last = AddTarget(model.asset_id, model.kind, model.title, "Last used", True)
+        if self._refreshing:
+            self._last_target = last
+        return last
+
+    def _primary_label(self, target: AddTarget) -> str:
+        if not self._in_chat():
+            return "Add to this report" if target.kind == REPORT_KIND else "Add to this dashboard"
+        return f"Add to {target.title}"
+
+    def _add_targets(self) -> list[AddTarget]:
+        """Return where the card's menu offers to add an answer, other than the open dashboard."""
+        ops = self.explorations
+        if ops is None:
+            return []
+        models = ops.add_targets(limit=50)
+        last = ops.last_target(models)
+        user = self.editor.user
+        return [
+            AddTarget(
+                m.asset_id,
+                m.kind,
+                m.title,
+                "Last used"
+                if m.asset_id == last
+                else "Yours"
+                if m.user_id == user
+                else f"{m.user_id} · you can edit",
+                last_used=m.asset_id == last,
+            )
+            for m in models
+        ]
+
+    async def _add_answer(self, answer: tuple[str, str], target: AddTarget):
+        run_id, node = answer
+        card = self._cards.get(answer)
+        title = card.title if card is not None else node
+        try:
+            if not self._in_chat() and target.asset_id == self._dashboard_id():
+                # The handover's notice says so, with its own Undo.
+                await self._add_to_dashboard(exploration=run_id, node=node)
+                return
+            ops = self.explorations
+            record = self._answer_record(answer)
+            previous = (
+                (record.added_to, record.added_to_title, record.added_to_kind)
+                if record is not None
+                else (None, None, DASHBOARD_KIND)
+            )
+            store = self.editor.store
+            before = (
+                store._load_any(target.asset_id)
+                if store is not None and target.asset_id is not None
+                else None
+            )
+            model, _name = await ops.add_to_other(
+                run_id,
+                node,
+                target.asset_id,
+                title=title if target.new else None,
+                kind=target.kind,
+            )
+        except (PermissionError, ValueError) as exc:
+            self.snackbar.show(f"Nothing was added: {exc}")
+            return
+        except Exception as exc:
+            logger.exception("Could not add %s to %s", node, target)
+            self.snackbar.show(f"Nothing was added: {exc}")
+            return
+        self._after_copy()
+        self.snackbar.show(
+            f"Added “{title}” to {model.title}",
+            on_open=partial(self._open_copy, model.asset_id),
+            on_undo=partial(self._undo_add, answer, model, before, previous),
+        )
+
+    def _undo_add(self, answer, model, before, previous):
+        try:
+            self.explorations.undo_add_to_other(*answer, model, before, previous)
+        except Exception as exc:
+            self.snackbar.show(f"Could not undo: {exc}")
+            return
+        self._after_copy()
+        self.snackbar.show(f"Took it back off {model.title}.")
+
+    def _dock_header(self) -> Viewable:
+        """Return the docked feed's header: what it asks about, and the button closing it."""
+        dashboard = self.editor.dashboard
+        title = dashboard.title if dashboard is not None else "this dashboard"
+        if self._dock_bar is None:
+            self._dock_title = text_typography(
+                "",
+                variant="subtitle1",
+                margin=0,
+                sx={
+                    "fontWeight": 500,
+                    "whiteSpace": "nowrap",
+                    "overflow": "hidden",
+                    "textOverflow": "ellipsis",
+                },
+                css_classes=["explore-dock-title"],
+            )
+            close = pmui.IconButton(
+                icon="close",
+                size="small",
+                description="Close Ask",
+                margin=0,
+                css_classes=["explore-dock-close"],
+            )
+            close.on_click(lambda _event: setattr(self.editor, "ask", False))
+            self._dock_bar = pmui.Row(
+                pmui.Avatar(
+                    content=":material/forum:",
+                    alt_text="Ask",
+                    variant="rounded",
+                    size="small",
+                    margin=(0, 8, 0, 0),
+                    sx={"bgcolor": "transparent", "color": "text.primary"},
+                ),
+                self._dock_title,
+                pn.layout.HSpacer(),
+                close,
+                margin=0,
+                sizing_mode="stretch_width",
+                sx={
+                    "alignItems": "center",
+                    "px": 2,
+                    "py": 1,
+                    "borderBottom": "1px solid",
+                    "borderColor": "divider",
+                },
+                css_classes=["explore-dock-header"],
+            )
+        self._dock_title.object = text_typography(f"Ask about {title}").object
+        return self._dock_bar
 
     def _answer_note(self, exploration, run_id: str, node: str) -> dict[str, t.Any]:
         parts = []
@@ -1368,7 +1844,10 @@ class ExploreFeed(Viewer):
         )
 
     def _showable(self, artifact: Artifact) -> dict[str, t.Any] | None:
+        # Kept for a card the chat shows without the answer card's own actions.
         answer = self._answer_of(artifact)
+        if answer is not None and answer in self._cards:
+            return None
         name = self._added_as(answer) if answer is not None else None
         return {"name": name} if name is not None and self._show is not None else None
 
@@ -1398,11 +1877,17 @@ class ExploreFeed(Viewer):
             return CHAT_KIND
         return REPORT_KIND if self.editor.is_report else DASHBOARD_KIND
 
+    # An answer's card has its own Add to… and says where it is, so these are for a node's card only.
+
     def _placement_in(self, target: str, artifact: Artifact) -> dict[str, t.Any] | None:
-        return self._placement(artifact) if self._add_target() == target else None
+        if self._answer_of(artifact) is not None or self._add_target() != target:
+            return None
+        return self._placement(artifact)
 
     def _placed_in(self, target: str, artifact: Artifact) -> str | None:
-        return self._placed(artifact) if self._add_target() == target else None
+        if self._answer_of(artifact) is not None or self._add_target() != target:
+            return None
+        return self._placed(artifact)
 
     def _ops(self):
         session = getattr(self.runner, "_session", None)
@@ -1483,6 +1968,8 @@ class ExploreFeed(Viewer):
 
     def _openable_as(self, kind: str, artifact: Artifact) -> dict[str, t.Any] | None:
         """Return the arguments opening what a chat's answer was added to, while it is of *kind*."""
+        if self._answer_of(artifact) in self._cards:
+            return None
         arguments = self._openable(artifact)
         if arguments is None:
             return None
@@ -1680,33 +2167,14 @@ class ExploreFeed(Viewer):
         self._trace_body[:] = [SpanView(state=self.state, run_id=run_id)]
         self._trace.open = True
 
-    def _cell_view(self, run_id: str):
-        """Return the cell and card of the run *run_id*'s first answer, as rendered, if any."""
-        row = self.chat._cell_rows.get(run_id) if self._chat is not None else None
-        for cell in getattr(row, "cells", []) if row is not None else []:
-            body = getattr(cell, "_body", None)
-            if body is not None and body.objects:
-                return cell, body.objects[0]
-        return None
-
     def _show_sql(self, run_id: str, _call=None):
-        """Show the SQL on the card of the run's answer, and bring the card into view."""
-        targets = []
-        answer_card = getattr(self, "answer_card", None)
-        if callable(answer_card) and self.explorations is not None:
+        """Show the SQL tab of the card of the run's first answer, and bring the card into view."""
+        if self.explorations is not None:
             for answer in self.explorations.answers(self._dashboard_id(), run_id):
-                card = answer_card(run_id, answer.node)
+                card = self.answer_card(run_id, answer.node)
                 if card is not None:
-                    targets.append(card)
+                    card.show_tab("sql")
                     break
-        found = self._cell_view(run_id)
-        if found is not None:
-            targets += [found[1], found[0]]
-        for target in targets:
-            show_tab = getattr(target, "show_tab", None)
-            if callable(show_tab):
-                show_tab("sql")
-                break
         self._scroll_to_run(run_id)
 
     def _show_answer(self, item: dict):

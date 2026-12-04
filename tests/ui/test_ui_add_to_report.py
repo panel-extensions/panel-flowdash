@@ -42,7 +42,7 @@ def _ask(page, apps, explore, question="Write me a note"):
         page,
         timeout=AGENT_RUN_TIMEOUT,
     )
-    return page.locator(".artifact-cell", has_text="memo")
+    return page.locator(".answer-card").last
 
 
 @pytest.mark.parametrize("scheme", ["light", "dark"])
@@ -70,28 +70,21 @@ def test_a_chat_answer_is_added_to_a_new_report_and_opened(page, scheme):
     card = _ask(page, apps, explore)
 
     card.get_by_role("button", name="Add to…").click()
-    dialog = page.locator(".fd-add-target-dialog")
-    picker = dialog.get_by_role("combobox")
-    picker.click()
-    listbox = page.get_by_role("listbox")
-    for group in ("New", "Recent dashboards", "Recent reports"):
-        expect(listbox.get_by_text(group, exact=True)).to_be_visible()
-    expect(listbox.get_by_role("option", name="Weekly")).to_be_visible()
-    listbox.get_by_role("option", name="New report").click()
-    expect(picker).to_have_text("New report")
-    title = dialog.get_by_label("Title")
-    expect(title).to_have_value("Write me a note")
-    title.fill("Memo report")
-    dialog.get_by_role("button", name="Add", exact=True).click()
-    expect(dialog.get_by_text("Added memo to Memo report.")).to_be_visible(
-        timeout=DASHBOARD_LOAD_TIMEOUT
+    menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    for group in ("NEW", "RECENT DASHBOARDS", "RECENT REPORTS"):
+        expect(menu.get_by_text(group, exact=True)).to_be_visible()
+    expect(menu.get_by_text("Weekly", exact=True)).to_be_visible()
+    menu.get_by_text("New report", exact=True).click()
+    snackbar = page.locator(".fd-snackbar")
+    expect(snackbar).to_contain_text(
+        "Added “Write me a note” to Write me a note", timeout=DASHBOARD_LOAD_TIMEOUT
     )
-    (made,) = [m for m in store.all_assets(REPORT_KIND) if m.title == "Memo report"]
+    (made,) = [m for m in store.all_assets(REPORT_KIND) if m.title == "Write me a note"]
     assert [i.instance_id for i in made.items] == ["memo"]
     assert [b["node"] for b in made.report["blocks"]] == ["memo"]
-    expect(card.get_by_role("button", name="Open report")).to_be_visible()
+    expect(card.locator(".answer-card-placed")).to_contain_text("On Write me a note")
 
-    dialog.get_by_role("button", name="Open report").click()
+    snackbar.get_by_role("button", name="Open").click()
     wait_until(lambda: urlparse(page.url).path == f"/asset/{made.asset_id}", page, timeout=10000)
     expect(page.get_by_text("note tile")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
@@ -120,8 +113,8 @@ def test_an_answer_asked_on_a_report_is_added_at_its_end(page):
     ask.click()
     explore = page.locator(".flowdash-explore")
     card = _ask(page, apps, explore)
-    expect(card.get_by_role("button", name="Add to dashboard")).to_have_count(0)
-    card.get_by_role("button", name="Add to report").click()
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_have_count(0)
+    card.get_by_role("button", name="Add to this report").click()
 
     editor = apps[0]._editor
     wait_until(

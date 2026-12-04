@@ -52,7 +52,7 @@ def storage_key() -> str:
 DEFAULT_SIZES = (55.0, 45.0)
 
 #: The width of the Ask panel docked left of a dashboard, until the person drags it.
-ASK_WIDTH = 420
+ASK_WIDTH = 480
 
 #: The narrowest the Ask panel and the assistant's drawer, Ask in edit mode, get.
 ASK_MIN_WIDTH = 320

@@ -71,11 +71,19 @@ def _node(value: t.Any) -> str:
     return str(value or "").split(".")[0] or "a node"
 
 
+def _sql(args: dict) -> str:
+    config = args.get("config")
+    sql = config.get("sql") if isinstance(config, dict) else None
+    return sql if isinstance(sql, str) else ""
+
+
 def _add_node(args: dict, _result: t.Any) -> StepText:
     component = str(args.get("component") or "")
     section = component.split("/")[0].lower() if "/" in component else ""
     name = args.get("name")
     detail = f"as {name}" if name else ""
+    if sql := _sql(args):
+        return StepText("Ran a query", detail, running="Running a query", sql=sql)
     if section in ("sources", "source"):
         return StepText(f"Looked at {_component(args)}", detail, f"looked at {_component(args)}")
     if section in ("views", "view", "charts"):
@@ -96,7 +104,9 @@ STEP_TEXT: dict[str, Describer] = {
     "validate_dashboard": StepText("Checked the answer", running="Checking the answer"),
     "add_node": _add_node,
     "set_config": lambda a, _r: StepText(
-        f"Changed {a.get('name') or 'a node'}", summary="adjusted it"
+        f"Changed {a.get('name') or 'a node'}",
+        summary="" if _sql(a) else "adjusted it",
+        sql=_sql(a),
     ),
     "connect": lambda a, _r: StepText(
         f"Connected {_node(a.get('source'))} to {_node(a.get('target'))}"

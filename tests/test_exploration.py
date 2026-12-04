@@ -476,7 +476,8 @@ async def test_answers_are_cards_of_the_exploration(store, monkeypatch):
     card = cells[f"explore:{run}:twice"]
     assert card.value == {"exploration": run, "node": "twice"}
     assert card.title == "twice"
-    value = feed._render(card).objects[1]
+    feed._render(card)
+    value = feed.answer_card(run, "twice")._body.objects[0]
     assert value.objects[0].object == 42
     # The card follows the dashboard's data.
     app._editor.graph.get_state("base").value = 3
@@ -506,7 +507,9 @@ async def test_adding_an_answer_is_one_turn_and_one_undo(store, monkeypatch):
     (artifact,) = session.runner.state.artifacts
     assert [v.run_id for v in artifact.versions if v.actor == "agent"] == [run]
     assert feed._placed(card) == "On dashboard as twice"
-    assert feed._placement(card) is None and feed._showable(card) == {"name": "twice"}
+    assert feed._placement(card) is None
+    # The card says so, and a click on that shows the tile.
+    assert feed._placed_label((run, "twice")) == "On this dashboard"
     assert editor.undo() and _nodes(editor) == ["base"]
     feed.refresh()
     assert feed._placed(card) is None and feed._placement(card) is not None
@@ -750,7 +753,7 @@ async def test_an_answer_the_dashboard_shows_already_adds_nothing(store, monkeyp
     assert _nodes(editor) == ["base", "dbl"] and editor.turns == turns
     assert len(artifact.versions) == versions
     assert feed._placed(card) == "Already on dashboard as dbl"
-    assert feed._showable(card) == {"name": "dbl"}
+    assert feed._placed_label((run, "twice")) == "Already on this dashboard"
 
 
 async def test_an_answer_the_dashboard_has_but_hides_is_shown_as_one_turn(store, monkeypatch):

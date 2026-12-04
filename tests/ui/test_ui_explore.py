@@ -84,12 +84,12 @@ def test_a_question_asked_in_ask_shows_its_answer_and_output(page):
 
     composer = _ask(page, apps)
     page.get_by_text("Add another note").first.wait_for()
-    card = page.locator(".artifact-cell", has_text="memo").last
+    card = page.locator(".answer-card").last
     expect(card).to_be_visible(timeout=20000)
     # The answer is on no dashboard, so its card shows its view.
     expect(card.get_by_text("note tile")).to_be_visible()
     # The answer stays off the dashboard until it is added.
-    expect(card.get_by_role("button", name="Add to dashboard")).to_be_visible()
+    expect(card.get_by_role("button", name="Add to this dashboard")).to_be_visible()
     explore = page.locator(".flowdash-explore")
     explore.get_by_text(re.compile(r"Done: Added node 'memo'\.")).wait_for(timeout=20000)
     expect(page.get_by_role("button", name="Stop")).to_have_count(0)
@@ -133,8 +133,8 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
         page,
         timeout=AGENT_RUN_TIMEOUT,
     )
-    card = page.locator(".artifact-cell", has_text="memo")
-    button = card.get_by_role("button", name="Add to dashboard")
+    card = page.locator(".answer-card").last
+    button = card.get_by_role("button", name="Add to this dashboard")
     expect(button).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     button.click()
     # Adding opens edit mode on the Layout tab with the new tile marked, and hands it
@@ -157,12 +157,11 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     page.get_by_role("button", name="Save and leave").click()
     page.get_by_role("button", name="Edit", exact=True).wait_for()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
-    expect(card.locator(".artifact-cell-done")).to_have_text(
-        re.compile("On dashboard as memo$"), timeout=DASHBOARD_LOAD_TIMEOUT
-    )
+    placed = card.locator(".answer-card-placed")
+    expect(placed).to_contain_text("On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT)
     assert editor.ask_docked and not session.drawer.open
-    # Show marks the answer's tile on the dashboard beside the feed, which stays.
-    card.get_by_role("button", name="Show").click()
+    # A click on it marks the answer's tile on the dashboard beside the feed, which stays.
+    placed.click()
     tile = page.locator(f".{TILE_CLASSES['add']}")
     expect(tile).to_have_count(1, timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(tile.get_by_text("note tile")).to_be_visible()
@@ -509,14 +508,13 @@ def test_the_dock_keeps_to_half_the_window_as_it_narrows(page):
     page.get_by_text("note tile").first.wait_for()
     _open_ask(page)
     # A region named Ask, whose separator says its width from the start.
-    wait_until(lambda: page.evaluate(_DOCK_STATE)["now"] == 420, page, timeout=8000)
+    wait_until(lambda: page.evaluate(_DOCK_STATE)["now"] == 480, page, timeout=8000)
     state = page.evaluate(_DOCK_STATE)
     assert (state["role"], state["label"], state["max"]) == ("region", "Ask", 512)
     handle = page.get_by_role("separator", name="Resize Ask")
     handle.focus()
-    for _ in range(3):
-        handle.press("ArrowRight")
-    wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 492, page, timeout=8000)
+    handle.press("ArrowRight")
+    wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 504, page, timeout=8000)
 
     page.set_viewport_size({"width": 700, "height": 768})
 
@@ -529,7 +527,7 @@ def test_the_dock_keeps_to_half_the_window_as_it_narrows(page):
     assert page.evaluate(_DOCK_STATE)["right"] <= 700
     # Wide again, it takes the width it was dragged to.
     page.set_viewport_size({"width": 1024, "height": 768})
-    wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 492, page, timeout=8000)
+    wait_until(lambda: page.evaluate(_DOCK_STATE)["width"] == 504, page, timeout=8000)
 
 
 def test_done_is_in_reach_beside_the_assistant_in_a_narrow_window(page):

@@ -131,6 +131,17 @@ def test_flowdash_tools_are_described_in_plain_words():
     assert connect.title == "Connected t to c"
 
 
+def test_adding_or_changing_a_query_node_is_a_step_that_ran_sql():
+    sql = "SELECT 1"
+    added = describe(
+        _state_call("add_node", {"component": "Test/sql", "name": "q", "config": {"sql": sql}})
+    )
+    assert (added.title, added.detail, added.sql) == ("Ran a query", "as q", sql)
+    changed = describe(_state_call("set_config", {"name": "q", "config": {"sql": sql}}))
+    assert (changed.title, changed.summary, changed.sql) == ("Changed q", "", sql)
+    assert describe(_state_call("set_config", {"name": "q", "config": {"x": 1}})).sql == ""
+
+
 def test_an_undescribed_tool_falls_back_on_its_label_then_its_name():
     assert describe(_state_call("get_report", {})).title == "Read the report"
     assert describe(_state_call("frobnicate_rows", {})).title == "Frobnicate rows"
