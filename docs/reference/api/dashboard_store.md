@@ -1,4 +1,4 @@
-# Dashboard Store
+# Asset Store
 
 ::: panel_flowdash.asset_store
     options:
