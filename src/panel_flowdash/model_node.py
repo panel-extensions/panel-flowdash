@@ -5,9 +5,10 @@ template with them and asks a model, publishing the answer on its ``text``
 output, which a text tile or a report reads like any other value
 (``{{ summary.text }}``). Its only mode so far is Summarize.
 
-The answer is cached by a hash of the inputs, the prompt, the sharing level and
-the model, and stored with the dashboard, so a dashboard or report reopens
-without asking again. When the inputs change, the node's refresh policy decides
+The answer is cached by a hash of the message sent (the prompt filled with as
+much of the inputs as the sharing level and any masking let through) and the
+model, and stored with the dashboard, so a dashboard or report reopens without
+asking again. When the inputs change, the node's refresh policy decides
 what happens: *manual* keeps the answer, marked stale, until someone
 regenerates it; *on change* asks again once the inputs settle; *when shown*
 does the same, but only while the node's tile or report block is on screen.
@@ -199,59 +200,123 @@ def frame_text(df: t.Any, sharing: str) -> str:
     return "\n".join(parts)
 
 
-def chart_text(chart: t.Any, sharing: str) -> str:
-    """Return what the model sees of a chart: its spec, or what it is, plus its aggregated data."""
-    from panel_flowdash.ui.node_preview import describe_object
+#: Keys of a chart spec that hold its rows (Vega-Lite's ``datasets`` and inline
+#: ``values``, Plotly's binary arrays and ``customdata``) or a theme, never sent.
+_CHART_DATA_KEYS = frozenset({"datasets", "values", "bdata", "customdata", "template"})
+_SCALARS = (str, int, float, bool)
 
-    spec = chart if isinstance(chart, Mapping) else None
-    if spec is None and callable(getattr(chart, "to_dict", None)) and not _is_frame(chart):
+
+def _strip_chart_data(value: t.Any) -> t.Any:
+    """Return a chart spec without its data: no datasets, inline values or arrays of values.
+
+    Lists of plain values are dropped wholesale, since in a spec they are
+    almost always data (Plotly's ``x`` and ``y``, a scale's domain); lists of
+    objects (layers, traces, tooltips) are kept and stripped in turn.
+    """
+    if isinstance(value, Mapping):
+        out = {}
+        for key, item in value.items():
+            if key in _CHART_DATA_KEYS:
+                continue
+            if key == "data" and isinstance(item, Mapping):
+                item = {k: v for k, v in item.items() if k == "name"}
+            stripped = _strip_chart_data(item)
+            if stripped is not None:
+                out[key] = stripped
+        return out
+    if isinstance(value, (list, tuple)):
+        if not all(isinstance(item, Mapping) for item in value):
+            return None
+        return [_strip_chart_data(item) for item in value]
+    return value if isinstance(value, _SCALARS) else None
+
+
+def _chart_spec(chart: t.Any) -> Mapping | None:
+    if isinstance(chart, Mapping):
+        return chart
+    if callable(getattr(chart, "to_dict", None)) and not _is_frame(chart):
         with contextlib.suppress(Exception):
             spec = chart.to_dict()
-    parts = []
-    data = None
-    if spec is not None:
-        spec = dict(spec)
-        values = (
-            (spec.get("data") or {}).get("values")
-            if isinstance(spec.get("data"), Mapping)
-            else None
-        )
-        if values is not None:
-            spec["data"] = {"values": f"{len(values)} rows, shown below"}
-            with contextlib.suppress(Exception):
-                import pandas as pd
+            return spec if isinstance(spec, Mapping) else None
+    return None
 
-                data = pd.DataFrame(values)
-        text = json.dumps(spec, default=str)
-        if len(text) > _MAX_CHART_SPEC:
-            text = text[:_MAX_CHART_SPEC] + "…"
-        parts.append(f"Chart spec: {text}")
-    else:
-        parts.append(f"Chart: {describe_object(chart) or type(chart).__name__}")
+
+def chart_data(chart: t.Any) -> t.Any:
+    """Return the table a chart draws, None when it has none that can be read."""
+    spec = _chart_spec(chart)
+    if spec is None:
         with contextlib.suppress(Exception):
             frame = chart.dframe() if hasattr(chart, "dframe") else getattr(chart, "data", None)
-            data = frame if _is_frame(frame) else None
+            return frame if _is_frame(frame) else None
+        return None
+    data = spec.get("data")
+    values = None
+    if isinstance(data, Mapping):
+        values = data.get("values")
+        datasets = spec.get("datasets")
+        if values is None and isinstance(datasets, Mapping) and datasets:
+            values = datasets.get(data.get("name"))
+    if not isinstance(values, list):
+        return None
+    with contextlib.suppress(Exception):
+        import pandas as pd
+
+        return pd.DataFrame(values)
+    return None
+
+
+def chart_text(chart: t.Any, sharing: str, data: t.Any = None) -> str:
+    """Return what the model sees of a chart at the *sharing* level.
+
+    At ``none`` only what kind of chart it is. Otherwise its spec without any
+    data in it, plus its table *data* (as :func:`chart_data` reads it, after
+    masking) at the same level as a table input.
+    """
+    from panel_flowdash.ui.node_preview import describe_object
+
+    spec = _chart_spec(chart)
+    kind = describe_object(chart)
+    if sharing == "none":
+        return (
+            f"Chart: {kind or type(chart).__name__} (its spec and data are not shared with you.)"
+        )
+    parts = []
+    if spec is not None:
+        text = json.dumps(_strip_chart_data(spec), default=str)
+        if len(text) > _MAX_CHART_SPEC:
+            text = text[:_MAX_CHART_SPEC] + "…"
+        parts.append(f"Chart spec, without its data: {text}")
+    else:
+        parts.append(f"Chart: {kind or type(chart).__name__}")
     if data is not None:
         parts.append("Its data. " + frame_text(data, sharing))
     return "\n".join(parts)
 
 
 def input_text(port: str, value: t.Any, sharing: str) -> str:
-    """Return what the model sees of the value of input *port*."""
+    """Return what the model sees of the value of input *port*.
+
+    Text is sent in full unless the level is ``none``; any other value that
+    is not a table or chart is sent only at ``sample``.
+    """
     if port == "context":
-        return str(value)[:_MAX_TEXT]
+        return str(value)[:_MAX_TEXT] if sharing != "none" else _WITHHELD
     if port == "chart":
         return chart_text(value, sharing)
     if _is_frame(value):
         return frame_text(value, sharing)
-    return str(value)[:_MAX_TEXT] if sharing != "none" else "(Not shared with you.)"
+    return str(value)[:_MAX_TEXT] if sharing == "sample" else _WITHHELD
 
 
-def fill_prompt(template: str, inputs: Mapping[str, t.Any]) -> str:
+_WITHHELD = "(Not shared with you.)"
+
+
+def fill_prompt(template: str, inputs: Mapping[str, t.Any], sharing: str = "sample") -> str:
     """Return *template* with its ``{{ data }}``, ``{{ data.column }}``, ``{{ chart }}`` and ``{{ context }}`` filled.
 
     A table or chart placeholder names what it refers to, which follows the
-    prompt in the message; a text placeholder is the text itself.
+    prompt in the message; a text placeholder is the text itself, unless the
+    sharing level is ``none``.
     """
 
     def replace(match: re.Match) -> str:
@@ -259,58 +324,53 @@ def fill_prompt(template: str, inputs: Mapping[str, t.Any]) -> str:
         if inputs.get(port) is None:
             return f"(no {port})"
         if port == "context":
-            return str(inputs[port])[:_MAX_TEXT]
+            return str(inputs[port])[:_MAX_TEXT] if sharing != "none" else _WITHHELD
         name = "the table" if port == "data" else "the chart"
         return f"the column `{key}` of {name}" if key else name
 
     return _PLACEHOLDER.sub(replace, template)
 
 
-def build_message(template: str, inputs: Mapping[str, t.Any], sharing: str) -> str:
-    """Return the message a model node sends: its filled prompt, then each connected input."""
-    parts = [fill_prompt(template, inputs).strip()]
+def build_message(
+    template: str,
+    inputs: Mapping[str, t.Any],
+    sharing: str,
+    mask: Callable[[t.Any, str], t.Any] | None = None,
+) -> str:
+    """Return the message a model node sends: its filled prompt, then each connected input.
+
+    *mask* is applied to each table before it is shared: the ``data`` input
+    and the table a chart draws.
+    """
+    parts = [fill_prompt(template, inputs, sharing).strip()]
     titles = {"data": "The table", "chart": "The chart", "context": "The text"}
     for port in INPUTS:
         value = inputs.get(port)
         # Text the prompt already quotes is not sent twice.
         if value is None or (port == "context" and _CONTEXT_PLACEHOLDER.search(template)):
             continue
-        parts.append(f"## {titles[port]}\n{input_text(port, value, sharing)}")
+        if port == "chart":
+            data = chart_data(value) if sharing != "none" else None
+            if data is not None and mask is not None:
+                data = mask(data, sharing)
+            text = chart_text(value, sharing, data)
+        else:
+            if port == "data" and mask is not None and sharing != "none" and _is_frame(value):
+                value = mask(value, sharing)
+            text = input_text(port, value, sharing)
+        parts.append(f"## {titles[port]}\n{text}")
     return "\n\n".join(parts)
 
 
-def _value_digest(value: t.Any) -> str:
-    if _is_frame(value):
-        try:
-            import pandas as pd
-
-            rows = pd.util.hash_pandas_object(value, index=True).to_numpy().tobytes()
-            columns = json.dumps([str(c) for c in value.columns]).encode()
-            return hashlib.sha256(columns + rows).hexdigest()
-        except Exception:
-            pass
-    try:
-        text = json.dumps(value, sort_keys=True, default=repr)
-    except (TypeError, ValueError):
-        text = repr(value)
-    return hashlib.sha256(text.encode()).hexdigest()
-
-
-def cache_key(
-    mode: str, prompt: str, model: str | None, sharing: str, inputs: Mapping[str, t.Any]
-) -> str:
+def cache_key(mode: str, model: str | None, message: str) -> str:
     """Return the key a model node's answer is cached and stored under.
 
-    It is a hash of everything the answer depends on: the inputs in full, the
-    prompt template, the mode, the sharing level and the model.
+    It is a hash of the mode, the model and the message as sent, so it
+    covers the prompt, the sharing level and whatever masking left of the
+    inputs, and two people who would send different messages never share
+    an answer.
     """
-    parts = {
-        "mode": mode,
-        "prompt": prompt,
-        "model": model,
-        "sharing": sharing,
-        "inputs": {port: _value_digest(v) for port, v in sorted(inputs.items()) if v is not None},
-    }
+    parts = {"mode": mode, "model": model, "message": message}
     return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:32]
 
 
@@ -387,9 +447,10 @@ class ModelService:
     identity
         Who asks, to offer only the models of their groups.
     mask
-        Called with each table before it is shared with a model, at the
-        node's sharing level, e.g. to mask personal data; returns the table
-        to share. Lumen sets this to apply its own masking.
+        Called with each table before it is shared with a model (a table
+        input, or the data a chart draws) and the node's sharing level, e.g.
+        to mask personal data; returns the table to share. Lumen sets this to
+        apply its own masking.
     """
 
     entries: Mapping[str, ModelEntry] = field(default_factory=dict)
@@ -472,7 +533,8 @@ class ModelService:
         agent = Agent(self.model(chosen), instructions=instructions, output_type=str)
         try:
             result = await agent.run(message, model_settings=settings)
-        except Exception:
+        except BaseException:
+            # A failed or cancelled request may still have been billed.
             self.record(chosen, None)
             raise
         response = result.response
@@ -611,8 +673,10 @@ class Model(Viewer):
         objects=SHARING,
         label="What the model sees",
         doc=(
-            "How much of a table the model is sent: its schema, aggregates per column "
-            "and the first 20 rows; the schema only; or nothing but the prompt."
+            "How much of the inputs the model is sent: a table's (or a chart's data's) "
+            "schema, aggregates per column and first 20 rows; the schema only; or "
+            "nothing but the prompt. A chart's spec is sent without its data unless "
+            "this is Nothing; text is sent in full unless this is Nothing."
         ),
     )
 
@@ -655,11 +719,16 @@ class Model(Viewer):
 
         editor = current_dashboard()
         self._editor = None if editor is None else weakref.ref(editor)
+        # A stored answer serves only this node: the process-wide cache holds
+        # only answers this process generated, so a dashboard file cannot plant
+        # one for others.
         self._result = ModelResult.from_data(self.output)
         if self._result is not None:
-            remember(self._result)
             self.text = self._result.text
         self._task: asyncio.Task | None = None
+        self._asking = False
+        self._prepared: tuple[str, str, str | None] | None = None
+        self._estimate: float | None = None
         self._shown = ModelNodeVisibility(height=1, margin=0, sizing_mode="stretch_width")
         self._shown.param.watch(self._on_shown, "shown")
         self._build_view()
@@ -677,7 +746,7 @@ class Model(Viewer):
         """Whether the person may ask the model: an editor, or anyone if the dashboard lets viewers."""
         editor = self._editor() if self._editor is not None else None
         if editor is None:
-            return True
+            return False
         if not editor.read_only:
             return True
         return bool(getattr(editor.settings, "viewers_run_models", False))
@@ -695,17 +764,31 @@ class Model(Viewer):
             return self.model or None
         return service.resolve(self.model)
 
-    def key(self) -> str:
-        """Return the cache key of the current inputs, prompt, sharing level and model."""
-        return cache_key(self.mode, self.prompt, self._model_id(), self.sharing, self._inputs())
+    def _prepare(self) -> tuple[str, str, str | None] | None:
+        """Return the cache key, message and model of a run on the current inputs, None without inputs."""
+        inputs = self._inputs()
+        if not inputs:
+            return None
+        service = self.service
+        model_id = self._model_id()
+        mask = service.mask if service is not None else None
+        message = build_message(self.prompt, inputs, self.sharing, mask)
+        return cache_key(self.mode, model_id, message), message, model_id
+
+    def key(self) -> str | None:
+        """Return the cache key of the message the current inputs would send, None without inputs."""
+        prepared = self._prepare()
+        return prepared[0] if prepared is not None else None
 
     @param.depends("data", "chart", "context", "prompt", "mode", "model", "sharing", watch=True)
     def _check(self):
         """Use the answer for the current inputs if there is one, else mark it stale and maybe ask."""
-        if not self._inputs():
+        self._prepared = prepared = self._prepare()
+        self._estimate = None
+        if prepared is None:
             self.stale = False
             return
-        key = self.key()
+        key, message, model_id = prepared
         if self._result is not None and self._result.key == key:
             self.stale = False
             return
@@ -713,6 +796,9 @@ class Model(Viewer):
         if hit is not None:
             self._use(hit, store=True)
             return
+        service = self.service
+        if service is not None and model_id is not None:
+            self._estimate = service.estimate(model_id, message, INSTRUCTIONS[self.mode])
         self.stale = self._result is not None
         if self.refresh == "on_change" or (self.refresh == "when_shown" and self._shown.shown):
             self._schedule(DEBOUNCE)
@@ -724,9 +810,9 @@ class Model(Viewer):
         if stored is None or stored == self._result:
             return
         # A stale stored answer, e.g. the saved one put back for a viewer, does not replace a newer one.
-        if self._result is not None and stored.key != self.key():
+        current = self._prepared[0] if self._prepared is not None else None
+        if self._result is not None and stored.key != current:
             return
-        remember(stored)
         self._result = stored
         self.text = stored.text
         self._check()
@@ -737,6 +823,10 @@ class Model(Viewer):
 
     def _schedule(self, delay: float):
         if not self.can_run or self.service is None:
+            return
+        if self._asking:
+            # A request in flight is not cancelled, since it is billed anyway;
+            # the node checks its inputs again once the answer is in.
             return
         if self._task is not None and not self._task.done():
             self._task.cancel()
@@ -764,30 +854,46 @@ class Model(Viewer):
         viewer, at a model's limit or over the node's cap, with the reason in
         ``message``.
         """
-        key = self.key()
-        hit = cached(key)
-        if hit is not None:
-            self._use(hit, store=True)
-            return hit
+        if self._asking:
+            return None
+        prepared = self._prepare()
+        if prepared is not None:
+            hit = cached(prepared[0])
+            if hit is not None:
+                self._use(hit, store=True)
+                return hit
+        self._asking = True
         try:
-            return await self._ask(key)
+            return await self._ask(prepared)
         except ModelRefused as exc:
             self.message = str(exc)
             return None
+        finally:
+            self._asking = False
+            if prepared is not None and self._prepared != prepared:
+                self._check()
 
-    async def _ask(self, key: str) -> ModelResult:
+    async def _ask(self, prepared: tuple[str, str, str | None] | None) -> ModelResult:
         if not self.can_run:
             raise ModelRefused("Only people who may edit this dashboard can regenerate it.")
         service = self.service
         if service is None:
             raise ModelRefused("No model is configured for this app.")
-        model_id = service.resolve(self.model)
+        if prepared is None:
+            raise ModelRefused("Connect a table, chart or text to ask about.")
+        key, message, model_id = prepared
         if model_id is None:
             raise ModelRefused("No model is configured for this app.")
-        inputs = self._shared_inputs(service)
-        if not inputs:
-            raise ModelRefused("Connect a table, chart or text to ask about.")
-        message = build_message(self.prompt, inputs, self.sharing)
+        editor = self._editor() if self._editor is not None else None
+        if (
+            service.user is None
+            and service.ledger is not None
+            and editor is not None
+            and editor.read_only
+        ):
+            limited = service.entries.get(model_id)
+            if limited is not None and limited.person_limit is not None:
+                raise ModelRefused("Sign in to regenerate it: this model has a limit per person.")
         instructions = INSTRUCTIONS[self.mode]
         if self.cost_cap is not None:
             estimate = service.estimate(model_id, message, instructions)
@@ -813,13 +919,6 @@ class Model(Viewer):
         remember(result)
         self._use(result, store=True)
         return result
-
-    def _shared_inputs(self, service: ModelService) -> dict[str, t.Any]:
-        inputs = self._inputs()
-        if service.mask is not None:
-            if _is_frame(inputs.get("data")):
-                inputs["data"] = service.mask(inputs["data"], self.sharing)
-        return inputs
 
     def _build_view(self):
         self._stale_text = pn.pane.HTML("", margin=0, sizing_mode="stretch_width")
@@ -874,16 +973,7 @@ class Model(Viewer):
         await self.regenerate()
 
     def _estimate_text(self) -> str:
-        service = self.service
-        model_id = self._model_id()
-        if service is None or model_id is None:
-            return ""
-        inputs = self._inputs()
-        if not inputs:
-            return ""
-        estimate = service.estimate(
-            model_id, build_message(self.prompt, inputs, self.sharing), INSTRUCTIONS[self.mode]
-        )
+        estimate = self._estimate
         if estimate is None and self._result is not None and self._result.cost is not None:
             estimate = self._result.cost
         return f" · about {dollars(estimate)}" if estimate is not None else ""

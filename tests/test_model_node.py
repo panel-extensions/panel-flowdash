@@ -64,6 +64,50 @@ class Calls:
         return ModelResponse(parts=[TextPart(f"Answer {len(self.messages)}.")])
 
 
+REAL_RESPONSE_COST = model_node.response_cost
+REAL_ESTIMATE_COST = model_node.estimate_cost
+
+PEOPLE = [{"name": "alice@x.com", "v": 1}, {"name": "bob@y.com", "v": 2}]
+
+#: What Altair's ``to_dict()`` gives: the rows under top-level ``datasets``.
+ALTAIR_SPEC = {
+    "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+    "data": {"name": "data-1a2b"},
+    "datasets": {"data-1a2b": PEOPLE},
+    "mark": {"type": "bar"},
+    "encoding": {
+        "x": {"field": "name", "type": "nominal"},
+        "y": {"field": "v", "type": "quantitative"},
+        "tooltip": [{"field": "name"}],
+    },
+    "layer": [{"data": {"values": PEOPLE}, "mark": "point"}],
+}
+
+#: What a Plotly figure's ``to_dict()`` gives: the values inline in each trace.
+PLOTLY_SPEC = {
+    "data": [
+        {
+            "type": "bar",
+            "name": "v",
+            "x": ["alice@x.com", "bob@y.com"],
+            "y": [1, 2],
+            "customdata": [["alice@x.com"], ["bob@y.com"]],
+        }
+    ],
+    "layout": {"title": {"text": "People"}, "template": {"data": {"bar": [{"x": 1}]}}},
+}
+
+
+class Figure:
+    """A chart object that gives its spec with ``to_dict()``, as Altair and Plotly charts do."""
+
+    def __init__(self, spec):
+        self.spec = spec
+
+    def to_dict(self):
+        return self.spec
+
+
 @pytest.fixture(autouse=True)
 def priced(monkeypatch):
     model_node._CACHE.clear()
@@ -106,14 +150,18 @@ def _source(editor, source) -> Genes:
     return editor._component_instances[source]
 
 
-def test_the_cache_key_changes_with_inputs_prompt_sharing_and_model():
+def test_the_cache_key_changes_with_the_message_mode_and_model():
     df = pd.DataFrame({"a": [1, 2]})
-    key = cache_key("summarize", "p", "fn:a", "sample", {"data": df})
-    assert key == cache_key("summarize", "p", "fn:a", "sample", {"data": df.copy()})
-    assert key != cache_key("summarize", "p", "fn:a", "sample", {"data": df.assign(a=[1, 3])})
-    assert key != cache_key("summarize", "q", "fn:a", "sample", {"data": df})
-    assert key != cache_key("summarize", "p", "fn:b", "sample", {"data": df})
-    assert key != cache_key("summarize", "p", "fn:a", "schema", {"data": df})
+    message = build_message("p {{ data }}", {"data": df}, "sample")
+    key = cache_key("summarize", "fn:a", message)
+    assert key == cache_key(
+        "summarize", "fn:a", build_message("p {{ data }}", {"data": df.copy()}, "sample")
+    )
+    changed = build_message("p {{ data }}", {"data": df.assign(a=[1, 3])}, "sample")
+    assert key != cache_key("summarize", "fn:a", changed)
+    assert key != cache_key("summarize", "fn:b", message)
+    schema = build_message("p {{ data }}", {"data": df}, "schema")
+    assert key != cache_key("summarize", "fn:a", schema)
 
 
 def test_the_message_shares_as_much_of_the_table_as_the_sharing_level_allows():
@@ -127,6 +175,58 @@ def test_the_message_shares_as_much_of_the_table_as_the_sharing_level_allows():
     assert "EGFR" not in schema
     nothing = build_message(prompt, {"data": df}, "none")
     assert "EGFR" not in nothing and "hr (float64)" not in nothing
+
+
+@pytest.mark.parametrize("spec", [ALTAIR_SPEC, PLOTLY_SPEC], ids=["altair", "plotly"])
+@pytest.mark.parametrize("sharing", ["sample", "schema", "none"])
+def test_a_charts_spec_is_never_sent_with_its_data(spec, sharing):
+    for chart in (spec, Figure(spec)):
+        message = build_message("Summarize {{ chart }}", {"chart": chart}, sharing)
+        spec_text = message.split("Its data.")[0]
+        assert "alice@x.com" not in spec_text
+        if sharing != "sample":
+            assert "alice@x.com" not in message
+        assert '"datasets"' not in message and '"template"' not in message
+        if sharing == "none":
+            assert "Chart spec" not in message and "spec and data are not shared" in message
+        else:
+            assert "Chart spec, without its data:" in message
+
+
+def test_a_charts_data_is_shared_like_a_table():
+    sample = build_message("{{ chart }}", {"chart": ALTAIR_SPEC}, "sample")
+    assert '"encoding"' in sample and '"field": "name"' in sample
+    assert "Its data. 2 rows; columns: name (" in sample
+    assert "bob@y.com" in sample.split("Its data.")[1]
+    schema = build_message("{{ chart }}", {"chart": ALTAIR_SPEC}, "schema")
+    assert "Its data. 2 rows; columns: name (" in schema and "bob@y.com" not in schema
+    plotly = build_message("{{ chart }}", {"chart": PLOTLY_SPEC}, "sample")
+    assert '"type": "bar"' in plotly and '"text": "People"' in plotly
+    assert "bob@y.com" not in plotly
+
+
+def test_the_mask_applies_to_a_charts_data():
+    calls = []
+
+    def mask(df, sharing):
+        calls.append(sharing)
+        return df.drop(columns=["name"])
+
+    message = build_message("{{ chart }}", {"chart": Figure(ALTAIR_SPEC)}, "sample", mask)
+    assert calls == ["sample"]
+    assert "alice@x.com" not in message and "bob@y.com" not in message
+    assert "Its data. 2 rows; columns: v (int64)" in message
+
+
+def test_text_and_other_values_follow_the_sharing_level():
+    inputs = {"context": "Revenue rose in Q3.", "data": {"total": 41}}
+    sample = build_message("Note: {{ context }}", inputs, "sample")
+    assert "Revenue rose" in sample and "41" in sample
+    schema = build_message("Note: {{ context }}", inputs, "schema")
+    assert "Revenue rose" in schema and "41" not in schema
+    nothing = build_message("Note: {{ context }}", inputs, "none")
+    assert "Revenue rose" not in nothing and "41" not in nothing
+    assert "Revenue rose" not in build_message("Summarize.", inputs, "none")
 
 
 def test_text_quoted_in_the_prompt_is_not_sent_twice():
@@ -314,3 +414,136 @@ async def test_the_answer_is_shown_as_text_not_markup():
     assert model.text == "See ![x](https://example.com/a.png) **now**"
     shown = model._text_pane.object
     assert "![x](" not in shown and "**now**" not in shown
+
+
+class Blocked:
+    """A FunctionModel that waits until released before it answers."""
+
+    def __init__(self):
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.messages: list[str] = []
+
+    async def __call__(self, messages, info):
+        self.messages.append(messages[-1].parts[-1].content)
+        self.started.set()
+        await self.release.wait()
+        self.release.clear()
+        return ModelResponse(parts=[TextPart(f"Answer {len(self.messages)}.")])
+
+
+async def test_a_run_under_way_finishes_and_counts_when_the_inputs_change(monkeypatch):
+    monkeypatch.setattr(model_node, "DEBOUNCE", 0.01)
+    blocked = Blocked()
+    ledger = UsageLedger()
+    luna = ModelEntry("fn:luna", label="Luna", model=FunctionModel(function=blocked))
+    service = ModelService(entries={"fn:luna": luna}, ledger=ledger, user=ME, default="fn:luna")
+    editor, source, node = _editor(service, refresh="on_change")
+    model = _model(editor, node)
+    run = asyncio.ensure_future(model.regenerate())
+    await blocked.started.wait()
+    _source(editor, source).subtype = "a"
+    await asyncio.sleep(0.05)
+    assert model.running and len(blocked.messages) == 1
+    blocked.started.clear()
+    blocked.release.set()
+    assert (await run).text == "Answer 1."
+    assert ledger.month("fn:luna") == (COST, 1)
+    # Once the first answer is in, the node sees its inputs changed and asks again.
+    await asyncio.wait_for(blocked.started.wait(), 1)
+    assert "KRAS" not in blocked.messages[-1]
+    blocked.release.set()
+    await asyncio.sleep(0.05)
+    assert model.text == "Answer 2." and not model.stale
+    assert ledger.month("fn:luna") == (2 * COST, 2)
+
+
+async def test_a_cancelled_request_still_counts(calls):
+    blocked = Blocked()
+    ledger = UsageLedger()
+    luna = ModelEntry("fn:luna", label="Luna", model=FunctionModel(function=blocked))
+    service = ModelService(entries={"fn:luna": luna}, ledger=ledger, user=ME)
+    task = asyncio.ensure_future(service.ask("fn:luna", "", "Hello"))
+    await blocked.started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert ledger.month("fn:luna")[1] == 1
+
+
+async def test_people_whose_masking_differs_never_share_an_answer(calls):
+    admin = _service(calls)
+    editor, _source_id, node = _editor(admin)
+    assert (await _model(editor, node).regenerate()).text == "Answer 1."
+    masked = _service(calls)
+    masked.mask = lambda df, _sharing: df.drop(columns=["gene"])
+    other, _source2, node2 = _editor(masked)
+    model = _model(other, node2)
+    assert model.text == "" and model.key() != _model(editor, node).key()
+    assert (await model.regenerate()).text == "Answer 2."
+    assert "EGFR" not in calls.messages[-1]
+
+
+async def test_a_stored_answer_is_not_offered_to_other_nodes(calls):
+    editor, _source_id, node = _editor(_service(calls))
+    key = _model(editor, node).key()
+    planted = ModelResult(text="Planted.", key=key, model="fn:luna", label="Luna", at="2026-01-01")
+    planting, _source2, node2 = _editor(_service(calls), output=planted.to_data())
+    assert _model(planting, node2).text == "Planted."
+    fresh, _source3, node3 = _editor(_service(calls))
+    assert model_node.cached(key) is None
+    assert _model(fresh, node3).text == ""
+    assert (await _model(fresh, node3).regenerate()).text == "Answer 1."
+
+
+async def test_the_estimate_is_made_once_per_change_of_inputs(calls, monkeypatch):
+    estimates = []
+    monkeypatch.setattr(model_node, "estimate_cost", lambda *a: estimates.append(a) or 0.001)
+    editor, source, node = _editor(_service(calls), cost_cap=None)
+    model = _model(editor, node)
+    await model.regenerate()
+    _source(editor, source).subtype = "a"
+    assert model.stale
+    count = len(estimates)
+    for _ in range(3):
+        model.message = "x"
+        model.message = ""
+    assert len(estimates) == count
+    assert "about $0.001" in model._regenerate_button.label
+
+
+def test_a_node_outside_an_editor_does_not_run():
+    assert not Model().can_run
+
+
+async def test_an_anonymous_viewer_cannot_spend_under_a_per_person_limit(calls):
+    service = _service(calls, person_limit=1.0)
+    service.user = None
+    editor, _source_id, node = _editor(service)
+    editor.read_only = True
+    editor.settings.viewers_run_models = True
+    model = _model(editor, node)
+    assert await model.regenerate() is None
+    assert model.message.startswith("Sign in to regenerate it")
+    assert calls.messages == []
+
+
+def test_the_cost_of_a_response_is_priced_from_its_usage():
+    from pydantic_ai.usage import RequestUsage
+
+    pytest.importorskip("genai_prices")
+    response = ModelResponse(
+        parts=[TextPart("x")],
+        usage=RequestUsage(input_tokens=1_000_000, output_tokens=0),
+        model_name="gpt-4o",
+        provider_name="openai",
+    )
+    cost = REAL_RESPONSE_COST(response)
+    assert cost is not None and 1 < cost < 10
+
+
+def test_a_run_is_estimated_from_the_models_price():
+    pytest.importorskip("genai_prices")
+    cost = REAL_ESTIMATE_COST("openai:gpt-4o", 1_000_000, 0)
+    assert cost is not None and 1 < cost < 10
+    assert REAL_ESTIMATE_COST("fn:luna", 1000, 100) is None
