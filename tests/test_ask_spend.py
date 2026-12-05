@@ -8,6 +8,7 @@ pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+from pydantic_ai.models.test import TestModel
 
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.ai import ledger_for
@@ -169,6 +170,54 @@ async def test_a_ready_made_explore_agent_on_its_own_model_is_capped(tmp_path, m
     ledger_for(tmp_path).add("function::stream", 1.0)
     assert await runner.run("And now?") is None
     assert models.calls == ["explore"]
+
+
+async def test_a_ready_made_explore_agent_among_several_models_is_charged_to_its_own(
+    tmp_path, monkeypatch
+):
+    # With several models offered, nothing is picked for Explore until its composer is shown.
+    models = Models()
+    a, b = models("a"), models("b")
+    ai = (
+        "ai:\n  models:\n"
+        "    - id: fn:a\n      monthly_limit: 1\n"
+        "    - id: test:test\n      monthly_limit: 1\n"
+    )
+    app = _app(
+        tmp_path,
+        monkeypatch,
+        ai,
+        agent=create_agent(a),
+        agent_models=[ModelChoice("fn:a", model=a), ModelChoice("fn:b", model=b)],
+        explore_agent=create_explore_agent(TestModel(call_tools=[])),
+    )
+    runner = app._agent_session.explore_runner
+    assert runner.model is None
+    await runner.run("How many rows?")
+    ledger = ledger_for(tmp_path)
+    assert ledger.month("test:test") == (COST, 1)
+    assert ledger.month("fn:a") == (0.0, 0)
+
+
+async def test_a_model_no_entry_matches_is_warned_about_once(tmp_path, monkeypatch, caplog):
+    # Its spend is neither limited nor recorded, so the operator is told.
+    models = Models()
+    a, b = models("a"), models("b")
+    ai = "ai:\n  models:\n    - id: fn:a\n      monthly_limit: 1\n"
+    app = _app(
+        tmp_path,
+        monkeypatch,
+        ai,
+        agent=create_agent(a),
+        agent_models=[ModelChoice("fn:a", model=a), ModelChoice("fn:b", model=b)],
+        explore_agent=create_explore_agent(TestModel(call_tools=[])),
+    )
+    runner = app._agent_session.explore_runner
+    with caplog.at_level("WARNING", logger="panel_flowdash.agent.session"):
+        await runner.run("How many rows?")
+        await runner.run("And now?")
+    warnings = [r for r in caplog.records if "matches no configured model" in r.getMessage()]
+    assert [r.getMessage().split()[2] for r in warnings] == ["test:test"]
 
 
 async def test_an_explore_run_that_fails_midway_records_what_it_spent(tmp_path, monkeypatch):

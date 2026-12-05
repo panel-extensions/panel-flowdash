@@ -10,7 +10,6 @@ import logging
 import re
 import typing as t
 import uuid
-from types import SimpleNamespace
 
 import panel as pn
 import panel_material_ui as pmui
@@ -36,7 +35,7 @@ from .exploration import ExplorationOps
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
-from .models import agent_model_choice, same_model
+from .models import agent_model_choice, model_id_of, same_model
 from .ops import OperationError, read_revision
 from .starters import StarterQuestions
 from .tools import ARTIFACT_KIND, AgentEditLock, FlowDashDeps, approval_policy
@@ -135,6 +134,8 @@ class AgentSession:
         # The models' limits, fallbacks and settings, by id, and where their spend is counted.
         self.entries = {entry.id: entry for entry in entries}
         self.ledger = ledger
+        # The models no entry matched, each warned about once.
+        self._unmatched: set[str | None] = set()
         offered = [*(models or ()), *(explore_models or ()), explore_model]
         self._choices: dict[str, ModelChoice] = {}
         # Every choice is kept for matching a runner's model, e.g. the Explore agent's own
@@ -415,10 +416,22 @@ class AgentSession:
             return target
         # A model object no choice holds, e.g. one a ready-made agent runs, is its
         # configured entry if it runs that model.
-        own = agent_model_choice(SimpleNamespace(model=target))
+        own = model_id_of(target)
         if own is None:
-            return None
-        return next((key for key in self.entries if same_model(key, own.id)), None)
+            matched = None
+        elif own in self.entries:
+            matched = own
+        else:
+            matched = next((key for key in self.entries if same_model(key, own)), None)
+        if matched is None and self.entries and own not in self._unmatched:
+            # Its spend can't be counted against any model's limit, so the operator is told once.
+            self._unmatched.add(own)
+            logger.warning(
+                "The model %s matches no configured model, so its spend is not counted "
+                "against any limit",
+                own or type(target).__name__,
+            )
+        return matched
 
     def plan_request(self, target: t.Any) -> tuple[str | None, dict[str, t.Any], str | None]:
         """Return the model id a request picked as *target* runs with, its run arguments and a note.
@@ -454,6 +467,17 @@ class AgentSession:
         if entry is not None and entry.settings:
             kwargs["model_settings"] = {**(self.app.agent_model_settings or {}), **entry.settings}
         return chosen, kwargs, note
+
+    def running_model(self, surface: str, agent: t.Any) -> t.Any:
+        """Return the model *surface*'s *agent* runs on when none was picked, e.g. before its composer is shown.
+
+        An agent the host's factory built is named by the model it was built
+        on; a ready-made one runs its own model.
+        """
+        for (built_surface, model_id), built in self._built.items():
+            if built_surface == surface and built is agent:
+                return model_id
+        return getattr(agent, "model", None) or self.defaults.get(surface)
 
     def factory_agent(self, surface: str, model_id: str | None, target: t.Any) -> Agent | None:
         """Return the agent the host's factory for *surface* builds on model *model_id*, or None.
@@ -867,7 +891,7 @@ class _SessionRunner(AgentRunner):
             kwargs = {**kwargs, "capabilities": [*base_caps, *caller_caps, *extra_caps]}
         target = kwargs.get("model", self.model)
         if target is None:
-            target = self._session.defaults.get(self._surface)
+            target = self._session.running_model(self._surface, self.agent)
         model_id, model_kwargs, note = self._session.plan_request(target)
         if note:
             self._session.app._notify("warning" if model_id else "error", note, duration=8000)
