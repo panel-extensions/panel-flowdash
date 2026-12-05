@@ -130,8 +130,10 @@ In Decide mode the node asks a **closed question** instead of a prompt:
 - **Decide per row**: off, the node decides once about its inputs as a whole;
   on, it decides about every row of its table, and its `table` output is the
   table with the decision's columns added: `choice` (or `score`), one
-  `p_<option>` column per option, and `confidence`. Per-row runs send each
-  row, so they need **What the model sees** at the sample level.
+  `p_<option>` column per option, and `confidence`. A table that already has
+  one of these columns, or any `p_` column, is refused, as are two options
+  that differ only in case or spacing. Per-row runs send each row, so they
+  need **What the model sees** at the sample level.
 - **Rows per run at most** (default 200): a larger table is refused.
 - **Ask first above (rows)** (default 25): a per-row run over more rows not
   decided before waits for someone to press *Decide N rows*, whatever the
@@ -169,7 +171,9 @@ Without a provider the node asks its configured model with structured output,
 confidence. Those probabilities are the model's own estimate, so the node and
 its caption say *uncalibrated*. Either way the run counts against the model's
 limits like any other (a provider's reported `cost` is added to the node's
-model), and only editors run it unless viewers may.
+model, when the node has one), and only editors run it unless viewers may.
+The node's cost cap applies only without a provider, since a provider
+estimates nothing before it runs.
 
 ### Gates
 
@@ -188,11 +192,13 @@ skipped** in place of its block (by default the reason).
 - **Route**: for a Choice, each output `branch_<i>` carries the value when the
   *i*-th option is picked with at least **Pick when top p ≥**; the other
   branches are skipped as *Not chosen*. Below that, every branch waits for
-  review, or is skipped.
+  review, or is skipped. An option past the fourth has no branch: when it is
+  picked the route applies its failure policy, and the inspector warns about
+  such a question.
 - **Row gate**: wire a per-row decision's `table` into it; `passed`, `review`
   and `rejected` hold the rows at or above the threshold, those in the review
-  band and the rest, by the **Probability column** (the first `p_` column by
-  default).
+  band and the rest, by the **Probability column** (by default the first `p_`
+  column, or a Score's top level). A row without a probability is rejected.
 - **Any of**: passes on the first of its inputs no gate holds. A node with two
   gated inputs runs only when both gates are open; put an Any of in front of
   it to run when either is.
@@ -207,13 +213,16 @@ the two holds the branch until an editor approves or rejects it on the gate's
 card (a Row gate lists the rows in the band). The verdict is stored with the
 dashboard in the gate's `reviews`, with the question, the probability and the
 row, as a labelled example for calibration, and written to the audit log as a
-*review* entry.
+*review* entry. A row's verdict holds for that row under the same question
+and probability column, and its audit entry names the row by a hash, not by
+its values.
 
 ### When the decision fails
 
 When the decision could not be made (no model, a limit, a failed provider), a
-gate **fails closed** by default and skips what it holds. Set **When the
-decision fails** to *Fail open* to let it run instead.
+Gate or Route **fails closed** by default and skips what it holds. Set **When
+the decision fails** to *Fail open* to let it run instead. A Row gate has no
+such setting: its split keeps its last value until the decision is made again.
 
 ---
 
