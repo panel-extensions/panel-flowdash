@@ -4,6 +4,7 @@ import io
 import json
 import re
 import types
+import typing as t
 import zipfile
 
 import pandas as pd
@@ -16,6 +17,7 @@ from panel_flowdash import FlowDash, register
 from panel_flowdash.export import (
     KPI,
     Chart,
+    ExportContext,
     ExportUnavailable,
     Heading,
     Placeholder,
@@ -33,6 +35,7 @@ from panel_flowdash.export import (
 )
 from panel_flowdash.export.build import PENDING_TEXT, RESTRICTED_TEXT
 from panel_flowdash.node_actions import Provenance
+from panel_flowdash.ui.report_view import BLOCK_HEIGHT
 
 SECRET = "sk-live-0123456789abcdef"
 
@@ -462,6 +465,129 @@ class TestWarningProvenance:
         cut.report_view.sync()
         assert _report_warnings(cut) == []
         assert "First 2 rows" not in export_report(cut, "md").data.decode()
+
+
+@register(page=False, component=True, title="Drawn", tags=["view"])
+class drawn(pn.viewable.Viewer):
+    """A component drawing its own image, recording what its export hook is told."""
+
+    seen: t.ClassVar[list] = []
+
+    def __export__(self, ctx):
+        drawn.seen.append((ctx.node, ctx.format, ctx.width, ctx.height, ctx.dpi))
+        return Text(f"{ctx.width_in:.2f} x {ctx.height_in:.2f} in at {ctx.dpi} dpi")
+
+    def __panel__(self):
+        return pn.pane.Markdown("drawn")
+
+
+@register(page=False, component=True, title="Hinted", tags=["view"], default_size={"height": 260})
+class hinted(drawn):
+    """A drawn component whose registration gives its height."""
+
+
+@register(page=False, component=True, title="Old hook", tags=["view"])
+class old_hook(pn.viewable.Viewer):
+    """A component whose export hook reads only what the first ExportContext had."""
+
+    def __export__(self, ctx):
+        return Text(f"{ctx.format} {ctx.max_rows} {ctx.node}")
+
+    def __panel__(self):
+        return pn.pane.Markdown("old")
+
+
+SIZED_DOC = """\
+flowdash: 1
+title: Sized
+nodes:
+  wide: {component: E/drawn, position: [0, 0]}
+  tall: {component: E/drawn, position: [300, 0]}
+  tiled: {component: E/drawn, position: [600, 0]}
+  plain: {component: E/drawn, position: [900, 0]}
+  old: {component: E/old_hook, position: [1200, 0]}
+  hinted: {component: E/hinted, position: [1500, 0]}
+layout:
+  tiles:
+  - {node: wide}
+  - {node: tall}
+  - {node: tiled, height: 390}
+  - {node: plain}
+  - {node: old}
+  - {node: hinted}
+report:
+  title: Sized
+  blocks:
+  - {node: wide, height: 195}
+  - {node: tall, height: 3000}
+  - {node: tiled}
+  - {node: plain}
+  - {node: old}
+  - {node: hinted}
+"""
+
+
+class TestBlockSize:
+    @pytest.fixture
+    def sized(self):
+        editor = FlowDash(
+            components={"E/drawn": drawn, "E/old_hook": old_hook, "E/hinted": hinted},
+            notifications=False,
+            history_coalesce=0,
+        )
+        editor.new_dashboard("Sized")
+        editor.import_dashboard(SIZED_DOC)
+        drawn.seen.clear()
+        yield editor
+        editor.dispose()
+
+    def _seen(self, editor, format):
+        drawn.seen.clear()
+        build_document(editor, format)
+        return {node: (w, h, dpi) for node, f, w, h, dpi in drawn.seen if f == format}
+
+    @pytest.mark.parametrize(
+        ("format", "width", "dpi", "page"),
+        [
+            ("html", 796, 144, None),
+            (None, 796, 144, None),
+            ("md", 796, 144, None),
+            ("ipynb", 796, 144, None),
+            ("pdf", 673, 200, 986),
+            ("docx", 576, 200, 864),
+        ],
+    )
+    def test_a_hook_is_told_its_blocks_size_and_resolution(self, sized, format, width, dpi, page):
+        seen = self._seen(sized, format)
+        # The report column is 780 px wide: a block keeps its shape at the format's width.
+        assert seen["wide"] == (width, round(195 * width / 780), dpi)
+        assert seen["tiled"] == (width, round(390 * width / 780), dpi)
+        assert seen["plain"] == (width, round(BLOCK_HEIGHT * width / 780), dpi)
+        assert seen["hinted"] == (width, round(260 * width / 780), dpi)
+        tall = round(3000 * width / 780)
+        assert seen["tall"] == (width, min(tall, page) if page else tall, dpi)
+
+    def test_word_pictures_are_drawn_at_the_width_hooks_are_told(self):
+        from panel_flowdash.export.docx import CHART_WIDTH
+
+        assert ExportContext(format="docx").width_in == CHART_WIDTH == 6
+
+    def test_the_html_column_and_pdf_margins_are_the_pages_geometry(self):
+        from panel_flowdash.export.html import STYLESHEET as CSS
+
+        assert "max-width: 860px" in CSS and "padding: 48px 32px 64px" in CSS
+        assert "@page { size: A4; margin: 18mm 16mm; }" in CSS
+        assert "main { max-width: none; padding: 0; }" in CSS
+
+    def test_a_hook_written_before_the_size_still_exports(self, sized):
+        for format in ("html", "pdf", "docx"):
+            old = next(b for b in build_document(sized, format).walk() if b.node == "old")
+            assert old == Text(f"{format} 50 old", node="old")
+
+    def test_a_context_made_by_hand_takes_its_formats_page(self):
+        ctx = ExportContext("pdf", 10, "n", [])
+        assert (ctx.width, ctx.dpi) == (673, 200) and ctx.height > 0
+        assert ExportContext(width=300, height=150, dpi=96).width_in == 300 / 96
 
 
 class TestHelpers:

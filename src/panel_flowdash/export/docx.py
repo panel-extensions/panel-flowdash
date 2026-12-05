@@ -7,7 +7,7 @@ import html
 import io
 import re
 
-from panel_flowdash.export.build import ExportUnavailable
+from panel_flowdash.export.build import PAGES, ExportUnavailable
 from panel_flowdash.export.document import (
     KPI,
     Block,
@@ -24,8 +24,8 @@ from panel_flowdash.export.document import (
 
 #: Rows of a table a Word document holds at most, as Lumen's report export does.
 MAX_ROWS = 50
-#: The width of charts and images, in inches.
-CHART_WIDTH = 6
+#: The width of charts and images, in inches: the page less its margins.
+CHART_WIDTH = PAGES["docx"].width
 
 _ESCAPE = re.compile(r"\\([\\`*_{}\[\]()#+\-.!|>~<$=])")
 _INLINE = re.compile(r"\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`|\[([^\]]+)\]\([^)]*\)")
