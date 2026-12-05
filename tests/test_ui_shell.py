@@ -9,12 +9,13 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, Crumb
+from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -662,6 +663,65 @@ class TestAppShell:
                 assert app._page.header_color == "primary"
         finally:
             sys.path.remove(str(tmp_path))
+
+
+class TestRailChoice:
+    def _app(self, tmp_path, ledger, monkeypatch):
+        monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+        return FlowDashApp(project_dir=tmp_path, store=AssetStore(tmp_path / "test.db"))
+
+    @pytest.fixture
+    def project(self, tmp_path):
+        _create_project(tmp_path)
+        sys.path.insert(0, str(tmp_path))
+        yield tmp_path
+        sys.path.remove(str(tmp_path))
+
+    async def test_the_rail_is_shown_by_default(self, project, monkeypatch):
+        app = self._app(project, UsageLedger(), monkeypatch)
+        assert app._page.rail_open is True
+
+    async def test_hiding_the_rail_is_remembered_per_person(self, project, monkeypatch):
+        ledger = UsageLedger()
+        app = self._app(project, ledger, monkeypatch)
+        user = app._identity.user
+        app._page.rail_open = False
+        assert ledger.preference(user, RAIL_PREFERENCE) is False
+        assert self._app(project, ledger, monkeypatch)._page.rail_open is False
+        assert ledger.preference("someone else", RAIL_PREFERENCE) is None
+
+        app._page.rail_open = True
+        assert self._app(project, ledger, monkeypatch)._page.rail_open is True
+
+    async def test_an_unreadable_choice_shows_the_rail(self, project, monkeypatch):
+        ledger = UsageLedger()
+        app = self._app(project, ledger, monkeypatch)
+        ledger.set_preference(app._identity.user, RAIL_PREFERENCE, "hidden")
+        assert self._app(project, ledger, monkeypatch)._page.rail_open is True
+
+    async def test_other_variants_ignore_a_hidden_rail(self, project, monkeypatch):
+        ledger = UsageLedger()
+        user = self._app(project, ledger, monkeypatch)._identity.user
+        ledger.set_preference(user, RAIL_PREFERENCE, False)
+        monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
+        app = FlowDashApp(
+            project_dir=project, store=AssetStore(project / "test.db"), nav_variant="left"
+        )
+        assert app._page.rail_open is True
+        app._page.rail_open = False
+        app._page.rail_open = True
+        assert ledger.preference(user, RAIL_PREFERENCE) is False
+
+    async def test_an_unwritable_ledger_does_not_break_the_toggle(self, project, monkeypatch):
+        ledger = UsageLedger()
+
+        def fail(*args):
+            raise OSError("read-only")
+
+        monkeypatch.setattr(ledger, "set_preference", fail)
+        app = self._app(project, ledger, monkeypatch)
+        app._page.rail_open = False
+        assert app._page.rail_open is False
 
 
 class TestAppSidebar:

@@ -129,6 +129,8 @@ from panel_flowdash.ui.shell import (
     DASHBOARD_EDIT_HEADER_SX,
     DASHBOARD_HEADER_SX,
     HEADER_SX,
+    RAIL_PREFERENCE,
+    RAIL_TOGGLE,
     AppShell,
 )
 from panel_flowdash.ui.states import (
@@ -1048,6 +1050,9 @@ class FlowDashApp(Viewer):
                 rail=self._shell.rail_content,
                 sx=HEADER_SX,
             )
+            # Page.rail_open (panel-material-ui#866) hides the rail, from its button or Ctrl/Cmd+\.
+            if RAIL_TOGGLE:
+                page_kwargs["rail_open"] = self._rail_choice()
         theme_config = _merged(page_kwargs["theme_config"], self.page_options.get("theme_config"))
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
@@ -1082,6 +1087,8 @@ class FlowDashApp(Viewer):
         self._page_dialogs.append(self._color_scheme)
         if self._shell is not None:
             self._page.param.watch(self._shell._on_drawer_open, "sidebar_open")
+            if RAIL_TOGGLE:
+                self._page.param.watch(self._remember_rail_choice, "rail_open")
         self.param.watch(self._sync_page_sidebar, "sidebar")
         pn.state.onload(self._load_page_layout)
 
@@ -3078,6 +3085,21 @@ class FlowDashApp(Viewer):
             choice = None
         return choice if choice in (HOME_ASK, HOME_BROWSE) else HOME_ASK
 
+    def _rail_choice(self) -> bool:
+        """Return whether the session's person last left the navigation rail shown, by default yes."""
+        try:
+            shown = self._usage_ledger().preference(self._identity.user, RAIL_PREFERENCE)
+        except OSError:
+            shown = None
+        return shown if isinstance(shown, bool) else True
+
+    def _remember_rail_choice(self, event):
+        """Remember whether the person showed or hid the rail, for their next visit."""
+        try:
+            self._usage_ledger().set_preference(self._identity.user, RAIL_PREFERENCE, event.new)
+        except OSError:
+            logger.debug("Could not remember the rail choice", exc_info=True)
+
     def _show_ask_home(self):
         """Show Home's Ask view, remembered as the view the person lands on."""
         self._remember_home_choice(HOME_ASK)
@@ -3093,7 +3115,10 @@ class FlowDashApp(Viewer):
 
     def _remember_home_choice(self, choice: str):
         """Remember *choice*, ``"ask"`` or ``"browse"``, as the Home page the person lands on."""
-        self._usage_ledger().set_preference(self._identity.user, HOME_PREFERENCE, choice)
+        try:
+            self._usage_ledger().set_preference(self._identity.user, HOME_PREFERENCE, choice)
+        except OSError:
+            logger.debug("Could not remember the Home choice", exc_info=True)
 
     def _ask_from_home(
         self, question: str, chips: t.Sequence[DataChip] = (), model_id: str | None = None

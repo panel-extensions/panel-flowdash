@@ -10,7 +10,9 @@ import pytest
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
+    PALETTE_SHORTCUT,
     PLACEHOLDER,
+    RAIL_SHORTCUT,
     SHORTCUTS,
     CommandPalette,
     CommandPaletteController,
@@ -55,7 +57,12 @@ def _open(app, title="Plant", edit=False, components=()):
 
 
 def _ids(controller, group=None):
-    return [i["id"] for i in controller.items() if group is None or i["group"] == group]
+    # The rail's action, offered only with Page.rail_open, has its own tests in TestRailCommand.
+    return [
+        i["id"]
+        for i in controller.items()
+        if (group is None or i["group"] == group) and i["id"] != "action:rail"
+    ]
 
 
 def _item(controller, item_id):
@@ -68,7 +75,7 @@ class TestPlacement:
         assert isinstance(palette, CommandPalette)
         assert app._shell.search_slot.objects == [palette]
         assert palette.placeholder == PLACEHOLDER == "Search dashboards, components and actions"
-        assert palette.shortcuts == SHORTCUTS
+        assert [s for s in palette.shortcuts if s is not RAIL_SHORTCUT] == SHORTCUTS
 
     async def test_needs_the_shell(self, tmp_path):
         _create_project(tmp_path)
@@ -576,6 +583,64 @@ class TestShortcuts:
         _open(app)
         app._command_palette.run("shortcut:delete")
         assert not app._editor.editable
+
+
+class TestRailCommand:
+    async def test_collapses_and_shows_the_rail(self, app):
+        controller = app._command_palette
+        item = _item(controller, "action:rail")
+        assert (item["title"], item["icon"], item["keys"]) == (
+            "Collapse navigation",
+            "keyboard_double_arrow_left",
+            ["Mod", "\\"],
+        )
+        controller.run("action:rail")
+        assert app._page.rail_open is False
+        item = _item(controller, "action:rail")
+        assert (item["title"], item["icon"]) == ("Show navigation", "keyboard_double_arrow_right")
+        controller.run("action:rail")
+        assert app._page.rail_open is True
+
+    async def test_works_on_a_dashboard_too(self, app):
+        _open(app)
+        app._command_palette.run("action:rail")
+        assert app._page.rail_open is False
+
+    async def test_sits_before_the_theme_action(self, app):
+        _open(app)
+        controller = app._command_palette
+        actions = [i["id"] for i in controller.items() if i["group"] == "Actions"]
+        assert actions == [
+            "action:refresh",
+            "action:edit",
+            "action:fullscreen",
+            "action:settings",
+            "action:rail",
+            "action:theme",
+            "action:home",
+        ]
+
+    async def test_lists_its_shortcut_after_the_palette_one(self, app):
+        shortcuts = app._command_palette.palette.shortcuts
+        assert shortcuts[:2] == [PALETTE_SHORTCUT, RAIL_SHORTCUT]
+        assert RAIL_SHORTCUT == {
+            "group": "Viewing",
+            "label": "Collapse or show navigation",
+            "keys": ["Mod", "\\"],
+        }
+
+    async def test_not_offered_on_narrow_screens(self, app):
+        # The rail lives in the drawer there and the page ignores rail_open.
+        controller = app._command_palette
+        app._shell._viewport.narrow = True
+        assert "action:rail" not in [i["id"] for i in controller.items()]
+        assert controller.palette.shortcuts == SHORTCUTS
+        controller.run("action:rail")
+        assert app._page.rail_open is True
+
+        app._shell._viewport.narrow = False
+        assert "action:rail" in [i["id"] for i in controller.items()]
+        assert RAIL_SHORTCUT in controller.palette.shortcuts
 
 
 class TestMessages:
