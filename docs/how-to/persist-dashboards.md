@@ -287,7 +287,7 @@ A chat is an `AssetModel` with `kind="chat"`; every other dashboard has
 `kind="dashboard"`, the default. `store.create_asset(user_id, title,
 kind="chat")` creates one. Chats are private to their owner: no permission,
 sharing rule or `default_allow` lets anyone else open them, admins included,
-who see them only in Admin > Dashboards. The launcher, the command palette,
+who see them only in Admin > Assets. The launcher, the command palette,
 the assistant's dashboard listing and a homepage dashboard looked up by title
 leave them out, and `FlowDashApp(chats=True)` lists a person's chats under
 Chats in the rail and at `/chats` (see
@@ -297,7 +297,7 @@ the data chips picked there in `settings["data_scope"]` (see
 [Ask on the homepage](serve-project.md#ask-on-the-homepage)). A chat also keeps
 the dashboard its answers were last added to in `settings["add_target"]` and
 the dashboards made from it in `settings["made_dashboards"]` (see
-[From a chat to dashboards](serve-project.md#from-a-chat-to-dashboards)). Its
+[From a chat to dashboards and reports](serve-project.md#from-a-chat-to-dashboards-and-reports)). Its
 answers are its `items`, `edges` and `turns`, with an empty `tile_layout`:
 only the chat's Explore view loads them, and saving the chat from the editor
 keeps them as stored.

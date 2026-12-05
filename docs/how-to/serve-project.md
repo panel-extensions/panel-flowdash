@@ -240,6 +240,21 @@ step failed and says, in the error colour, whether it was fixed. A run that
 stopped with an error says whether anything in the chat changed and offers
 **Retry**, **Retry with another model** and **Show details**.
 
+An answer is a card with a title, a caption ("13 rows · from turbines · line
+chart") and Chart, Data and SQL tabs (Number for a KPI). Data shows the answer
+node's first table with readable headers and formatted numbers, and SQL shows
+the query with Copy SQL and where it ran. Two hooks on the feed
+(`FlowDash.explore_feed`) let a host fill them in: `ExploreFeed.column_labels`
+is called with a column name and returns a label for the Data tab, or None to
+keep the default, and `ExploreFeed.open_sql` is called with the query and the
+node that runs it and adds **Open in the SQL editor** to the SQL tab.
+
+When an approval rule holds a tool call, such as an MCP tool's, the turn shows
+an approval card with the server and tool, why it asks and the arguments. Only
+the person who asked can Deny, Edit or Approve; others, and anyone reading a
+chat they may not ask in, see the card without buttons. The composer waits for
+the decision, and "What I did" records "Approved by …" or "Denied by …: reason".
+
 The composer has the chat's scope as a chip, with the `data_chips` hook's
 chips to add and the ones in the scope to take out. Hosts describe their own
 tools' steps with `panel_flowdash.agent.register_step_text`, and show a
