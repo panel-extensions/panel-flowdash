@@ -307,7 +307,8 @@ async def test_a_decision_in_the_review_band_waits_for_a_person():
     example = next(iter(g.reviews.values()))
     assert example["verdict"] == "pass" and example["p"] == pytest.approx(0.6)
     assert example["question"] == "Plausible?" and example["by"] == ME
-    assert audited[0][0] == "review" and audited[0][1]["decision"] == "pass"
+    assert [kind for kind, _f in audited] == ["model_call", "review"]
+    assert audited[1][1]["decision"] == "pass"
 
 
 async def test_a_viewer_cannot_review():
@@ -606,6 +607,130 @@ async def test_without_a_provider_the_model_decides_uncalibrated_and_spends(monk
     assert not model.decision.calibrated
     assert model.decision.caption().endswith("uncalibrated")
     assert ledger.month("fn:luna") == (0.01, 1)
+
+
+class Recording:
+    """A provider that takes the context and reports one model call per item."""
+
+    label = "Jev Calibrated"
+
+    def __init__(self, cost=0.002, model="jev:calibrated"):
+        self.cost, self.model = cost, model
+        self.contexts = []
+        self.asked = 0
+
+    async def __call__(self, request, context):
+        self.contexts.append(context)
+        answers = []
+        for _ in request.items:
+            self.asked += 1
+            context.record_model_call(
+                self.model, {"input_tokens": 40, "output_tokens": 2}, self.cost
+            )
+            answers.append({"p": 0.9, "confidence": 0.8, "cost": self.cost})
+        return answers
+
+
+def _audited():
+    entries = []
+    return entries, lambda kind, **fields: entries.append((kind, fields))
+
+
+async def test_a_provider_gets_the_context_and_its_calls_are_counted_and_audited():
+    provider = Recording()
+    ledger = UsageLedger()
+    audited, audit = _audited()
+    service = _service(provider, ledger=ledger, audit=audit)
+    service.asset = lambda: {"id": "d1", "title": "Targets", "kind": "dashboard"}
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=0.05)
+    model = _i(editor, node)
+    await model.regenerate()
+    (context,) = provider.contexts
+    assert context.person == ME and context.asset["title"] == "Targets"
+    assert context.node == model._node_name() and context.cost_cap == 0.05
+    assert context.spent == pytest.approx(0.008) and context.remaining == pytest.approx(0.042)
+    # Each call is counted once, not again from the answers' costs.
+    assert ledger.month("jev:calibrated") == (0.008, 4) and ledger.month("fn:luna") == (0.0, 0)
+    assert [kind for kind, _f in audited] == ["model_call"] * 4
+    assert audited[0][1] == {
+        "model": "jev:calibrated",
+        "status": "success",
+        "input_tokens": 40,
+        "output_tokens": 2,
+        "cost_usd": 0.002,
+        "node": model._node_name(),
+        "provider": "Jev Calibrated",
+    }
+    assert model._result.cost == pytest.approx(0.008)
+
+
+async def test_a_provider_is_stopped_at_the_nodes_cap():
+    provider = Recording(cost=0.02)
+    editor, source, node = _editor(
+        _service(provider), question="Plausible?", per_row=True, cost_cap=0.05
+    )
+    gate, first, _second = _gated(editor, source, node)
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert provider.asked == 3
+    assert "spent $0.06, over the node's cap of $0.05 per run" in model.message
+    # The gate behind the stopped run fails closed.
+    assert model.decision.error and _i(editor, gate).state == "closed"
+    assert editor.graph.skipped(first) is not None
+
+
+async def test_a_provider_calling_a_configured_model_stops_at_its_limit():
+    provider = Recording(cost=0.02, model="fn:luna")
+    ledger = UsageLedger()
+    service = _service(provider, ledger=ledger)
+    service.entries["fn:luna"] = ModelEntry(
+        "fn:luna", label="Luna", model=FunctionModel(lambda m, i: None), monthly_limit=0.03
+    )
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=None)
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert provider.asked == 2 and ledger.month("fn:luna") == (0.04, 2)
+    assert model.message
+
+
+async def test_a_provider_without_a_context_has_its_reported_cost_counted_and_audited():
+    ledger = UsageLedger()
+    audited, audit = _audited()
+    service = _service(Provider(), ledger=ledger, audit=audit)
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True)
+    model = _i(editor, node)
+    await model.regenerate()
+    assert ledger.month("fn:luna") == (0.004, 1)
+    ((kind, fields),) = audited
+    assert kind == "model_call" and fields["cost_usd"] == pytest.approx(0.004)
+    assert fields["provider"] == "Jev Calibrated" and fields["node"] == model._node_name()
+
+
+def test_only_a_provider_with_a_second_argument_gets_the_context():
+    assert not decisions.takes_context(Provider())
+    assert not decisions.takes_context(lambda request: [])
+    assert decisions.takes_context(Recording())
+    assert decisions.takes_context(lambda request, context: [])
+
+
+async def test_the_model_stops_between_batches_past_the_nodes_cap(monkeypatch):
+    monkeypatch.setattr(model_node, "response_cost", lambda _r: 0.02)
+    monkeypatch.setattr(decisions, "BATCH_SIZE", 1)
+    calls = []
+    audited, audit = _audited()
+    service = _service(function=_structured(calls), audit=audit)
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=0.05)
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert len(calls) == 3 and "over the node's cap of $0.05" in model.message
+    assert [f["model"] for _k, f in audited] == ["fn:luna"] * 3
+    # The last batch completes the run, so a run that passes the cap with it is kept.
+    calls.clear()
+    model.cost_cap = 0.07
+    await model.regenerate()
+    assert (
+        len(calls) == 4 and model.table is not None and model._result.cost == pytest.approx(0.08)
+    )
 
 
 async def test_a_choice_needs_options():

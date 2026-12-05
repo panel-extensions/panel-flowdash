@@ -11,7 +11,10 @@ table, and publishes a :class:`Decision`; the gate nodes in
 Who answers is up to the app. ``FlowDashApp(decision_provider=...)`` takes a
 :data:`DecisionProvider`, a callable given a :class:`DecisionRequest` (the
 question, one text per item and, for a per-row run, the rows) that returns
-one answer per item. Lumen registers its calibrated decision model this way.
+one answer per item; one that takes a second argument also gets a
+:class:`DecisionContext` to report its model calls through, which counts and
+audits them and stops the run at the node's cost cap. Lumen registers its
+calibrated decision model this way.
 Without one, the node asks its configured model for the answer and each
 option's probability with structured output; those probabilities are the
 model's own estimate, not calibrated, and the node says so.
@@ -220,12 +223,75 @@ class DecisionRequest:
     instructions: str = DEFAULT_INSTRUCTIONS
 
 
+@dataclass
+class DecisionContext:
+    """Who a decision is for and what the run may spend, given to a provider that takes it.
+
+    ``person`` is who runs the node, ``asset`` the dashboard or report it is
+    on (its ``id``, ``title`` and ``kind``) and ``node`` the node's name.
+    ``cost_cap`` is the node's cap per run in US dollars (None: no cap) and
+    ``spent`` what the calls recorded so far cost.
+
+    A provider that calls a model reports each call with
+    :meth:`record_model_call`, which counts it in the app's usage ledger and
+    audit log. Once the run's spend passes the node's cap, or a model the
+    app configures reaches its limit, it raises
+    :class:`~panel_flowdash.model_node.ModelRefused`: let that propagate to
+    stop the run.
+    """
+
+    person: str | None = None
+    asset: Mapping[str, t.Any] | None = None
+    node: str | None = None
+    cost_cap: float | None = None
+    spent: float = 0.0
+    calls: int = 0
+    record: Callable[[str, t.Any, float | None], None] | None = field(default=None, repr=False)
+
+    @property
+    def remaining(self) -> float | None:
+        """What the run may still spend in US dollars under the node's cap, None without a cap."""
+        return None if self.cost_cap is None else max(self.cost_cap - self.spent, 0.0)
+
+    def record_model_call(
+        self, model: str, usage: t.Any = None, cost: float | None = None
+    ) -> None:
+        """Count a call to *model* that used *usage* and cost *cost* US dollars (None: unknown).
+
+        *usage* is a mapping or an object with ``input_tokens`` and
+        ``output_tokens``, e.g. pydantic-ai's ``RunUsage``. Raises
+        ``ModelRefused`` once the run is over the node's cap, or *model*,
+        when the app configures it, is over its limits.
+        """
+        from panel_flowdash.model_node import ModelRefused, dollars
+
+        self.calls += 1
+        self.spent += cost or 0.0
+        if self.record is not None:
+            self.record(model, usage, cost)
+        if self.cost_cap is not None and self.spent > self.cost_cap:
+            raise ModelRefused(
+                f"The decision provider spent {dollars(self.spent)}, over the node's cap of "
+                f"{dollars(self.cost_cap)} per run."
+            )
+
+
 #: A callable answering a :class:`DecisionRequest` with one answer per item,
 #: as :class:`Answer` objects or mappings (``answer``, ``probabilities``,
-#: ``confidence``, optionally ``cost``); it may be async. Set ``label`` on it
-#: to name it in captions, and ``calibrated = False`` if its probabilities
-#: are not calibrated.
-DecisionProvider = Callable[[DecisionRequest], "Sequence[Answer | Mapping] | Awaitable[Sequence]"]
+#: ``confidence``, optionally ``cost``); it may be async. One that takes a
+#: second argument is also given a :class:`DecisionContext` to report its
+#: model calls through. Set ``label`` on it to name it in captions, and
+#: ``calibrated = False`` if its probabilities are not calibrated.
+DecisionProvider = Callable[..., "Sequence[Answer | Mapping] | Awaitable[Sequence]"]
+
+
+def takes_context(provider: t.Any) -> bool:
+    """Return whether *provider* takes a :class:`DecisionContext` after the request."""
+    try:
+        inspect.signature(provider).bind(None, None)
+    except (TypeError, ValueError):
+        return False
+    return True
 
 
 def provider_label(provider: t.Any) -> str:
@@ -238,12 +304,18 @@ def provider_calibrated(provider: t.Any) -> bool:
     return bool(getattr(provider, "calibrated", True))
 
 
-async def call_provider(provider: t.Any, request: DecisionRequest) -> list[Answer]:
+async def call_provider(
+    provider: t.Any, request: DecisionRequest, context: DecisionContext | None = None
+) -> list[Answer]:
     """Ask *provider* and return its answers, normalized, one per item.
 
-    Raises ValueError when it gives a different number of answers.
+    A provider that takes a second argument is given *context*, or an
+    empty one. Raises ValueError when it gives a different number of answers.
     """
-    result = provider(request)
+    if takes_context(provider):
+        result = provider(request, context if context is not None else DecisionContext())
+    else:
+        result = provider(request)
     if inspect.isawaitable(result):
         result = await result
     answers = [normalize_answer(request.question, raw) for raw in (result or [])]
@@ -276,13 +348,17 @@ def _batch_prompt(request: DecisionRequest, items: Sequence[str], start: int) ->
 
 
 async def llm_decide(
-    service: ModelService, model_id: str, request: DecisionRequest
+    service: ModelService,
+    model_id: str,
+    request: DecisionRequest,
+    context: DecisionContext | None = None,
 ) -> list[Answer]:
     """Answer *request* with the configured model *model_id*, at most :data:`BATCH_SIZE` items per request.
 
     Each request goes through the model's limits and fallbacks and is
-    counted, as a Summarize run is. The model gives the probabilities itself,
-    so they are not calibrated.
+    counted, as a Summarize run is, through *context* when given, so that
+    a run past the node's cap asks no further batches. The model gives the
+    probabilities itself, so they are not calibrated.
     """
     from pydantic import BaseModel, Field
 
@@ -316,10 +392,20 @@ async def llm_decide(
         try:
             result = await agent.run(_batch_prompt(request, chunk, start), model_settings=settings)
         except BaseException:
-            service.record(chosen, None)
+            service.record(
+                chosen, None, status="failed", node=context.node if context is not None else None
+            )
             raise
         cost = response_cost(result.response)
-        service.record(chosen, cost)
+        if context is not None:
+            try:
+                context.record_model_call(chosen, result.response.usage, cost)
+            except ModelRefused:
+                # The last batch is paid for and completes the run, so its answers are kept.
+                if start + len(chunk) < len(request.items):
+                    raise
+        else:
+            service.record(chosen, cost, usage=result.response.usage)
         by_item = {a.item: a for a in result.output.answers}
         share = None if cost is None else cost / len(chunk)
         for i in range(start, start + len(chunk)):
@@ -516,6 +602,7 @@ __all__ = [
     "QUESTION_ATTR",
     "Answer",
     "Decision",
+    "DecisionContext",
     "DecisionProvider",
     "DecisionRequest",
     "Question",
@@ -525,4 +612,5 @@ __all__ = [
     "llm_decide",
     "normalize_answer",
     "outcome",
+    "takes_context",
 ]

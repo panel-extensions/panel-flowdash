@@ -62,6 +62,7 @@ from panel_flowdash.decisions import (
     TOKENS_PER_ITEM,
     Answer,
     Decision,
+    DecisionContext,
     DecisionRequest,
     Question,
     answer_key,
@@ -410,6 +411,11 @@ def cache_key(mode: str, model: str | None, message: str) -> str:
 # --------------------------------------------------------------------------
 
 
+def _tokens(usage: t.Any, name: str) -> int | None:
+    value = usage.get(name) if isinstance(usage, Mapping) else getattr(usage, name, None)
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
 def response_cost(response: t.Any) -> float | None:
     """Return what a pydantic-ai model response cost in US dollars, None when unknown."""
     cost = getattr(getattr(response, "usage", None), "cost", None)
@@ -485,13 +491,18 @@ class ModelService:
     decision_provider
         Answers the questions of nodes in Decide mode, see
         :data:`panel_flowdash.decisions.DecisionProvider`; None asks the
-        node's model, whose probabilities are not calibrated. A node's cost
-        cap does not apply to a provider, which estimates nothing up front;
-        its cost counts against the node's model's limits only when the node
-        has a model and the provider reports a cost.
+        node's model, whose probabilities are not calibrated. A provider that
+        takes a :class:`~panel_flowdash.decisions.DecisionContext` reports
+        its model calls through it, which counts and audits them and stops
+        the run at the node's cost cap. Otherwise the costs its answers
+        report are counted and audited once the run is done, against the
+        node's model or, without one, the provider's label.
     audit
         Called as ``audit(kind, **fields)`` to log a person's review of a
-        decision, e.g. ``FlowDashApp``'s audit log.
+        decision and every model call, e.g. ``FlowDashApp``'s audit log.
+    asset
+        Returns the dashboard or report open now (its ``id``, ``title`` and
+        ``kind``), for a decision provider's context.
     """
 
     entries: Mapping[str, ModelEntry] = field(default_factory=dict)
@@ -503,6 +514,7 @@ class ModelService:
     mask: Callable[[t.Any, str], t.Any] | None = None
     decision_provider: t.Any = None
     audit: Callable[..., t.Any] | None = None
+    asset: Callable[[], Mapping[str, t.Any] | None] | None = None
 
     def offered(self) -> list[ModelEntry]:
         """Return the models offered to this person."""
@@ -551,12 +563,60 @@ class ModelService:
         made = model_object(entry, self.ai)
         return made if made is not None else model_id
 
-    def record(self, model_id: str, cost: float | None) -> None:
-        """Count a request's *cost* against *model_id*'s and the person's spend."""
+    def record(
+        self,
+        model_id: str,
+        cost: float | None,
+        usage: t.Any = None,
+        status: str = "success",
+        **fields: t.Any,
+    ) -> None:
+        """Count a request's *cost* against *model_id*'s and the person's spend, and audit it.
+
+        *usage* gives the request's ``input_tokens`` and ``output_tokens``,
+        as a mapping or attributes; *fields*, e.g. the ``node``, go to the
+        audit entry.
+        """
         if self.ledger is not None:
             self.ledger.add(model_id, cost, user=self.user)
+        if self.audit is not None:
+            self.audit(
+                "model_call",
+                model=model_id,
+                status=status,
+                input_tokens=_tokens(usage, "input_tokens"),
+                output_tokens=_tokens(usage, "output_tokens"),
+                cost_usd=cost,
+                **fields,
+            )
 
-    async def ask(self, model_id: str, instructions: str, message: str) -> ModelResult:
+    def decision_context(
+        self, node: str | None = None, cost_cap: float | None = None, provider: str | None = None
+    ) -> DecisionContext:
+        """Return the context a decision run of *node* under *cost_cap* records its model calls in.
+
+        A call is counted and audited as one of the node's own; one to a
+        model the app configures is refused once that model is over its limits.
+        """
+
+        def record(model: str, usage: t.Any, cost: float | None) -> None:
+            self.record(model, cost, usage=usage, node=node, provider=provider)
+            if model in self.entries and self.plan(model)[0] != model:
+                raise ModelRefused(
+                    self.plan(model)[1] or f"{self.label(model)} is over its limits."
+                )
+
+        return DecisionContext(
+            person=self.user,
+            asset=self.asset() if self.asset is not None else None,
+            node=node,
+            cost_cap=cost_cap,
+            record=record,
+        )
+
+    async def ask(
+        self, model_id: str, instructions: str, message: str, node: str | None = None
+    ) -> ModelResult:
         """Ask *model_id*, or the fallback its limits give way to, and return its answer.
 
         Raises :class:`ModelRefused` when every model is over its limits.
@@ -578,11 +638,11 @@ class ModelService:
             result = await agent.run(message, model_settings=settings)
         except BaseException:
             # A failed or cancelled request may still have been billed.
-            self.record(chosen, None)
+            self.record(chosen, None, status="failed", node=node)
             raise
         response = result.response
         cost = response_cost(response)
-        self.record(chosen, cost)
+        self.record(chosen, cost, usage=response.usage, node=node)
         usage = response.usage
         return ModelResult(
             text=str(result.output).strip(),
@@ -610,6 +670,7 @@ def app_service(app: t.Any) -> ModelService:
         identity=app.identity,
         decision_provider=app.decision_provider,
         audit=app._audit,
+        asset=app._audit_asset,
     )
 
 
@@ -896,8 +957,8 @@ class Model(Viewer):
         allow_None=True,
         label="Cost cap per run ($)",
         doc=(
-            "A run estimated to cost more than this many US dollars is refused. Empty: "
-            "no cap. A decision provider the app configures is not capped."
+            "A run estimated to cost more than this many US dollars is refused, and one "
+            "whose model calls pass it stops. Empty: no cap."
         ),
     )
 
@@ -1298,7 +1359,7 @@ class Model(Viewer):
         self._check_cap(service.estimate(model_id, message, instructions))
         self.param.update(running=True, message="")
         try:
-            result = await service.ask(model_id, instructions, message)
+            result = await service.ask(model_id, instructions, message, node=self._node_name())
         except ModelRefused:
             raise
         except Exception as exc:
@@ -1349,17 +1410,16 @@ class Model(Viewer):
         elif plan.model_id is not None and service.plan(plan.model_id)[0] is None:
             raise ModelRefused(service.plan(plan.model_id)[1] or "No model is available.")
         request = DecisionRequest(question, items, rows, plan.model_id, INSTRUCTIONS["decide"])
+        label = provider_label(provider) if provider is not None else None
+        context = service.decision_context(self._node_name(), self.cost_cap, label)
         self.param.update(running=True, message="")
         try:
             if not items:
                 answers = []
             elif provider is not None:
-                answers = await call_provider(provider, request)
-                cost = sum(a.cost for a in answers if a.cost is not None)
-                if plan.model_id is not None and any(a.cost is not None for a in answers):
-                    service.record(plan.model_id, cost)
+                answers = await call_provider(provider, request, context)
             else:
-                answers = await llm_decide(service, plan.model_id, request)
+                answers = await llm_decide(service, plan.model_id, request, context)
         except ModelRefused:
             raise
         except Exception as exc:
@@ -1368,6 +1428,11 @@ class Model(Viewer):
             self.running = False
         costs = [a.cost for a in answers if a.cost is not None]
         cost = sum(costs) if costs else None
+        if context.calls:
+            cost = context.spent
+        elif provider is not None and cost is not None:
+            # A provider that reports costs only on its answers is counted once it is done.
+            service.record(plan.model_id or label, cost, node=context.node, provider=label)
         if self.per_row:
             new = {plan.row_keys[i]: a for i, a in zip(unknown, answers, strict=True)}
             for k, a in new.items():
