@@ -456,6 +456,8 @@ figure from them, so it fills the block and its text is drawn at the size it is 
 ```python
 import io
 
+import panel as pn
+import param
 from matplotlib.figure import Figure
 
 from panel_flowdash.export import Chart

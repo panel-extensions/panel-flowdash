@@ -159,7 +159,8 @@ class ExportContext:
     :attr:`height_in` and :attr:`dpi`, e.g. a Matplotlib figure with
     ``figsize=(ctx.width_in, ctx.height_in), dpi=ctx.dpi``, so the image
     fills its block at the format's resolution and its text is drawn at the
-    size it is read at.
+    size it is read at. :attr:`width`, :attr:`height` and :attr:`dpi` are
+    always set by the time a hook is called.
 
     Attributes
     ----------
@@ -741,7 +742,10 @@ class _Builder:
         self.warnings: list[str] = []
 
     def ctx(self, instance_id: str, block: t.Mapping | None = None) -> ExportContext:
-        width, height = block_size(self.format, self._height(instance_id, block or {}))
+        from panel_flowdash.ui.report_view import block_height
+
+        item = self.items[instance_id]
+        width, height = block_size(self.format, block_height(self.editor, item, block or {}))
         return ExportContext(
             format=self.format,
             max_rows=self.max_rows,
@@ -750,17 +754,6 @@ class _Builder:
             width=width,
             height=height,
         )
-
-    def _height(self, instance_id: str, block: t.Mapping) -> float | None:
-        """Return a node's height in the report, as the report view sizes its block."""
-        from panel_flowdash.ui import tile_layout
-
-        if block.get("height"):
-            return block["height"]
-        if entry := tile_layout.tile_entry(self.editor, instance_id).get("height"):
-            return entry
-        spec = self.editor._component_specs.get(self.items[instance_id]["component_id"])
-        return ((spec.default_size if spec is not None else None) or {}).get("height")
 
     def node(self, instance_id: str, block: t.Mapping | None = None) -> list[Block]:
         from panel_flowdash.agent.preview import output_failures

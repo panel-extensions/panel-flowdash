@@ -481,6 +481,11 @@ class drawn(pn.viewable.Viewer):
         return pn.pane.Markdown("drawn")
 
 
+@register(page=False, component=True, title="Hinted", tags=["view"], default_size={"height": 260})
+class hinted(drawn):
+    """A drawn component whose registration gives its height."""
+
+
 @register(page=False, component=True, title="Old hook", tags=["view"])
 class old_hook(pn.viewable.Viewer):
     """A component whose export hook reads only what the first ExportContext had."""
@@ -501,6 +506,7 @@ nodes:
   tiled: {component: E/drawn, position: [600, 0]}
   plain: {component: E/drawn, position: [900, 0]}
   old: {component: E/old_hook, position: [1200, 0]}
+  hinted: {component: E/hinted, position: [1500, 0]}
 layout:
   tiles:
   - {node: wide}
@@ -508,6 +514,7 @@ layout:
   - {node: tiled, height: 390}
   - {node: plain}
   - {node: old}
+  - {node: hinted}
 report:
   title: Sized
   blocks:
@@ -516,6 +523,7 @@ report:
   - {node: tiled}
   - {node: plain}
   - {node: old}
+  - {node: hinted}
 """
 
 
@@ -523,7 +531,7 @@ class TestBlockSize:
     @pytest.fixture
     def sized(self):
         editor = FlowDash(
-            components={"E/drawn": drawn, "E/old_hook": old_hook},
+            components={"E/drawn": drawn, "E/old_hook": old_hook, "E/hinted": hinted},
             notifications=False,
             history_coalesce=0,
         )
@@ -555,6 +563,7 @@ class TestBlockSize:
         assert seen["wide"] == (width, round(195 * width / 780), dpi)
         assert seen["tiled"] == (width, round(390 * width / 780), dpi)
         assert seen["plain"] == (width, round(BLOCK_HEIGHT * width / 780), dpi)
+        assert seen["hinted"] == (width, round(260 * width / 780), dpi)
         tall = round(3000 * width / 780)
         assert seen["tall"] == (width, min(tall, page) if page else tall, dpi)
 
@@ -568,6 +577,7 @@ class TestBlockSize:
 
         assert "max-width: 860px" in CSS and "padding: 48px 32px 64px" in CSS
         assert "@page { size: A4; margin: 18mm 16mm; }" in CSS
+        assert "main { max-width: none; padding: 0; }" in CSS
 
     def test_a_hook_written_before_the_size_still_exports(self, sized):
         for format in ("html", "pdf", "docx"):

@@ -325,6 +325,17 @@ class ReportContents(JSComponent):
     ]
 
 
+def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
+    """Return the height a node's block is given: its own, else its tile's, else its component's size hint."""
+    if block.get("height"):
+        return int(block["height"])
+    if entry := tile_layout.tile_entry(editor, item["instance_id"]).get("height"):
+        return int(entry)
+    spec = editor._component_specs.get(item["component_id"])
+    height = ((spec.default_size if spec is not None else None) or {}).get("height")
+    return None if height is None else int(height)
+
+
 def _icon(name: str, color: str) -> pn.pane.HTML:
     return pn.pane.HTML(
         f'<span class="fd-report-icon" aria-hidden="true" style="color: {color}">{name}</span>',
@@ -1146,10 +1157,7 @@ class ReportView(Viewer):
             return view, "placeholder"
         if kind == "control":
             return pn.Column(view, margin=0, sizing_mode="stretch_width"), kind
-        spec = editor._component_specs.get(item["component_id"])
-        size = (spec.default_size if spec is not None else None) or {}
-        entry = tile_layout.tile_entry(editor, instance_id).get("height")
-        height = block.get("height") or entry or size.get("height")
+        height = block_height(editor, item, block)
         if kind in ("chart", "table", "data"):
             height = int(height or BLOCK_HEIGHT)
             column = pn.Column(
