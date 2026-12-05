@@ -48,6 +48,7 @@ flowdash serve my_project/ --port 5006
 - [Persist Dashboards](how-to/persist-dashboards.md) - SQLite, JSON folder and in-memory stores for layouts and edges
 - [Dashboard Settings and Refresh](how-to/dashboard-settings.md) - dashboard-wide settings and the shared refresh signal
 - [Serve a Project](how-to/serve-project.md) - the `flowdash serve` CLI
+- [Deploy for Many Users](how-to/deploy-for-many-users.md) - processes per user, sticky-session proxies, shared state and load testing
 - [Embed the Editor](how-to/embed-the-editor.md) - using `FlowDash` programmatically, without the routing
 - [Manage Permissions](how-to/manage-permissions.md) - authentication, sharing and who may administer a dashboard
 
