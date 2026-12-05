@@ -22,6 +22,7 @@ nav = [
     {"Persist Dashboards" = "how-to/persist-dashboards.md"},
     {"Dashboard Settings and Refresh" = "how-to/dashboard-settings.md"},
     {"Serve a Project" = "how-to/serve-project.md"},
+    {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
     {"Add a Project File Section" = "how-to/project-sections.md"},
     {"Node Actions and Provenance" = "how-to/node-actions.md"},
     {"Model Nodes" = "how-to/model-nodes.md"},

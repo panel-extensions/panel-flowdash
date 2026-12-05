@@ -1,0 +1,349 @@
+# Deploy for Many Users
+
+One `flowdash serve` process runs every session on a single Tornado event
+loop: building a dashboard, running its dataflow, serializing models and
+streaming the assistant's answers all share one CPU core. This guide covers
+how many processes to run, how to put them behind a proxy, which state the
+processes share and how to load-test your own project.
+
+---
+
+## How many processes
+
+In a load test of the `energy_transition` example, one process averaged
+about 70% of a core at 5 concurrently active users and about 90% from 10
+users on; beyond that every latency grew roughly linearly with the number of
+users:
+
+| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
+|---|---|---|---|---|---|
+| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
+| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
+| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
+| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
+
+CPU is the mean over the run. The Ask turn used a scripted model holding 2 s
+of model time and answering in text, so the rest is time spent waiting for
+the loop. Three processes sharing one project
+directory and one SQLite store served 25 users with no errors and no code
+changes.
+
+Plan on **one process per 5 to 8 active users**, and at most one process per
+CPU core. "Active" means people clicking, filtering or asking at the same
+time, not everyone with a tab open. Components that do heavy work on the
+event loop (large in-memory datasets, slow queries) lower that number, so
+measure your own project (see [Load-test your project](#load-test-your-project)).
+
+---
+
+## Run several processes
+
+A Bokeh session lives in the process that created it, and the browser keeps a
+websocket open to it. There are two ways to run several processes.
+
+### `--num-procs`
+
+`flowdash serve` accepts Panel's server options, including `--num-procs`:
+
+```bash
+flowdash serve my_project/ --num-procs 4 --port 5006
+```
+
+The command builds the app once and forks that many workers, which share the
+listening socket. It is the least setup, but:
+
+- The operating system hands each connection to any worker, so a page request
+  and its websocket can land in different workers. Bokeh then builds the
+  session a second time in the worker that got the websocket, and the first
+  copy is discarded unused. Pages still work, but some page loads cost twice
+  the CPU.
+- It needs `fork`, so it does not run on Windows. Leave out `--dev` and
+  `--autoreload`: FlowDash still forks with them, but reloading is meant for
+  a single development process.
+- All workers run on one machine and restart together.
+
+### Separate processes behind a sticky-session proxy
+
+Start one `flowdash serve` per port, all on the same project directory:
+
+```bash
+for port in 5101 5102 5103 5104; do
+  flowdash serve my_project/ --port $port \
+    --allow-websocket-origin dashboards.example.com \
+    --use-xheaders &
+done
+```
+
+and put a reverse proxy in front that keeps each browser on one process. The
+proxy must pass websocket upgrades through, and it must route a browser's page
+request and its websocket to the same process, so use a sticky cookie or a
+hash of the client address rather than round robin or least-connections.
+
+With nginx, `ip_hash` keeps a client address on one process:
+
+```nginx
+upstream flowdash {
+    ip_hash;
+    server 127.0.0.1:5101;
+    server 127.0.0.1:5102;
+    server 127.0.0.1:5103;
+    server 127.0.0.1:5104;
+}
+
+server {
+    listen 443 ssl;
+    server_name dashboards.example.com;
+    # ssl_certificate ...
+
+    location / {
+        proxy_pass http://flowdash;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_set_header Host $host:$server_port;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 1h;
+        proxy_buffering off;
+    }
+}
+```
+
+`ip_hash` sends everyone behind one NAT or corporate proxy to the same
+process. If most users share an address, use a cookie instead, for example
+nginx Plus's `sticky cookie`. A `hash $cookie_<name> consistent;` on a cookie
+your login sets only spreads signed-in users: everyone without the cookie
+hashes to the same process, so use it only when sign-in is required.
+
+With Traefik, a sticky cookie on the service does the same (file provider):
+
+```yaml
+http:
+  routers:
+    flowdash:
+      rule: Host(`dashboards.example.com`)
+      service: flowdash
+      tls: {}
+  services:
+    flowdash:
+      loadBalancer:
+        sticky:
+          cookie:
+            name: flowdash_worker
+            secure: true
+            httpOnly: true
+        servers:
+          - url: http://127.0.0.1:5101
+          - url: http://127.0.0.1:5102
+          - url: http://127.0.0.1:5103
+          - url: http://127.0.0.1:5104
+```
+
+Traefik passes websockets through without extra settings. With Docker or
+Kubernetes labels the same options are
+`traefik.http.services.flowdash.loadbalancer.sticky.cookie.name=flowdash_worker`.
+
+Behind any proxy:
+
+- Pass `--allow-websocket-origin` with the public host name, or the browser's
+  websocket is refused.
+- Pass `--use-xheaders` so the server sees the client's address and scheme.
+- Without sign-in, the admin view only opens from the server's own machine.
+  It checks the address of the connection itself, which `--use-xheaders`
+  does not change, so behind a proxy list the proxy in `trusted_proxies` in
+  the project's `__init__.py`. FlowDash then reads the client's address from
+  `X-Forwarded-For`, which the proxy must set (the nginx example does, and
+  Traefik does by default).
+- Serve under a path with `--prefix /dashboards` and proxy that path.
+- With OAuth, give every process the same `--cookie-secret` and
+  `--oauth-encryption-key`, so a cookie one process set is valid in the others.
+
+---
+
+## What the processes share
+
+Everything FlowDash persists lives in the project directory or a store, so
+processes that share both see the same dashboards, settings, spend and audit
+log. What stays in a process is the live session: its widgets, dataflow
+results, assistant conversation in progress and caches.
+
+| State | Where | Shared across processes |
+|---|---|---|
+| Dashboards, chats, reports, edit history | Asset store (`assets.db` by default) | Yes; see below |
+| Spend, usage and admin actions | `.flowdash/usage.json` | Yes, each change is written under a file lock (`usage.json.lock`), so spend limits count every process's runs |
+| Dashboard opens ("last opened") | `.flowdash/usage.json` | Yes, but each process writes them at most once a minute |
+| Audit log | `.flowdash/audit.jsonl` | Yes, every process appends to the file, and the admin view reads the file |
+| Permissions, component settings, MCP servers, admins | `flowdash.yaml` | Yes, read again when the file changes |
+| Models, spend limits, theme and other project file sections | `flowdash.yaml` | Read once per process, see below |
+| Encrypted secrets | `flowdash.yaml`, key from `FLOWDASH_SECRET_KEY` | Yes, when every process has the same key |
+| Sessions, running agent turns, MCP connections | Process memory | No |
+
+**Asset store.** The default SQLite store opens its own connections in each
+process, also in workers forked by `--num-procs`, and uses WAL mode, so
+several processes on one machine can share it. Every save checks the
+dashboard's revision, so two people saving the same dashboard from different
+processes get a "changed in another session" refusal instead of one losing
+the other's edit (see [Concurrent edits](persist-dashboards.md#concurrent-edits)).
+`JSONFolderAssetStore` is safe across processes too, as long as the file system
+supports advisory locks. SQLite needs a local disk: do not put `assets.db` on
+a network share, and do not share it between machines. FlowDash has no
+Postgres store; to spread processes over several machines, implement
+`BaseAssetStore` on a shared database, or use `JSONFolderAssetStore` on a
+shared file system with working locks, and set it as `store` in the project's
+`__init__.py` (see [Persist Dashboards](persist-dashboards.md)).
+
+**Project file settings.** The admin view writes `flowdash.yaml` atomically.
+Permissions, component settings, the MCP servers and the list of admins are
+read from the file again when it changes, so every process applies a change
+at once. The other sections, notably the models and spend limits under `ai`
+and the theme, are read once per process: a change saved in the admin view
+applies to the process that saved it, and the others pick it up when they
+restart. Restart the processes after changing models, limits or the look.
+
+**Secrets.** Give every process the same `FLOWDASH_SECRET_KEY` (several
+comma-separated keys while you rotate: the first encrypts, all decrypt). With
+sign-in, FlowDash refuses to store new secrets without it, because the OS
+keyring and the `~/.config/flowdash/secret.key` fallback belong to the
+server's account on one machine. Environment variables a secret references
+(`${OPENROUTER_API_KEY}`) and the MCP allowlists (`FLOWDASH_MCP_STDIO_COMMANDS`,
+`FLOWDASH_MCP_STDIO_ENV`, `FLOWDASH_MCP_SECRET_ENV_VARS`) must be set for every
+process.
+
+**MCP servers.** Each process connects to the MCP servers itself when an
+assistant run uses them, and a `stdio` server runs as a subprocess of the
+process that started it. Count those subprocesses when you size a machine.
+
+**The admin link.** A project without admins prints a one-time admin link at
+start. Each process makes its own token, so with several processes the link
+only works when the proxy sends you to the process that printed it, and
+`--num-procs` prints one link per worker. Name the admins in
+`general.admins` in `flowdash.yaml` (or `admin_groups` with sign-in) before
+scaling out, or claim the admin role with a single process first. Setting
+the same `FLOWDASH_ADMIN_TOKEN` for every process gives them one link, but
+that link then works once in each process and again after every restart, so
+set it only for the first start and remove it once you have claimed the
+admin role.
+
+---
+
+## Memory
+
+Memory is rarely the limit for FlowDash itself: in the load test a process
+started at about 0.5 GB and grew by about 40 MB per session, reaching 1.5 GB
+with 25 sessions. Your components' data adds to that per process, and data a
+component copies per session adds per session: a project that loads a large
+dataset into memory holds it once in every process, so it may run out of
+memory before it runs out of cores.
+
+A session stays in memory after its tab closes until Bokeh discards it, and a
+session whose websocket has not connected within the unused-session lifetime
+(15 s by default) is scheduled for discard. If a heavily loaded process
+stalls for longer than that, sessions are discarded before they connect.
+Adding processes is the fix; `--unused-session-lifetime` (milliseconds) is a
+stopgap:
+
+```bash
+flowdash serve my_project/ --unused-session-lifetime 60000 --check-unused-sessions 10000
+```
+
+---
+
+## Load-test your project
+
+Measure with your own dashboards before choosing a process count. A test that
+reproduces what people do needs three things.
+
+**A model that costs nothing.** Replace every pydantic-ai model with a
+scripted `FunctionModel` that waits a fixed time per request and answers in
+text, so no provider is called. It answers without calling tools, so it
+measures the load of the chat and its streaming, not of the tool calls and
+dashboard edits a real turn makes. It handles both streamed requests (the
+assistant) and plain ones (Model nodes). Start the server from a script that
+patches model resolution first:
+
+```python
+# serve_scripted.py
+import asyncio
+import sys
+
+import pydantic_ai.models as models
+from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.models.function import FunctionModel
+
+MODEL_TIME = 2.0  # seconds of model time per request
+ANSWER = "This is a scripted answer."
+
+async def respond(messages, info):
+    await asyncio.sleep(MODEL_TIME)
+    return ModelResponse(parts=[TextPart(ANSWER)])
+
+async def stream(messages, info):
+    await asyncio.sleep(MODEL_TIME)
+    for word in ANSWER.split():
+        yield word + " "
+
+scripted = FunctionModel(respond, stream_function=stream, model_name="scripted")
+models.infer_model = lambda model, *args, **kwargs: (
+    model if isinstance(model, models.Model) else scripted
+)
+
+from panel_flowdash.command import main  # noqa: E402
+
+main(["serve", *sys.argv[1:]])
+```
+
+```bash
+OPENAI_API_KEY=dummy python serve_scripted.py my_project/ --port 5101 \
+  --agent-model openai:scripted
+```
+
+**Many browsers.** Drive headless Chromium with Playwright, one browser
+context per simulated user, started a fraction of a second apart, each running
+the steps people take: open a dashboard, change filters, open the report, ask
+a question. Time each step from the action to the text that shows it is done:
+
+```python
+import asyncio
+import time
+
+from playwright.async_api import async_playwright
+
+URL = "http://localhost:5101/dash/<dashboard-id>"
+
+async def user(browser, results):
+    context = await browser.new_context(viewport={"width": 1400, "height": 900})
+    page = await context.new_page()
+    start = time.perf_counter()
+    await page.goto(URL)
+    await page.get_by_text("<text in a tile>").first.wait_for(timeout=180_000)
+    results.append(time.perf_counter() - start)
+    # ... change a filter, wait for the tile's new text, ask a question ...
+    await context.close()
+
+async def main(n):
+    results = []
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        tasks = []
+        for _ in range(n):
+            tasks.append(asyncio.create_task(user(browser, results)))
+            await asyncio.sleep(0.2)
+        await asyncio.gather(*tasks)
+        await browser.close()
+    results.sort()
+    print(f"{n} users: first render p50 {results[n // 2]:.1f} s, max {results[-1]:.1f} s")
+
+asyncio.run(main(10))
+```
+
+Run one unmeasured session first so imports and caches are warm, and use
+several browsers (about 8 contexts each) for more than a dozen users so the
+load generator is not the bottleneck; run it on another machine if you can.
+
+**The server's side.** Record the server process's CPU and memory while the
+test runs (for example with `psutil`, sampled once a second). A process near
+100% of one core is saturated, and latency then grows with every added user.
+Run 1, 5, 10 and 25 users against one process, then the largest count against
+several processes behind your proxy, and pick the process count where the
+95th percentile of the steps people care about stays acceptable.
