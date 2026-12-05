@@ -35,7 +35,7 @@ from .exploration import ExplorationOps
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
-from .models import agent_model_choice
+from .models import agent_model_choice, model_id_of, same_model
 from .ops import OperationError, read_revision
 from .starters import StarterQuestions
 from .tools import ARTIFACT_KIND, AgentEditLock, FlowDashDeps, approval_policy
@@ -134,15 +134,29 @@ class AgentSession:
         # The models' limits, fallbacks and settings, by id, and where their spend is counted.
         self.entries = {entry.id: entry for entry in entries}
         self.ledger = ledger
-        self._choices = {
-            choice.id: choice
-            for choice in [*(models or ()), *(explore_models or ())]
-            if isinstance(choice, ModelChoice)
-        }
+        # The models no entry matched, each warned about once.
+        self._unmatched: set[str | None] = set()
+        offered = [*(models or ()), *(explore_models or ()), explore_model]
+        self._choices: dict[str, ModelChoice] = {}
+        # Every choice is kept for matching a runner's model, e.g. the Explore agent's own
+        # model object named by the same id as the assistant's.
+        self._targets: list[ModelChoice] = []
+        for choice in offered:
+            if isinstance(choice, ModelChoice):
+                self._choices.setdefault(choice.id, choice)
+                self._targets.append(choice)
         if agent_factory is not None and (default := self.model_id(model)) is not None:
             self._built["assistant", default] = agent
-        # Explore starts on the first model offered to it, else on the assistant's.
-        explore_default = explore_models[0].id if explore_models else self.model_id(model)
+        # Explore starts on the first model offered to it, else on its agent's own, else on the assistant's.
+        explore_default = (
+            explore_models[0].id
+            if explore_models
+            else explore_model.id
+            if isinstance(explore_model, ModelChoice)
+            else self.model_id(model)
+        )
+        #: The model each surface runs until one is picked, e.g. before its composer is shown.
+        self.defaults = {"assistant": self.model_id(model), "explore": explore_default}
         if explore_agent_factory is not None and explore_agent is not None and explore_default:
             self._built["explore", explore_default] = explore_agent
         self.ops = LiveDashboardOps(app)
@@ -395,10 +409,29 @@ class AgentSession:
         """Return the id of the offered model a runner's ``model`` is, or None."""
         if target is None:
             return None
-        for choice in self._choices.values():
+        for choice in self._targets:
             if choice.target is target or choice.target == target or choice.id == target:
                 return choice.id
-        return target if isinstance(target, str) else None
+        if isinstance(target, str):
+            return target
+        # A model object no choice holds, e.g. one a ready-made agent runs, is its
+        # configured entry if it runs that model.
+        own = model_id_of(target)
+        if own is None:
+            matched = None
+        elif own in self.entries:
+            matched = own
+        else:
+            matched = next((key for key in self.entries if same_model(key, own)), None)
+        if matched is None and self.entries and own not in self._unmatched:
+            # Its spend can't be counted against any model's limit, so the operator is told once.
+            self._unmatched.add(own)
+            logger.warning(
+                "The model %s matches no configured model, so its spend is not counted "
+                "against any limit",
+                own or type(target).__name__,
+            )
+        return matched
 
     def plan_request(self, target: t.Any) -> tuple[str | None, dict[str, t.Any], str | None]:
         """Return the model id a request picked as *target* runs with, its run arguments and a note.
@@ -434,6 +467,17 @@ class AgentSession:
         if entry is not None and entry.settings:
             kwargs["model_settings"] = {**(self.app.agent_model_settings or {}), **entry.settings}
         return chosen, kwargs, note
+
+    def running_model(self, surface: str, agent: t.Any) -> t.Any:
+        """Return the model *surface*'s *agent* runs on when none was picked, e.g. before its composer is shown.
+
+        An agent the host's factory built is named by the model it was built
+        on; a ready-made one runs its own model.
+        """
+        for (built_surface, model_id), built in self._built.items():
+            if built_surface == surface and built is agent:
+                return model_id
+        return getattr(agent, "model", None) or self.defaults.get(surface)
 
     def factory_agent(self, surface: str, model_id: str | None, target: t.Any) -> Agent | None:
         """Return the agent the host's factory for *surface* builds on model *model_id*, or None.
@@ -845,7 +889,10 @@ class _SessionRunner(AgentRunner):
             base_caps = list(self.run_kwargs.get("capabilities") or ())
             caller_caps = list(kwargs.get("capabilities") or ())
             kwargs = {**kwargs, "capabilities": [*base_caps, *caller_caps, *extra_caps]}
-        model_id, model_kwargs, note = self._session.plan_request(kwargs.get("model", self.model))
+        target = kwargs.get("model", self.model)
+        if target is None:
+            target = self._session.running_model(self._surface, self.agent)
+        model_id, model_kwargs, note = self._session.plan_request(target)
         if note:
             self._session.app._notify("warning" if model_id else "error", note, duration=8000)
         if model_id is None and note:

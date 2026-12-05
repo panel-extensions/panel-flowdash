@@ -14,7 +14,9 @@ dashboard. Its built-in parameters include `description`, a sentence or two on
 what the dashboard shows (empty by default); `refresh_period`, the number of
 seconds between automatic refreshes (the default of 0 turns automatic refreshing
 off); and `viewers_can_inspect`, which opens output inspection to people who may
-only view the dashboard (see [Inspecting outputs](embed-the-editor.md#inspecting-outputs)).
+only view the dashboard (see [Inspecting outputs](embed-the-editor.md#inspecting-outputs)). `viewers_run_models` (off by default) lets them generate
+and regenerate the answers of its [Model nodes](model-nodes.md), which
+otherwise only editors run.
 
 Two more control how tiles look in view mode. `tile_cards` (on by default) draws
 each tile as a framed card; turn it off to render tiles as the components' own
@@ -61,7 +63,8 @@ section. A list on the left switches between its sections:
   (`header_layout`), **Controls** (`controls_position`), **Preview values on the
   canvas** (`node_previews`), **Frame tiles** and **Show tile titles** (`tile_cards`
   and `tile_titles`), any
-  [settings of your own](#add-your-own-settings), and **Viewers can inspect
+  [settings of your own](#add-your-own-settings), **Viewers can run model
+  nodes** (`viewers_run_models`), and **Viewers can inspect
   outputs**, which is only offered when the editor has `inspect_outputs` on. Only
   people who may administer the dashboard can rename it; for everyone else, and
   for a standalone `FlowDash`, the name is read-only.

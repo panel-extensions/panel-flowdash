@@ -11,6 +11,11 @@ and runs offline; the data ships with it.
 flowdash serve examples/energy_transition
 ```
 
+The dashboards need no model. The assistant and Ask use OpenRouter, as the
+project's `flowdash.yaml` configures, so for them install
+`pip install "panel-flowdash[agent]" "pydantic-ai-slim[openrouter]"` and set
+`OPENROUTER_API_KEY` before serving.
+
 ![Global Overview with KPIs, a world map and a ranking driven by the Year and Metric controls](../assets/images/energy-transition-overview.png)
 
 The launcher lists three dashboards, imported into the project's store on first

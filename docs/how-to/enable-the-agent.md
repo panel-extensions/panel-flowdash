@@ -77,8 +77,7 @@ agent_models = [
 The default is `agent_model` (or `FLOWDASH_AGENT_MODEL`), which is offered first if it
 is not in the list, and otherwise the first model listed. Each id is offered once. With a
 single model, whether configured or the model of an `agent` you pass in, the chat
-names it in the picker's place, with its full id as a tooltip (panel-agents after
-0.1.0b11; earlier versions show nothing). An `agent` you pass in keeps running its own
+names it in the picker's place, with its full id as a tooltip. An `agent` you pass in keeps running its own
 model, and the chat shows the label of a single model listed in `agent_models`, or of
 `agent_model` when that is the agent's model. `flowdash serve` refuses to
 start when an entry is not a model, naming the entry. A switch applies from the next request and never to one
@@ -86,7 +85,10 @@ that is running, each person's pick is their own, and the browser remembers it f
 their next visit while that model is still offered. A model whose provider package or
 API key is missing is listed disabled, with the reason under its name, and a model's
 description shows under its name too; keys are never shown. People who do not get the
-assistant (see `agent_authorize`) see no picker. Each request records the model that answered, so the usage line under an
+assistant (see `agent_authorize`) see no picker. The menus in the assistant's drawer,
+the Explore view and Ask tag the project's default model, and give admins a **Manage
+models in Admin** entry that opens Admin, AI, so an admin gets the menu even with a
+single model. Each request records the model that answered, so the usage line under an
 answer and its Details show it.
 
 ---

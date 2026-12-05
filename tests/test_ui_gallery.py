@@ -317,6 +317,7 @@ class TestFilters:
             "Data/FilterBySelection",
             "Text/Markdown",
             "Text/Heading",
+            "Models/Model",
         }
         assert gallery.accepts_menu.label == "Accepts DataFrame"
         gallery._on_accepts(gallery.accepts_menu.items[0])

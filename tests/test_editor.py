@@ -4160,6 +4160,7 @@ class TestDashboardSettings:
             "tile_cards": True,
             "tile_titles": False,
             "viewers_can_inspect": False,
+            "viewers_run_models": False,
         }
 
     async def test_rejected_value_falls_back_to_the_default(self, editor, caplog):
@@ -4198,6 +4199,7 @@ class TestDashboardSettings:
             "tile_cards": True,
             "tile_titles": False,
             "viewers_can_inspect": False,
+            "viewers_run_models": False,
             "accent": "red",
             "density": 1,
         }
@@ -4232,6 +4234,7 @@ class TestDashboardSettings:
             "tile_cards": True,
             "tile_titles": False,
             "viewers_can_inspect": False,
+            "viewers_run_models": False,
         }
         other = FlowDash(COMPONENTS, notifications=False)
         other.import_dashboard(data)
@@ -4267,6 +4270,7 @@ class TestSettingsForm:
             "node_previews",
             "tile_cards",
             "tile_titles",
+            "viewers_run_models",
             "accent",
             "density",
         }

@@ -85,6 +85,17 @@ class DashboardSettings(param.Parameterized):
         heading. Only applies while ``tile_cards`` is on.""",
     )
 
+    viewers_run_models = param.Boolean(
+        default=False,
+        label="Viewers can run model nodes",
+        doc="""
+        Whether people who may only view the dashboard can generate and
+        regenerate its Model nodes' answers, spending on the configured
+        models under their own limits. Without it they see the stored
+        answers, marked stale when the data changed, and only editors run
+        the nodes.""",
+    )
+
     viewers_can_inspect = param.Boolean(
         default=False,
         label="Viewers can inspect outputs",

@@ -376,7 +376,7 @@ that kind:
 | --- | --- | --- |
 | `heading` | `level` (1, 2 or 3) | A heading that starts a section. |
 | `text` | | Markdown prose, see below for live values. |
-| `node` | `show` (`view` or `table`), `caption`, `height` (pixels) | The node's live output, as its tile shows it, or its first output as a table. |
+| `node` | `show` (`view` or `table`), `caption`, `height` (pixels, shown at least 120 tall) | The node's live output, as its tile shows it, or its first output as a table. Without `height` the block follows its tile's height; editors set it by dragging the block's bottom edge in the Report view, and **Reset height** removes it. |
 | `group` | | A section: the group's label, then its shown nodes in the order of their tiles. It follows the group as nodes join or leave it. |
 | `turn` | | A question the report asks: the turn's question, then the nodes it made; a `pending` turn is a question not answered yet. |
 
