@@ -79,6 +79,14 @@ _TILE_CSS = """
 :host(.flowdash-tile-stale) {
   position: relative;
 }
+/* Behind a closed gate: neither the red of a failure nor the amber of stale. */
+:host(.flowdash-tile-skipped) {
+  outline: 1.5px dashed var(--mui-palette-text-secondary, #666);
+  outline-offset: -1.5px;
+  background-image: repeating-linear-gradient(
+    135deg, transparent 0 8px,
+    color-mix(in srgb, var(--mui-palette-text-secondary, #666) 9%, transparent) 8px 9px);
+}
 /* The room the notes floating in an untitled tile's corner take, which a compact view,
    e.g. a KPI, keeps free beside its first line. */
 :host(.flowdash-tile-notes-float.flowdash-tile-noted) {
@@ -127,6 +135,7 @@ _STATUS = {
     "failed": ("Failed", "error"),
     "waiting": ("Waiting", "warning"),
     "pending": ("Updating", "info"),
+    "skipped": ("Skipped", "secondary"),
 }
 
 # The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
@@ -521,12 +530,23 @@ class Tile(pn.Column):
         self.inspect_button.visible = inspect
         self._sync_menu()
 
-    def set_status(self, status: str | None):
-        """Show the 'failed', 'waiting' or 'pending' chip, or none."""
+    def set_status(self, status: str | None, detail: str | None = None):
+        """Show the 'failed', 'waiting', 'pending' or 'skipped' chip, or none.
+
+        A skipped tile's chip reads *detail*, the gate's reason, and the tile
+        is drawn dashed and hatched.
+        """
+        classes = [c for c in self.css_classes if c != "flowdash-tile-skipped"]
+        if status == "skipped":
+            classes.append("flowdash-tile-skipped")
+        if classes != self.css_classes:
+            self.css_classes = classes
         if status is None:
             self.status.visible = False
             return
         label, color = _STATUS[status]
+        if status == "skipped" and detail:
+            label = detail
         self.status.param.update(object=label, sx=status_chip_sx(color), visible=True)
 
     def set_stale(self, stale: str | None):

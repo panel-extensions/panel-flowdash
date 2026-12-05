@@ -3609,9 +3609,8 @@ class FlowDash(Viewer):
         self._offer_overlay_actions(instance_id, view)
 
         state = self._dataflow_graph.get_state(instance_id)
-        failures = (
-            self._dataflow_graph.get_failures(instance_id) if self.propagate_failures else None
-        )
+        holder = self._dataflow_graph.get_failures(instance_id)
+        failures = holder if self.propagate_failures else None
         inputs = [p.name for p in (spec.inputs if spec else []) if state and p.name in state.param]
         pending = self._pending.node(instance_id)
 
@@ -3621,6 +3620,8 @@ class FlowDash(Viewer):
                 tile.set_status(None)
             elif failures is not None and failures.failed:
                 tile.set_status("failed")
+            elif holder is not None and holder.skipped:
+                tile.set_status("skipped", str(next(iter(holder.skipped.values()))))
             elif spec is not None and state is not None and missing_inputs(state, spec.inputs):
                 tile.set_status("waiting")
             elif pending.message is not None:
@@ -3633,9 +3634,9 @@ class FlowDash(Viewer):
         if inputs:
             watcher = state.param.watch(update_status, inputs)
             wiring.append(partial(state.param.unwatch, watcher))
-        if failures is not None:
-            watcher = failures.param.watch(update_status, "failed")
-            wiring.append(partial(failures.param.unwatch, watcher))
+        if holder is not None:
+            watcher = holder.param.watch(update_status, ["failed", "skipped"])
+            wiring.append(partial(holder.param.unwatch, watcher))
         watcher = pending.param.watch(update_status, "message")
         wiring.append(partial(pending.param.unwatch, watcher))
         return tile

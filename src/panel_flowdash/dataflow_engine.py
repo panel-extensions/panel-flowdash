@@ -17,6 +17,14 @@ are held and delivered together once every node upstream of it in the pass has
 run, in topological order, so a node runs once per pass and never sees a mix
 of new and old inputs.
 
+A :class:`Skipped` value, such as a closed gate publishes, is never delivered:
+the input keeps its last value and the node records the skip in its
+:class:`InputFailures`. While any input of a node is skipped, the node does
+not run: values reaching its other inputs are held, and delivered together
+once the skipped input receives a value again. Every edge leaving a skipped
+node carries a :class:`Skipped` of its own, so a whole branch behind a closed
+gate stays unevaluated.
+
 With ``propagate_failures`` a failure is carried along the edge instead, as a
 ``param.ReactiveError`` value. An input that handles failures receives it on
 its port; any other input keeps its last good value, records the failure in the
@@ -53,7 +61,7 @@ from panel_flowdash.transforms import (
     apply_transform,
     parse_transform,
 )
-from panel_flowdash.util import is_failure
+from panel_flowdash.util import Skipped, is_failure, is_skipped
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT, error_text, is_restricted
 
 logger = logging.getLogger("panel_flowdash")
@@ -81,7 +89,7 @@ class Edge:
     ``stages[0]`` is the source port, as forwarded by its relay, and
     ``stages[i]`` is the value after ``i`` steps. ``expr`` is what the target
     receives, which is ``stages[-1]`` unless failures propagate, when
-    ``carried`` replaces it with the source node's failure.
+    ``carried`` replaces it with the source node's failure, or its skip.
     """
 
     steps: list[Transform]
@@ -142,6 +150,13 @@ class InputFailures(param.Parameterized):
         doc="""
         Failures that reached inputs which do not handle them, by input port.
         Replaced, never mutated, so a watcher sees every change.""",
+    )
+
+    skipped = param.Dict(
+        default={},
+        doc="""
+        The :class:`Skipped` values holding inputs of the node, by input port:
+        while it has any, the node does not run. Replaced, never mutated.""",
     )
 
 
@@ -328,6 +343,8 @@ class DataflowGraph:
         self._deferred: dict[tuple[str, str], None] = {}
         self._drain_scheduled = False
         self._failures: dict[str, InputFailures] = {}
+        # Values that reached a skipped node, by node and port, delivered once it is not.
+        self._held: dict[str, dict[str, Any]] = {}
         # Values set on unconnected inputs, by node and port, see `set_literal`.
         self._literals: dict[str, dict[str, Any]] = {}
         self.propagate_failures = propagate_failures
@@ -375,6 +392,8 @@ class DataflowGraph:
             if target_id == instance_id:
                 continue
             self._set_failure(target_id, target_port, None)
+            if not self._incoming(target_id, target_port):
+                self._unskip(target_id, target_port)
             if self._is_list_input(target_id, target_port):
                 self._bind_input(target_id, target_port)
             elif target_port in self._literals.get(target_id, {}):
@@ -386,6 +405,7 @@ class DataflowGraph:
 
         state = self._nodes.pop(instance_id, None)
         self._failures.pop(instance_id, None)
+        self._held.pop(instance_id, None)
         self._literals.pop(instance_id, None)
         self._config_states.pop(instance_id, None)
         self._node_specs.pop(instance_id, None)
@@ -424,7 +444,7 @@ class DataflowGraph:
 
     def _check_target_value(self, target_id: str, target_port: str, value):
         """Raise if the target state or the component behind it would reject *value*."""
-        if value is None or is_failure(value):
+        if value is None or is_failure(value) or is_skipped(value):
             return
         self._nodes[target_id].param[target_port]._validate(value)
         port = self._input_port(target_id, target_port)
@@ -603,11 +623,66 @@ class DataflowGraph:
                     for port, value in values.items()
                     if self._incoming(node_id, port) or self._is_list_input(node_id, port)
                 }
+                values = self._unless_skipped(node_id, values)
                 if values:
                     # Syncing keeps the inputs bound to their edges, as when
                     # param resolves the references itself.
                     with param.parameterized._syncing(state, values):
                         state.param.update(values)
+
+    def _skip(self, node_id: str, port: str, skipped: Skipped):
+        """Hold the input *port* of a node on its last value because a gate closed it."""
+        pending = getattr(self._pass, "pending", None)
+        if pending and node_id in pending:
+            pending[node_id].pop(port, None)
+        holder = self._failures.get(node_id)
+        if holder is not None and holder.skipped.get(port) != skipped:
+            holder.skipped = {**holder.skipped, port: skipped}
+
+    def _unskip(self, node_id: str, port: str):
+        """Release an input no gate holds any more, e.g. once its edge is removed."""
+        holder = self._failures.get(node_id)
+        if holder is None or port not in holder.skipped:
+            return
+        remaining = {p: s for p, s in holder.skipped.items() if p != port}
+        if not remaining:
+            held = self._held.pop(node_id, {})
+            state = self._nodes.get(node_id)
+            if held and state is not None:
+                with param.parameterized._syncing(state, held):
+                    state.param.update(held)
+        holder.skipped = remaining
+
+    def _unless_skipped(self, node_id: str, values: dict[str, Any]) -> dict[str, Any]:
+        """Return the values a node is given now: none while an input stays skipped.
+
+        Values for the skipped inputs reopen them; once none is skipped any
+        more, the values held meanwhile are given along with them and the
+        node's skip is cleared after it ran, so its consumers receive its new
+        outputs rather than the ones it held.
+        """
+        holder = self._failures.get(node_id)
+        if holder is None or not holder.skipped:
+            return values
+        remaining = {p: s for p, s in holder.skipped.items() if p not in values}
+        if remaining:
+            self._held.setdefault(node_id, {}).update(values)
+            if len(remaining) != len(holder.skipped):
+                holder.skipped = remaining
+            return {}
+        values = {**self._held.pop(node_id, {}), **values}
+        state = self._nodes[node_id]
+        with param.parameterized._syncing(state, values):
+            state.param.update(values)
+        holder.skipped = {}
+        return {}
+
+    def skipped(self, instance_id: str) -> Skipped | None:
+        """Return why a node is skipped, None when it is not."""
+        holder = self._failures.get(instance_id)
+        if holder is None or not holder.skipped:
+            return None
+        return next(iter(holder.skipped.values()))
 
     def _downstream_of(self, nodes) -> set[str]:
         """Return every node strictly downstream of any of *nodes*."""
@@ -732,9 +807,11 @@ class DataflowGraph:
         for step in steps:
             stage = stage.rx.pipe(self._run_step, step, key)
             stages.append(stage)
-        carried = None
+        holder = self._failures[key[0]]
         if self.propagate_failures:
-            carried = stage.rx.pipe(self._carry_failure, self._failures[key[0]].param.failed)
+            carried = stage.rx.pipe(self._carry_failure, holder.param.failed, holder.param.skipped)
+        else:
+            carried = stage.rx.pipe(self._carry_skip, holder.param.skipped)
         return Edge(steps, stages, carried, source=(key[0], key[1]))
 
     def _run_step(self, value, step: Transform, key: EdgeKey):
@@ -749,13 +826,21 @@ class DataflowGraph:
             raise param.Skip from exc
 
     @staticmethod
-    def _carry_failure(value, failed: dict[str, InputFailure]):
+    def _carry_failure(value, failed: dict[str, InputFailure], skipped: dict[str, Skipped]):
         """Replace *value* with the node's failure while one of its inputs holds one.
 
         The node presents stale data for as long as an input is failed, and every
-        output is derived from its inputs, so no output can be trusted.
+        output is derived from its inputs, so no output can be trusted. A
+        skipped node passes its skip on instead.
         """
-        return next(iter(failed.values())).error if failed else value
+        if failed:
+            return next(iter(failed.values())).error
+        return DataflowGraph._carry_skip(value, skipped)
+
+    @staticmethod
+    def _carry_skip(value, skipped: dict[str, Skipped]):
+        """Replace *value* with the node's skip while a gate holds one of its inputs."""
+        return next(iter(skipped.values())) if skipped else value
 
     @staticmethod
     def _parse(transform) -> tuple[list[Transform], str | None]:
@@ -796,8 +881,20 @@ class DataflowGraph:
                 ((key, v) for key, v in zip(keys, values, strict=True) if is_failure(v)),
                 None,
             )
-            value = [v for v in values if v is not None] if is_list else values[0]
+            if is_list:
+                present = [v for v in values if v is not None]
+                value = [v for v in present if not is_skipped(v)]
+                # A list input is skipped only when every member is: one open
+                # branch is enough, which is how "Any of" gives OR.
+                if present and not value and failure is None:
+                    self._skip(target_id, target_port, present[0])
+                    raise param.Skip
+            else:
+                value = values[0]
             if failure is None and initial and value is None:
+                raise param.Skip
+            if is_skipped(value):
+                self._skip(target_id, target_port, value)
                 raise param.Skip
             # A failure travels down a chain like any value, so it is deferred too.
             if self._defer_binding(target_id, target_port, error_source):
@@ -814,6 +911,8 @@ class DataflowGraph:
                 self._set_failure(target_id, target_port, None)
             pending = None if binding else getattr(self._pass, "pending", None)
             if pending is None:
+                if self._unless_skipped_now(target_id, target_port, value):
+                    raise param.Skip
                 return value
             pending.setdefault(target_id, {})[target_port] = value
             raise param.Skip
@@ -829,6 +928,25 @@ class DataflowGraph:
             setattr(target, target_port, param.bind(_guard, *exprs, **options))
         finally:
             binding.clear()
+
+    def _unless_skipped_now(self, target_id: str, target_port: str, value) -> bool:
+        """Outside a pass, hold *value* if the node stays skipped; return whether it was held."""
+        holder = self._failures.get(target_id)
+        if holder is None or not holder.skipped:
+            return False
+        remaining = {p: s for p, s in holder.skipped.items() if p != target_port}
+        if remaining:
+            self._held.setdefault(target_id, {})[target_port] = value
+            holder.skipped = remaining
+            return True
+        held = self._held.pop(target_id, {})
+        held.pop(target_port, None)
+        if held:
+            state = self._nodes[target_id]
+            with param.parameterized._syncing(state, held):
+                state.param.update(held)
+        holder.skipped = {}
+        return False
 
     def _receive_failure(self, target_id: str, target_port: str, key: EdgeKey, error):
         """Hand a failure to an input that handles it, or hold it for the node otherwise.
@@ -1026,6 +1144,8 @@ class DataflowGraph:
         """Remove an edge and reset the target input to its literal or its default, see `_default`."""
         edge = self._drop_edge((source_id, source_port, target_id, target_port))
         self._set_failure(target_id, target_port, None)
+        if not self._incoming(target_id, target_port):
+            self._unskip(target_id, target_port)
         target_state = self._nodes.get(target_id)
         if target_state is not None and hasattr(target_state, target_port):
             if self._is_list_input(target_id, target_port):

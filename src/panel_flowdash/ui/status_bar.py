@@ -105,14 +105,16 @@ def connection_title(editor, mapping) -> str:
 def canvas_issues(editor) -> list[Issue]:
     """List the components that failed, wait for input or are unavailable, then broken edges.
 
-    A component still computing is not an issue, see :func:`updating_cards`.
+    A component still computing is not an issue, see :func:`updating_cards`,
+    nor is one a closed gate skipped.
     An edge is broken when the transform being edited on it has a failing step
     or is refused by its target, or when it could not be restored.
     """
     issues = [
         Issue(node["id"], card.title, card.status, card.status_detail)
         for node in editor._flow.nodes
-        if isinstance(card := node.get("view"), NodeCard) and card.status not in ("ok", "pending")
+        if isinstance(card := node.get("view"), NodeCard)
+        and card.status not in ("ok", "pending", "skipped")
     ]
     issues += [
         Issue(

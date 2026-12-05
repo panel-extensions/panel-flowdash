@@ -8,6 +8,7 @@ import logging
 import threading
 import typing as t
 import weakref
+from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
@@ -37,6 +38,32 @@ _LOG_LEVELS = {
 }
 
 ReactiveError = param.ReactiveError
+
+
+@dataclass(frozen=True)
+class Skipped:
+    """The value a closed gate sends downstream in place of data: nothing behind it runs.
+
+    ``reason`` is what the skipped nodes say, e.g. ``"Skipped: plausible p =
+    0.32 < 0.70"``; ``report`` the line a report shows in place of a skipped
+    block; ``source`` the gate's node, filled in as the skip travels.
+    ``kind`` is ``"skipped"``, ``"not_chosen"`` for a branch a route did not
+    take, or ``"review"`` for a branch held until a person decides.
+    """
+
+    reason: str
+    report: str | None = None
+    kind: str = "skipped"
+    source: str | None = None
+
+    def __str__(self) -> str:
+        """Return the reason, as a node card or tile shows it."""
+        return self.reason
+
+
+def is_skipped(value: t.Any) -> bool:
+    """Whether *value* is a :class:`Skipped`, i.e. whether a gate closed the branch it travels."""
+    return isinstance(value, Skipped)
 
 
 def is_failure(value: t.Any) -> bool:

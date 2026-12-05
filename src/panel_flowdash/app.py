@@ -476,6 +476,18 @@ class FlowDashApp(Viewer):
         defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
     )
 
+    decision_provider = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Answers the questions of Model nodes in Decide mode: called with a
+        `panel_flowdash.decisions.DecisionRequest` (the question, one text per
+        item and, per row, the rows), returning one answer per item with each
+        option's probability and a confidence; it may be async. None asks the
+        node's configured model with structured output, whose probabilities
+        are its own estimate and shown as uncalibrated.""",
+    )
+
     mcp_servers = param.Dict(
         default={},
         doc="""
