@@ -378,11 +378,126 @@ def test_a_row_gate_splits_rows_and_a_review_moves_one():
     assert list(gate.passed.gene) == ["MET"]
     assert list(gate.review.gene) == ["AURKA"]
     assert list(gate.rejected.gene) == ["NKX2-1"]
-    gate._editor = lambda: type("E", (), {"read_only": False, "context": {}})()
-    key = gate._keys(table)[1]
+    gate._editor = _editable()
+    key = gate._keys(table, "p_yes")[1]
     gate.decide_row(key, "pass")
     assert list(gate.passed.gene) == ["MET", "AURKA"] and gate.review.empty
     assert gate.reviews[key]["column"] == "p_yes"
+
+
+def _editable(service=None):
+    context = {CONTEXT_KEY: service} if service is not None else {}
+    editor = type("E", (), {"read_only": False, "context": context})()
+    return lambda: editor
+
+
+def _rendered(viewer) -> str:
+    """Return the text of every pane in a gate's view, as the browser would get it."""
+    out = []
+
+    def walk(obj):
+        if hasattr(obj, "objects"):
+            for o in obj.objects:
+                walk(o)
+        elif hasattr(obj, "object"):
+            out.append(str(obj.object))
+
+    walk(viewer._view)
+    return "\n".join(out)
+
+
+def test_a_row_gate_escapes_the_cells_in_its_review_queue():
+    table = pd.DataFrame({"gene": ["<img src=x onerror=alert(1)>"], "p_yes": [0.6]})
+    gate = RowGate(table=table)
+    gate._editor = _editable()
+    gate._evaluate()
+    text = _rendered(gate)
+    assert "&lt;img src=x onerror=alert(1)&gt;" in text and "<img" not in text
+
+
+def test_a_gate_escapes_its_reason_on_the_review_card():
+    q = Question("noul", "Plausible?")
+    decision = Decision(q, (normalize_answer(q, {"p": 0.6}),), node="<b onmouseover=x>", key="k")
+    gate = Gate(decision=decision, value=1, review_from=0.5)
+    assert gate.state == "review"
+    text = _rendered(gate)
+    assert "&lt;b onmouseover=x&gt;" in text and "<b onmouseover" not in text
+
+
+def test_a_row_verdict_holds_only_for_its_column_and_question():
+    table = pd.DataFrame({"gene": ["AURKA"], "p_yes": [0.62], "p_no": [0.6]})
+    table.attrs[decisions.QUESTION_ATTR] = "Plausible?"
+    gate = RowGate(table=table)
+    gate._editor = _editable()
+    gate.decide_row(gate._keys(table, "p_yes")[0], "pass")
+    assert list(gate.passed.gene) == ["AURKA"]
+    gate.column = "p_no"
+    assert list(gate.review.gene) == ["AURKA"]
+    gate.column = "p_yes"
+    other = table.copy()
+    other.attrs[decisions.QUESTION_ATTR] = "Druggable?"
+    gate.table = other
+    assert list(gate.review.gene) == ["AURKA"]
+
+
+def test_a_row_review_audits_the_row_key_not_the_row():
+    audited = []
+    service = _service(audit=lambda kind, **f: audited.append((kind, f)))
+    table = pd.DataFrame({"gene": ["AURKA"], "secret": ["s3cr3t"], "p_yes": [0.62]})
+    gate = RowGate(table=table)
+    gate._editor = _editable(service)
+    key = gate._keys(table, "p_yes")[0]
+    gate.decide_row(key, "fail")
+    assert "s3cr3t" in gate.reviews[key]["item"]
+    ((kind, fields),) = audited
+    assert kind == "review" and fields["details"]["row"] == key
+    assert "s3cr3t" not in json.dumps(fields)
+
+
+def test_a_failing_audit_is_logged(caplog):
+    def audit(kind, **fields):
+        raise RuntimeError("disk full")
+
+    table = pd.DataFrame({"gene": ["AURKA"], "p_yes": [0.62]})
+    gate = RowGate(table=table)
+    gate._editor = _editable(_service(audit=audit))
+    gate.decide_row(gate._keys(table, "p_yes")[0], "pass")
+    assert list(gate.passed.gene) == ["AURKA"]
+    assert "Could not audit a review" in caplog.text
+
+
+def test_a_row_gate_tests_a_scores_top_level_and_rejects_rows_without_p():
+    table = pd.DataFrame(
+        {
+            "gene": ["MET", "KRAS"],
+            "score": [2.9, None],
+            "p_low": [0.0, None],
+            "p_mid": [0.1, None],
+            "p_high": [0.9, None],
+        }
+    )
+    gate = RowGate(table=table)
+    assert list(gate.passed.gene) == ["MET"] and list(gate.rejected.gene) == ["KRAS"]
+    assert "on_failure" not in RowGate.param
+
+
+def test_a_route_with_a_choice_past_its_branches_applies_its_failure_policy():
+    probabilities = {"a": 0.05, "b": 0.05, "c": 0.05, "d": 0.05, "e": 0.8}
+    route = Route(decision=_choice(probabilities), value="df")
+    assert route.chosen == "" and route.reason.startswith("Skipped: the route has 4 branches")
+    assert all(getattr(route, f"branch_{i}").kind == "skipped" for i in range(1, 5))
+    route.on_failure = "open"
+    assert all(getattr(route, f"branch_{i}") == "df" for i in range(1, 5))
+
+
+def test_a_route_warns_about_options_past_its_branches():
+    from panel_flowdash import CheckWarning
+    from panel_flowdash.gate_nodes import _check_route
+
+    five = _choice({o: 0.2 for o in "abcde"})
+    warning = _check_route({}, {"decision": five})
+    assert isinstance(warning, CheckWarning) and "when e is picked" in warning
+    assert _check_route({}, {"decision": _choice({"a": 0.5, "b": 0.5})}) is None
 
 
 # --------------------------------------------------------------------------
@@ -497,6 +612,44 @@ async def test_a_choice_needs_options():
     editor, _source, node = _editor(_service(Provider()), question_kind="choice", options="one")
     assert await _i(editor, node).regenerate() is None
     assert _i(editor, node).message == "Give at least two options."
+
+
+def test_options_that_share_a_column_are_refused():
+    assert (
+        "differ only in case or spacing" in Question("choice", "Q", ("Big one", "big  one")).ready
+    )
+
+
+@register(
+    page=False, component=True, title="Scored", provides=[{"key": "rows", "type": "DataFrame"}]
+)
+class Scored(Viewer):
+    """Publishes a table that already has a confidence column."""
+
+    @param.output(param.DataFrame)
+    def rows(self):
+        return pd.DataFrame({"gene": ["MET"], "hr": [0.9], "confidence": [1.0]})
+
+    def __panel__(self):
+        return "scored"
+
+
+async def test_a_per_row_decision_refuses_to_overwrite_columns():
+    provider = Provider()
+    editor = FlowDash(
+        {"Demo/scored": Scored},
+        notifications=False,
+        include_builtin_components=True,
+        context={CONTEXT_KEY: _service(provider)},
+    )
+    source = editor.add_component("Demo/scored", position=(0, 0))
+    config = {"mode": "decide", "question": "Plausible?", "per_row": True}
+    node = editor.add_component(MODEL, config=config, position=(320, 0))
+    editor.connect(source, "rows", node, "data")
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert "already has the columns a decision adds: confidence" in model.message
+    assert provider.requests == []
 
 
 def test_answers_round_trip_through_storage():

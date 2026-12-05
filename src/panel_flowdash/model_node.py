@@ -58,6 +58,7 @@ from panel_flowdash.ai import ModelEntry, UsageLedger, model_object, select_mode
 from panel_flowdash.decisions import (
     DEFAULT_INSTRUCTIONS,
     KINDS,
+    QUESTION_ATTR,
     TOKENS_PER_ITEM,
     Answer,
     Decision,
@@ -66,6 +67,7 @@ from panel_flowdash.decisions import (
     answer_key,
     cached_answer,
     call_provider,
+    column_clash,
     decision_columns,
     llm_decide,
     provider_calibrated,
@@ -483,7 +485,10 @@ class ModelService:
     decision_provider
         Answers the questions of nodes in Decide mode, see
         :data:`panel_flowdash.decisions.DecisionProvider`; None asks the
-        node's model, whose probabilities are not calibrated.
+        node's model, whose probabilities are not calibrated. A node's cost
+        cap does not apply to a provider, which estimates nothing up front;
+        its cost counts against the node's model's limits only when the node
+        has a model and the provider reports a cost.
     audit
         Called as ``audit(kind, **fields)`` to log a person's review of a
         decision, e.g. ``FlowDashApp``'s audit log.
@@ -730,7 +735,8 @@ _CSS = """
     tags=["view", "text", "model"],
     description=(
         "Asks a configured model about its inputs, e.g. to summarize a table, or to "
-        "decide a closed question about it or each of its rows, and outputs the answer. "
+        "answer a yes-or-no, choice or score question about it or each of its rows, and "
+        "outputs the answer. "
         "The answer is stored and only asked for again as its refresh policy says."
     ),
     config=[
@@ -889,7 +895,10 @@ class Model(Viewer):
         bounds=(0, None),
         allow_None=True,
         label="Cost cap per run ($)",
-        doc="A run estimated to cost more than this many US dollars is refused. Empty: no cap.",
+        doc=(
+            "A run estimated to cost more than this many US dollars is refused. Empty: "
+            "no cap. A decision provider the app configures is not capped."
+        ),
     )
 
     output = param.Dict(
@@ -1171,6 +1180,7 @@ class Model(Viewer):
             frame = plan.frame
             if len(frame) == len(answers):
                 table = frame.assign(**decision_columns(question, answers))
+                table.attrs[QUESTION_ATTR] = question.text
         self.param.update(decision=decision, table=table)
 
     def _node_name(self) -> str | None:
@@ -1179,11 +1189,11 @@ class Model(Viewer):
             return None
         for instance_id, instance in getattr(editor, "_component_instances", {}).items():
             if instance is self:
-                with contextlib.suppress(Exception):
+                try:
                     from panel_flowdash.agent.yaml_format import node_names
-
-                    return node_names(editor._tile_items).get(instance_id) or instance_id
-                return instance_id
+                except ImportError:  # The agent extra is not installed.
+                    return instance_id
+                return node_names(editor._tile_items).get(instance_id) or instance_id
         return None
 
     def _assemble(self, plan: _Plan, new: Mapping[str, Answer], cost: float | None) -> ModelResult:
@@ -1322,6 +1332,11 @@ class Model(Viewer):
                 raise ModelRefused(
                     f"The table has {len(plan.row_keys):,} rows, over the node's cap of "
                     f"{self.row_cap:,} rows per run."
+                )
+            if plan.frame is not None and (clash := column_clash(question, plan.frame.columns)):
+                raise ModelRefused(
+                    "The table already has the columns a decision adds: "
+                    f"{', '.join(clash)}. Drop or rename them first."
                 )
             unknown = self._unknown_rows(plan)
             items = [plan.items[i] for i in unknown]

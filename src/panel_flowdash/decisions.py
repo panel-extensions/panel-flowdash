@@ -26,7 +26,7 @@ import json
 import math
 import typing as t
 from collections import OrderedDict
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 
 if t.TYPE_CHECKING:
@@ -82,6 +82,10 @@ class Question:
                 if self.kind == "choice"
                 else ("Give at least two levels of the scale.")
             )
+        names: dict[str, str] = {}
+        for option in self.options:
+            if (other := names.setdefault(p_column(option), option)) != option:
+                return f"{other!r} and {option!r} differ only in case or spacing: rename one."
         return None
 
     def label(self, option: str) -> str:
@@ -445,6 +449,24 @@ class Decision:
         return " · ".join(parts)
 
 
+#: The columns a per-row decision adds besides its ``p_`` ones.
+DECISION_COLUMNS = ("choice", "score", "confidence")
+
+#: The key in a decided table's ``attrs`` that holds the question's text.
+QUESTION_ATTR = "flowdash_question"
+
+
+def p_column(option: str) -> str:
+    """Return the name of the column holding *option*'s probability."""
+    return "p_" + "_".join(option.lower().split())
+
+
+def column_clash(question: Question, columns: Iterable[t.Any]) -> list[str]:
+    """Return the *columns* of a table a per-row decision about *question* would overwrite."""
+    added = {*DECISION_COLUMNS, *(p_column(o) for o in question.options)}
+    return [str(c) for c in columns if str(c) in added or str(c).startswith("p_")]
+
+
 def decision_columns(question: Question, answers: Sequence[Answer]) -> dict[str, list[t.Any]]:
     """Return the columns a per-row decision adds to its table, by name.
 
@@ -457,8 +479,7 @@ def decision_columns(question: Question, answers: Sequence[Answer]) -> dict[str,
         head: [a.score if question.kind == "score" else a.answer for a in answers]
     }
     for option in question.options:
-        name = "p_" + "_".join(option.lower().split())
-        columns[name] = [a.probabilities.get(option, 0.0) for a in answers]
+        columns[p_column(option)] = [a.probabilities.get(option, 0.0) for a in answers]
     columns["confidence"] = [a.confidence for a in answers]
     return columns
 
@@ -490,13 +511,16 @@ def now() -> str:
 
 
 __all__ = [
+    "DECISION_COLUMNS",
     "KINDS",
+    "QUESTION_ATTR",
     "Answer",
     "Decision",
     "DecisionProvider",
     "DecisionRequest",
     "Question",
     "call_provider",
+    "column_clash",
     "decision_columns",
     "llm_decide",
     "normalize_answer",

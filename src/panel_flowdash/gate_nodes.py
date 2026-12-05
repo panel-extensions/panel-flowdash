@@ -20,14 +20,17 @@ and ``threshold`` holds the branch until an editor approves or rejects it on
 the gate's card. The verdict is stored with the dashboard as a labelled
 example (the question, the probability and the answer the person gave) and
 written to the audit log. When the decision could not be made (no model, a
-limit, a failed provider), the gate's failure policy applies: it fails
-closed unless set to fail open.
+limit, a failed provider), a Gate's or Route's failure policy applies: it
+fails closed unless set to fail open. A Row gate rejects the rows that have
+no decision.
 """
 
 from __future__ import annotations
 
 import hashlib
 import html
+import json
+import logging
 import typing as t
 import weakref
 
@@ -36,8 +39,11 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.config_check import CheckWarning
 from panel_flowdash.decisions import (
+    DECISION_COLUMNS,
     FAILURE_POLICIES,
+    QUESTION_ATTR,
     Decision,
     fraction,
     now,
@@ -47,6 +53,8 @@ from panel_flowdash.decisions import (
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.registry import register
 from panel_flowdash.util import Skipped, is_failure, is_skipped
+
+logger = logging.getLogger(__name__)
 
 #: How many outputs a Route has.
 BRANCHES = 4
@@ -66,6 +74,7 @@ _CSS = """
   background: var(--fd-decision); }
 .fd-gate-meter > i { position: absolute; top: -3px; bottom: -3px; width: 2px;
   background: var(--mui-palette-text-primary, #222); }
+.fd-gate-text { font-size: 0.875rem; line-height: 1.43; overflow-wrap: anywhere; }
 .fd-gate-meta { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
 .fd-review { border: 1px solid var(--mui-palette-warning-main, #ed6c02); border-radius: 8px;
   padding: 8px 12px;
@@ -80,17 +89,7 @@ def _service(editor_ref) -> ModelService | None:
 
 
 class _GateBase(Viewer):
-    """What every gate shares: the failure policy, the stored reviews and who may review."""
-
-    on_failure = param.Selector(
-        default="closed",
-        objects=FAILURE_POLICIES,
-        label="When the decision fails",
-        doc=(
-            "When the decision could not be made (no model, a limit, a failed provider): "
-            "skip what the gate holds (fail closed) or let it run (fail open)."
-        ),
-    )
+    """What every gate shares: the stored reviews and who may review."""
 
     skipped_text = param.String(
         default="",
@@ -127,6 +126,44 @@ class _GateBase(Viewer):
     def _skip(self, reason: str, kind: str = "skipped") -> Skipped:
         return Skipped(reason, report=self.skipped_text or None, kind=kind)
 
+    def record_review(
+        self,
+        key: str,
+        verdict: str,
+        example: dict[str, t.Any] | None = None,
+        audited: dict[str, t.Any] | None = None,
+    ):
+        """Record a person's *verdict* on what needed review under *key*, as a labelled example.
+
+        The audit entry gets *audited*, or the example when it is None; a row
+        gate passes the row's key in place of the row, which stays out of the log.
+        """
+        if not self.can_review:
+            return
+        service = _service(self._editor)
+        person = service.user if service is not None else None
+        entry = {"verdict": verdict, "by": person, "at": now(), **(example or {})}
+        self.reviews = {**self.reviews, key: entry}
+        if service is not None and service.audit is not None:
+            try:
+                service.audit("review", decision=verdict, details=audited or example or {})
+            except Exception:
+                logger.exception("Could not audit a review")
+
+
+class _DecisionGate(_GateBase):
+    """A gate over one decision about a whole input, with a policy for when it could not be made."""
+
+    on_failure = param.Selector(
+        default="closed",
+        objects=FAILURE_POLICIES,
+        label="When the decision fails",
+        doc=(
+            "When the decision could not be made (no model, a limit, a failed provider): "
+            "skip what the gate holds (fail closed) or let it run (fail open)."
+        ),
+    )
+
     def _failure(self, decision: t.Any) -> str | None:
         """Return why *decision* cannot be used, None when it can."""
         if decision is None:
@@ -138,24 +175,6 @@ class _GateBase(Viewer):
         if decision.error:
             return decision.error.rstrip(".")
         return None
-
-    def record_review(self, key: str, verdict: str, example: dict[str, t.Any] | None = None):
-        """Record a person's *verdict* on what needed review under *key*, as a labelled example."""
-        if not self.can_review:
-            return
-        service = _service(self._editor)
-        person = service.user if service is not None else None
-        entry = {"verdict": verdict, "by": person, "at": now(), **(example or {})}
-        self.reviews = {**self.reviews, key: entry}
-        if service is not None and service.audit is not None:
-            try:
-                service.audit(
-                    "review",
-                    decision=verdict,
-                    details={k: v for k, v in entry.items() if k not in ("by", "at")},
-                )
-            except Exception:
-                pass
 
 
 @register(
@@ -177,7 +196,7 @@ class _GateBase(Viewer):
     handles_failures=["decision"],
     default_size={"height": 260},
 )
-class Gate(_GateBase):
+class Gate(_DecisionGate):
     """Lets its value through while a decision's probability clears a threshold."""
 
     decision = param.Parameter(default=None, doc="The decision the gate tests.")
@@ -362,6 +381,16 @@ class Gate(_GateBase):
         return self._view
 
 
+def _text(text: str, margin: tuple[int, ...]) -> pn.pane.HTML:
+    """Return *text* escaped, since it holds cell values and option names (Typography renders markup)."""
+    return pn.pane.HTML(
+        f'<div class="fd-gate-text">{html.escape(text)}</div>',
+        margin=margin,
+        sizing_mode="stretch_width",
+        stylesheets=[_CSS],
+    )
+
+
 def _review_card(
     reason: str, can_review: bool, actions: list[tuple[str, str, t.Callable[[], None]]]
 ) -> pn.Column:
@@ -386,13 +415,26 @@ def _review_card(
         else "Waiting for an editor to approve or reject it."
     )
     return pn.Column(
-        pmui.Typography(reason, variant="body2", margin=(0, 0, 4, 0)),
+        _text(reason, margin=(0, 0, 4, 0)),
         pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
         pn.Row(*buttons, margin=(6, 0, 0, 0)),
         css_classes=["fd-review"],
         stylesheets=[_CSS],
         margin=(4, 0),
         sizing_mode="stretch_width",
+    )
+
+
+def _check_route(config: dict, inputs: dict) -> CheckWarning | None:
+    """Warn when the Choice wired into a Route has more options than the route has branches."""
+    decision = inputs.get("decision")
+    if not isinstance(decision, Decision) or len(decision.question.options) <= BRANCHES:
+        return None
+    extra = ", ".join(decision.question.options[BRANCHES:])
+    return CheckWarning(
+        f"The route has {BRANCHES} branches but the question has "
+        f"{len(decision.question.options)} options: when {extra} is picked, the route "
+        "applies its failure policy."
     )
 
 
@@ -413,9 +455,10 @@ def _review_card(
     ],
     provides=[{"key": f"branch_{i}", "label": f"Option {i}"} for i in range(1, BRANCHES + 1)],
     handles_failures=["decision"],
+    check_config=_check_route,
     default_size={"height": 180},
 )
-class Route(_GateBase):
+class Route(_DecisionGate):
     """Sends its value down the branch of the option the decision picked: option *i* to ``branch_i``."""
 
     decision = param.Parameter(default=None, doc="The Choice decision that picks the branch.")
@@ -478,13 +521,21 @@ class Route(_GateBase):
         p = answer.p(top)
         if p < self.min_p:
             picked = self.reviews.get(decision.key or "", {}).get("verdict")
-            if picked in options:
+            if picked in options[:BRANCHES]:
                 self._route(picked, f"Chosen: {picked} (picked in review)")
             elif self.otherwise == "review":
                 reason = f"Needs review: {top} p = {fraction(p)} < {fraction(self.min_p)}"
                 self._route(None, reason, kind="review")
             else:
                 self._route(None, f"Skipped: {top} p = {fraction(p)} < {fraction(self.min_p)}")
+            return
+        if top not in options[:BRANCHES]:
+            failure = f"the route has {BRANCHES} branches and option {top} has none"
+            if self.on_failure == "open":
+                reason = f"Every branch runs: {failure}, and the route fails open"
+                self._route(None, reason, everything=True)
+            else:
+                self._route(None, f"Skipped: {failure}")
             return
         self._route(top, f"Chosen: {top} p = {fraction(p)}")
 
@@ -509,7 +560,10 @@ class Route(_GateBase):
     def pick(self, option: str):
         """Run the branch of *option* for the decision under review, as a person's verdict."""
         decision = self.decision
-        if not isinstance(decision, Decision) or option not in decision.question.options:
+        if (
+            not isinstance(decision, Decision)
+            or option not in decision.question.options[:BRANCHES]
+        ):
             return
         answer = decision.answer
         self.record_review(
@@ -554,8 +608,10 @@ class Route(_GateBase):
         return self._view
 
 
-def _row_key(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()[:24]
+def _row_key(text: str, column: str, question: str) -> str:
+    """Return the key a verdict on a row is stored under: the row, the column tested and the question."""
+    parts = json.dumps([question, column, text], ensure_ascii=False)
+    return hashlib.sha256(parts.encode()).hexdigest()[:24]
 
 
 @register(
@@ -565,7 +621,7 @@ def _row_key(text: str) -> str:
     icon="filter_alt",
     tags=["model", "gate", "decision", "table"],
     description=(
-        "Splits a table with per-row decisions into the rows that pass a threshold, "
+        "Divides a table with per-row decisions into the rows that pass a threshold, "
         "those that need review and those rejected."
     ),
     config=["column", "threshold", "review_from", "reviews"],
@@ -580,7 +636,12 @@ def _row_key(text: str) -> str:
     default_size={"height": 260},
 )
 class RowGate(_GateBase):
-    """Splits the rows of a per-row decision's table by the probability in one of its columns."""
+    """Splits the rows of a per-row decision's table by the probability in one of its columns.
+
+    It has no failure policy: a row without a probability is rejected, and
+    when the decision could not be made the table, and so the split, keeps
+    its last value.
+    """
 
     table = param.Parameter(default=None, doc="The table a per-row decision added its columns to.")
 
@@ -595,7 +656,10 @@ class RowGate(_GateBase):
     column = param.String(
         default="",
         label="Probability column",
-        doc="The column tested, e.g. p_yes. Empty: the first p_ column of the table.",
+        doc=(
+            "The column tested, e.g. p_yes. Empty: the first p_ column of the table, "
+            "or for a Score the top level's."
+        ),
     )
 
     threshold = param.Number(
@@ -618,13 +682,18 @@ class RowGate(_GateBase):
     def _column(self, frame) -> str | None:
         if self.column and self.column in frame.columns:
             return self.column
-        return next((c for c in frame.columns if str(c).startswith("p_")), None)
+        columns = [c for c in frame.columns if str(c).startswith("p_")]
+        if not columns:
+            return None
+        # A Score's levels are lowest first: gate on its top level.
+        return columns[-1] if "score" in frame.columns else columns[0]
 
-    def _keys(self, frame) -> list[str]:
-        """Return a key per row of the table without the decision's columns, for its review verdict."""
+    def _keys(self, frame, column: str) -> list[str]:
+        """Return a key per row for its review verdict: the row without the decision's columns, under this column and question."""
         own = [c for c in frame.columns if not str(c).startswith("p_")]
-        own = [c for c in own if c not in ("choice", "score", "confidence")]
-        return [_row_key(row_text(r)) for r in frame[own].to_dict("records")]
+        own = [c for c in own if c not in DECISION_COLUMNS]
+        question = str(frame.attrs.get(QUESTION_ATTR, ""))
+        return [_row_key(row_text(r), column, question) for r in frame[own].to_dict("records")]
 
     @param.depends("table", "column", "threshold", "review_from", "reviews", watch=True)
     def _evaluate(self):
@@ -639,7 +708,7 @@ class RowGate(_GateBase):
             self.param.update(passed=empty, review=empty, rejected=frame)
             self._render("The table has no p_ column: connect a per-row decision's table.", [])
             return
-        keys = self._keys(frame)
+        keys = self._keys(frame, column)
         outcomes = []
         for key, p in zip(keys, frame[column].astype(float).fillna(0.0), strict=True):
             result = outcome(p, self.threshold, self.review_from)
@@ -665,16 +734,19 @@ class RowGate(_GateBase):
         frame = self.table
         if frame is None or not hasattr(frame, "columns"):
             return
-        keys = self._keys(frame)
+        column = self._column(frame)
+        if column is None:
+            return
+        keys = self._keys(frame, column)
         if key not in keys:
             return
-        i = keys.index(key)
-        column = self._column(frame)
-        row = frame.iloc[i]
+        row = frame.iloc[keys.index(key)]
+        p, question = float(row[column]), frame.attrs.get(QUESTION_ATTR)
         self.record_review(
             key,
             verdict,
-            {"item": row_text(row.to_dict()), "p": float(row[column]), "column": column},
+            {"item": row_text(row.to_dict()), "p": p, "column": column, "question": question},
+            audited={"row": key, "p": p, "column": column, "question": question},
         )
 
     def _render(self, counts: str | None, held: list):
@@ -715,7 +787,7 @@ class RowGate(_GateBase):
                 )
                 rows.append(
                     pn.Row(
-                        pmui.Typography(label, variant="body2", margin=(4, 8, 4, 0)),
+                        _text(label, margin=(4, 8, 4, 0)),
                         pn.layout.HSpacer(),
                         *actions,
                         margin=0,
