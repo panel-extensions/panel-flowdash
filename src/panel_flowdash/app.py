@@ -77,6 +77,7 @@ from panel_flowdash.home import (
     read_chips,
     set_chat_scope,
 )
+from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
     auth_code_fields,
@@ -931,6 +932,7 @@ class FlowDashApp(Viewer):
         # The editor owns the canvas, tile grid and persistence; this class adds
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
+        self._editor.context[MODELS_CONTEXT_KEY] = app_service(self)
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
         bar.on_standalone_report = self._make_standalone_report

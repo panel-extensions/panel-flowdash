@@ -337,6 +337,11 @@ class SettingsDialog(param.Parameterized):
             for name, label in TILE_SETTINGS.items()
             if name in extra
         }
+        if "viewers_run_models" in extra:
+            widgets["viewers_run_models"] = {
+                "type": pmui.Switch,
+                "name": "Viewers can run model nodes",
+            }
         if "header_layout" in extra:
             widgets["header_layout"] = {
                 **_CHOICE,
