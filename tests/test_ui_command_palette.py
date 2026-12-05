@@ -17,7 +17,6 @@ from panel_flowdash.ui.command_palette import (
     CommandPalette,
     CommandPaletteController,
 )
-from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -586,7 +585,6 @@ class TestShortcuts:
         assert not app._editor.editable
 
 
-@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 class TestRailCommand:
     async def test_collapses_and_shows_the_rail(self, app):
         controller = app._command_palette

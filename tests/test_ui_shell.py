@@ -15,7 +15,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, RAIL_TOGGLE, Crumb
+from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -665,7 +665,6 @@ class TestAppShell:
             sys.path.remove(str(tmp_path))
 
 
-@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 class TestRailChoice:
     def _app(self, tmp_path, ledger, monkeypatch):
         monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)

@@ -20,7 +20,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui.shell import RAIL_PREFERENCE, RAIL_TOGGLE
+from panel_flowdash.ui.shell import RAIL_PREFERENCE
 
 from .util import serve_component, stable_box
 
@@ -197,7 +197,6 @@ def test_rail_collapses_behind_a_menu_button_on_narrow_screens(page):
     expect(page.locator(".MuiDrawer-paper.sidebar")).to_be_hidden()
 
 
-@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatch, scheme):
     ledger = UsageLedger()
@@ -247,7 +246,6 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     )
 
 
-@pytest.mark.skipif(not RAIL_TOGGLE, reason="needs Page.rail_open (panel-material-ui#866)")
 def test_the_command_palette_collapses_and_shows_the_rail(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
