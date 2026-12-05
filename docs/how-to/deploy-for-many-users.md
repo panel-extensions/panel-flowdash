@@ -10,19 +10,21 @@ processes share and how to load-test your own project.
 
 ## How many processes
 
-In a load test of the `energy_transition` example, one process reached about
-90% of a core at 5 concurrently active users and stayed there; beyond that
-every latency grew roughly linearly with the number of users:
+In a load test of the `energy_transition` example, one process averaged
+about 70% of a core at 5 concurrently active users and about 90% from 10
+users on; beyond that every latency grew roughly linearly with the number of
+users:
 
-| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 |
-|---|---|---|---|---|
-| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s |
-| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s |
-| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s |
-| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s |
+| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
+|---|---|---|---|---|---|
+| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
+| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
+| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
+| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
 
-The Ask turn used a scripted model holding 2 s of model time, so the rest is
-time spent waiting for the loop. Three processes sharing one project
+CPU is the mean over the run. The Ask turn used a scripted model holding 2 s
+of model time and answering in text, so the rest is time spent waiting for
+the loop. Three processes sharing one project
 directory and one SQLite store served 25 users with no errors and no code
 changes.
 
@@ -55,8 +57,9 @@ listening socket. It is the least setup, but:
   session a second time in the worker that got the websocket, and the first
   copy is discarded unused. Pages still work, but some page loads cost twice
   the CPU.
-- It needs `fork`, so it does not run on Windows, and it cannot be combined
-  with `--autoreload` or `--dev`.
+- It needs `fork`, so it does not run on Windows. Leave out `--dev` and
+  `--autoreload`: FlowDash still forks with them, but reloading is meant for
+  a single development process.
 - All workers run on one machine and restart together.
 
 ### Separate processes behind a sticky-session proxy
@@ -109,8 +112,9 @@ server {
 
 `ip_hash` sends everyone behind one NAT or corporate proxy to the same
 process. If most users share an address, use a cookie instead, for example
-nginx Plus's `sticky cookie` or a `hash $cookie_<name> consistent;` on a cookie
-your login sets.
+nginx Plus's `sticky cookie`. A `hash $cookie_<name> consistent;` on a cookie
+your login sets only spreads signed-in users: everyone without the cookie
+hashes to the same process, so use it only when sign-in is required.
 
 With Traefik, a sticky cookie on the service does the same (file provider):
 
@@ -145,9 +149,12 @@ Behind any proxy:
 - Pass `--allow-websocket-origin` with the public host name, or the browser's
   websocket is refused.
 - Pass `--use-xheaders` so the server sees the client's address and scheme.
-  Without sign-in, the admin view only opens from the server's own machine;
-  list the proxy in `trusted_proxies` in the project's `__init__.py` so a
-  request it forwards for a local browser counts as local.
+- Without sign-in, the admin view only opens from the server's own machine.
+  It checks the address of the connection itself, which `--use-xheaders`
+  does not change, so behind a proxy list the proxy in `trusted_proxies` in
+  the project's `__init__.py`. FlowDash then reads the client's address from
+  `X-Forwarded-For`, which the proxy must set (the nginx example does, and
+  Traefik does by default).
 - Serve under a path with `--prefix /dashboards` and proxy that path.
 - With OAuth, give every process the same `--cookie-secret` and
   `--oauth-encryption-key`, so a cookie one process set is valid in the others.
@@ -210,10 +217,13 @@ process that started it. Count those subprocesses when you size a machine.
 **The admin link.** A project without admins prints a one-time admin link at
 start. Each process makes its own token, so with several processes the link
 only works when the proxy sends you to the process that printed it, and
-`--num-procs` prints one link per worker. Claim the admin role with a single
-process first, name the admins in `general.admins` in `flowdash.yaml` (or
-`admin_groups` with sign-in) before scaling out, or set the same
-`FLOWDASH_ADMIN_TOKEN` for every process.
+`--num-procs` prints one link per worker. Name the admins in
+`general.admins` in `flowdash.yaml` (or `admin_groups` with sign-in) before
+scaling out, or claim the admin role with a single process first. Setting
+the same `FLOWDASH_ADMIN_TOKEN` for every process gives them one link, but
+that link then works once in each process and again after every restart, so
+set it only for the first start and remove it once you have claimed the
+admin role.
 
 ---
 
@@ -245,9 +255,12 @@ Measure with your own dashboards before choosing a process count. A test that
 reproduces what people do needs three things.
 
 **A model that costs nothing.** Replace every pydantic-ai model with a
-scripted `FunctionModel` that waits a fixed time per step, so the assistant's
-load is realistic and no provider is called. Start the server from a script
-that patches model resolution first:
+scripted `FunctionModel` that waits a fixed time per request and answers in
+text, so no provider is called. It answers without calling tools, so it
+measures the load of the chat and its streaming, not of the tool calls and
+dashboard edits a real turn makes. It handles both streamed requests (the
+assistant) and plain ones (Model nodes). Start the server from a script that
+patches model resolution first:
 
 ```python
 # serve_scripted.py
@@ -255,14 +268,22 @@ import asyncio
 import sys
 
 import pydantic_ai.models as models
+from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
+MODEL_TIME = 2.0  # seconds of model time per request
+ANSWER = "This is a scripted answer."
+
+async def respond(messages, info):
+    await asyncio.sleep(MODEL_TIME)
+    return ModelResponse(parts=[TextPart(ANSWER)])
+
 async def stream(messages, info):
-    await asyncio.sleep(1.0)  # model time per step
-    for word in "This is a scripted answer.".split():
+    await asyncio.sleep(MODEL_TIME)
+    for word in ANSWER.split():
         yield word + " "
 
-scripted = FunctionModel(stream_function=stream, model_name="scripted")
+scripted = FunctionModel(respond, stream_function=stream, model_name="scripted")
 models.infer_model = lambda model, *args, **kwargs: (
     model if isinstance(model, models.Model) else scripted
 )
