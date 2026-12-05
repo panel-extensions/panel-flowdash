@@ -64,7 +64,7 @@ APPROVAL_TOOLS = (
 APPROVAL_COMMANDS = ("action:save*", "action:delete*", "action:share*", "action:publish*")
 
 # Settings whose change widens who sees what, called out when saving.
-ACCESS_SETTINGS = ("viewers_can_inspect",)
+ACCESS_SETTINGS = ("viewers_can_inspect", "viewers_run_models")
 
 
 _UNPINNED = object()
