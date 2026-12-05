@@ -29,6 +29,8 @@ from panel_flowdash.ui.launcher import (
     Launcher,
     _thumbnail_boxes,
     _tile_boxes,
+    chat_meta,
+    chat_thumbnail_html,
     component_icon,
     component_role,
     copy_dashboard,
@@ -439,6 +441,18 @@ class TestLauncher:
         launcher._chips["chat"].clicks += 1
         assert _card_titles(launcher) == ["Which state?"]
 
+    async def test_new_offers_a_chat_only_with_the_ask_home_and_a_model(self, app, monkeypatch):
+        launcher = app._build_launcher()
+        assert "chat" not in [i.get("new") for i in launcher._new_menu.items if i]
+        app.home = "explore"
+        monkeypatch.setattr(app, "_can_ask", lambda: True)
+        launcher.refresh()
+        assert launcher._new_menu.items[0] == {"label": "Chat", "icon": "forum", "new": "chat"}
+        went = []
+        monkeypatch.setattr(app, "_request_navigation", went.append)
+        launcher.new("chat")
+        assert went == ["/"]
+
     async def test_chats_are_left_out_unless_the_app_lists_them(self, app):
         _dashboard(app, "Sales")
         _dashboard(app, "A question", kind=CHAT_KIND)
@@ -633,8 +647,10 @@ class TestEmptyState:
         launcher = app._build_launcher()
         steps = _section(launcher, "flowdash-launcher-empty")[2]
         assert [step[1].label for step in steps] == ["Go to Ask", "New dashboard", "New report"]
+        went = []
+        app._request_navigation = went.append
         steps[0][1].clicks += 1
-        assert app._home_choice() == "ask"
+        assert went == ["/"]
 
     async def test_first_run_lists_the_templates(self, app):
         launcher = app._build_launcher()
@@ -798,3 +814,55 @@ def _card_html(launcher):
 
 def _section(launcher, css_class):
     return next((o for o in launcher._layout if css_class in o.css_classes), None)
+
+
+class TestChatCards:
+    def _chat(self, turns=(), items=(), scope=()):
+        from panel_flowdash.home import SCOPE_SETTING
+        from panel_flowdash.turns import AssetTurn
+
+        return AssetModel(
+            asset_id="c1",
+            user_id="alice",
+            title="How many turbines?",
+            kind=CHAT_KIND,
+            items=[
+                AssetItem(instance_id=f"n{i}", component_id=c, origin=o)
+                for i, (c, o) in enumerate(items)
+            ],
+            turns=[AssetTurn(**turn) for turn in turns],
+            settings={SCOPE_SETTING: [{"id": f"db:{s}", "label": s} for s in scope]}
+            if scope
+            else {},
+            updated_at=NOW - timedelta(hours=2),
+        )
+
+    def test_the_meta_counts_answers_and_names_the_data(self):
+        chat = self._chat(
+            turns=[
+                {"id": "t1", "question": "How many turbines?"},
+                {"id": "t2", "question": "By state?"},
+                {"id": "t3", "question": "Planned", "status": "pending"},
+            ],
+            scope=["turbines", "sites"],
+        )
+        assert chat_meta(chat, NOW) == "2 answers · turbines, sites · 2 hours ago"
+        assert chat_meta(self._chat(), NOW) == "2 hours ago"
+
+    def test_the_thumbnail_shows_the_latest_question_and_answer(self):
+        chat = self._chat(
+            turns=[
+                {"id": "t1", "question": "How many turbines?", "summary": "Added a count"},
+                {"id": "t2", "question": "By state?", "summary": "Added a bar chart by state"},
+            ],
+            items=[("Count", "t1"), ("Bars", "t2")],
+        )
+        html = chat_thumbnail_html(chat, {"Bars": "bar_chart", "Count": "pin"})
+        assert '<div class="bubble">By state?</div>' in html
+        assert "bar_chart" in html and "pin" not in html
+        assert "Added a bar chart by state" in html
+
+    def test_a_chat_without_answers_says_so(self):
+        html = chat_thumbnail_html(self._chat())
+        assert '<div class="bubble">How many turbines?</div>' in html
+        assert "No answers yet" in html

@@ -39,12 +39,6 @@ SUGGESTION_LIMIT = 4
 #: How long a chat's title, taken from its first question, may be.
 CHAT_TITLE_LENGTH = 80
 
-HOME_ASK = "ask"
-HOME_BROWSE = "browse"
-
-#: The key of the usage ledger's per-person preferences that holds the Home page last chosen.
-HOME_PREFERENCE = "home"
-
 
 @dataclass(frozen=True)
 class DataChip:

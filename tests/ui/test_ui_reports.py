@@ -1,5 +1,7 @@
 """UI tests for standalone reports and Browse: kinds, New, opening a report and making one."""
 
+from urllib.parse import urlparse
+
 import pytest
 from panel.tests.util import wait_until
 
@@ -111,7 +113,10 @@ def test_a_report_opens_from_the_reports_rail_item(page, tmp_path):
     serve_component(page, routes)
 
     page.get_by_role("button", name="Reports", exact=True).click()
-    page.get_by_role("menuitem", name="Board deck").click()
+    # A plain click opens the Reports page rather than a menu.
+    wait_until(lambda: urlparse(page.url).path == "/reports", page)
+    expect(page.get_by_role("menuitem")).to_have_count(0)
+    page.locator(".flowdash-report-card .title").get_by_text("Board deck", exact=True).click()
 
     wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     view = page.locator(".flowdash-report")

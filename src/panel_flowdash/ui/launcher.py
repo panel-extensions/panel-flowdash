@@ -25,12 +25,14 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
+from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.registry import RegistryEntry
+    from panel_flowdash.turns import AssetTurn
 
 # The app's component catalog route; not imported from the app, which imports this module.
 COMPONENTS_ROUTE = "/components"
@@ -670,6 +672,15 @@ _BROWSE_CSS = """
   font-size: 11px;
 }
 .thumb.chat .answer .mi { font-size: 28px; }
+.thumb.chat .answer:has(.snippet) { place-items: center; align-content: center; gap: 4px; padding: 0 10px; }
+.thumb.chat .answer .snippet {
+  color: var(--mui-palette-text-secondary);
+  text-align: center;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
 .thumb.chat .answer.none { color: var(--mui-palette-text-secondary); }
 .avatar {
   display: inline-grid;
@@ -783,17 +794,43 @@ def chat_question(model: AssetModel) -> str:
     return next((turn.question for turn in model.turns if turn.question), model.title)
 
 
-def chat_thumbnail_html(model: AssetModel) -> str:
-    """Draw a chat as its first question over its last answer."""
-    answered = bool(model.items)
-    answer = (
-        f'<div class="answer">{_icon("insert_chart")}</div>'
-        if answered
-        else '<div class="answer none">No answers yet</div>'
-    )
+def chat_answers(model: AssetModel) -> list[AssetTurn]:
+    """Return the questions whose answers a chat keeps as nodes, oldest first."""
+    return [turn for turn in model.turns if turn.question and turn.status != "pending"]
+
+
+def chat_meta(model: AssetModel, now: datetime | None = None) -> str:
+    """Return what tells a chat apart on its card: ``"3 answers · turbines · 2 hours ago"``."""
+    count = len(chat_answers(model))
+    parts = [f"{count} answer{'s' * (count != 1)}"] if count else []
+    if scope := ", ".join(chip.label for chip in chat_scope(model)):
+        parts.append(scope)
+    if when := relative_time(model.updated_at, now):
+        parts.append(when if parts else when.capitalize())
+    return " · ".join(parts)
+
+
+def chat_thumbnail_html(model: AssetModel, icons: dict[str, str | None] | None = None) -> str:
+    """Draw a chat as its latest question over a glimpse of its latest answer.
+
+    The answer shows the icon of the last node it made and what it changed,
+    or a chart icon for a chat whose answers predate their questions being kept.
+    """
+    answers = chat_answers(model)
+    latest = answers[-1] if answers else None
+    question = latest.question if latest is not None else chat_question(model)
+    made = [item for item in model.items if latest is not None and item.origin == latest.id]
+    if made or model.items:
+        item = (made or model.items)[-1]
+        icon = (icons or {}).get(item.component_id) or "insert_chart"
+        summary = latest.summary if latest is not None and latest.summary else ""
+        text = f'<div class="snippet">{escape(summary)}</div>' if summary else ""
+        answer = f'<div class="answer">{_icon(icon)}{text}</div>'
+    else:
+        answer = '<div class="answer none">No answers yet</div>'
     return (
         '<div class="thumb chat" aria-hidden="true">'
-        f'<div class="bubble">{escape(chat_question(model))}</div>{answer}</div>'
+        f'<div class="bubble">{escape(question)}</div>{answer}</div>'
     )
 
 
@@ -1035,7 +1072,8 @@ class Launcher(Viewer):
             *chips,
             pn.Spacer(styles={"flex": "1 1 0"}, width=0, margin=0),
             self._search_input,
-            self._owner_menu,
+            # Chats are private, so on the Chats page every one is the person's own.
+            *(() if self.fixed_kind and self.kind == CHAT_KIND else (self._owner_menu,)),
             self._sort_menu,
             self._view_toggle,
             self._new_menu,
@@ -1062,6 +1100,8 @@ class Launcher(Viewer):
             },
             None,
         ]
+        if self._app.home == "explore" and self._app._can_ask():
+            items.insert(0, {"label": "Chat", "icon": KIND_LABELS[CHAT_KIND][1], "new": CHAT_KIND})
         templates = self._app._offered_templates()
         if templates:
             items.append(
@@ -1084,9 +1124,11 @@ class Launcher(Viewer):
         self.new(item.get("new", ""))
 
     def new(self, what: str, template: str | None = None):
-        """Start a new asset: a ``"dashboard"``, a ``"report"``, one from a ``"template"``, or ``"import"`` a file."""
+        """Start a new asset: a ``"chat"`` on Home, a ``"dashboard"``, a ``"report"``, one from a ``"template"``, or ``"import"`` a file."""
         app = self._app
-        if what == DASHBOARD_KIND:
+        if what == CHAT_KIND:
+            app._show_ask_home()
+        elif what == DASHBOARD_KIND:
             app._open_create_dialog(templates=False)
         elif what == REPORT_KIND:
             app._open_create_dialog(REPORT_KIND)
@@ -1383,9 +1425,9 @@ class Launcher(Viewer):
         return "You" if self._owned(model) else model.owner
 
     def _meta_text(self, model: AssetModel) -> str:
-        when = relative_time(model.updated_at)
         if model.kind == CHAT_KIND:
-            return when.capitalize() if when else ""
+            return chat_meta(model)
+        when = relative_time(model.updated_at)
         owner = "you" if self._owned(model) else model.owner
         return f"Edited {when} by {owner}" if when else f"Owned by {owner}"
 
@@ -1412,7 +1454,7 @@ class Launcher(Viewer):
         if model.kind == REPORT_KIND:
             thumb = report_thumbnail_html(model)
         elif model.kind == CHAT_KIND:
-            thumb = chat_thumbnail_html(model)
+            thumb = chat_thumbnail_html(model, icons)
         else:
             thumb = thumbnail_html(model, icons, controls, self._app.controls_position)
         return _with_badge(thumb, model.kind)

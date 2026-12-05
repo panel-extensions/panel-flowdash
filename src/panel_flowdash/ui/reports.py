@@ -11,7 +11,7 @@ from __future__ import annotations
 import typing as t
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
-from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.sidebar import SidebarSection
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -31,20 +31,6 @@ def accessible_reports(app: FlowDashApp) -> list[AssetModel]:
     )
 
 
-def report_items(ctx: SidebarContext) -> list[SidebarItem]:
-    """List the session's reports as rail items, by title."""
-    from panel_flowdash.app import ASSET_ROUTE_PREFIX
-
-    return [
-        SidebarItem(
-            title=report.title,
-            url=f"{ASSET_ROUTE_PREFIX}{report.asset_id}",
-            icon=REPORT_ICON,
-        )
-        for report in sorted(accessible_reports(ctx.app), key=lambda r: r.title.casefold())
-    ]
-
-
 def reports_section() -> SidebarSection:
     """Build the built-in Reports section, listed with the built-in Dashboards section."""
     return SidebarSection(
@@ -52,10 +38,6 @@ def reports_section() -> SidebarSection:
         label="Reports",
         icon=REPORT_ICON,
         order=REPORTS_ORDER,
-        items=report_items,
-        new_action=SidebarAction(
-            "New report", lambda ctx: ctx.app._open_create_dialog(REPORT_KIND)
-        ),
         route=REPORTS_ROUTE,
         view=lambda ctx, subpath: ctx.app._reports_page(subpath),
     )

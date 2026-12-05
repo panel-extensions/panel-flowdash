@@ -295,26 +295,20 @@ def _save_fleet(app) -> AssetModel:
 
 
 class TestApp:
-    async def test_the_reports_section_follows_dashboards_and_lists_reports(self, app):
+    async def test_the_reports_section_follows_dashboards_and_opens_reports(self, app):
         assert [s.id for s in app.sections] == ["dashboards", REPORTS_SECTION_ID]
-        app.store.create_asset(app._user_id, "Fleet")
-        mine = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
-        theirs = app.store.create_asset("maya", "Audit", kind=REPORT_KIND)
         section = app.sections[1]
         assert (section.label, section.icon, section.route) == (
             "Reports",
             "description",
             "reports",
         )
-        items = section.items(app._sidebar_context(section))
-        assert [(i.title, i.url) for i in items] == [
-            ("Audit", f"{ASSET_ROUTE_PREFIX}{theirs.asset_id}"),
-            ("Board deck", f"{ASSET_ROUTE_PREFIX}{mine.asset_id}"),
-        ]
-        section.new_action.action(app._sidebar_context(section))
-        assert app._dialog.open and app._dialog.title == "Create report"
-        keys = [item["key"] for item in app._shell.rail_items()]
+        items = {item["key"]: item for item in app._shell.rail_items()}
+        keys = list(items)
         assert keys.index(REPORTS_SECTION_ID) == keys.index("dashboards") + 1
+        # A plain click goes to the Reports page rather than opening a menu.
+        assert items[REPORTS_SECTION_ID]["path"] == "/reports"
+        assert "items" not in items[REPORTS_SECTION_ID]
 
     async def test_the_reports_route_is_served(self, tmp_path):
         _create_project(tmp_path)
