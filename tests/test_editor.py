@@ -331,6 +331,8 @@ class TestBuiltinWidgets:
         instance_id = editor.add_component(component_id)
         node = next(n for n in editor._flow.nodes if n["id"] == instance_id)
         schema = editor._flow.node_types[node["type"]]["schema"]
+        if not schema:
+            pytest.skip("no config")
         form = pr.SchemaEditor(node["data"], schema)
         # A property the form cannot render makes it fall back to raw JSON.
         assert set(form._form._widgets) == set(schema["properties"])

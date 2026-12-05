@@ -770,6 +770,9 @@ class _Builder:
             return [Placeholder(RESTRICTED_TEXT, node=name)]
         if "placeholder" in item:
             return [Placeholder(MISSING_TEXT, node=name)]
+        skipped = editor.graph.skipped(instance_id)
+        if skipped is not None:
+            return [Placeholder(skipped.report or skipped.reason, node=name)]
         ctx = self.ctx(instance_id, block)
         spec = editor._component_specs.get(item["component_id"])
         blocks: list[Block] | None = None

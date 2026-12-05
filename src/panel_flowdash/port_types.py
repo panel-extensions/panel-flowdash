@@ -320,6 +320,8 @@ def _register_builtin_types():
         light="#0D9488",
         dark="#2DD4BF",
     )
+    # A Model node's decision, which the gate nodes read.
+    _register_builtin("Decision", light="#C2185B", dark="#F06292")
 
 
 _register_builtin_types()

@@ -15,7 +15,7 @@ import param
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
-from panel_flowdash.util import ReactiveError, is_failure
+from panel_flowdash.util import ReactiveError, is_failure, is_skipped
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger("panel_flowdash")
@@ -48,7 +48,7 @@ class InputPort:
 
     def check_value(self, value: Any) -> str | None:
         """Return why *value* would be rejected by this input, or None."""
-        if self.parameter is None or value is None or is_failure(value):
+        if self.parameter is None or value is None or is_failure(value) or is_skipped(value):
             return None
         try:
             self.parameter._validate(value)

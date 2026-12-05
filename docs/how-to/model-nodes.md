@@ -1,10 +1,13 @@
 # Model Nodes
 
 A **Model** node asks a configured model about the values wired into it and
-publishes the answer as text. Its first mode is **Summarize**: wire a table, a
-chart or some text into it, write what to ask, and the node's `text` output
-holds a summary that a text tile, a report or another node reads like any other
-value.
+publishes the answer. In **Summarize** mode, wire a table, a chart or some
+text into it, write what to ask, and the node's `text` output holds a summary
+that a text tile, a report or another node reads like any other value. In
+**Decide** mode it answers a closed question with a probability per option,
+about its inputs as a whole or about every row of a table, and the gate nodes
+use that answer to decide what runs downstream (see
+[Decisions and gates](#decisions-and-gates)).
 
 The answer is stored with the dashboard, so it reopens without asking again,
 and it is only asked for again when the node's refresh policy says so.
@@ -14,14 +17,16 @@ and it is only asked for again when the node's refresh policy says so.
 ## Adding a Model node
 
 The node is built in: find **Model** among the views in the component palette.
-It has three optional inputs and one output:
+It has three optional inputs and three outputs:
 
 | Port | Kind | What it carries |
 |------|------|-----------------|
 | `data` (Table) | input, `DataFrame` | A table the model reads, as much of it as the sharing level allows. |
 | `chart` (Chart) | input | A chart, read as its spec (a Vega-Lite dict, or any object with `to_dict()`) and its aggregated data. A HoloViews element is named and its data read with `dframe()`. |
 | `context` (Text) | input, `str` | Text the model reads. |
-| `text` (Text) | output, `str` | The model's answer. |
+| `text` (Text) | output, `str` | The model's answer; in Decide mode the outcome in a sentence ("plausible_target: p = 0.91"). |
+| `decision` (Decision) | output, `Decision` | Decide mode: the decision, which the gate nodes read. |
+| `table` (Table with decisions) | output, `DataFrame` | Decide per row: the input table with the decision's columns added. |
 
 In a report or a Markdown tile, `{{ shortlist_summary.text }}` shows the
 answer of the node named `shortlist_summary`. A report's node block for a Model
@@ -34,7 +39,8 @@ like the node's tile.
 
 The inspector's Settings tab has:
 
-- **Mode**: what the model is asked to do. Summarize is the only mode so far.
+- **Mode**: what the model is asked to do: Summarize, or Decide (see
+  [Decisions and gates](#decisions-and-gates) for its settings).
 - **Prompt**: what to ask. `{{ data }}`, `{{ data.column }}`, `{{ chart }}`
   and `{{ context }}` refer to the inputs. A table or chart placeholder names
   what it refers to ("the column `hr` of the table") and the table or chart
@@ -105,6 +111,118 @@ A chart's spec is sent without its data: Vega-Lite `datasets` and inline
 `values`, Plotly's arrays of values and any other list of plain values are
 dropped. Text is meant for notes and instructions; if what is wired into the
 text port is derived from the data, use *Nothing* to keep it back.
+
+---
+
+## Decisions and gates
+
+### The Decide mode
+
+In Decide mode the node asks a **closed question** instead of a prompt:
+
+- **Question type**: *Yes or no (Noul)*, answered with the probability of yes;
+  *Choice*, one of several **Options** with each option's probability; or
+  *Score*, a level on a scale whose **Options** are the levels' names from
+  lowest to highest, answered with each level's probability and the expected
+  score.
+- **Question**: what to decide. Like the prompt it may refer to the inputs
+  (`{{ data }}`, `{{ data.column }}`, `{{ context }}`).
+- **Decide per row**: off, the node decides once about its inputs as a whole;
+  on, it decides about every row of its table, and its `table` output is the
+  table with the decision's columns added: `choice` (or `score`), one
+  `p_<option>` column per option, and `confidence`. A table that already has
+  one of these columns, or any `p_` column, is refused, as are two options
+  that differ only in case or spacing. Per-row runs send each row, so they
+  need **What the model sees** at the sample level.
+- **Rows per run at most** (default 200): a larger table is refused.
+- **Ask first above (rows)** (default 25): a per-row run over more rows not
+  decided before waits for someone to press *Decide N rows*, whatever the
+  refresh policy. The node shows how many rows are left and, when the model's
+  price is known, about what the run costs; the cost cap applies to the
+  estimate.
+
+Answers are cached per row, by a hash of the row as sent, the question, the
+model and who answers, so after a filter change only rows not seen before are
+asked about. A decision over the whole input is cached like a summary.
+
+### Who answers
+
+`FlowDashApp(decision_provider=...)` names the callable that answers
+decisions. It is called with a `panel_flowdash.decisions.DecisionRequest`,
+which holds the `question`, one text per item (`items`), the rows of a per-row
+run (`rows`) and the node's model, and returns one answer per item: an
+`Answer`, or a mapping with `answer`, `probabilities` (by option), `confidence`
+and optionally `cost`. It may be async. Lumen registers its calibrated
+decision model this way.
+
+```python
+from panel_flowdash.app import FlowDashApp
+
+
+def decide(request):
+    return [{"probabilities": {"yes": 0.8, "no": 0.2}, "confidence": 0.7} for _ in request.items]
+
+decide.label = "House classifier"
+app = FlowDashApp(decision_provider=decide)
+```
+
+Without a provider the node asks its configured model with structured output,
+20 items per request, for the answer, each option's probability and a
+confidence. Those probabilities are the model's own estimate, so the node and
+its caption say *uncalibrated*. Either way the run counts against the model's
+limits like any other (a provider's reported `cost` is added to the node's
+model, when the node has one), and only editors run it unless viewers may.
+The node's cost cap applies only without a provider, since a provider
+estimates nothing before it runs.
+
+### Gates
+
+Four built-in nodes let a decision control what runs. The graph never
+delivers what a closed gate sends: the nodes behind it keep their last
+values, **do not run**, and are drawn as skipped (dashed and hatched, with the
+gate's reason, e.g. "Skipped: plausible_target p = 0.32 < 0.70"), as is
+everything downstream of them. A skipped node is not an issue in the editor's
+health summary, and a report shows the gate's **Line in reports when
+skipped** in place of its block (by default the reason).
+
+- **Gate**: wire a decision into `decision` and the value to hold into
+  `value`; `result` carries the value while the decision's probability (of
+  yes, of the **Option** set, or of the option picked) is at least **Open at
+  p ≥**. Wire `result` into the nodes to hold.
+- **Route**: for a Choice, each output `branch_<i>` carries the value when the
+  *i*-th option is picked with at least **Pick when top p ≥**; the other
+  branches are skipped as *Not chosen*. Below that, every branch waits for
+  review, or is skipped. An option past the fourth has no branch: when it is
+  picked the route applies its failure policy, and the inspector warns about
+  such a question.
+- **Row gate**: wire a per-row decision's `table` into it; `passed`, `review`
+  and `rejected` hold the rows at or above the threshold, those in the review
+  band and the rest, by the **Probability column** (by default the first `p_`
+  column, or a Score's top level). A row without a probability is rejected.
+- **Any of**: passes on the first of its inputs no gate holds. A node with two
+  gated inputs runs only when both gates are open; put an Any of in front of
+  it to run when either is.
+
+A gate's card shows the question, the decision against its threshold, its
+confidence, model and cost, and the failure policy.
+
+### The review band
+
+Set **Needs review from p ≥** below the threshold and a probability between
+the two holds the branch until an editor approves or rejects it on the gate's
+card (a Row gate lists the rows in the band). The verdict is stored with the
+dashboard in the gate's `reviews`, with the question, the probability and the
+row, as a labelled example for calibration, and written to the audit log as a
+*review* entry. A row's verdict holds for that row under the same question
+and probability column, and its audit entry names the row by a hash, not by
+its values.
+
+### When the decision fails
+
+When the decision could not be made (no model, a limit, a failed provider), a
+Gate or Route **fails closed** by default and skips what it holds. Set **When
+the decision fails** to *Fail open* to let it run instead. A Row gate has no
+such setting: its split keeps its last value until the decision is made again.
 
 ---
 

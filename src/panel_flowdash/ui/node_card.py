@@ -82,6 +82,7 @@ STATUS_TEXT = {
     "pending": "Updating",
     "failed": "Failed",
     "unavailable": "Unavailable",
+    "skipped": "Skipped",
 }
 
 _CARD_CSS = (
@@ -306,6 +307,31 @@ _CARD_CSS = (
   box-sizing: border-box;
 }
 .fd-failed .fd-summary { color: var(--mui-palette-error-main, #d32f2f); }
+.fd-skipped {
+  outline: 1.5px dashed var(--fd-muted);
+  outline-offset: -1.5px;
+  border-radius: inherit;
+  background-image: repeating-linear-gradient(
+    135deg, transparent 0 6px, color-mix(in srgb, var(--fd-muted) 10%, transparent) 6px 7px);
+}
+.fd-skipped .fd-dot { background: var(--fd-muted); }
+.fd-skipped .fd-title-block, .fd-skipped .fd-icon, .fd-skipped .fd-preview,
+.fd-skipped .fd-summary { opacity: 0.55; }
+.fd-skip-badge {
+  margin: 0 8px 4px;
+  padding: 1px 8px;
+  border-radius: 10px;
+  align-self: flex-start;
+  max-width: calc(100% - 16px);
+  box-sizing: border-box;
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--fd-text);
+  background: color-mix(in srgb, var(--fd-muted) 18%, transparent);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 """
     + PREVIEW_CSS
 )
@@ -864,6 +890,12 @@ class NodeCard(Viewer):
                 else f'<div class="fd-summary" title="{html.escape(self.summary, quote=True)}">'
                 f"{html.escape(self.summary)}</div>"
             )
+            if self.status == "skipped":
+                # In place of the preview, so the ports keep their place by the handles.
+                bottom = (
+                    f'<div class="fd-skip-badge" title="{html.escape(detail, quote=True)}">'
+                    f"{html.escape(detail)}</div>"
+                )
             body = ports_html + bottom
         cls = f"fd-card fd-{self.status}" + (" fd-collapsed" if self.collapsed else "")
         markup = f'<div class="{cls}">{head}{body}</div>'
@@ -919,6 +951,9 @@ def node_status(
         labels = {p.name: port_label(p) for p in spec.inputs}
         names = ", ".join(labels.get(name, name) for name in failed)
         return "failed", f"An upstream step failed, so {names} is stale"
+    skipped = failures.skipped if failures is not None else {}
+    if skipped:
+        return "skipped", next(iter(skipped.values())).reason
     broken = [port_label(p) for p in spec.outputs if is_failure(getattr(state, p.name, None))]
     if broken:
         return "failed", f"{', '.join(broken)} failed"
@@ -1113,7 +1148,7 @@ def node_card(
         watcher = state.param.watch(update, names)
         wiring.append(partial(state.param.unwatch, watcher))
     if failures is not None:
-        watcher = failures.param.watch(update, "failed")
+        watcher = failures.param.watch(update, ["failed", "skipped"])
         wiring.append(partial(failures.param.unwatch, watcher))
     if pending is not None:
 

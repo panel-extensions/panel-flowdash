@@ -398,7 +398,7 @@ def test_the_node_is_a_builtin_component():
     editor = FlowDash({}, notifications=False)
     assert MODEL in editor._component_specs
     spec = editor._component_specs[MODEL]
-    assert [p.name for p in spec.outputs] == ["text"]
+    assert [p.name for p in spec.outputs] == ["text", "decision", "table"]
     assert [p.name for p in spec.inputs] == ["data", "chart", "context"]
     assert pn.state is not None
 
