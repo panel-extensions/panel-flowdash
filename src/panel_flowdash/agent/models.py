@@ -137,13 +137,21 @@ def agent_model_choice(agent: t.Any, configured: ModelChoice | None = None) -> M
     own = getattr(agent, "model", None)
     if configured is not None:
         return ModelChoice(configured.id, configured.label, configured.description, own)
-    if isinstance(own, str):
-        return ModelChoice(own, model=own) if own else None
-    name = getattr(own, "model_name", None)
+    model_id = model_id_of(own)
+    return None if model_id is None else ModelChoice(model_id, model=own)
+
+
+def model_id_of(model: t.Any) -> str | None:
+    """Return the id a model object or string is named by, e.g. ``openrouter:openai/gpt-6-luna``.
+
+    None when it names none.
+    """
+    if isinstance(model, str):
+        return model or None
+    name = getattr(model, "model_name", None)
     if not isinstance(name, str) or not name:
         return None
-    system = getattr(own, "system", None)
+    system = getattr(model, "system", None)
     prefix = system.split(":")[0] if isinstance(system, str) else ""
     # Some models, e.g. a FallbackModel, already name their system in model_name.
-    model_id = f"{prefix}:{name}" if prefix and not name.startswith(f"{prefix}:") else name
-    return ModelChoice(model_id, model=own)
+    return f"{prefix}:{name}" if prefix and not name.startswith(f"{prefix}:") else name
