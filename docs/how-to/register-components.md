@@ -448,6 +448,41 @@ takes a DataFrame's first `ctx.max_rows` rows; `ctx.format` names the format bei
 written. Write values as text yourself: the export never writes an object's `repr`,
 and a hook that raises is left out with a note, its message never shown.
 
+A hook that draws its own image is told how big the node's block is in the format being
+written: `ctx.width` and `ctx.height` in CSS pixels (96 to an inch), the same in inches as
+`ctx.width_in` and `ctx.height_in`, and the resolution to draw at as `ctx.dpi`. Size a
+figure from them, so it fills the block and its text is drawn at the size it is read at:
+
+```python
+import io
+
+from matplotlib.figure import Figure
+
+from panel_flowdash.export import Chart
+
+
+class Embedding(pn.viewable.Viewer):
+    points = param.DataFrame()
+
+    def __export__(self, ctx):
+        figure = Figure(figsize=(ctx.width_in, ctx.height_in), dpi=ctx.dpi)
+        figure.add_subplot().scatter(self.points.x, self.points.y, s=1)
+        buffer = io.BytesIO()
+        figure.savefig(buffer, format="png")
+        return Chart(png=buffer.getvalue())
+```
+
+| Format | Width | Height at most | Resolution |
+|---|---|---|---|
+| HTML, Markdown, notebook | 796 px (8.3 in), the page's column | none | 144 dpi |
+| PDF | 673 px (7 in), A4 less 16 mm margins | 986 px (10.3 in) | 200 dpi |
+| Word | 576 px (6 in), Letter less 1.25 in margins | 864 px (9 in) | 200 dpi |
+
+The height is the block's height in the Report view, where the column is 780 px wide,
+scaled to the format's width so the block keeps its shape: a height set by resizing the
+block, else its tile's height in the layout, else the component's default height, else
+320 px.
+
 ---
 
 ## Decorator overrides on Viewer classes

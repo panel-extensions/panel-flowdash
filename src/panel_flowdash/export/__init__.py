@@ -14,7 +14,8 @@ extra) or Playwright with Chromium. A missing package raises
 
 A component exports itself by defining ``__export__(ctx)``, which returns
 a block, a list of blocks or None to be read from its view; ``ctx`` is an
-:class:`ExportContext` with helpers for charts and tables.
+:class:`ExportContext` with helpers for charts and tables, and the
+width, height and resolution of the node's block as the format lays it out.
 """
 
 from __future__ import annotations
@@ -27,6 +28,8 @@ from panel_flowdash.export.build import (
     MAX_ROWS,
     ExportContext,
     ExportUnavailable,
+    Page,
+    block_size,
     build_document,
     cell_text,
     render_chart,
@@ -252,11 +255,13 @@ __all__ = [
     "ExportUnavailable",
     "Heading",
     "Image",
+    "Page",
     "Placeholder",
     "Provenance",
     "Section",
     "Table",
     "Text",
+    "block_size",
     "build_document",
     "cell_text",
     "check_format",

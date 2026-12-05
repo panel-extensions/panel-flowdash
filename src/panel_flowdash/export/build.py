@@ -86,9 +86,80 @@ class ExportUnavailable(RuntimeError):
     """An export format needs a package that is not installed; the message says which."""
 
 
+#: CSS pixels per inch, the unit a block's size is given in.
+PX_PER_INCH = 96
+
+
+@dataclass(frozen=True)
+class Page:
+    """The column a format lays blocks out in.
+
+    Attributes
+    ----------
+    width
+        The width a block fills, in inches.
+    height
+        The height a block can take at most, in inches, or None for a page that scrolls.
+    dpi
+        The resolution images are drawn at for this format.
+    """
+
+    width: float
+    height: float | None
+    dpi: int
+
+
+_MM = 1 / 25.4
+
+#: The column each format lays blocks out in: HTML's ``main``, 860 px less 32 px of padding
+#: either side; a PDF's A4 page less the 16 mm and 18 mm margins of the HTML's ``@page`` rule;
+#: a Word file's Letter page less python-docx's 1.25 in and 1 in margins, the width
+#: :data:`panel_flowdash.export.docx.CHART_WIDTH` pictures are drawn at. Markdown and
+#: notebooks are read on screen, as the HTML is.
+PAGES = {
+    "html": Page((860 - 2 * 32) / PX_PER_INCH, None, 144),
+    "pdf": Page((210 - 2 * 16) * _MM, (297 - 2 * 18) * _MM, 200),
+    "docx": Page(8.5 - 2 * 1.25, 11 - 2 * 1, 200),
+}
+
+
+def page_for(format: str | None) -> Page:
+    """Return the :class:`Page` a document in *format* lays its blocks out in."""
+    return PAGES.get(format or "html", PAGES["html"])
+
+
+def _default_height() -> int:
+    from panel_flowdash.ui.report_view import BLOCK_HEIGHT
+
+    return BLOCK_HEIGHT
+
+
+def block_size(format: str | None, height: float | None = None) -> tuple[int, int]:
+    """Return a block's width and height, in CSS pixels, as a document in *format* shows it.
+
+    *height* is the block's height in the report, which is
+    :data:`~panel_flowdash.ui.report_view.COLUMN_WIDTH` wide; the block keeps
+    its shape at the format's width, and is no taller than its page.
+    """
+    from panel_flowdash.ui.report_view import COLUMN_WIDTH
+
+    page = page_for(format)
+    width = page.width * PX_PER_INCH
+    tall = (height or _default_height()) * width / COLUMN_WIDTH
+    if page.height is not None:
+        tall = min(tall, page.height * PX_PER_INCH)
+    return round(width), max(1, round(tall))
+
+
 @dataclass
 class ExportContext:
     """What a component's ``__export__(ctx)`` is told about the export being built.
+
+    A hook that draws an image sizes it from :attr:`width_in`,
+    :attr:`height_in` and :attr:`dpi`, e.g. a Matplotlib figure with
+    ``figsize=(ctx.width_in, ctx.height_in), dpi=ctx.dpi``, so the image
+    fills its block at the format's resolution and its text is drawn at the
+    size it is read at.
 
     Attributes
     ----------
@@ -99,12 +170,46 @@ class ExportContext:
         How many rows of a table to include.
     node
         The name of the node being exported.
+    width
+        The width of the node's block, in CSS pixels (96 to an inch): the
+        HTML page's column, or a PDF or Word page's width less its margins.
+        By default the width of *format*'s page.
+    height
+        The height of the node's block, in CSS pixels: its height in the
+        report, scaled to :attr:`width` so the block keeps its shape, and no
+        taller than a PDF or Word page. By default the height of a chart
+        whose tile gives none.
+    dpi
+        The resolution to draw images at: 144 for a document read on screen,
+        200 for a PDF or Word file. By default *format*'s.
     """
 
     format: str | None = None
     max_rows: int = MAX_ROWS
     node: str | None = None
     warnings: list[str] = field(default_factory=list)
+    width: int | None = None
+    height: int | None = None
+    dpi: int | None = None
+
+    def __post_init__(self):
+        """Take the size and resolution not given from *format*'s page."""
+        if self.width is None or self.height is None:
+            width, height = block_size(self.format)
+            self.width = width if self.width is None else self.width
+            self.height = height if self.height is None else self.height
+        if self.dpi is None:
+            self.dpi = page_for(self.format).dpi
+
+    @property
+    def width_in(self) -> float:
+        """The width of the node's block, in inches."""
+        return self.width / PX_PER_INCH
+
+    @property
+    def height_in(self) -> float:
+        """The height of the node's block, in inches."""
+        return self.height / PX_PER_INCH
 
     def chart(self, spec: dict, title: str = "", caption: str = "") -> Chart | Placeholder:
         """Return a Vega or Vega-Lite *spec* as a :class:`Chart`, or a Placeholder if it cannot be drawn."""
@@ -635,12 +740,27 @@ class _Builder:
         self.used: set[str] = set()
         self.warnings: list[str] = []
 
-    def ctx(self, instance_id: str) -> ExportContext:
-        ctx = ExportContext(
-            format=self.format, max_rows=self.max_rows, node=self.names.get(instance_id)
+    def ctx(self, instance_id: str, block: t.Mapping | None = None) -> ExportContext:
+        width, height = block_size(self.format, self._height(instance_id, block or {}))
+        return ExportContext(
+            format=self.format,
+            max_rows=self.max_rows,
+            node=self.names.get(instance_id),
+            warnings=self.warnings,
+            width=width,
+            height=height,
         )
-        ctx.warnings = self.warnings
-        return ctx
+
+    def _height(self, instance_id: str, block: t.Mapping) -> float | None:
+        """Return a node's height in the report, as the report view sizes its block."""
+        from panel_flowdash.ui import tile_layout
+
+        if block.get("height"):
+            return block["height"]
+        if entry := tile_layout.tile_entry(self.editor, instance_id).get("height"):
+            return entry
+        spec = self.editor._component_specs.get(self.items[instance_id]["component_id"])
+        return ((spec.default_size if spec is not None else None) or {}).get("height")
 
     def node(self, instance_id: str, block: t.Mapping | None = None) -> list[Block]:
         from panel_flowdash.agent.preview import output_failures
@@ -657,7 +777,7 @@ class _Builder:
             return [Placeholder(RESTRICTED_TEXT, node=name)]
         if "placeholder" in item:
             return [Placeholder(MISSING_TEXT, node=name)]
-        ctx = self.ctx(instance_id)
+        ctx = self.ctx(instance_id, block)
         spec = editor._component_specs.get(item["component_id"])
         blocks: list[Block] | None = None
         if self._shows_table(item, block):
@@ -919,8 +1039,11 @@ async def wait_for_outputs(editor: FlowDash, timeout: float = 15.0, quiet: float
 __all__ = [
     "EXPORT_HOOK",
     "MAX_ROWS",
+    "PAGES",
     "ExportContext",
     "ExportUnavailable",
+    "Page",
+    "block_size",
     "build_document",
     "cell_text",
     "data_url_image",
