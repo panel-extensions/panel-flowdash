@@ -549,7 +549,9 @@ class DashboardOps:
         for cid, spec in self._authorized_specs().items():
             if self.editor._placement_refusal(cid) is not None:
                 continue
-            text = " ".join([cid, spec.title, spec.description or "", *spec.tags]).lower()
+            text = " ".join(
+                [cid, spec.title, spec.description or "", spec.summary or "", *spec.tags]
+            ).lower()
             if all(word in text for word in words):
                 listed.append(component_schema(spec, control=entries[cid].metadata.sidebar))
         return listed

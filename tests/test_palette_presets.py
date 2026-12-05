@@ -332,3 +332,16 @@ def test_a_failing_hook_is_asked_again_after_a_while(monkeypatch):
     editor._palette_panel.refresh()
     labels = [i["label"] for g in editor._palette.items for i in g["items"]]
     assert "orders (sales)" in labels
+
+
+def test_scan_reads_a_components_summary(tmp_path):
+    from panel_flowdash.registry import build_registry
+
+    section = tmp_path / "Data"
+    section.mkdir()
+    (section / "__init__.py").write_text("")
+    (section / "feed.py").write_text(
+        SCANNED.replace('title="Feed",', 'title="Feed", summary="Rows.",')
+    )
+    (entry,) = build_registry(tmp_path).values()
+    assert entry.metadata.summary == "Rows."

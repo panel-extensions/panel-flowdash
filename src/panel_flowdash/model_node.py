@@ -739,6 +739,7 @@ _CSS = """
         "outputs the answer. "
         "The answer is stored and only asked for again as its refresh policy says."
     ),
+    summary="Asks a model to summarize its inputs, or a yes-or-no, choice or score question of them or each row, for gates.",
     config=[
         "mode",
         "prompt",

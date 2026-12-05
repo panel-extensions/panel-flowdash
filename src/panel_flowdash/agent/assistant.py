@@ -213,12 +213,13 @@ def _signature(component: dict[str, t.Any]) -> str:
     config = ", ".join(
         f"{name}={schema['default']!r}" if "default" in schema else name
         for name, schema in fields.items()
+        if not schema.get("x-flowdash-hidden")
     )
     line = f"- {component['component']} ({component['title']})"
     if component["control"]:
         line += " [control]"
-    if component["description"]:
-        line += f": {' '.join(component['description'].split())}"
+    if summary := component.get("summary") or component["description"]:
+        line += f": {' '.join(summary.split())}"
     details = []
     if component["inputs"]:
         details.append(f"in({ports(component['inputs'])})")
@@ -237,7 +238,8 @@ def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> 
     """Describe the components the user may place, one or two lines each.
 
     Inputs marked ``?`` are optional; ``[control]`` components are shown in the
-    controls bar rather than as tiles. A catalogue longer than
+    controls bar rather than as tiles. A component registered with a
+    ``summary`` is described by it rather than its description. A catalogue longer than
     ``CATALOGUE_LIMIT``, or any with *compact*, lists only ids and titles; with
     *lookup*, the agent offers list_components and is told to look up the rest
     with it.
