@@ -266,3 +266,38 @@ def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
 
     expect(tabs.get_by_role("button", name="SQL")).to_have_attribute("aria-pressed", "true")
     expect(card.locator(".answer-card-sql")).to_contain_text("GROUP BY p_year")
+
+
+def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
+    store = MemoryAssetStore()
+    user = resolve_identity().user
+    for i in range(8):
+        store.create_asset(user, f"Dashboard {i}")
+    for i in range(4):
+        store.create_asset(user, f"Report {i}", kind=REPORT_KIND)
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1280, "height": 620})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Add to…").click()
+    menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    expect(menu).to_be_visible()
+    search = menu.locator(".fd-add-to-search input")
+    expect(search).to_be_visible()
+    box, field = menu.bounding_box(), search.bounding_box()
+    # The search sits inside the visible menu, at its foot, not scrolled out of it.
+    assert box["y"] <= field["y"] and field["y"] + field["height"] <= box["y"] + box["height"] + 1
+    # The list scrolls on its own instead.
+    scrolls = menu.evaluate(
+        """el => {
+          const walk = (root) => [...root.querySelectorAll('*')].some(n =>
+            (n.scrollHeight > n.clientHeight + 4 && getComputedStyle(n).overflowY === 'auto')
+            || (n.shadowRoot && walk(n.shadowRoot)));
+          return walk(el);
+        }"""
+    )
+    assert scrolls
+    search.fill("Report 3")
+    expect(menu.get_by_text("Report 3", exact=True)).to_be_visible()
