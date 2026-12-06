@@ -161,7 +161,7 @@ class TestBounds:
 
         sized, plain_view = editor._tile_grid.objects
         assert (sized.min_width, sized.max_width) == (240, 960)
-        assert not sized.inspect_button.visible
+        assert not sized.inspectable
         assert isinstance(plain_view.view, pn.pane.Markdown)
         assert plain_view.min_width is None
 
@@ -173,7 +173,7 @@ class TestBounds:
 
         (tile,) = editor._tile_grid.objects
         assert (tile.min_width, tile.max_width) == (240, 960)
-        assert tile.inspect_button.visible
+        assert tile.inspectable
 
 
 VEGA = {"$schema": "https://vega.github.io/schema/vega-lite/v5.json", "mark": "bar"}

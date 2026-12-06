@@ -286,3 +286,47 @@ def test_refused_tile_says_restricted_without_the_error(page, tmp_path):
         page.get_by_role("button", name="1 failed. Show the pipeline and any issues.")
     ).to_have_count(0)
     page.screenshot(path=tmp_path / "restricted.png")
+
+
+# The models reachable from the tile's model, less those of its view.
+_CHROME_MODELS = """() => {
+  const isModel = (x) => x && typeof x === "object" && x.id && x.properties && x.type
+  const reach = (root) => {
+    const acc = new Set()
+    const stack = [root]
+    while (stack.length) {
+      const m = stack.pop()
+      if (!isModel(m) || acc.has(m)) continue
+      acc.add(m)
+      for (const p of Object.values(m.properties)) {
+        let v
+        try { v = p.get_value() } catch (e) { continue }
+        const s = [v]
+        while (s.length) {
+          const x = s.pop()
+          if (isModel(x)) stack.push(x)
+          else if (Array.isArray(x)) s.push(...x)
+          else if (x instanceof Map) for (const [a, b] of x) s.push(a, b)
+          else if (x && typeof x === "object" && x.constructor === Object) s.push(...Object.values(x))
+        }
+      }
+    }
+    return acc
+  }
+  const tile = [...Bokeh.documents[0].all_models].find((m) => (m.css_classes || []).includes("flowdash-tile"))
+  return reach(tile).size - reach(tile.data.object).size
+}"""
+
+
+def test_a_tiles_chrome_is_one_model_around_its_view(page):
+    editor = _editor(inspect_outputs=True)
+    editor.add_component("Test/turbines")
+    editor.editable = False
+    editor.settings.tile_titles = True
+    serve_component(page, editor)
+
+    expect(
+        page.locator(".flowdash-tile-header").get_by_text("Turbines", exact=True)
+    ).to_be_visible()
+    # The tile, its data model and its stylesheet; the title, status, actions and notes are data.
+    assert page.evaluate(_CHROME_MODELS) <= 3

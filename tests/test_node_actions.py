@@ -158,7 +158,7 @@ def test_the_sidecar_menu_offers_the_action_before_remove(editor, ran):
 def test_a_tiles_more_menu_offers_the_action(editor, ran):
     editor._rebuild_tile_grid()
     tile = editor._inspect_tiles["source"]
-    assert "node:test.save" in _menu_actions(tile.more_menu.items)
+    assert "node:test.save" in _menu_actions(tile.menu)
     tile._on_menu({"action": "node:test.save"})
     assert ran == ["source"]
 
@@ -192,9 +192,7 @@ def test_the_provenance_hook_takes_a_provenance_or_a_dict_and_ignores_failures()
 
 
 def _chip_labels(tile):
-    return [
-        o.label for o in tile.filter_notes.objects if "flowdash-provenance-chip" in o.css_classes
-    ]
+    return [n["label"] for n in tile.notes if "flowdash-provenance-chip" in n.get("classes", ())]
 
 
 def test_tiles_show_the_provenance_chip_in_edit_mode_and_in_view_mode_only_when_asked(editor):
@@ -209,8 +207,8 @@ def test_tiles_show_the_provenance_chip_in_edit_mode_and_in_view_mode_only_when_
 
 
 def _warning(tile):
-    note = tile._warning_note
-    return None if note is None or note not in tile.filter_notes.objects else note
+    note = tile.warning
+    return None if note is None or {"kind": "warning"} not in tile.notes else note
 
 
 def test_a_warning_provenance_is_shown_in_view_mode_without_provenance_labels(editor):

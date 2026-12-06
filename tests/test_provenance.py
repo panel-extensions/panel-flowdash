@@ -166,7 +166,7 @@ def test_the_tile_menu_offers_how_it_was_made(viewing):
     assert {"double", "mine"} <= set(tiles)
 
     def labels(tile):
-        return [i["label"] for i in tile.more_menu.items]
+        return [i["label"] for i in tile.menu]
 
     assert "How was this made?" in labels(tiles["double"])
     assert "How was this made?" not in labels(tiles["mine"])
