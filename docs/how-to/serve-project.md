@@ -133,7 +133,8 @@ Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
 launcher grid. With a home dashboard, the launcher grid, Browse, with New
 dashboard and Import, moves to `/browse`, which the Browse rail entry and the
-breadcrumb open. `/dashboards` shows it too, so older links keep working.
+breadcrumb open. `/dashboards` shows it too until 0.2.0, so older links keep
+working meanwhile.
 
 ---
 

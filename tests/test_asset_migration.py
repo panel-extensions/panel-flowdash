@@ -149,7 +149,8 @@ class TestSqlite:
 
     def test_serve_keeps_a_projects_old_database(self, tmp_path):
         shutil.copy(DATA / "v4.db", tmp_path / LEGACY_DB_NAME)
-        store, description = _resolve_store(None, tmp_path, None)
+        with pytest.warns(FutureWarning, match=r"dashboards\.db.*0\.2\.0"):
+            store, description = _resolve_store(None, tmp_path, None)
         assert LEGACY_DB_NAME in description
         _check_v4(store)
         assert not (tmp_path / "assets.db").exists()

@@ -7488,9 +7488,6 @@ class FlowDash(Viewer):
         joiner = "from" if verb == "Disconnected" else "to"
         return f"{verb} {self.node_name(source_id)} {joiner} {self.node_name(target_id)}"
 
-    _node_name = node_name
-    _node_names = node_names
-
     def node_component(self, instance_id: str) -> t.Any:
         """Return the live component of the node *instance_id*, or None.
 
