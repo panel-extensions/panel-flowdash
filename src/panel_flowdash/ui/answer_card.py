@@ -20,8 +20,6 @@ import math
 import pathlib
 import re
 import typing as t
-from dataclasses import dataclass
-from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
@@ -29,11 +27,10 @@ import param
 from panel.custom import Child
 from panel.io.state import set_curdoc
 from panel.viewable import Viewable, Viewer
-from panel_material_ui.base import MaterialUIComponent
 
-from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
+from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
-from panel_flowdash.ui.sheet import bottom_sheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.value_text import safe_frame, safe_str
 
@@ -50,9 +47,6 @@ MAX_ROWS = 50
 #: The rows Copy puts on the clipboard. Each card keeps them in the page, so
 #: a large answer's full rows are left to Download.
 COPY_ROWS = 1000
-
-#: How many recent dashboards and reports Add to… lists in each group before a search.
-RECENT_SHOWN = 3
 
 #: How long the snackbar stays, in milliseconds.
 SNACKBAR_MS = 8000
@@ -340,204 +334,6 @@ def sql_html(sql: str) -> str:
     return '<pre class="fd-sql"><code>' + "".join(out) + "</code></pre>"
 
 
-# ----------------------------------------------------------------------
-# Where an answer goes
-# ----------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class AddTarget:
-    """Somewhere an answer can be added: a new or existing dashboard or report."""
-
-    #: The asset's id, or None for a new one of ``kind``.
-    asset_id: str | None
-    kind: str
-    title: str
-    #: Who it belongs to or when it changed, shown under the title.
-    detail: str = ""
-    last_used: bool = False
-
-    @property
-    def new(self) -> bool:
-        return self.asset_id is None
-
-    @property
-    def icon(self) -> str:
-        return "article" if self.kind == REPORT_KIND else "space_dashboard"
-
-
-# Height of the Add to… search row (field and its margins) under the scrolling list.
-SEARCH_ROW = 64
-SCROLL_STYLES = {"overflow-y": "auto", "overscroll-behavior": "contain"}
-
-
-class AddToMenu(Viewer):
-    """The targets of Add to…: New, recent dashboards and recent reports, and a search for the rest.
-
-    On a wide window it is a popup opening upwards from the button, so it
-    does not cover the card's title; on a phone a bottom sheet.
-    """
-
-    def __init__(self, on_pick: t.Callable[[AddTarget], None], **params):
-        super().__init__(**params)
-        self._on_pick = on_pick
-        self._targets: list[AddTarget] = []
-        self._new_title = ""
-        self.search = pmui.TextInput(
-            placeholder="Find another dashboard or report…",
-            size="small",
-            sizing_mode="stretch_width",
-            margin=(4, 12, 8, 12),
-            css_classes=["fd-add-to-search"],
-        )
-        self._query = ""
-        self.search.param.watch(self._on_search, "value_input")
-        self._lists = pn.Column(sizing_mode="stretch_width", margin=0)
-        # The list scrolls inside the popup; the search below it stays in view.
-        self._scroll = pn.Column(
-            self._lists, scroll="y", sizing_mode="stretch_width", margin=0, styles=SCROLL_STYLES
-        )
-        body = pn.Column(
-            self._scroll, self.search, sizing_mode="stretch_width", margin=0, min_width=300
-        )
-        self.popup = pmui.Popup(
-            body,
-            anchor_origin={"vertical": "top", "horizontal": "left"},
-            transform_origin={"vertical": "bottom", "horizontal": "left"},
-            modal=False,
-            label="Add to",
-            css_classes=["fd-add-to-menu"],
-            sx=self._paper_sx(400),
-        )
-        self.sheet, self._sheet_body = bottom_sheet("Add to", "fd-add-to-sheet", "auto")
-        self._phone = False
-
-    def __panel__(self):
-        """Render the popup and the sheet, both closed until :meth:`offer`."""
-        return pn.Row(self.popup, self.sheet, margin=0, width=0, height=0)
-
-    @staticmethod
-    def _paper_sx(height: int) -> dict:
-        # The popover places its paper once, as it opens, before the lists inside have
-        # rendered; a height set up front lets it open upwards from the button.
-        return {
-            "& .MuiPopover-paper": {
-                "mb": 1,
-                "py": 1,
-                "width": "min(360px, calc(100vw - 32px))",
-                "height": f"{height}px",
-                "maxHeight": "calc(100vh - 96px)",
-                "overflowY": "hidden",
-                "borderRadius": "12px",
-            }
-        }
-
-    @property
-    def parts(self) -> list:
-        """The popup and the sheet, which go beside the button opening them: the popup anchors to it."""
-        return [self.popup, self.sheet]
-
-    def offer(self, targets: list[AddTarget], new_title: str, phone: bool = False):
-        """Open with *targets*; a new dashboard or report would be titled *new_title*."""
-        self._targets, self._new_title, self._phone = list(targets), new_title, phone
-        self._query = ""
-        self.search.value = ""
-        rows = self._fill()
-        self.popup.sx = self._paper_sx(rows)
-        self._scroll.styles = {
-            **SCROLL_STYLES,
-            "max-height": f"min({rows - SEARCH_ROW}px, calc(100vh - {96 + SEARCH_ROW}px))",
-        }
-        if phone:
-            self._sheet_body.objects = [self._lists, self.search]
-            self.sheet.open = True
-        else:
-            self.popup.open = True
-
-    def close(self):
-        self.popup.open = False
-        self.sheet.open = False
-
-    def _fill(self):
-        query = self._query
-        groups: dict[str, list[AddTarget]] = {}
-        if not query:
-            groups["New"] = [
-                AddTarget(None, "dashboard", "New dashboard", f"Named “{self._new_title}”"),
-                AddTarget(
-                    None, REPORT_KIND, "New report", "A document with this answer and its text"
-                ),
-            ]
-        for target in self._targets:
-            if query and query not in target.title.casefold():
-                continue
-            group = "Recent reports" if target.kind == REPORT_KIND else "Recent dashboards"
-            groups.setdefault(group, []).append(target)
-        objects = []
-        for name, targets in groups.items():
-            if not query and name != "New":
-                targets = targets[:RECENT_SHOWN]
-            if not targets:
-                continue
-            if objects:
-                objects.append(pmui.Divider(margin=(4, 0)))
-            objects.append(
-                pmui.Typography(
-                    name.upper(),
-                    variant="overline",
-                    margin=(4, 16, 0, 16),
-                    sx={"color": "text.secondary", "lineHeight": 2},
-                )
-            )
-            objects.append(
-                pmui.MenuList(
-                    items=[
-                        {
-                            "label": target.title,
-                            "secondary": target.detail,
-                            "icon": target.icon,
-                            "actions": [],
-                            "target": i,
-                            **({"color": "primary"} if target.last_used else {}),
-                        }
-                        for i, target in enumerate(targets)
-                    ],
-                    dense=True,
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    on_click=partial(self._picked, targets),
-                    css_classes=[f"fd-add-to-{name.lower().replace(' ', '-')}"],
-                )
-            )
-        if not objects:
-            objects.append(
-                pmui.Typography(
-                    "No dashboard or report matches.",
-                    variant="body2",
-                    margin=(8, 16),
-                    sx={"color": "text.secondary"},
-                )
-            )
-        self._lists.objects = objects
-        groups = sum(isinstance(o, pmui.MenuList) for o in objects)
-        items = sum(len(o.items) for o in objects if isinstance(o, pmui.MenuList))
-        return 16 + 56 + groups * 34 + max(groups - 1, 0) * 9 + items * 52
-
-    def _on_search(self, event):
-        self._query = (event.new or "").strip().casefold()
-        self._fill()
-
-    def _picked(self, targets: list[AddTarget], item: dict):
-        if not isinstance(item, dict):
-            return
-        index = item.get("target")
-        if not isinstance(index, int) or not 0 <= index < len(targets):
-            return
-        target = targets[index]
-        self.close()
-        self._on_pick(target)
-
-
 class Snackbar(Viewer):
     """A short confirmation at the foot of the page with up to two actions, gone after a while."""
 
@@ -632,7 +428,7 @@ class Snackbar(Viewer):
 # ----------------------------------------------------------------------
 
 
-class AnswerCard(MaterialUIComponent):
+class AnswerCard(CompiledComponent):
     """One answer as a card: title, caption, tabs, and its actions.
 
     The callables come from the feed: *data* returns the rows the answer was

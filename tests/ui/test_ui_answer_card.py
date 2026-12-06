@@ -1,6 +1,7 @@
 """UI tests of an answer's card: its title, caption and tabs, Add to… with its snackbar, Refine, and the phone layout."""
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -333,3 +334,38 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
     text = Path(download.path()).read_text()
     assert text.startswith("year_online,new_capacity_mw\n2010,5214.5")
     assert len(text.splitlines()) == 14
+
+
+def test_add_to_filters_in_the_page_and_picks_from_the_keyboard(page):
+    store = MemoryAssetStore()
+    user = resolve_identity().user
+    dashboards = [store.create_asset(user, f"Dashboard {i}") for i in range(8)]
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Add to…").click()
+    menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    search = menu.locator(".fd-add-to-search input")
+    # The search takes the focus, so typing filters at once.
+    expect(search).to_be_focused()
+    expect(menu.locator(".fd-add-to-recent-dashboards [role=option]")).to_have_count(3)
+    search.press_sequentially("dashboard 6")
+    expect(menu.get_by_text("New dashboard", exact=True)).to_have_count(0)
+    expect(menu.locator("[role=option]")).to_have_count(1)
+    search.press("ArrowDown")
+    expect(menu.locator("[role=option][aria-selected=true]")).to_have_text(
+        re.compile("Dashboard 6")
+    )
+    search.press("Enter")
+    expect(menu).to_be_hidden()
+    expect(page.locator(".fd-snackbar")).to_contain_text("to Dashboard 6")
+    placed = store._load_any(dashboards[6].asset_id).items
+    assert "capacity_chart" in [i.instance_id for i in placed]
+
+    card.get_by_role("button", name="Other dashboards and reports").click()
+    expect(search).to_have_value("")
+    search.press("Escape")
+    expect(menu).to_be_hidden()
