@@ -155,3 +155,42 @@ def test_it_follows_the_page_into_dark_mode(page):
     page.locator('[aria-label="Toggle theme"]').click()
 
     wait_until(lambda: row.evaluate("el => getComputedStyle(el).color") != light, page)
+
+
+def test_a_column_is_left_out_below_its_width(page):
+    columns = [*COLUMNS[:2], {**COLUMNS[2], "hide_below": 700}, *COLUMNS[3:]]
+    table = DataTable(
+        rows=_rows(3), columns=columns, label_key="id", sizing_mode="fixed", width=600
+    )
+    serve_component(page, pmui.Page(main=[table]))
+
+    expect(page.locator(".fd-table-row").first).to_be_visible(timeout=15000)
+    expect(page.locator(".fd-table-head-versions")).to_have_count(0)
+    expect(page.locator(".fd-table-head-owner")).to_be_visible()
+
+    table.width = 900
+
+    expect(page.locator(".fd-table-head-versions")).to_be_visible()
+
+
+def test_icons_show_their_labels(page):
+    columns = [
+        {"key": "name", "label": "Table", "width": "1fr"},
+        {"key": "used", "label": "Used by", "width": "1fr", "kind": "icons"},
+    ]
+    rows = [
+        {
+            "id": "t",
+            "name": {"text": "orders", "secondary": "Could not read", "tone": "error"},
+            "used": [
+                {"icon": "dashboard", "label": 3, "title": "Fleet, Ops, Sales"},
+                {"icon": "functions", "label": 1, "title": "revenue"},
+            ],
+        }
+    ]
+    serve_component(page, pmui.Page(main=[DataTable(rows=rows, columns=columns)]))
+
+    used = page.locator(".fd-table-row .fd-cell-used")
+    expect(used).to_contain_text("3")
+    expect(used.locator(".fd-table-icon-dashboard")).to_contain_text("3")
+    expect(used.locator(".fd-table-icon-functions")).to_contain_text("1")

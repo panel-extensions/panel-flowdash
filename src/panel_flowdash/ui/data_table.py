@@ -41,18 +41,21 @@ class DataTable(MaterialUIComponent):
 
     Each column is a dict with a ``key`` into the rows, a ``label``, a
     ``width`` (``"64px"`` or a share of what is left, ``"2fr"``), an optional
-    ``align`` and a ``kind``:
+    ``align``, an optional ``hide_below`` width in px under which the table
+    leaves the column out, and a ``kind``:
 
     - ``text``: a string, or ``{"text", "secondary", "mono", "code", "muted",
-      "badges", "icon", "bar", "title"}`` for a second line, chips after the
-      text, an icon before it, a bar ``{"share", "tone"}`` under it and a tooltip.
+      "badges", "icon", "bar", "tone", "title"}`` for a second line, chips
+      after the text, an icon before it, a bar ``{"share", "tone"}`` under it,
+      a colour (``error``, ``warning``, ``success``, ``primary``) and a tooltip.
     - ``number`` and ``date``: a value, or ``{"value", "text", "secondary"}``
       that shows *text* and sorts by *value*.
     - ``chip``: a label, ``{"label", "tone", "title"}`` or a list of them; a
       tone is ``primary``, ``success``, ``warning``, ``error`` or ``outlined``.
       ``{"lock": text, "title": where}`` is the lock of a setting made in code
       and ``{"text": text}`` plain secondary text.
-    - ``icons``: Material icon names or ``{"icon", "title", "tone", "off"}``.
+    - ``icons``: Material icon names or ``{"icon", "label", "title", "tone", "off"}``,
+      each with an optional label such as a count after it.
     - ``person``: a name, or ``{"name", "color", "secondary"}``, with an avatar.
     - ``status``: ``{"tone", "text", "title"}``, a coloured dot and its text.
     - ``switch``: a bool or ``{"value", "disabled", "title"}``; toggling it

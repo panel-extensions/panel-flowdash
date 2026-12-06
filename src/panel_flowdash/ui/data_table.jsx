@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from "react"
+import {useEffect, useMemo, useRef, useState} from "react"
 import {
   Autocomplete, Avatar, Box, Checkbox, Chip, Icon, IconButton, InputAdornment, ListItemIcon,
   ListItemText, Menu, MenuItem, Switch, TablePagination, TableSortLabel, TextField, Tooltip,
@@ -214,7 +214,7 @@ function Lines({value, mono, align}) {
         className="fd-main"
         sx={{
           display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-          color: muted ? "text.secondary" : "text.primary",
+          color: isObject(value) && value.tone ? toneSx(value.tone).color : (muted ? "text.secondary" : "text.primary"),
           ...(style === "mono" || style === "code" ? {fontFamily: '"Roboto Mono", ui-monospace, monospace', fontSize: "0.8125rem"} : {}),
         }}
       >
@@ -310,7 +310,10 @@ function Cell({column, value, row, emit, local, setLocal}) {
           const spec = isObject(item) ? item : {icon: item}
           return (
             <Tooltip key={index} title={spec.title || ""}>
-              <MIcon className={`fd-table-icon fd-table-icon-${cssKey(spec.icon)}`} sx={{fontSize: 18, ...(spec.tone ? toneSx(spec.tone) : {color: "text.secondary"}), opacity: spec.off ? 0.3 : 1}}>{spec.icon}</MIcon>
+              <Box component="span" className={`fd-table-icon fd-table-icon-${cssKey(spec.icon)}`} sx={{display: "inline-flex", alignItems: "center", gap: "4px", mr: spec.label !== undefined ? 1 : 0, fontSize: "0.8125rem", whiteSpace: "nowrap", ...(spec.tone ? toneSx(spec.tone) : {color: "text.secondary"}), opacity: spec.off ? 0.3 : 1}}>
+                <MIcon sx={{fontSize: 18}}>{spec.icon}</MIcon>
+                {spec.label !== undefined ? spec.label : null}
+              </Box>
             </Tooltip>
           )
         })}
@@ -444,7 +447,7 @@ function Cell({column, value, row, emit, local, setLocal}) {
 
 export function render({model}) {
   const [rows] = model.useState("rows")
-  const [columns] = model.useState("columns")
+  const [allColumns] = model.useState("columns")
   const [rowKey] = model.useState("row_key")
   const [labelKey] = model.useState("label_key")
   const [search, setSearch] = model.useState("search")
@@ -460,9 +463,24 @@ export function render({model}) {
   const [rowClass] = model.useState("row_class")
   const [outlined] = model.useState("outlined")
   const [query, setQuery] = useState(search)
+  const root = useRef(null)
+  const [width, setWidth] = useState(null)
   const [local, setLocal] = useState({})
 
   const emit = (msg) => model.send_msg(msg)
+
+  useEffect(() => {
+    if (!root.current || typeof ResizeObserver === "undefined") {
+      return undefined
+    }
+    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width))
+    observer.observe(root.current)
+    return () => observer.disconnect()
+  }, [])
+
+  const columns = useMemo(() => allColumns.filter(
+    (c) => !c.hide_below || width === null || width >= c.hide_below
+  ), [allColumns, width])
 
   useEffect(() => setQuery(search), [search])
   // A fresh set of rows from Python replaces what was toggled here.
@@ -475,9 +493,9 @@ export function render({model}) {
   })), [rows, rowKey, labelKey])
 
   const searchIndex = useMemo(() => {
-    const searched = columns.filter((c) => c.searchable !== false)
+    const searched = allColumns.filter((c) => c.searchable !== false)
     return keyed.map((row) => [...searched.map((c) => cellText(c, row[c.key])), row._search ?? ""].join("\u0001").toLowerCase())
-  }, [keyed, columns])
+  }, [keyed, allColumns])
 
   const visible = useMemo(() => {
     const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
@@ -572,7 +590,7 @@ export function render({model}) {
   }
 
   return (
-    <Box className="fd-data-table" sx={{width: "100%", boxSizing: "border-box", ...(outlined ? {border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden"} : {}), fontSize: "0.875rem", lineHeight: 1.43, letterSpacing: "0.15px", color: "text.primary"}}>
+    <Box ref={root} className="fd-data-table" sx={{width: "100%", boxSizing: "border-box", ...(outlined ? {border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden"} : {}), fontSize: "0.875rem", lineHeight: 1.43, letterSpacing: "0.15px", color: "text.primary"}}>
       {searchable ? (
         <Box className="fd-table-search" sx={{px: `${PAD_X}px`, py: 1, borderBottom: "1px solid", borderColor: "divider"}}>
           <TextField
