@@ -19,8 +19,10 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.access import is_admin
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import caption, heading
+from panel_flowdash.permissions import effective_auth_config
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.project_archive import (
     CHANGED,
@@ -60,7 +62,13 @@ _TONES = {
 
 _ACTIONS = {"none": "No change"}
 
-_KIND_LABELS = {"section": "Settings", "file": "File", "source": "Source", "secret": "Secret"}
+_KIND_LABELS = {
+    "section": "Settings",
+    "access": "Access",
+    "file": "File",
+    "source": "Source",
+    "secret": "Secret",
+}
 
 _NO_SOURCE = "Keep the name"
 
@@ -80,6 +88,7 @@ class ProjectTransfer(Viewer):
         self._app: FlowDashApp | None = current_app()
         self._archive = None
         self.plan: ImportPlan | None = None
+        self._source_selects: dict[str, pmui.Select] = {}
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
@@ -117,6 +126,13 @@ class ProjectTransfer(Viewer):
             "beside it (for settings, both are merged and the project's values win)."
         )
         self._policy.param.watch(lambda _event: self.replan(), "value")
+        self._include_access = pmui.Checkbox(
+            label="Include access settings (admins and permissions)",
+            value=False,
+            margin=0,
+            css_classes=["flowdash-import-access"],
+        )
+        self._include_access.param.watch(lambda _event: self.replan(), "value")
         self._sources = pn.Column(margin=0, sizing_mode="stretch_width")
         self._summary = pmui.Alert(
             object="", severity="info", visible=False, sizing_mode="stretch_width", margin=0
@@ -169,6 +185,7 @@ class ProjectTransfer(Viewer):
             ),
             self._policy_help,
             self._policy,
+            self._include_access,
             self._sources,
             self._summary,
             self._table,
@@ -283,11 +300,11 @@ class ProjectTransfer(Viewer):
     def _build_sources(self):
         registry = self._registry()
         names = [s.get("name") for s in self._archive.sources if isinstance(s.get("name"), str)]
+        self._source_selects = {}
         if registry is None or not names:
             self._sources[:] = []
             return
         options = [_NO_SOURCE, *sorted(s.name for s in registry.sources())]
-        selects = []
         for name in names:
             select = pmui.Select(
                 label=f"Source {name}",
@@ -298,28 +315,27 @@ class ProjectTransfer(Viewer):
                 css_classes=["flowdash-import-source"],
             )
             select.param.watch(lambda _event: self.replan(), "value")
-            select._source_name = name
-            selects.append(select)
+            self._source_selects[name] = select
         self._sources[:] = [
             caption("Use these of this project's sources for the archive's:"),
-            pn.Row(*selects, margin=(4, 0, 12, 0), styles={"gap": "12px", "flex-wrap": "wrap"}),
+            pn.Row(
+                *self._source_selects.values(),
+                margin=(4, 0, 12, 0),
+                styles={"gap": "12px", "flex-wrap": "wrap"},
+            ),
         ]
 
     def source_map(self) -> dict[str, str]:
         """Return the sources chosen for the archive's, by the archive's name."""
-        chosen = {}
-        for row in self._sources[1:2]:
-            for select in row:
-                if select.value != _NO_SOURCE:
-                    chosen[select._source_name] = select.value
-        return chosen
+        return {
+            name: select.value
+            for name, select in self._source_selects.items()
+            if select.value != _NO_SOURCE
+        }
 
     def set_source(self, name: str, target: str) -> None:
         """Choose this project's source *target* for the archive's source *name*."""
-        for row in self._sources[1:2]:
-            for select in row:
-                if select._source_name == name:
-                    select.value = target
+        self._source_selects[name].value = target
 
     @property
     def policy(self) -> str:
@@ -329,8 +345,20 @@ class ProjectTransfer(Viewer):
     def policy(self, value: str) -> None:
         self._policy.value = value
 
+    @property
+    def include_access(self) -> bool:
+        return self._include_access.value
+
+    @include_access.setter
+    def include_access(self, value: bool) -> None:
+        self._include_access.value = value
+
     def replan(self) -> None:
-        """Make the dry run again with the chosen policy and sources."""
+        """Make the dry run again with the chosen policy, sources and access setting.
+
+        Imported assets are given to the admin importing them, as the
+        archive's owners may not exist here.
+        """
         if self._archive is None:
             self.plan = None
             self._sync()
@@ -343,6 +371,8 @@ class ProjectTransfer(Viewer):
                 policy=self.policy,
                 source_map=self.source_map(),
                 source_registry=self._registry(),
+                owner=self._person(),
+                include_access=self.include_access,
             )
         except (ArchiveError, ProjectError) as exc:
             self.plan = None
@@ -352,6 +382,7 @@ class ProjectTransfer(Viewer):
     def _sync(self):
         plan = self.plan
         self._policy.visible = self._policy_help.visible = plan is not None
+        self._include_access.visible = plan is not None
         self._table.rows = [] if plan is None else [self._row(r) for r in plan.rows]
         self._import_button.disabled = not (self.editable and plan is not None and plan.changes)
         if plan is None:
@@ -392,17 +423,48 @@ class ProjectTransfer(Viewer):
             "_search": f"{row.name} {row.kind} {row.status}",
         }
 
+    def _keeps_admin(self, admins: list[str], permissions: dict[str, t.Any]) -> bool:
+        app = self._app
+        if app is None or app._admin_by_token:
+            return True
+        try:
+            config = effective_auth_config(
+                app._code_auth_config, permissions, app._auth_code_fields()
+            )
+        except (TypeError, ValueError, AttributeError):
+            # Permissions the section's loader rejects are not written, so they lock no one out.
+            return True
+        return is_admin(app._identity, config.admin_groups, admins)
+
     def apply(self) -> bool:
-        """Import the archive as the dry run shows; False if nothing was imported."""
+        """Import the archive as the dry run shows; False if nothing was imported.
+
+        The dry run is made again first; if it no longer matches the one
+        shown, because the project changed meanwhile, the new one is shown
+        and nothing is imported.
+        """
         if self.plan is None or not self._allowed():
             return False
+        shown = [(r.key, r.action) for r in self.plan.rows]
         self.replan()
         plan = self.plan
         if plan is None:
             return False
-        result = apply_import(
-            plan, self.project, self._store(), imported_by=self._person(), audit=self._audit()
-        )
+        if [(r.key, r.action) for r in plan.rows] != shown:
+            self._show_error("The project changed since the dry run, check it again.")
+            return False
+        try:
+            result = apply_import(
+                plan,
+                self.project,
+                self._store(),
+                imported_by=self._person(),
+                audit=self._audit(),
+                keeps_admin=self._keeps_admin,
+            )
+        except ArchiveError as exc:
+            self._show_error(str(exc))
+            return False
         assets = [
             {"id": r.target or r.key.split(":", 1)[1], "title": r.name}
             for r in result.written

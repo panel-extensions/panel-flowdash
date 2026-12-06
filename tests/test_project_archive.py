@@ -197,6 +197,22 @@ def test_strip_secrets_keeps_references_and_plain_values():
     assert removed == [("s", "password"), ("s", "nested", 0)]
 
 
+def test_strip_secrets_drops_keys_recognised_by_their_value(monkeypatch):
+    monkeypatch.setenv("WAREHOUSE_PASSWORD", "hunter2-correct-horse")
+    value = {
+        "base_url": "https://api.example.com/v1?key=abc123def",
+        "model_args": ["sk-proj-abcdefghijklmnopqrstuvwx", "plain"],
+        "header": "ghp_abcdefghijklmnopqrstuvwxyz0123",
+        "slack": "xoxb-1234567890-abcdef",
+        "dsn": "postgresql://ops@db/prod?sslpassword=hunter2-correct-horse",
+        "note": "uses hunter2-correct-horse",
+        "url": "https://example.com/docs?keyword=sales",
+    }
+    kept, removed = strip_secrets(value)
+    assert kept == {"model_args": [None, "plain"], "url": "https://example.com/docs?keyword=sales"}
+    assert len(removed) == 6
+
+
 class TestImport:
     def test_round_trip_into_an_empty_project(self, dev, tmp_path):
         project, store, assets = dev
@@ -204,7 +220,7 @@ class TestImport:
         target = Project(str(tmp_path / "prod" / PROJECT_FILE))
         (tmp_path / "prod").mkdir()
         target_store = MemoryAssetStore()
-        plan = plan_import(data, target, target_store)
+        plan = plan_import(data, target, target_store, include_access=True)
         assert {r.status for r in plan.rows if r.kind != "secret"} == {"added", "unchecked"}
         result = apply_import(plan, target, target_store)
         assert result.ok, result.failed
@@ -213,12 +229,17 @@ class TestImport:
         assert prod.raw("ai")["providers"]["openai"] == {"api_key": "${DEV_OPENAI_KEY}"}
         assert "api_key" not in (prod.raw("ai")["providers"].get("openrouter") or {})
         assert (tmp_path / "prod" / "logo.svg").read_text() == "<svg/>"
-        imported = target_store._load_any(assets["sales"].asset_id)
+        imported = target_store.get_asset(assets["sales"].asset_id)
         assert imported.title == "Sales" and imported.items[0].config["source"] == "dev_db"
         assert target_store.load_history(assets["sales"].asset_id) == [
             {"type": "ARTIFACT_PUBLISHED", "value": "v1"}
         ]
-        again = plan_import(data, load_project(tmp_path / "prod" / PROJECT_FILE), target_store)
+        again = plan_import(
+            data,
+            load_project(tmp_path / "prod" / PROJECT_FILE),
+            target_store,
+            include_access=True,
+        )
         assert {r.status for r in again.rows if r.kind not in ("secret", "source")} == {
             "unchanged"
         }
@@ -229,7 +250,7 @@ class TestImport:
         data = export_project(project, store)
         prod = _project(tmp_path / "prod", "theme:\n  title: Prod\n")
         prod_store = MemoryAssetStore()
-        clash = _asset(prod_store, "bo", "Weekly", kind=REPORT_KIND)
+        clash = _asset(prod_store, "bo", "Weekly", kind=REPORT_KIND, note="prod")
         changed = assets["sales"]
         prod_store.save_asset(
             type(changed).from_dict({**changed.to_dict(), "title": "Sales", "revision": None})
@@ -297,7 +318,7 @@ class TestImport:
             "openrouter": {"api_key": "${PROD_OPENROUTER_KEY}"},
             "openai": {"api_key": "${PROD_OPENAI_KEY}"},
         }
-        sales = prod_store._load_any(assets["sales"].asset_id)
+        sales = prod_store.get_asset(assets["sales"].asset_id)
         assert sales.items[0].config["source"] == "prod_db"
         assert sales.user_id == "ops"
 
@@ -358,6 +379,129 @@ class TestImport:
         (source,) = [r for r in mapped.rows if r.kind == "source"]
         assert (source.status, source.action) == ("unchanged", "use as prod_db")
 
+    def test_access_settings_stay_the_projects_unless_included(self, dev, tmp_path):
+        project, store, _ = dev
+        data = export_project(project, store)
+        fresh = _project(tmp_path / "fresh", "theme:\n  title: Prod\n")
+        plan = plan_import(data, fresh, MemoryAssetStore())
+        rows = {r.key: r for r in plan.rows}
+        admins = rows["access:general.admins"]
+        assert (admins.kind, admins.status, admins.action) == ("access", "added", "skip")
+        assert "adds local:ana" in admins.detail and "Kept as it is here" in admins.detail
+        assert rows["access:permissions"].action == "skip"
+        assert "admin group admins" in rows["access:permissions"].detail
+        assert "section:permissions" not in rows
+        assert apply_import(plan, fresh, MemoryAssetStore()).ok
+        written = load_project(tmp_path / "fresh" / PROJECT_FILE)
+        assert written.raw("general") == {"history_limit": 200}
+        assert "permissions" not in written.data
+
+        prod_text = (
+            "general:\n  admins: [sso:bob]\n  history_limit: 50\n"
+            "permissions:\n  admin_groups: [prod-admins]\n"
+        )
+        prod = _project(tmp_path / "prod", prod_text)
+        plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite")
+        rows = {r.key: r for r in plan.rows}
+        assert rows["access:general.admins"].status == "changed"
+        assert rows["access:general.admins"].action == "skip"
+        assert "adds local:ana; removes sso:bob" in rows["access:general.admins"].detail
+        assert rows["section:general"].detail == "Differs in history_limit"
+        assert apply_import(plan, prod, MemoryAssetStore()).ok
+        written = load_project(tmp_path / "prod" / PROJECT_FILE)
+        assert written.raw("general") == {"admins": ["sso:bob"], "history_limit": 200}
+        assert written.raw("permissions") == {"admin_groups": ["prod-admins"]}
+
+        prod = _project(tmp_path / "prod", prod_text)
+        plan = plan_import(data, prod, MemoryAssetStore(), policy="overwrite", include_access=True)
+        assert {r.key: r.action for r in plan.rows}["access:general.admins"] == "overwrite"
+        assert apply_import(plan, prod, MemoryAssetStore()).ok
+        written = load_project(tmp_path / "prod" / PROJECT_FILE)
+        assert written.raw("general")["admins"] == ["local:ana"]
+        assert written.raw("permissions") == {"default_allow": False, "admin_groups": ["admins"]}
+
+    def test_keep_both_adds_the_archives_admins_to_the_projects(self, dev, tmp_path):
+        project, store, _ = dev
+        prod = _project(tmp_path / "prod", "general:\n  admins: [sso:bob]\n")
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            MemoryAssetStore(),
+            policy="keep_both",
+            include_access=True,
+        )
+        assert apply_import(plan, prod, MemoryAssetStore()).ok
+        general = load_project(tmp_path / "prod" / PROJECT_FILE).raw("general")
+        assert general["admins"] == ["sso:bob", "local:ana"]
+
+    def test_an_import_that_locks_out_the_importer_writes_nothing(self, dev, tmp_path):
+        project, store, _ = dev
+        prod = _project(tmp_path / "prod", "general:\n  admins: [sso:bob]\n")
+        before = (tmp_path / "prod" / PROJECT_FILE).read_text()
+        prod_store = MemoryAssetStore()
+        plan = plan_import(
+            export_project(project, store),
+            prod,
+            prod_store,
+            policy="overwrite",
+            include_access=True,
+        )
+        seen = []
+
+        def keeps_admin(admins, permissions):
+            seen.append((admins, permissions.get("admin_groups")))
+            return "sso:bob" in admins
+
+        with pytest.raises(ArchiveError, match="take away your own admin access"):
+            apply_import(plan, prod, prod_store, keeps_admin=keeps_admin)
+        assert seen == [(["local:ana"], ["admins"])]
+        assert (tmp_path / "prod" / PROJECT_FILE).read_text() == before
+        assert prod_store.all_assets(None) == []
+
+    def test_overwrite_keeps_the_projects_owner_and_sharing(self, dev, tmp_path):
+        project, store, assets = dev
+        sales = assets["sales"]
+        sales.permission = Permission(allow_groups=frozenset({"dev-team"}))
+        store.save_asset(sales)
+        prod_store = MemoryAssetStore()
+        prod_store.save_asset(
+            type(sales).from_dict(
+                {
+                    **sales.to_dict(),
+                    "user_id": "sso:bob",
+                    "permission": {"allow_groups": ["prod-analysts"]},
+                    "items": [],
+                    "revision": None,
+                }
+            )
+        )
+        prod = Project(str(tmp_path / PROJECT_FILE))
+        plan = plan_import(
+            export_project(project, store), prod, prod_store, policy="overwrite", owner="sso:ops"
+        )
+        assert {r.key: r.action for r in plan.rows}[f"asset:{sales.asset_id}"] == "overwrite"
+        assert apply_import(plan, prod, prod_store).ok
+        written = prod_store.get_asset(sales.asset_id)
+        assert written.items[0].config["source"] == "dev_db"
+        assert written.user_id == "sso:bob"
+        assert written.permission.allow_groups == {"prod-analysts"}
+        report = prod_store.get_asset(assets["report"].asset_id)
+        assert report.user_id == "sso:ops"
+
+    def test_an_overwritten_title_match_is_unchanged_on_the_next_dry_run(self, dev, tmp_path):
+        project, store, assets = dev
+        data = export_project(project, store)
+        prod = Project(str(tmp_path / PROJECT_FILE))
+        prod_store = MemoryAssetStore()
+        clash = _asset(prod_store, "bo", "Weekly", kind=REPORT_KIND, note="prod")
+        key = f"asset:{assets['report'].asset_id}"
+        plan = plan_import(data, prod, prod_store, policy="overwrite", include_sections=False)
+        assert {r.key: r.status for r in plan.rows}[key] == "conflict"
+        assert apply_import(plan, prod, prod_store).ok
+        again = plan_import(data, prod, prod_store, policy="overwrite", include_sections=False)
+        row = {r.key: r for r in again.rows}[key]
+        assert (row.status, row.action, row.target) == ("unchanged", "none", clash.asset_id)
+
     def test_the_import_is_audited(self, dev, tmp_path):
         project, store, _ = dev
         trail = AuditTrail(tmp_path / "audit.jsonl")
@@ -382,7 +526,9 @@ class TestImport:
         target = Project(str(tmp_path / PROJECT_FILE))
         target_store = MemoryAssetStore()
         result = apply_import(
-            plan_import(buffer.getvalue(), target, target_store), target, target_store
+            plan_import(buffer.getvalue(), target, target_store, include_access=True),
+            target,
+            target_store,
         )
         assert [row.name for row, _ in result.failed] == ["Permissions"]
         assert len(target_store.all_assets(None)) == 2
@@ -415,6 +561,41 @@ class TestArchiveChecks:
         assets = [{**manifest["assets"][0], "id": "../../escape"}]
         with pytest.raises(ArchiveError, match="invalid id"):
             read_archive(self._with_manifest(data, assets=assets))
+
+    def _replace(self, data, name, content):
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(buffer, "w") as dst:
+            for entry in src.namelist():
+                if entry != name:
+                    dst.writestr(entry, src.read(entry))
+            dst.writestr(name, content)
+        return buffer.getvalue()
+
+    def test_damaged_parts_are_reported_not_raised(self, dev):
+        project, store, assets = dev
+        data = export_project(project, store, history=True)
+        history = f"assets/{assets['sales'].asset_id}.history.json"
+        with pytest.raises(ArchiveError, match="cannot be read"):
+            read_archive(self._replace(data, history, b"{not json"))
+        with pytest.raises(ArchiveError, match="edit history that is not a list"):
+            read_archive(self._replace(data, history, b'{"a": 1}'))
+        with pytest.raises(ArchiveError, match="not UTF-8"):
+            read_archive(self._replace(data, "flowdash.yaml", b"theme:\n  title: \xff\n"))
+        with pytest.raises(ArchiveError, match="assets that is not a list"):
+            read_archive(self._with_manifest(data, assets={"id": "x"}))
+        with pytest.raises(ArchiveError, match="sources that is not a list"):
+            read_archive(self._with_manifest(data, sources="dev_db"))
+
+    def test_only_the_listed_files_are_read_and_large_ones_refused(self, dev, monkeypatch):
+        from panel_flowdash import project_archive
+
+        project, store, _ = dev
+        data = export_project(project, store)
+        extra = self._replace(data, "files/other.bin", b"x" * 100)
+        assert set(read_archive(extra).files) == {"logo.svg"}
+        monkeypatch.setattr(project_archive, "MAX_FILE_BYTES", 3)
+        with pytest.raises(ArchiveError, match=r"logo\.svg in the archive is larger"):
+            read_archive(data)
 
     def test_not_an_archive(self):
         with pytest.raises(ArchiveError, match="Not a FlowDash project archive"):
@@ -473,11 +654,29 @@ class TestCommand:
         prod = tmp_path / "prod"
         _project(prod, "theme:\n  title: Prod\n")
         prod_store = AssetStore(prod / "assets.db")
-        _asset(prod_store, "bo", "Sales")
+        _asset(prod_store, "bo", "Sales", note="prod")
         main(["project", "import", str(out), str(prod), "--on-conflict", "keep-both"])
         capsys.readouterr()
         assert sorted(m.title for m in prod_store.all_assets(None)) == ["Sales", "Sales (2)"]
         assert load_project(prod / PROJECT_FILE).raw("theme") == {"title": "Prod"}
+
+    def test_a_damaged_archive_is_an_error_not_a_traceback(self, sections, tmp_path, capsys):
+        dev = tmp_path / "dev"
+        _project(dev, "theme:\n  title: Dev\n")
+        store = AssetStore(dev / "assets.db")
+        model = _asset(store, "ana", "Sales")
+        store.append_history(model.asset_id, {"type": "ARTIFACT_PUBLISHED"})
+        out = tmp_path / "dev.zip"
+        main(["project", "export", str(dev), "-o", str(out), "--history"])
+        damaged = TestArchiveChecks()._replace(
+            out.read_bytes(), f"assets/{model.asset_id}.history.json", b"{oops"
+        )
+        out.write_bytes(damaged)
+        prod = tmp_path / "prod"
+        prod.mkdir()
+        with pytest.raises(SystemExit):
+            main(["project", "import", str(out), str(prod), "--dry-run"])
+        assert "ERROR: Asset" in capsys.readouterr().err
 
 
 class TestAdminSection:
@@ -548,9 +747,42 @@ class TestAdminSection:
         assert titles == ["Sales", "Sales (2)"]
         copy = next(m for m in prod_store.all_assets(None) if m.title == "Sales (2)")
         assert copy.items[0].config["source"] == "prod_db"
+        assert copy.user_id == prod._identity.user
         actions = [e["action"] for e in prod._audit_trail().entries() if e["kind"] == "project"]
         assert actions == ["import"]
         assert prod._usage_ledger().admin_log()[-1]["action"] == "imported the project"
+
+    def test_access_needs_opting_in_and_cannot_lock_the_admin_out(self, sections, tmp_path):
+        data = export_project(_project(tmp_path / "dev"), MemoryAssetStore())
+        prod = self._app(tmp_path / "prod", MemoryAssetStore(), "theme:\n  title: Prod\n")
+        view = self._view(prod)
+        assert view.load(data)
+        rows = {r["id"]: r for r in view._table.rows}
+        assert rows["access:general.admins"]["kind"]["label"] == "Access"
+        assert rows["access:general.admins"]["action"] == "Skip"
+        view.policy = "overwrite"
+        view.include_access = True
+        assert {r["id"]: r for r in view._table.rows}["access:general.admins"]["action"] == (
+            "Overwrite"
+        )
+        before = (tmp_path / "prod" / PROJECT_FILE).read_text()
+        assert not view.apply()
+        assert "take away your own admin access" in view._alert.object
+        assert (tmp_path / "prod" / PROJECT_FILE).read_text() == before
+
+    def test_import_refuses_a_plan_that_changed_since_the_dry_run(self, sections, tmp_path):
+        dev_store = MemoryAssetStore()
+        sales = _asset(dev_store, "ana", "Sales")
+        data = export_project(None, dev_store)
+        prod_store = MemoryAssetStore()
+        view = self._view(self._app(tmp_path / "prod", prod_store, "theme:\n  title: P\n"))
+        assert view.load(data)
+        assert {r.key: r.action for r in view.plan.rows}[f"asset:{sales.asset_id}"] == "add"
+        _asset(prod_store, "bo", "Sales", note="prod")
+        assert not view.apply()
+        assert "changed since the dry run" in view._alert.object
+        assert {r.key: r.status for r in view.plan.rows}[f"asset:{sales.asset_id}"] == "conflict"
+        assert len(prod_store.all_assets(None)) == 1
 
     def test_a_broken_archive_is_reported(self, sections, tmp_path):
         view = self._view(self._app(tmp_path / "p", MemoryAssetStore()))

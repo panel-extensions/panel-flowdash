@@ -33,7 +33,9 @@ values winning). `apply_import` then carries the plan out. Source names can
 be remapped (a dashboard's ``source`` config naming ``dev_db`` names
 ``prod_db`` instead), ``${VARIABLE}`` references renamed, and the secrets
 left out filled with references; a secret the archive left out keeps the
-project's own value when it has one.
+project's own value when it has one. The access settings (``general.admins``
+and ``permissions``) and an overwritten asset's owner and sharing stay the
+project's unless the import is asked to include access.
 """
 
 from __future__ import annotations
@@ -47,6 +49,7 @@ import re
 import typing as t
 import uuid
 import zipfile
+import zlib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
@@ -73,6 +76,7 @@ if t.TYPE_CHECKING:
     from panel_flowdash.sources import SourceRegistry
 
 __all__ = [
+    "ACCESS",
     "ARCHIVE_FORMAT",
     "DEFAULT_KINDS",
     "FORMAT_VERSION",
@@ -84,7 +88,9 @@ __all__ = [
     "ImportPlan",
     "ImportResult",
     "PlanRow",
+    "access_after",
     "apply_import",
+    "ensure_sections",
     "export_project",
     "path_text",
     "plan_import",
@@ -116,6 +122,20 @@ _ASSETS_DIR = "assets/"
 _FILES_DIR = "files/"
 _THEME_FILES = ("logo", "favicon")
 
+#: The largest file under ``files/`` an archive may hold, e.g. a logo.
+MAX_FILE_BYTES = 5 * 1024 * 1024
+
+#: The largest asset or edit history an archive may hold, uncompressed.
+MAX_ENTRY_BYTES = 256 * 1024 * 1024
+
+#: The access settings, as (section, key): who administers the project and who may see
+#: and do what. ``None`` is the whole section. An import keeps the project's own unless
+#: asked to include them.
+ACCESS = (("general", "admins"), ("permissions", None))
+_ACCESS_KEYS = {name: key for name, key in ACCESS if key is not None}
+_ACCESS_SECTIONS = {name for name, key in ACCESS if key is None}
+_ACCESS_LABELS = {"general": "Admins", "permissions": "Permissions"}
+
 _REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}$")
 _REMOVED = object()
 _ASSET_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
@@ -136,10 +156,23 @@ def _is_encrypted(value: t.Any) -> bool:
     return isinstance(value, Mapping) and set(value) == {"encrypted", "key_id"}
 
 
-def _holds_secret(text: str) -> bool:
+# Keys recognisable by their shape alone, wherever they are: OpenAI, Anthropic and OpenRouter
+# (``sk-``), GitHub (``ghp_`` and its kin) and Slack (``xoxb-``, ``xoxp-``) tokens, and a
+# URL's ``key=`` query parameter.
+_KEY_VALUE = re.compile(
+    r"\bsk-[A-Za-z0-9_-]{16,}|\bgh[pousr]_[A-Za-z0-9]{20,}|\bxox[abposr]-[A-Za-z0-9-]{10,}"
+    r"|[?&;]key=[^\s&;#]+",
+)
+
+
+def _holds_secret(text: str, env_values: Sequence[str] = ()) -> bool:
     from panel_flowdash.audit import _SECRET_VALUE
 
-    return redact_secrets(text) != text or bool(_SECRET_VALUE.search(text))
+    return (
+        redact_secrets(text) != text
+        or bool(_SECRET_VALUE.search(text) or _KEY_VALUE.search(text))
+        or any(secret in text for secret in env_values)
+    )
 
 
 def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
@@ -147,8 +180,14 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
 
     Left out are encrypted values, text under a credential-like key that is
     not a ``${VARIABLE}`` reference, and text that holds a credential
-    anywhere (a URL's password, a bearer token, a private key).
+    anywhere: a URL's password or ``key=`` parameter, a bearer token, a
+    private key, a key of a well-known shape (``sk-...``, ``ghp_...``,
+    ``xoxb-...``) or the value of one of the server's secret environment
+    variables.
     """
+    from panel_flowdash.audit import _secret_env_values
+
+    env_values = _secret_env_values()
     removed: list[tuple] = []
 
     def walk(node: t.Any, where: tuple, secret_key: bool) -> t.Any:
@@ -169,7 +208,7 @@ def strip_secrets(value: t.Any, path: tuple = ()) -> tuple[t.Any, list[tuple]]:
                 out_list.append(None if kept is _REMOVED else kept)
             return out_list
         if isinstance(node, str) and not _REFERENCE.match(node.strip()):
-            if (secret_key and node) or _holds_secret(node):
+            if (secret_key and node) or _holds_secret(node, env_values):
                 removed.append(where)
                 return _REMOVED
         return node
@@ -435,7 +474,7 @@ class Archive:
 
     @property
     def sources(self) -> list[dict[str, t.Any]]:
-        return list(self.manifest.get("sources", []))
+        return [s for s in self.manifest.get("sources", []) if isinstance(s, dict)]
 
 
 def _safe_relative(name: str) -> str | None:
@@ -447,6 +486,13 @@ def _safe_relative(name: str) -> str | None:
 
 def read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
     """Read an archive written by `export_project`; raises `ArchiveError` when it isn't one."""
+    try:
+        return _read_archive(data)
+    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError) as exc:
+        raise ArchiveError(f"The archive is damaged: {exc}") from None
+
+
+def _read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
     source: t.Any = io.BytesIO(data) if isinstance(data, (bytes, bytearray)) else data
     try:
         archive = zipfile.ZipFile(source)
@@ -475,17 +521,34 @@ def read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
                     f"The archive was written by FlowDash {manifest.get('flowdash_version')} with "
                     f"{what} version {version}; this FlowDash reads up to {current}. Upgrade it first."
                 )
-        text = archive.read(PROJECT_ENTRY).decode("utf-8") if PROJECT_ENTRY in names else ""
+        for key in ("assets", "sources", "files", "secrets_removed"):
+            if not isinstance(manifest.get(key, []), list):
+                raise ArchiveError(f"The archive's manifest.json has {key} that is not a list.")
+
+        def read(name: str, limit: int, what: str) -> bytes:
+            if archive.getinfo(name).file_size > limit:
+                raise ArchiveError(
+                    f"{what} in the archive is larger than {limit // (1024 * 1024)} MB."
+                )
+            return archive.read(name)
+
+        try:
+            text = (
+                read(PROJECT_ENTRY, MAX_ENTRY_BYTES, "flowdash.yaml").decode("utf-8")
+                if PROJECT_ENTRY in names
+                else ""
+            )
+        except UnicodeDecodeError as exc:
+            raise ArchiveError(f"The archive's flowdash.yaml is not UTF-8 text: {exc}") from None
         try:
             project_data, _ = parse_project_data(text, PROJECT_ENTRY)
         except ProjectError as exc:
             raise ArchiveError(f"The archive's flowdash.yaml cannot be read: {exc}") from None
         files = {}
-        for name in names:
-            if name.startswith(_FILES_DIR) and not name.endswith("/"):
-                rel = _safe_relative(name[len(_FILES_DIR) :])
-                if rel is not None:
-                    files[rel] = archive.read(name)
+        for listed in manifest.get("files", []):
+            rel = _safe_relative(listed) if isinstance(listed, str) else None
+            if rel is not None and _FILES_DIR + rel in names:
+                files[rel] = read(_FILES_DIR + rel, MAX_FILE_BYTES, f"The file {rel}")
         assets, histories = [], {}
         for meta in manifest.get("assets", []):
             asset_id = meta.get("id") if isinstance(meta, dict) else None
@@ -494,21 +557,34 @@ def read_archive(data: bytes | t.BinaryIO | str | Path) -> Archive:
                 raise ArchiveError(f"The archive names an asset with the invalid id {asset_id!r}.")
             if entry not in names:
                 raise ArchiveError(f"The archive lists asset {asset_id!r} but does not hold it.")
+            history_entry = f"{_ASSETS_DIR}{asset_id}.history.json"
             try:
-                model = AssetModel.from_dict(json.loads(archive.read(entry)))
-            except (ValueError, KeyError, TypeError) as exc:
+                model = AssetModel.from_dict(
+                    json.loads(read(entry, MAX_ENTRY_BYTES, f"Asset {asset_id!r}"))
+                )
+                if model.asset_id != asset_id:
+                    raise ValueError("it has another id inside")
+                records = (
+                    json.loads(
+                        read(history_entry, MAX_ENTRY_BYTES, f"The history of {asset_id!r}")
+                    )
+                    if history_entry in names
+                    else None
+                )
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 raise ArchiveError(
                     f"Asset {asset_id!r} in the archive cannot be read: {exc}"
                 ) from None
-            if model.asset_id != asset_id:
-                raise ArchiveError(f"Asset {asset_id!r} in the archive has another id inside.")
+            if records is not None and not (
+                isinstance(records, list) and all(isinstance(r, dict) for r in records)
+            ):
+                raise ArchiveError(
+                    f"Asset {asset_id!r} in the archive has an edit history that is not a list."
+                )
             model.revision = None
             assets.append(model)
-            history_entry = f"{_ASSETS_DIR}{asset_id}.history.json"
-            if history_entry in names:
-                records = json.loads(archive.read(history_entry))
-                if isinstance(records, list):
-                    histories[asset_id] = records
+            if records:
+                histories[asset_id] = records
     return Archive(manifest, project_data, files, assets, histories)
 
 
@@ -558,6 +634,7 @@ class ImportPlan:
     env_map: dict[str, str]
     secrets: dict[str, str]
     owner: str | None
+    include_access: bool = False
 
     def counts(self) -> dict[str, int]:
         """Return how many rows have each status."""
@@ -589,9 +666,11 @@ class ImportPlan:
 _WRITES = {"add", "overwrite", "keep both", "merge", "write"}
 
 
-def _normalized(model: AssetModel) -> dict[str, t.Any]:
+def _content(model: AssetModel) -> dict[str, t.Any]:
+    """Return what an import compares of an asset: not its id, owner, sharing or revision."""
     data = model.to_dict()
-    data.pop("revision", None)
+    for key in ("revision", "asset_id", "dashboard_id", "user_id", "permission"):
+        data.pop(key, None)
     return data
 
 
@@ -650,13 +729,146 @@ def _section_value(
     env_map: Mapping[str, str],
     secrets: Mapping[str, str],
 ) -> tuple[t.Any, list[tuple]]:
-    """Return what section *name* becomes under *plan_policy*, and the secrets left empty."""
+    """Return what section *name* becomes under *plan_policy*, and the secrets left empty.
+
+    Its access settings (`ACCESS`) stay the project's: they are imported on their own.
+    """
     incoming, filled = _incoming_section(archive, name, env_map, secrets)
     left_out = [p for p in archive.secrets_removed if p[0] == name and p not in filled]
     empty = _keep_project_secrets(incoming, current, left_out)
+    key = _ACCESS_KEYS.get(name)
+    if key is not None and isinstance(incoming, Mapping):
+        incoming = {k: v for k, v in incoming.items() if k != key}
+        if isinstance(current, Mapping) and key in current:
+            incoming[key] = copy.deepcopy(current[key])
     if plan_policy == "keep_both" and current is not None:
         return _merge(current, incoming), []
     return incoming, empty
+
+
+def _access_key(name: str, key: str | None) -> str:
+    return f"access:{name}" + (f".{key}" if key else "")
+
+
+def _access_value(section: t.Any, key: str | None) -> t.Any:
+    if key is None:
+        return section
+    return section.get(key) if isinstance(section, Mapping) else None
+
+
+def _access_result(policy: str, current: t.Any, incoming: t.Any) -> t.Any:
+    """Return what an access setting becomes when imported under *policy*."""
+    if current is None or policy == "overwrite":
+        return copy.deepcopy(incoming)
+    if policy == "skip":
+        return copy.deepcopy(current)
+    if isinstance(current, list) and isinstance(incoming, list):
+        return [*current, *(v for v in incoming if v not in current)]
+    return _merge(current, incoming)
+
+
+def _principals(value: t.Any, key: str | None) -> set[str]:
+    """Return the people and groups an access setting names, as the dry run shows them."""
+    if key is not None:
+        return {str(v) for v in value or [] if isinstance(v, str)}
+    value = _as_mapping(value)
+    found = {f"person {p}" for p in _as_mapping(value.get("people"))}
+    for field, label in (("admin_groups", "admin group"), ("assistant_groups", "assistant group")):
+        items = value.get(field)
+        if isinstance(items, list):
+            found |= {f"{label} {g}" for g in items if isinstance(g, str)}
+    return found
+
+
+def _access_detail(current: t.Any, result: t.Any, key: str | None, included: bool) -> str:
+    parts = []
+    before, after = _principals(current, key), _principals(result, key)
+    if after - before:
+        parts.append("adds " + ", ".join(sorted(after - before)))
+    if before - after:
+        parts.append("removes " + ", ".join(sorted(before - after)))
+    if key is None:
+        other = sorted(
+            str(k)
+            for k in set(_as_mapping(current)) | set(_as_mapping(result))
+            if k not in ("people", "admin_groups", "assistant_groups")
+            and _as_mapping(current).get(k) != _as_mapping(result).get(k)
+        )
+        if other:
+            parts.append("changes " + ", ".join(other))
+    text = "; ".join(parts)
+    if included:
+        return f"{text[:1].upper()}{text[1:]}." if text else ""
+    note = "Kept as it is here: access settings are imported only when you include them."
+    return f"Importing it {text}. {note}" if text else note
+
+
+def _access_rows(
+    archive: Archive,
+    project: Project | None,
+    policy: str,
+    env_map: Mapping[str, str],
+    include_access: bool,
+) -> list[PlanRow]:
+    rows = []
+    for name, key in ACCESS:
+        if name not in archive.sections:
+            continue
+        incoming = rename_references(_access_value(archive.sections[name], key), env_map)
+        if incoming is None:
+            continue
+        section = current_raw_section(project, name) if project is not None else None
+        current = _access_value(section, key)
+        if current is None:
+            status = ADDED
+        elif current == incoming:
+            status = UNCHANGED
+        else:
+            status = CHANGED
+        if status == UNCHANGED:
+            action = "none"
+        elif not include_access:
+            action = "skip"
+        elif status == ADDED:
+            action = "add"
+        else:
+            action = {"skip": "skip", "overwrite": "overwrite", "keep_both": "merge"}[policy]
+        result = _access_result(policy if include_access else "overwrite", current, incoming)
+        detail = (
+            "" if status == UNCHANGED else _access_detail(current, result, key, include_access)
+        )
+        rows.append(
+            PlanRow(
+                _access_key(name, key),
+                "access",
+                _ACCESS_LABELS.get(name, name),
+                status,
+                action,
+                detail,
+            )
+        )
+    return rows
+
+
+def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], dict[str, t.Any]]:
+    """Return the project's ``general.admins`` and ``permissions`` as importing *plan* leaves them."""
+    values = {}
+    rows = {r.key: r for r in plan.rows}
+    for name, key in ACCESS:
+        section = current_raw_section(project, name) if project is not None else None
+        current = _access_value(section, key)
+        row = rows.get(_access_key(name, key))
+        if row is not None and row.action in ("add", "overwrite", "merge"):
+            incoming = rename_references(
+                _access_value(plan.archive.sections[name], key), plan.env_map
+            )
+            current = _access_result(plan.policy, current, incoming)
+        values[name] = current
+    admins = values["general"]
+    return (
+        list(admins) if isinstance(admins, list) else [],
+        dict(_as_mapping(values["permissions"])),
+    )
 
 
 def plan_import(
@@ -672,6 +884,7 @@ def plan_import(
     source_registry: SourceRegistry | None = None,
     include_sections: bool = True,
     include_assets: bool = True,
+    include_access: bool = False,
 ) -> ImportPlan:
     """Return what importing *archive* into *project* and *store* would do, changing nothing.
 
@@ -679,8 +892,14 @@ def plan_import(
     the assets, *env_map* renames ``${VARIABLE}`` references, *secrets* fills
     the secrets the archive left out, by path (e.g.
     ``{"ai.providers.openrouter.api_key": "${PROD_OPENROUTER_KEY}"}``), each a
-    ``${VARIABLE}`` reference, and *owner* gives every imported asset to that
-    person.
+    ``${VARIABLE}`` reference, and *owner* gives every asset the import adds
+    to that person; an asset it overwrites keeps the project's owner and
+    sharing.
+
+    The access settings (`ACCESS`: ``general.admins`` and the
+    ``permissions`` section) are rows of their own, naming the people and
+    groups they would add and remove, and keep the project's values unless
+    *include_access* is true.
     """
     if policy not in POLICIES:
         raise ArchiveError(
@@ -704,6 +923,11 @@ def plan_import(
 
     if include_sections:
         for name in sorted(archive.sections):
+            if name in _ACCESS_SECTIONS:
+                continue
+            key = _ACCESS_KEYS.get(name)
+            if key is not None and set(_as_mapping(archive.sections[name])) <= {key}:
+                continue
             current = current_raw_section(project, name) if project is not None else None
             value, empty = _section_value(policy, archive, name, current, env_map, secrets)
             label = sections()[name].label if name in sections() else name
@@ -736,6 +960,7 @@ def plan_import(
                             "pass a ${VARIABLE} for it.",
                         )
                     )
+        rows += _access_rows(archive, project, policy, env_map, include_access)
         directory = project.directory if project is not None and project.path else None
         for rel, content in sorted(archive.files.items()):
             existing = (directory / rel) if directory is not None else None
@@ -792,8 +1017,7 @@ def plan_import(
             match = by_id.get(model.asset_id)
             key = f"asset:{model.asset_id}"
             if match is not None:
-                target_model = _remapped(match, {}, None)
-                if _normalized(target_model) == _normalized(incoming):
+                if _content(match) == _content(incoming):
                     status, action = UNCHANGED, "none"
                 else:
                     status, action = CHANGED, _asset_action(policy)
@@ -804,6 +1028,11 @@ def plan_import(
             match = by_title.get((model.kind, model.title.casefold()))
             if match is None:
                 rows.append(PlanRow(key, model.kind, model.title, ADDED, "add"))
+                continue
+            if _content(match) == _content(incoming):
+                rows.append(
+                    PlanRow(key, model.kind, model.title, UNCHANGED, "none", target=match.asset_id)
+                )
                 continue
             rows.append(
                 PlanRow(
@@ -817,7 +1046,16 @@ def plan_import(
                 )
             )
 
-    return ImportPlan(archive, rows, policy, dict(source_map), dict(env_map), secrets, owner)
+    return ImportPlan(
+        archive,
+        rows,
+        policy,
+        dict(source_map),
+        dict(env_map),
+        secrets,
+        owner,
+        include_access=include_access,
+    )
 
 
 def _as_mapping(value: t.Any) -> Mapping:
@@ -863,6 +1101,7 @@ def apply_import(
     imported_by: str | None = None,
     audit: AuditTrail | None = None,
     on_change: Callable[[PlanRow], None] | None = None,
+    keeps_admin: Callable[[list[str], dict[str, t.Any]], bool] | None = None,
 ) -> ImportResult:
     """Carry out *plan*: write its sections, files and assets, and log the import to *audit*.
 
@@ -870,10 +1109,21 @@ def apply_import(
     asset changed since the plan was made is compared as it is now. Each item
     is written on its own; one that fails is reported in the result and the
     others are still written.
+
+    When the plan writes access settings, *keeps_admin* is asked first with
+    the admins and permissions the import leaves; if it says the person
+    importing would no longer be an admin, nothing is written and
+    `ArchiveError` is raised.
     """
     result = ImportResult()
     archive = plan.archive
     rows = {r.key: r for r in plan.rows}
+    writes_access = any(r.kind == "access" and r.action in _WRITES for r in plan.rows)
+    if writes_access and keeps_admin is not None and not keeps_admin(*access_after(plan, project)):
+        raise ArchiveError(
+            "Importing these access settings would take away your own admin access. "
+            "Add yourself to the archive's admins, or import without its access settings."
+        )
 
     for row in plan.rows:
         if row.kind != "section" or row.action not in ("add", "overwrite", "merge"):
@@ -892,6 +1142,27 @@ def apply_import(
                 plan.env_map,
                 plan.secrets,
             )
+            project.set(name, value)
+        except (ProjectError, OSError, ValueError, TypeError) as exc:
+            result.failed.append((row, error_text(exc)))
+            continue
+        result.written.append(row)
+        if on_change is not None:
+            on_change(row)
+
+    for name, key in ACCESS:
+        row = rows.get(_access_key(name, key))
+        if row is None or row.action not in ("add", "overwrite", "merge"):
+            continue
+        if project is None:
+            result.failed.append((row, "No project file to write to."))
+            continue
+        try:
+            section = current_raw_section(project, name)
+            incoming = rename_references(_access_value(archive.sections[name], key), plan.env_map)
+            value = _access_result(plan.policy, _access_value(section, key), incoming)
+            if key is not None:
+                value = {**_as_mapping(section), key: value}
             project.set(name, value)
         except (ProjectError, OSError, ValueError, TypeError) as exc:
             result.failed.append((row, error_text(exc)))
@@ -929,18 +1200,20 @@ def apply_import(
             try:
                 if row.action == "add":
                     incoming.revision = None
-                    if store._load_any(incoming.asset_id) is not None:
+                    if store.get_asset(incoming.asset_id) is not None:
                         raise ArchiveError("An asset with this id was added since the dry run.")
                     store.save_asset(incoming)
                     if history:
                         store.replace_history(incoming.asset_id, history)
                 elif row.action == "overwrite":
-                    target = store._load_any(row.target) if row.target else None
+                    target = store.get_asset(row.target) if row.target else None
                     if target is None:
                         raise ArchiveError(
                             "The asset it would replace was deleted since the dry run."
                         )
                     incoming.asset_id = target.asset_id
+                    incoming.user_id = target.user_id
+                    incoming.permission = target.permission
                     incoming.revision = target.revision
                     store.save_asset(incoming)
                 else:
@@ -963,8 +1236,13 @@ def apply_import(
             policy=plan.policy,
             written=len(result.written),
             failed=len(result.failed),
-            assets=[r.name for r in result.written if r.kind not in ("section", "file", "secret")],
+            assets=[
+                r.name
+                for r in result.written
+                if r.kind not in ("section", "file", "secret", "access")
+            ],
             sections=[r.name for r in result.written if r.kind == "section"],
+            access=[r.name for r in result.written if r.kind == "access"] or None,
             source_map=plan.source_map or None,
             env_map=plan.env_map or None,
             exported_from=archive.manifest.get("exported_by"),
@@ -973,7 +1251,7 @@ def apply_import(
     return result
 
 
-def _ensure_sections() -> None:
+def ensure_sections() -> None:
     """Register the built-in sections, so their loaders check what an import writes."""
     import panel_flowdash.admin.page  # noqa: F401
     from panel_flowdash.project import load_entry_points

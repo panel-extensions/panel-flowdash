@@ -12,8 +12,8 @@ from panel_flowdash.project_archive import (
     DEFAULT_KINDS,
     POLICIES,
     ArchiveError,
-    _ensure_sections,
     apply_import,
+    ensure_sections,
     export_project,
     plan_import,
     read_archive,
@@ -42,7 +42,7 @@ def _open(directory: str, project_file: str | None, db_path: str | None, create:
     project_dir = Path(directory).resolve()
     if not project_dir.is_dir():
         _fail(f"'{directory}' is not a directory.")
-    _ensure_sections()
+    ensure_sections()
     path = Path(project_file).resolve() if project_file else find_project(cwd=project_dir)
     try:
         if path is not None and path.is_file():
@@ -120,6 +120,7 @@ def import_command(args: argparse.Namespace) -> None:
             source_registry=registry,
             include_sections=not args.no_settings,
             include_assets=not args.no_assets,
+            include_access=args.include_access,
         )
     except (ArchiveError, OSError) as exc:
         _fail(str(exc))
@@ -198,7 +199,15 @@ def add_parser(subs) -> None:
         metavar="PATH=${VAR}",
         help="Fill a secret the archive left out, e.g. ai.providers.openrouter.api_key=${KEY}.",
     )
-    imp.add_argument("--owner", help="Give every imported asset to this person.")
+    imp.add_argument(
+        "--owner",
+        help="Give every asset the import adds to this person; overwritten ones keep their owner.",
+    )
+    imp.add_argument(
+        "--include-access",
+        action="store_true",
+        help="Also import the admins and permissions; by default the project keeps its own.",
+    )
     imp.add_argument("--no-settings", action="store_true", help="Import only the assets.")
     imp.add_argument("--no-assets", action="store_true", help="Import only the settings.")
     imp.set_defaults(invoke=import_command)
