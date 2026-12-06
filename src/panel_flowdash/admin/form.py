@@ -38,7 +38,7 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader"]
+__all__ = ["Group", "Setting", "SettingsForm", "current_app", "settings_loader", "settings_schema"]
 
 KINDS = ("switch", "choice", "select", "number", "text", "color", "slider", "numbers", "names")
 
@@ -164,6 +164,46 @@ class Group:
 
 def _leaves(groups: Sequence[Group]) -> dict[str, Setting]:
     return {leaf.key: leaf for group in groups for s in group.settings for leaf in s.leaves()}
+
+
+def _setting_schema(setting: Setting) -> dict[str, t.Any]:
+    if setting.kind == "switch":
+        schema: dict[str, t.Any] = {"type": "boolean"}
+    elif setting.kind in ("choice", "select") and not callable(setting.options):
+        schema = {"enum": [v for v in setting.resolved_options().values() if v is not None]}
+    elif setting.kind in ("number", "slider"):
+        schema = {"type": "integer" if setting.integer else "number"}
+        low, high = setting.bounds or (None, None)
+        if low is not None:
+            schema["minimum"] = low
+        if high is not None:
+            schema["maximum"] = high
+    elif setting.kind == "names":
+        schema = {"type": "array", "items": {"type": "string"}}
+    elif setting.kind == "color":
+        schema = {"type": "string", "pattern": _HEX_COLOR.pattern}
+    else:
+        schema = {"type": "string"}
+    if setting.allow_none:
+        if "enum" in schema:
+            schema["enum"].append(None)
+        else:
+            schema["type"] = [schema["type"], "null"]
+    if setting.unit and setting.kind in ("number", "slider"):
+        schema["x-unit"] = setting.unit
+    schema["title"] = setting.label
+    schema["description"] = setting.description or setting.label
+    schema["default"] = setting.default
+    return schema
+
+
+def settings_schema(groups: Sequence[Group]) -> dict[str, t.Any]:
+    """Return the JSON Schema of a section made of the *groups*' settings, for ``ProjectSection.schema``."""
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {key: _setting_schema(s) for key, s in _leaves(groups).items()},
+    }
 
 
 def settings_loader(groups: Sequence[Group]) -> Callable:

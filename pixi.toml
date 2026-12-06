@@ -125,8 +125,9 @@ zensical = "*"
 mkdocstrings-python = "*"
 
 [feature.docs.tasks]
-docs = "zensical serve"
-docs-build = "zensical build"
+docs-reference = "python scripts/generate_reference.py"
+docs = { cmd = "zensical serve", depends-on = ["docs-reference"] }
+docs-build = { cmd = "zensical build", depends-on = ["docs-reference"] }
 
 [environments]
 default = ["test", "agent"]

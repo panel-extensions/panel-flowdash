@@ -1,9 +1,11 @@
 """The answer card: its words and numbers, and the feed's cards in a chat and on a dashboard."""
 
+import asyncio
 import datetime as dt
 
 import pandas as pd
 import pytest
+from panel.io.state import set_curdoc
 
 from panel_flowdash.ui.answer_card import (
     AddTarget,
@@ -25,6 +27,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 
+from ._docs import LockedDoc
 from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS
 from .test_agent_tools import _app, scripted
 
@@ -495,3 +498,42 @@ def test_the_card_bundle_was_compiled_from_the_current_source():
     )
     bundle = AnswerCard._bundle.read_text(encoding="utf-8")
     assert len(bundle) < 40_000 and "createTheme" not in bundle
+
+
+async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_lock(
+    store, monkeypatch
+):
+    fleet = store.create_asset("alice", "Fleet Overview")
+    _app, feed, card, _run = await _asked(store, monkeypatch)
+    doc = LockedDoc()
+    seen = []
+    ops = feed.explorations
+    add_to_other = ops.add_to_other
+
+    async def after_a_worker_thread(*args, **kwargs):
+        await asyncio.to_thread(lambda: None)
+        return await add_to_other(*args, **kwargs)
+
+    monkeypatch.setattr(ops, "add_to_other", after_a_worker_thread)
+    for owner, name in [(store, "save_asset"), (feed.snackbar, "show")]:
+        original = getattr(owner, name)
+
+        def record(*args, _name=name, _original=original, **kwargs):
+            seen.append((_name, doc.locked))
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, record)
+
+    target = next(t for t in feed._add_targets() if t.title == "Fleet Overview")
+    with set_curdoc(doc):
+        card._pick(target)
+    assert card.adding
+    for _ in range(200):
+        if not card.adding:
+            break
+        await asyncio.sleep(0.01)
+    assert not card.adding
+
+    assert "capacity_chart" in [i.instance_id for i in store._load_any(fleet.asset_id).items]
+    assert ("save_asset", True) in seen and ("show", True) in seen
+    assert all(locked for _name, locked in seen)
