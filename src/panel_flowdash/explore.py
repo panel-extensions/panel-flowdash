@@ -304,7 +304,7 @@ class ExploreFeed(Viewer):
         # The answers' cards, by run and node, while they are shown.
         self._cards: dict[tuple[str, str], AnswerCard] = {}
         self._refreshing = False
-        self._last_target: AddTarget | None | object = _UNSET
+        self._last_target: AddTarget | object | None = _UNSET
         self.snackbar = Snackbar()
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: pn.pane.HTML | None = None

@@ -14,9 +14,9 @@ from dataclasses import dataclass
 import panel as pn
 import param
 from panel.viewable import Viewer
-from panel_material_ui.base import MaterialUIComponent
 
 from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.ui.compiled import CompiledComponent
 
 _HERE = pathlib.Path(__file__).parent
 
@@ -45,7 +45,7 @@ class AddTarget:
         return "article" if self.kind == REPORT_KIND else "space_dashboard"
 
 
-class AddToPicker(MaterialUIComponent):
+class AddToPicker(CompiledComponent):
     """The list of Add to… with its search: a popup above the button, or a bottom sheet on a phone.
 
     Each item is a dict with ``title``, ``detail``, ``icon``, ``group`` (the

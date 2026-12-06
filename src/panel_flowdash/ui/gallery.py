@@ -12,11 +12,11 @@ from functools import partial
 import panel as pn
 import param
 from panel.viewable import Viewer
-from panel_material_ui.base import MaterialUIComponent
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
@@ -272,7 +272,7 @@ def entry_payload(entry: GalleryEntry) -> dict:
     }
 
 
-class GalleryBrowser(MaterialUIComponent):
+class GalleryBrowser(CompiledComponent):
     """The gallery's cards, search, role chips, type filter and detail panel, as one component.
 
     The components travel once as a list of :func:`entry_payload` dicts.

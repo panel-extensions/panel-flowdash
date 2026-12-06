@@ -275,3 +275,27 @@ def test_cards_take_the_keyboard_and_open_their_details(page):
     expect(_card(page, "State Filter")).to_have_class(re.compile("selected"))
     page.keyboard.press("Escape")
     expect(detail).to_be_hidden()
+
+
+def test_the_gallery_loads_when_reached_from_a_dashboard(page):
+    # Its bundle's import map must not resolve against the dashboard's path,
+    # which the browser still shows as the gallery first renders.
+    store = MemoryAssetStore()
+    model = _seed(store, "Plant", ["Test/source"])
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(COMPONENTS),
+            store=store,
+            notifications=False,
+            include_builtin_components=False,
+        )
+
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}")
+    page.get_by_role("button", name="Components", exact=True).click()
+    expect(_card(page, "State Filter")).to_be_visible()
+    assert _path(page) == "/components"
+    assert not [e for e in errors if "static/extensions" in e]
