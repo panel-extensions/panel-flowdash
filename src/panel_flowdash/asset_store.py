@@ -893,6 +893,11 @@ class MemoryAssetStore(BaseAssetStore):
 # would close them, so they are kept alive here for the life of the process.
 _INHERITED: list[sqlite3.Connection] = []
 
+# How long a write waits for another process's transaction to commit before
+# failing with "database is locked", in seconds. Several server processes on one
+# host share the database file, and a write transaction takes milliseconds.
+BUSY_TIMEOUT = 30.0
+
 
 def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
     """Rename the tables and id columns of a database written before dashboards became assets.
@@ -982,7 +987,7 @@ class AssetStore(BaseAssetStore):
         if conn is None or self._local.pid != pid:
             # Each connection is only used by the thread that opened it; the
             # flag lets close(), pruning and the finalizer close it elsewhere.
-            conn = sqlite3.connect(self._db_path, check_same_thread=False)
+            conn = sqlite3.connect(self._db_path, timeout=BUSY_TIMEOUT, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             with self._lock:
                 self._prune(pid)
