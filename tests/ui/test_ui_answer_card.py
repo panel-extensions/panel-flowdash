@@ -239,6 +239,14 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     _shot(page, f"docked-{scheme}")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
+    # The editor rebuilding its workspace keeps the slot below the tiles.
+    editor = apps[0]._editor
+    editor.preview = not editor.preview
+    editor.preview = not editor.preview
+    add.hover()
+    expect(slot).to_contain_text("New capacity by year online goes here")
+    page.mouse.move(5, 5)
+    expect(slot).to_have_count(0)
     card.get_by_role("button", name="Other dashboards and reports").click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
     menu.get_by_text("Turbine health", exact=True).click()
@@ -247,7 +255,6 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     )
     page.locator(".fd-snackbar").get_by_role("button", name="Dismiss").click()
     add.click()
-    editor = apps[0]._editor
     wait_until(lambda: "capacity_chart" in [i["instance_id"] for i in editor._tile_items], page,
                timeout=DASHBOARD_LOAD_TIMEOUT)  # fmt: skip
 
@@ -302,6 +309,34 @@ def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
     assert scrolls
     search.fill("Report 3")
     expect(menu.get_by_text("Report 3", exact=True)).to_be_visible()
+
+
+def test_copy_and_download_fetch_the_rows_when_clicked(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Copy the data").click()
+    wait_until(
+        # Windows' clipboard hands text back with CRLF line endings.
+        lambda: (
+            page.evaluate("navigator.clipboard.readText()")
+            .replace("\r\n", "\n")
+            .startswith("year_online\tnew_capacity_mw\n2010\t5214.5")
+        ),
+        page,
+    )
+    with page.expect_download() as info:
+        card.get_by_role("button", name="Download the data as CSV").click()
+    download = info.value
+    assert download.suggested_filename.endswith(".csv")
+    text = Path(download.path()).read_text()
+    assert text.startswith("year_online,new_capacity_mw\n2010,5214.5")
+    assert len(text.splitlines()) == 14
 
 
 def test_add_to_filters_in_the_page_and_picks_from_the_keyboard(page):
