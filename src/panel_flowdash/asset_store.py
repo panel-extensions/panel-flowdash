@@ -408,7 +408,7 @@ _dataclass_init = AssetModel.__init__
 
 
 def _init_asset_model(self: AssetModel, *args: Any, **kwargs: Any) -> None:
-    renamed_kwarg(kwargs)
+    renamed_kwarg(kwargs, where="AssetModel")
     _dataclass_init(self, *args, **kwargs)
 
 

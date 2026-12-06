@@ -22,6 +22,7 @@ import panel as pn
 import yaml
 
 from panel_flowdash import auto_layout
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
@@ -2262,7 +2263,8 @@ class DashboardOps:
         self.editor.arrange_canvas()
 
     def arrange_layout(self) -> None:
-        """Lay out every visible tile by kind for each screen size, see :meth:`arrange_tiles`."""
+        """Lay out every visible tile, see :meth:`arrange_tiles`; deprecated, removed in 0.2.0."""
+        warn_deprecated("DashboardOps.arrange_layout()", "DashboardOps.arrange_tiles()")
         self.arrange_tiles()
 
     def arrange_tiles(

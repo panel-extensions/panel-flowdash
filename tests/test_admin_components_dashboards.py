@@ -214,7 +214,7 @@ class TestAccess:
             "components:\n  T/map: {approval: true}\n",
             agent=create_agent(TestModel()),
         )
-        policy = app._agent_session._approval_policy()
+        policy = app._agent_session.approval_policy()
         assert policy.requires_approval("run_command", {"command": "component:T/map"})
         assert policy.requires_approval("run_command", {"command": "component:Old/map"})
         assert not policy.requires_approval("run_command", {"command": "component:T/number"})
@@ -599,5 +599,6 @@ class TestAssetsSection:
         assert page.section == "assets"
 
     def test_hiding_the_old_section_name_hides_assets(self, tmp_path):
-        app = _app(tmp_path, admin_hidden_sections=["dashboards"])
+        with pytest.warns(FutureWarning, match="admin section name 'dashboards'"):
+            app = _app(tmp_path, admin_hidden_sections=["dashboards"])
         assert "assets" not in app._admin_view(ADMIN_ROUTE).sections

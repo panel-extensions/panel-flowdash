@@ -119,6 +119,7 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     expect(card.get_by_text(re.compile(r"^turbines · just now"))).to_be_visible()
 
 
+@pytest.mark.filterwarnings("ignore:The /dashboards route:FutureWarning")
 def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")

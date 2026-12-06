@@ -24,6 +24,7 @@ from panel_agents.artifacts import Change, StructuredDiff, register_diff
 from pydantic_ai import FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
@@ -1729,7 +1730,10 @@ def dashboard_toolset(
     """
     if isinstance(tools, str):
         raise TypeError(f"tools must be a collection of tool names, not the string {tools!r}.")
-    if tools is not None and not isinstance(tools, str):
+    if tools is not None:
+        tools = list(tools)
+        for name in sorted(set(tools) & _RENAMED.keys()):
+            warn_deprecated(f"The {name!r} dashboard tool", repr(_RENAMED[name]))
         tools = [_RENAMED.get(name, name) for name in tools]
     names = [func.__name__ for func in TOOLS]
     if tools is not None and (unknown := sorted(set(tools) - set(names))):

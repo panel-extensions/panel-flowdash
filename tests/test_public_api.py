@@ -105,7 +105,7 @@ def test_load_all_loads_each_section(registry):
     project = parse_project("limits: {rows: 1}\n", lazy=True)
     project.load_all()
     assert project._values == {"limits": {"rows": 1}}
-    assert Project._load_all is Project.load_all
+    assert not hasattr(Project, "_load_all")
 
 
 def test_current_raw_section_reads_the_file_again(project_file):
@@ -205,7 +205,7 @@ def test_node_names_and_ids(editor):
     instance = ops.instance_id("base")
     assert editor.node_name(instance) == "base"
     assert editor.node_names() == {instance: "base"}
-    assert editor._node_name(instance) == "base"
+    assert not hasattr(editor, "_node_name") and not hasattr(editor, "_node_names")
     assert ops.tile_item(instance)["instance_id"] == instance
     with pytest.raises(OperationError, match=r"No node 'bsae'.*base"):
         ops.instance_id("bsae")
@@ -523,4 +523,4 @@ def test_agent_session_approval_policy_is_public(tmp_path, registry):
     policy = session.approval_policy()
     assert policy.requires_approval("add_node", {"component": "T/number"})
     assert not policy.requires_approval("add_node", {"component": "T/doubler"})
-    assert session._approval_policy().requires_approval("add_node", {"component": "T/number"})
+    assert not hasattr(session, "_approval_policy")

@@ -673,14 +673,14 @@ def test_node_names_are_worked_out_once_until_the_nodes_change(editor, monkeypat
         yaml_format, "node_names", lambda items: (calls.append(1), original(items))[1]
     )
     for _ in range(5):
-        editor._node_name("source")
-        editor._node_name("card")
+        editor.node_name("source")
+        editor.node_name("card")
     assert len(calls) <= 1
     calls.clear()
     editor.add_component("T/card", instance_id="more")
     calls.clear()
     for _ in range(5):
-        assert editor._node_name("more") == "more"
+        assert editor.node_name("more") == "more"
     assert calls == []
 
 
