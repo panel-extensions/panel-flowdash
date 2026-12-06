@@ -18,6 +18,7 @@ from panel.command.serve import Serve as _PanelServe
 from panel.io.application import build_applications
 from panel.io.server import DocHandler, WSHandler
 
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME, AssetStore, BaseAssetStore
@@ -163,13 +164,19 @@ def _resolve_store(init_mod, project_dir: Path, db_path: str | None) -> tuple[Ba
 
     A project ``__init__.py`` selects the backend by defining ``store``;
     otherwise a SQLite database is used, at *db_path* if given. A project
-    folder holding a database from before dashboards became assets keeps it.
+    folder holding a database from before dashboards became assets keeps it
+    until 0.2.0.
     """
     store = getattr(init_mod, "store", None)
     if store is None:
         legacy = project_dir / LEGACY_DB_NAME
         default = project_dir / DEFAULT_DB_NAME
-        if not default.exists() and legacy.exists():
+        if not db_path and not default.exists() and legacy.exists():
+            warn_deprecated(
+                f"Falling back to {LEGACY_DB_NAME} when a project has no {DEFAULT_DB_NAME}",
+                f"{DEFAULT_DB_NAME} (rename the file, or pass --db-path {LEGACY_DB_NAME})",
+                category=FutureWarning,
+            )
             default = legacy
         db_path = db_path or str(default)
         return AssetStore(db_path), f"SQLite database {db_path}"

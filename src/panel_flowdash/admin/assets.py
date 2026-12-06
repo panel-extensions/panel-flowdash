@@ -1039,7 +1039,7 @@ def _no_section(section):
     raise ProjectError([Problem("`assets` is not a project file section.")])
 
 
-#: The name the Assets section had before, still accepted in links and app settings.
+#: The name the Assets section had before, still accepted in links and app settings until 0.2.0.
 OLD_SECTION_NAMES = {"dashboards": "assets"}
 
 # Listed in the admin view, but not a section of the project file: it is not registered.
