@@ -301,3 +301,28 @@ def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
     assert scrolls
     search.fill("Report 3")
     expect(menu.get_by_text("Report 3", exact=True)).to_be_visible()
+
+
+def test_copy_and_download_fetch_the_rows_when_clicked(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Copy the data").click()
+    wait_until(
+        lambda: page.evaluate("navigator.clipboard.readText()").startswith(
+            "year_online\tnew_capacity_mw\n2010\t5214.5"
+        ),
+        page,
+    )
+    with page.expect_download() as info:
+        card.get_by_role("button", name="Download the data as CSV").click()
+    download = info.value
+    assert download.suggested_filename.endswith(".csv")
+    text = Path(download.path()).read_text()
+    assert text.startswith("year_online,new_capacity_mw\n2010,5214.5")
+    assert len(text.splitlines()) == 14
