@@ -210,7 +210,7 @@ a host whose tools reach the data does that.
 
 ### The chat page
 
-A chat reads as one document: a column 820 pixels wide, centred, with the
+A chat reads as one document: a column 960 pixels wide, centred, with the
 composer pinned at its foot. Above it, the chat's own bar has its title
 (the pencil renames it), how many answers it has and when it was last asked,
 **Make a dashboard** and a menu with Rename, what was made from the chat and

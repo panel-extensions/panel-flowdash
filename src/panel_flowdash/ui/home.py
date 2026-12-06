@@ -36,6 +36,7 @@ from panel_flowdash.home import (
     read_questions,
     resolve,
 )
+from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.launcher import relative_time
 
@@ -121,7 +122,7 @@ _DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "1
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
-_MAX_WIDTH = 820
+_MAX_WIDTH = READING_WIDTH
 
 
 def _heading(title: str, line: str | None = None) -> pn.Column:
