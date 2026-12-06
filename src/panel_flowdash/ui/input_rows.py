@@ -15,7 +15,8 @@ from collections.abc import Callable
 
 import param
 from panel.custom import Children
-from panel_material_ui.base import MaterialUIComponent
+
+from .compiled import CompiledComponent
 
 _HERE = pathlib.Path(__file__).parent
 
@@ -87,7 +88,7 @@ def _offers(row: dict) -> frozenset[str]:
     return frozenset({"clear"}) if row.get("set") else frozenset()
 
 
-class InputRows(MaterialUIComponent):
+class InputRows(CompiledComponent):
     """The Inputs heading and one row per input of a node, drawn as one component.
 
     Each row is a dict with ``name``, ``label`` and ``wired``. A connected
@@ -152,7 +153,7 @@ class InputRows(MaterialUIComponent):
             callback(action, name)
 
 
-class IssueList(MaterialUIComponent):
+class IssueList(CompiledComponent):
     """The Issues heading and the dashboard's issues, drawn as one component.
 
     Each issue is a dict with ``label``, ``severity`` (error, warning or
