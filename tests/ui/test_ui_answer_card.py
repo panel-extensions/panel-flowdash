@@ -238,6 +238,14 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     _shot(page, f"docked-{scheme}")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
+    # The editor rebuilding its workspace keeps the slot below the tiles.
+    editor = apps[0]._editor
+    editor.preview = not editor.preview
+    editor.preview = not editor.preview
+    add.hover()
+    expect(slot).to_contain_text("New capacity by year online goes here")
+    page.mouse.move(5, 5)
+    expect(slot).to_have_count(0)
     card.get_by_role("button", name="Other dashboards and reports").click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
     menu.get_by_text("Turbine health", exact=True).click()
@@ -246,7 +254,6 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     )
     page.locator(".fd-snackbar").get_by_role("button", name="Dismiss").click()
     add.click()
-    editor = apps[0]._editor
     wait_until(lambda: "capacity_chart" in [i["instance_id"] for i in editor._tile_items], page,
                timeout=DASHBOARD_LOAD_TIMEOUT)  # fmt: skip
 

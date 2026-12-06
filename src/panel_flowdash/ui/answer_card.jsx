@@ -21,6 +21,7 @@ const TABS = {
 
 // The window event the hover slot of the Explore feed listens to, see explore.py's DropSlot.
 const SLOT_EVENT = "fd-answer-slot"
+const COPY_TIMEOUT = 10000
 
 // Joins the split button's two halves into one control.
 const MAIN_SX = {
@@ -160,10 +161,15 @@ export function render({model, view}) {
   useEffect(() => {
     const handler = (msg) => {
       if (msg.type === "copy") {
-        const resolve = clipRef.current
+        const pending = clipRef.current
         clipRef.current = null
-        if (resolve) {
-          resolve(msg.text)
+        if (pending) {
+          clearTimeout(pending.timer)
+          if (typeof msg.text === "string") {
+            pending.resolve(msg.text)
+          } else {
+            pending.reject(new Error("No rows to copy"))
+          }
         }
       } else if (msg.type === "download") {
         download(msg.text, msg.filename)
@@ -181,8 +187,22 @@ export function render({model, view}) {
 
   // The rows are not kept in the page: the clipboard is handed a promise of
   // them within the click, which the browser allows, and the server fills it.
+  // A Copy still waiting is dropped, and one the server never answers gives up.
   const copyData = () => {
-    const text = new Promise((resolve) => { clipRef.current = resolve })
+    const previous = clipRef.current
+    if (previous) {
+      clearTimeout(previous.timer)
+      previous.reject(new Error("Copy replaced"))
+    }
+    const text = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (clipRef.current?.timer === timer) {
+          clipRef.current = null
+        }
+        reject(new Error("Copy timed out"))
+      }, COPY_TIMEOUT)
+      clipRef.current = {resolve, reject, timer}
+    })
     send({type: "copy"})
     if (window.ClipboardItem && navigator.clipboard?.write) {
       const blob = text.then((t) => new Blob([t], {type: "text/plain"}))

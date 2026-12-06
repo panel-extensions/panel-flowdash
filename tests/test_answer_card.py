@@ -351,6 +351,49 @@ def test_the_card_only_runs_the_actions_it_offers():
     assert calls == ["refine"]
 
 
+def test_the_card_gates_its_actions_on_what_the_browser_cannot_write():
+    card = _card()
+    card.param.update(can_add=True, add_menu=True, adding=False, placed="On X", builds_on="Y")
+    for msg in ({"type": "add"}, {"type": "menu"}, {"type": "builds_on"}):
+        card._handle_msg(msg)
+    assert card.menu is None and card.scroller is None
+
+
+async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_adding():
+    import asyncio
+
+    target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
+    started = []
+    release = asyncio.Event()
+
+    async def add(target):
+        started.append(target)
+        await release.wait()
+
+    card = _card(primary=lambda: target, add=add)
+    card._handle_msg({"type": "add"})
+    await asyncio.sleep(0.01)
+    card.adding = False
+    card._handle_msg({"type": "add"})
+    await asyncio.sleep(0.01)
+    assert started == [target]
+    release.set()
+    for _ in range(100):
+        if not card._busy:
+            break
+        await asyncio.sleep(0.01)
+    assert not card._busy
+
+
+def test_copy_is_answered_even_without_rows(monkeypatch):
+    card = _card()
+    card._frame = None
+    sent = []
+    monkeypatch.setattr(card, "_send_msg", sent.append)
+    card._handle_msg({"type": "copy"})
+    assert sent == [{"type": "copy", "text": None}]
+
+
 def test_add_to_is_made_when_first_opened_and_opens_from_the_split_button():
     target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     card = _card(targets=lambda: [target], add=lambda target: None)
@@ -368,6 +411,31 @@ async def test_a_docked_cards_slot_names_it_and_is_placed_below_the_tiles(store,
     (card,) = feed._cards.values()
     assert card.slot == "New capacity by year online"
     assert feed._slot in app._editor._workspace_area.objects
+
+
+async def test_the_docked_slot_stays_below_the_tiles_when_the_workspace_is_rebuilt(
+    store, monkeypatch
+):
+    app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    feed.docked = True
+    feed.sync()
+    editor = app._editor
+    editor.preview = not editor.preview
+    editor.preview = not editor.preview
+    assert feed._slot in editor._workspace_area.objects
+    feed.docked = False
+    assert feed._slot not in editor._workspace_area.objects
+
+
+async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypatch):
+    app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    feed.docked = True
+    feed.sync()
+    app._editor.surface = "report"
+    feed.refresh()
+    (card,) = feed._cards.values()
+    assert card.slot == ""
+    assert feed._slot not in app._editor._workspace_area.objects
 
 
 def test_the_card_bundle_was_compiled_from_the_current_source():

@@ -459,6 +459,10 @@ class ExploreFeed(Viewer):
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
+        # The editor rebuilds its workspace when its mode changes, dropping the slot below the tiles.
+        area = getattr(editor, "_workspace_area", None)
+        if area is not None:
+            area.param.watch(lambda _event: self._place_slot(), "objects")
 
     def _on_dashboard(self, *_events):
         self._first = None
@@ -745,6 +749,7 @@ class ExploreFeed(Viewer):
     @param.depends("docked", watch=True)
     def _on_docked(self):
         self._frame_chat()
+        self._place_slot()
         # The cards rendered for the other placement show or leave out the dashboard's
         # views, so they are rendered anew, now or once the feed is shown.
         if self.shown:
@@ -1170,6 +1175,7 @@ class ExploreFeed(Viewer):
         finally:
             self._refreshing = False
             self._last_target = _UNSET
+        self._place_slot()
         self._refresh_chat_bar()
 
     # ------------------------------------------------------------------
@@ -1414,22 +1420,31 @@ class ExploreFeed(Viewer):
         where = "in this report" if self.editor.is_report else "on this dashboard"
         return f"Already {where}" if record.already else where[:1].upper() + where[1:]
 
-    def _slot_text(self, answer: tuple[str, str], title: str) -> str | None:
-        """Return what the slot below the tiles says while Add to this dashboard is hovered, or None for no slot.
+    def _wants_slot(self) -> bool:
+        """Whether the slot belongs below the tiles: docked beside a dashboard's workspace."""
+        return self.docked and self.editor.surface == "workspace" and not self._in_chat()
 
-        The slot itself is placed below the tiles once, empty until a card's
-        main button is hovered in the browser.
-        """
-        area = getattr(self.editor, "_workspace_area", None)
-        if area is None or not self.docked or self._primary_target(answer) is None:
+    def _slot_text(self, answer: tuple[str, str], title: str) -> str | None:
+        """Return what the slot below the tiles says while Add to this dashboard is hovered, or None for no slot."""
+        if not self._wants_slot() or self._primary_target(answer) is None:
             return None
+        return title
+
+    def _place_slot(self):
+        """Keep the slot below the tiles while docked beside the workspace, empty until a card's main button is hovered."""
+        area = getattr(self.editor, "_workspace_area", None)
+        if area is None:
+            return
+        if not self._wants_slot():
+            if self._slot is not None and self._slot in area.objects:
+                area.remove(self._slot)
+            return
         if self._slot is None:
             self._slot = DropSlot(
                 sizing_mode="stretch_width", margin=0, css_classes=["explore-drop-zone"]
             )
         if self._slot not in area.objects:
             area.append(self._slot)
-        return title
 
     def _open_placed(self, answer: tuple[str, str]):
         """Show the answer where it was added: its tile beside the feed, or the dashboard it went to."""

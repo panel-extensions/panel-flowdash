@@ -692,9 +692,9 @@ class AnswerCard(MaterialUIComponent):
         default=False, doc="Whether the answer has rows to copy and download."
     )
 
-    can_refine = param.Boolean(default=False)
+    can_refine = param.Boolean(default=False, doc="Whether the card offers Refine.")
 
-    can_add = param.Boolean(default=False)
+    can_add = param.Boolean(default=False, doc="Whether the card offers Add to.")
 
     add_label = param.String(default="Add to…", doc="The main button's label.")
 
@@ -797,6 +797,7 @@ class AnswerCard(MaterialUIComponent):
         self._filename = filename
         self._builds_on_key = builds_on_key
         self._add_menu: AddToMenu | None = None
+        self._busy = False
         self.key = key
         self._fill_tab()
         self.refresh()
@@ -909,8 +910,6 @@ class AnswerCard(MaterialUIComponent):
             return
         if "tab" in item:
             self.show_tab(item["tab"])
-        elif item.get("do") == "copy":
-            self._send_msg({"type": "copy", "text": self._copy_text()})
         elif item.get("do") == "download":
             self._send_download()
         elif item.get("do") == "menu":
@@ -946,15 +945,17 @@ class AnswerCard(MaterialUIComponent):
             self._pick(primary)
 
     def _pick(self, target: AddTarget):
-        if self._add is None:
+        if self._add is None or self._busy:
             return
 
         # Set and cleared under the document's lock: from the unlocked task
         # below, the cleared state could reach the page before the set one.
         doc = pn.state.curdoc
+        self._busy = True
         self.adding = True
 
         def done():
+            self._busy = False
             self.adding = False
             self.refresh()
 
@@ -985,7 +986,8 @@ class AnswerCard(MaterialUIComponent):
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
             return
-        # Only what the card offers runs, whatever the browser sends.
+        # Only what the card offers runs, whatever the browser sends: the gates read
+        # server-side state, never the params the browser can write.
         kind = msg.get("type")
         anchor = msg.get("anchor")
         if not (
@@ -994,25 +996,28 @@ class AnswerCard(MaterialUIComponent):
             and all(isinstance(v, (int, float)) for v in anchor)
         ):
             anchor = None
-        if kind == "add" and self.can_add and not self.adding:
+        if kind == "add" and self._add is not None and not self._busy:
             self._on_add_main(anchor)
-        elif kind == "menu" and self.can_add and self.add_menu:
+        elif kind == "menu" and self._add is not None and self._has_menu:
             self.open_menu(anchor)
-        elif kind == "placed" and self.placed and self._on_placed is not None:
+        elif kind == "placed" and self._on_placed is not None and self._placed():
             self._on_placed()
         elif kind == "refine" and self._refine is not None:
             self._refine()
         elif kind == "open_sql" and self._open_sql is not None:
             self._open_sql()
-        elif kind == "builds_on" and self.builds_on:
+        elif kind == "builds_on" and self._builds_on_key is not None:
             self._scroll_to_builds_on()
-        elif kind == "copy" and self._frame is not None:
-            self._send_msg({"type": "copy", "text": self._copy_text()})
+        elif kind == "copy":
+            # Answered even without rows, so the page's pending clipboard write ends.
+            self._send_msg(
+                {"type": "copy", "text": self._copy_text() if self._frame is not None else None}
+            )
         elif kind == "download" and self._frame is not None:
             self._send_download()
         elif kind == "more":
             index = msg.get("index")
-            items = self.more_items
+            items = self._more_items()
             if isinstance(index, int) and 0 <= index < len(items):
                 item = items[index]
                 if isinstance(item, dict) and item.get("do") == "menu":
