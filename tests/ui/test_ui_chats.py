@@ -1,4 +1,4 @@
-"""UI tests for chats: listed under Chats in the rail, never on the launcher."""
+"""UI tests for chats: the Chats rail destination opens Browse with only chats."""
 
 from urllib.parse import urlparse
 
@@ -56,15 +56,15 @@ def test_a_chat_shows_under_chats_and_on_browse(page):
 
     nav = page.get_by_role("navigation")
     nav.get_by_role("button", name="Chats", exact=True).click()
-    expect(page.get_by_role("menuitem", name="Turbine growth")).to_be_visible()
-    expect(page.get_by_role("menuitem", name="Fleet overview")).to_have_count(0)
-
-    page.get_by_role("menuitem", name="All chats").click()
+    # A plain click goes to the Chats page, Browse with only chats, not a menu.
     wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
-    chat_list = page.locator(".flowdash-chat-list")
-    expect(chat_list.get_by_text("Turbine growth", exact=True)).to_be_visible()
-    expect(chat_list.get_by_text("just now")).to_be_visible()
+    expect(page.get_by_role("menuitem")).to_have_count(0)
+    chat_card = page.locator(".flowdash-chat-card")
+    expect(chat_card.locator(".title").get_by_text("Turbine growth", exact=True)).to_be_visible()
+    expect(chat_card.get_by_text("Just now")).to_be_visible()
+    expect(cards.get_by_text("Fleet overview", exact=True)).to_have_count(0)
+    expect(page.get_by_role("button", name="Dashboards 1")).to_have_count(0)
 
-    chat_list.get_by_text("Turbine growth", exact=True).click()
+    chat_card.locator(".title").get_by_text("Turbine growth", exact=True).click()
     wait_until(lambda: urlparse(page.url).path == f"/asset/{chat.asset_id}", page, timeout=10000)
     expect(page.locator(".flowdash-explore")).to_be_visible()

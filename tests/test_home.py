@@ -26,7 +26,6 @@ from panel_flowdash.app import (
 )
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
-    HOME_PREFERENCE,
     SCOPE_SETTING,
     chat_scope,
     chat_title,
@@ -36,7 +35,7 @@ from panel_flowdash.home import (
     set_chat_scope,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, ChatsToReread, HomePage
+from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, HomePage
 from panel_flowdash.ui.launcher import Launcher
 from panel_flowdash.ui.source_chip import SourceChip, source_label
 from tests.test_agent_tools import _app
@@ -57,7 +56,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def ledger(monkeypatch):
-    """A ledger of each test's own, so a Home choice made in one test is not another's."""
+    """A ledger of each test's own, so a preference set in one test is not another's."""
     ledger = UsageLedger()
     monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
     return ledger
@@ -278,7 +277,9 @@ class TestRoutes:
         app = _app(store, monkeypatch)
         assert app._home_content("/") is app._build_launcher()
 
-    async def test_explore_home_shows_the_switch(self, store, monkeypatch, location):
+    async def test_explore_home_shows_ask_and_browse_stays_at_its_route(
+        self, store, monkeypatch, location
+    ):
         app = _home_app(store, monkeypatch)
         home = app._home_content("/")
         assert isinstance(home, HomePage)
@@ -286,34 +287,37 @@ class TestRoutes:
         assert isinstance(app._home_content("/browse"), Launcher)
 
 
-class TestSwitch:
-    async def test_ask_is_the_default_and_browse_shows_the_launcher(
-        self, store, monkeypatch, location
-    ):
+class TestHome:
+    async def test_home_is_the_ask_landing_with_no_switch(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "ask"
-        assert isinstance(home.ask, AskLanding)
-        assert home._body.objects == [home.ask.__panel__()]
-        home.switch.value = "browse"
-        assert home.choice == "browse"
-        assert home._body.objects == [app._launcher.__panel__()]
+        assert home.asking and isinstance(home.ask, AskLanding)
+        assert home._layout.objects == [home.ask.__panel__()]
+        assert app._launcher is None
+        assert not hasattr(home, "switch")
 
-    async def test_the_choice_is_remembered_per_person(self, store, monkeypatch, location, ledger):
+    async def test_an_earlier_browse_preference_is_ignored(
+        self, store, monkeypatch, location, ledger
+    ):
+        ledger.set_preference("alice", "home", "browse")
+        home = HomePage(_home_app(store, monkeypatch))
+        assert home.asking and isinstance(home.ask, AskLanding)
+
+    async def test_the_rail_lists_home_and_browse_apart(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
-        HomePage(app).switch.value = "browse"
-        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
-        assert HomePage(_home_app(store, monkeypatch)).choice == "browse"
-        other = _home_app(store, monkeypatch, user="bob")
-        assert HomePage(other).choice == "ask"
+        app._shell.refresh()
+        items = {item["key"]: item for item in app._shell.rail_items()}
+        assert items["home"]["path"] == "/"
+        assert items["dashboards"]["path"] == "/browse"
+        assert items[CHATS_SECTION_ID]["path"] == "/chats"
 
     def test_a_visit_keeps_the_preferences(self, tmp_path):
         ledger = UsageLedger(tmp_path / "usage.json")
-        ledger.set_preference("alice", HOME_PREFERENCE, "browse")
+        ledger.set_preference("alice", "rail", False)
         ledger.see("alice", ["staff"])
-        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
+        assert ledger.preference("alice", "rail") is False
         assert ledger.people()["alice"]["groups"] == ["staff"]
-        assert ledger.preference("bob", HOME_PREFERENCE, "ask") == "ask"
+        assert ledger.preference("bob", "rail", True) is True
 
 
 class TestLanding:
@@ -742,40 +746,29 @@ class TestSourceChips:
 
 
 class TestNoModel:
-    async def test_a_person_with_no_chats_gets_browse_and_no_switch(
-        self, store, monkeypatch, location, ledger
-    ):
-        ledger.set_preference("alice", HOME_PREFERENCE, "ask")
+    async def test_home_opens_browse_without_chat_features(self, store, monkeypatch, location):
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "browse" and not home.switch.visible
-        assert home.ask is None and home.reread is None
-        assert home._body.objects == [app._launcher.__panel__()]
+        assert not home.asking and home.ask is None and home.setup is None
+        assert home._layout.objects == [app._launcher.__panel__()]
         assert not app._chats_offered()
 
-    async def test_earlier_chats_are_listed_to_reread(self, store, monkeypatch, location):
+    async def test_earlier_chats_stay_readable_under_chats(self, store, monkeypatch, location):
         store.create_asset("alice", "Which manufacturers built the most turbines?", kind=CHAT_KIND)
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "browse" and home.switch.visible
+        assert home._layout.objects == [app._launcher.__panel__()]
         assert app._chats_offered()
-        home.switch.value = "ask"
-        assert isinstance(home.reread, ChatsToReread) and home.ask is None
-        assert home._body.objects == [home.reread.__panel__()]
-        labels = [item["label"] for item in home.reread._list.items]
-        assert labels == ["Which manufacturers built the most turbines?"]
-        assert home.reread._chats.visible and not home.reread._setup.visible
+        titles = [m.title for m in app._chats_page().assets]
+        assert titles == ["Which manufacturers built the most turbines?"]
 
-    async def test_an_admin_with_no_chats_gets_set_up_a_model(self, store, monkeypatch, location):
+    async def test_an_admin_gets_set_up_a_model_above_browse(self, store, monkeypatch, location):
         app = _no_model_home(store, monkeypatch, admin=True)
         shown = []
         monkeypatch.setattr(app, "_show_admin_section", shown.append)
         home = HomePage(app)
-        assert home.choice == "browse" and home.switch.visible
-        home.switch.value = "ask"
-        reread = home.reread
-        assert reread._setup.visible and not reread._chats.visible
-        button = reread._setup.objects[-1]
+        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
+        button = home.setup.objects[-1]
         button.clicks += 1
         assert shown == ["ai"]
 
@@ -783,35 +776,19 @@ class TestNoModel:
         monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
         app = _home_app(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "ask" and isinstance(home.ask, AskLanding)
+        assert home.asking and isinstance(home.ask, AskLanding)
         feed = app._editor.explore_feed
         runner = feed.runner
-        built = []
-        launcher = app._build_launcher
-        monkeypatch.setattr(app, "_build_launcher", lambda: built.append(1) or launcher())
 
         feed.runner = None
         home.refresh()
-        assert home.choice == "browse" and home.ask is None and home.switch.value == "browse"
-        assert home.switch.visible and len(built) == 1
-        home.switch.value = "ask"
-        assert isinstance(home.reread, ChatsToReread)
-        assert home._body.objects == [home.reread.__panel__()]
+        assert not home.asking and home.ask is None
+        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
 
         feed.runner = runner
         home.refresh()
-        assert home.choice == "ask" and home.reread is None
-        assert isinstance(home.ask, AskLanding)
-        assert home._body.objects == [home.ask.__panel__()]
-
-    async def test_deleting_the_last_chat_takes_ask_away(self, store, monkeypatch, location):
-        chat = store.create_asset("alice", "Earlier", kind=CHAT_KIND)
-        app = _no_model_home(store, monkeypatch)
-        home = HomePage(app)
-        home.switch.value = "ask"
-        store.delete_asset("alice", chat.asset_id)
-        home.refresh()
-        assert home.choice == "browse" and not home.switch.visible
+        assert home.asking and isinstance(home.ask, AskLanding)
+        assert home._layout.objects == [home.ask.__panel__()]
 
 
 class TestAsking:
