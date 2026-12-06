@@ -123,6 +123,8 @@ class ComponentSpec:
     config_completions: Callable | None = None
     # Former port and config names mapped to current ones.
     port_aliases: dict[str, str] = field(default_factory=dict)
+    # A short form of the description for the agent's component catalogue.
+    summary: str | None = None
 
     def resolve_name(self, name: str) -> str:
         """Return the current name of a port or config field that may have been renamed.
@@ -792,6 +794,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         component_id=entry.app_id,
         title=entry.title,
         description=metadata.description,
+        summary=metadata.summary,
         icon=metadata.icon,
         tags=metadata.tags,
         outputs=outputs,

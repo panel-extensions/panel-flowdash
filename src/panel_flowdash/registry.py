@@ -66,6 +66,7 @@ class PanelAppMetadata:
     title: str | None = None
     icon: str | None = None
     description: str | None = None
+    summary: str | None = None
     tags: list[str] = field(default_factory=list)
     extensions: list[str] = field(default_factory=list)
     default_size: dict[str, Any] | None = None
@@ -152,6 +153,7 @@ def register(
     title: str | None = None,
     icon: str | None = None,
     description: str | None = None,
+    summary: str | None = None,
     tags: list[str] | None = None,
     extensions: list[str] | None = None,
     default_size: dict[str, Any] | None = None,
@@ -246,6 +248,12 @@ def register(
     do. Components found by scanning a project directory offer their presets
     once imported, which the app does when a dashboard is edited.
 
+    The ``summary`` argument is a short form of the ``description``, a
+    sentence or two, that the agent's component catalogue lists in its place
+    so that many components fit in the agent's instructions; the agent reads
+    the full description when it looks a component up. Without one the
+    catalogue lists the description.
+
     The ``placeholder`` argument sets the message a dashboard tile shows while a
     blocking input of the component is unset, in place of the default
     "Waiting for <inputs>" text.
@@ -301,6 +309,7 @@ def register(
             title=title,
             icon=icon,
             description=description,
+            summary=summary,
             tags=list(tags or []),
             extensions=list(extensions or []),
             default_size=default_size,
@@ -544,6 +553,7 @@ _LITERAL_KEYS = {
     "title",
     "icon",
     "description",
+    "summary",
     "singleton",
     "provides",
     "requires",
@@ -743,6 +753,7 @@ def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str
                 title=kwargs.get("title"),
                 icon=kwargs.get("icon"),
                 description=kwargs.get("description"),
+                summary=kwargs.get("summary"),
                 tags=list(kwargs.get("tags") or []),
                 extensions=list(kwargs.get("extensions") or []),
                 default_size=kwargs.get("default_size"),

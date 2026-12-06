@@ -1,5 +1,8 @@
 """The default agent and its connection to a FlowDashApp session."""
 
+from types import SimpleNamespace
+
+import param
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -7,10 +10,10 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai import Agent
 from pydantic_ai.models.test import TestModel
 
-from panel_flowdash import MemoryAssetStore
-from panel_flowdash.agent.assistant import INSTRUCTIONS, catalogue, create_agent
+from panel_flowdash import MemoryAssetStore, register
+from panel_flowdash.agent.assistant import CATALOGUE_LIMIT, INSTRUCTIONS, catalogue, create_agent
 from panel_flowdash.agent.session import AgentSession
-from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset, list_components
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 
 from .test_agent_tools import _app, responses, scripted
@@ -283,6 +286,75 @@ async def test_a_long_catalogue_lists_only_ids(store, monkeypatch):
     monkeypatch.setattr(assistant, "CATALOGUE_LIMIT", 10)
     text = catalogue(session.ops)
     assert "- T/doubler (Doubler)\n" in text and "in(" not in text
+
+
+def _host_component(i):
+    class Config(param.Parameterized):
+        table = param.String(default="")
+        limit = param.Integer(default=1000)
+
+    @register(
+        page=False,
+        component=True,
+        title=f"Host table {i}",
+        description=f"Reads table {i} of the warehouse, filtered by region, for charts and KPIs.",
+        config_schema=Config,
+        requires=[{"key": "region", "type": "String", "required": False}],
+        provides=[{"key": "data", "type": "DataFrame"}],
+    )
+    def component(config, instance_config):
+        return None
+
+    return component
+
+
+async def test_the_builtins_leave_room_for_a_host_library_in_the_catalogue(store, monkeypatch):
+    from panel_flowdash.app import FlowDashApp
+    from panel_flowdash.auth import AuthConfig, Identity
+    from panel_flowdash.component_library import normalize_components
+
+    identity = Identity(user="alice", oauth_user="alice")
+    monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
+
+    def built(components):
+        app = FlowDashApp(
+            registry=normalize_components(components),
+            store=store,
+            auth_config=AuthConfig(),
+            notifications=False,
+        )
+        return catalogue(AgentSession(app, create_agent("test")).ops)
+
+    builtins = built({})
+    assert "- Models/Gate (Gate): Passes value on" in builtins
+    assert "reviews=" not in builtins and "output=" not in builtins
+    assert "config(text='', placeholder='Write notes here')" in builtins
+    assert len(builtins) < CATALOGUE_LIMIT / 2, len(builtins)
+    # 25 components of about 180 characters each, a typical host library.
+    text = built({f"Host/table_{i}": _host_component(i) for i in range(25)})
+    assert "- Host/table_24 (Host table 24): Reads table 24" in text
+    assert len(text) < 0.85 * CATALOGUE_LIMIT, len(text)
+
+
+async def test_the_catalogue_lists_a_summary_and_the_lookup_the_description(store, monkeypatch):
+    @register(
+        page=False,
+        component=True,
+        title="Summed",
+        description="A long description the agent reads when it looks the component up.",
+        summary="Short.",
+    )
+    def summed(config):
+        return None
+
+    session = AgentSession(
+        _app(store, monkeypatch, components={"T/summed": summed}), create_agent("test")
+    )
+    text = catalogue(session.ops)
+    assert "- T/summed (Summed): Short." in text and "A long description" not in text
+    looked_up = list_components(SimpleNamespace(deps=FlowDashDeps(session.ops)), "summed")
+    assert "A long description" in looked_up and "Short." not in looked_up
+    assert [c["component"] for c in session.ops.list_components("short")] == ["T/summed"]
 
 
 async def test_the_drawer_docks_beside_every_page(store, monkeypatch):

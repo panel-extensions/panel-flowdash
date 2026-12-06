@@ -981,6 +981,7 @@ def _set(ref, name, value):
         "selection keeps every row. Feed the chart itself the unfiltered data, so it keeps "
         "showing everything with its selection highlighted."
     ),
+    summary="Keeps a DataFrame's rows that match a chart's selection; feed the chart the unfiltered data.",
     tags=["transform", "filter"],
     requires=[
         {"key": "data", "type": "DataFrame", "required": True},

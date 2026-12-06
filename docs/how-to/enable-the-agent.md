@@ -145,7 +145,11 @@ instructions is sent with each request. `create_agent` takes three options for t
   line of the YAML `get_dashboard` returns, which `replace_dashboard` needs.
 - `catalogue`: `"full"` (the default), `"compact"` for component ids and titles only,
   or `"none"`. Without `list_components` and with `"none"` the agent cannot discover
-  components.
+  components. The full catalogue takes up to 12,000 characters; past that it lists
+  only ids and titles. To keep a large library under it, give components with a long
+  `description` a short `summary` in `@register(summary=...)`: the catalogue lists
+  the summary, and `list_components` returns the full description. FlowDash's own
+  components take under half of the limit.
 
 For such an agent in the app, also pass `FlowDashApp(agent_palette=False)` to leave
 out the command palette tools:

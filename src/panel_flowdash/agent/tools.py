@@ -656,7 +656,10 @@ def list_components(
         components: Only list these component ids, e.g. ["Views/kpi", "Views/map"],
             to look up several components in one call.
     """
-    listed = ctx.deps.ops.list_components(query)
+    # The full descriptions are what a lookup is for; the catalogue has the summaries.
+    listed = [
+        {k: v for k, v in c.items() if k != "summary"} for c in ctx.deps.ops.list_components(query)
+    ]
     if not components:
         return _text(listed)
     listed = [c for c in listed if c["component"] in components]
