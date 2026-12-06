@@ -78,8 +78,9 @@ def test_the_admin_tables_use_known_kinds_and_widths(columns):
 
 def test_the_bundle_was_compiled_from_the_current_source():
     first = DataTable._bundle.read_text(encoding="utf-8").partition("\n")[0]
+    source = SOURCE.read_bytes().replace(b"\r\n", b"\n")
 
-    assert first == f"// source {hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}", (
+    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
         "Recompile with `python scripts/compile_components.py`"
     )
 
