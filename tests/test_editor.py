@@ -2735,7 +2735,7 @@ class TestInspectOutputs:
         )
 
     def _click(self, editor, instance_id):
-        editor._inspect_tiles[instance_id].inspect_button.clicks += 1
+        editor._inspect_tiles[instance_id]._on_inspect()
 
     async def test_off_by_default_tiles_have_no_inspect_action(self):
         # "How was this made?" shares the side sheet, so it is turned off to see the sheet left out.
@@ -2745,8 +2745,8 @@ class TestInspectOutputs:
 
         (tile,) = editor._tile_grid.objects
         assert tile.view is editor._tile_objects[0]
-        assert not tile.inspect_button.visible
-        assert "inspect" not in [item["action"] for item in tile.more_menu.items]
+        assert not tile.inspectable
+        assert "inspect" not in [item["action"] for item in tile.menu]
         assert editor._inspect_dialog not in editor._workspace_area.objects
 
     async def test_action_only_on_components_with_outputs(self, editor):
@@ -2755,21 +2755,21 @@ class TestInspectOutputs:
         editor.editable = False
 
         with_outputs, without = editor._tile_grid.objects
-        assert with_outputs.inspect_button.visible
-        assert not without.inspect_button.visible
+        assert with_outputs.inspectable
+        assert not without.inspectable
         assert without.view is editor._tile_objects[1]
 
     async def test_title_bar_is_hidden_while_arranging_tiles(self, editor):
         instance_id = editor.add_component(SELECTOR)
         editor.mode = "dashboard"
         tile = editor._inspect_tiles[instance_id]
-        assert not tile.header.visible
+        assert not tile.chrome
 
         editor.preview = True
-        assert tile.header.visible and tile.inspect_button.visible
+        assert tile.chrome and tile.inspectable
 
         editor.param.update(preview=False, editable=False)
-        assert tile.header.visible and tile.inspect_button.visible
+        assert tile.chrome and tile.inspectable
 
     async def test_tiles_are_not_rebuilt_across_mode_switches(self, editor):
         editor.add_component(SELECTOR)
@@ -2786,12 +2786,12 @@ class TestInspectOutputs:
         instance_id = editor.add_component(SELECTOR)
         editor.editable = False
         tile = editor._inspect_tiles[instance_id]
-        assert not tile.inspect_button.visible
+        assert not tile.inspectable
 
         editor.inspect_outputs = True
 
         assert editor._tile_grid.objects == [tile]
-        assert tile.inspect_button.visible
+        assert tile.inspectable
         assert editor._inspect_dialog in editor._workspace_area.objects
 
     async def test_sheet_is_mounted_for_both_modes(self, editor):
@@ -2960,14 +2960,14 @@ class TestInspectOutputs:
             )
 
         editor.load_model(model("A"))
-        old_button = _tile(editor).inspect_button
+        old_tile = _tile(editor)
         editor.load_model(model("B"))
         _tile(editor)
 
-        old_button.clicks += 1
+        old_tile._on_inspect()
 
         assert not editor._inspect_dialog.open
-        editor._inspect_tiles["g1"].inspect_button.clicks += 1
+        editor._inspect_tiles["g1"]._on_inspect()
         assert editor._inspect_dialog.open
 
     async def test_loading_another_dashboard_closes_the_sheet(self, editor):
@@ -3013,7 +3013,7 @@ class TestInspectOutputs:
         assert tile.view is gated
         placeholder, body = gated
         assert placeholder.visible and not body.visible
-        assert tile.inspect_button.visible
+        assert tile.inspectable
 
         self._click(editor, instance_id)
 
@@ -3507,7 +3507,7 @@ class TestFailurePropagation:
         src = self._failing_source(editor)
         editor.editable = False
         editor.mode = "dashboard"
-        editor._inspect_tiles[src].inspect_button.clicks += 1
+        editor._inspect_tiles[src]._on_inspect()
 
         (alert,) = editor._inspect_dialog.select(pmui.Alert)
         assert alert.severity == "error"

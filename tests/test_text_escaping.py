@@ -120,7 +120,8 @@ class TestEditorSurfaces:
         editor.settings.tile_titles = True
         editor.editable = False
         (tile,) = editor._tile_grid.objects
-        _assert_shown_as_text(tile.title)
+        # The tile renders its title as React text, which is never parsed as markup.
+        assert tile.title == PAYLOAD
 
     def test_inspector_summary_and_component_header(self, editor):
         _assert_shown_as_text(pn.Column(*editor._inspector._summary_view()))

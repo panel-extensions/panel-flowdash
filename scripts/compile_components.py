@@ -22,8 +22,9 @@ from panel.io.compile import generate_index
 
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.tile import Tile
 
-COMPONENTS = [AssetBrowser, DataTable]
+COMPONENTS = [AssetBrowser, DataTable, Tile]
 
 
 def source_hash(cls) -> str:

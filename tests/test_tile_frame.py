@@ -187,7 +187,7 @@ class TestEditor:
     def test_unframed_tiles_keep_the_frame_inset(self):
         editor = _shown(_editor(), _model())
         tiles = editor._inspect_tiles
-        assert tiles["p"].body.margin == tiles["r"].body.margin == 8
+        assert tiles["p"].body_margin == tiles["r"].body_margin == [8, 8, 8, 8]
 
     def test_inspector_follows_the_setting_and_frames_set_elsewhere(self):
         editor = _shown(_editor(), _model())

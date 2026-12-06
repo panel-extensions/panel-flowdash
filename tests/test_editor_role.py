@@ -272,9 +272,9 @@ class TestApp:
 
 
 class TestInspectPermission:
-    def _button(self, editor):
+    def _tile(self, editor):
         editor.editable = False
-        return editor._inspect_tiles["s1"].inspect_button
+        return editor._inspect_tiles["s1"]
 
     def _editor(self, **params):
         editor = FlowDash(COMPONENTS, notifications=False, inspect_outputs=True, **params)
@@ -286,25 +286,25 @@ class TestInspectPermission:
 
     async def test_read_only_editor_hides_inspection_unless_allowed(self):
         editor = self._editor(read_only=True)
-        button = self._button(editor)
-        assert not button.visible
-        button.clicks += 1
+        tile = self._tile(editor)
+        assert not tile.inspectable
+        tile._on_inspect()
         assert not editor._inspect_dialog.open
 
         editor.settings.viewers_can_inspect = True
-        assert button.visible
-        button.clicks += 1
+        assert tile.inspectable
+        tile._on_inspect()
         assert editor._inspect_dialog.open
 
     async def test_revoking_closes_an_open_dialog(self):
         editor = self._editor()
-        button = self._button(editor)
-        assert button.visible
-        button.clicks += 1
+        tile = self._tile(editor)
+        assert tile.inspectable
+        tile._on_inspect()
         assert editor._inspect_dialog.open
 
         editor.read_only = True
-        assert not button.visible
+        assert not tile.inspectable
         assert not editor._inspect_dialog.open
 
     async def test_granting_skips_bounded_tiles_without_outputs(self):
@@ -313,9 +313,9 @@ class TestInspectPermission:
         dashboard.items = [AssetItem(instance_id="b1", component_id=BOUNDED)]
         editor.load_model(dashboard)
         editor.editable = False
-        button = editor._inspect_tiles["b1"].inspect_button
+        tile = editor._inspect_tiles["b1"]
         editor.settings.viewers_can_inspect = True
-        assert not button.visible
+        assert not tile.inspectable
 
     async def test_setting_is_only_offered_with_inspection_on(self):
         editor = FlowDash(COMPONENTS, notifications=False)
@@ -335,16 +335,16 @@ class TestInspectPermission:
         viewer = _app(store, DAVE, **options)
         await viewer._load_dashboard(did)
         assert viewer._editor.read_only
-        assert not viewer._editor._inspect_tiles["s1"].inspect_button.visible
+        assert not viewer._editor._inspect_tiles["s1"].inspectable
 
         editor = _app(store, BOB, **options)
         await editor._load_dashboard(did)
         assert not editor._editor.read_only
-        assert editor._editor._inspect_tiles["s1"].inspect_button.visible
+        assert editor._editor._inspect_tiles["s1"].inspectable
 
         dashboard = store._load_any(did)
         dashboard.settings = {"viewers_can_inspect": True}
         store.save_asset(dashboard)
         viewer = _app(store, DAVE, **options)
         await viewer._load_dashboard(did)
-        assert viewer._editor._inspect_tiles["s1"].inspect_button.visible
+        assert viewer._editor._inspect_tiles["s1"].inspectable

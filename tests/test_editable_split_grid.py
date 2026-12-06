@@ -20,7 +20,7 @@ async def test_split_grid_is_arranged_like_the_layout_tab(editor):
     editor.mode = "split"
     assert editor._tile_grid.editable
     assert editor._tile_grid.card
-    assert not editor._inspect_tiles[map_id].header.visible
+    assert not editor._inspect_tiles[map_id].chrome
 
 
 async def test_split_grid_follows_the_pane_width(editor):

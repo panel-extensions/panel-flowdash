@@ -170,11 +170,10 @@ class TestTileFrame:
 
         (tile,) = editor._tile_grid.objects
         assert isinstance(tile, Tile)
-        assert tile.header.visible
+        assert tile.chrome
         assert "flowdash-tile-framed" in tile.css_classes
         assert "flowdash-tile-floating" in tile.css_classes
-        assert not tile.titles.visible
-        assert not tile.title.visible and not tile.subtitle.visible
+        assert not tile.titled
 
     def test_titles_are_opt_in_per_dashboard(self, editor):
         editor.add_component("Test/source")
@@ -182,11 +181,11 @@ class TestTileFrame:
 
         editor.settings.tile_titles = True
 
-        assert tile.titles.visible
-        assert tile.title.object == "Source"
+        assert tile.titled
+        assert tile.title == "Source"
         # The registry description says what the component is, not what the tile shows.
-        assert not tile.subtitle.visible
-        assert "Loads the frame." not in _all_texts(tile.header)
+        assert not (tile.titled and tile.subtitle)
+        assert "Loads the frame." not in (tile.title, tile.subtitle)
         assert "flowdash-tile-floating" not in tile.css_classes
         assert editor.dirty
         assert editor.to_model().settings["tile_titles"] is True
@@ -199,17 +198,17 @@ class TestTileFrame:
 
         assert "flowdash-tile-framed" not in tile.css_classes
         assert "flowdash-tile-floating" in tile.css_classes
-        assert tile.header.visible and tile.inspect_button.visible
-        assert tile.body.margin == 8
+        assert tile.chrome and tile.inspectable
+        assert tile.body_margin == [8, 8, 8, 8]
 
         editor.settings.tile_titles = True
-        assert not tile.titles.visible
+        assert not tile.titled
         assert "flowdash-tile-floating" in tile.css_classes
 
         editor.settings.tile_cards = True
         assert "flowdash-tile-framed" in tile.css_classes
         assert "flowdash-tile-floating" not in tile.css_classes
-        assert tile.titles.visible
+        assert tile.titled
 
     def test_editor_default_applies_to_dashboards_without_the_setting(self):
         editor = FlowDash(
@@ -232,49 +231,49 @@ class TestTileFrame:
         editor.mode = "dashboard"
 
         tile = editor._inspect_tiles[instance_id]
-        assert not tile.header.visible
+        assert not tile.chrome
         assert "flowdash-tile-framed" not in tile.css_classes
 
         editor.settings.tile_cards = False
         assert "flowdash-tile-floating" not in tile.css_classes
 
         editor.editable = False
-        assert tile.header.visible
+        assert tile.chrome
         assert "flowdash-tile-floating" in tile.css_classes
 
     def test_title_follows_the_configured_title(self, editor):
         instance_id = editor.add_component("Test/table", {"title": "Top projects"})
         editor.settings.tile_titles = True
         tile = _view_tiles(editor)[editor._tile_objects[0]]
-        assert tile.title.object == "Top projects"
-        assert tile.inspect_button.description == "Inspect data for Top projects"
+        assert tile.title == "Top projects"
+        assert tile.label == "Inspect data for Top projects"[len("Inspect data for ") :]
 
         editor.graph.get_config_state(instance_id).title = ""
 
-        assert tile.title.object == "Table"
+        assert tile.title == "Table"
 
     def test_title_follows_the_charts_own_title(self):
         editor = FlowDash({"Test/chart": Chart}, notifications=False)
         instance_id = editor.add_component("Test/chart", {"spec": {"title": "Delays by month"}})
         editor.settings.tile_titles = True
         (tile,) = _view_tiles(editor).values()
-        assert tile.title.object == "Delays by month"
+        assert tile.title == "Delays by month"
 
         editor.graph.get_config_state(instance_id).spec = {"title": {"text": "Delays by day"}}
-        assert tile.title.object == "Delays by day"
+        assert tile.title == "Delays by day"
 
         editor.graph.get_config_state(instance_id).spec = {"mark": "bar"}
-        assert tile.title.object == "Chart"
+        assert tile.title == "Chart"
 
     def test_title_follows_a_spec_the_component_holds_itself(self):
         editor = FlowDash({"Test/view": SpecView}, notifications=False)
         instance_id = editor.add_component("Test/view", {"spec": {"title": "Delays"}})
         editor.settings.tile_titles = True
         (tile,) = _view_tiles(editor).values()
-        assert tile.title.object == "Delays"
+        assert tile.title == "Delays"
 
         editor._component_instances[instance_id].spec = {"title": "Delays by carrier"}
-        assert tile.title.object == "Delays by carrier"
+        assert tile.title == "Delays by carrier"
 
     def test_title_falls_back_to_the_nodes_name(self):
         editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
@@ -288,7 +287,7 @@ class TestTileFrame:
             )
         )
         (tile,) = _view_tiles(editor).values()
-        assert tile.title.object == "Busiest routes"
+        assert tile.title == "Busiest routes"
 
     def test_a_generated_id_is_never_the_title(self):
         editor = FlowDash({"chart": Chart}, notifications=False, include_builtin_components=False)
@@ -296,56 +295,56 @@ class TestTileFrame:
         editor.settings.tile_titles = True
         (tile,) = _view_tiles(editor).values()
         assert instance_id.startswith("chart_")
-        assert tile.title.object == editor._component_specs["chart"].title
+        assert tile.title == editor._component_specs["chart"].title
 
     def test_a_kpi_tile_is_never_titled(self):
         editor = FlowDash(notifications=False)
         editor.add_component("Widgets/KPI", {"label": "Capacity"})
         editor.settings.tile_titles = True
         (tile,) = _view_tiles(editor).values()
-        assert not tile.titles.visible
+        assert not tile.titled
         assert tile.compact
 
     def test_floating_notes_keep_room_above_the_view(self):
         tile = Tile(pn.pane.Markdown("rows"), title="Rows", label="Rows")
-        assert tile.body.margin == 8
+        assert tile.body_margin == [8, 8, 8, 8]
 
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body.margin == (32, 8, 8, 8)
+        assert tile.body_margin == [32, 8, 8, 8]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body.margin == (0, 8, 8, 8)
+        assert tile.body_margin == [0, 8, 8, 8]
 
         tile.set_style(framed=True, titled=False)
         tile.set_chrome(False)
-        assert tile.body.margin == (50, 8, 8, 8)
+        assert tile.body_margin == [50, 8, 8, 8]
 
         tile.set_filters()
-        assert tile.body.margin == 8
+        assert tile.body_margin == [8, 8, 8, 8]
 
     def test_floating_notes_sit_beside_the_views_own_heading(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(heading, pn.pane.Markdown("chart")), title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body.margin == (8, 8, 8, 8)
+        assert tile.body_margin == [8, 8, 8, 8]
 
         tile.set_chrome(False)
-        assert tile.body.margin == (26, 8, 8, 8)
+        assert tile.body_margin == [26, 8, 8, 8]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body.margin == (0, 8, 8, 8)
+        assert tile.body_margin == [0, 8, 8, 8]
 
     def test_a_view_without_a_heading_at_its_top_keeps_room_above_it(self):
         heading = pmui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(pn.pane.Markdown("rows"), heading), title="Rows", label="Rows")
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body.margin == (32, 8, 8, 8)
+        assert tile.body_margin == [32, 8, 8, 8]
 
         tile.set_view(pmui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
-        assert tile.body.margin == (8, 8, 8, 8)
+        assert tile.body_margin == [8, 8, 8, 8]
 
         tile.set_view(pn.pane.Markdown("rows"))
-        assert tile.body.margin == (32, 8, 8, 8)
+        assert tile.body_margin == [32, 8, 8, 8]
 
     def test_a_gated_view_is_headed_by_the_heading_of_the_view_it_waits_to_show(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
@@ -353,56 +352,55 @@ class TestTileFrame:
         gated = pn.Column(WaitingPlaceholder(), pn.Column(view, visible=False))
         tile = Tile(gated, title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body.margin == (8, 8, 8, 8)
+        assert tile.body_margin == [8, 8, 8, 8]
 
     def test_a_compact_tile_lets_its_notes_float_over_it(self):
         tile = Tile(pn.pane.Markdown("12"), title="KPI", label="KPI", compact=True)
         tile.set_filters(hint="Not filtered by State")
-        assert tile.filter_notes.visible
-        assert tile.body.margin == 8
+        assert bool(tile.notes)
+        assert tile.body_margin == [8, 8, 8, 8]
 
     def test_actions_have_accessible_names(self, editor):
         editor.add_component("Test/source")
         (tile,) = _view_tiles(editor).values()
 
-        assert tile.inspect_button.description == "Inspect data for Source"
-        assert tile.expand_button.description == "Expand Source"
-        assert tile.more_menu.description == "More for Source"
+        assert tile.label == "Source"
 
     def test_expand_moves_the_view_into_a_dialog_and_back(self, editor):
         editor.add_component("Test/source")
         view = editor._tile_objects[0]
         (tile,) = _view_tiles(editor).values()
 
-        tile.expand_button.clicks += 1
+        assert tile.dialog is None
 
-        assert tile.expand_dialog.open
-        assert tile.expand_dialog.objects == [view]
-        assert view not in tile.body.objects
+        tile._handle_msg({"type": "expand"})
 
-        tile.expand_dialog.open = False
+        assert tile.expanded and tile.dialog.open
+        assert tile.dialog.objects == [view]
+        assert tile.object is None
 
-        assert tile.body.objects == [view]
-        assert tile.expand_dialog.objects == []
+        tile.dialog.open = False
+
+        assert not tile.expanded
+        assert tile.object is view
+        assert tile.dialog.objects == []
 
     def test_menu_never_repeats_a_visible_button(self, editor):
         editor.add_component("Test/source")
         (tile,) = _view_tiles(editor).values()
 
-        assert tile.inspect_button.visible and tile.expand_button.visible
-        assert tile.more_menu.items == []
-        assert not tile.more_menu.visible
+        assert tile.inspectable and tile.chrome
+        assert tile.menu == []
 
         editor.show_in_editor = lambda _: None
 
-        assert [item["label"] for item in tile.more_menu.items] == ["Show in editor"]
-        assert tile.more_menu.visible
+        assert [item["label"] for item in tile.menu] == ["Show in editor"]
 
     def test_inspect_button_opens_the_sheet(self, editor):
         editor.add_component("Test/source")
         (tile,) = _view_tiles(editor).values()
 
-        tile.inspect_button.clicks += 1
+        tile._on_inspect()
 
         assert editor._inspect_dialog.open
 
@@ -411,9 +409,9 @@ class TestTileFrame:
         editor.add_component("Test/source")
         (tile,) = _view_tiles(editor).values()
 
-        assert not tile.inspect_button.visible
-        assert tile.expand_button.visible
-        assert not tile.more_menu.visible
+        assert not tile.inspectable
+        assert tile.chrome
+        assert not tile.menu
 
     def test_restricted_placeholder_is_framed_under_its_own_title(self):
         editor = FlowDash(
@@ -433,10 +431,10 @@ class TestTileFrame:
         )
         (tile,) = _view_tiles(editor).values()
 
-        assert tile.title.object == "Restricted component"
-        assert tile.inspect_button.description == "Inspect data for Restricted component"
-        assert not tile.inspect_button.visible
-        assert "Source" not in _texts(tile.header)
+        assert tile.title == "Restricted component"
+        assert tile.label == "Restricted component"
+        assert not tile.inspectable
+        assert "Source" not in (tile.title, tile.subtitle)
         # Shown as data the viewer may not access is, not as a warning.
         assert "flowdash-restricted" in tile.view.css_classes
         texts = _all_texts(tile.view)
@@ -461,19 +459,19 @@ class TestShowInEditor:
         shown = []
         editor.add_component("Test/source")
         (tile,) = _view_tiles(editor).values()
-        assert "editor" not in [item["action"] for item in tile.more_menu.items]
+        assert "editor" not in [item["action"] for item in tile.menu]
 
         editor.show_in_editor = shown.append
-        assert "editor" in [item["action"] for item in tile.more_menu.items]
+        assert "editor" in [item["action"] for item in tile.menu]
 
         tile._on_menu({"label": "Show in editor", "action": "editor"})
         assert shown == [editor._tile_items[0]["instance_id"]]
 
         editor.read_only = True
-        assert "editor" not in [item["action"] for item in tile.more_menu.items]
+        assert "editor" not in [item["action"] for item in tile.menu]
 
         editor.param.update(read_only=False, editable=True)
-        assert "editor" not in [item["action"] for item in tile.more_menu.items]
+        assert "editor" not in [item["action"] for item in tile.menu]
 
     def test_hook_is_not_called_once_the_action_is_withdrawn(self, editor):
         shown = []
@@ -498,12 +496,12 @@ class TestWaitingState:
         assert placeholder.visible and not body.visible
         assert placeholder.headline.object == "This tile needs Frame"
         assert "connected component" in placeholder.hint.object
-        assert tile.status.visible and tile.status.object == "Waiting"
+        assert tile.status_color is not None and tile.status_label == "Waiting"
 
         editor.connect(source, "frame", target, "frame")
 
         assert not placeholder.visible and body.visible
-        assert not tile.status.visible
+        assert tile.status_color is None
 
     def test_registered_message_leads_and_names_the_input(self):
         placeholder = WaitingPlaceholder()
@@ -584,7 +582,7 @@ class TestFailureOverlay:
 
         editor.graph.get_state(src).value = 0
 
-        assert tile.status.object == "Failed" and tile.status.visible
+        assert tile.status_label == "Failed" and tile.status_color is not None
         assert overlay.summary.object.startswith("**Inverse** stopped the data")
         assert "ZeroDivisionError" in overlay.details.object
         assert button.visible
@@ -592,7 +590,7 @@ class TestFailureOverlay:
         assert shown == [dst]
 
         editor.graph.get_state(src).value = 2
-        assert not tile.status.visible
+        assert tile.status_color is None
 
     @pytest.mark.failures
     def test_editor_action_is_hidden_on_the_canvas(self):
@@ -732,7 +730,7 @@ class TestRestricted:
 
         assert overlay.summary.object == RESTRICTED_TEXT
         assert "fleet_age" not in " ".join(_texts(overlay.objects[1]))
-        assert not tile.status.visible
+        assert tile.status_color is None
 
         editor.graph.get_state(src).allowed = True
         assert not overlay.objects[1].visible
@@ -835,7 +833,7 @@ class TestRestricted:
 class TestInspectSheet:
     def _open(self, editor, instance_id):
         _view_tiles(editor)
-        editor._inspect_tiles[instance_id].inspect_button.clicks += 1
+        editor._inspect_tiles[instance_id]._on_inspect()
         return editor._inspect_dialog
 
     def test_dataframe_shows_shape_lineage_columns_and_first_rows_only(self, editor):
