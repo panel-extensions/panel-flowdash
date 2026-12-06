@@ -296,3 +296,48 @@ async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
             break
         await asyncio.sleep(0.01)
     assert not card.add_button.loading
+
+
+async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_lock(
+    store, monkeypatch
+):
+    import asyncio
+
+    from panel.io.state import set_curdoc
+
+    from .test_util import _LockedDoc
+
+    fleet = store.create_asset("alice", "Fleet Overview")
+    _app, feed, card, _run = await _asked(store, monkeypatch)
+    doc = _LockedDoc()
+    seen = []
+    ops = feed.explorations
+    add_to_other = ops.add_to_other
+
+    async def after_a_worker_thread(*args, **kwargs):
+        await asyncio.to_thread(lambda: None)
+        return await add_to_other(*args, **kwargs)
+
+    monkeypatch.setattr(ops, "add_to_other", after_a_worker_thread)
+    for owner, name in [(store, "save_asset"), (feed.snackbar, "show")]:
+        original = getattr(owner, name)
+
+        def record(*args, _name=name, _original=original, **kwargs):
+            seen.append((_name, doc.locked))
+            return _original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, record)
+
+    target = next(t for t in feed._add_targets() if t.title == "Fleet Overview")
+    with set_curdoc(doc):
+        card._pick(target)
+    assert card.add_button.loading
+    for _ in range(200):
+        if not card.add_button.loading:
+            break
+        await asyncio.sleep(0.01)
+    assert not card.add_button.loading
+
+    assert "capacity_chart" in [i.instance_id for i in store._load_any(fleet.asset_id).items]
+    assert ("save_asset", True) in seen and ("show", True) in seen
+    assert all(locked for _name, locked in seen)

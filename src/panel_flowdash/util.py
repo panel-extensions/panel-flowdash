@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import html
 import inspect
 import logging
@@ -14,6 +15,7 @@ from functools import partial
 import panel as pn
 import panel_material_ui as pmui
 import param
+from panel.io.state import set_curdoc
 
 from panel_flowdash.session_state import check_requirements
 from panel_flowdash.ui.waiting import WaitingPlaceholder
@@ -233,6 +235,123 @@ def _as_deferred(awaitable) -> Callable:
             return await awaitable
 
     return view
+
+
+def _served(doc: Document | None) -> bool:
+    return doc is not None and doc.session_context is not None
+
+
+def call_locked(doc: Document | None, callback: Callable[[], t.Any]) -> None:
+    """Call *callback* under *doc*'s lock, with *doc* as the current document.
+
+    In a served session the call is a next tick callback, which Bokeh runs
+    under the document's lock, so it may be scheduled from an unlocked task or
+    another thread and its changes still go out in order with the session's
+    own. Outside a session *callback* is called at once.
+    """
+    if not _served(doc):
+        callback()
+        return
+
+    def locked():
+        with set_curdoc(doc):
+            callback()
+
+    doc.add_next_tick_callback(locked)
+
+
+async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:
+    """Await *awaitable*, running each of its synchronous steps under *doc*'s lock.
+
+    A task handed to ``pn.state.execute`` runs without the document lock, so
+    the changes it makes to the page can reach it after ones made later under
+    the lock. Here each step, from one suspension to the next, runs in a next
+    tick callback as `call_locked` does, while its waits run outside the lock,
+    so a slow wait never holds up the session. Outside a session *awaitable* is
+    simply awaited, and once the session ends the rest of it runs unlocked.
+    """
+    if not _served(doc):
+        return await awaitable
+
+    loop = asyncio.get_running_loop()
+    inner = awaitable.__await__()
+    error: BaseException | None = None
+    pending: list[asyncio.Future] = []
+
+    def ended(_session_context):
+        # The session drops its pending callbacks, so a step waiting for one never runs.
+        for stepped in pending:
+            if not stepped.done():
+                stepped.set_result(None)
+
+    doc.on_session_destroyed(ended)
+    try:
+        while _served(doc):
+            stepped = loop.create_future()
+            pending[:] = [stepped]
+
+            # A coroutine, though it never waits: Bokeh may run a locked sync
+            # callback on a worker thread, but always runs a coroutine on the loop.
+            async def step(error=error, stepped=stepped):
+                if stepped.done():
+                    return
+                with set_curdoc(doc):
+                    try:
+                        yielded = inner.throw(error) if error is not None else inner.send(None)
+                    except StopIteration as stop:
+                        stepped.set_result((True, stop.value))
+                    except BaseException as exc:
+                        stepped.set_exception(exc)
+                    else:
+                        stepped.set_result((False, yielded))
+
+            doc.add_next_tick_callback(step)
+            outcome = await stepped
+            if outcome is None:
+                break
+            finished, value = outcome
+            if finished:
+                return value
+            error = None
+            try:
+                # A coroutine awaiting a future yields it and reads its result
+                # itself once sent None, as an asyncio task would send it.
+                if value is None:
+                    await asyncio.sleep(0)
+                else:
+                    await asyncio.wait([value])
+            except asyncio.CancelledError as exc:
+                if value is not None:
+                    value.cancel()
+                error = exc
+    finally:
+        if doc.session_context is not None:
+            doc.callbacks.session_destroyed_callbacks.discard(ended)
+    return await _Resumed(inner, error)
+
+
+class _Resumed:
+    """Await the rest of the coroutine *inner*, first throwing *error* into it if given."""
+
+    def __init__(self, inner, error: BaseException | None):
+        self._inner = inner
+        self._error = error
+
+    def __await__(self):
+        inner, error = self._inner, self._error
+        while True:
+            try:
+                yielded = inner.throw(error) if error is not None else inner.send(None)
+            except StopIteration as stop:
+                return stop.value
+            error = None
+            try:
+                yield yielded
+            except GeneratorExit:
+                inner.close()
+                raise
+            except BaseException as exc:
+                error = exc
 
 
 class _SteppedParamMethod(pn.pane.ParamMethod):
