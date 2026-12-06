@@ -359,12 +359,21 @@ class TestLanding:
         landing = AskLanding(app)
         assert _texts(landing) == ["About everything?"]
         landing.toggle("csv:prices")
-        assert _texts(landing) == ["About turbines, sites?"]
-        assert landing._chip_widgets["csv:prices"].variant == "outlined"
-        assert landing.sources["Wind"].chip.variant == "filled"
-        landing.toggle("csv:prices")
-        assert asked == [[], ["duckdb:turbines", "duckdb:sites"], []]
+        assert _texts(landing) == ["About prices?"]
+        assert landing._chip_widgets["csv:prices"].variant == "filled"
         assert landing.sources["Wind"].chip.variant == "outlined"
+        landing.toggle("duckdb:turbines")
+        assert _texts(landing) == ["About turbines, prices?"]
+        landing.toggle("csv:prices")
+        landing.toggle("duckdb:turbines")
+        assert asked == [
+            [],
+            ["csv:prices"],
+            ["duckdb:turbines", "csv:prices"],
+            ["duckdb:turbines"],
+            [],
+        ]
+        assert landing._chip_widgets["csv:prices"].variant == "outlined"
 
     async def test_an_async_suggestion_hook_is_awaited(self, store, monkeypatch, location):
         async def suggest(chips):
@@ -513,8 +522,8 @@ class TestLanding:
         assert _chip_labels(landing) == ["turbines · 2 tables", "windfarm · 1 table"]
         assert landing._chip_widgets["w"].icon == "table_chart"
         landing.toggle("t")
-        assert landing._chip_widgets["w"].icon == "check"
-        assert landing._chip_widgets["t"].icon == "table_chart"
+        assert landing._chip_widgets["t"].icon == "check"
+        assert landing._chip_widgets["w"].icon == "table_chart"
 
     async def test_suggestions_show_the_columns_they_use(self, store, monkeypatch, location):
         def suggest(_chips):
@@ -682,18 +691,42 @@ class TestSourceChips:
         landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: ATLAS))
         landing.pick([])
         assert landing.scope == [] and not landing.narrowed
-        assert landing.sources["atlas"].chip.label == "atlas · 0 of 3 tables"
-        assert landing.sources["atlas"].chip.variant == "outlined"
+        atlas = landing.sources["atlas"]
+        assert atlas.chip.label == "atlas · 3 tables"
+        assert atlas.chip.variant == "outlined"
+        hint = atlas.menu.items[0]
+        assert hint["label"] == "None picked: asking about all of the data" and hint["disabled"]
+        atlas._on_item(_source_item(atlas, "b"))
+        assert atlas.chip.label == "atlas · 1 of 3 tables"
+        assert atlas.menu.items[0]["label"] == "All tables"
 
     async def test_many_tables_get_a_search(self, store, monkeypatch, location):
         landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: [*LUAD, *ATLAS]))
         luad, atlas = landing.sources["luad"], landing.sources["atlas"]
         assert luad.search.visible and not atlas.search.visible
-        luad.query = "clu"
+        luad.search.value = "clu"
         tables = [i["label"] for i in luad.menu.items[2:]]
         assert tables == ["cluster_markers", "clusters"]
         luad.query = "about gene"
         assert [i["label"] for i in luad.menu.items[2:]] == ["genes"]
+
+    async def test_all_matching_tables_only_acts_on_the_search(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: [*LUAD, *ATLAS]))
+        luad = landing.sources["luad"]
+        luad._on_item(_source_item(luad, "All tables"))
+        luad.query = "clu"
+        luad._on_item(_source_item(luad, "All matching tables"))
+        assert luad.picked == ["luad:cluster_markers", "luad:clusters"]
+        assert luad.chip.label == "luad · 2 of 11 tables"
+        assert _source_item(luad, "All matching tables")["icon"] == "check_box"
+
+    async def test_closing_the_popover_clears_the_search(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: LUAD))
+        luad = landing.sources["luad"]
+        luad.popup.open = True
+        luad.search.value = "clu"
+        luad.popup.open = False
+        assert luad.query == "" and len(luad.menu.items) == 2 + len(LUAD)
 
     async def test_reloading_keeps_a_narrowed_scope(self, store, monkeypatch, location):
         chips = [*ATLAS]
@@ -701,7 +734,7 @@ class TestSourceChips:
         chips.append(DataChip("atlas:d", "d", "atlas"))
         landing.load_chips()
         assert landing.sources["atlas"].chip.label == "atlas · 4 tables"
-        landing.toggle("atlas:a")
+        landing.pick(["atlas:b", "atlas:c", "atlas:d"])
         chips.append(DataChip("atlas:e", "e", "atlas"))
         landing.load_chips()
         assert landing.sources["atlas"].chip.label == "atlas · 3 of 5 tables"

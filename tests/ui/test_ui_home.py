@@ -93,8 +93,7 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     suggestions = page.locator(".flowdash-home-suggestions")
     expect(suggestions.get_by_text("What data is there?")).to_be_visible()
 
-    # Everything is picked at first, so leaving prices out narrows the question to turbines.
-    chips.get_by_text("prices", exact=True).click()
+    chips.get_by_text("turbines", exact=True).click()
     expect(suggestions.get_by_text("What is in turbines?")).to_be_visible()
 
     composer = page.locator(".flowdash-home-composer textarea").first
@@ -163,10 +162,11 @@ def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, led
     expect(suggestions.get_by_text("Async about everything?")).to_be_visible()
 
     chips = page.locator(".flowdash-home-chips")
-    chips.get_by_text("prices", exact=True).click()
+    chips.get_by_text("turbines", exact=True).click()
     expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
     expect(suggestions.get_by_text("Async about everything?")).to_have_count(0)
 
+    # Adding prices picks both chips, which is all of the data again.
     chips.get_by_text("prices", exact=True).click()
     expect(suggestions.get_by_text("Async about everything?")).to_be_visible()
     expect(suggestions.get_by_text("Async about turbines?")).to_have_count(0)
@@ -186,7 +186,7 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
 
     suggestions = page.locator(".flowdash-home-suggestions")
     expect(suggestions.get_by_text("Sync about everything?")).to_be_visible()
-    page.locator(".flowdash-home-chips").get_by_text("prices", exact=True).click()
+    page.locator(".flowdash-home-chips").get_by_text("turbines", exact=True).click()
     expect(suggestions).to_have_css("opacity", "0.6")
 
     # The hook is still blocked, yet the page answers the switch.

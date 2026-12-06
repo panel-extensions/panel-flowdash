@@ -402,9 +402,9 @@ class FlowDashApp(Viewer):
         ``id``, ``label`` and an optional ``group``, ``detail`` and
         ``description``. The chips of a group share one chip opening a list
         of them. Everything is picked at first; the chips picked when the
-        person narrows it down are stored on the chat as its scope, which the Explore agent
-        is told (``FlowDashDeps.scope``); keeping to it is up to the host's
-        tools. None offers no chips.""",
+        person narrows it down are stored on the chat as its scope, which
+        the Explore agent is told (``FlowDashDeps.scope``); keeping to it is
+        up to the host's tools. None offers no chips.""",
     )
 
     add_data = param.ClassSelector(

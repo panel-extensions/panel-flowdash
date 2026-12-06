@@ -1,15 +1,16 @@
-"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch over the Ask landing and the launcher.
+"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch.
 
-Ask is a composer holding the project's data as chips, one per source, and the Explore view's
-model picker, with suggested questions as cards, the person's recent chats
-and a "Your data" card from the host. Asking makes a chat and continues on
-its Explore view, see :meth:`FlowDashApp._ask_from_home`. Browse is the
-launcher. The person's last choice is remembered in the usage ledger, so it
-is the one they land on.
+Ask is a composer holding the project's data as chips, one per source, and
+the Explore view's model picker, with suggested questions as cards, the
+person's recent chats and a "Your data" card from the host. Asking makes a
+chat and continues on its Explore view, see
+:meth:`FlowDashApp._ask_from_home`. Browse is the launcher. The person's
+last choice is remembered in the usage ledger, so it is the one they land
+on.
 
-Without a model there are no chat features: Home opens on Browse, and Ask only lists the person's earlier chats
-to reread, with a way to set up a model for admins. Someone with neither
-sees no Ask at all.
+Without a model there are no chat features: Home opens on Browse, and Ask
+only lists the person's earlier chats to reread, with a way to set up a
+model for admins. Someone with neither sees no Ask at all.
 """
 
 from __future__ import annotations
@@ -101,6 +102,8 @@ textarea ~ div { margin-bottom: 0 !important; }
   align-self: flex-end !important;
   height: auto !important;
   max-height: none !important;
+  /* The send button is taller than the footer's small chips: pull it down so it
+     centres on the chip row (checked by the footer alignment UI test). */
   margin-bottom: -5px !important;
 }
 .MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline { border-radius: 20px !important; }
@@ -608,7 +611,14 @@ class AskLanding(Viewer):
             logger.exception("The add data action %r failed", action.label)
 
     def toggle(self, chip_id: str):
-        """Pick the chip *chip_id*, or leave it out if it is picked."""
+        """Ask about the chip *chip_id* alone, or add or remove it once narrowed down.
+
+        With everything picked, clicking a chip narrows the question to it;
+        after that, clicks add chips to the question or leave them out.
+        """
+        if not self.narrowed:
+            self.pick([chip_id])
+            return
         current = set(self.selected) ^ {chip_id}
         self.selected = [chip.id for chip in self._chips if chip.id in current]
 

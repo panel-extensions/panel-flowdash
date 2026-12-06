@@ -128,6 +128,7 @@ class SourceChip(Viewer):
             sx=_POPUP_SX,
             css_classes=["flowdash-home-source-popover"],
         )
+        self.popup.param.watch(self._on_open, "open")
         self._view = pn.Row(
             self.chip,
             self.popup,
@@ -142,6 +143,11 @@ class SourceChip(Viewer):
 
     def _toggle_popup(self, _event=None):
         self.popup.open = not self.popup.open
+
+    def _on_open(self, event):
+        if not event.new:
+            self.search.value = ""
+            self.query = ""
 
     def _on_search(self, event):
         self.query = event.new or ""
@@ -160,17 +166,36 @@ class SourceChip(Viewer):
     def _sync(self):
         picked = set(self.picked)
         ids = [chip.id for chip in self.chips]
+        shown = self._shown()
         count = sum(cid in picked for cid in ids)
+        # Nothing picked anywhere asks about all of the data, so the chip reads as all of it.
+        unpicked = not self.narrowed and count == 0
         lit = self.narrowed and count > 0
+        in_view = sum(chip.id in picked for chip in shown)
         everything = (
             "check_box"
-            if count == len(ids)
+            if shown and in_view == len(shown)
             else "indeterminate_check_box"
-            if count
+            if in_view
             else "check_box_outline_blank"
         )
-        items: list = [
-            {"label": "All tables", "icon": everything, "color": "primary", "all": True},
+        items: list = []
+        if unpicked:
+            items.append(
+                {
+                    "label": "None picked: asking about all of the data",
+                    "icon": "info",
+                    "disabled": True,
+                    "selectable": False,
+                }
+            )
+        items += [
+            {
+                "label": "All matching tables" if self.query.strip() else "All tables",
+                "icon": everything,
+                "color": "primary",
+                "all": True,
+            },
             None,
         ]
         items += [
@@ -182,11 +207,11 @@ class SourceChip(Viewer):
                 "color": "primary",
                 "chip": chip.id,
             }
-            for chip in self._shown()
+            for chip in shown
         ]
         with pn.io.hold():
             self.chip.param.update(
-                label=source_label(self.group, count, len(ids)),
+                label=source_label(self.group, len(ids) if unpicked else count, len(ids)),
                 icon="check" if lit else "storage",
                 variant="filled" if lit else "outlined",
                 color="primary" if lit else "default",
@@ -198,14 +223,16 @@ class SourceChip(Viewer):
         if not isinstance(item, dict):
             return
         ids = [chip.id for chip in self.chips]
+        current = set(self.picked)
         if item.get("all"):
-            picked = [] if set(ids) <= set(self.picked) else ids
+            # With a search, "All matching tables" only acts on the tables shown.
+            targets = {chip.id for chip in self._shown()}
+            current = current - targets if targets <= current else current | targets
         elif (cid := item.get("chip")) in ids:
-            current = set(self.picked)
             current ^= {cid}
-            picked = [i for i in ids if i in current]
         else:
             return
+        picked = [i for i in ids if i in current]
         self.picked = picked
         if self._on_change is not None:
             self._on_change(picked)
