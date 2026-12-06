@@ -442,7 +442,7 @@ def _fits(page):
 
 
 @pytest.mark.parametrize(
-    "section", ["general", "theme", "ai", "permissions", "mcp", "dashboards", "components"]
+    "section", ["general", "theme", "ai", "permissions", "mcp", "assets", "components"]
 )
 def test_every_admin_section_fits_a_phone(page, tmp_path, section):
     page.set_viewport_size({"width": PHONE, "height": 844})
