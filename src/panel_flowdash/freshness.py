@@ -41,6 +41,7 @@ import logging
 import re
 import threading
 import typing as t
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
@@ -92,6 +93,8 @@ _LOCK = threading.Lock()
 # (source, table) -> when it was last refreshed; table None for the whole source.
 _REFRESHED: dict[tuple[str, str | None], dt.datetime] = {}
 _LISTENERS: list[Callable[[str, str | None], t.Any]] = []
+# The sources being refreshed now.
+_RUNNING: set[str] = set()
 
 
 def _utc(when: dt.datetime | str | None) -> dt.datetime:
@@ -108,8 +111,9 @@ def record_refresh(
     """Report that *table* of *source*, or the whole source, was refreshed *at* (now by default).
 
     Call it from the data layer, from any thread. A naive *at* is taken as
-    the server's local time, as ``datetime.fromtimestamp`` gives it. An older time than the one already recorded is ignored. Returns
-    the time recorded.
+    the server's local time, as ``datetime.fromtimestamp`` gives it. An
+    older time than the one already recorded is ignored. Returns the time
+    recorded.
     """
     when = _utc(at)
     key = (source, table)
@@ -401,9 +405,6 @@ async def refresh_source(registry: SourceRegistry, name: str, person: str | None
             _RUNNING.discard(name)
 
 
-_RUNNING: set[str] = set()
-
-
 def _snapshot(source: str) -> dict[tuple[str, str | None], dt.datetime]:
     with _LOCK:
         return {key: when for key, when in _REFRESHED.items() if key[0] == source}
@@ -412,15 +413,22 @@ def _snapshot(source: str) -> dict[tuple[str, str | None], dt.datetime]:
 class RefreshScheduler:
     """Refreshes each source with a ``refresh_every`` through a registry, on the event loop it starts on.
 
-    One per process, see `scheduler`, refreshing through the registry it
-    was last given. `update` starts, changes and stops the schedules to
-    match the policies; a source refreshed recently, by hand or by the data
-    layer, waits a full period from then.
+    `scheduler` gives each registry and project one. `update` starts,
+    changes and stops the schedules to match the policies; a source
+    refreshed recently, by hand or by the data layer, waits a full period
+    from then. The registry is held weakly: once it is gone the schedules
+    end.
     """
 
     def __init__(self, registry: SourceRegistry | None = None):
-        self.registry = registry
+        self._registry = weakref.ref(registry) if registry is not None else None
         self._tasks: dict[str, tuple[dt.timedelta, asyncio.Task]] = {}
+        self._warned = False
+
+    @property
+    def registry(self) -> SourceRegistry | None:
+        """The registry refreshes go through; None once it is gone."""
+        return self._registry() if self._registry is not None else None
 
     @property
     def scheduled(self) -> dict[str, dt.timedelta]:
@@ -428,8 +436,23 @@ class RefreshScheduler:
         return {name: period for name, (period, task) in self._tasks.items() if not task.done()}
 
     def update(self, source_policies: Mapping[str, FreshnessPolicy]) -> None:
-        """Schedule the refreshes *source_policies* ask for on the running event loop, and stop the others."""
+        """Schedule the refreshes *source_policies* ask for on the running event loop, and stop the others.
+
+        A registry that cannot refresh schedules nothing, with one warning.
+        """
+        from panel_flowdash.sources import can_refresh
+
         wanted = {n: p.refresh_every for n, p in source_policies.items() if p.refresh_every}
+        registry = self.registry
+        if wanted and not (registry is not None and can_refresh(registry)):
+            if not self._warned:
+                self._warned = True
+                logger.warning(
+                    "refresh_every is set for %s but the source registry cannot refresh sources; "
+                    "the schedules are ignored.",
+                    ", ".join(sorted(wanted)),
+                )
+            wanted = {}
         for name, (period, task) in list(self._tasks.items()):
             if wanted.get(name) != period or task.done():
                 task.cancel()
@@ -454,27 +477,52 @@ class RefreshScheduler:
             await asyncio.sleep(wait)
             if (last := last_refreshed(name)) and dt.datetime.now(dt.UTC) - last < period:
                 continue
-            if self.registry is None:
-                continue
-            try:
-                await refresh_source(self.registry, name)
-                logger.info("Refreshed the source %r on its schedule.", name)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                logger.exception("The scheduled refresh of the source %r failed", name)
-                await asyncio.sleep(period.total_seconds())
+            if not await self._refresh(name, period):
+                return
+
+    async def _refresh(self, name: str, period: dt.timedelta) -> bool:
+        """Refresh *name* once on its schedule; False once the registry is gone.
+
+        A method of its own so the loop in `_run` holds no reference to the
+        registry while it sleeps.
+        """
+        registry = self.registry
+        if registry is None:
+            return False
+        with _LOCK:
+            if name in _RUNNING:
+                return True
+        try:
+            await refresh_source(registry, name)
+            logger.info("Refreshed the source %r on its schedule.", name)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("The scheduled refresh of the source %r failed", name)
+        else:
+            return True
+        del registry
+        await asyncio.sleep(period.total_seconds())
+        return True
 
 
-_SCHEDULER = RefreshScheduler()
+_SCHEDULERS: weakref.WeakKeyDictionary[SourceRegistry, dict[str | None, RefreshScheduler]] = (
+    weakref.WeakKeyDictionary()
+)
 
 
-def scheduler(registry: SourceRegistry | None = None) -> RefreshScheduler:
-    """Return the process's `RefreshScheduler`, refreshing through *registry* from now on if given.
+def scheduler(registry: SourceRegistry, project: str | None = None) -> RefreshScheduler:
+    """Return the `RefreshScheduler` of *registry* for the project file at *project*.
 
-    An app that builds its registry for each session hands the scheduler
-    the newest one; the schedules keep running, one per source.
+    Each app session asks for it with its own registry and project, so two
+    apps in one process keep their own schedules, and the sessions of one
+    app share theirs. Schedules run without a person (``refresh`` gets
+    ``person=None``), so give the app one registry for the process, without
+    per-user credentials; a registry built per session refreshes only while
+    its session lives.
     """
-    if registry is not None:
-        _SCHEDULER.registry = registry
-    return _SCHEDULER
+    with _LOCK:
+        per_project = _SCHEDULERS.setdefault(registry, {})
+        if project not in per_project:
+            per_project[project] = RefreshScheduler(registry)
+        return per_project[project]

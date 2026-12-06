@@ -50,6 +50,7 @@ __all__ = [
     "SourceRegistry",
     "SourceRequest",
     "call",
+    "can_refresh",
     "form_fields",
     "public_values",
     "reference_problems",
@@ -196,6 +197,11 @@ class SourceRegistry:
     def kind(self, name: str) -> SourceKind | None:
         """Return the kind called *name*, or None."""
         return next((k for k in self.kinds() if k.name == name), None)
+
+
+def can_refresh(registry: SourceRegistry) -> bool:
+    """Whether *registry* implements `SourceRegistry.refresh`."""
+    return type(registry).refresh is not SourceRegistry.refresh
 
 
 async def call(function: Callable[..., t.Any], *args: t.Any) -> t.Any:

@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import gc
 import getpass
+import logging
+import weakref
 
 import param
 import pytest
@@ -345,6 +348,17 @@ class TestAdmin:
         entry = [e for e in app._audit_trail().entries() if e["kind"] == "source"][-1]
         assert (entry["action"], entry["status"]) == ("refreshed", "failed")
 
+    def test_refresh_now_refuses_a_source_that_is_not_connected(self, tmp_path):
+        registry = RefreshingRegistry()
+        _connect(registry)
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert not asyncio.run(view.refresh_now("nowhere"))
+        assert not asyncio.run(view.check("nowhere")).ok
+        assert registry.refreshed == []
+        assert freshness.last_refreshed("nowhere") is None
+
     def test_without_a_refresh_the_registry_offers_no_button(self, tmp_path):
         registry = FakeRegistry()
         _connect(registry)
@@ -432,35 +446,114 @@ class TestRefreshing:
 
     @pytest.mark.usefixtures("secret_env")
     def test_app_sessions_share_one_schedule_per_source(self, tmp_path):
-        first, second = RefreshingRegistry(), RefreshingRegistry()
+        registry = RefreshingRegistry()
         text = "freshness:\n  warehouse:\n    refresh_every: 1h\n"
 
         async def run():
-            _app(tmp_path, first, text)
-            tasks = dict(freshness.scheduler()._tasks)
-            _app(tmp_path, second, text)
-            scheduler = freshness.scheduler()
+            app = _app(tmp_path, registry, text)
+            scheduler = freshness.scheduler(registry, app._settings_project().path)
+            tasks = dict(scheduler._tasks)
+            _app(tmp_path, registry, text)
             same = scheduler._tasks == tasks
             result = scheduler.scheduled, scheduler.registry, same
             scheduler.stop()
             return result
 
-        scheduled, registry, same = asyncio.run(run())
+        scheduled, scheduled_registry, same = asyncio.run(run())
         assert scheduled == {"warehouse": dt.timedelta(hours=1)}
-        assert registry is second and same
+        assert scheduled_registry is registry and same
+
+    @pytest.mark.usefixtures("secret_env")
+    def test_two_apps_in_one_process_keep_their_own_schedules(self, tmp_path):
+        first_dir, second_dir = tmp_path / "first", tmp_path / "second"
+        first_dir.mkdir(), second_dir.mkdir()
+        first, second = RefreshingRegistry(), RefreshingRegistry()
+
+        async def run():
+            one = _app(first_dir, first, "freshness:\n  warehouse:\n    refresh_every: 1h\n")
+            two = _app(second_dir, second, "freshness: {}\n")
+            ones = freshness.scheduler(first, one._settings_project().path)
+            twos = freshness.scheduler(second, two._settings_project().path)
+            result = ones.scheduled, twos.scheduled, ones.registry
+            ones.stop()
+            return result
+
+        ones, twos, registry = asyncio.run(run())
+        assert ones == {"warehouse": dt.timedelta(hours=1)} and twos == {}
+        assert registry is first
 
     @pytest.mark.usefixtures("secret_env")
     def test_a_broken_section_or_refresh_schedules_off_leaves_the_schedules_alone(self, tmp_path):
         registry = RefreshingRegistry()
         broken, off = tmp_path / "broken", tmp_path / "off"
         broken.mkdir(), off.mkdir()
+        text = "freshness:\n  warehouse:\n    refresh_every: {}\n"
 
         async def run():
-            _app(tmp_path, registry, "freshness:\n  warehouse:\n    refresh_every: 1h\n")
-            _app(broken, registry, "freshness:\n  warehouse:\n    refresh_every: soon\n")
-            _app(off, registry, "freshness: {}\n", refresh_schedules=False)
-            scheduled = freshness.scheduler().scheduled
-            freshness.scheduler().stop()
+            app = _app(tmp_path, registry, text.format("1h"))
+            path = app._settings_project().path
+            (tmp_path / PROJECT_FILE).write_text(
+                f"general:\n  admins: [{ME}]\n" + text.format("soon")
+            )
+            _app(tmp_path, registry)
+            (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{ME}]\nfreshness: {{}}\n")
+            _app(tmp_path, registry, refresh_schedules=False)
+            scheduler = freshness.scheduler(registry, path)
+            scheduled = scheduler.scheduled
+            scheduler.stop()
             return scheduled
 
         assert asyncio.run(run()) == {"warehouse": dt.timedelta(hours=1)}
+
+    def test_a_registry_that_cannot_refresh_schedules_nothing_and_warns_once(self, caplog):
+        registry = FakeRegistry()
+        policy = {"warehouse": FreshnessPolicy(refresh_every=dt.timedelta(seconds=0.01))}
+
+        async def run():
+            scheduler = freshness.RefreshScheduler(registry)
+            scheduler.update(policy)
+            scheduler.update(policy)
+            await asyncio.sleep(0.05)
+            return scheduler.scheduled
+
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash.freshness"):
+            assert asyncio.run(run()) == {}
+        warnings = [r for r in caplog.records if "cannot refresh" in r.getMessage()]
+        assert len(warnings) == 1 and "warehouse" in warnings[0].getMessage()
+        assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+    def test_a_failed_scheduled_refresh_waits_a_full_period_before_retrying(self, caplog):
+        registry = RefreshingRegistry()
+        registry.fail = True
+        period = dt.timedelta(seconds=0.1)
+
+        async def run():
+            scheduler = freshness.RefreshScheduler(registry)
+            scheduler.update({"warehouse": FreshnessPolicy(refresh_every=period)})
+            await asyncio.sleep(0.25)
+            scheduler.stop()
+
+        with caplog.at_level(logging.ERROR, logger="panel_flowdash.freshness"):
+            asyncio.run(run())
+        failures = [r for r in caplog.records if "scheduled refresh" in r.getMessage()]
+        assert len(failures) == 1
+        assert freshness.last_refreshed("warehouse") is None
+
+    def test_the_schedules_end_once_their_registry_is_gone(self):
+        registry = RefreshingRegistry()
+        ref = weakref.ref(registry)
+        period = dt.timedelta(seconds=0.02)
+
+        async def run():
+            nonlocal registry
+            scheduler = freshness.scheduler(registry)
+            scheduler.update({"warehouse": FreshnessPolicy(refresh_every=period)})
+            await asyncio.sleep(0.05)
+            del registry
+            gc.collect()
+            gone = ref() is None
+            await asyncio.sleep(0.1)
+            return gone, scheduler.scheduled
+
+        gone, scheduled = asyncio.run(run())
+        assert gone and scheduled == {}

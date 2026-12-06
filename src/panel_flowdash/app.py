@@ -2365,9 +2365,10 @@ class FlowDashApp(Viewer):
             asyncio.get_running_loop()
         except RuntimeError:
             return
-        policies = freshness.read_policies(self._settings_project())
+        project = self._settings_project()
+        policies = freshness.read_policies(project)
         if policies is not None:
-            freshness.scheduler(self.source_registry).update(policies)
+            freshness.scheduler(self.source_registry, project.path).update(policies)
 
     def _build_editor(self) -> FlowDash:
         """Construct the embedded editor and wire it into the app shell."""

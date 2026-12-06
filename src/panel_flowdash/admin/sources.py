@@ -41,6 +41,7 @@ from panel_flowdash.sources import (
     SourceRegistry,
     SourceRequest,
     call,
+    can_refresh,
     form_fields,
     reference_problems,
     validate_values,
@@ -317,7 +318,7 @@ class SourcesAdmin(Viewer):
         return type(self._registry).check is not SourceRegistry.check
 
     def _can_refresh(self) -> bool:
-        return type(self._registry).refresh is not SourceRegistry.refresh
+        return can_refresh(self._registry)
 
     def _can_disconnect(self) -> bool:
         return type(self._registry).disconnect is not SourceRegistry.disconnect
@@ -408,11 +409,14 @@ class SourcesAdmin(Viewer):
             self._notify("error", NOT_ADMIN)
             return SourceCheck(False, NOT_ADMIN)
         source = self._source(name)
+        if source is None:
+            self._notify("error", f"There is no connected source called {name}.")
+            return SourceCheck(False, f"There is no connected source called {name}.")
         try:
             result = await call(self._registry.check, name)
         except Exception as exc:
             result = SourceCheck(False, _message(exc))
-        self._audit("checked", name, source.kind if source else None, result.ok)
+        self._audit("checked", name, source.kind, result.ok)
         await self.reload()
         self._notify(
             "success" if result.ok else "error", f"{name}: {result.message or 'Connected'}"
@@ -425,6 +429,9 @@ class SourcesAdmin(Viewer):
             self._notify("error", NOT_ADMIN)
             return False
         source = self._source(name)
+        if source is None:
+            self._notify("error", f"There is no connected source called {name}.")
+            return False
         self._refreshing.add(name)
         self.refresh()
         try:
@@ -432,13 +439,14 @@ class SourcesAdmin(Viewer):
         except Exception as exc:
             if not isinstance(exc, SourceError):
                 logger.exception("Refreshing the source %r failed", name)
-            self._audit("refreshed", name, source.kind if source else None, ok=False)
+            self._audit("refreshed", name, source.kind, ok=False)
             self._notify("error", f"{name} could not be refreshed: {_message(exc)}")
             return False
         finally:
             self._refreshing.discard(name)
             self.refresh()
-        self._audit("refreshed", name, source.kind if source else None)
+        self._audit("refreshed", name, source.kind)
+        await self.reload()
         self._notify("success", f"{name} is refreshed.")
         return True
 

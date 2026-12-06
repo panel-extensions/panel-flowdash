@@ -201,13 +201,19 @@ freshness:
 
 A duration is a number followed by `s`, `m`, `h`, `d` or `w`. A source with no
 recorded refresh is never shown as stale. A shown dashboard checks for stale
-data once a minute.
+data once a minute. It reads the `stale_after` limits when the dashboard is
+opened or edited, so a limit added to the project file shows on an open
+dashboard from the next time it is opened.
 
 The schedule runs on the event loop of each server process and starts with
 the first session, so a server nobody has opened yet does not refresh; a
-changed schedule takes effect with the next session. Keep the registry
-itself in one place, e.g. at module level: the process has one schedule per
-source, which refreshes through the registry of the latest session.
+changed schedule takes effect with the next session. Each registry and
+project file has its own schedules, so two apps served from one process keep
+theirs apart, and the sessions of one app share them. Scheduled refreshes
+run without an admin (`person=None`), so create the registry once, e.g. at
+module level, and don't give it per-user credentials. FlowDash holds it
+weakly: a registry built for each session refreshes only while that session
+lives. A registry without `refresh` schedules nothing and logs one warning.
 
 With several processes or hosts behind a load balancer, each one refreshes on
 its own schedule and keeps its own refresh times. Pass

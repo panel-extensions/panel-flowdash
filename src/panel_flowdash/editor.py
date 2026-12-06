@@ -3322,7 +3322,9 @@ class FlowDash(Viewer):
         "Derived": a label says what the nearest source is, a warning holds
         for everything computed from the numbers it is about. The walk
         stops :data:`_PROVENANCE_DEPTH` (64) edges up, so a warning further
-        up than that is not found.
+        up than that is not found. Only the nearest warning is returned: a
+        "Stale data" warning at a nearer node hides another warning, e.g. a
+        row cap, further up.
         """
         return next((p for p, _ in self._provenances(instance_id) if p.warning), None)
 
