@@ -16,9 +16,9 @@ depends on the kind:
 
 | Kind | Recorded when | Fields |
 |---|---|---|
-| `approval` | Someone approves, denies or revokes a call that needed approval, from the assistant, Explore or a Tool node | `tool`, `decision`, `decided_by`, `reason`, `args` (as approved, or as asked when denied); for an agent also `edited` (whether the arguments were changed) and `run`, for a Tool node `node` and `standing` |
-| `tool_call` | A tool call of an agent or a Tool node ends | `tool`, `status` (`success` or `failed`, and `denied` for a Tool node), `args`; for an agent also `run`, for a Tool node `node`, `seconds` and the `error` or `reason` |
-| `model_call` | A model request ends, from an agent, a Model node or a decision provider reporting through its context | `model`, `status`, `input_tokens`, `output_tokens`, `cost_usd`; `run` for an agent, `node` for a node |
+| `approval` | Someone approves, denies or revokes a call that needed approval, from the assistant, Explore or a Tool node | `tool`, `decision`, `decided_by`, `reason`, `args` (as approved, or as asked when denied); for an agent also `edited` when the arguments were changed and `run`, for a Tool node `node`, `source` (`"tool_node"`), `standing`, and `by_standing` (when the standing approval was given) on calls it allowed |
+| `tool_call` | A tool call of an agent or a Tool node ends | `tool`, `status` (`success` or `failed`, and `denied` for a Tool node), `args`; for an agent also `run`, for a Tool node `node`, `source` (`"tool_node"`), `seconds` and the `error` or `reason` |
+| `model_call` | A model request ends, from an agent, a Model node or a decision provider reporting through its context | `model`, `status`, `input_tokens`, `output_tokens`, `cost_usd`; `run` for an agent, `node` for a node, and `provider` from a Model node or decision provider |
 | `data_access` | A component reports a query with `record_data_access(source, table, ...)` | `source`, `table` and whatever names the component passes, never rows |
 | `review` | An editor gives a verdict on a decision a gate held for review | `decision`, `details` |
 | `source` | An admin tests, connects, updates, checks or disconnects a data source in Admin, Sources | `action`, `source`, `source_kind`, `status` |
@@ -28,8 +28,14 @@ values under a key that names a credential (`password`, `api_key`,
 `Authorization`, `cookie`, `private_key`, ...) become `***`; URL passwords,
 bearer tokens, PEM private keys, AWS access key ids and the values of the
 server's secret-named environment variables are masked inside text; text is
-cut to 300 characters; at most 50 items of a list or mapping are kept; and
-an object that is not plain data is named by its type.
+cut to 300 characters; at most 50 items of a list or mapping are kept (a
+cut list ends in `"…"`, a cut mapping is cut silently); nesting deeper than
+six levels becomes `"…"`; and an object that is not plain data is named by
+its type.
+
+Tool node entries carry `source: "tool_node"`, so in the CSV export their
+`source` column sits next to the data source names of `data_access` and
+`source` entries; filter on `kind` as well when you filter by source.
 
 ### What is not in it
 
@@ -46,9 +52,16 @@ an object that is not plain data is named by its type.
   history, delete, download, turn a component on or off) go to the admin
   log in `.flowdash/usage.json`, which keeps the last 500 and shows the
   latest in Admin, Assets.
-- **Changes to the project file** made in the admin view (provider keys,
-  MCP servers, setup) are written to the server log by the
-  `panel_flowdash` loggers, naming who made them and never the key.
+- **Some changes to the project file** made in the admin view are written
+  to the server log by the `panel_flowdash` loggers, naming who made them
+  and never the key: saving a provider, saving or removing an MCP server,
+  adding or changing a data source, and finishing setup.
+- **Other admin changes.** Changes to people, admins, admin groups,
+  permissions, approval rules, sensitive components, models, limits and
+  the theme made in Admin are not recorded anywhere except in the new
+  `flowdash.yaml`, and claiming the admin role with the token is not
+  logged. Keep the project file under version control if you need that
+  history.
 
 ## Where it is kept
 
@@ -66,8 +79,8 @@ the reader skips it. A failed write is logged and never stops the run or
 query that caused it.
 
 A callable sink is the way to send the log to your own log store or SIEM.
-Define it once at module level: a new function per app makes a new log,
-and the admin view then lists only the entries since the server started.
+Define it once at module level: a new function per app makes a separate
+log for each app, and each admin view then lists only its own app's entries.
 
 The file is append-only by convention, not tamper-evident: anyone with
 write access to the project directory can change it. Restrict that
@@ -82,8 +95,8 @@ it, for example with `logrotate` and `copytruncate`, or archive and empty
 it while the servers are stopped. The admin view only reads the latest
 5,000 entries, and its table shows the newest 200 that match the filters.
 
-Copying `audit.jsonl` at any time gives a consistent copy, since it only
-grows. See [Storage](../concepts/storage.md#backups).
+Copying `audit.jsonl` at any time gives a usable copy, since it only
+grows; a partial last line from a copy taken mid-write is skipped when read. See [Storage](../concepts/storage.md#backups).
 
 ## Reading and exporting
 

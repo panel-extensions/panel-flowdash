@@ -26,7 +26,7 @@ person sees only some rows of a source is up to the component and the host.
 | Viewer | Dashboards and reports their rules let them open, as rendered. Node outputs in the inspector, and Model nodes run, only if the dashboard's settings let viewers. Their own chats. |
 | Editor | Everything a viewer sees, plus the dashboard's graph, the config of every node and the outputs of nodes, in the editor and through the assistant. |
 | Dashboard owner | What an editor sees, plus who it is shared with. Chats are only ever visible to their owner. |
-| Project admin | The admin view: models and keys (each key's source and last four characters, never the key), people, components, sources, the audit log, and every asset in the store in Admin, Assets, other people's chats included. An admin can download any asset, a chat included, as YAML, which is noted in the admin log. |
+| Project admin | The admin view: models and keys (each key's source and, for keys of eight or more characters, the last four, never the key), people, components, sources, the audit log, and every asset in the store in Admin, Assets, other people's chats included. An admin can download any asset, a chat included, as YAML without the components they may not use, which is noted in the admin log. |
 
 Components a person may not use show as locked placeholders on a dashboard
 shared with them and are left out of what the agents see. A component that
@@ -109,7 +109,7 @@ lists the tool, and every call and approval is in the
 | What | Where | Holds data values? | Kept |
 |---|---|---|---|
 | Dashboards, reports, chats | Asset store, `assets.db` by default | Config, titles, report text, the questions asked of the agents and a summary of each turn. A Model node's last answer, per-row decisions, and a Tool node's result (a table up to 500 rows, text up to 20,000 characters) are stored with the node. | Until deleted |
-| Edit history | Asset store | Every version of the asset's YAML | About 16 MB per asset by default, oldest versions dropped first; admins can prune it |
+| Edit history | Asset store | Every version of the asset's YAML | Up to 500 versions, 90 days and about 16 MB per asset by default (`history_limit`, `history_max_days`), oldest versions dropped first; admins can prune it |
 | Spend and visits | `.flowdash/usage.json` | Spend per model, month and person; each person's last visit and groups; when each asset was last opened; the admin log | Spend per month indefinitely; the admin log's last 500 entries |
 | Audit log | `.flowdash/audit.jsonl`, or your `audit_sink` | Who did what on which asset, tool arguments with credentials masked and long values cut to 300 characters. No tool results and no rows. | Indefinitely, see [Audit log](audit-log.md#retention) |
 | Settings, permissions, models, MCP servers, admins | `flowdash.yaml` | Secrets only as `${VARIABLE}` references or encrypted values | Until changed |
@@ -132,8 +132,9 @@ audit log in memory only and writes nothing to the working directory.
 
 Deleting an asset, by its owner or in Admin, Assets, removes it and its
 edit history from the store; a delete in Admin, Assets also drops its
-"last opened" entry from `usage.json`. The audit log and the spend ledger keep their entries, which
-name the asset's id and title, not its contents. Removing a person's
+"last opened" entry from `usage.json`. The audit log and the admin log in `usage.json` keep their entries,
+which name the asset's id and title, not its contents; spend is kept per
+model and person, not per asset. Removing a person's
 entries from `usage.json` or `audit.jsonl` is a manual edit of those files
 while the server is stopped.
 

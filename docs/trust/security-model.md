@@ -49,7 +49,9 @@ Set `default_allow = False` in the project's `__init__.py` for a deployment
 where dashboards should be private until shared. Chats sit outside these
 rules: only their owner opens them, whatever the rules say. Code-authored
 pages are checked on the HTTP request, before the page is built
-(`make_authorize_callback`); a page whose rules cannot be read is refused.
+(`make_authorize_callback`, which refuses every page when the authorization
+config cannot be read), and a page whose own rules cannot be resolved is
+refused (`auth.entry_authorized`).
 
 See [Permissions and groups](../concepts/permissions.md) for viewing,
 editing and administering a dashboard.
@@ -71,7 +73,9 @@ project file's `general.admins` (`panel_flowdash.admin.access.is_admin`).
   account.
 - Every admin save and action checks again on the server, with the project
   file read again, that the person is still an admin (`FlowDashApp._still_admin`),
-  so someone removed meanwhile cannot finish one from an open page.
+  so someone removed meanwhile cannot finish one from an open page. The
+  exception is the session that claimed the role with the admin token,
+  which keeps it until it closes.
 
 ### The admin token
 
@@ -114,8 +118,9 @@ will happen (`panel_flowdash.agent.tools.approval_policy`):
   requires approval in Admin, Components);
 - an MCP tool its server's `auto_approve` does not list;
 - any call matching the app's `agent_approval_rules` or the project file's
-  `permissions.approval_rules`; a rule can name `approvers`, and then only
-  they can decide.
+  `permissions.approval_rules`. A rule given in code (`agent_approval_rules`)
+  can name `approvers`, and then only they can decide; rules in the project
+  file cannot, so anyone the approval card reaches can decide them.
 
 Tool nodes ask the same way, per run or with a standing approval kept with
 the dashboard that only counts while the audit log holds it (see
@@ -138,7 +143,7 @@ are kept by `panel_flowdash.secret_store`:
   encrypted with Fernet (`{encrypted: ..., key_id: ...}`); plain text is
   refused. The resolved value is never written to the file, sent to the
   browser, logged or put into `os.environ`. The admin view shows where a
-  key comes from and its last four characters.
+  key comes from and, for a key of eight or more characters, its last four.
 - The encryption key is `FLOWDASH_SECRET_KEY` (several comma-separated keys
   while rotating: the first encrypts, all decrypt), else the OS keyring,
   else `~/.config/flowdash/secret.key`, created with mode 0600. With sign-in,
@@ -176,8 +181,10 @@ any tool, failing closed if it raises.
 - Name the admins in `general.admins` or `admin_groups` before exposing the
   server, and unset `FLOWDASH_ADMIN_TOKEN` once the role is claimed.
 - Set `default_allow = False` if dashboards should be private until shared.
-- Set `FLOWDASH_SECRET_KEY` for every process and keep it with your other
-  secrets; without it the encrypted values in `flowdash.yaml` cannot be read.
+- Set the same `FLOWDASH_SECRET_KEY` for every process and keep it with
+  your other secrets; values encrypted with it cannot be read without it.
+- Keep approval rules that must be limited to named approvers in code
+  (`agent_approval_rules`): rules in the project file cannot name them.
 - Behind a proxy, pass `--allow-websocket-origin` and `--use-xheaders`, and
   list the proxy in `trusted_proxies`.
 - Give the server account access only to the data sources and the project
