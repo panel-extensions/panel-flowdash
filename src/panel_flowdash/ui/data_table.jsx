@@ -9,7 +9,27 @@ const MIN_FR_WIDTH = 56
 const GAP = 12
 const PAD_X = 12
 const INTERACTIVE = new Set(["switch", "tags", "actions", "button", "link"])
-const CHIP_COLORS = new Set(["primary", "secondary", "success", "error", "warning", "info"])
+const CHIP_TONES = {
+  "": {bgcolor: "rgba(var(--mui-palette-text-primaryChannel) / 0.08)", color: "text.primary"},
+  outlined: {bgcolor: "transparent", borderColor: "divider", color: "text.primary"},
+  success: {bgcolor: "rgba(var(--mui-palette-success-mainChannel) / 0.14)", color: (theme) => theme.palette.success[theme.palette.mode === "dark" ? "light" : "dark"]},
+  error: {bgcolor: "rgba(var(--mui-palette-error-mainChannel) / 0.12)", color: "error.main"},
+  warning: {bgcolor: "rgba(var(--mui-palette-warning-mainChannel) / 0.14)", color: (theme) => theme.palette.warning[theme.palette.mode === "dark" ? "light" : "dark"]},
+  primary: {bgcolor: "rgba(var(--mui-palette-primary-mainChannel) / 0.12)", color: "primary.main"},
+}
+
+// Spelled out, as the shadow root of a compiled component lacks the
+// stylesheet that defines the material-icons class.
+const ICON_FONT = {
+  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
+  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
+  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
+}
+
+function MIcon({sx, fontSize, children, ...props}) {
+  const size = fontSize === "small" ? 20 : undefined
+  return <Icon baseClassName="fd-icon" {...props} sx={{...ICON_FONT, ...(size ? {fontSize: size} : {}), ...sx}}>{children}</Icon>
+}
 
 function cssKey(key) {
   return String(key).replace(/[^A-Za-z0-9]/g, "-").replace(/^-+|-+$/g, "").toLowerCase()
@@ -156,7 +176,7 @@ function Chips({items}) {
       return (
         <Tooltip key={index} title={item.title || "Set in code"}>
           <Box component="span" className="fd-lock" sx={{display: "inline-flex", alignItems: "center", gap: "3px", fontSize: "0.75rem", color: "text.secondary", whiteSpace: "nowrap", mr: 0.5}}>
-            <Icon sx={{fontSize: 14}}>lock</Icon>{item.lock}
+            <MIcon sx={{fontSize: 14}}>lock</MIcon>{item.lock}
           </Box>
         </Tooltip>
       )
@@ -172,9 +192,8 @@ function Chips({items}) {
         label={label}
         size="small"
         variant={tone === "outlined" ? "outlined" : "filled"}
-        color={CHIP_COLORS.has(tone) ? tone : "default"}
         className={`fd-chip${tone ? ` fd-chip-${tone}` : ""}`}
-        sx={{height: 22, fontSize: "0.75rem", mr: 0.5, my: "1px", maxWidth: "100%"}}
+        sx={{height: 22, fontSize: "0.75rem", letterSpacing: "0.3px", mr: 0.5, my: "1px", maxWidth: "100%", ...(CHIP_TONES[tone] ?? CHIP_TONES[""])}}
       />
     )
     return isObject(item) && item.title ? <Tooltip key={index} title={item.title}>{chip}</Tooltip> : chip
@@ -217,7 +236,7 @@ function Lines({value, mono, align}) {
   const icon = isObject(value) ? value.icon : null
   const body = icon ? (
     <Box sx={{display: "flex", alignItems: "center", gap: 1.5, minWidth: 0, flex: "1 1 auto", opacity: muted ? 0.6 : 1}}>
-      <Icon sx={{fontSize: 20, color: "primary.main", flex: "0 0 auto"}}>{icon}</Icon>
+      <MIcon sx={{fontSize: 20, color: "primary.main", flex: "0 0 auto"}}>{icon}</MIcon>
       {content}
     </Box>
   ) : content
@@ -239,7 +258,7 @@ function ActionMenu({items, label, onAction}) {
         onClick={(event) => { event.stopPropagation(); setAnchor(event.currentTarget) }}
         sx={{color: "text.secondary"}}
       >
-        <Icon sx={{fontSize: 20}}>more_vert</Icon>
+        <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
       </IconButton>
       <Menu
         anchorEl={anchor}
@@ -256,7 +275,7 @@ function ActionMenu({items, label, onAction}) {
             className={`fd-table-menu-item fd-table-menu-item-${cssKey(item.action ?? item.label)}`}
             onClick={() => { setAnchor(null); onAction(item.action ?? item.label) }}
           >
-            {item.icon ? <ListItemIcon><Icon fontSize="small">{item.icon}</Icon></ListItemIcon> : null}
+            {item.icon ? <ListItemIcon><MIcon fontSize="small">{item.icon}</MIcon></ListItemIcon> : null}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         ))}
@@ -291,7 +310,7 @@ function Cell({column, value, row, emit, local, setLocal}) {
           const spec = isObject(item) ? item : {icon: item}
           return (
             <Tooltip key={index} title={spec.title || ""}>
-              <Icon className={`fd-table-icon fd-table-icon-${cssKey(spec.icon)}`} sx={{fontSize: 18, ...(spec.tone ? toneSx(spec.tone) : {color: "text.secondary"}), opacity: spec.off ? 0.3 : 1}}>{spec.icon}</Icon>
+              <MIcon className={`fd-table-icon fd-table-icon-${cssKey(spec.icon)}`} sx={{fontSize: 18, ...(spec.tone ? toneSx(spec.tone) : {color: "text.secondary"}), opacity: spec.off ? 0.3 : 1}}>{spec.icon}</MIcon>
             </Tooltip>
           )
         })}
@@ -396,7 +415,7 @@ function Cell({column, value, row, emit, local, setLocal}) {
             className={`fd-table-button fd-table-button-${cssKey(spec.action ?? spec.icon)}`}
             onClick={(event) => { event.stopPropagation(); emit({type: "action", row: rowId, action: spec.action ?? spec.icon}) }}
           >
-            <Icon sx={{fontSize: 20}}>{spec.icon}</Icon>
+            <MIcon sx={{fontSize: 20}}>{spec.icon}</MIcon>
           </IconButton>
         </span>
       </Tooltip>
@@ -563,10 +582,10 @@ export function render({model}) {
             onChange={(event) => onQuery(event.target.value)}
             sx={{width: "100%", maxWidth: 320}}
             slotProps={{htmlInput: {"aria-label": placeholder}, input: {
-              startAdornment: <InputAdornment position="start"><Icon fontSize="small">search</Icon></InputAdornment>,
+              startAdornment: <InputAdornment position="start"><MIcon fontSize="small">search</MIcon></InputAdornment>,
               endAdornment: query ? (
                 <InputAdornment position="end">
-                  <IconButton size="small" aria-label="Clear search" onClick={() => onQuery("")}><Icon fontSize="small">close</Icon></IconButton>
+                  <IconButton size="small" aria-label="Clear search" onClick={() => onQuery("")}><MIcon fontSize="small">close</MIcon></IconButton>
                 </InputAdornment>
               ) : null,
             }}}
@@ -592,7 +611,7 @@ export function render({model}) {
             const sortable = column.sortable ?? !INTERACTIVE.has(column.kind || "text")
             const active = sort && sort[0] === column.key
             return (
-              <Box key={column.key} role="columnheader" className={`fd-table-head fd-table-head-${cssKey(column.key)}`} sx={{minWidth: 0, textAlign: align, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}}>
+              <Box key={column.key} role="columnheader" className={`fd-table-head fd-table-head-${cssKey(column.key)}`} sx={{minWidth: 0, display: "flex", alignItems: "center", justifyContent: align === "right" ? "flex-end" : (align === "center" ? "center" : "flex-start"), whiteSpace: "nowrap", overflow: "hidden", minHeight: 24}}>
                 {sortable && column.label ? (
                   <TableSortLabel
                     active={Boolean(active)}
