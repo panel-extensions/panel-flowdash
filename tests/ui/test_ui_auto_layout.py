@@ -14,7 +14,7 @@ from panel_flowdash.agent import DashboardOps
 
 from ..test_agent_ops import COMPONENTS
 from ..test_editor_auto_layout import EXTRA, GRAPH
-from .util import serve_component, stable_box
+from .util import in_session, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -54,9 +54,12 @@ def test_an_agent_built_graph_and_its_tiles_do_not_overlap(page):
     ops = DashboardOps(editor)
     serve_component(page, editor)
 
-    for name, args in GRAPH:
-        getattr(ops, name)(**args)
-    editor._fit_canvas()
+    def build():
+        for name, args in GRAPH:
+            getattr(ops, name)(**args)
+        editor._fit_canvas()
+
+    in_session(page, editor, build)
 
     nodes = page.locator(".react-flow__node")
     expect(nodes).to_have_count(len(editor._tile_items))

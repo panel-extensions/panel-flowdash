@@ -21,14 +21,19 @@ import tempfile
 from panel.io.compile import generate_index
 
 from panel_flowdash.ui.asset_browser import AssetBrowser
+from panel_flowdash.ui.data_table import DataTable
 
-COMPONENTS = [AssetBrowser]
+COMPONENTS = [AssetBrowser, DataTable]
 
 
 def source_hash(cls) -> str:
-    """Return the hash of a component's source file, which its bundle records."""
+    """Return the hash of a component's source file, which its bundle records.
+
+    Line endings are normalized first, so a checkout that converts them (git on
+    Windows with ``core.autocrlf``) hashes the same as the committed source.
+    """
     path = pathlib.Path(sys.modules[cls.__module__].__file__).parent / cls._esm
-    return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
 
 
 def compile_component(cls) -> pathlib.Path:

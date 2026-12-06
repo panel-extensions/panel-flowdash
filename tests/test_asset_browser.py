@@ -52,8 +52,9 @@ def test_it_stretches_and_has_no_margin_by_default():
 
 def test_the_bundle_was_compiled_from_the_current_source():
     first = AssetBrowser._bundle.read_text(encoding="utf-8").partition("\n")[0]
+    source = SOURCE.read_bytes().replace(b"\r\n", b"\n")
 
-    assert first == f"// source {hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:16]}", (
+    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
         "Recompile with `python scripts/compile_components.py`"
     )
 
