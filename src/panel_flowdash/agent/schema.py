@@ -79,6 +79,8 @@ def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
     if default is None or isinstance(default, (str, int, float, bool, list, dict)):
         schema["default"] = copy.deepcopy(default)
     schema["x-flowdash-type"] = type(p).__name__
+    if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
+        schema["x-flowdash-hidden"] = True
     return schema
 
 
@@ -144,7 +146,8 @@ def component_schema(spec: ComponentSpec, *, control: bool = False) -> dict[str,
     Returns
     -------
     dict
-        ``component`` (its id), ``title``, ``description``, ``tags``,
+        ``component`` (its id), ``title``, ``description``, ``summary`` (the
+        short form the agent's catalogue lists, empty without one), ``tags``,
         ``control``, ``inputs`` and ``outputs`` (each a list of ``name``,
         ``type`` and, for inputs, ``required``) and ``config``, the JSON Schema
         of its config mapping.
@@ -153,6 +156,7 @@ def component_schema(spec: ComponentSpec, *, control: bool = False) -> dict[str,
         "component": spec.component_id,
         "title": spec.title,
         "description": spec.description or "",
+        "summary": spec.summary or "",
         "tags": list(spec.tags or []),
         "control": control,
         "inputs": [_port(p, "input") for p in spec.inputs],
@@ -445,7 +449,7 @@ def dashboard_schema(
             component_id: {
                 key: value
                 for key, value in component_schema(spec, control=component_id in controls).items()
-                if key != "config"
+                if key not in ("config", "summary")
             }
             for component_id, spec in sorted(specs.items())
         },

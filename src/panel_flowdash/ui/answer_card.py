@@ -431,6 +431,11 @@ class AddTarget:
         return "article" if self.kind == REPORT_KIND else "space_dashboard"
 
 
+# Height of the Add to… search row (field and its margins) under the scrolling list.
+SEARCH_ROW = 64
+SCROLL_STYLES = {"overflow-y": "auto", "overscroll-behavior": "contain"}
+
+
 class AddToMenu(Viewer):
     """The targets of Add to…: New, recent dashboards and recent reports, and a search for the rest.
 
@@ -453,8 +458,12 @@ class AddToMenu(Viewer):
         self._query = ""
         self.search.param.watch(self._on_search, "value_input")
         self._lists = pn.Column(sizing_mode="stretch_width", margin=0)
+        # The list scrolls inside the popup; the search below it stays in view.
+        self._scroll = pn.Column(
+            self._lists, scroll="y", sizing_mode="stretch_width", margin=0, styles=SCROLL_STYLES
+        )
         body = pn.Column(
-            self._lists, self.search, sizing_mode="stretch_width", margin=0, min_width=300
+            self._scroll, self.search, sizing_mode="stretch_width", margin=0, min_width=300
         )
         self.popup = pmui.Popup(
             body,
@@ -483,7 +492,7 @@ class AddToMenu(Viewer):
                 "width": "min(360px, calc(100vw - 32px))",
                 "height": f"{height}px",
                 "maxHeight": "calc(100vh - 96px)",
-                "overflowY": "auto",
+                "overflowY": "hidden",
                 "borderRadius": "12px",
             }
         }
@@ -500,6 +509,10 @@ class AddToMenu(Viewer):
         self.search.value = ""
         rows = self._fill()
         self.popup.sx = self._paper_sx(rows)
+        self._scroll.styles = {
+            **SCROLL_STYLES,
+            "max-height": f"min({rows - SEARCH_ROW}px, calc(100vh - {96 + SEARCH_ROW}px))",
+        }
         if phone:
             self._sheet_body.objects = [self._lists, self.search]
             self.sheet.open = True

@@ -457,6 +457,10 @@ tile: setting the param on the instance updates the node's config and marks the
 dashboard as unsaved, so the edit is saved with it. While the dashboard is in view
 mode, `read_only` or previewed, the param is set back to the config's value instead.
 
+A config param that holds state the component keeps rather than a setting, like a
+gate's stored review verdicts, can declare `metadata={"flowdash": {"agent": False}}`
+to be left out of the agent's component catalogue.
+
 **Function components.** Declare an `instance_config` parameter to receive the
 node's config-state object (a `param.Parameterized` instance). The existing
 `config` argument still carries the shared session state, so the two are

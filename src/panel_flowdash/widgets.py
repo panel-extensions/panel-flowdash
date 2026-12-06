@@ -170,6 +170,7 @@ class _OptionsWidget(_WidgetComponent):
         "Dropdown that picks one value from a list of options. The options come from the "
         "default_options config, or from a List wired to the options input."
     ),
+    summary="Dropdown picking one of default_options or of a List wired to options.",
     config=[*_COMMON_CONFIG, "default_options", "searchable", "variant", "size"],
     provides=[{"key": "selected"}],
     requires=[{"key": "options", "type": "List", "multiple": False, "required": False}],
@@ -204,6 +205,7 @@ class Select(_OptionsWidget):
         "Multi-select dropdown, filtered by typing, that picks any number of values from a list of options, "
         "configured or wired to the options input. Outputs the selected values as a List."
     ),
+    summary="Dropdown picking any number of options, output as a List.",
     config=[
         *_COMMON_CONFIG,
         "default_options",
@@ -259,6 +261,7 @@ class MultiChoice(_OptionsWidget):
         "or as a row of toggle buttons. The options come from default_options or from a "
         "List wired to the options input. Prefer Select for long lists."
     ),
+    summary="Picks one of a few options shown at once.",
     config=[
         *_COMMON_CONFIG,
         "default_options",
@@ -407,6 +410,7 @@ class _BoundedSlider(_NumberWidget):
         "Numbers wired to the start and end inputs. Outputs an integer when the bounds, step "
         "and default value are whole numbers, otherwise a float."
     ),
+    summary="Picks one number between start and end.",
     config=[
         *_COMMON_CONFIG,
         "number_type",
@@ -483,6 +487,7 @@ class Slider(_BoundedSlider):
         "with the whole range selected and keeps it whole when the bounds change. Outputs "
         "integers when the bounds and step are whole numbers, otherwise floats."
     ),
+    summary="Picks a (low, high) range of numbers between start and end.",
     config=[
         *_COMMON_CONFIG,
         "number_type",
@@ -544,6 +549,7 @@ class RangeSlider(_BoundedSlider):
         "start and end inputs bound the value. Outputs an integer when the step and default "
         "value are whole numbers, otherwise a float, and None while the field is empty."
     ),
+    summary="Field for typing a number; None while empty.",
     config=[
         *_COMMON_CONFIG,
         "number_type",
@@ -630,6 +636,7 @@ class NumberInput(_NumberWidget):
         "Boolean control, drawn as a switch or a checkbox, that outputs True or False. Use it "
         "to enable or disable an option of a downstream component."
     ),
+    summary="Switch or checkbox that outputs True or False.",
     config=[*_COMMON_CONFIG, "default_value", "style", "color", "size"],
     provides=[{"key": "checked", "type": "Boolean"}],
     default_size=_TOGGLE_SIZE,
@@ -676,6 +683,7 @@ class Toggle(_WidgetComponent):
         "string. By default the text is sent when Enter is pressed or the field loses "
         "focus; set update_on to 'typing' to send it on every keystroke."
     ),
+    summary="Single-line text field, sent on Enter by default.",
     config=[
         *_COMMON_CONFIG,
         "placeholder",
@@ -775,6 +783,7 @@ def _as_date(value) -> dt.date | None:
         "days, the whole span between its bounds, or fixed dates. Dates in config are ISO "
         "strings (YYYY-MM-DD); Dates wired to the start and end inputs override the bounds."
     ),
+    summary="Picks a (start, end) range of dates; config dates are ISO strings.",
     config=[
         *_COMMON_CONFIG,
         "default_period",
@@ -1046,6 +1055,7 @@ def check_kpi(config, inputs):
         "input; wire a second Number to reference to show the change from it, e.g. last "
         "period's value. Thresholds color the number, e.g. red below a target."
     ),
+    summary="Card with one headline number, and its change from a reference.",
     tags=["view"],
     config=[
         "label",
@@ -1236,6 +1246,7 @@ def safe_image_url(url: str) -> str | None:
         "wired to the url input. Takes http(s) URLs, paths relative to the server and "
         "base64 image data URLs."
     ),
+    summary="An image from an http(s) URL, a server path or a data URL.",
     tags=["view"],
     config=["default_url", "alt", "fit"],
     requires=[{"key": "url", "type": "String", "required": False}],

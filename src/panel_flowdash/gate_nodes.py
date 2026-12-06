@@ -107,7 +107,7 @@ class _GateBase(Viewer):
             "The verdicts people gave on decisions that needed review, by decision "
             "(and row), stored with the dashboard as labelled examples."
         ),
-        metadata={"flowdash": {"two_way": True}},
+        metadata={"flowdash": {"two_way": True, "agent": False}},
     )
 
     def __init__(self, **params):
@@ -187,6 +187,7 @@ class _DecisionGate(_GateBase):
         "Passes its value on only while a decision clears a threshold; otherwise "
         "everything behind it is skipped and does not run."
     ),
+    summary="Passes value on while its decision clears the threshold; otherwise what follows is skipped.",
     config=["option", "threshold", "review_from", "on_failure", "skipped_text", "reviews"],
     requires=[
         {"key": "decision", "label": "Decision", "type": "Decision", "blocking": False},
@@ -448,6 +449,7 @@ def _check_route(config: dict, inputs: dict) -> CheckWarning | None:
         "Passes its value to the branch of the option a Choice decision picked; the "
         "other branches are skipped and do not run."
     ),
+    summary="Sends value to the branch a Choice decision picked; the others are skipped.",
     config=["min_p", "otherwise", "on_failure", "skipped_text", "reviews"],
     requires=[
         {"key": "decision", "label": "Decision", "type": "Decision", "blocking": False},
@@ -624,6 +626,7 @@ def _row_key(text: str, column: str, question: str) -> str:
         "Divides a table with per-row decisions into the rows that pass a threshold, "
         "those that need review and those rejected."
     ),
+    summary="Splits a table with per-row decisions into passed, review and rejected rows.",
     config=["column", "threshold", "review_from", "reviews"],
     requires=[
         {"key": "table", "label": "Table with decisions", "type": "DataFrame", "blocking": False}
@@ -840,6 +843,7 @@ class RowGate(_GateBase):
         "Passes on the first of its inputs no gate holds, so what follows runs when "
         "any of the gates before it is open."
     ),
+    summary="Passes on the first input no gate holds, an OR of gates.",
     requires=[
         {"key": "values", "label": "Values", "type": "list", "multiple": True, "blocking": False}
     ],

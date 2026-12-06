@@ -54,13 +54,16 @@ class DataChip:
     group
         Chips of the same group are shown together under it, e.g. the source.
     detail
-        A short note shown after the label, e.g. ``"2 tables"``.
+        A short note shown after the label, e.g. ``"72,357 rows"``.
+    description
+        A longer note shown on hover, e.g. what the table holds.
     """
 
     id: str
     label: str
     group: str | None = None
     detail: str | None = None
+    description: str | None = None
 
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.id, str) or not self.id.strip():
@@ -79,11 +82,15 @@ class DataChip:
             return value
         if isinstance(value, t.Mapping):
             group, detail = value.get("group"), value.get("detail")
+            description = value.get("description")
             return cls(
                 id=value.get("id"),
                 label=value.get("label") or value.get("id"),
                 group=group if isinstance(group, str) and group else None,
                 detail=detail if isinstance(detail, str) and detail.strip() else None,
+                description=(
+                    description if isinstance(description, str) and description.strip() else None
+                ),
             )
         raise TypeError(
             f"A data chip must be a DataChip or a mapping, got {type(value).__name__}."

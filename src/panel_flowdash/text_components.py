@@ -404,6 +404,7 @@ pn.Param.mapping[MultilineText] = MultilineInput
         "the optional Table input and {{#each table limit=5}}...{{/each}} repeats "
         "text for its rows."
     ),
+    summary="Markdown text; {{ value }}, {{ table.column }} and {{#each table limit=5}}...{{/each}} read its inputs.",
     config=["text"],
     requires=[
         {"key": "value", "label": "Value", "required": False, "blocking": False},
@@ -503,6 +504,7 @@ _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Sectio
         "Placeholders like {{ value }} or {{ table.column }} show the value of the "
         "optional Value input or a cell of the optional Table input."
     ),
+    summary="A heading with an optional subtitle; {{ value }} or {{ table.column }} read its inputs.",
     config=["text", "subtitle", "size", "alignment"],
     requires=[
         {"key": "value", "label": "Value", "required": False, "blocking": False},
@@ -991,6 +993,7 @@ _NOTES_TOOLBAR = [
         "with bold, lists, links and headings from a toolbar over selected text. "
         "Read-only in view mode."
     ),
+    summary="Rich-text notes typed into the tile while editing.",
     config=["text", "placeholder"],
     extensions=["texteditor"],
     default_size={"height": 220},
