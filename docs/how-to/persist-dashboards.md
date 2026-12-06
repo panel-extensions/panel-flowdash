@@ -36,7 +36,8 @@ migrated in place. `AssetStore` renames the `dashboards` and
 `JSONFolderAssetStore` reads files with either `dashboard_id` or `asset_id`
 and writes `asset_id` the first time it writes a file, so a read-only folder
 is never changed. `flowdash serve` keeps using a project's `dashboards.db`
-when there is no `assets.db`. Stored model version 3 files, written by
+when there is no `assets.db`, with a `FutureWarning`, until 0.2.0; rename it to
+`assets.db` before upgrading to 0.2.0. Stored model version 3 files, written by
 0.1.0rc2 and earlier, still load.
 
 ---

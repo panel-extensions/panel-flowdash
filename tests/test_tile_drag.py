@@ -508,7 +508,7 @@ class TestAutoLayout:
         move_to_area(editor, "kpi", SIDEBAR)
         move_to_area(editor, "heading", TOP, before="region")
         move_to_area(editor, "region", GRID, before="chart")
-        DashboardOps(editor).arrange_layout()
+        DashboardOps(editor).arrange_tiles()
         assert _areas(editor)[TOP] == ["heading"]
         assert _areas(editor)[SIDEBAR] == ["kpi"]
         assert set(_areas(editor)[GRID]) == {"select", "region", "chart"}

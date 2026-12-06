@@ -403,6 +403,7 @@ def test_someone_who_is_not_an_admin_cannot_open_the_dashboards_section(page, tm
     expect(page.get_by_text("Secret plans")).to_have_count(0)
 
 
+@pytest.mark.filterwarnings("ignore:The /admin/dashboards route:FutureWarning")
 def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_path):
     store, (dash,) = _dashboards(("ana", "Fleet"))
     chat = store.create_asset("ana", "Wind question", kind="chat")
@@ -417,6 +418,7 @@ def test_the_kind_filter_lists_chats_and_the_old_route_opens_assets(page, tmp_pa
     expect(_row(page, dash)).to_have_count(0)
 
 
+@pytest.mark.filterwarnings("ignore:The /dash/<id> route:FutureWarning")
 def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path):
     store, (dash,) = _dashboards((getpass.getuser(), "Fleet"))
     _serve(page, tmp_path, suffix=f"/dash/{dash.asset_id}", store=store)
@@ -427,7 +429,7 @@ def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path)
 
 
 PHONE = 390
-TABLES = ["flowdash-admin-table-body"]
+TABLES = ["flowdash-admin-table-body", "fd-table-body"]
 
 
 def _fits(page):
@@ -440,7 +442,7 @@ def _fits(page):
 
 
 @pytest.mark.parametrize(
-    "section", ["general", "theme", "ai", "permissions", "mcp", "dashboards", "components"]
+    "section", ["general", "theme", "ai", "permissions", "mcp", "assets", "components"]
 )
 def test_every_admin_section_fits_a_phone(page, tmp_path, section):
     page.set_viewport_size({"width": PHONE, "height": 844})
@@ -507,7 +509,7 @@ def test_the_model_drawer_saves_a_per_person_limit(page, tmp_path):
     )
     ledger_for(tmp_path).add("openai:gpt-6-luna", 3.0, user="ana")
     _serve(page, tmp_path, suffix="/admin/ai", admin=False)
-    page.locator(".flowdash-admin-model-name").get_by_text("Luna").click()
+    page.locator(".flowdash-admin-models .fd-table-link .fd-main", has_text="Luna").click()
     drawer = page.locator(".flowdash-admin-model-drawer")
     expect(drawer).to_contain_text("most by ana ($3.00)")
     drawer.get_by_label("Per person, monthly ($)").fill("2")

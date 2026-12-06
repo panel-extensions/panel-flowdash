@@ -34,7 +34,8 @@ async def test_an_old_dash_link_opens_the_asset_at_its_new_route(tmp_path, locat
     app = FlowDashApp(project_dir=tmp_path, store=store)
     model = store.create_asset(app._user_id, "Fleet")
     location.pathname = f"/dash/{model.asset_id}"
-    await app._load_page_layout()
+    with pytest.warns(FutureWarning, match=r"/dash/<id> route.*0\.2\.0.*/asset/<id>"):
+        await app._load_page_layout()
     assert location.pathname == f"/asset/{model.asset_id}"
     assert app._current_dashboard.asset_id == model.asset_id
 
@@ -51,13 +52,18 @@ async def test_the_sidebar_links_use_the_asset_route(tmp_path, location):
 
 @pytest.mark.parametrize("section", ["dashboards", "assets"])
 async def test_a_redirect_of_the_old_section_name_covers_both_routes(tmp_path, location, section):
-    app = FlowDashApp(
-        project_dir=tmp_path,
-        store=MemoryAssetStore(),
-        admin_section_redirects={"dashboards": "/elsewhere"},
-    )
+    with pytest.warns(FutureWarning, match="admin section name 'dashboards'.*'assets'"):
+        app = FlowDashApp(
+            project_dir=tmp_path,
+            store=MemoryAssetStore(),
+            admin_section_redirects={"dashboards": "/elsewhere"},
+        )
     navigated = []
     app._navigate_url = navigated.append
     location.pathname = f"/admin/{section}"
-    await app._load_page_layout()
+    if section == "dashboards":
+        with pytest.warns(FutureWarning, match="/admin/dashboards route.*/admin/assets"):
+            await app._load_page_layout()
+    else:
+        await app._load_page_layout()
     assert navigated == ["/elsewhere"]

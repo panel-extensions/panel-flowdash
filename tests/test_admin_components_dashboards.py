@@ -24,6 +24,7 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.component_settings import load_components, project_components
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
+from panel_flowdash.ui.data_table import DataTable
 
 ME = getpass.getuser()
 
@@ -214,7 +215,7 @@ class TestAccess:
             "components:\n  T/map: {approval: true}\n",
             agent=create_agent(TestModel()),
         )
-        policy = app._agent_session._approval_policy()
+        policy = app._agent_session.approval_policy()
         assert policy.requires_approval("run_command", {"command": "component:T/map"})
         assert policy.requires_approval("run_command", {"command": "component:Old/map"})
         assert not policy.requires_approval("run_command", {"command": "component:T/number"})
@@ -248,6 +249,17 @@ class TestNonAdmins:
         app = _app(tmp_path, admins=("someone-else",))
         assert not app._is_admin
         assert app._admin_view(f"{ADMIN_ROUTE}/dashboards") is not app._admin_page
+
+    def test_a_refused_toggle_puts_the_switch_back(self, sections, tmp_path, monkeypatch):
+        app = _app(tmp_path)
+        components = _section(app, "components")
+        sent = []
+        monkeypatch.setattr(components._table, "_send_msg", sent.append)
+        (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [someone-else]\n")
+
+        components._table._handle_msg({"type": "edit", "row": IMAGE, "key": "on", "value": False})
+
+        assert sent == [{"type": "reset"}]
 
     def test_actions_refuse_once_the_admin_was_removed(self, sections, tmp_path):
         store = MemoryAssetStore()
@@ -477,7 +489,7 @@ def test_dashboard_items_render(sections, tmp_path):
     store = MemoryAssetStore({"d": model})
     app = _app(tmp_path, store=store)
     view = _section(app, "assets")
-    assert view._table._rows.objects
+    assert [row["title"] for row in view._table.rows] == ["T"]
 
 
 def _file(*components, owner="ana"):
@@ -599,5 +611,32 @@ class TestAssetsSection:
         assert page.section == "assets"
 
     def test_hiding_the_old_section_name_hides_assets(self, tmp_path):
-        app = _app(tmp_path, admin_hidden_sections=["dashboards"])
+        with pytest.warns(FutureWarning, match="admin section name 'dashboards'"):
+            app = _app(tmp_path, admin_hidden_sections=["dashboards"])
         assert "assets" not in app._admin_view(ADMIN_ROUTE).sections
+
+
+def test_every_admin_table_fills_its_columns(sections, tmp_path):
+    store = MemoryAssetStore()
+    _dashboard(store, ME, "Fleet", NUMBER, IMAGE)
+    text = (
+        "ai:\n  models:\n    - id: openai:gpt-6\n"
+        "permissions:\n  people:\n    cy: {groups: [ops]}\n"
+        "  sensitive_components: ['T/*']\n"
+        "  approval_rules:\n    - {tool: run_sql}\n"
+    )
+    app = _app(tmp_path, text, store=store)
+
+    missing = {}
+    for name in ("assets", "components", "ai", "permissions"):
+        view = _section(app, name)
+        for attr, table in vars(view).items():
+            if isinstance(table, DataTable):
+                assert table.rows, f"{name}.{attr} has no rows"
+                keys = set().union(*table.rows)
+                missing[f"{name}.{attr}"] = [
+                    c["key"] for c in table.columns if c["key"] not in keys
+                ]
+
+    assert len(missing) == 6
+    assert all(keys == [] for keys in missing.values()), missing

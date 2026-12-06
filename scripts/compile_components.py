@@ -20,9 +20,10 @@ import tempfile
 
 from panel.io.compile import generate_index
 
+from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.step_list import StepList
 
-COMPONENTS = [StepList]
+COMPONENTS = [DataTable, StepList]
 
 
 def source_hash(cls) -> str:

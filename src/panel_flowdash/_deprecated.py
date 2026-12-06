@@ -1,4 +1,4 @@
-"""Deprecated names kept for one release after dashboards became assets."""
+"""Deprecated names and paths, each kept until :data:`REMOVAL_VERSION` with a warning."""
 
 from __future__ import annotations
 
@@ -36,23 +36,60 @@ RENAMED_METHODS = {
 }
 
 
-def warn_renamed(old: str, new: str, stacklevel: int = 3) -> None:
+#: The release that removes every deprecated name and path in this module's care.
+REMOVAL_VERSION = "0.2.0"
+
+# What has warned in this process, so each deprecated name warns only once.
+_WARNED: set[tuple[type[Warning], str]] = set()
+
+
+def reset_warnings() -> None:
+    """Let every deprecated name warn again, for test suites asserting on these warnings."""
+    _WARNED.clear()
+
+
+def warn_deprecated(
+    old: str,
+    new: str,
+    *,
+    category: type[Warning] = DeprecationWarning,
+    stacklevel: int = 3,
+) -> None:
+    """Warn, once per process, that *old* goes in :data:`REMOVAL_VERSION` and *new* replaces it.
+
+    Python API names warn with ``DeprecationWarning``; routes, settings and
+    files that operators and users see warn with ``FutureWarning``.
+    """
+    key = (category, old)
+    if key in _WARNED:
+        return
+    _WARNED.add(key)
     warnings.warn(
-        f"{old} is deprecated and will be removed in the next release; use {new} instead.",
-        DeprecationWarning,
+        f"{old} is deprecated and will be removed in panel-flowdash {REMOVAL_VERSION}; "
+        f"use {new} instead.",
+        category,
         stacklevel=stacklevel,
     )
 
 
+def warn_renamed(old: str, new: str, stacklevel: int = 3) -> None:
+    warn_deprecated(old, new, stacklevel=stacklevel + 1)
+
+
 def renamed_kwarg(
-    kwargs: dict[str, Any], old: str = "dashboard_id", new: str = "asset_id"
+    kwargs: dict[str, Any],
+    old: str = "dashboard_id",
+    new: str = "asset_id",
+    *,
+    where: str = "",
 ) -> None:
-    """Move a deprecated keyword argument *old* in *kwargs* to *new*, warning once."""
+    """Move a deprecated keyword argument *old* of *where* in *kwargs* to *new*, warning once."""
     if old not in kwargs:
         return
     if new in kwargs:
         raise TypeError(f"Pass {new} only; {old} is its deprecated name.")
-    warn_renamed(f"The {old} argument", new, stacklevel=4)
+    of = f" of {where}" if where else ""
+    warn_renamed(f"The {old} argument{of}", new, stacklevel=4)
     kwargs[new] = kwargs.pop(old)
 
 
@@ -66,7 +103,7 @@ def accepts_old_keyword(old: str, new: str) -> Callable[[Callable], Callable]:
         @functools.wraps(func)
         def wrapper(*args, **kwargs):
             if old in kwargs:
-                renamed_kwarg(kwargs, old, new)
+                renamed_kwarg(kwargs, old, new, where=func.__qualname__)
             return func(*args, **kwargs)
 
         wrapper._flowdash_keywords = (*getattr(func, "_flowdash_keywords", ()), old)  # type: ignore[attr-defined]
@@ -135,7 +172,7 @@ def _legacy_override(func: Callable) -> Callable:
 def _alias(old: str, new: str, impl: Callable) -> Callable:
     def method(self, *args, **kwargs):
         warn_renamed(f"{type(self).__name__}.{old}", new)
-        renamed_kwarg(kwargs)
+        renamed_kwarg(kwargs, where=f"{type(self).__name__}.{old}")
         current = getattr(type(self), new)
         # A subclass that overrides the old name reaches here through super(),
         # so call this class's own implementation rather than its override.
