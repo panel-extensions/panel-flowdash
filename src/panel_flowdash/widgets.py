@@ -17,6 +17,7 @@ from panel_flowdash.model_node import MODEL_COMPONENTS
 from panel_flowdash.registry import register
 from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
+from panel_flowdash.tool_node import TOOL_COMPONENTS
 from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
@@ -1342,4 +1343,5 @@ BUILTIN_COMPONENTS = {
     **TEXT_COMPONENTS,
     **MODEL_COMPONENTS,
     **GATE_COMPONENTS,
+    **TOOL_COMPONENTS,
 }

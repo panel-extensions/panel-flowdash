@@ -60,11 +60,15 @@ class Choices:
     types
         A short type name per value, e.g. ``{"year": "integer"}`` for columns,
         shown beside each value.
+    schema
+        The JSON schema of a field that holds a mapping, e.g. a Tool node's
+        arguments, for a form with one input per property.
     """
 
     options: list[t.Any] | dict[str, t.Any] = field(default_factory=list)
     restrict: bool = True
     types: dict[t.Any, str] | None = None
+    schema: dict[str, t.Any] | None = None
 
     def labelled(self) -> dict[str, t.Any]:
         """Return the options as ``{label: value}``, each label showing the value's type if known."""

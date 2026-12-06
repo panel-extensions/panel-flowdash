@@ -35,7 +35,8 @@ nav = [
       {"Link Selections" = "how-to/link-selections.md"},
       {"Layout & Sizing" = "how-to/layout-and-sizing.md"},
       {"Dashboard Settings and Refresh" = "how-to/dashboard-settings.md"},
-      {"Model Nodes" = "how-to/model-nodes.md"}
+      {"Model Nodes" = "how-to/model-nodes.md"},
+      {"Tool Nodes" = "how-to/tool-nodes.md"}
     ]},
     {"Run a Project" = [
       {"Serve a Project" = "how-to/serve-project.md"},

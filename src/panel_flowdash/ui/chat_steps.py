@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import time
 import typing as t
-from html import escape
 
 import panel as pn
 import panel_material_ui as pmui
@@ -38,7 +37,8 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.agent.steps import RETRIED
-from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.step_list import StepList
+from panel_flowdash.ui.text import escape_markdown
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
 
@@ -47,66 +47,7 @@ _EDITING_TOOLS = frozenset(
     {"add_node", "set_config", "connect", "disconnect", "remove_node", "set_transform"}
 )
 
-#: How often a running answer's elapsed time is brought up to date, in milliseconds.
-TICK_MS = 1000
-
-_ICONS = {
-    "success": ("check_circle", "success.main"),
-    "failed": ("error", "error.main"),
-    "denied": ("block", "error.main"),
-    "running": ("progress_activity", "primary.main"),
-    "pending": ("progress_activity", "primary.main"),
-    "stopped": ("error", "text.secondary"),
-}
-
-_NOTICE_ICONS = {"info": "filter_alt", "warning": "lock", "error": "error_outline"}
-
-_CSS = """
-:host { width: 100%; }
-.fd-step { display: grid; grid-template-columns: 24px 1fr auto; column-gap: 8px; align-items: start;
-  padding: 6px 0; font-size: 0.875rem; color: var(--mui-palette-text-primary); }
-.fd-step-icon { font-family: 'Material Icons', 'Material Symbols Outlined'; font-size: 20px; line-height: 20px;
-  font-feature-settings: 'liga'; -webkit-font-feature-settings: 'liga'; }
-.fd-step-icon.success { color: var(--mui-palette-success-main); }
-.fd-step-icon.failed, .fd-step-icon.denied { color: var(--mui-palette-error-main); }
-.fd-step-approval { font-size: 0.8125rem; color: var(--mui-palette-success-main); }
-.fd-step-approval.denied { color: var(--mui-palette-error-main); }
-.fd-step-icon.stopped { color: var(--mui-palette-text-secondary); }
-.fd-step-icon.running, .fd-step-icon.pending { color: var(--mui-palette-primary-main);
-  animation: fd-spin 1.2s linear infinite; }
-@keyframes fd-spin { to { transform: rotate(360deg); } }
-.fd-step-title { font-weight: 500; }
-.fd-step.running .fd-step-title { color: var(--mui-palette-primary-main); }
-.fd-step.failed .fd-step-title { color: var(--mui-palette-error-main); }
-.fd-step-detail { color: var(--mui-palette-text-secondary); font-size: 0.8125rem; margin-top: 2px;
-  overflow-wrap: anywhere; }
-.fd-step-error { color: var(--mui-palette-error-main); font-size: 0.8125rem; margin-top: 2px; white-space: pre-line; }
-.fd-step-time { color: var(--mui-palette-text-secondary); font-size: 0.8125rem; white-space: nowrap;
-  font-variant-numeric: tabular-nums; }
-.fd-step-sql { grid-column: 2 / 4; margin: 6px 0 0; padding: 10px 12px; border-radius: 6px;
-  background: var(--mui-palette-action-hover); font-size: 0.8125rem; white-space: pre-wrap; overflow-x: auto; }
-.fd-model-calls { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); padding: 4px 0 4px 32px; }
-.fd-model-calls div { padding: 2px 0; font-variant-numeric: tabular-nums; }
-"""
-
-# The block is a plain line while collapsed and a card while open.
-_BOX_CSS = """
-:host(.fd-what-i-did.open) { border: 1px solid var(--mui-palette-divider); border-radius: 10px;
-  padding: 4px 14px 8px 10px; }
-:host(.fd-what-i-did) { width: 100%; box-sizing: border-box; }
-"""
-
-_DETAILS_CSS = """
-.fd-notice-details-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: monospace;
-  font-size: 0.8rem; color: var(--mui-palette-text-secondary); }
-"""
-
-_NOTICE_CSS = """
-:host(.fd-chat-notice) { border-radius: 10px; padding: 12px 16px; box-sizing: border-box; width: 100%; }
-:host(.fd-chat-notice.info) { background: color-mix(in srgb, var(--mui-palette-primary-main) 9%, transparent); }
-:host(.fd-chat-notice.warning) { background: color-mix(in srgb, var(--mui-palette-warning-main) 14%, transparent); }
-:host(.fd-chat-notice.error) { background: color-mix(in srgb, var(--mui-palette-error-main) 10%, transparent); }
-"""
+_STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
 
 # Follow-ups stack as turns, a divider above each.
 _FOLLOW_UP_CSS = """
@@ -114,49 +55,9 @@ _FOLLOW_UP_CSS = """
 :host(.fd-follow-up) { border-top: 1px solid var(--mui-palette-divider); padding-top: 20px; margin-top: 20px !important; }
 """
 
-_PLACEHOLDER_HTML = """
-<div class="fd-placeholder" role="status">
-  <div class="fd-placeholder-note"><span class="material-icons" aria-hidden="true">bar_chart</span>
-  The answer will appear here when it's ready<span class="fd-dots" aria-hidden="true"><i></i><i></i><i></i></span></div>
-  <div class="fd-placeholder-bars" aria-hidden="true"><i style="height:90%"></i><i style="height:38%"></i>
-  <i style="height:34%"></i><i style="height:28%"></i><i style="height:24%"></i><i style="height:20%"></i>
-  <i style="height:16%"></i><i style="height:12%"></i></div>
-</div>
-"""
-
-_PLACEHOLDER_CSS = """
-:host { width: 100%; }
-.fd-placeholder { border: 1.5px dashed var(--mui-palette-divider); border-radius: 10px; padding: 14px 16px 16px; }
-.fd-placeholder-note { display: flex; align-items: center; gap: 8px; color: var(--mui-palette-text-secondary);
-  font-size: 0.875rem; }
-.fd-placeholder-note .material-icons { font-size: 18px; padding: 4px; border-radius: 6px;
-  background: var(--mui-palette-action-hover); }
-.fd-dots i { display: inline-block; width: 5px; height: 5px; margin-left: 3px; border-radius: 50%;
-  background: var(--mui-palette-text-secondary); animation: fd-dot 1.2s infinite ease-in-out; }
-.fd-dots i:nth-child(2) { animation-delay: 0.2s; } .fd-dots i:nth-child(3) { animation-delay: 0.4s; }
-@keyframes fd-dot { 0%, 80%, 100% { opacity: 0.3; } 40% { opacity: 1; } }
-.fd-placeholder-bars { display: flex; align-items: flex-end; gap: 14px; height: 130px; margin-top: 14px;
-  border-bottom: 1px solid var(--mui-palette-divider); }
-.fd-placeholder-bars i { flex: 1; border-radius: 3px 3px 0 0; background: var(--mui-palette-action-hover); }
-"""
-
-_SPIN_CSS = """
-:host(.running) .MuiButton-startIcon { animation: fd-spin 1.2s linear infinite; }
-@keyframes fd-spin { to { transform: rotate(360deg); } }
-"""
-
-_HEADER_SX = {
-    "textTransform": "none",
-    "fontWeight": 400,
-    "justifyContent": "flex-start",
-    "color": "text.secondary",
-    "px": 0.5,
-    "minWidth": 0,
-}
-
 
 def _status(call: ToolCallState) -> str:
-    return call.status if call.status in _ICONS else "running"
+    return call.status if call.status in _STATUSES else "running"
 
 
 def _call_time(call: ToolCallState | ModelCallState, now: float | None = None) -> float | None:
@@ -184,7 +85,8 @@ def approval_text(call: ToolCallState) -> str | None:
     return text
 
 
-def _step_html(call: ToolCallState, now: float, live: bool = True) -> str:
+def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) -> dict:
+    """Return what :class:`StepList` shows for the step *call*; *live* while its run runs."""
     text = describe(call)
     status = _status(call)
     if not live and status in ("running", "pending"):
@@ -197,24 +99,22 @@ def _step_html(call: ToolCallState, now: float, live: bool = True) -> str:
         title = f"Tried to {text.running[:1].lower()}{text.running[1:]}"
     else:
         title = text.title
-    icon = _ICONS[status][0]
-    parts = [
-        f'<span class="fd-step-icon {status}" aria-hidden="true">{icon}</span>',
-        f'<div><div class="fd-step-title">{escape(title)}</div>',
-    ]
+    step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "title": title}
     if text.detail:
-        parts.append(f'<div class="fd-step-detail">{escape(text.detail)}</div>')
+        step["detail"] = text.detail
     if status in ("failed", "denied") and call.error:
-        parts.append(f'<div class="fd-step-error">{escape(call.error)}</div>')
+        step["error"] = call.error
     if (decision := approval_text(call)) is not None:
-        parts.append(f'<div class="fd-step-approval {status}">{escape(decision)}</div>')
-    parts.append("</div>")
-    seconds = _call_time(call, now) if live or call.ended_at is not None else None
-    parts.append(f'<span class="fd-step-time">{escape(format_duration(seconds))}</span>')
+        step["approval"] = decision
+    if call.started_at is not None and call.ended_at is not None:
+        step["seconds"] = call.ended_at - call.started_at
+    elif running and call.started_at is not None:
+        step["started"] = call.started_at
     if running and text.sql:
-        parts.append(f'<pre class="fd-step-sql">{escape(text.sql)}</pre>')
-    label = escape(f"{title}. {text.detail}" if text.detail else title, quote=True)
-    return f'<div class="fd-step {status}" role="listitem" aria-label="{label}">{"".join(parts)}</div>'
+        step["sql"] = text.sql
+    if sql_link:
+        step["sql_link"] = True
+    return step
 
 
 def _model_line(call: ModelCallState) -> str:
@@ -225,105 +125,95 @@ def _model_line(call: ModelCallState) -> str:
         parts.append(format_duration(seconds))
     if call.status == "failed":
         parts.append("failed")
-    return f"<div>{escape(' · '.join(parts))}</div>"
+    return " · ".join(parts)
+
+
+def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
+    """Return what :class:`StepList` shows for *notice*.
+
+    A *key* comes back with the notice's actions, so a click on a notice
+    that was replaced since it was drawn is dropped rather than sent to
+    whichever notice now has its place.
+    """
+    actions = []
+    for action in notice.actions:
+        item: dict[str, t.Any] = {
+            "label": action.label,
+            "icon": action.icon or "",
+            "variant": "contained" if action.primary else ("text" if action.quiet else "outlined"),
+        }
+        if action.menu:
+            item["menu"] = [str(entry.get("label", "")) for entry in action.menu]
+        if action.action == "details":
+            item["details"] = True
+        actions.append(item)
+    data = {
+        "severity": notice.severity,
+        "title": notice.title,
+        "text": notice.text,
+        "details": notice.details,
+        "actions": actions,
+    }
+    if key is not None:
+        data["key"] = key
+    return data
 
 
 class Notice(pn.viewable.Viewer):
-    """A notice under an answer: what happened, and what to do about it."""
+    """A notice under an answer: what happened, and what to do about it.
+
+    Under a run it is shown by the run's :class:`WhatIDid`; on its own, e.g.
+    for a failed run, it renders as a :class:`StepList` holding only it.
+    """
 
     def __init__(
-        self, notice: ChatNotice, on_action: t.Callable[[NoticeAction], None] | None = None
+        self, notice: ChatNotice, on_action: t.Callable[[NoticeAction, t.Any], None] | None = None
     ):
         super().__init__()
         self.notice = notice
-        icon, color = (
-            _NOTICE_ICONS.get(notice.severity, "info"),
-            {
-                "info": "primary.main",
-                "warning": "warning.dark",
-                "error": "error.main",
-            }.get(notice.severity, "primary.main"),
-        )
-        self.buttons: list = []
-        for action in notice.actions:
-            if action.menu:
-                button = pmui.MenuButton(
-                    label=action.label,
-                    items=[dict(item) for item in action.menu],
-                    variant="outlined",
-                    size="small",
-                    margin=(0, 8, 0, 0),
-                    sx={"textTransform": "none"},
-                    css_classes=["fd-notice-action"],
-                )
-                button.on_click(lambda item, a=action: on_action and on_action(a, item))
-            else:
-                button = pmui.Button(
-                    label=action.label,
-                    icon=action.icon or None,
-                    variant="contained"
-                    if action.primary
-                    else ("text" if action.quiet else "outlined"),
-                    size="small",
-                    margin=(0, 8, 0, 0),
-                    sx={"textTransform": "none"},
-                    css_classes=["fd-notice-action"],
-                )
-                button.on_click(lambda _event, a=action: on_action and on_action(a, None))
-            self.buttons.append(button)
-        self.details = pn.pane.HTML(
-            f'<pre class="fd-notice-details-text">{escape(notice.details or "")}</pre>',
-            visible=False,
-            margin=(8, 0, 0, 0),
-            sizing_mode="stretch_width",
-            stylesheets=[_DETAILS_CSS],
-            css_classes=["fd-notice-details"],
-        )
-        body = pn.Column(
-            text_typography(
-                notice.title, variant="subtitle2", margin=0, css_classes=["fd-notice-title"]
-            ),
-            *(
-                [
-                    text_typography(
-                        notice.text, variant="body2", margin=0, css_classes=["fd-notice-text"]
-                    )
-                ]
-                if notice.text
-                else []
-            ),
-            *([pn.Row(*self.buttons, margin=(10, 0, 0, 0))] if self.buttons else []),
-            self.details,
-            margin=0,
-            sizing_mode="stretch_width",
-        )
-        self._layout = pn.Row(
-            pmui.Typography(
-                f'<span class="material-icons" aria-hidden="true">{icon}</span>',
-                margin=(0, 12, 0, 0),
-                sx={"color": color, "lineHeight": 1},
-            ),
-            body,
-            margin=(8, 0),
-            sizing_mode="stretch_width",
-            css_classes=["fd-chat-notice", notice.severity],
-            stylesheets=[_NOTICE_CSS],
-        )
+        self._on_action = on_action
+        self._view: StepList | None = None
 
-    def toggle_details(self):
-        self.details.visible = not self.details.visible
+    def act(self, index: t.Any, item: t.Any = None):
+        """Carry out the notice's action at *index*, with the menu *item* picked.
+
+        Both come from the browser: an index that isn't one of the actions, or
+        a menu action without a valid *item*, does nothing.
+        """
+        if not _valid_index(index, len(self.notice.actions)) or self._on_action is None:
+            return
+        action = self.notice.actions[index]
+        picked = None
+        if action.menu:
+            if not _valid_index(item, len(action.menu)):
+                return
+            picked = dict(action.menu[item])
+        self._on_action(action, picked)
 
     def __panel__(self):
         """Render it."""
-        return self._layout
+        if self._view is None:
+            self._view = StepList(notices=[notice_data(self.notice)], show_steps=False)
+            self._view.on_action(self._on_view_action)
+        return self._view
+
+    def _on_view_action(self, kind: str, msg: dict):
+        if kind == "notice" and _valid_index(msg.get("notice"), 1):
+            self.act(msg.get("action"), msg.get("item"))
+
+
+def _valid_index(value: t.Any, length: int) -> bool:
+    return type(value) is int and 0 <= value < length
 
 
 class WhatIDid:
     """The steps of one run as one block: a sentence that opens to a row per step.
 
-    It is the chat's ``step_group`` row. It lists the steps itself, so
-    ``expanded``, whether the chat shows the steps' own messages, stays False
-    and ``open`` says whether the block is open.
+    It is the chat's ``step_group`` row, rendered as one :class:`StepList`
+    with the run's notices and, while it runs, where the answer will land.
+    It lists the steps itself, so ``expanded``, whether the chat shows the
+    steps' own messages, stays False and ``open`` says whether the block is
+    open. Elapsed times count up in the browser.
     """
 
     def __init__(self, chat: AnswerChat, user: str):
@@ -334,102 +224,12 @@ class WhatIDid:
         # Whether the person opened or closed it, which then sticks.
         self._chosen: bool | None = None
         self._watched: set[int] = set()
-        self._tick = None
-        self._show_models = False
-        self.header = pmui.Button(
-            variant="text",
-            size="small",
-            margin=0,
-            sx=_HEADER_SX,
-            css_classes=["fd-what-i-did-summary"],
-            stylesheets=[_SPIN_CSS],
-            on_click=lambda _event: self.toggle(),
-        )
-        self.failed_note = pmui.Typography(
-            "",
-            variant="body2",
-            visible=False,
-            margin=(0, 0, 0, 4),
-            sx={"color": "error.main", "whiteSpace": "nowrap", "alignSelf": "center"},
-            css_classes=["fd-what-i-did-failed"],
-        )
-        self.steps = pn.pane.HTML(
-            "", margin=0, sizing_mode="stretch_width", stylesheets=[_CSS], css_classes=["fd-steps"]
-        )
-        self.sql_links = pn.Row(margin=(0, 0, 0, 32), css_classes=["fd-step-sql-links"])
-        self.model_label = pmui.Typography(
-            "",
-            variant="caption",
-            margin=0,
-            disable_math=True,
-            sx={"color": "text.secondary", "alignSelf": "center"},
-        )
-        self.models_button = pmui.Button(
-            label="Show model calls",
-            variant="text",
-            size="small",
-            margin=0,
-            sx={"textTransform": "none"},
-            css_classes=["fd-show-model-calls"],
-            on_click=lambda _event: self._toggle_models(),
-        )
-        self.trace_button = pmui.Button(
-            label="Open the trace",
-            variant="text",
-            size="small",
-            margin=0,
-            sx={"textTransform": "none"},
-            css_classes=["fd-open-trace"],
-            on_click=lambda _event: self.chat.open_trace(self.run_id),
-        )
-        self.model_calls = pn.pane.HTML(
-            "", margin=0, visible=False, stylesheets=[_CSS], css_classes=["fd-model-call-list"]
-        )
-        self.foot = pn.Row(
-            self.model_label,
-            pn.layout.HSpacer(),
-            self.models_button,
-            self.trace_button,
-            margin=(4, 0, 0, 32),
-            sizing_mode="stretch_width",
-            css_classes=["fd-what-i-did-foot"],
-        )
-        self.body = pn.Column(
-            self.steps,
-            self.sql_links,
-            self.foot,
-            self.model_calls,
-            margin=0,
-            sizing_mode="stretch_width",
-            visible=False,
-        )
-        self.notices = pn.Column(margin=0, sizing_mode="stretch_width", css_classes=["fd-notices"])
-        # Where the answer will land, while it is made.
-        self.placeholder = pn.pane.HTML(
-            _PLACEHOLDER_HTML,
-            margin=(12, 0, 0, 0),
-            sizing_mode="stretch_width",
-            visible=False,
-            stylesheets=[_PLACEHOLDER_CSS],
-            css_classes=["fd-answer-placeholder"],
-        )
         self._notice_keys: list = []
         self.notice_views: list[Notice] = []
-        self.box = pn.Column(
-            pn.Row(self.header, self.failed_note, margin=0),
-            self.body,
-            margin=0,
-            sizing_mode="stretch_width",
-            css_classes=["fd-what-i-did"],
-            stylesheets=[_BOX_CSS],
-        )
-        self.message = chat.step_message(
-            pn.Column(
-                self.box, self.notices, self.placeholder, margin=0, sizing_mode="stretch_width"
-            ),
-            user,
-            css_classes=["fd-what-i-did-message"],
-        )
+        self.view = StepList()
+        self.view.on_toggle(self._on_toggle)
+        self.view.on_action(self._on_action)
+        self.message = chat.step_message(self.view, user, css_classes=["fd-what-i-did-message"])
 
     @property
     def run_id(self) -> str | None:
@@ -444,6 +244,18 @@ class WhatIDid:
     @property
     def model_calls_of(self) -> list[ModelCallState]:
         return [c for c in self.calls if isinstance(c, ModelCallState)]
+
+    @property
+    def _label(self) -> str:
+        """The sentence the block reads with its time as of now, as the browser shows it (for tests)."""
+        summary, _ = self._summary()
+        duration = format_duration(self._seconds(time.time()))
+        return f"{summary} · {duration}" if duration else summary
+
+    @property
+    def _note(self) -> str:
+        """What failed, e.g. "1 failed and was fixed", or "" (for tests)."""
+        return self._summary()[1]
 
     def update(self, calls: list):
         for call in calls:
@@ -461,9 +273,29 @@ class WhatIDid:
         self._sync()
 
     def release(self):
-        self._stop_tick()
+        """Nothing to stop: the elapsed times tick in the browser."""
 
     # ------------------------------------------------------------------
+
+    def _on_toggle(self, opened: bool):
+        self._chosen = opened
+        self._sync()
+
+    def _on_action(self, kind: str, msg: dict):
+        if kind == "trace":
+            self.chat.open_trace(self.run_id)
+        elif kind == "sql" and self.chat.on_show_sql is not None:
+            step = msg.get("step")
+            call = next((c for c in self.tool_calls if c.tool_call_id == step), None)
+            if call is not None:
+                self.chat.on_show_sql(self.run_id, call)
+        elif kind == "notice":
+            index = msg.get("notice")
+            if (
+                _valid_index(index, len(self.notice_views))
+                and msg.get("key") == self._notice_keys[index][0]
+            ):
+                self.notice_views[index].act(msg.get("action"), msg.get("item"))
 
     def _run(self):
         run_id = self.run_id
@@ -476,20 +308,28 @@ class WhatIDid:
     def _failed(self) -> list[ToolCallState]:
         return [c for c in self.tool_calls if c.status in ("failed", "denied")]
 
-    def _summary(self, now: float) -> tuple[str, str]:
-        """Return the sentence the block reads, and the failure note beside it."""
+    def _started(self) -> float | None:
+        run = self._run()
+        if run is not None and run.started_at is not None:
+            return run.started_at
+        starts = [c.started_at for c in self.calls if c.started_at is not None]
+        return min(starts) if starts else None
+
+    def _seconds(self, now: float) -> float | None:
+        run = self._run()
+        if run is not None and run.started_at is not None:
+            end = run.ended_at if run.ended_at is not None and not self._running() else now
+            return end - run.started_at
+        starts = [c.started_at for c in self.calls if c.started_at is not None]
+        ends = [c.ended_at for c in self.calls if c.ended_at is not None]
+        return max(ends) - min(starts) if starts and ends else None
+
+    def _summary(self) -> tuple[str, str]:
+        """Return the sentence the block reads, without its time, and the failure note."""
         run = self._run()
         tools = self.tool_calls
         failed = self._failed()
         running = self._running()
-        if run is not None and run.started_at is not None:
-            end = run.ended_at if run.ended_at is not None and not running else now
-            seconds = end - run.started_at
-        else:
-            starts = [c.started_at for c in self.calls if c.started_at is not None]
-            ends = [c.ended_at for c in self.calls if c.ended_at is not None]
-            seconds = max(ends) - min(starts) if starts and ends else None
-        duration = format_duration(seconds)
         if running:
             n = len(tools)
             parts = ["Working", f"step {n}" if n else "thinking"]
@@ -511,8 +351,6 @@ class WhatIDid:
                 parts = [f"{n} step{'s' * (n != 1)}"]
             if parts:
                 parts[0] = parts[0][:1].upper() + parts[0][1:]
-        if duration:
-            parts.append(duration)
         note = ""
         if failed and not running:
             retried = [c for c in failed if RETRIED in (c.error or "")]
@@ -524,77 +362,43 @@ class WhatIDid:
         return " · ".join(parts), note
 
     def _sync(self):
-        now = time.time()
         running = self._running()
         failed = bool(self._failed())
         expanded = self._chosen if self._chosen is not None else (running or failed)
         self.open = expanded
-        summary, note = self._summary(now)
+        summary, note = self._summary()
         run = self._run()
         status = "running" if running else ("failed" if failed else "success")
         if run is not None and run.status in ("error", "cancelled"):
             status = "stopped"
-        icon, color = _ICONS[status]
-        self.header.param.update(
-            label=summary,
-            icon=icon,
-            end_icon="expand_less" if expanded else "expand_more",
-            sx={**_HEADER_SX, "& .MuiButton-startIcon": {"color": color}},
-            css_classes=["fd-what-i-did-summary", *(["running"] if running else [])],
-            description=f"{summary}{', ' + note if note else ''}, {'collapse' if expanded else 'expand'}",
-        )
-        self.failed_note.param.update(object=f"· {note}" if note else "", visible=bool(note))
-        self.box.css_classes = ["fd-what-i-did", *(["open"] if expanded else [])]
-        self.body.visible = expanded
-        if expanded:
-            rows = "".join(_step_html(c, now, running) for c in self.tool_calls)
-            self.steps.object = f'<div role="list" aria-label="What I did">{rows}</div>'
-            self._sync_sql_links()
-            models = self.model_calls_of
-            names = sorted({c.model for c in models if c.model})
-            calls = f"{len(models)} model call{'s' * (len(models) != 1)}"
-            self.model_label.object = (
-                escape_markdown(" · ".join([*names[:2], calls])) if models else ""
-            )
-            self.models_button.param.update(
-                visible=bool(models),
-                label="Hide model calls" if self._show_models else "Show model calls",
-            )
-            self.trace_button.visible = self.chat.can_trace(self.run_id)
-            self.model_calls.param.update(
-                object="".join(_model_line(c) for c in models),
-                visible=self._show_models and bool(models),
-            )
+        sql = self.chat.on_show_sql is not None
+        models = self.model_calls_of
+        names = sorted({c.model for c in models if c.model})
+        calls = f"{len(models)} model call{'s' * (len(models) != 1)}"
         self._sync_notices()
-        self.placeholder.visible = running
-        if running:
-            self._start_tick()
-        else:
-            self._stop_tick()
-
-    def _sync_sql_links(self):
-        if self.chat.on_show_sql is None:
-            self.sql_links.visible = False
-            return
-        sql = [c for c in self.tool_calls if c.status == "success" and describe(c).sql]
-        if [getattr(b, "_call", None) for b in self.sql_links] == sql:
-            return
-        buttons = []
-        for call in sql:
-            button = pmui.Button(
-                label="SQL on the card",
-                icon="code",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"textTransform": "none"},
-                css_classes=["fd-sql-on-card"],
-            )
-            button._call = call
-            button.on_click(lambda _event, c=call: self.chat.on_show_sql(self.run_id, c))
-            buttons.append(button)
-        self.sql_links[:] = buttons
-        self.sql_links.visible = bool(buttons)
+        self.view.param.update(
+            summary=summary,
+            note=note,
+            status=status,
+            open=expanded,
+            started=self._started() if running else None,
+            seconds=None if running else self._seconds(time.time()),
+            clock=time.time(),
+            steps=[
+                step_data(
+                    c, running, sql_link=sql and c.status == "success" and bool(describe(c).sql)
+                )
+                for c in self.tool_calls
+            ],
+            model_label=" · ".join([*names[:2], calls]) if models else "",
+            model_calls=[_model_line(c) for c in models],
+            trace=self.chat.can_trace(self.run_id),
+            notices=[
+                notice_data(view.notice, key)
+                for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
+            ],
+            placeholder=running,
+        )
 
     def _sync_notices(self):
         run_id, feed = self.run_id, self.chat.notice_feed
@@ -603,35 +407,16 @@ class WhatIDid:
             for c in self.tool_calls
             if (n := notice_for(c, run_id=run_id, feed=feed)) is not None
         ]
-        keys = [(cid, n) for cid, n in found]
-        if keys == self._notice_keys:
+        if found == self._notice_keys:
             return
-        self._notice_keys = keys
+        self._notice_keys = found
         self.notice_views = [
             Notice(
                 n, lambda action, item, run=self.run_id: self.chat.notice_action(action, run, item)
             )
             for _, n in found
         ]
-        self.notices[:] = [view.__panel__() for view in self.notice_views]
         self.chat._sync_scope_notice()
-
-    def _toggle_models(self):
-        self._show_models = not self._show_models
-        self._sync()
-
-    def _start_tick(self):
-        if self._tick is not None:
-            return
-        doc = pn.state.curdoc
-        if doc is None or doc.session_context is None:
-            return
-        self._tick = pn.state.add_periodic_callback(self._sync, period=TICK_MS)
-
-    def _stop_tick(self):
-        if self._tick is not None:
-            self._tick.stop()
-            self._tick = None
 
 
 def _folds_into_what_i_did(item) -> bool:
@@ -939,9 +724,7 @@ class AnswerChat(AgentChat):
 
     def _retry(self, action: NoticeAction, item: MessageState, picked: t.Any = None):
         if action.action == "details":
-            view = self._views.get(id(item))
-            if isinstance(view, Notice):
-                view.toggle_details()
+            # Shown and hidden in the browser.
             return
         question = self._question(item.run_id)
         if not question or self.readonly:

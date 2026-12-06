@@ -327,6 +327,7 @@ class TestFilters:
             "Text/Heading",
             "Models/Model",
             "Models/Row gate",
+            "Tools/Tool",
         }
         gallery.browser._process_events({"accepts": None})
         assert gallery.accepts is None

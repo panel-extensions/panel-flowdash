@@ -591,12 +591,17 @@ class ModelService:
             )
 
     def decision_context(
-        self, node: str | None = None, cost_cap: float | None = None, provider: str | None = None
+        self,
+        node: str | None = None,
+        cost_cap: float | None = None,
+        provider: str | None = None,
+        who: str = "The decision provider",
     ) -> DecisionContext:
         """Return the context a decision run of *node* under *cost_cap* records its model calls in.
 
         A call is counted and audited as one of the node's own; one to a
-        model the app configures is refused once that model is over its limits.
+        model the app configures is refused once that model is over its
+        limits. *who* names what spends in the refusal, e.g. a Tool node's tool.
         """
 
         def record(model: str, usage: t.Any, cost: float | None) -> None:
@@ -627,6 +632,7 @@ class ModelService:
             cost_cap=cost_cap,
             _record=record,
             _limit=limit,
+            _spender=who,
         )
 
     async def ask(

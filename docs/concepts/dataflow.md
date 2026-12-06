@@ -100,6 +100,10 @@ Model nodes are part of the graph, so their answers are cached and only
 asked for again when the inputs change and the node's refresh policy says
 so. They count against the same spend limits as the agent.
 
+**Tool** nodes call one MCP or host-registered tool with arguments typed in
+or wired from upstream, follow the same cache and refresh policy, and can
+wait for approval before each run; see [Tool Nodes](../how-to/tool-nodes.md).
+
 See [Model Nodes](../how-to/model-nodes.md#decisions-and-gates),
 [Scope and sharing](scope-and-sharing.md) and
 [Spend and audit](spend-and-audit.md).
