@@ -26,6 +26,7 @@ nav = [
     {"Add a Project File Section" = "how-to/project-sections.md"},
     {"Node Actions and Provenance" = "how-to/node-actions.md"},
     {"Model Nodes" = "how-to/model-nodes.md"},
+    {"Tool Nodes" = "how-to/tool-nodes.md"},
     {"Embed the Editor" = "how-to/embed-the-editor.md"},
     {"Manage Permissions" = "how-to/manage-permissions.md"},
     {"Enable the AI Agent" = "how-to/enable-the-agent.md"}

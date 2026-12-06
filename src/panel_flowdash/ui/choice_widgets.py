@@ -18,6 +18,9 @@ from panel_flowdash.ui.number_widgets import (
 )
 from panel_flowdash.ui.spec_field import SpecEditor
 
+#: The widget hint of a Tool node's arguments, a form built from its tool's JSON schema.
+ARGUMENTS_WIDGET = "tool_arguments"
+
 if t.TYPE_CHECKING:
     from panel_flowdash.config_choices import Choices
 
@@ -182,7 +185,12 @@ def form_widgets(
     widgets = {}
     for name in names:
         parameter, current = state.param[name], getattr(state, name)
-        if (settings := declared_settings(parameter)) is not None:
+        if widget_hint(parameter) == ARGUMENTS_WIDGET and isinstance(parameter, param.Dict):
+            from panel_flowdash.ui.tool_arguments import ToolArguments
+
+            schema = choices[name].schema if name in choices else None
+            widgets[name] = {"type": ToolArguments, "schema": schema}
+        elif (settings := declared_settings(parameter)) is not None:
             widgets[name] = {
                 "type": SpecEditor,
                 "settings": settings,
