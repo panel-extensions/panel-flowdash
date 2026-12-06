@@ -47,7 +47,7 @@ _EDITING_TOOLS = frozenset(
     {"add_node", "set_config", "connect", "disconnect", "remove_node", "set_transform"}
 )
 
-_ICONS = ("success", "failed", "denied", "running", "pending", "stopped")
+_STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
 
 # Follow-ups stack as turns, a divider above each.
 _FOLLOW_UP_CSS = """
@@ -57,7 +57,7 @@ _FOLLOW_UP_CSS = """
 
 
 def _status(call: ToolCallState) -> str:
-    return call.status if call.status in _ICONS else "running"
+    return call.status if call.status in _STATUSES else "running"
 
 
 def _call_time(call: ToolCallState | ModelCallState, now: float | None = None) -> float | None:
@@ -128,8 +128,13 @@ def _model_line(call: ModelCallState) -> str:
     return " · ".join(parts)
 
 
-def notice_data(notice: ChatNotice) -> dict:
-    """Return what :class:`StepList` shows for *notice*."""
+def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
+    """Return what :class:`StepList` shows for *notice*.
+
+    A *key* comes back with the notice's actions, so a click on a notice
+    that was replaced since it was drawn is dropped rather than sent to
+    whichever notice now has its place.
+    """
     actions = []
     for action in notice.actions:
         item: dict[str, t.Any] = {
@@ -142,13 +147,16 @@ def notice_data(notice: ChatNotice) -> dict:
         if action.action == "details":
             item["details"] = True
         actions.append(item)
-    return {
+    data = {
         "severity": notice.severity,
         "title": notice.title,
         "text": notice.text,
         "details": notice.details,
         "actions": actions,
     }
+    if key is not None:
+        data["key"] = key
+    return data
 
 
 class Notice(pn.viewable.Viewer):
@@ -166,13 +174,19 @@ class Notice(pn.viewable.Viewer):
         self._on_action = on_action
         self._view: StepList | None = None
 
-    def act(self, index: int, item: int | None = None):
-        """Carry out the notice's action at *index*, with the menu *item* picked, if any."""
-        if not 0 <= index < len(self.notice.actions) or self._on_action is None:
+    def act(self, index: t.Any, item: t.Any = None):
+        """Carry out the notice's action at *index*, with the menu *item* picked.
+
+        Both come from the browser: an index that isn't one of the actions, or
+        a menu action without a valid *item*, does nothing.
+        """
+        if not _valid_index(index, len(self.notice.actions)) or self._on_action is None:
             return
         action = self.notice.actions[index]
         picked = None
-        if action.menu and isinstance(item, int) and 0 <= item < len(action.menu):
+        if action.menu:
+            if not _valid_index(item, len(action.menu)):
+                return
             picked = dict(action.menu[item])
         self._on_action(action, picked)
 
@@ -180,15 +194,16 @@ class Notice(pn.viewable.Viewer):
         """Render it."""
         if self._view is None:
             self._view = StepList(notices=[notice_data(self.notice)], show_steps=False)
-            self._view.on_action(
-                lambda _kind, msg: self.act(_index(msg, "action"), msg.get("item"))
-            )
+            self._view.on_action(self._on_view_action)
         return self._view
 
+    def _on_view_action(self, kind: str, msg: dict):
+        if kind == "notice" and _valid_index(msg.get("notice"), 1):
+            self.act(msg.get("action"), msg.get("item"))
 
-def _index(msg: dict, key: str) -> int:
-    value = msg.get(key)
-    return value if isinstance(value, int) else -1
+
+def _valid_index(value: t.Any, length: int) -> bool:
+    return type(value) is int and 0 <= value < length
 
 
 class WhatIDid:
@@ -231,15 +246,15 @@ class WhatIDid:
         return [c for c in self.calls if isinstance(c, ModelCallState)]
 
     @property
-    def label(self) -> str:
-        """The sentence the block reads with its time as of now, as the browser shows it."""
+    def _label(self) -> str:
+        """The sentence the block reads with its time as of now, as the browser shows it (for tests)."""
         summary, _ = self._summary()
         duration = format_duration(self._seconds(time.time()))
         return f"{summary} · {duration}" if duration else summary
 
     @property
-    def note(self) -> str:
-        """What failed, e.g. "1 failed and was fixed", or ""."""
+    def _note(self) -> str:
+        """What failed, e.g. "1 failed and was fixed", or "" (for tests)."""
         return self._summary()[1]
 
     def update(self, calls: list):
@@ -275,9 +290,12 @@ class WhatIDid:
             if call is not None:
                 self.chat.on_show_sql(self.run_id, call)
         elif kind == "notice":
-            index = _index(msg, "notice")
-            if 0 <= index < len(self.notice_views):
-                self.notice_views[index].act(_index(msg, "action"), msg.get("item"))
+            index = msg.get("notice")
+            if (
+                _valid_index(index, len(self.notice_views))
+                and msg.get("key") == self._notice_keys[index][0]
+            ):
+                self.notice_views[index].act(msg.get("action"), msg.get("item"))
 
     def _run(self):
         run_id = self.run_id
@@ -375,7 +393,10 @@ class WhatIDid:
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
             trace=self.chat.can_trace(self.run_id),
-            notices=[notice_data(view.notice) for view in self.notice_views],
+            notices=[
+                notice_data(view.notice, key)
+                for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)
+            ],
             placeholder=running,
         )
 

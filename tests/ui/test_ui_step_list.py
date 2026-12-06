@@ -139,3 +139,59 @@ def test_a_notice_shows_details_in_the_browser_and_sends_its_actions(page):
         ),
         page,
     )
+
+
+def test_text_from_the_model_and_hosts_is_shown_as_text(page):
+    hostile = "<img src=x onerror=window.__pwned=1>"
+    _serve(
+        page,
+        summary=hostile,
+        note=hostile,
+        status="failed",
+        open=True,
+        seconds=2.0,
+        steps=[
+            {
+                "id": "c1",
+                "status": "failed",
+                "title": hostile,
+                "detail": hostile,
+                "error": hostile,
+                "seconds": 1.0,
+            }
+        ],
+        model_label=hostile,
+        model_calls=[hostile],
+        notices=[
+            {
+                "severity": "warning",
+                "title": hostile,
+                "text": hostile,
+                "details": hostile,
+                "actions": [
+                    {"label": "Pick", "variant": "outlined", "menu": [hostile]},
+                    {"label": "Show details", "variant": "text", "details": True},
+                ],
+            }
+        ],
+    )
+    block = page.locator(".fd-what-i-did")
+    expect(block.locator(".fd-step-title")).to_have_text(hostile)
+    expect(block.locator(".fd-step-detail")).to_have_text(hostile)
+    expect(block.locator(".fd-step-error")).to_have_text(hostile)
+    expect(block.locator(".fd-model-label")).to_have_text(hostile)
+    page.get_by_role("button", name="Show model calls").click()
+    expect(block.locator(".fd-model-call-list")).to_have_text(hostile)
+
+    notice = page.locator(".fd-chat-notice")
+    expect(notice.locator(".fd-notice-title")).to_have_text(hostile)
+    expect(notice.locator(".fd-notice-text")).to_have_text(hostile)
+    notice.get_by_role("button", name="Show details").click()
+    expect(notice.locator(".fd-notice-details-text")).to_have_text(hostile)
+    notice.get_by_role("button", name="Pick").click()
+    expect(page.get_by_role("menuitem")).to_have_text(hostile)
+
+    expect(
+        page.locator(".fd-what-i-did img, .fd-chat-notice img, .MuiMenu-paper img")
+    ).to_have_count(0)
+    assert page.evaluate("window.__pwned") is None

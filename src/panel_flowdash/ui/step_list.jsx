@@ -106,9 +106,14 @@ function formatDuration(seconds) {
   return rest ? `${minutes} min ${rest} s` : `${minutes} min`
 }
 
-// The server's time now, ticking in the browser while *active*.
-function useServerNow(clock, active) {
-  const offset = useMemo(() => (clock ? clock - Date.now() / 1000 : 0), [clock])
+// How far the server's clock is ahead of the browser's, in seconds.
+function useOffset(clock) {
+  return useMemo(() => (clock ? clock - Date.now() / 1000 : 0), [clock])
+}
+
+// The server's time now, ticking in the browser while *active*. Only the
+// component that shows a time uses it, so a tick re-renders just that span.
+function useServerNow(offset, active) {
   const [now, setNow] = useState(() => Date.now() / 1000)
   useEffect(() => {
     if (!active) {
@@ -119,6 +124,15 @@ function useServerNow(clock, active) {
     return () => clearInterval(timer)
   }, [active])
   return now + offset
+}
+
+function Elapsed({item, offset, active, className, prefix = "", always = false}) {
+  const now = useServerNow(offset, active && (item.seconds === null || item.seconds === undefined))
+  const text = formatDuration(elapsed(item, now))
+  if (!text && !always) {
+    return null
+  }
+  return <span className={className}>{text ? `${prefix}${text}` : ""}</span>
 }
 
 function elapsed(item, now) {
@@ -148,7 +162,7 @@ function CopyButton({text, label}) {
   )
 }
 
-function Step({step, now, onSql}) {
+function Step({step, offset, active}) {
   const running = step.status === "running" || step.status === "pending"
   const label = step.detail ? `${step.title}. ${step.detail}` : step.title
   return (
@@ -160,7 +174,7 @@ function Step({step, now, onSql}) {
         {step.error ? <div className="fd-step-error">{step.error}</div> : null}
         {step.approval ? <div className={`fd-step-approval ${step.status}`}>{step.approval}</div> : null}
       </div>
-      <span className="fd-step-time fd-time">{formatDuration(elapsed(step, now))}</span>
+      <Elapsed item={step} offset={offset} active={active} className="fd-step-time fd-time" always/>
       {running && step.sql ? (
         <div className="fd-step-sql">
           <pre>{step.sql}</pre>
@@ -266,8 +280,8 @@ export function render({model}) {
   useEffect(() => setShown(open), [open])
 
   const running = status === "running"
-  const now = useServerNow(clock, running)
-  const duration = formatDuration(elapsed({seconds, started}, now))
+  const offset = useOffset(clock)
+  const duration = formatDuration(elapsed({seconds, started}, Date.now() / 1000 + offset))
   const label = duration ? `${summary} · ${duration}` : summary
   const toggle = () => {
     setShown(!shown)
@@ -291,7 +305,7 @@ export function render({model}) {
                 endIcon={<Icon name={shown ? "expand_less" : "expand_more"}/>}
                 onClick={toggle}
               >
-                <span>{summary}{duration ? <span className="fd-time">{` · ${duration}`}</span> : null}</span>
+                <span>{summary}<Elapsed item={{seconds, started}} offset={offset} active={running} className="fd-time" prefix=" · "/></span>
               </Button>
             </Box>
             {note ? <span className="fd-what-i-did-failed">· {note}</span> : null}
@@ -299,12 +313,12 @@ export function render({model}) {
           {shown ? (
             <div className="fd-what-i-did-body">
               <div role="list" aria-label="What I did">
-                {steps.map((step) => <Step key={step.id} step={step} now={now}/>)}
+                {steps.map((step, index) => <Step key={`${index}-${step.id}`} step={step} offset={offset} active={running}/>)}
               </div>
               {sqlSteps.length ? (
                 <div className="fd-step-sql-links">
-                  {sqlSteps.map((step) => (
-                    <span key={step.id} className="fd-sql-on-card">
+                  {sqlSteps.map((step, index) => (
+                    <span key={`${index}-${step.id}`} className="fd-sql-on-card">
                       <Button
                         className="fd-text-button"
                         size="small"
@@ -346,7 +360,7 @@ export function render({model}) {
             <Notice
               key={`${index}-${notice.title}`}
               notice={notice}
-              onAction={(action, item) => model.send_msg({type: "notice", notice: index, action, item})}
+              onAction={(action, item) => model.send_msg({type: "notice", notice: index, ...(notice.key ? {key: notice.key} : {}), action, item})}
             />
           ))}
         </div>

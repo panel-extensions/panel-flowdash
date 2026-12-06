@@ -208,7 +208,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     )
     (group,) = _groups(chat)
     view = group.view
-    assert group.label == "Looked at turbines · drew a chart · 3.6 s"
+    assert group._label == "Looked at turbines · drew a chart · 3.6 s"
     assert (view.summary, view.seconds, view.status) == (
         "Looked at turbines · drew a chart",
         3.6,
@@ -314,7 +314,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     state, chat = _chat(events)
     (group,) = _groups(chat)
     view = group.view
-    assert view.summary == "Working · step 2" and group.label.startswith("Working · step 2 · ")
+    assert view.summary == "Working · step 2" and group._label.startswith("Working · step 2 · ")
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
     assert view.started == 0.0 and view.seconds is None
@@ -333,7 +333,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
         ]
     )
     assert not view.placeholder and not group.open
-    assert group.label == "Looked at turbines · drew a chart · 2.0 s"
+    assert group._label == "Looked at turbines · drew a chart · 2.0 s"
     assert view.started is None and view.seconds == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
@@ -397,7 +397,23 @@ def test_a_step_raises_a_notice_with_actions_handed_to_the_host():
     assert shown["actions"] == [
         {"label": "Add windfarm to this chat", "icon": "", "variant": "outlined"}
     ]
-    group.view._handle_msg({"type": "notice", "notice": 0, "action": 0, "item": None})
+    assert shown["key"] == "c1"
+    group.view._handle_msg({"type": "notice", "notice": 0, "key": "c1", "action": 0, "item": None})
+    assert handled == [("add_to_scope", "r1")]
+
+    for forged in [
+        {"notice": 1, "key": "c1", "action": 0},
+        {"notice": -1, "key": "c1", "action": 0},
+        {"notice": "0", "key": "c1", "action": 0},
+        {"notice": True, "key": "c1", "action": 0},
+        {"notice": 0, "action": 0},
+        {"notice": 0, "key": "c2", "action": 0},
+        {"notice": 0, "key": "c1", "action": 1},
+        {"notice": 0, "key": "c1", "action": -1},
+        {"notice": 0, "key": "c1", "action": "0"},
+        {"notice": 0, "key": "c1", "action": False},
+    ]:
+        group.view._handle_msg({"type": "notice", "item": None, **forged})
     assert handled == [("add_to_scope", "r1")]
 
 
@@ -497,9 +513,24 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     # Show details opens in the browser, without a round trip.
     assert shown["actions"][2]["details"] and "60 s" in shown["details"]
     (group,) = _groups(chat)
-    assert group.label.startswith("Stopped after 1 step") and group.view.status == "stopped"
+    assert group._label.startswith("Stopped after 1 step") and group.view.status == "stopped"
 
-    notice.__panel__()._handle_msg({"type": "notice", "notice": 0, "action": 1, "item": 0})
+    view = notice.__panel__()
+    for forged in [
+        {"notice": 1, "action": 0},
+        {"notice": True, "action": 0},
+        {"notice": 0, "action": 3},
+        {"notice": 0, "action": True},
+        {"notice": 0, "action": 1},
+        {"notice": 0, "action": 1, "item": 1},
+        {"notice": 0, "action": 1, "item": -1},
+        {"notice": 0, "action": 1, "item": "0"},
+        {"notice": 0, "action": 1, "item": False},
+    ]:
+        view._handle_msg({"type": "notice", **forged})
+    assert asked == [] and chat.model_id == "gpt-test"
+
+    view._handle_msg({"type": "notice", "notice": 0, "action": 1, "item": 0})
     assert chat.model_id == "gpt-other"
     chat.model_id = "gpt-test"
     chat._retry(
@@ -545,7 +576,7 @@ def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
         )
     )
     (group,) = _groups(chat)
-    assert group.note == "1 failed"
+    assert group._note == "1 failed"
 
 
 async def test_a_notice_pointing_at_the_scope_highlights_it_until_the_next_question():
