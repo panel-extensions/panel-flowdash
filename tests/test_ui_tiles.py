@@ -496,12 +496,12 @@ class TestWaitingState:
         assert placeholder.visible and not body.visible
         assert placeholder.headline.object == "This tile needs Frame"
         assert "connected component" in placeholder.hint.object
-        assert tile.status is not None and tile.status_label == "Waiting"
+        assert tile.status_color is not None and tile.status_label == "Waiting"
 
         editor.connect(source, "frame", target, "frame")
 
         assert not placeholder.visible and body.visible
-        assert tile.status is None
+        assert tile.status_color is None
 
     def test_registered_message_leads_and_names_the_input(self):
         placeholder = WaitingPlaceholder()
@@ -582,7 +582,7 @@ class TestFailureOverlay:
 
         editor.graph.get_state(src).value = 0
 
-        assert tile.status_label == "Failed" and tile.status is not None
+        assert tile.status_label == "Failed" and tile.status_color is not None
         assert overlay.summary.object.startswith("**Inverse** stopped the data")
         assert "ZeroDivisionError" in overlay.details.object
         assert button.visible
@@ -590,7 +590,7 @@ class TestFailureOverlay:
         assert shown == [dst]
 
         editor.graph.get_state(src).value = 2
-        assert tile.status is None
+        assert tile.status_color is None
 
     @pytest.mark.failures
     def test_editor_action_is_hidden_on_the_canvas(self):
@@ -730,7 +730,7 @@ class TestRestricted:
 
         assert overlay.summary.object == RESTRICTED_TEXT
         assert "fleet_age" not in " ".join(_texts(overlay.objects[1]))
-        assert tile.status is None
+        assert tile.status_color is None
 
         editor.graph.get_state(src).allowed = True
         assert not overlay.objects[1].visible

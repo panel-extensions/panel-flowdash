@@ -16,7 +16,8 @@ const ELLIPSIS = {overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "now
 const ACTION_SX = {color: "text.secondary", flex: "none"}
 
 // Notes are quiet icons with their text as the tooltip, so they take no line of
-// their own; the label stays for screen readers.
+// their own; the label stays for screen readers. The size is tile.py's _NOTE_SIZE,
+// which places the notes of an untitled tile; change both together.
 const NOTE_SX = {
   height: 22,
   width: 22,
@@ -143,7 +144,7 @@ export function render({model, view}) {
   const [label] = model.useState("label")
   const [titled] = model.useState("titled")
   const [chrome] = model.useState("chrome")
-  const [status] = model.useState("status")
+  const [status] = model.useState("status_color")
   const [statusLabel] = model.useState("status_label")
   const [stale] = model.useState("stale")
   const [inspectable] = model.useState("inspectable")

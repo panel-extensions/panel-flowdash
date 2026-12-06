@@ -452,10 +452,10 @@ class TestPendingViews:
         editor.editable = False
         index = [item["instance_id"] for item in editor._tile_items].index(ops.instance_id("sink"))
         tile = editor._tile_grid.objects[index]
-        assert tile.status is None
+        assert tile.status_color is None
 
         ops.set_inputs("slow", {"delay": 0.2})
 
-        assert tile.status is not None and tile.status_label == "Updating"
+        assert tile.status_color is not None and tile.status_label == "Updating"
         assert await ops.settled(2)
-        assert tile.status is None
+        assert tile.status_color is None

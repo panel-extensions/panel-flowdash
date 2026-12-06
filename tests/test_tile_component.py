@@ -27,6 +27,12 @@ def _tile(**params):
 
 def test_messages_from_the_browser_reach_their_callbacks():
     tile, calls = _tile()
+    tile.set_actions(
+        inspect=True,
+        show_in_editor=True,
+        how_made=True,
+        node_actions=[("test.save", "Save", None)],
+    )
 
     tile._handle_msg({"type": "inspect"})
     for action in ("editor", "how_made", "node:test.save"):
@@ -35,6 +41,23 @@ def test_messages_from_the_browser_reach_their_callbacks():
     tile._handle_msg({"type": "unknown"})
 
     assert calls == ["inspect", "editor", "how_made", "node:test.save"]
+
+
+def test_messages_for_actions_the_tile_does_not_offer_are_dropped():
+    tile, calls = _tile()
+    tile.set_actions(inspect=False, show_in_editor=False)
+
+    tile._handle_msg({"type": "inspect"})
+    for action in ("editor", "how_made", "node:test.save", None):
+        tile._handle_msg({"type": "menu", "action": action})
+    tile.set_actions(inspect=True, show_in_editor=True)
+    tile.set_chrome(False)
+    tile._handle_msg({"type": "inspect"})
+    tile._handle_msg({"type": "menu", "action": "editor"})
+    tile._handle_msg({"type": "expand"})
+
+    assert calls == []
+    assert not tile.expanded
 
 
 def test_a_reactive_title_follows_its_expression():
@@ -49,6 +72,20 @@ def test_a_reactive_title_follows_its_expression():
     assert tile.title == "Two"
 
 
+def test_a_bound_function_title_follows_its_dependencies():
+    class Config(param.Parameterized):
+        title = param.String(default="One")
+
+    config = Config()
+    tile = Tile(
+        pn.pane.Markdown("view"), title=param.bind(str.upper, config.param.title), label="x"
+    )
+
+    assert tile.title == "ONE"
+    config.title = "Two"
+    assert tile.title == "TWO"
+
+
 def test_the_chrome_is_data_and_only_the_view_and_a_warning_are_models():
     tile, _ = _tile()
     tile.set_style(framed=True, titled=True)
@@ -58,7 +95,7 @@ def test_the_chrome_is_data_and_only_the_view_and_a_warning_are_models():
     tile.set_actions(inspect=True, show_in_editor=True, how_made=True)
 
     assert [n["kind"] for n in tile.notes] == ["filter", "hint"]
-    assert (tile.status, tile.status_label, tile.stale) == ("error", "Failed", "Not run")
+    assert (tile.status_color, tile.status_label, tile.stale) == ("error", "Failed", "Not run")
     assert [item["action"] for item in tile.menu] == ["editor", "how_made"]
     assert tile.warning is None and tile.dialog is None
 

@@ -38,6 +38,7 @@ VIEW_HEADING_STYLESHEET = (
 _NOTES_TOP = 6
 
 # The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
+# NOTE_SX in tile.jsx draws notes at this size; change both together.
 _NOTE_SIZE = 22
 _NOTE_GAP = 2
 # How much lower an untitled tile's notes sit while the tiles are arranged, below the grid's drag handle.
@@ -212,7 +213,10 @@ def resolve_framed(tile: bool | None, component: bool | None, dashboard: bool) -
 
 
 def status_chip_sx(color: str) -> dict:
-    """Style a small tinted chip with a leading dot, readable in light and dark mode."""
+    """Style a small tinted chip with a leading dot, readable in light and dark mode.
+
+    ``statusSx`` in ``tile.jsx`` draws the same chip; change both together.
+    """
     main = f"var(--mui-palette-{color}-main)"
     return {
         "alignItems": "center",
@@ -292,7 +296,9 @@ class Tile(MaterialUIComponent):
 
     dialog = Child(allow_None=True, doc="The full-screen dialog, made on the first expand.")
 
-    title = param.String(default="", doc="The title, shown when the tile is titled.")
+    title = param.String(
+        default="", allow_None=True, doc="The title, shown when the tile is titled; may be a ref."
+    )
 
     subtitle = param.String(default="")
 
@@ -302,7 +308,9 @@ class Tile(MaterialUIComponent):
 
     chrome = param.Boolean(default=True, doc="Whether the actions show (not while arranging).")
 
-    status = param.String(default=None, allow_None=True, doc="The status chip's color, or None.")
+    status_color = param.String(
+        default=None, allow_None=True, doc="The status chip's color, or None for no chip."
+    )
 
     status_label = param.String(default="")
 
@@ -347,12 +355,7 @@ class Tile(MaterialUIComponent):
         params.setdefault("sizing_mode", "stretch_both")
         params.setdefault("margin", 0)
         params["stylesheets"] = [_TILE_CSS, *params.get("stylesheets", [])]
-        if isinstance(title, param.rx):
-            title.rx.watch(self._on_title)
-            title = title.rx.value
-        super().__init__(
-            object=view, title=str(title or ""), subtitle=subtitle or "", label=label, **params
-        )
+        super().__init__(object=view, title=title, subtitle=subtitle or "", label=label, **params)
         self.view = view
         self.compact = compact
         self._headed = _opens_with_heading(view)
@@ -371,9 +374,6 @@ class Tile(MaterialUIComponent):
         self._filter_notes: tuple = ((), "", "")
         self._sync_menu()
         self._sync_style()
-
-    def _on_title(self, title):
-        self.title = str(title or "")
 
     @property
     def shown(self) -> bool:
@@ -489,12 +489,12 @@ class Tile(MaterialUIComponent):
         if classes != self.css_classes:
             update["css_classes"] = classes
         if status is None:
-            update["status"] = None
+            update["status_color"] = None
         else:
             label, color = _STATUS[status]
             if status == "skipped" and detail:
                 label = detail
-            update.update(status=color, status_label=label)
+            update.update(status_color=color, status_label=label)
         self.param.update(update)
 
     def set_stale(self, stale: str | None):
@@ -659,10 +659,15 @@ class Tile(MaterialUIComponent):
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
             return
+        # Only what the tile offers runs, whatever the browser sends.
         kind = msg.get("type")
-        if kind == "inspect":
+        if not self.chrome:
+            return
+        if kind == "inspect" and self.inspectable:
             self._on_inspect()
         elif kind == "expand":
             self.expand()
         elif kind == "menu":
-            self._on_menu({"action": msg.get("action")})
+            action = msg.get("action")
+            if action in {item["action"] for item in self.menu}:
+                self._on_menu({"action": action})
