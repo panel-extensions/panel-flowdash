@@ -19,12 +19,14 @@ import hashlib
 import logging
 import types
 import typing as t
+import weakref
 from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
 from panel.viewable import Viewer
 
+from panel_flowdash import freshness
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.form import current_app
@@ -68,7 +70,9 @@ SOURCE_COLUMNS = [
     {"key": "status", "label": "Status", "width": "110px", "kind": "chip"},
     {"key": "tables", "label": "Tables", "width": "2fr"},
     {"key": "checked", "label": "Last checked", "width": "120px", "kind": "date"},
+    {"key": "refreshed", "label": "Refreshed", "width": "140px", "kind": "text"},
     {"key": "added_by", "label": "Added by", "width": "1fr"},
+    {"key": "refresh", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "check", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "edit", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "disconnect", "label": "", "width": "40px", "kind": "button", "sortable": False},
@@ -107,6 +111,38 @@ def _tables(tables: t.Sequence[str]) -> dict[str, t.Any]:
     }
 
 
+def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[str, t.Any]:
+    """Return the Refreshed cell of *source*: how long ago, whether stale, and its tables and schedule on hover."""
+    state = freshness.check(source, None, policy)
+    tables = freshness.refreshed_tables(source)
+    when = state.refreshed_at
+    lines = []
+    if policy and policy.stale_after:
+        lines.append(f"Stale after {freshness.duration_text(policy.stale_after)}.")
+    if policy and policy.refresh_every:
+        lines.append(f"Refreshed every {freshness.duration_text(policy.refresh_every)}.")
+    stale_tables = []
+    for table, at in sorted(tables.items()):
+        lines.append(f"{table}: {freshness.age_text(at)}")
+        table_state = freshness.check(source, table, policy)
+        if table_state.stale:
+            stale_tables.append(table)
+    latest = max([w for w in (when, *tables.values()) if w is not None], default=None)
+    if latest is None:
+        return {"text": "Unknown", "muted": True, "title": "\n".join(lines) or None, "sort": 0}
+    stale = state.stale if when is not None else bool(stale_tables)
+    cell: dict[str, t.Any] = {
+        "text": freshness.age_text(latest if when is None else when),
+        "title": "\n".join(lines) or None,
+        "sort": latest.timestamp(),
+    }
+    if stale or stale_tables:
+        cell["badges"] = [{"label": "Stale", "tone": "warning"}]
+        if stale_tables and not stale:
+            cell["secondary"] = ", ".join(stale_tables)
+    return cell
+
+
 def _message(exc: BaseException) -> str:
     if isinstance(exc, SourceError):
         return str(exc)
@@ -140,6 +176,7 @@ class SourcesAdmin(Viewer):
         self._fields: list[FormField] = []
         self._removing: str | None = None
         self._shown: list[str] = []
+        self._refreshing: set[str] = set()
 
         self._alert = pmui.Alert(
             object="",
@@ -180,6 +217,31 @@ class SourcesAdmin(Viewer):
         self.refresh()
         if self._registry is not None:
             pn.state.execute(self.reload)
+            self._follow_refreshes()
+
+    def _follow_refreshes(self) -> None:
+        """Redraw the list when a source is refreshed elsewhere, on a schedule or by the data layer."""
+        doc = pn.state.curdoc
+        if doc is None or doc.session_context is None:
+            return
+        ref = weakref.ref(self)
+
+        def redraw():
+            view = ref()
+            if view is not None:
+                view.refresh()
+
+        def refreshed(source, table):
+            if ref() is None:
+                remove()
+                return
+            try:
+                doc.add_next_tick_callback(redraw)
+            except Exception:
+                remove()
+
+        remove = freshness.add_listener(refreshed)
+        doc.on_session_destroyed(lambda _context: remove())
 
     # ------------------------------------------------------------------
     # Rights, audit and messages
@@ -254,6 +316,9 @@ class SourcesAdmin(Viewer):
     def _can_check(self) -> bool:
         return type(self._registry).check is not SourceRegistry.check
 
+    def _can_refresh(self) -> bool:
+        return type(self._registry).refresh is not SourceRegistry.refresh
+
     def _can_disconnect(self) -> bool:
         return type(self._registry).disconnect is not SourceRegistry.disconnect
 
@@ -267,6 +332,8 @@ class SourcesAdmin(Viewer):
             return
         labels = {k.name: k.label for k in self.kinds()}
         can_check = self.editable and self._can_check()
+        can_refresh = self.editable and self._can_refresh()
+        source_policies = freshness.policies(self.project)
         can_disconnect = self._can_disconnect()
         rows = []
         for source in self.sources():
@@ -285,6 +352,17 @@ class SourcesAdmin(Viewer):
                     "status": {"label": label, "tone": tone, "title": source.message or None},
                     "tables": _tables(source.tables),
                     "checked": {"value": source.checked_at, "text": _when(source.checked_at)},
+                    "refreshed": _refreshed(source.name, source_policies.get(source.name)),
+                    "refresh": (
+                        {
+                            "icon": "refresh",
+                            "action": "refresh",
+                            "title": f"Refresh {source.name} now",
+                            "disabled": source.name in self._refreshing,
+                        }
+                        if can_refresh
+                        else None
+                    ),
                     "added_by": source.added_by or "",
                     "check": (
                         {
@@ -317,6 +395,8 @@ class SourcesAdmin(Viewer):
     def _on_action(self, name: str, action: str) -> None:
         if action == "check":
             pn.state.execute(partial(self.check, name))
+        elif action == "refresh":
+            pn.state.execute(partial(self.refresh_now, name))
         elif action == "edit":
             self.open_dialog(name)
         elif action == "disconnect":
@@ -338,6 +418,29 @@ class SourcesAdmin(Viewer):
             "success" if result.ok else "error", f"{name}: {result.message or 'Connected'}"
         )
         return result
+
+    async def refresh_now(self, name: str) -> bool:
+        """Reload the data of connected source *name* now, through the registry, and redraw the list."""
+        if not self._still_admin():
+            self._notify("error", NOT_ADMIN)
+            return False
+        source = self._source(name)
+        self._refreshing.add(name)
+        self.refresh()
+        try:
+            await freshness.refresh_source(self._registry, name, self._person())
+        except Exception as exc:
+            if not isinstance(exc, SourceError):
+                logger.exception("Refreshing the source %r failed", name)
+            self._audit("refreshed", name, source.kind if source else None, ok=False)
+            self._notify("error", f"{name} could not be refreshed: {_message(exc)}")
+            return False
+        finally:
+            self._refreshing.discard(name)
+            self.refresh()
+        self._audit("refreshed", name, source.kind if source else None)
+        self._notify("success", f"{name} is refreshed.")
+        return True
 
     # ------------------------------------------------------------------
     # The Connect a source dialog

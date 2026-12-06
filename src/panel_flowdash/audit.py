@@ -9,7 +9,7 @@ the model and its tokens), and ``"data_access"`` entries from
 a source: the source and the table, never the rows. ``"review"`` entries are
 a person's verdict on a decision a gate held for review (see
 :mod:`panel_flowdash.gate_nodes`), and ``"source"`` entries an admin testing,
-connecting, editing, checking or disconnecting a source in the admin view's
+connecting, editing, checking, refreshing or disconnecting a source in the admin view's
 Sources section (see :mod:`panel_flowdash.sources`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in

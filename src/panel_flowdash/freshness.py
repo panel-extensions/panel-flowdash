@@ -1,0 +1,480 @@
+"""How fresh the data of each source is, the warnings about stale data, and refreshing a source.
+
+The host's data layer reports each refresh with `record_refresh`, e.g.
+``record_refresh("warehouse")`` after reloading a whole source or
+``record_refresh("warehouse", "orders")`` after one table. FlowDash keeps
+the times in the process and shows them in Admin > Sources. The times are
+not stored: after a restart the data layer should report them again, e.g.
+from the modified time of the files it loads.
+
+The project file's ``freshness:`` section sets, per source, when its data
+counts as stale and how often FlowDash refreshes it::
+
+    freshness:
+      warehouse:
+        stale_after: 6h
+        refresh_every: 1h
+
+Both are off unless set. A duration is a number followed by ``s``, ``m``,
+``h``, ``d`` or ``w``, or a number of seconds. A component says what it
+reads by defining ``__flowdash_reads__(self)``, returning the source names
+or ``(source, table)`` pairs it queries. Every view that reads such a node,
+directly or through others, shows a "Stale data" warning while one of them
+is stale, as it shows a warning `Provenance`, and so do reports and their
+exports.
+
+``refresh_every`` refreshes a source by calling the host registry's
+`~panel_flowdash.sources.SourceRegistry.refresh`, as Admin > Sources does
+with "Refresh now". The schedule runs on the server's event loop, in each
+process that serves the app, from the first session on: with several
+processes or hosts each one refreshes on its own schedule, so turn
+``FlowDashApp.refresh_schedules`` off on all but one, or let the database
+or a job outside the app refresh it and report the time with
+`record_refresh`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import logging
+import re
+import threading
+import typing as t
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass
+
+from panel_flowdash.node_actions import Provenance
+from panel_flowdash.project import ProjectSection, SectionError, register_section
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.project import Project, Section
+    from panel_flowdash.sources import SourceRegistry
+
+logger = logging.getLogger(__name__)
+
+READS_HOOK = "__flowdash_reads__"
+
+SECTION = "freshness"
+
+#: The `Provenance.kind` of the "Stale data" warning.
+STALE_KIND = "stale"
+
+__all__ = [
+    "READS_HOOK",
+    "SECTION",
+    "STALE_KIND",
+    "Freshness",
+    "FreshnessPolicy",
+    "RefreshScheduler",
+    "add_listener",
+    "age_text",
+    "call_reads_hook",
+    "check",
+    "clear_refreshes",
+    "duration_text",
+    "is_stale",
+    "last_refreshed",
+    "parse_duration",
+    "policies",
+    "read_policies",
+    "record_refresh",
+    "refresh_source",
+    "refreshed_tables",
+    "scheduler",
+    "stale_provenance",
+]
+
+_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
+_DURATION = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([smhdw])\s*$")
+
+_LOCK = threading.Lock()
+# (source, table) -> when it was last refreshed; table None for the whole source.
+_REFRESHED: dict[tuple[str, str | None], dt.datetime] = {}
+_LISTENERS: list[Callable[[str, str | None], t.Any]] = []
+
+
+def _utc(when: dt.datetime | str | None) -> dt.datetime:
+    if when is None:
+        return dt.datetime.now(dt.UTC)
+    if isinstance(when, str):
+        when = dt.datetime.fromisoformat(when)
+    return when.astimezone(dt.UTC)
+
+
+def record_refresh(
+    source: str, table: str | None = None, at: dt.datetime | str | None = None
+) -> dt.datetime:
+    """Report that *table* of *source*, or the whole source, was refreshed *at* (now by default).
+
+    Call it from the data layer, from any thread. A naive *at* is taken as
+    the server's local time, as ``datetime.fromtimestamp`` gives it. An older time than the one already recorded is ignored. Returns
+    the time recorded.
+    """
+    when = _utc(at)
+    key = (source, table)
+    with _LOCK:
+        previous = _REFRESHED.get(key)
+        if previous is not None and previous >= when:
+            return previous
+        _REFRESHED[key] = when
+        listeners = list(_LISTENERS)
+    for listener in listeners:
+        try:
+            listener(source, table)
+        except Exception:
+            logger.exception("A freshness listener failed")
+    return when
+
+
+def last_refreshed(source: str, table: str | None = None) -> dt.datetime | None:
+    """Return when *table* of *source* was last refreshed: the later of its own refresh and its source's.
+
+    Without *table*, when the whole source was. None when nothing was recorded.
+    """
+    with _LOCK:
+        times = [_REFRESHED.get((source, None))]
+        if table is not None:
+            times.append(_REFRESHED.get((source, table)))
+    known = [t for t in times if t is not None]
+    return max(known) if known else None
+
+
+def refreshed_tables(source: str) -> dict[str, dt.datetime]:
+    """Return the tables of *source* refreshed on their own, with when each was last refreshed."""
+    with _LOCK:
+        return {table: when for (s, table), when in _REFRESHED.items() if s == source and table}
+
+
+def clear_refreshes(source: str | None = None) -> None:
+    """Forget the recorded refreshes of *source*, or of every source, e.g. when it is disconnected."""
+    with _LOCK:
+        for key in [k for k in _REFRESHED if source is None or k[0] == source]:
+            del _REFRESHED[key]
+
+
+def add_listener(listener: Callable[[str, str | None], t.Any]) -> Callable[[], None]:
+    """Call *listener(source, table)* after each `record_refresh`; returns a function that removes it."""
+    with _LOCK:
+        _LISTENERS.append(listener)
+
+    def remove():
+        with _LOCK:
+            if listener in _LISTENERS:
+                _LISTENERS.remove(listener)
+
+    return remove
+
+
+def parse_duration(value: t.Any) -> dt.timedelta:
+    """Return the duration *value* gives: ``"30m"``, ``"6h"``, ``"1.5d"``, a number of seconds or a timedelta."""
+    if isinstance(value, dt.timedelta):
+        seconds = value.total_seconds()
+    elif isinstance(value, bool):
+        raise ValueError(f"{value!r} is not a duration; write e.g. 30m, 6h or 1d.")
+    elif isinstance(value, (int, float)):
+        seconds = float(value)
+    elif isinstance(value, str) and (match := _DURATION.match(value)):
+        seconds = float(match.group(1)) * _UNITS[match.group(2)]
+    else:
+        raise ValueError(f"{value!r} is not a duration; write e.g. 30m, 6h or 1d.")
+    if seconds <= 0:
+        raise ValueError(f"{value!r} is not a positive duration.")
+    return dt.timedelta(seconds=seconds)
+
+
+def duration_text(duration: dt.timedelta) -> str:
+    """Return *duration* as the project file would write it, e.g. ``6h`` or ``90m``."""
+    seconds = duration.total_seconds()
+    for unit in ("w", "d", "h", "m"):
+        if seconds >= _UNITS[unit] and seconds % _UNITS[unit] == 0:
+            return f"{int(seconds // _UNITS[unit])}{unit}"
+    return f"{int(seconds)}s"
+
+
+def age_text(when: dt.datetime, now: dt.datetime | None = None) -> str:
+    """Return how long ago *when* was, e.g. ``"just now"``, ``"5 min ago"`` or ``"3 days ago"``."""
+    seconds = (_utc(now) - _utc(when)).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    days = int(seconds // 86400)
+    return f"{days} day{'s' if days != 1 else ''} ago"
+
+
+@dataclass(frozen=True)
+class FreshnessPolicy:
+    """When a source's data counts as stale and how often it is refreshed; None is off."""
+
+    stale_after: dt.timedelta | None = None
+    refresh_every: dt.timedelta | None = None
+
+
+@dataclass(frozen=True)
+class Freshness:
+    """How fresh *table* of *source* (or the whole source) is, against its policy."""
+
+    source: str
+    table: str | None
+    refreshed_at: dt.datetime | None
+    stale_after: dt.timedelta | None = None
+    stale: bool = False
+
+    @property
+    def name(self) -> str:
+        """The source, or ``source.table``."""
+        return f"{self.source}.{self.table}" if self.table else self.source
+
+    def text(self, now: dt.datetime | None = None) -> str:
+        """Return a sentence saying when it was refreshed and when it counts as stale."""
+        when = (
+            f"was last refreshed {age_text(self.refreshed_at, now)}"
+            if self.refreshed_at
+            else "has no recorded refresh"
+        )
+        limit = f" (expected within {duration_text(self.stale_after)})" if self.stale_after else ""
+        return f"{self.name} {when}{limit}."
+
+
+def _load(section: Section) -> dict[str, FreshnessPolicy]:
+    value = section.value
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise SectionError("`freshness` maps each source to its stale_after and refresh_every.")
+    loaded = {}
+    for source, spec in value.items():
+        spec = spec or {}
+        if not isinstance(spec, Mapping):
+            raise SectionError(
+                f"Source {source!r} needs a mapping with stale_after and/or refresh_every.",
+                (source,),
+            )
+        unknown = set(spec) - {"stale_after", "refresh_every"}
+        if unknown:
+            raise SectionError(
+                f"Unknown freshness setting {sorted(unknown)[0]!r}; use stale_after or refresh_every.",
+                (source, sorted(unknown)[0]),
+                key=True,
+            )
+        durations = {}
+        for key in ("stale_after", "refresh_every"):
+            if spec.get(key) is None:
+                continue
+            try:
+                durations[key] = parse_duration(spec[key])
+            except ValueError as exc:
+                raise SectionError(str(exc), (source, key)) from None
+        loaded[str(source)] = FreshnessPolicy(**durations)
+    return loaded
+
+
+def _dump(value: Mapping[str, FreshnessPolicy]) -> dict[str, dict[str, str]]:
+    dumped = {}
+    for source, policy in value.items():
+        spec = {}
+        if policy.stale_after:
+            spec["stale_after"] = duration_text(policy.stale_after)
+        if policy.refresh_every:
+            spec["refresh_every"] = duration_text(policy.refresh_every)
+        dumped[source] = spec
+    return dumped
+
+
+FRESHNESS = ProjectSection(
+    SECTION,
+    _load,
+    title="Data freshness",
+    icon="update",
+    description="When each source's data counts as stale and how often it is refreshed.",
+    dump=_dump,
+    group="Data",
+)
+register_section(FRESHNESS)
+
+
+_BROKEN: set[tuple[str | None, str]] = set()
+
+
+def read_policies(project: Project | None) -> dict[str, FreshnessPolicy] | None:
+    """Return the freshness policy of each source the *project* file sets one for; None if the section is broken.
+
+    A broken section is logged once per project file and problem, as this
+    is read on every render of a view.
+    """
+    if project is None:
+        return {}
+    try:
+        return dict(project.get(SECTION) or {})
+    except Exception as exc:
+        key = (project.path, str(exc))
+        with _LOCK:
+            new = key not in _BROKEN
+            _BROKEN.add(key)
+        if new:
+            logger.warning("The project file's freshness section is ignored: %s", exc)
+        return None
+
+
+def policies(project: Project | None) -> dict[str, FreshnessPolicy]:
+    """Return the freshness policy of each source the *project* file sets one for; none if it is broken."""
+    return read_policies(project) or {}
+
+
+def check(
+    source: str,
+    table: str | None = None,
+    policy: FreshnessPolicy | None = None,
+    now: dt.datetime | None = None,
+) -> Freshness:
+    """Return how fresh *table* of *source* is; stale only when *policy* sets ``stale_after``.
+
+    A source with a ``stale_after`` but no recorded refresh is not stale:
+    the data layer may not report refreshes at all.
+    """
+    refreshed = last_refreshed(source, table)
+    limit = policy.stale_after if policy else None
+    stale = bool(limit and refreshed and _utc(now) - refreshed > limit)
+    return Freshness(source, table, refreshed, limit, stale)
+
+
+def call_reads_hook(instance: t.Any) -> list[tuple[str, str | None]]:
+    """Return the ``(source, table)`` pairs ``instance.__flowdash_reads__()`` names; empty without one or if it fails."""
+    hook = getattr(instance, READS_HOOK, None)
+    if hook is None:
+        return []
+    try:
+        reads = hook()
+    except Exception:
+        logger.exception("The reads hook of %s failed", type(instance).__name__)
+        return []
+    pairs = []
+    for read in reads or ():
+        if isinstance(read, str):
+            pairs.append((read, None))
+        elif isinstance(read, (tuple, list)) and len(read) == 2 and isinstance(read[0], str):
+            pairs.append((read[0], read[1] or None))
+        else:
+            logger.warning("The reads hook of %s returned %r", type(instance).__name__, read)
+    return pairs
+
+
+def is_stale(provenance: Provenance) -> bool:
+    """Whether *provenance* is the "Stale data" warning of `stale_provenance`."""
+    return provenance.kind == STALE_KIND and provenance.warning
+
+
+def stale_provenance(
+    stale: Iterable[Freshness], now: dt.datetime | None = None
+) -> Provenance | None:
+    """Return the warning a view shows about the *stale* data it reads, or None if there is none."""
+    stale = [f for f in stale if f.stale]
+    if not stale:
+        return None
+    detail = " ".join(f.text(now) for f in stale)
+    return Provenance("Stale data", detail, kind=STALE_KIND, icon="update", level="warning")
+
+
+async def refresh_source(registry: SourceRegistry, name: str, person: str | None = None) -> None:
+    """Refresh source *name* through *registry* and record the time, unless a refresh of it is running.
+
+    The registry's ``refresh`` may record the time itself, with
+    `record_refresh`, e.g. when the data's own time is known; otherwise the
+    time the refresh finished is recorded. Raises what ``refresh`` raises.
+    """
+    from panel_flowdash.sources import SourceError, call
+
+    with _LOCK:
+        if name in _RUNNING:
+            raise SourceError(f"{name} is already being refreshed.")
+        _RUNNING.add(name)
+    try:
+        before = _snapshot(name)
+        await call(registry.refresh, name, person)
+        if _snapshot(name) == before:
+            record_refresh(name)
+    finally:
+        with _LOCK:
+            _RUNNING.discard(name)
+
+
+_RUNNING: set[str] = set()
+
+
+def _snapshot(source: str) -> dict[tuple[str, str | None], dt.datetime]:
+    with _LOCK:
+        return {key: when for key, when in _REFRESHED.items() if key[0] == source}
+
+
+class RefreshScheduler:
+    """Refreshes each source with a ``refresh_every`` through a registry, on the event loop it starts on.
+
+    One per process, see `scheduler`, refreshing through the registry it
+    was last given. `update` starts, changes and stops the schedules to
+    match the policies; a source refreshed recently, by hand or by the data
+    layer, waits a full period from then.
+    """
+
+    def __init__(self, registry: SourceRegistry | None = None):
+        self.registry = registry
+        self._tasks: dict[str, tuple[dt.timedelta, asyncio.Task]] = {}
+
+    @property
+    def scheduled(self) -> dict[str, dt.timedelta]:
+        """The sources refreshed on a schedule, with their periods."""
+        return {name: period for name, (period, task) in self._tasks.items() if not task.done()}
+
+    def update(self, source_policies: Mapping[str, FreshnessPolicy]) -> None:
+        """Schedule the refreshes *source_policies* ask for on the running event loop, and stop the others."""
+        wanted = {n: p.refresh_every for n, p in source_policies.items() if p.refresh_every}
+        for name, (period, task) in list(self._tasks.items()):
+            if wanted.get(name) != period or task.done():
+                task.cancel()
+                del self._tasks[name]
+        for name, period in wanted.items():
+            if name not in self._tasks:
+                task = asyncio.get_running_loop().create_task(self._run(name, period))
+                self._tasks[name] = (period, task)
+
+    def stop(self) -> None:
+        """Stop every schedule."""
+        for _period, task in self._tasks.values():
+            task.cancel()
+        self._tasks.clear()
+
+    async def _run(self, name: str, period: dt.timedelta) -> None:
+        while True:
+            last = last_refreshed(name)
+            wait = period.total_seconds()
+            if last is not None:
+                wait = max(0.0, (last + period - dt.datetime.now(dt.UTC)).total_seconds())
+            await asyncio.sleep(wait)
+            if (last := last_refreshed(name)) and dt.datetime.now(dt.UTC) - last < period:
+                continue
+            if self.registry is None:
+                continue
+            try:
+                await refresh_source(self.registry, name)
+                logger.info("Refreshed the source %r on its schedule.", name)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("The scheduled refresh of the source %r failed", name)
+                await asyncio.sleep(period.total_seconds())
+
+
+_SCHEDULER = RefreshScheduler()
+
+
+def scheduler(registry: SourceRegistry | None = None) -> RefreshScheduler:
+    """Return the process's `RefreshScheduler`, refreshing through *registry* from now on if given.
+
+    An app that builds its registry for each session hands the scheduler
+    the newest one; the schedules keep running, one per source.
+    """
+    if registry is not None:
+        _SCHEDULER.registry = registry
+    return _SCHEDULER

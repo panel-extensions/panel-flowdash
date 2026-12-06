@@ -148,7 +148,10 @@ class SourceRegistry:
     `kinds` and `sources` are required; `disconnect` should be implemented
     for the admin view to offer it. `used_by` names what uses a source (its
     dashboards, say) so disconnecting can warn; `check` tests a connected
-    source again with its stored credentials.
+    source again with its stored credentials. `refresh` reloads a source's
+    data, for "Refresh now" and the ``refresh_every`` schedules of
+    `panel_flowdash.freshness`; report when data was refreshed with
+    `panel_flowdash.freshness.record_refresh`.
 
     The admin view reads `kinds` and `sources` in a worker thread when it
     opens and after each action, but they should still be cheap: report the
@@ -179,6 +182,16 @@ class SourceRegistry:
     def check(self, name: str) -> t.Any:
         """Test source *name* again with its stored credentials and return a `SourceCheck`."""
         raise SourceError("This app cannot check a connected source again.")
+
+    def refresh(self, name: str, person: str | None = None) -> t.Any:
+        """Reload the data of source *name* now; raise `SourceError` when it cannot be.
+
+        It may be async; a plain function runs in a worker thread. *person*
+        is the admin who asked, or None for a scheduled refresh. Unless it
+        calls `panel_flowdash.freshness.record_refresh` itself, the time it
+        finishes is recorded as the source's refresh.
+        """
+        raise SourceError("This app cannot refresh sources.")
 
     def kind(self, name: str) -> SourceKind | None:
         """Return the kind called *name*, or None."""
