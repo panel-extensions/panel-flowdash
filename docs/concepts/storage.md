@@ -30,8 +30,8 @@ has:
 - `AssetStore`, the default, keeps everything in one SQLite database.
 - `JSONFolderAssetStore` writes one JSON file per dashboard, plus a
   `.history` folder, which suits dashboards kept in version control.
-  Several folders can be layered, for example a read-only team folder under
-  each person's own.
+  `read_only=True` opens a folder without writing to it, for example a team
+  folder checked out from version control.
 - `MemoryAssetStore` keeps nothing, for notebooks and tests.
 
 Whatever the store, a save checks the asset's revision, so two sessions
@@ -43,17 +43,19 @@ See [Persist Dashboards](../how-to/persist-dashboards.md).
 
 Several server processes on one machine, forked by `--num-procs` or started
 behind a sticky-session proxy, can share the project directory and its
-SQLite store. Each process opens its own database connections, SQLite's
-write-ahead log lets them read while one writes, the ledger is updated
-under a file lock, so a spend limit counts every process's requests, and
-every process appends to the same audit log. Some project file sections, notably the models, limits and theme,
+SQLite store. Each process opens its own database connections, and
+SQLite's write-ahead log lets them read while one writes. The ledger is
+updated under a file lock, so a spend limit counts every process's
+requests. The audit log is only locked within one process, so processes
+appending to the same `audit.jsonl` at the same moment can interleave their
+lines. Some project file sections, notably the models, limits and theme,
 are read once per process, so restart the processes after changing them.
 
 ## Several hosts
 
-SQLite and the file locks rely on one machine's file system: never put
-`assets.db`, `usage.json` or `audit.jsonl` on a network share or share them
-between machines. FlowDash has no server-database store, so spreading a
+SQLite and the ledger's file lock rely on one machine's file system: never
+put `assets.db`, `usage.json` or `audit.jsonl` on a network share or share
+them between machines. FlowDash has no server-database store, so spreading a
 project over several machines means implementing `BaseAssetStore` on a shared
 database, or using `JSONFolderAssetStore` on a shared file system with
 working locks. The ledger and the audit log remain files in each host's

@@ -74,6 +74,10 @@ under **Chats**. "What I did" under each answer lists the agent's steps, and
 a failed step says whether it was fixed. A chat's data chips set its scope,
 the data the agent is told to work with.
 
+Wind Energy Explorer doesn't turn this on. To follow this step and the
+next on it, add `home = "explore"` to `examples/wind_energy/__init__.py` and
+serve the project again.
+
 See [Ask on the homepage](../how-to/serve-project.md#ask-on-the-homepage),
 [The chat page](../how-to/serve-project.md#the-chat-page) and
 [Scope and sharing](../concepts/scope-and-sharing.md).

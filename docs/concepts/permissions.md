@@ -25,7 +25,7 @@ See [How identity is resolved](../how-to/manage-permissions.md#how-identity-is-r
 
 Pages, components and dashboards carry the same four rule fields:
 `allow_users`, `allow_groups`, `deny_users` and `deny_groups`. A deny always
-wins, even over the owner. Then the owner of a dashboard and the people it
+wins when opening a resource, even over the owner. Then the owner of a dashboard and the people it
 is shared with for editing get in, then the allow rules must match if there
 are any. A resource with no rules at all falls back to the project's
 `default_allow`: open to everyone (the default), or private until shared.

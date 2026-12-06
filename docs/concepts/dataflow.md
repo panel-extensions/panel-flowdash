@@ -104,12 +104,13 @@ See [Model Nodes](../how-to/model-nodes.md#decisions-and-gates),
 [Scope and sharing](scope-and-sharing.md) and
 [Spend and audit](spend-and-audit.md).
 
-## Tools are not nodes
+## The agent's tools
 
 The agent's tools, including the tools of MCP servers, act on the graph
 from outside: they add nodes, change config and connect ports, the same
-edits a person makes by hand. A tool call is a step of a request, recorded
-in the request's turn, not a node that runs whenever its inputs change. See
+edits a person makes by hand. Each of the agent's tool calls is a step of a
+request, recorded in the request's turn, rather than something that runs
+again whenever the graph's inputs change. See
 [The agent and its limits](agent.md).
 
 ## Groups

@@ -27,8 +27,8 @@ Each model in the project file's `ai` section can have:
 
 - `monthly_limit`: US dollars per calendar month (UTC), for everyone together;
 - `person_limit`: US dollars per month for each signed-in person;
-- `fallback`: a model to use once either limit is reached. Without one, or
-  when the fallback is over its own limits too, the request is refused with
+- `fallback`: a model to use once either limit is reached, which can have a
+  fallback of its own. When the chain runs out, the request is refused with
   a message saying so.
 
 A limit is checked before a request starts, and the cost is only known when
@@ -70,6 +70,7 @@ See [Audit log](../how-to/enable-the-agent.md#audit-log).
 
 Both are files in the project directory: `.flowdash/usage.json` for the
 ledger and `.flowdash/audit.jsonl` for the log. Processes on one host that
-share the directory update both under file locks, so limits count every
-process's requests. An app with no project directory or project file keeps
+share the directory update the ledger under a file lock, so limits count
+every process's requests; the audit log is only locked within each process.
+An app with no project directory or project file keeps
 the audit log in memory until it stops. See [Storage](storage.md).
