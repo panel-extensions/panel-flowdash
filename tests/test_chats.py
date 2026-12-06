@@ -28,10 +28,9 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.json_store import JSONFolderAssetStore
-from panel_flowdash.sidebar import SidebarAction
 from panel_flowdash.ui.chat_page import READING_WIDTH
-from panel_flowdash.ui.chats import CHATS_SECTION_ID, ChatList
-from panel_flowdash.ui.launcher import parse_dashboard_file
+from panel_flowdash.ui.chats import CHATS_SECTION_ID
+from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from tests.test_admin_components_dashboards import ME, _app, _section, sections  # noqa: F401
 from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
 from tests.test_navigation import FakeLocation, _create_project
@@ -256,7 +255,7 @@ class TestApp:
         keys = [item["key"] for item in chats_app._shell.rail_items()]
         assert CHATS_SECTION_ID in keys
 
-    async def test_the_section_lists_own_chats_newest_first_and_no_dashboards(self, chats_app):
+    async def test_the_chats_page_is_browse_with_own_chats_newest_first(self, chats_app):
         app = chats_app
         store = app.store
         older = store.create_asset(app._user_id, "Older", kind=CHAT_KIND)
@@ -265,20 +264,28 @@ class TestApp:
                 "UPDATE assets SET updated_at = datetime('now', '-2 hours') WHERE asset_id = ?",
                 (older.asset_id,),
             )
-        newer = store.create_asset(app._user_id, "Newer", kind=CHAT_KIND)
+        store.create_asset(app._user_id, "Newer", kind=CHAT_KIND)
         store.create_asset(app._user_id, "Fleet")
         store.create_asset("someone-else", "Theirs", kind=CHAT_KIND)
-        section = next(s for s in app.sections if s.id == CHATS_SECTION_ID)
-        items = section.items(app._sidebar_context(section))
-        assert [(i.title, i.url) for i in items] == [
-            ("Newer", f"{ASSET_ROUTE_PREFIX}{newer.asset_id}"),
-            ("Older", f"{ASSET_ROUTE_PREFIX}{older.asset_id}"),
-        ]
-        assert [i.subtitle for i in items] == ["just now", "2 hours ago"]
-        assert section.new_action == SidebarAction("All chats", "/chats", icon="list")
+        page = app._chats_page()
+        assert isinstance(page, Launcher)
+        assert page.kind == CHAT_KIND and page.fixed_kind
+        assert [m.title for m in page.assets] == ["Newer", "Older"]
+        assert page._owner_menu not in list(page._layout[0])
         dashboards = next(s for s in app.sections if s.id == "dashboards")
         titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
         assert titles == ["Fleet"]
+
+    async def test_clicking_chats_in_the_rail_opens_the_chats_page(self, chats_app):
+        app = chats_app
+        app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        app._shell.refresh(CHATS_SECTION_ID)
+        item = next(i for i in app._shell.rail_items() if i["key"] == CHATS_SECTION_ID)
+        assert item["path"] == "/chats" and "items" not in item
+
+    async def test_a_path_below_the_chats_page_is_not_found(self, chats_app):
+        page = chats_app._chats_page("nowhere")
+        assert not isinstance(page, Launcher)
 
     async def test_a_chat_opens_on_explore_and_cannot_be_shared(self, chats_app):
         app = chats_app
@@ -307,25 +314,25 @@ class TestApp:
         store.create_asset(app._user_id, "Fleet")
         chat = store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
         page = app._chats_page()
-        assert [c.asset_id for c in page.chats] == [chat.asset_id]
-        (item,) = page._list.items
-        assert [a["action"] for a in item["actions"]] == ["rename", "delete"]
+        assert [m.asset_id for m in page.assets] == [chat.asset_id]
+        actions = {item["label"]: item for item in page._menus[chat.asset_id].items if item}
+        assert {"Rename", "Delete"} <= set(actions)
 
-        page._on_rename(item)
+        page._dispatch(chat.asset_id, "Q", actions["Rename"])
         assert app._dialog.open and app._dialog.title == "Rename chat"
         # A chat may share a dashboard's name.
         app._dialog_name_input.value = "Fleet"
         assert app._dialog_valid()
         app._on_dialog_confirm(None)
         assert store._load_any(chat.asset_id).title == "Fleet"
-        assert page._list.items[0]["label"] == "Fleet"
+        assert [m.title for m in page.assets] == ["Fleet"]
 
-        page._on_delete(page._list.items[0])
+        page._dispatch(chat.asset_id, "Fleet", actions["Delete"])
         assert app._dialog_confirm_button.label == "Delete chat"
         app._dialog_delete_input.value = "Fleet"
         app._on_dialog_confirm(None)
         assert store._load_any(chat.asset_id) is None
-        assert page.chats == [] and page._empty.visible
+        assert page.assets == []
 
     async def test_dashboard_dialogs_are_unchanged(self, chats_app):
         app = chats_app
@@ -359,9 +366,18 @@ class TestAdmin:
         assert store._load_any(chat.asset_id).permission == before
 
 
-def test_chat_list_is_empty_without_chats(chats_app):
-    page = ChatList(chats_app)
-    assert page.chats == [] and page._empty.visible
+def test_the_chats_page_is_empty_without_chats(chats_app):
+    page = chats_app._chats_page()
+    assert page.assets == []
+    assert any("flowdash-launcher-empty" in o.css_classes for o in page._layout)
+
+
+def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
+    chats_app.store.create_asset(chats_app._user_id, "Sales")
+    page = chats_app._chats_page()
+    (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
+    assert empty[1].object == "Your chats show up here."
+    assert list(empty[2]) == []
 
 
 class TestChatPage:

@@ -12,7 +12,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
-from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.chat_page import OUTLINE_BREAKPOINT, READING_WIDTH
 
 from ..test_agent_tools import scripted
 from .test_ui_shell import _serve_app
@@ -168,6 +168,25 @@ def test_a_follow_up_stacks_as_a_turn_and_the_outline_lists_the_answers(page):
     expect(outline.get_by_text("In this chat")).to_be_visible()
     expect(outline.get_by_text("note_1", exact=True)).to_be_visible()
     expect(outline.get_by_text("note_2", exact=True)).to_be_visible()
+
+    # The outline sits beside the reading column, clear of it.
+    column = page.locator(".fd-what-i-did").first.bounding_box()
+    composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
+    left = outline.bounding_box()["x"]
+    assert column["x"] + column["width"] <= left
+    assert composer["x"] + composer["width"] <= left
+
+
+@pytest.mark.parametrize("width", [1280, OUTLINE_BREAKPOINT - 1])
+def test_below_the_outline_breakpoint_the_column_keeps_its_width(page, width):
+    explore, apps = _serve_chat(page, _per_question_agent(), width=width)
+    _ask(page, explore, apps, "Write me a note")
+    _ask(page, explore, apps, "And another one")
+    expect(page.locator(".fd-follow-up", has_text="And another one")).to_be_visible()
+    expect(page.locator(".fd-chat-outline")).to_be_hidden()
+    column = page.locator(".fd-what-i-did").first.bounding_box()
+    assert column["width"] > READING_WIDTH - 40
+    assert column["x"] + column["width"] <= width
 
 
 def test_a_failed_run_offers_retry_and_says_nothing_changed(page):

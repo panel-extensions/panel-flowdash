@@ -26,7 +26,6 @@ from panel_flowdash.app import (
 )
 from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
-    HOME_PREFERENCE,
     SCOPE_SETTING,
     chat_scope,
     chat_title,
@@ -36,8 +35,9 @@ from panel_flowdash.home import (
     set_chat_scope,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, ChatsToReread, HomePage
+from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, HomePage
 from panel_flowdash.ui.launcher import Launcher
+from panel_flowdash.ui.source_chip import SourceChip, source_label
 from tests.test_agent_tools import _app
 from tests.test_navigation import FakeLocation
 
@@ -56,7 +56,7 @@ def no_model(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def ledger(monkeypatch):
-    """A ledger of each test's own, so a Home choice made in one test is not another's."""
+    """A ledger of each test's own, so a preference set in one test is not another's."""
     ledger = UsageLedger()
     monkeypatch.setattr(FlowDashApp, "_usage_ledger", lambda self: ledger)
     return ledger
@@ -121,6 +121,10 @@ def _served_doc():
     return doc
 
 
+def _chip_labels(landing):
+    return [getattr(o, "label", None) or o.objects[0].label for o in landing._chip_row.objects]
+
+
 def _texts(landing):
     return [suggestion.text for suggestion in landing.suggestions]
 
@@ -175,6 +179,12 @@ class TestChips:
         assert chip.detail == "2 tables"
         assert chip.to_dict() == {"id": "a", "label": "turbines", "detail": "2 tables"}
         assert DataChip.coerce({"id": "b", "detail": " "}).detail is None
+
+    def test_a_chip_may_carry_a_description(self):
+        (chip,) = read_chips([{"id": "a", "label": "cells", "description": "One row per cell"}])
+        assert chip.description == "One row per cell"
+        assert chip.to_dict()["description"] == "One row per cell"
+        assert DataChip.coerce({"id": "b", "description": " "}).description is None
 
     def test_a_data_action_needs_a_label_and_an_action(self):
         assert DataAction("Add a file", "/upload").icon == "add"
@@ -267,7 +277,9 @@ class TestRoutes:
         app = _app(store, monkeypatch)
         assert app._home_content("/") is app._build_launcher()
 
-    async def test_explore_home_shows_the_switch(self, store, monkeypatch, location):
+    async def test_explore_home_shows_ask_and_browse_stays_at_its_route(
+        self, store, monkeypatch, location
+    ):
         app = _home_app(store, monkeypatch)
         home = app._home_content("/")
         assert isinstance(home, HomePage)
@@ -275,34 +287,37 @@ class TestRoutes:
         assert isinstance(app._home_content("/browse"), Launcher)
 
 
-class TestSwitch:
-    async def test_ask_is_the_default_and_browse_shows_the_launcher(
-        self, store, monkeypatch, location
-    ):
+class TestHome:
+    async def test_home_is_the_ask_landing_with_no_switch(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "ask"
-        assert isinstance(home.ask, AskLanding)
-        assert home._body.objects == [home.ask.__panel__()]
-        home.switch.value = "browse"
-        assert home.choice == "browse"
-        assert home._body.objects == [app._launcher.__panel__()]
+        assert home.asking and isinstance(home.ask, AskLanding)
+        assert home._layout.objects == [home.ask.__panel__()]
+        assert app._launcher is None
+        assert not hasattr(home, "switch")
 
-    async def test_the_choice_is_remembered_per_person(self, store, monkeypatch, location, ledger):
+    async def test_an_earlier_browse_preference_is_ignored(
+        self, store, monkeypatch, location, ledger
+    ):
+        ledger.set_preference("alice", "home", "browse")
+        home = HomePage(_home_app(store, monkeypatch))
+        assert home.asking and isinstance(home.ask, AskLanding)
+
+    async def test_the_rail_lists_home_and_browse_apart(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
-        HomePage(app).switch.value = "browse"
-        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
-        assert HomePage(_home_app(store, monkeypatch)).choice == "browse"
-        other = _home_app(store, monkeypatch, user="bob")
-        assert HomePage(other).choice == "ask"
+        app._shell.refresh()
+        items = {item["key"]: item for item in app._shell.rail_items()}
+        assert items["home"]["path"] == "/"
+        assert items["dashboards"]["path"] == "/browse"
+        assert items[CHATS_SECTION_ID]["path"] == "/chats"
 
     def test_a_visit_keeps_the_preferences(self, tmp_path):
         ledger = UsageLedger(tmp_path / "usage.json")
-        ledger.set_preference("alice", HOME_PREFERENCE, "browse")
+        ledger.set_preference("alice", "rail", False)
         ledger.see("alice", ["staff"])
-        assert ledger.preference("alice", HOME_PREFERENCE) == "browse"
+        assert ledger.preference("alice", "rail") is False
         assert ledger.people()["alice"]["groups"] == ["staff"]
-        assert ledger.preference("bob", HOME_PREFERENCE, "ask") == "ask"
+        assert ledger.preference("bob", "rail", True) is True
 
 
 class TestLanding:
@@ -325,12 +340,17 @@ class TestLanding:
         landing = AskLanding(app)
         assert seen == ["alice"]
         assert [c.label for c in landing.chips] == ["turbines", "sites", "prices"]
-        labels = [getattr(o, "label", None) or o.object for o in landing._chip_row.objects]
-        assert labels == ["Wind", "turbines", "sites", "prices", "Add a file"]
-        app.data_chips = lambda _i: [CHIPS[0], CHIPS[2], DataChip("x:y", "farms", "Wind")]
+        assert _chip_labels(landing) == ["Wind · 2 tables", "prices", "Add a file"]
+        app.data_chips = lambda _i: [
+            CHIPS[0],
+            CHIPS[2],
+            DataChip("x:y", "farms", "Wind"),
+            DataChip("x:z", "z", "Solo", description="Only one"),
+        ]
         landing.load_chips()
-        labels = [getattr(o, "label", None) or o.object for o in landing._chip_row.objects]
-        assert labels == ["Wind", "turbines", "farms", "prices", "Add a file"]
+        assert _chip_labels(landing) == ["Wind · 2 tables", "prices", "z", "Add a file"]
+        assert landing._chip_widgets["x:z"].description == "Solo · Only one"
+        assert [c.id for c in landing.sources["Wind"].chips] == ["duckdb:turbines", "x:y"]
 
     async def test_picking_chips_asks_for_suggestions_again(self, store, monkeypatch, location):
         asked = []
@@ -342,12 +362,22 @@ class TestLanding:
         app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
         landing = AskLanding(app)
         assert _texts(landing) == ["About everything?"]
-        landing.toggle("duckdb:sites")
-        assert _texts(landing) == ["About sites?"]
-        assert landing._chip_widgets["duckdb:sites"].variant == "filled"
-        landing.toggle("duckdb:sites")
-        assert asked == [[], ["duckdb:sites"], []]
-        assert landing._chip_widgets["duckdb:sites"].variant == "outlined"
+        landing.toggle("csv:prices")
+        assert _texts(landing) == ["About prices?"]
+        assert landing._chip_widgets["csv:prices"].variant == "filled"
+        assert landing.sources["Wind"].chip.variant == "outlined"
+        landing.toggle("duckdb:turbines")
+        assert _texts(landing) == ["About turbines, prices?"]
+        landing.toggle("csv:prices")
+        landing.toggle("duckdb:turbines")
+        assert asked == [
+            [],
+            ["csv:prices"],
+            ["duckdb:turbines", "csv:prices"],
+            ["duckdb:turbines"],
+            [],
+        ]
+        assert landing._chip_widgets["csv:prices"].variant == "outlined"
 
     async def test_an_async_suggestion_hook_is_awaited(self, store, monkeypatch, location):
         async def suggest(chips):
@@ -377,7 +407,7 @@ class TestLanding:
         landing = AskLanding(app)
         await _settle()
         assert landing._suggesting_note.visible
-        landing.toggle("duckdb:sites")
+        landing.pick(["duckdb:sites"])
         await _settle()
         assert cancelled == [()]
         released[()].set()
@@ -398,7 +428,7 @@ class TestLanding:
         app = _home_app(store, monkeypatch, data_chips=lambda _i: CHIPS, suggest_questions=suggest)
         landing = AskLanding(app)
         await _settle()
-        landing.toggle("csv:prices")
+        landing.pick(["csv:prices"])
         await _settle()
         first, newest = futures[-2:]
         newest.set_result(["About prices?"])
@@ -428,11 +458,11 @@ class TestLanding:
         assert _texts(landing) == ["About everything?"]
         try:
             for _ in range(SUGGEST_THREADS):
-                landing.toggle("duckdb:sites")
+                landing.pick(["duckdb:sites"])
                 await _settle()
-                landing.toggle("duckdb:sites")
+                landing.pick(c.id for c in landing.chips)
                 await _settle()
-            landing.toggle("duckdb:sites")
+            landing.pick(["duckdb:sites"])
             await _settle()
             assert landing._suggestion_list.styles == {"opacity": "0.6"}
             # Hung hooks hold only the landing's own threads, not the loop's executor.
@@ -458,7 +488,7 @@ class TestLanding:
         landing = AskLanding(app)
         await _settle()
         assert _texts(landing) == ["What data is there?"]
-        landing.toggle("duckdb:sites")
+        landing.pick(["duckdb:sites"])
         assert landing._suggestion_list.styles == {"opacity": "0.6"}
         await _settle()
         assert _texts(landing) == ["What data is there?"]
@@ -486,13 +516,18 @@ class TestLanding:
         assert "Fleet" not in labels and "Theirs" not in labels
 
     async def test_chips_and_the_picker_sit_in_the_composer(self, store, monkeypatch, location):
-        chips = [{"id": "t", "label": "turbines", "detail": "2 tables"}]
+        chips = [
+            {"id": "t", "label": "turbines", "detail": "2 tables"},
+            {"id": "w", "label": "windfarm", "detail": "1 table"},
+        ]
         app = _home_app(store, monkeypatch, data_chips=lambda _i: chips)
         landing = AskLanding(app)
         assert landing.composer.footer_objects[0] is landing._chip_row
-        assert [w.label for w in landing._chip_row.objects] == ["turbines · 2 tables"]
+        assert _chip_labels(landing) == ["turbines · 2 tables", "windfarm · 1 table"]
+        assert landing._chip_widgets["w"].icon == "table_chart"
         landing.toggle("t")
         assert landing._chip_widgets["t"].icon == "check"
+        assert landing._chip_widgets["w"].icon == "table_chart"
 
     async def test_suggestions_show_the_columns_they_use(self, store, monkeypatch, location):
         def suggest(_chips):
@@ -577,41 +612,163 @@ def _no_model_home(store, monkeypatch, admin=False, **params):
     return app
 
 
+LUAD = [
+    DataChip(f"luad:{name}", name, "luad", detail=f"{i} rows", description=f"About {name}")
+    for i, name in enumerate(
+        "cells cluster_markers clusters genes samples patients pathways mutations "
+        "expression spatial qc_metrics".split(),
+        start=1,
+    )
+]
+ATLAS = [DataChip(f"atlas:{name}", name, "atlas") for name in ("a", "b", "c")]
+
+
+def _source_item(source: SourceChip, label: str) -> dict:
+    return next(i for i in source.menu.items if isinstance(i, dict) and i["label"] == label)
+
+
+class TestSourceChips:
+    def test_the_label_counts_the_tables_picked(self):
+        assert source_label("luad", 11, 11) == "luad · 11 tables"
+        assert source_label("luad", 3, 11) == "luad · 3 of 11 tables"
+        assert source_label("solo", 1, 1) == "solo · 1 table"
+
+    async def test_one_chip_per_source_with_everything_picked(self, store, monkeypatch, location):
+        app = _home_app(store, monkeypatch, data_chips=lambda _i: [*LUAD, *ATLAS])
+        landing = AskLanding(app)
+        assert _chip_labels(landing) == ["luad · 11 tables", "atlas · 3 tables"]
+        assert landing.selected == [c.id for c in [*LUAD, *ATLAS]]
+        assert landing.scope == [] and not landing.narrowed
+        luad = landing.sources["luad"]
+        assert luad.chip.variant == "outlined" and luad.chip.icon == "storage"
+        cells = _source_item(luad, "cells")
+        assert (cells["secondary"], cells["tooltip"], cells["icon"]) == (
+            "1 rows",
+            "About cells",
+            "check_box",
+        )
+        assert _source_item(luad, "All tables")["icon"] == "check_box"
+
+    async def test_picking_three_of_eleven_narrows_the_scope(self, store, monkeypatch, location):
+        asked = []
+        app = _home_app(
+            store,
+            monkeypatch,
+            data_chips=lambda _i: [*LUAD, *ATLAS],
+            suggest_questions=lambda chips: asked.append([c.id for c in chips]) or [],
+        )
+        landing = AskLanding(app)
+        luad = landing.sources["luad"]
+        luad._on_item(_source_item(luad, "All tables"))
+        assert luad.chip.label == "luad · 0 of 11 tables"
+        assert _source_item(luad, "All tables")["icon"] == "check_box_outline_blank"
+        for name in ("cells", "genes", "samples"):
+            luad._on_item(_source_item(luad, name))
+        assert luad.chip.label == "luad · 3 of 11 tables"
+        assert (luad.chip.variant, luad.chip.icon) == ("filled", "check")
+        assert _source_item(luad, "All tables")["icon"] == "indeterminate_check_box"
+        assert _source_item(luad, "clusters")["icon"] == "check_box_outline_blank"
+        expected = ["luad:cells", "luad:genes", "luad:samples", "atlas:a", "atlas:b", "atlas:c"]
+        assert [c.id for c in landing.scope] == expected
+        assert asked[-1] == expected
+        assert landing.sources["atlas"].chip.variant == "filled"
+        luad._on_item(_source_item(luad, "All tables"))
+        assert luad.chip.label == "luad · 11 tables"
+        assert landing.scope == [] and asked[-1] == []
+
+    async def test_a_narrowed_scope_is_what_the_chat_keeps(self, store, monkeypatch, location):
+        app = _home_app(
+            store, monkeypatch, explore_agent=_answering([]), data_chips=lambda _i: [*LUAD, *ATLAS]
+        )
+        landing = AskLanding(app)
+        atlas = landing.sources["atlas"]
+        atlas._on_item(_source_item(atlas, "All tables"))
+        luad = landing.sources["luad"]
+        luad._on_item(_source_item(luad, "genes"))
+        assert landing.ask("Which genes?")
+        (chat,) = store.list_assets("alice", CHAT_KIND)
+        assert chat_scope(store._load_any(chat.asset_id)) == [
+            chip for chip in LUAD if chip.label != "genes"
+        ]
+
+    async def test_nothing_picked_asks_about_everything(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: ATLAS))
+        landing.pick([])
+        assert landing.scope == [] and not landing.narrowed
+        atlas = landing.sources["atlas"]
+        assert atlas.chip.label == "atlas · 3 tables"
+        assert atlas.chip.variant == "outlined"
+        hint = atlas.menu.items[0]
+        assert hint["label"] == "None picked: asking about all of the data" and hint["disabled"]
+        atlas._on_item(_source_item(atlas, "b"))
+        assert atlas.chip.label == "atlas · 1 of 3 tables"
+        assert atlas.menu.items[0]["label"] == "All tables"
+
+    async def test_many_tables_get_a_search(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: [*LUAD, *ATLAS]))
+        luad, atlas = landing.sources["luad"], landing.sources["atlas"]
+        assert luad.search.visible and not atlas.search.visible
+        luad.search.value = "clu"
+        tables = [i["label"] for i in luad.menu.items[2:]]
+        assert tables == ["cluster_markers", "clusters"]
+        luad.query = "about gene"
+        assert [i["label"] for i in luad.menu.items[2:]] == ["genes"]
+
+    async def test_all_matching_tables_only_acts_on_the_search(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: [*LUAD, *ATLAS]))
+        luad = landing.sources["luad"]
+        luad._on_item(_source_item(luad, "All tables"))
+        luad.query = "clu"
+        luad._on_item(_source_item(luad, "All matching tables"))
+        assert luad.picked == ["luad:cluster_markers", "luad:clusters"]
+        assert luad.chip.label == "luad · 2 of 11 tables"
+        assert _source_item(luad, "All matching tables")["icon"] == "check_box"
+
+    async def test_closing_the_popover_clears_the_search(self, store, monkeypatch, location):
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: LUAD))
+        luad = landing.sources["luad"]
+        luad.popup.open = True
+        luad.search.value = "clu"
+        luad.popup.open = False
+        assert luad.query == "" and len(luad.menu.items) == 2 + len(LUAD)
+
+    async def test_reloading_keeps_a_narrowed_scope(self, store, monkeypatch, location):
+        chips = [*ATLAS]
+        landing = AskLanding(_home_app(store, monkeypatch, data_chips=lambda _i: list(chips)))
+        chips.append(DataChip("atlas:d", "d", "atlas"))
+        landing.load_chips()
+        assert landing.sources["atlas"].chip.label == "atlas · 4 tables"
+        landing.pick(["atlas:b", "atlas:c", "atlas:d"])
+        chips.append(DataChip("atlas:e", "e", "atlas"))
+        landing.load_chips()
+        assert landing.sources["atlas"].chip.label == "atlas · 3 of 5 tables"
+        assert [c.id for c in landing.scope] == ["atlas:b", "atlas:c", "atlas:d"]
+
+
 class TestNoModel:
-    async def test_a_person_with_no_chats_gets_browse_and_no_switch(
-        self, store, monkeypatch, location, ledger
-    ):
-        ledger.set_preference("alice", HOME_PREFERENCE, "ask")
+    async def test_home_opens_browse_without_chat_features(self, store, monkeypatch, location):
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "browse" and not home.switch.visible
-        assert home.ask is None and home.reread is None
-        assert home._body.objects == [app._launcher.__panel__()]
+        assert not home.asking and home.ask is None and home.setup is None
+        assert home._layout.objects == [app._launcher.__panel__()]
         assert not app._chats_offered()
 
-    async def test_earlier_chats_are_listed_to_reread(self, store, monkeypatch, location):
+    async def test_earlier_chats_stay_readable_under_chats(self, store, monkeypatch, location):
         store.create_asset("alice", "Which manufacturers built the most turbines?", kind=CHAT_KIND)
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "browse" and home.switch.visible
+        assert home._layout.objects == [app._launcher.__panel__()]
         assert app._chats_offered()
-        home.switch.value = "ask"
-        assert isinstance(home.reread, ChatsToReread) and home.ask is None
-        assert home._body.objects == [home.reread.__panel__()]
-        labels = [item["label"] for item in home.reread._list.items]
-        assert labels == ["Which manufacturers built the most turbines?"]
-        assert home.reread._chats.visible and not home.reread._setup.visible
+        titles = [m.title for m in app._chats_page().assets]
+        assert titles == ["Which manufacturers built the most turbines?"]
 
-    async def test_an_admin_with_no_chats_gets_set_up_a_model(self, store, monkeypatch, location):
+    async def test_an_admin_gets_set_up_a_model_above_browse(self, store, monkeypatch, location):
         app = _no_model_home(store, monkeypatch, admin=True)
         shown = []
         monkeypatch.setattr(app, "_show_admin_section", shown.append)
         home = HomePage(app)
-        assert home.choice == "browse" and home.switch.visible
-        home.switch.value = "ask"
-        reread = home.reread
-        assert reread._setup.visible and not reread._chats.visible
-        button = reread._setup.objects[-1]
+        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
+        button = home.setup.objects[-1]
         button.clicks += 1
         assert shown == ["ai"]
 
@@ -619,35 +776,19 @@ class TestNoModel:
         monkeypatch.setattr("panel_flowdash.app.is_admin", lambda *args: True)
         app = _home_app(store, monkeypatch)
         home = HomePage(app)
-        assert home.choice == "ask" and isinstance(home.ask, AskLanding)
+        assert home.asking and isinstance(home.ask, AskLanding)
         feed = app._editor.explore_feed
         runner = feed.runner
-        built = []
-        launcher = app._build_launcher
-        monkeypatch.setattr(app, "_build_launcher", lambda: built.append(1) or launcher())
 
         feed.runner = None
         home.refresh()
-        assert home.choice == "browse" and home.ask is None and home.switch.value == "browse"
-        assert home.switch.visible and len(built) == 1
-        home.switch.value = "ask"
-        assert isinstance(home.reread, ChatsToReread)
-        assert home._body.objects == [home.reread.__panel__()]
+        assert not home.asking and home.ask is None
+        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
 
         feed.runner = runner
         home.refresh()
-        assert home.choice == "ask" and home.reread is None
-        assert isinstance(home.ask, AskLanding)
-        assert home._body.objects == [home.ask.__panel__()]
-
-    async def test_deleting_the_last_chat_takes_ask_away(self, store, monkeypatch, location):
-        chat = store.create_asset("alice", "Earlier", kind=CHAT_KIND)
-        app = _no_model_home(store, monkeypatch)
-        home = HomePage(app)
-        home.switch.value = "ask"
-        store.delete_asset("alice", chat.asset_id)
-        home.refresh()
-        assert home.choice == "browse" and not home.switch.visible
+        assert home.asking and isinstance(home.ask, AskLanding)
+        assert home._layout.objects == [home.ask.__panel__()]
 
 
 class TestAsking:
@@ -662,7 +803,7 @@ class TestAsking:
             data_chips=lambda _i: CHIPS,
         )
         landing = AskLanding(app)
-        landing.toggle("duckdb:turbines")
+        landing.pick(["duckdb:turbines"])
         assert landing.ask("  How many turbines are there?  ")
         (chat,) = store.list_assets("alice", CHAT_KIND)
         assert chat.title == "How many turbines are there?"

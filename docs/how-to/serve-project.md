@@ -140,13 +140,11 @@ breadcrumb open. `/dashboards` shows it too, so older links keep working.
 ## Ask on the homepage
 
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
-homepage a place to ask about the project's data. A switch at the top reads
-**Ask | Browse**: Ask shows a composer holding the data as chips and the
-Explore view's model picker, suggested questions as cards, the person's recent
-chats and a "Your data" card, and Browse shows the launcher, which stays at `/browse`. The choice each person
-made last is remembered in the project's usage ledger, so someone who mostly
-browses lands on Browse. Without a project directory the choice is kept only
-while the server runs. `home="explore"` turns on [chats](#sidebar-sections).
+homepage a place to ask about the project's data. Home shows a composer
+holding the data as chips and the Explore view's model picker, suggested
+questions as cards, the person's recent chats and a "Your data" card. Browse,
+the launcher, is its own rail destination at `/browse`, so Home and Browse are
+never the same page. `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
 at `/asset/<id>`, where the question is asked. Three hooks fill the page; without
@@ -178,10 +176,14 @@ add_data = DataAction("Add a file", open_upload)
 ```
 
 `data_chips` is called with the session's `Identity` and returns
-`DataChip`s or mappings with `id`, `label`, an optional `group` and an
-optional `detail` shown after the label (e.g. "2 tables"); chips of a group are
-shown together. `suggest_questions` is called with the chips picked (empty when
-none is, which means all of the data) whenever they change, and returns a few
+`DataChip`s or mappings with `id`, `label`, an optional `group`, an
+optional `detail` shown after the label (e.g. "72,357 rows") and an optional
+`description` shown on hover. The chips of a group, e.g. a source's tables,
+share one chip ("luad · 11 tables") that opens a list of them to pick from; a
+chip alone in its group is shown as is. All of the data is picked at first, and
+narrowing it down picks some chips ("luad · 3 of 11 tables").
+`suggest_questions` is called with the chips picked (empty while all of them
+are, which means all of the data) whenever they change, and returns a few
 questions, or an awaitable of them. A question is a string, or a mapping (or a
 `Suggestion`) with its `text`, the `columns` it uses, shown below it, and an
 optional Material `icon`. An `async` hook is awaited on
@@ -201,10 +203,9 @@ up the page; the card appears once the hook answers, and is left out if it
 fails or returns None. The card is left out at phone width.
 
 Without a model there is nothing to ask with, so Home shows no composer, chips
-or suggestions and opens on Browse. The Ask tab stays only for someone with
-earlier chats, listing them to reread, and for admins, with a **Set up a
-model** button that opens Admin › AI. Anyone else sees no Ask tab, and Chats
-leaves the rail.
+or suggestions and opens on Browse. Admins also get a **Set up a model** card
+above it that opens Admin › AI. Earlier chats stay readable under Chats; for
+someone with no chats who is not an admin, Chats leaves the rail.
 
 The chips picked when asking are stored on the chat (in its settings, under
 `data_scope`) as the chat's scope. The default Explore agent is told the scope,
@@ -213,7 +214,7 @@ a host whose tools reach the data does that.
 
 ### The chat page
 
-A chat reads as one document: a column 820 pixels wide, centred, with the
+A chat reads as one document: a column 960 pixels wide, centred, with the
 composer pinned at its foot. Above it, the chat's own bar has its title
 (the pencil renames it), how many answers it has and when it was last asked,
 **Make a dashboard** and a menu with Rename, what was made from the chat and
@@ -364,7 +365,7 @@ missing or set to `None` keeps its default.
 | `store` | `BaseAssetStore` | Where dashboards are kept, see [Custom dashboard store](#custom-dashboard-store). Conflicts with `--db-path`. |
 | `add_data` | `DataAction` | The Ask homepage's "add data" action, see [Ask on the homepage](#ask-on-the-homepage). |
 | `breakpoints` | `list` | Responsive breakpoints of the tile grid. Default `[768, 1200]`. |
-| `chats` | `bool` | List each person's chats in the rail and at `/chats`, see [Sidebar sections](#sidebar-sections). |
+| `chats` | `bool` | Add a Chats rail destination that opens each person's chats at `/chats`, see [Sidebar sections](#sidebar-sections). |
 | `component_libraries` | `list` | Installed libraries whose components the editor offers, see [Components from an installed library](register-components.md#components-from-an-installed-library). `--component-library` adds to it. |
 | `configure_layout` | callable | Per-page sidebar and contextbar hook, see [Page-aware sidebar and contextbar](#page-aware-sidebar-and-contextbar). |
 | `controls_position` | `str` | Where `sidebar=True` components go: `"top"` (default) in a row above the tiles or `"left"` in a collapsible panel, see [Layout & sizing](layout-and-sizing.md#controls). Dashboards can override it in their settings. |
@@ -751,17 +752,18 @@ or `static` (or that contain a `static/` segment), as Bokeh/Panel reserves
 those endpoints and cannot reload them directly.
 
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Browse. It lists the signed-in person's chats, newest first
-with when each last changed, and links to `/chats`, which lists them with
-Rename and Delete. A chat opens at `/asset/<id>` on the Explore view. Chats are
+Home and before Browse. Clicking it opens `/chats`: Browse with only the
+signed-in person's chats, each card showing its latest question, a glimpse of
+its latest answer, the data it is scoped to, how many answers it keeps and
+when it last changed, with Rename and Delete in its menu. A chat opens at `/asset/<id>` on the Explore view. Chats are
 private to their owner and never shared, see
 [Chats](persist-dashboards.md#chats). The section is off by default, so plain
 FlowDash shows no Chats entry.
 
 A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
-in the rail. It lists the [reports](persist-dashboards.md#reports) the person
-may open, by title, offers New report, and `/reports` shows Browse with only
-reports listed. A report opens at `/asset/<id>` on the report editor.
+in the rail. Clicking it opens `/reports`, Browse with only the
+[reports](persist-dashboards.md#reports) the person may open, where New makes
+one. A report opens at `/asset/<id>` on the report editor.
 
 Browse lists every asset the person may open, dashboards, reports and (with
 chats on) their chats, with a kind filter showing how many there are of each,
