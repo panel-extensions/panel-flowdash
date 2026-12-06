@@ -482,8 +482,6 @@ class Project:
         if problems:
             raise ProjectError(problems)
 
-    _load_all = load_all
-
 
 def _problem(
     message: str, source: str | None, line: int | None, column: int | None, path: Sequence

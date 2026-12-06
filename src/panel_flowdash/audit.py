@@ -8,7 +8,9 @@ the model and its tokens), and ``"data_access"`` entries from
 :func:`record_data_access`, which a component calls for each query it runs on
 a source: the source and the table, never the rows. ``"review"`` entries are
 a person's verdict on a decision a gate held for review (see
-:mod:`panel_flowdash.gate_nodes`).
+:mod:`panel_flowdash.gate_nodes`), and ``"source"`` entries an admin testing,
+connecting, editing, checking or disconnecting a source in the admin view's
+Sources section (see :mod:`panel_flowdash.sources`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
@@ -56,6 +58,7 @@ KINDS = {
     "model_call": "Model call",
     "data_access": "Data access",
     "review": "Review",
+    "source": "Source",
 }
 
 #: The columns of an exported log, in order.

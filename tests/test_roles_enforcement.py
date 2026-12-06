@@ -271,5 +271,5 @@ async def test_sharing_chip_matches_access_for_every_dialog_combination(location
         )
         app.auth_config = AuthConfig(default_allow=default_allow)
         expected = _expected_chip(model.permission, default_allow)
-        chip = launcher._sharing_chip(model)
-        assert f">{expected}<" in chip, (bob, group, everyone, default_allow, chip)
+        chip = launcher._sharing(model)[1]
+        assert chip == expected, (bob, group, everyone, default_allow, chip)

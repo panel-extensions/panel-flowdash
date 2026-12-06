@@ -765,6 +765,6 @@ class TestAgentSessionDynamicHooksAndApprovals:
         assert [ts.config.name for ts in session._mcp_toolsets("assistant")] == ["assist_only"]
         assert session._mcp_toolsets("explore") == []
 
-        policy = session._approval_policy()
+        policy = session.approval_policy()
         assert policy.requires_approval("mcp_assist_only__list_items", {}) is False
         assert policy.requires_approval("mcp_assist_only__delete_item", {}) is True

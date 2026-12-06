@@ -19,6 +19,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
+from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
     admin_entry,
@@ -167,12 +168,12 @@ ACCESS_DENIED_ROUTE = "/access-denied"
 COMPONENTS_ROUTE = "/components"
 #: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
 ASSET_ROUTE_PREFIX = "/asset/"
-#: The route assets had before; its links redirect to ``/asset/<id>``.
+#: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
 DASH_ROUTE_PREFIX = "/dash/"
 #: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
 #: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
 LAUNCHER_ROUTE = "/browse"
-#: Older routes of the launcher, which still show it so existing links keep working.
+#: Older routes of the launcher, which still show it until 0.2.0 so existing links keep working.
 LAUNCHER_ALIASES = ("/dashboards",)
 #: Every route that shows the launcher.
 LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
@@ -486,6 +487,16 @@ class FlowDashApp(Viewer):
         None keeps it in the project's ``.flowdash/audit.jsonl``, or in memory
         without a project directory or project file. A callable should be
         defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
+    )
+
+    source_registry = param.Parameter(
+        default=None,
+        doc="""
+        The data sources an admin may connect from the admin view, a
+        `panel_flowdash.sources.SourceRegistry` the host app provides: its
+        kinds of source, each with a form, a test and a connect, and the
+        sources it connected. With one, Admin lists a Sources section;
+        None hides it, as panel-flowdash ships no database drivers.""",
     )
 
     decision_provider = param.Callable(
@@ -2362,6 +2373,19 @@ class FlowDashApp(Viewer):
         editor.param.watch(self._on_editor_retitled, "retitled")
         return editor
 
+    @param.depends("admin_hidden_sections", "admin_section_redirects", watch=True, on_init=True)
+    def _check_admin_section_names(self):
+        for name in OLD_SECTION_NAMES.keys() & {
+            *self.admin_hidden_sections,
+            *self.admin_section_redirects,
+        }:
+            warn_deprecated(
+                f"The admin section name {name!r} in admin_hidden_sections or "
+                "admin_section_redirects",
+                repr(OLD_SECTION_NAMES[name]),
+                category=FutureWarning,
+            )
+
     @param.depends("agent_models", watch=True, on_init=True)
     def _check_agent_models(self):
         if self.agent_models:
@@ -3275,8 +3299,15 @@ class FlowDashApp(Viewer):
             return
         pathname = pn.state.location.pathname
         if pathname.startswith(DASH_ROUTE_PREFIX):
+            warn_deprecated(
+                f"The {DASH_ROUTE_PREFIX}<id> route",
+                f"{ASSET_ROUTE_PREFIX}<id>",
+                category=FutureWarning,
+            )
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
             pn.state.location.param.update(pathname=pathname)
+        elif pathname in LAUNCHER_ALIASES:
+            warn_deprecated(f"The {pathname} route", LAUNCHER_ROUTE, category=FutureWarning)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
@@ -3352,6 +3383,12 @@ class FlowDashApp(Viewer):
             # Redirects match exact /admin/<section> paths (with trailing slash stripped).
             section = pathname[len(ADMIN_ROUTE) :].strip("/")
             redirect = self.admin_section_redirects.get(section)
+            if section in OLD_SECTION_NAMES:
+                warn_deprecated(
+                    f"The {ADMIN_ROUTE}/{section} route",
+                    f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}",
+                    category=FutureWarning,
+                )
             if redirect is None and section in OLD_SECTION_NAMES:
                 redirect = self.admin_section_redirects.get(OLD_SECTION_NAMES[section])
                 redirect = redirect or f"{ADMIN_ROUTE}/{OLD_SECTION_NAMES[section]}"
