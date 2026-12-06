@@ -50,6 +50,9 @@ example project, and links to the guides below for the details.
 
 The [Concepts](concepts/index.md) pages explain what FlowDash stores, how
 values move through the node graph, what the agent may do and who may do what.
+If you are evaluating FlowDash for your organisation, the [Trust](trust/index.md)
+pages cover data handling, the security model, the audit log, sizing and the
+upgrade policy.
 
 ## How-to guides
 
