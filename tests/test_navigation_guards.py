@@ -23,7 +23,9 @@ async def app(tmp_path):
         await instance._ensure_components_loaded()
         # Navigations run the page load synchronously, so the tests can await it.
         instance._loads = []
-        instance._load_page_layout = lambda: instance._loads.append(pn.state.location.pathname)
+        instance._load_navigated_page = lambda request: instance._loads.append(
+            pn.state.location.pathname
+        )
         yield instance
     finally:
         pn.state._location = previous

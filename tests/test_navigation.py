@@ -1271,3 +1271,53 @@ class TestOverlay:
             await asyncio.sleep(0.05)
             assert _shows_progress(app)
             assert app.overlay in list(app._page.main)
+
+
+def _covered(app):
+    return "& .main-content::after" in app._page.sx
+
+
+async def _until_uncovered(app):
+    async with asyncio.timeout(5):
+        while _covered(app):
+            await asyncio.sleep(0.01)
+
+
+class TestNavigationCover:
+    """The page being left is covered until the page navigated to has loaded."""
+
+    async def test_the_page_is_covered_until_the_next_one_loads(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        assert not _covered(app)
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        assert _covered(app)
+
+        gate.release.set()
+        await _until_uncovered(app)
+        assert app._current_dashboard.asset_id == slow.asset_id
+
+    async def test_a_newer_navigation_uncovers_the_page_without_waiting_for_a_stale_one(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        app._navigate_to(LAUNCHER_ROUTE)
+        await _until_uncovered(app)
+        gate.release.set()
+        assert not _covered(app)
+
+    async def test_a_failed_load_still_uncovers_the_page(self, app, monkeypatch):
+        async def fail():
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._pending_navigation = 1
+        app._sync_page_sx()
+        assert _covered(app)
+        with pytest.raises(RuntimeError):
+            await app._load_navigated_page(1)
+        assert not _covered(app)

@@ -116,3 +116,4 @@ can do from code.
 - [Register Components](how-to/register-components.md) for the full decorator API
 - [Define Ports](how-to/define-ports.md) for typed ports and Viewer introspection
 - [Wire the Dataflow](how-to/wire-dataflow.md) for validation rules and runtime error handling
+- [Learning paths](paths/index.md) for a guided tour by role: analyst, builder, admin or developer

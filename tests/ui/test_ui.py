@@ -824,7 +824,8 @@ def test_refresh_period_set_in_the_settings_form_persists(page):
     dialog.get_by_role("button", name="Save settings").click()
     # Nothing else was unsaved, so saving the settings saves the dashboard.
     wait_until(lambda: store.load_asset("alice", "live").settings["refresh_period"] == 15, page)
-    assert not editors[-1].dirty
+    # The store has the save before the session marks the editor clean.
+    wait_until(lambda: not editors[-1].dirty, page)
 
     page.reload()
     wait_until(lambda: len(editors) == 2, page)

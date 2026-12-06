@@ -143,6 +143,9 @@ def _sized(obj, width: str):
 class Table(pn.viewable.Viewer):
     """A table of Panel components in an outlined box, with a header row and an optional footer.
 
+    fd's own tables use :class:`panel_flowdash.ui.data_table.DataTable`, which
+    holds its rows as data; this one stays for the tables built on it elsewhere.
+
     *columns* pairs each title (text, or a component such as a select-all
     checkbox) with its width: ``"64px"`` or a share of what is left,
     ``"2fr"``. Each row is a sequence of components, one per column.

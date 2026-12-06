@@ -22,10 +22,11 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import DRAWER_SX, Table, caption, cell, chip, esc, lock
+from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import dump_components, load_components
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
+from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import ROLE_FILTERS, GalleryEntry, gallery_entry, usage_index
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
@@ -38,14 +39,22 @@ FILTERS = {**ROLE_FILTERS, "off": "Off"}
 
 _CHIP_SX = {"fontSize": "0.875rem"}
 
-_ROW_CSS = """
-.k .comp { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+COMPONENT_COLUMNS = [
+    {"key": "on", "label": "On", "width": "64px", "kind": "switch"},
+    {"key": "component", "label": "Component", "width": "2.4fr", "kind": "link"},
+    {"key": "group", "label": "Group", "width": "0.9fr"},
+    {"key": "tags", "label": "Tags", "width": "1.3fr", "kind": "chip"},
+    {"key": "source", "label": "Source", "width": "1.1fr"},
+    {"key": "ports", "label": "Ports", "width": "0.9fr"},
+    {"key": "used", "label": "Used in", "width": "0.7fr", "kind": "number", "align": "left"},
+    {"key": "presets", "label": "Presets", "width": "0.6fr"},
+    {"key": "access", "label": "Access", "width": "1.1fr", "kind": "chip"},
+]
+
+_ICON_CSS = """
 .k .comp .mi { font-family: 'Material Icons'; font-size: 20px; line-height: 1; flex: 0 0 auto;
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); font-style: normal; font-weight: normal;
   -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
-.k .comp .text { min-width: 0; }
-.k .off { opacity: 0.6; }
-.k a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); text-decoration: none; }
 """
 
 _DETAILS_CSS = """
@@ -99,12 +108,26 @@ def component_source(entry: RegistryEntry, project_dir: str | None = None) -> st
     return f"{package} {version}"
 
 
-def _ports(entry: GalleryEntry) -> str:
+def _ports(entry: GalleryEntry) -> dict[str, t.Any]:
     if not entry.ports_known:
-        return '<span class="muted" title="Known once the component is imported">Not loaded</span>'
+        return {
+            "text": "Not loaded",
+            "muted": True,
+            "title": "Known once the component is imported",
+        }
     if not entry.inputs and not entry.outputs:
-        return '<span class="muted">None</span>'
-    return f"{len(entry.inputs)} in · {len(entry.outputs)} out"
+        return {"text": "None", "muted": True}
+    return {"text": f"{len(entry.inputs)} in · {len(entry.outputs)} out"}
+
+
+def _search_text(row: dict[str, t.Any]) -> str:
+    described = row["described"]
+    ports = (
+        f"{p.name} {p.label or ''} {p.type or ''}" for p in (*described.inputs, *described.outputs)
+    )
+    return " ".join(
+        [row["id"], *row["entry"].metadata.aliases, described.description or "", *ports]
+    )
 
 
 def _size(entry: RegistryEntry) -> str:
@@ -143,15 +166,6 @@ class ComponentsSettings(Viewer):
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        self._search = pmui.TextInput(
-            placeholder="Search by name, id, tag or port",
-            size="small",
-            width=280,
-            margin=0,
-        )
-        self._search.param.watch(
-            lambda event: setattr(self, "query", event.new or ""), "value_input"
-        )
         self._chips = {
             key: pmui.Chip(
                 label=label, size="medium", margin=0, sx=_CHIP_SX, css_classes=[f"filter-{key}"]
@@ -161,7 +175,6 @@ class ComponentsSettings(Viewer):
         for key, widget in self._chips.items():
             widget.on_click(partial(self._set_filter, key))
         toolbar = pn.Row(
-            self._search,
             *self._chips.values(),
             margin=0,
             sizing_mode="stretch_width",
@@ -173,18 +186,10 @@ class ComponentsSettings(Viewer):
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
         )
-        self._table = Table(
-            [
-                ("On", "64px"),
-                ("Component", "2.4fr"),
-                ("Group", "0.9fr"),
-                ("Tags", "1.3fr"),
-                ("Source", "1.1fr"),
-                ("Ports", "0.9fr"),
-                ("Used in", "0.7fr"),
-                ("Presets", "0.6fr"),
-                ("Access", "1.1fr"),
-            ],
+        self._table = DataTable(
+            columns=COMPONENT_COLUMNS,
+            searchable=True,
+            search_placeholder="Search by name, id, tag or port",
             toolbar=toolbar,
             footer=caption(
                 "Off hides a component from the component list and the agent; dashboards "
@@ -192,8 +197,12 @@ class ComponentsSettings(Viewer):
                 margin=(12, 12),
             ),
             empty="No components match.",
-            css_classes=["flowdash-admin-components"],
+            row_class="flowdash-admin-row",
+            css_classes=["flowdash-admin-table", "flowdash-admin-components"],
         )
+        self._table.on_edit(lambda cid, _key, value: self.set_enabled(cid, bool(value)))
+        self._table.on_action(lambda cid, _action: self.open_component(cid))
+        self._table.param.watch(lambda event: setattr(self, "query", event.new), "search")
         self._build_drawer()
         self._layout = pn.Column(
             self._alert,
@@ -309,17 +318,22 @@ class ComponentsSettings(Viewer):
                 counts["off"] += 1
         return counts
 
-    def _passes(self, row: dict[str, t.Any]) -> bool:
+    def _passes(self, row: dict[str, t.Any], query: str | None = None) -> bool:
         if self.filter == "off" and row["enabled"]:
             return False
         if self.filter not in ("all", "off") and row["described"].role != self.filter:
             return False
-        words = self.query.lower().split()
+        query = self.query if query is None else query
+        words = query.lower().split()
         haystack = f"{row['id']} {' '.join(row['entry'].metadata.aliases)}".lower()
-        return all(word in haystack for word in words) or row["described"].matches(self.query)
+        return all(word in haystack for word in words) or row["described"].matches(query)
 
     def visible_rows(self) -> list[dict[str, t.Any]]:
-        """Return the rows passing the search and the filter chip."""
+        """Return the rows passing the search and the filter chip.
+
+        The table searches in the browser, over every cell's text, so this
+        is for tests and API callers and may differ from what it shows.
+        """
         return [row for row in self.rows() if self._passes(row)]
 
     # ------------------------------------------------------------------
@@ -329,7 +343,11 @@ class ComponentsSettings(Viewer):
     def _set_filter(self, key: str, *_args):
         self.filter = key
 
-    @param.depends("filter", "query", watch=True)
+    @param.depends("query", watch=True)
+    def _sync_search(self):
+        self._table.search = self.query
+
+    @param.depends("filter", watch=True)
     def refresh(self):
         """Draw the chips and the table from the registry and the project file."""
         rows = self.rows()
@@ -344,52 +362,50 @@ class ComponentsSettings(Viewer):
                     color="primary" if active else "default",
                     visible=key == "all" or counts[key] > 0 or active,
                 )
-            self._table.set_rows(
-                [(row["id"], self._cells(row)) for row in rows if self._passes(row)]
-            )
+            self._table.rows = [self.row_data(row) for row in rows if self._passes(row, query="")]
 
-    def _cells(self, row: dict[str, t.Any]) -> list:
+    def row_data(self, row: dict[str, t.Any]) -> dict[str, t.Any]:
+        """Return what the table shows for *row*, as data."""
         cid, described = row["id"], row["described"]
-        switch = pmui.Switch(
-            value=row["enabled"],
-            margin=0,
-            disabled=not self.editable,
-        )
-        switch.param.watch(lambda event, cid=cid: self.set_enabled(cid, event.new), "value")
-        title = cell(
-            f'<div class="comp{"" if row["enabled"] else " off"}">{_icon(described.display_icon)}'
-            f'<span class="text"><span class="main">{esc(described.title)}</span>'
-            f'<span class="mono">{esc(cid)}</span></span></div>',
-            stylesheets=[_ROW_CSS],
-        )
-        open_drawer = pmui.Clickable(object=title, sizing_mode="stretch_width", margin=0)
-        open_drawer.on_click(lambda *_args, cid=cid: self.open_component(cid))
-        tags = "".join(chip(tag) for tag in described.tags) or '<span class="muted">None</span>'
         presets = row["presets"]
-        presets_text = (
-            '<span class="muted">Yes</span>'
-            if presets is None
-            else (str(len(presets)) if presets else '<span class="muted">None</span>')
-        )
-        used = len(row["used_in"])
+        if presets is None:
+            presets_cell = {"text": "Yes", "muted": True}
+        elif presets:
+            presets_cell = str(len(presets))
+        else:
+            presets_cell = {"text": "None", "muted": True}
         access = (
-            "".join(chip(g, "outlined") for g in row["placed_by"])
+            [{"label": g, "tone": "outlined"} for g in row["placed_by"]]
             if row["placed_by"]
-            else '<span class="muted">Everyone</span>'
+            else [{"text": "Everyone"}]
         )
         if row["approval"] or self.sensitive_lock(cid):
-            access += chip("Approval", "warning")
-        return [
-            switch,
-            open_drawer,
-            cell(f'<span class="main">{esc(described.role_name)}</span>'),
-            cell(tags),
-            cell(f'<span class="main muted">{esc(row["source"])}</span>'),
-            cell(f'<span class="main">{_ports(described)}</span>'),
-            cell(f'<span class="main">{used if used else "-"}</span>'),
-            cell(f'<span class="main">{presets_text}</span>'),
-            cell(access),
-        ]
+            access.append({"label": "Approval", "tone": "warning"})
+        used = len(row["used_in"])
+        return {
+            "id": cid,
+            "_search": _search_text(row),
+            "on": {
+                "value": row["enabled"],
+                "disabled": not self.editable,
+                "label": f"Turn {described.title} on",
+            },
+            "component": {
+                "text": described.title,
+                "secondary": cid,
+                "mono_secondary": True,
+                "icon": described.display_icon,
+                "muted": not row["enabled"],
+                "action": "open",
+            },
+            "group": described.role_name,
+            "tags": [{"label": tag} for tag in described.tags] or [{"text": "None"}],
+            "source": {"text": row["source"], "muted": True},
+            "ports": _ports(described),
+            "used": {"value": used, "text": str(used) if used else "-"},
+            "presets": presets_cell,
+            "access": access,
+        }
 
     # ------------------------------------------------------------------
     # Writing the section
@@ -428,6 +444,7 @@ class ComponentsSettings(Viewer):
         if self._app is not None and not self._app._still_admin():
             self._show_problems([Problem("Only admins can turn components on or off.")])
             self.refresh()
+            self._table.reset_edits()
             return False
         settings = self.settings()
         own = settings.setdefault(component_id, {})
@@ -437,6 +454,7 @@ class ComponentsSettings(Viewer):
             own["enabled"] = False
         if not self._write(settings):
             self.refresh()
+            self._table.reset_edits()
             return False
         self._record("turned on" if enabled else "turned off", component_id)
         self.refresh()
@@ -476,7 +494,7 @@ class ComponentsSettings(Viewer):
     # ------------------------------------------------------------------
 
     def _build_drawer(self):
-        self._drawer_icon = cell("", stylesheets=[_ROW_CSS], sizing_mode=None, width=28)
+        self._drawer_icon = cell("", stylesheets=[_ICON_CSS], sizing_mode=None, width=28)
         self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
         close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)

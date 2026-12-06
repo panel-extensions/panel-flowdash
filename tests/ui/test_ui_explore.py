@@ -27,6 +27,7 @@ from .util import (
     ask_button,
     ask_from_palette,
     center,
+    in_session,
     serve_component,
     stable_box,
 )
@@ -325,25 +326,6 @@ def test_cards_stack_within_a_narrow_window(page, width):
     wait_until(stacked, page, timeout=10000)
 
 
-def _in_session(page, editor, fn):
-    """Run *fn* on the session's event loop, holding its document like a browser event would."""
-    doc = next(iter(editor._view._models.values()))[0].document
-    done = []
-
-    def run():
-        try:
-            fn()
-        except Exception as exc:
-            done.append(exc)
-        else:
-            done.append(None)
-
-    doc.add_next_tick_callback(run)
-    wait_until(lambda: bool(done), page, timeout=30000)
-    if done[0] is not None:
-        raise done[0]
-
-
 def test_a_manual_edit_while_exploring_keeps_the_feed_in_place(page):
     store, (dash,) = _store_with("Plant")
     apps, errors = [], []
@@ -361,7 +343,7 @@ def test_a_manual_edit_while_exploring_keeps_the_feed_in_place(page):
                 editor.add_component("Test/note", instance_id=f"memo{i}")
         tile_layout.update_tile(editor, "memo24", visible=False)
 
-    _in_session(page, editor, fill)
+    in_session(page, editor, fill)
     # The browser renders the 25 new tiles first, so the dock opens after them.
     expect(page.get_by_text("26/26 up to date", exact=True)).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT

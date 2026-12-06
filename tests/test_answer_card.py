@@ -267,3 +267,32 @@ def test_the_data_tab_reads_the_first_dataframe_output_not_the_first_output():
     assert _data_port(sql_node) == "data"
     assert _data_port(NS(outputs=[NS(name="chart", type="Viewable")])) is None
     assert _data_port(None) is None
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["adds", "fails"])
+async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
+    import asyncio
+
+    from panel_flowdash.ui.answer_card import AnswerCard
+
+    started = asyncio.Event()
+    finish = asyncio.Event()
+
+    async def add(target):
+        started.set()
+        await finish.wait()
+        if fails:
+            raise RuntimeError("the store is gone")
+
+    card = AnswerCard(title="Capacity", kind="data", main=None, add=add)
+    card._pick(AddTarget("a", "dashboard", "Fleet Overview", "Yours"))
+    assert card.add_button.loading
+
+    await asyncio.wait_for(started.wait(), 5)
+    assert card.add_button.loading
+    finish.set()
+    for _ in range(50):
+        if not card.add_button.loading:
+            break
+        await asyncio.sleep(0.01)
+    assert not card.add_button.loading
