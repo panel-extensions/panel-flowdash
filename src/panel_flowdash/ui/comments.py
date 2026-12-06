@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import datetime as dt
 import html
-import re
 from collections.abc import Callable
 
 import panel as pn
@@ -13,6 +12,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.comments import (
+    _MENTION,
     MAX_BODY,
     Comment,
     CommentAccess,
@@ -22,8 +22,6 @@ from panel_flowdash.comments import (
     anchor_key,
     open_counts,
 )
-
-_MENTION_HTML = re.compile(r"(?<![\w@])@([A-Za-z0-9_][\w.\-]*[\w]|[A-Za-z0-9_])")
 
 _BODY_CSS = """
 :host { width: 100%; }
@@ -46,7 +44,7 @@ def comment_html(comment: Comment) -> str:
     if comment.deleted:
         return f'{meta}<div class="fd-comment-body fd-comment-deleted">Comment deleted</div>'
     body = html.escape(comment.body)
-    body = _MENTION_HTML.sub(r'<span class="fd-comment-mention">@\1</span>', body)
+    body = _MENTION.sub(r'<span class="fd-comment-mention">@\1</span>', body)
     body = body.replace("\n", "<br>")
     return f'{meta}<div class="fd-comment-body">{body}</div>'
 
@@ -206,12 +204,7 @@ class CommentsPanel(Viewer):
         if self.asset_id is None:
             self._threads.objects = []
             return
-        try:
-            self._access = self.service.access(self.asset_id)
-            threads = self.service.threads(self.asset_id) if self._access.read else []
-        except CommentError as exc:
-            self._fail(str(exc))
-            threads = []
+        self._access, threads = self.service.read(self.asset_id)
         if self._on_counts is not None:
             self._on_counts(open_counts(threads))
         scope = anchor_key(self.scope) if self.scope else None
@@ -226,7 +219,9 @@ class CommentsPanel(Viewer):
             "No open comments here." if threads and not shown else "No comments yet."
         )
         self._empty.visible = not shown
-        self._scope_text.object = f"On {self._anchor_label(self.scope)}" if self.scope else ""
+        self._scope_text.object = (
+            f"On {html.escape(self._anchor_label(self.scope))}" if self.scope else ""
+        )
         self._scope_text.visible = self._all_button.visible = bool(self.scope)
         self._viewers_switch.param.update(
             visible=self._access.configure, value=self._access.viewers_comment
@@ -244,7 +239,7 @@ class CommentsPanel(Viewer):
         if self.scope is None and thread.anchor:
             objects.append(
                 pmui.Typography(
-                    f"On {self._anchor_label(thread.anchor)}",
+                    f"On {html.escape(self._anchor_label(thread.anchor))}",
                     variant="caption",
                     margin=0,
                     sx={"color": "text.secondary"},
@@ -269,7 +264,7 @@ class CommentsPanel(Viewer):
         if thread.resolved:
             objects.append(
                 pmui.Typography(
-                    f"Resolved by {thread.root.resolved_by}",
+                    f"Resolved by {html.escape(thread.root.resolved_by or '')}",
                     variant="caption",
                     margin=0,
                     sx={"color": "success.main"},
@@ -325,7 +320,7 @@ class CommentsPanel(Viewer):
     def _start_reply(self, thread: Thread):
         self._editing = None
         self._reply_to = thread
-        self._context.object = f"Replying to {thread.root.author}"
+        self._context.object = f"Replying to {html.escape(thread.root.author)}"
         self._context.visible = self._cancel_button.visible = True
         self.post_button.label = "Reply"
 

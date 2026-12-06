@@ -59,7 +59,9 @@ inside the dashboards folder, and `MemoryAssetStore` in memory. Deleting a
 dashboard deletes its comments. A custom store keeps them by implementing
 `load_comments`, `update_comments` (one atomic read and write) and
 `delete_comments`, see [Persist Dashboards](persist-dashboards.md); without them
-comments last as long as the server process.
+comments last as long as the server process. A read-only store, such as
+`JSONFolderAssetStore(path, read_only=True)`, shows the comments already there
+but takes no new ones.
 
 ## Audit and notifications
 

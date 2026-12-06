@@ -512,11 +512,16 @@ class FlowDashApp(Viewer):
         default=None,
         doc="""
         Called with a dict for every comment posted, replied, edited,
-        resolved or reopened, naming the people to tell (mentioned people,
-        members of mentioned groups, the thread's participants, the owner);
-        see `panel_flowdash.comments.Comments._notify`. Use it to send
-        notifications; FlowDash sends none itself. It runs in the session,
-        so hand slow work such as sending mail to a thread.""",
+        resolved or reopened. Its keys are `action` ("add", "reply",
+        "edit", "resolve" or "reopen"), `asset` (its `id`, `title` and
+        `kind`), `comment` (the comment as a dict), `person` (who acted),
+        `mentions` (the names mentioned) and `recipients`: the people to
+        tell, that is those mentioned and the members of mentioned groups,
+        the thread's participants for a reply, the owner for a new thread
+        and the thread's author when it is resolved or reopened, without
+        the person who acted and anyone who may not open the asset. Use it
+        to send notifications; FlowDash sends none itself. It runs in the
+        session, so hand slow work such as sending mail to a thread.""",
     )
 
     source_registry = param.Parameter(
@@ -4214,6 +4219,8 @@ class FlowDashApp(Viewer):
             hook=self.comment_hook,
             may_open=self._may_open_as,
         )
+        self.param.watch(self._on_comment_viewers, "comment_viewers")
+        self.param.watch(self._on_comment_hook, "comment_hook")
         self._comments_panel = CommentsPanel(
             self._comments_service,
             anchor_label=self._comment_anchor_label,
@@ -4251,6 +4258,13 @@ class FlowDashApp(Viewer):
             visible=False,
             css_classes=["fd-comments-badge"],
         )
+
+    def _on_comment_hook(self, event):
+        self._comments_service.hook = event.new
+
+    def _on_comment_viewers(self, event):
+        self._comments_service.viewers_comment = event.new
+        self._sync_comments()
 
     def _comment_rights(self, model: AssetModel) -> CommentRights:
         return CommentRights(

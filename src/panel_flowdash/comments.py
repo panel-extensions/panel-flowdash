@@ -266,12 +266,16 @@ class Comments:
         self._people = people
         self.viewers_comment = viewers_comment
         self._audit = audit
-        self._hook = hook
+        self.hook = hook
         self._may_open = may_open
 
     @property
     def person(self) -> str:
         return self.identity.user
+
+    @property
+    def _read_only(self) -> bool:
+        return getattr(self.store, "read_only", False) is True
 
     def _model(self, asset_id: str) -> AssetModel:
         model = self.store._load_any(asset_id)
@@ -297,6 +301,8 @@ class Comments:
         if not (rights.view or rights.edit or rights.administer):
             return CommentAccess()
         viewers = self._settings(document).get("viewers_comment", self.viewers_comment) is True
+        if self._read_only:
+            return CommentAccess(read=True, viewers_comment=viewers)
         write = rights.edit or rights.administer or viewers
         return CommentAccess(
             read=True,
@@ -309,10 +315,22 @@ class Comments:
 
     def threads(self, asset_id: str) -> list[Thread]:
         """Return the threads on *asset_id*, oldest first."""
-        document = self.store.load_comments(asset_id)
-        if not self._access(self._model(asset_id), document).read:
+        access, threads = self.read(asset_id)
+        if not access.read:
             raise CommentError("You may not read the comments on this asset.")
-        return build_threads(decode_comments(document))
+        return threads
+
+    def read(self, asset_id: str) -> tuple[CommentAccess, list[Thread]]:
+        """Return what this person may do with the comments of *asset_id*, and its threads.
+
+        The threads are empty when the comments may not be read.
+        """
+        model = self.store._load_any(asset_id)
+        if model is None:
+            return CommentAccess(), []
+        document = self.store.load_comments(asset_id)
+        access = self._access(model, document)
+        return access, build_threads(decode_comments(document)) if access.read else []
 
     def counts(self, asset_id: str) -> dict[str, int]:
         """Return the unresolved threads per anchor, or nothing when they may not be read."""
@@ -419,7 +437,18 @@ class Comments:
                 comment.body, comment.mentions, comment.deleted = "", [], True
                 kept = comments
             else:
-                kept = [c for c in comments if c.id != comment.id and c.thread != comment.id]
+                gone = {comment.id}
+                root = next((c for c in comments if c.id == comment.thread), None)
+                if (
+                    root is not None
+                    and root.deleted
+                    and not any(
+                        c.thread == root.id and not c.deleted and c.id != comment.id
+                        for c in comments
+                    )
+                ):
+                    gone.add(root.id)
+                kept = [c for c in comments if c.id not in gone and c.thread not in gone]
             deleted = comment
             return self._with(document, kept)
 
@@ -493,6 +522,8 @@ class Comments:
         return {**document, "comments": [c.to_dict() for c in comments]}
 
     def _update(self, asset_id: str, change: Callable[[dict], dict]) -> dict:
+        if self._read_only:
+            raise CommentError("This store is read-only, so its comments cannot change.")
         document = self.store.update_comments(asset_id, change)
         if document is None:
             raise CommentError("This asset no longer exists.")
@@ -538,7 +569,7 @@ class Comments:
         reopened, without the person who acted and anyone *may_open* says
         may not open the asset.
         """
-        if self._hook is None:
+        if self.hook is None:
             return
         event = {
             "action": action,
@@ -553,7 +584,7 @@ class Comments:
             ),
         }
         try:
-            self._hook(event)
+            self.hook(event)
         except Exception:
             logger.exception("The comment hook failed")
 

@@ -277,9 +277,7 @@ def test_malformed_stored_comments_are_skipped():
     assert decode_comments({"comments": "junk"}) == []
 
 
-def test_concurrent_comments_are_all_kept(tmp_path):
-    store = AssetStore(tmp_path / "assets.db")
-    asset = store.create_asset("olga", "Sales")
+def test_concurrent_comments_are_all_kept(store, asset):
     olga = service(store, OWNER)
 
     def post(i):
@@ -293,19 +291,24 @@ def test_concurrent_comments_are_all_kept(tmp_path):
     assert len(olga.threads(asset.asset_id)) == 20
 
 
-def _post_from_another_process(path, asset_id, count):
-    store = AssetStore(path)
+def _open_store(kind, path):
+    return AssetStore(path) if kind == "sqlite" else JSONFolderAssetStore(path)
+
+
+def _post_from_another_process(kind, path, asset_id, count):
+    store = _open_store(kind, path)
     for i in range(count):
         service(store, OWNER).add(asset_id, f"from child {i}")
 
 
-def test_processes_sharing_the_database_keep_every_comment(tmp_path):
-    path = tmp_path / "assets.db"
-    store = AssetStore(path)
+@pytest.mark.parametrize("kind", ["sqlite", "json"])
+def test_processes_sharing_the_store_keep_every_comment(kind, tmp_path):
+    path = tmp_path / ("assets.db" if kind == "sqlite" else "assets")
+    store = _open_store(kind, path)
     asset = store.create_asset("olga", "Sales")
     context = multiprocessing.get_context("spawn")
     children = [
-        context.Process(target=_post_from_another_process, args=(path, asset.asset_id, 10))
+        context.Process(target=_post_from_another_process, args=(kind, path, asset.asset_id, 10))
         for _ in range(3)
     ]
     for child in children:
@@ -314,3 +317,33 @@ def test_processes_sharing_the_database_keep_every_comment(tmp_path):
         child.join(60)
     assert [c.exitcode for c in children] == [0, 0, 0]
     assert len(service(store, OWNER).threads(asset.asset_id)) == 30
+
+
+def test_a_read_only_store_shows_comments_but_takes_none(tmp_path):
+    writable = JSONFolderAssetStore(tmp_path / "assets")
+    asset = writable.create_asset("olga", "Sales")
+    first = service(writable, OWNER).add(asset.asset_id, "Is Q3 right?")
+    olga = service(JSONFolderAssetStore(tmp_path / "assets", read_only=True), OWNER)
+    access = olga.access(asset.asset_id)
+    assert access.read and not (access.write or access.resolve or access.moderate)
+    assert not access.configure
+    assert [t.id for t in olga.threads(asset.asset_id)] == [first.id]
+    for attempt in (
+        lambda: olga.add(asset.asset_id, "More"),
+        lambda: olga.edit(asset.asset_id, first.id, "Changed"),
+        lambda: olga.delete(asset.asset_id, first.id),
+        lambda: olga.resolve(asset.asset_id, first.id),
+        lambda: olga.set_viewers_comment(asset.asset_id, True),
+    ):
+        with pytest.raises(CommentError, match="read-only"):
+            attempt()
+
+
+def test_deleting_the_last_reply_under_a_deleted_comment_drops_the_thread(store, asset):
+    olga = service(store, OWNER)
+    first = olga.add(asset.asset_id, "One")
+    reply = olga.add(asset.asset_id, "Two", reply_to=first.id)
+    olga.delete(asset.asset_id, first.id)
+    olga.delete(asset.asset_id, reply.id)
+    assert olga.threads(asset.asset_id) == []
+    assert store.load_comments(asset.asset_id)["comments"] == []

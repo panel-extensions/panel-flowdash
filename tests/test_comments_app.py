@@ -159,3 +159,58 @@ def test_an_answer_card_offers_comment_in_its_menu():
         item is None or item.get("do") != "comment"
         for item in AnswerCard(title="Revenue", kind="chart", main=None).more_items
     )
+
+
+def test_an_answer_card_offers_comment_only_while_it_may_comment():
+    from panel_flowdash.ui.answer_card import AnswerCard
+
+    allowed = [False]
+    opened = []
+    card = AnswerCard(
+        title="Revenue",
+        kind="chart",
+        main=None,
+        comment=lambda: opened.append(1),
+        may_comment=lambda: allowed[0],
+    )
+    assert all(item is None or item.get("do") != "comment" for item in card.more_items)
+    card._on_more({"do": "comment"})
+    assert opened == []
+    allowed[0] = True
+    card.refresh()
+    assert {"label": "Comment", "icon": "add_comment", "do": "comment"} in card.more_items
+
+
+def test_anchor_labels_and_names_in_the_panel_are_escaped(cwd, monkeypatch):
+    store = MemoryAssetStore()
+    app = make_app(monkeypatch, store=store)
+    model = store.create_asset("olga", "Sales")
+    app._current_dashboard = store.load_asset("olga", model.asset_id)
+    label = "<img src=x onerror=alert(1)>"
+    app._editor.open_comments({"kind": "answer", "id": "r:n", "label": label})
+    panel = app._comments_panel
+    panel.post("Where is this from?")
+    [thread] = app._comments_service.threads(model.asset_id)
+    app._comments_service.resolve(model.asset_id, thread.id)
+    panel.param.update(scope=None, show_resolved=True)
+    texts = [panel._scope_text.object]
+    paper = panel._threads.objects[0]
+    texts += [o.object for o in paper.objects if hasattr(o, "object")]
+    panel._start_reply(thread)
+    texts.append(panel._context.object)
+    assert not any("<img" in text for text in texts)
+    assert any("&lt;img src=x onerror=alert(1)&gt;" in text for text in texts)
+
+
+def test_comment_settings_changed_on_the_app_take_effect(cwd, monkeypatch):
+    store = MemoryAssetStore()
+    model = store.create_asset("olga", "Sales")
+    app = make_app(monkeypatch, user="vic", store=store)
+    app._current_dashboard = store._load_any(model.asset_id)
+    assert not app._editor.can_comment
+    app.comment_viewers = True
+    assert app._editor.can_comment
+    events = []
+    app.comment_hook = events.append
+    app._comments_service.add(model.asset_id, "Hello")
+    assert [e["action"] for e in events] == ["add"]
