@@ -150,6 +150,9 @@ class AddToMenu(Viewer):
         return list(self._targets)
 
     def _picked(self, index: int):
+        # The page can write the picker's items, so bound by what was offered.
+        if index >= len(self._targets):
+            return
         target = self._targets[index]
         self.close()
         self._on_pick(target)

@@ -113,27 +113,15 @@ class GalleryEntry:
     def input_types(self) -> set[str]:
         return {normalize_port_type(p.type) for p in self.inputs if p.type} - {None}
 
-    def accepts(self, port_type: str | None) -> bool:
-        """Whether one of the inputs takes *port_type* (any type when None)."""
-        return port_type is None or normalize_port_type(port_type) in self.input_types()
+    def search_text(self) -> str:
+        """Return the lowercased title, description, tags and ports a search looks up words in."""
+        ports = (f"{p.name} {p.label or ''} {p.type or ''}" for p in (*self.inputs, *self.outputs))
+        return " ".join([self.title, self.description or "", *self.tags, *ports]).lower()
 
     def matches(self, query: str) -> bool:
-        """Whether every word of *query* occurs in the title, description, tags or ports."""
-        words = query.lower().split()
-        if not words:
-            return True
-        haystack = " ".join(
-            [
-                self.title,
-                self.description or "",
-                *self.tags,
-                *(
-                    f"{p.name} {p.label or ''} {p.type or ''}"
-                    for p in (*self.inputs, *self.outputs)
-                ),
-            ]
-        ).lower()
-        return all(word in haystack for word in words)
+        """Whether every word of *query* occurs in :meth:`search_text`, as the gallery page checks."""
+        haystack = self.search_text()
+        return all(word in haystack for word in query.lower().split())
 
 
 def _places(refs: Sequence[DashboardRef]) -> str:
@@ -238,14 +226,6 @@ def entry_payload(entry: GalleryEntry) -> dict:
     ``search`` is the lowercased text a search matches every word against,
     and ``input_types`` the canonical types its inputs accept.
     """
-    haystack = " ".join(
-        [
-            entry.title,
-            entry.description or "",
-            *entry.tags,
-            *(f"{p.name} {p.label or ''} {p.type or ''}" for p in (*entry.inputs, *entry.outputs)),
-        ]
-    )
     return {
         "id": entry.component_id,
         "title": entry.title,
@@ -267,7 +247,7 @@ def entry_payload(entry: GalleryEntry) -> dict:
             }
             for ref in entry.used_in
         ],
-        "search": haystack.lower(),
+        "search": entry.search_text(),
         "input_types": sorted(entry.input_types()),
     }
 
@@ -447,20 +427,6 @@ class ComponentGallery(Viewer):
         """The listed components, in display order."""
         return list(self._entries.values())
 
-    def visible_entries(self) -> list[GalleryEntry]:
-        """Return the components passing the search, role and type filters, as the page shows."""
-        return [e for e in self._entries.values() if self._passes(e)]
-
-    def role_counts(self) -> dict[str, int]:
-        """Count matches per role for the current search and type filter, as the chips do."""
-        counts = dict.fromkeys(ROLE_FILTERS, 0)
-        for entry in self._entries.values():
-            if entry.matches(self.query) and entry.accepts(self.accepts):
-                counts["all"] += 1
-                if entry.role in counts:
-                    counts[entry.role] += 1
-        return counts
-
     def input_types(self) -> dict[str, str]:
         """Map the input types of the listed components from canonical to display name."""
         types: dict[str, str] = {}
@@ -484,26 +450,18 @@ class ComponentGallery(Viewer):
             dict(_NEW_REPORT),
         ]
 
-    def _passes(self, entry: GalleryEntry) -> bool:
-        return (
-            (self.role == "all" or entry.role == self.role)
-            and entry.matches(self.query)
-            and entry.accepts(self.accepts)
-        )
-
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
 
     def _on_msg(self, msg: dict):
         kind = msg["type"]
-        if kind == "open":
-            self._on_used_in(msg)
-            return
         component_id = msg.get("id")
         if component_id not in self._entries:
             return
-        if kind == "page":
+        if kind == "open":
+            self._on_used_in(component_id, msg.get("path"))
+        elif kind == "page":
             self._open_page(component_id)
         elif kind == "add":
             index = msg.get("index")
@@ -511,9 +469,8 @@ class ComponentGallery(Viewer):
             if isinstance(index, int) and 0 <= index < len(items) and items[index] is not None:
                 self._add(component_id, items[index])
 
-    def _on_used_in(self, item: dict):
-        path = item.get("path") if isinstance(item, dict) else None
-        if isinstance(path, str) and path.startswith(_ASSET_ROUTE_PREFIX):
+    def _on_used_in(self, component_id: str, path: t.Any):
+        if any(ref.path == path for ref in self._entries[component_id].used_in):
             self._app._request_navigation(path)
 
     def _open_page(self, component_id: str):

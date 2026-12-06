@@ -2,12 +2,14 @@
 
 import hashlib
 import pathlib
+import socket
 import sys
 from types import SimpleNamespace
 
+import panel as pn
 import pytest
-from panel.io.state import state
 from panel_material_ui.base import MaterialUIComponent
+from tornado.httpclient import AsyncHTTPClient
 
 from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.compiled import CompiledComponent
@@ -42,24 +44,51 @@ class _Doc:
 
 
 @pytest.mark.parametrize(
-    ("shared", "base", "expected"),
+    ("serve_kwargs", "request_path", "expected"),
     [
-        ("./static/extensions/x/bundle.js?v", "/", "/static/extensions/x/bundle.js?v"),
-        ("../../static/extensions/x/bundle.js", "/", "/static/extensions/x/bundle.js"),
-        ("static/extensions/x/bundle.js", "/dash/", "/dash/static/extensions/x/bundle.js"),
-        ("https://cdn.example/x/bundle.js", "/", "https://cdn.example/x/bundle.js"),
+        ({}, "/asset/abc", "/static/extensions/panel-material-ui/"),
+        ({"prefix": "dash"}, "/dash/asset/abc", "/dash/static/extensions/panel-material-ui/"),
+        ({"root_path": "/proxy"}, "/asset/abc", "/proxy/static/extensions/panel-material-ui/"),
+        (
+            {"prefix": "dash", "root_path": "/proxy"},
+            "/dash/asset/abc",
+            "/proxy/dash/static/extensions/panel-material-ui/",
+        ),
     ],
+    ids=["plain", "prefix", "root_path", "prefix_and_root_path"],
 )
-def test_the_shared_bundle_is_anchored_at_the_server_root(monkeypatch, shared, base, expected):
+async def test_the_shared_bundle_is_anchored_at_the_server_root(
+    serve_kwargs, request_path, expected
+):
     # Relative to the page, the shims would resolve against whatever path the
     # browser shows when the component first renders, e.g. /asset/<id> while
-    # the server already routes to /components.
-    monkeypatch.setattr(
-        MaterialUIComponent, "_shared_bundle_url", classmethod(lambda cls, doc, comm: shared)
-    )
-    monkeypatch.setattr(type(state), "base_url", property(lambda self: base))
+    # the server already routes to /components. Behind a proxy that strips
+    # its path the request lacks the root path, which must still be kept.
+    urls = []
 
-    assert CompiledComponent._shared_bundle_url(_Doc(), None) == expected
+    def app():
+        urls.append(CompiledComponent._shared_bundle_url(pn.state.curdoc, None))
+        return pn.pane.Markdown("x")
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    server = pn.serve(
+        {"asset/abc": app},
+        port=port,
+        address="127.0.0.1",
+        show=False,
+        start=False,
+        **serve_kwargs,
+    )
+    server.start()
+    try:
+        response = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}{request_path}")
+    finally:
+        server.stop()
+
+    assert response.code == 200
+    assert len(urls) == 1 and urls[0].startswith(expected), urls
 
 
 def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatch):

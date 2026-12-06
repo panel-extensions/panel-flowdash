@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing as t
 
+from panel.io.proxy import normalize_root_path
 from panel.io.state import state
 from panel_material_ui.base import MaterialUIComponent
 
@@ -22,7 +23,9 @@ class CompiledComponent(MaterialUIComponent):
     still show the old one: from ``/asset/<id>`` to ``/components`` the
     shims resolve to ``/asset/static/...`` and the component fails to load.
     In a server session the URL is anchored at the server's root instead,
-    which includes a ``--prefix``.
+    which includes a ``--prefix`` and, behind a proxy that strips its path
+    (JupyterHub, jupyter-server-proxy, nginx), the ``--root-path`` the
+    server must then be given, as Panel documents for such proxies.
     """
 
     @classmethod
@@ -35,4 +38,8 @@ class CompiledComponent(MaterialUIComponent):
         path = url.removeprefix("./")
         while path.startswith("../"):
             path = path[3:]
-        return f"{(state.base_url or '/').rstrip('/')}/{path}"
+        base = (state.base_url or "/").rstrip("/")
+        root = normalize_root_path(state._base_url)
+        if root and base != root and not base.startswith(f"{root}/"):
+            base = f"{root}{base}"
+        return f"{base}/{path}"

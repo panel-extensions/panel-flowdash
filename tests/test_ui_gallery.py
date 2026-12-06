@@ -1,6 +1,7 @@
 """Tests for the component gallery at /components."""
 
 import sys
+from collections import Counter
 
 import panel as pn
 import param
@@ -125,8 +126,8 @@ def _gallery(app):
     return gallery
 
 
-def _visible(gallery):
-    return [e.component_id for e in gallery.visible_entries()]
+def _search(entry):
+    return entry_payload(entry)["search"]
 
 
 class TestRoles:
@@ -166,18 +167,21 @@ class TestRoles:
 
 
 class TestEntries:
-    def test_search_matches_title_description_tags_and_ports(self):
+    def test_search_text_holds_title_description_tags_and_ports_lowercased(self):
+        # The page matches every word of a search against this text.
+        search = _search(gallery_entry(REGISTRY[FILTER]))
+        assert search == search.lower()
+        for word in ("state", "one", "geo", "filtered", "dataframe", "turbines"):
+            assert word in search, word
+        assert "ledger" not in search
+        # The admin's component list matches through the same text.
         entry = gallery_entry(REGISTRY[FILTER])
-        for query in ("state", "one STATE", "geo", "filtered", "dataframe", "turbines"):
-            assert entry.matches(query), query
-        assert not entry.matches("ledger")
+        assert entry.matches("one STATE") and entry.matches("")
+        assert not entry.matches("state ledger")
 
-    def test_accepts_input_types_only(self):
-        entry = gallery_entry(REGISTRY[FILTER])
-        assert entry.accepts(None)
-        assert entry.accepts("DataFrame")
-        assert entry.accepts("dataframe")
-        assert not gallery_entry(REGISTRY[SOURCE]).accepts("DataFrame")
+    def test_input_types_are_canonical_and_inputs_only(self):
+        assert entry_payload(gallery_entry(REGISTRY[FILTER]))["input_types"] == ["dataframe"]
+        assert entry_payload(gallery_entry(REGISTRY[SOURCE]))["input_types"] == []
 
     def test_ports(self):
         entry = gallery_entry(REGISTRY[FILTER])
@@ -213,7 +217,6 @@ class TestEntries:
         assert payload["outputs"][0]["name"] == "filtered"
         assert payload["outputs"][0]["required"] is None
         assert payload["input_types"] == ["dataframe"]
-        # Every word of a search is looked up in this text, as GalleryEntry.matches does.
         assert all(word in payload["search"] for word in ("geo", "turbines", "keeps"))
         assert not payload["page"] and payload["used_in"] == []
         assert entry_payload(gallery_entry(REGISTRY[CHART]))["title"] == "Capacity <Chart>"
@@ -263,9 +266,9 @@ class TestFilters:
         assert LEDGER not in gallery._entries
         assert {SOURCE, FILTER, CHART, NOTES, SELECT} <= set(gallery._entries)
 
-    async def test_role_filter_and_counts(self, app):
+    async def test_roles_sent_to_the_page(self, app):
         gallery = _gallery(app)
-        counts = gallery.role_counts()
+        counts = Counter(e["role"] for e in gallery.browser.entries)
         roles = [
             component_role(entry, (), ())
             for entry in normalize_components(BUILTIN_COMPONENTS).values()
@@ -279,11 +282,12 @@ class TestFilters:
         assert counts["transform"] == 1 + roles.count("transform")
         assert counts["view"] == 2 + len(views)
         assert counts["widget"] == roles.count("widget")
-        assert counts["all"] == len(gallery.entries)
+        assert sorted(e["id"] for e in gallery.browser.entries if e["role"] == "view") == sorted(
+            [CHART, NOTES, *views]
+        )
         # The chip a person clicks reaches Python as the role.
         gallery.browser._process_events({"role": "view"})
         assert gallery.role == "view"
-        assert sorted(_visible(gallery)) == sorted([CHART, NOTES, *views])
 
     async def test_the_page_gets_every_component_once_and_filters_them_itself(self, app):
         gallery = _gallery(app)
@@ -292,8 +296,6 @@ class TestFilters:
         assert gallery.browser.role_labels == ROLE_FILTERS
         gallery.browser._process_events({"query": "geo"})
         assert gallery.query == "geo"
-        assert _visible(gallery) == [FILTER]
-        assert gallery.role_counts()["all"] == 1
         # Filtering sends nothing back: the list the page holds is unchanged.
         assert [e["id"] for e in gallery.browser.entries] == ids
 
@@ -305,7 +307,6 @@ class TestFilters:
             "view",
             "dataframe",
         )
-        assert _visible(gallery) == []
 
     async def test_an_unknown_role_from_the_page_is_ignored(self, app):
         gallery = _gallery(app)
@@ -318,7 +319,7 @@ class TestFilters:
         assert {"key": "dataframe", "label": "DataFrame"} in types
         gallery.browser._process_events({"accepts": "dataframe"})
         assert gallery.accepts == "dataframe"
-        assert set(_visible(gallery)) == {
+        assert {e["id"] for e in gallery.browser.entries if "dataframe" in e["input_types"]} == {
             FILTER,
             CHART,
             "Data/FilterBySelection",
@@ -398,9 +399,12 @@ class TestDetail:
         assert ref["title"] == "Mine"
         calls = []
         app._navigate_to = lambda path, search="": calls.append(path)
+        gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": ref["path"]})
+        # Only a place the component is used in: the path comes from the page.
+        gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": "/admin"})
+        gallery.browser._handle_msg({"type": "open", "id": FILTER, "path": "/asset/../admin"})
+        gallery.browser._handle_msg({"type": "open", "id": SOURCE, "path": ref["path"]})
         gallery.browser._handle_msg({"type": "open", "path": ref["path"]})
-        # Only a dashboard's route: the path comes from the page.
-        gallery.browser._handle_msg({"type": "open", "path": "/admin"})
         assert calls == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
 

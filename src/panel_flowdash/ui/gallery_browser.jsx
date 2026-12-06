@@ -247,7 +247,7 @@ function Detail({entry, addItems, emit, onClose}) {
         {entry.used_in.length ? (
           <MenuList dense aria-label="Used in" sx={{p: 0}}>
             {entry.used_in.map((ref) => (
-              <MenuItem key={ref.path} onClick={() => emit({type: "open", path: ref.path})}>
+              <MenuItem key={ref.path} onClick={() => emit({type: "open", id: entry.id, path: ref.path})}>
                 <ListItemIcon><MIcon>{ref.icon}</MIcon></ListItemIcon>
                 <ListItemText>{ref.title}</ListItemText>
               </MenuItem>

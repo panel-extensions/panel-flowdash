@@ -128,6 +128,15 @@ def test_role_chips_search_and_accepts_filter(page):
     expect(_card(page, "State Filter")).to_be_visible()
     expect(_card(page, "Turbines")).to_be_hidden()
     expect(page.locator(".role-all")).to_contain_text("All 1")
+    expect(page.locator(".role-transform")).to_have_text("Transforms 1")
+    expect(page.locator(".role-view")).to_have_count(0)
+
+    # State Filter matches through its port's label; every word must match.
+    page.get_by_placeholder("Search by name, description, tag or port").fill("THE turbines")
+    expect(_card(page, "State Filter")).to_be_visible()
+    expect(_card(page, "Turbines")).to_be_visible()
+    expect(_card(page, "Capacity Chart")).to_be_hidden()
+    expect(page.locator(".role-all")).to_contain_text("All 2")
 
     page.get_by_placeholder("Search by name, description, tag or port").fill("")
     page.get_by_role("button", name="Accepts").click()

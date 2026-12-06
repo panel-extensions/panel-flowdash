@@ -58,6 +58,8 @@ function findTrigger(view) {
     const button = deepFind(sibling.el.shadowRoot ?? sibling.el, TRIGGER)
     if (button) { return button }
   }
+  // view.el is 0x0, so the popover would open at the view's corner.
+  console.warn("AddToPicker: no trigger button found, anchoring to the picker itself")
   return view.el
 }
 

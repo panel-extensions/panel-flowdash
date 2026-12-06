@@ -289,6 +289,9 @@ def test_add_to_ignores_a_pick_from_an_earlier_opening_or_out_of_range():
     menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 7})
     menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": "2"})
     menu.picker._handle_msg("pick")
+    # Items the page grew past what was offered.
+    menu.picker.items = [*menu.picker.items, *menu.picker.items]
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 5})
     assert picked == []
     menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 0})
     assert picked == [AddTarget(None, "dashboard", "New dashboard", "Named “Capacity”")]
