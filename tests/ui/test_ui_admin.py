@@ -427,7 +427,7 @@ def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path)
 
 
 PHONE = 390
-TABLES = ["flowdash-admin-table-body"]
+TABLES = ["flowdash-admin-table-body", "fd-table-body"]
 
 
 def _fits(page):
@@ -507,7 +507,7 @@ def test_the_model_drawer_saves_a_per_person_limit(page, tmp_path):
     )
     ledger_for(tmp_path).add("openai:gpt-6-luna", 3.0, user="ana")
     _serve(page, tmp_path, suffix="/admin/ai", admin=False)
-    page.locator(".flowdash-admin-model-name").get_by_text("Luna").click()
+    page.locator(".flowdash-admin-models .fd-table-link .fd-main", has_text="Luna").click()
     drawer = page.locator(".flowdash-admin-model-drawer")
     expect(drawer).to_contain_text("most by ana ($3.00)")
     drawer.get_by_label("Per person, monthly ($)").fill("2")
