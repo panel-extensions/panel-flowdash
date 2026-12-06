@@ -178,10 +178,14 @@ add_data = DataAction("Add a file", open_upload)
 ```
 
 `data_chips` is called with the session's `Identity` and returns
-`DataChip`s or mappings with `id`, `label`, an optional `group` and an
-optional `detail` shown after the label (e.g. "2 tables"); chips of a group are
-shown together. `suggest_questions` is called with the chips picked (empty when
-none is, which means all of the data) whenever they change, and returns a few
+`DataChip`s or mappings with `id`, `label`, an optional `group`, an
+optional `detail` shown after the label (e.g. "72,357 rows") and an optional
+`description` shown on hover. The chips of a group, e.g. a source's tables,
+share one chip ("luad · 11 tables") that opens a list of them to pick from; a
+chip alone in its group is shown as is. All of the data is picked at first, and
+narrowing it down picks some chips ("luad · 3 of 11 tables").
+`suggest_questions` is called with the chips picked (empty while all of them
+are, which means all of the data) whenever they change, and returns a few
 questions, or an awaitable of them. A question is a string, or a mapping (or a
 `Suggestion`) with its `text`, the `columns` it uses, shown below it, and an
 optional Material `icon`. An `async` hook is awaited on

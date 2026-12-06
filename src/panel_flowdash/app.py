@@ -399,10 +399,12 @@ class FlowDashApp(Viewer):
         Lists the data the Ask home offers to ask about, as chips: called with
         the session's :class:`~panel_flowdash.auth.Identity`, it returns
         :class:`~panel_flowdash.home.DataChip` objects or mappings with
-        ``id``, ``label`` and an optional ``group``. The chips picked when
-        asking are stored on the chat as its scope, which the Explore agent
-        is told (``FlowDashDeps.scope``); keeping to it is up to the host's
-        tools. None offers no chips.""",
+        ``id``, ``label`` and an optional ``group``, ``detail`` and
+        ``description``. The chips of a group share one chip opening a list
+        of them. Everything is picked at first; the chips picked when the
+        person narrows it down are stored on the chat as its scope, which
+        the Explore agent is told (``FlowDashDeps.scope``); keeping to it is
+        up to the host's tools. None offers no chips.""",
     )
 
     add_data = param.ClassSelector(

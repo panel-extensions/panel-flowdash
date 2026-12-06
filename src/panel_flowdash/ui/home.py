@@ -1,15 +1,16 @@
-"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch over the Ask landing and the launcher.
+"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch.
 
-Ask is a composer holding the project's data as chips and the Explore view's
-model picker, with suggested questions as cards, the person's recent chats
-and a "Your data" card from the host. Asking makes a chat and continues on
-its Explore view, see :meth:`FlowDashApp._ask_from_home`. Browse is the
-launcher. The person's last choice is remembered in the usage ledger, so it
-is the one they land on.
+Ask is a composer holding the project's data as chips, one per source, and
+the Explore view's model picker, with suggested questions as cards, the
+person's recent chats and a "Your data" card from the host. Asking makes a
+chat and continues on its Explore view, see
+:meth:`FlowDashApp._ask_from_home`. Browse is the launcher. The person's
+last choice is remembered in the usage ledger, so it is the one they land
+on.
 
-Without a model there are no chat features: Home opens on Browse, and Ask only lists the person's earlier chats
-to reread, with a way to set up a model for admins. Someone with neither
-sees no Ask at all.
+Without a model there are no chat features: Home opens on Browse, and Ask
+only lists the person's earlier chats to reread, with a way to set up a
+model for admins. Someone with neither sees no Ask at all.
 """
 
 from __future__ import annotations
@@ -42,6 +43,7 @@ from panel_flowdash.home import (
 )
 from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.launcher import relative_time
+from panel_flowdash.ui.source_chip import SourceChip
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -77,8 +79,10 @@ def _suggest_executor() -> ThreadPoolExecutor:
 
 _SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
 
-# The composer's footer, as in panel-agents' chat: the chips and the model picker below
-# the text. It wraps rather than scrolls, so on a phone the picker goes to a row of its own.
+# The composer's footer, as in panel-agents' chat: one row below the text with the chips
+# on the left and the model picker and send button on the right. The send button sits
+# at the bottom, level with the footer's last row, rather than centred on the composer.
+# The row wraps rather than scrolls, so on a phone the picker goes to a row of its own.
 _FOOTER_CSS = """
 textarea { min-height: 3.5em; }
 textarea:has(~ div) { padding-bottom: 12px !important; }
@@ -89,6 +93,19 @@ textarea ~ div {
   row-gap: 8px;
 }
 div:has(> textarea) { min-width: 0; }
+textarea ~ div { margin-bottom: 0 !important; }
+.MuiOutlinedInput-root:has(textarea ~ div) {
+  align-items: flex-end !important;
+  padding-bottom: 12px !important;
+}
+.MuiOutlinedInput-root:has(textarea ~ div) .MuiInputAdornment-positionEnd {
+  align-self: flex-end !important;
+  height: auto !important;
+  max-height: none !important;
+  /* The send button is taller than the footer's small chips: pull it down so it
+     centres on the chip row (checked by the footer alignment UI test). */
+  margin-bottom: -5px !important;
+}
 .MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline { border-radius: 20px !important; }
 """
 
@@ -254,7 +271,11 @@ async def _call_hook(hook, arg):
 class AskLanding(Viewer):
     """The Ask landing: a composer with the data chips and model picker, suggestions, recent chats and the data."""
 
-    selected = param.List(default=[], item_type=str, doc="The ids of the data chips picked.")
+    selected = param.List(
+        default=[],
+        item_type=str,
+        doc="The ids of the data chips picked; all of them until the person narrows it down.",
+    )
 
     suggestions = param.List(default=[], item_type=Suggestion, doc="The questions suggested now.")
 
@@ -263,6 +284,7 @@ class AskLanding(Viewer):
         self._app = app
         self._chips: list[DataChip] = []
         self._chip_widgets: dict[str, pmui.Chip] = {}
+        self._sources: dict[str, SourceChip] = {}
         self._fetching: set[asyncio.Task] = set()
         self._overview_tasks: set[asyncio.Task] = set()
         # Counts the calls to the suggestions hook, so only the newest call's answer is shown.
@@ -403,8 +425,29 @@ class AskLanding(Viewer):
         """The data chips picked, in the order offered."""
         return [chip for chip in self._chips if chip.id in self.selected]
 
+    @property
+    def narrowed(self) -> bool:
+        """Whether some of the data chips, but not all of them, are picked."""
+        return 0 < len(self.picked) < len(self._chips)
+
+    @property
+    def scope(self) -> list[DataChip]:
+        """The chips a question is asked about: none, meaning all the data, unless narrowed."""
+        return self.picked if self.narrowed else []
+
+    @property
+    def sources(self) -> dict[str, SourceChip]:
+        """The chips of the sources with more than one table, by source."""
+        return dict(self._sources)
+
     def load_chips(self):
-        """Ask the app's `data_chips` hook for the chips again."""
+        """Ask the app's `data_chips` hook for the chips again.
+
+        The chips of a group, e.g. a source's tables, share one chip opening a
+        list of them; a chip alone in its group or without one is shown as is.
+        Everything is picked at first; once narrowed down, the chips picked stay
+        picked and new ones are left out.
+        """
         hook = self._app.data_chips
         found = None
         if hook is not None:
@@ -412,33 +455,40 @@ class AskLanding(Viewer):
                 found = hook(self._app._identity)
             except Exception:
                 logger.exception("The data chips hook failed")
+        everything = not self.narrowed
+        scope = [chip.id for chip in self.scope]
         self._chips = read_chips(found)
-        known = {chip.id for chip in self._chips}
-        self.selected = [cid for cid in self.selected if cid in known]
-        self._chip_widgets = {chip.id: self._chip(chip) for chip in self._chips}
-        # Each group's chips together under its name, the groups in the order they first come.
+        known = [chip.id for chip in self._chips]
+        selected = known if everything else [cid for cid in known if cid in self.selected]
         groups: dict[str | None, list[DataChip]] = {}
         for chip in self._chips:
             groups.setdefault(chip.group, []).append(chip)
         objects: list = []
+        self._chip_widgets = {}
+        self._sources = {}
         for group, chips in groups.items():
-            if group:
-                objects.append(
-                    pmui.Typography(
-                        group,
-                        variant="caption",
-                        sx={"color": "text.secondary"},
-                        margin=(0, 0, 0, 6 if objects else 0),
-                        css_classes=["flowdash-home-chip-group"],
-                    )
+            if group and len(chips) > 1:
+                source = SourceChip(
+                    group=group,
+                    chips=chips,
+                    on_change=partial(self._pick_in_source, group),
                 )
-            objects.extend(self._chip_widgets[chip.id] for chip in chips)
+                self._sources[group] = source
+                objects.append(source)
+                continue
+            for chip in chips:
+                self._chip_widgets[chip.id] = widget = self._chip(chip)
+                objects.append(widget)
         action = self._app.add_data
         if action is not None:
             objects.append(self._action_chip(action))
         self._chip_row.objects = objects
         self._chip_row.visible = bool(objects)
+        with param.parameterized.discard_events(self):
+            self.selected = selected
         self._sync_chips()
+        if [chip.id for chip in self.scope] != scope:
+            self._suggest()
 
     def load_overview(self):
         """Ask the app's `data_overview` hook for the "Your data" card again.
@@ -527,10 +577,12 @@ class AskLanding(Viewer):
 
     def _chip(self, chip: DataChip) -> pmui.Chip:
         label = f"{chip.label} · {chip.detail}" if chip.detail else chip.label
+        about = " · ".join(part for part in (chip.group, chip.description) if part)
         widget = pmui.Chip(
             label=label,
             icon="table_chart",
             size="small",
+            description=about or None,
             css_classes=["flowdash-home-chip"],
             margin=0,
         )
@@ -559,11 +611,25 @@ class AskLanding(Viewer):
             logger.exception("The add data action %r failed", action.label)
 
     def toggle(self, chip_id: str):
-        """Pick the chip *chip_id*, or put it back if it is picked."""
-        if chip_id in self.selected:
-            self.selected = [cid for cid in self.selected if cid != chip_id]
-        else:
-            self.selected = [*self.selected, chip_id]
+        """Ask about the chip *chip_id* alone, or add or remove it once narrowed down.
+
+        With everything picked, clicking a chip narrows the question to it;
+        after that, clicks add chips to the question or leave them out.
+        """
+        if not self.narrowed:
+            self.pick([chip_id])
+            return
+        current = set(self.selected) ^ {chip_id}
+        self.selected = [chip.id for chip in self._chips if chip.id in current]
+
+    def pick(self, chip_ids: t.Iterable[str]):
+        """Pick the chips *chip_ids* and leave out the rest."""
+        ids = set(chip_ids)
+        self.selected = [chip.id for chip in self._chips if chip.id in ids]
+
+    def _pick_in_source(self, group: str, chip_ids: list[str]):
+        source = {chip.id for chip in self._chips if chip.group == group}
+        self.pick([*(cid for cid in self.selected if cid not in source), *chip_ids])
 
     @param.depends("selected", watch=True)
     def _on_selected(self):
@@ -571,12 +637,20 @@ class AskLanding(Viewer):
         self._suggest()
 
     def _sync_chips(self):
+        # Chips are marked as picked only while narrowed: with everything picked, none stand out.
+        narrowed = self.narrowed
+        selected = set(self.selected)
         for cid, widget in self._chip_widgets.items():
-            picked = cid in self.selected
+            lit = narrowed and cid in selected
             widget.param.update(
-                variant="filled" if picked else "outlined",
-                color="primary" if picked else "default",
-                icon="check" if picked else "table_chart",
+                variant="filled" if lit else "outlined",
+                color="primary" if lit else "default",
+                icon="check" if lit else "table_chart",
+            )
+        for source in self._sources.values():
+            source.param.update(
+                picked=[chip.id for chip in source.chips if chip.id in selected],
+                narrowed=narrowed,
             )
 
     def _suggest(self):
@@ -594,7 +668,7 @@ class AskLanding(Viewer):
         if hook is None:
             self._deliver(generation, [])
             return
-        chips = self.picked
+        chips = self.scope
         doc = self._doc
         if doc is None or doc.session_context is None:
             self._suggest_unserved(generation, hook, chips)
@@ -710,7 +784,7 @@ class AskLanding(Viewer):
             return False
         model_id = self.picker.value if self.picker is not None else None
         self._set_asked(True)
-        started = self._app._ask_from_home(question, self.picked, model_id)
+        started = self._app._ask_from_home(question, self.scope, model_id)
         if not started:
             self._set_asked(False)
         return started

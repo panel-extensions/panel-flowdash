@@ -88,7 +88,6 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     expect(switch.get_by_role("button", name="Ask")).to_be_visible()
     expect(switch.get_by_role("button", name="Browse")).to_be_visible()
     chips = page.locator(".flowdash-home-chips")
-    expect(chips.get_by_text("Wind", exact=True)).to_be_visible()
     expect(chips.get_by_text("turbines", exact=True)).to_be_visible()
     expect(chips.get_by_text("Add a file", exact=True)).to_be_visible()
     suggestions = page.locator(".flowdash-home-suggestions")
@@ -167,9 +166,13 @@ def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, led
     expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
     expect(suggestions.get_by_text("Async about everything?")).to_have_count(0)
 
+    # Adding prices picks both chips, which is all of the data again. The pointer
+    # leaves turbines first, as its description tooltip opens over prices.
+    page.mouse.move(0, 0)
+    expect(page.get_by_role("tooltip")).to_have_count(0)
     chips.get_by_text("prices", exact=True).click()
-    expect(suggestions.get_by_text("Async about prices?")).to_be_visible()
-    expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
+    expect(suggestions.get_by_text("Async about everything?")).to_be_visible()
+    expect(suggestions.get_by_text("Async about turbines?")).to_have_count(0)
 
 
 def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
@@ -293,6 +296,123 @@ def test_on_a_phone_the_composer_wraps_and_your_data_is_left_out(page, ledger):
     )
     box = composer.bounding_box()
     assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+
+
+LUAD = [
+    DataChip(f"luad:{name}", name, "luad", detail=f"{i * 60} rows", description=f"About {name}")
+    for i, name in enumerate(
+        "cells cluster_markers clusters genes samples patients pathways mutations "
+        "expression spatial qc_metrics".split(),
+        start=1,
+    )
+]
+ATLAS = [DataChip(f"atlas:{name}", name, "atlas", detail="660 rows") for name in "abc"]
+
+
+def _sources(page, store=None, **params):
+    _serve(
+        page,
+        store or MemoryAssetStore(),
+        data_chips=lambda _i: [*LUAD, *ATLAS, DataChip("csv:prices", "prices", detail="12 rows")],
+        add_data=DataAction("Add data", "/components"),
+        **params,
+    )
+
+
+def _centre(locator) -> float:
+    box = locator.bounding_box()
+    return box["y"] + box["height"] / 2
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_a_source_chip_picks_some_of_its_tables(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    store = MemoryAssetStore()
+    _sources(page, store)
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    composer = page.locator(".flowdash-home-composer")
+    luad = composer.locator(".flowdash-home-source").filter(has_text="luad")
+    expect(luad).to_have_text(re.compile("luad · 11 tables"))
+    expect(composer.locator(".flowdash-home-source").filter(has_text="atlas")).to_have_text(
+        re.compile("atlas · 3 tables")
+    )
+    expect(composer.get_by_text("prices · 12 rows")).to_be_visible()
+    expect(composer.locator(".flowdash-home-chip-group")).to_have_count(0)
+
+    luad.click()
+    tables = page.locator(".flowdash-home-source-tables")
+    expect(tables.get_by_text("cluster_markers", exact=True)).to_be_visible()
+    expect(page.locator(".flowdash-home-source-search input")).to_be_visible()
+    tables.get_by_text("All tables").click()
+    for name in ("cells", "genes", "samples"):
+        tables.get_by_text(name, exact=True).click()
+    expect(luad).to_have_text(re.compile("luad · 3 of 11 tables"))
+    page.locator(".flowdash-home-source-search input").fill("clu")
+    expect(tables.get_by_text("cells", exact=True)).to_have_count(0)
+    expect(tables.get_by_text("clusters", exact=True)).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(tables).to_be_hidden()
+
+    composer.locator("textarea").first.fill("Which genes mark the clusters?")
+    composer.locator("textarea").first.press("Enter")
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    (chat,) = store.list_assets(resolve_identity().user, CHAT_KIND)
+    assert [c.id for c in chat_scope(store._load_any(chat.asset_id))] == [
+        "luad:cells",
+        "luad:genes",
+        "luad:samples",
+        "atlas:a",
+        "atlas:b",
+        "atlas:c",
+        "csv:prices",
+    ]
+    explore = page.locator(".flowdash-explore")
+    expect(explore.get_by_text("There are 12 turbines.")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_send_button_sits_on_the_footer_row(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    _sources(page, agent_models=["test", "openai:b"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    composer = page.locator(".flowdash-home-composer")
+    chip = composer.locator(".flowdash-home-source").first
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    send = composer.get_by_role("button", name="Send message")
+    expect(chip).to_be_visible()
+    expect(picker).to_be_visible()
+    wait_until(lambda: abs(_centre(send) - _centre(picker)) <= 1.5, page)
+    assert abs(_centre(send) - _centre(chip)) <= 4
+    assert picker.bounding_box()["x"] < send.bounding_box()["x"]
+    edge = composer.bounding_box()
+    assert (
+        edge["y"] + edge["height"] - (send.bounding_box()["y"] + send.bounding_box()["height"])
+        < 16
+    )
+
+
+def test_on_a_phone_the_source_chips_wrap_above_the_send_button(page, ledger):
+    _sources(page, agent_models=["test", "openai:b"])
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    composer = page.locator(".flowdash-home-composer")
+    chip = composer.locator(".flowdash-home-source").first
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    send = composer.get_by_role("button", name="Send message")
+    expect(chip).to_be_visible()
+    wait_until(lambda: abs(_centre(send) - _centre(picker)) <= 2, page)
+    assert _centre(send) > _centre(chip)
+    box = composer.bounding_box()
+    assert box["x"] >= 0 and box["x"] + box["width"] <= 390
+    chip.click()
+    popover = page.locator(".flowdash-home-source-tables")
+    expect(popover).to_be_visible()
+    pbox = popover.bounding_box()
+    assert pbox["x"] >= 0 and pbox["x"] + pbox["width"] <= 390
 
 
 def _no_model(page, store):
