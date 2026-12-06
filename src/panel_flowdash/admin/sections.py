@@ -33,6 +33,7 @@ from panel_flowdash.admin.form import (
     current_app,
     current_section,
     settings_loader,
+    settings_schema,
 )
 from panel_flowdash.favicon import (
     given_icon,
@@ -913,6 +914,7 @@ GENERAL = ProjectSection(
     ),
     settings_view=general_settings,
     group="App",
+    schema=settings_schema(GENERAL_GROUPS),
 )
 
 THEME = ProjectSection(
@@ -923,6 +925,7 @@ THEME = ProjectSection(
     description="Colours, type and branding for every page, in light and dark.",
     settings_view=theme_settings,
     group="App",
+    schema=settings_schema(THEME_GROUPS),
 )
 
 #: The AI section, where admins set up the models.

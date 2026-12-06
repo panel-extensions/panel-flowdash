@@ -262,6 +262,13 @@ A setting whose value comes from somewhere the admin cannot change, such as
 a command-line flag, is shown locked when the loader's context lists it:
 `load_project(path, context={"locked_settings": {"limits": {"rows": "--rows"}}})`.
 
+Pass `schema=settings_schema(LIMIT_GROUPS)` (from `panel_flowdash.admin`) to
+the `ProjectSection` to describe its keys as JSON Schema too. A section
+written with its own loader can give a JSON Schema of its own, each property
+with a `description` and, where it has one, a `default`. FlowDash's
+[Project File Schema](../reference/generated/project-file-schema.md) page is
+generated from the schemas of its built-in sections.
+
 ## 6. A setup wizard step
 
 A section can add a step to the setup wizard with `wizard_view`, a function
