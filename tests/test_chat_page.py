@@ -1,5 +1,6 @@
 """The chat page: "What I did" in plain words, notices, a failed run's Retry, a waiting question, and its chrome."""
 
+import pathlib
 from datetime import UTC, datetime, timedelta
 
 import panel_material_ui as pmui
@@ -22,6 +23,10 @@ from panel_flowdash.agent.step_text import (
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
 from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
+
+STEP_LIST_SOURCE = (
+    pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "step_list.jsx"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -202,20 +207,26 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
         )
     )
     (group,) = _groups(chat)
-    assert group.header.label == "Looked at turbines · drew a chart · 3.6 s"
-    assert not group.open and not group.body.visible
+    view = group.view
+    assert group.label == "Looked at turbines · drew a chart · 3.6 s"
+    assert (view.summary, view.seconds, view.status) == (
+        "Looked at turbines · drew a chart",
+        3.6,
+        "success",
+    )
+    assert not group.open and not view.open
     # No usage line under the answer, and no row per call in the feed.
     assert all(not m.footer_objects for m in chat._messages.values())
     assert not any("ToolCallCard" in type(v).__name__ for v in chat._views.values())
 
-    group.toggle()
-    assert group.open and group.body.visible
-    html = group.steps.object
-    assert "Looked at turbines" in html and "as t" in html and "Drew capacity timeline" in html
-    assert group.model_label.object == "gpt-test · 1 model call"
-    assert group.models_button.visible and not group.model_calls.visible
-    group._toggle_models()
-    assert group.model_calls.visible and "50 in" in group.model_calls.object
+    view._handle_msg({"type": "toggle", "open": True})
+    assert group.open and view.open
+    assert [(s["title"], s.get("detail")) for s in view.steps] == [
+        ("Looked at turbines", "as t"),
+        ("Drew capacity timeline", "as v"),
+    ]
+    assert view.model_label == "gpt-test · 1 model call"
+    assert len(view.model_calls) == 1 and "50 in" in view.model_calls[0]
 
 
 def test_a_runs_steps_fold_into_one_block_across_its_messages_and_stay_out_of_the_feed():
@@ -286,9 +297,10 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     chat = AnswerChat(state, layout="document")
     (group,) = _groups(chat)
     assert group.open
-    assert group.failed_note.visible and group.failed_note.object == "· 1 failed and was fixed"
-    assert "Tried to connect a to b" in group.steps.object
-    assert "Refused: no port x." in group.steps.object
+    assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
+    failed = group.view.steps[0]
+    assert failed["title"] == "Tried to connect a to b"
+    assert failed["error"].startswith("Refused: no port x.")
 
 
 def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
@@ -301,10 +313,13 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     )
     state, chat = _chat(events)
     (group,) = _groups(chat)
-    assert group.header.label.startswith("Working · step 2 · ")
-    assert group.open and group.placeholder.visible
-    assert "running" in group.header.css_classes
-    assert "Add kpi…" in group.steps.object
+    view = group.view
+    assert view.summary == "Working · step 2" and group.label.startswith("Working · step 2 · ")
+    assert group.open and view.placeholder and view.status == "running"
+    # The browser counts the time up from when the run started.
+    assert view.started == 0.0 and view.seconds is None
+    running = view.steps[-1]
+    assert running["title"] == "Add kpi…" and running["started"] == 0.0
     # Send is Stop, and a question typed meanwhile can be sent.
     widget = chat.feed._widget
     assert widget.loading and not widget.disabled_enter
@@ -317,8 +332,9 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
             ev.RunFinished(run_id="r1", timestamp=2.0),
         ]
     )
-    assert not group.placeholder.visible and not group.open
-    assert group.header.label == "Looked at turbines · drew a chart · 2.0 s"
+    assert not view.placeholder and not group.open
+    assert group.label == "Looked at turbines · drew a chart · 2.0 s"
+    assert view.started is None and view.seconds == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
 
@@ -376,7 +392,12 @@ def test_a_step_raises_a_notice_with_actions_handed_to_the_host():
     (group,) = _groups(chat)
     (notice,) = group.notice_views
     assert isinstance(notice, Notice) and notice.notice.title.startswith("That needs a table")
-    notice.buttons[0].clicks += 1
+    (shown,) = group.view.notices
+    assert shown["title"] == notice.notice.title
+    assert shown["actions"] == [
+        {"label": "Add windfarm to this chat", "icon": "", "variant": "outlined"}
+    ]
+    group.view._handle_msg({"type": "notice", "notice": 0, "action": 0, "item": None})
     assert handled == [("add_to_scope", "r1")]
 
 
@@ -466,14 +487,21 @@ def test_a_failed_run_says_nothing_changed_and_offers_retry():
     assert notice.notice.severity == "error"
     assert notice.notice.title == "The model didn't answer in time"
     assert notice.notice.text.endswith("Nothing in this chat was changed.")
-    labels = [b.label for b in notice.buttons]
-    assert labels == ["Retry", "Retry with another model", "Show details"]
-    assert [i["model_id"] for i in notice.buttons[1].items] == ["gpt-other"]
+    (shown,) = notice.__panel__().notices
+    assert [a["label"] for a in shown["actions"]] == [
+        "Retry",
+        "Retry with another model",
+        "Show details",
+    ]
+    assert shown["actions"][1]["menu"] == ["gpt-other"]
+    # Show details opens in the browser, without a round trip.
+    assert shown["actions"][2]["details"] and "60 s" in shown["details"]
     (group,) = _groups(chat)
-    assert group.header.label.startswith("Stopped after 1 step")
+    assert group.label.startswith("Stopped after 1 step") and group.view.status == "stopped"
 
-    notice.buttons[2].clicks += 1
-    assert notice.details.visible and "60 s" in notice.details.object
+    notice.__panel__()._handle_msg({"type": "notice", "notice": 0, "action": 1, "item": 0})
+    assert chat.model_id == "gpt-other"
+    chat.model_id = "gpt-test"
     chat._retry(
         NoticeAction("Retry with another model", "retry_with"),
         _error(chat),
@@ -487,7 +515,7 @@ def test_a_read_only_chat_offers_no_retry_and_asks_nothing():
         _run(error="Boom"), readonly=True, models=["gpt-test", "gpt-other"], model_id="gpt-test"
     )
     (notice,) = [v for v in chat._views.values() if isinstance(v, Notice)]
-    assert [b.label for b in notice.buttons] == ["Show details"]
+    assert [a.label for a in notice.notice.actions] == ["Show details"]
     questions = len(chat.state.messages)
     chat._retry(NoticeAction("Retry", "retry"), _error(chat))
     chat.notice_action(NoticeAction("Ask", "ask", {"question": "And by state?"}), "r1")
@@ -517,7 +545,7 @@ def test_a_tool_error_saying_succeeded_is_not_read_as_fixed():
         )
     )
     (group,) = _groups(chat)
-    assert group.failed_note.object == "· 1 failed"
+    assert group.note == "1 failed"
 
 
 async def test_a_notice_pointing_at_the_scope_highlights_it_until_the_next_question():
@@ -553,13 +581,14 @@ def test_model_host_and_user_text_render_as_text():
     state, chat = _chat(events, models=["gpt-test"], model_id="gpt-test")
     group = next(g for g in _groups(chat) if g.run_id == "r1")
     group.toggle()
-    _assert_inert(group.steps.object)
-    (notice,) = group.notice_views
-    title, text = notice._layout[1][:2]
-    _assert_inert(title.object)
-    _assert_inert(text.object)
+    # The steps and notices travel as data, which the component renders as text.
+    (step,) = group.view.steps
+    assert step["title"] == _HOSTILE and step["detail"] == _HOSTILE
+    (notice,) = group.view.notices
+    assert notice["title"] == notice["text"] == _HOSTILE
     (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]
-    _assert_inert(failed.details.object)
+    assert failed.__panel__().notices[0]["details"] == _HOSTILE
+    assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
     answer = chat._messages[id(state.messages["r1-a"])].object
     _assert_inert(answer._transform_object(answer.object)["object"].replace("&amp;", "&"))
     chat.queued = _HOSTILE
