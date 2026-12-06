@@ -343,6 +343,16 @@ def test_admin_audit_lists_and_filters_the_log(cwd):
     assert len(exported) == 3
 
 
+def test_admin_audit_rows_fill_every_column(cwd):
+    app = _admin_app(cwd)
+    with using_app(app):
+        table = AuditAdmin(Project(None))._table
+
+    assert table.rows
+    keys = set().union(*table.rows)
+    assert [c["key"] for c in table.columns if c["key"] not in keys] == []
+
+
 def test_admin_audit_shows_nothing_to_someone_no_longer_an_admin(cwd):
     app = _admin_app(cwd, admin=False)
     with using_app(app):

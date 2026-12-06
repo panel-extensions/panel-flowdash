@@ -214,6 +214,9 @@ class PermissionsForm(SettingsForm):
         super().reset()
         self._load_extra()
         self._render()
+        if hasattr(self, "_tabs"):
+            for table in (self._people, self._rules):
+                table.reset_edits()
         self._sync_dirty()
 
     def _changed(self):

@@ -297,9 +297,6 @@ function Cell({column, value, row, emit, local, setLocal}) {
     }
     return <Lines value={value} align={align} mono={column.mono ? "mono" : null}/>
   }
-  if (kind === "html") {
-    return <Box className="fd-html" sx={{minWidth: 0, overflow: "hidden"}} dangerouslySetInnerHTML={{__html: value ?? ""}}/>
-  }
   if (kind === "chip") {
     return <Box sx={{display: "flex", flexWrap: "wrap", alignItems: "center", minWidth: 0}}><Chips items={value}/></Box>
   }
@@ -483,8 +480,19 @@ export function render({model}) {
   ), [allColumns, width])
 
   useEffect(() => setQuery(search), [search])
-  // A fresh set of rows from Python replaces what was toggled here.
+  // A fresh set of rows from Python replaces what was toggled here, and so
+  // does a reset, which Python sends when it refuses an edit and the rows
+  // stay the same.
   useEffect(() => setLocal({}), [rows])
+  useEffect(() => {
+    const onMsg = (msg) => {
+      if (msg && msg.type === "reset") {
+        setLocal({})
+      }
+    }
+    model.on("msg:custom", onMsg)
+    return () => model.off("msg:custom", onMsg)
+  }, [])
 
   const keyed = useMemo(() => rows.map((row, index) => ({
     ...row,
@@ -522,6 +530,19 @@ export function render({model}) {
     }
     return kept.map(({row}) => row)
   }, [keyed, searchIndex, query, sort, columns])
+
+  // Rows the search hides drop out of the selection, so an action on the
+  // selection never reaches a row that can't be seen.
+  useEffect(() => {
+    if (!query.trim() || !selection.length) {
+      return
+    }
+    const kept = new Set(visible.map((row) => row.__key))
+    const next = selection.filter((key) => kept.has(String(key)))
+    if (next.length !== selection.length) {
+      setSelection(next)
+    }
+  }, [visible])
 
   const paged = Boolean(pageSize)
   const pages = paged ? Math.max(1, Math.ceil(visible.length / pageSize)) : 1
@@ -590,7 +611,7 @@ export function render({model}) {
   }
 
   return (
-    <Box ref={root} className="fd-data-table" sx={{width: "100%", boxSizing: "border-box", ...(outlined ? {border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden"} : {}), fontSize: "0.875rem", lineHeight: 1.43, letterSpacing: "0.15px", color: "text.primary"}}>
+    <Box ref={root} role="table" className="fd-data-table" sx={{width: "100%", boxSizing: "border-box", ...(outlined ? {border: "1px solid", borderColor: "divider", borderRadius: 1, overflow: "hidden"} : {}), fontSize: "0.875rem", lineHeight: 1.43, letterSpacing: "0.15px", color: "text.primary"}}>
       {searchable ? (
         <Box className="fd-table-search" sx={{px: `${PAD_X}px`, py: 1, borderBottom: "1px solid", borderColor: "divider"}}>
           <TextField
@@ -611,7 +632,7 @@ export function render({model}) {
         </Box>
       ) : null}
       {model.get_child("toolbar")}
-      <Box className="fd-table-body" sx={{overflowX: "auto", overflowY: "hidden"}}>
+      <Box role="rowgroup" className="fd-table-body" sx={{overflowX: "auto", overflowY: "hidden"}}>
         <Box role="row" className="fd-table-header" sx={{...rowSx, py: selectable ? "4px" : "14px", fontWeight: 500}}>
           {selectable ? (
             <Checkbox
@@ -629,7 +650,7 @@ export function render({model}) {
             const sortable = column.sortable ?? !INTERACTIVE.has(column.kind || "text")
             const active = sort && sort[0] === column.key
             return (
-              <Box key={column.key} role="columnheader" className={`fd-table-head fd-table-head-${cssKey(column.key)}`} sx={{minWidth: 0, display: "flex", alignItems: "center", justifyContent: align === "right" ? "flex-end" : (align === "center" ? "center" : "flex-start"), whiteSpace: "nowrap", overflow: "hidden", minHeight: 24}}>
+              <Box key={column.key} role="columnheader" aria-sort={sortable && column.label ? (active ? (sort[1] === "desc" ? "descending" : "ascending") : "none") : undefined} className={`fd-table-head fd-table-head-${cssKey(column.key)}`} sx={{minWidth: 0, display: "flex", alignItems: "center", justifyContent: align === "right" ? "flex-end" : (align === "center" ? "center" : "flex-start"), whiteSpace: "nowrap", overflow: "hidden", minHeight: 24}}>
                 {sortable && column.label ? (
                   <TableSortLabel
                     active={Boolean(active)}

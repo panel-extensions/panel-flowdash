@@ -51,14 +51,10 @@ COMPONENT_COLUMNS = [
     {"key": "access", "label": "Access", "width": "1.1fr", "kind": "chip"},
 ]
 
-_ROW_CSS = """
-.k .comp { display: flex; align-items: center; gap: 12px; min-width: 0; cursor: pointer; }
+_ICON_CSS = """
 .k .comp .mi { font-family: 'Material Icons'; font-size: 20px; line-height: 1; flex: 0 0 auto;
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); font-style: normal; font-weight: normal;
   -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
-.k .comp .text { min-width: 0; }
-.k .off { opacity: 0.6; }
-.k a { color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); text-decoration: none; }
 """
 
 _DETAILS_CSS = """
@@ -333,7 +329,11 @@ class ComponentsSettings(Viewer):
         return all(word in haystack for word in words) or row["described"].matches(query)
 
     def visible_rows(self) -> list[dict[str, t.Any]]:
-        """Return the rows passing the search and the filter chip."""
+        """Return the rows passing the search and the filter chip.
+
+        The table searches in the browser, over every cell's text, so this
+        is for tests and API callers and may differ from what it shows.
+        """
         return [row for row in self.rows() if self._passes(row)]
 
     # ------------------------------------------------------------------
@@ -444,6 +444,7 @@ class ComponentsSettings(Viewer):
         if self._app is not None and not self._app._still_admin():
             self._show_problems([Problem("Only admins can turn components on or off.")])
             self.refresh()
+            self._table.reset_edits()
             return False
         settings = self.settings()
         own = settings.setdefault(component_id, {})
@@ -453,6 +454,7 @@ class ComponentsSettings(Viewer):
             own["enabled"] = False
         if not self._write(settings):
             self.refresh()
+            self._table.reset_edits()
             return False
         self._record("turned on" if enabled else "turned off", component_id)
         self.refresh()
@@ -492,7 +494,7 @@ class ComponentsSettings(Viewer):
     # ------------------------------------------------------------------
 
     def _build_drawer(self):
-        self._drawer_icon = cell("", stylesheets=[_ROW_CSS], sizing_mode=None, width=28)
+        self._drawer_icon = cell("", stylesheets=[_ICON_CSS], sizing_mode=None, width=28)
         self._drawer_title = pmui.Typography("", variant="h6", margin=0, sx={"fontWeight": 400})
         self._drawer_subtitle = caption("")
         close = pmui.IconButton(icon="close", description="Close", size="small", margin=0)

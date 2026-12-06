@@ -3,11 +3,13 @@ import re
 import panel_material_ui as pmui
 import pytest
 from panel.tests.util import wait_until
-from playwright.sync_api import expect
 
 from panel_flowdash.ui.data_table import DataTable
 
 from .util import serve_component
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = pytest.mark.ui
 
@@ -137,6 +139,45 @@ def test_selecting_rows_and_the_page(page):
 
     table.selection = []
     expect(page.locator(".fd-table-row.fd-selected")).to_have_count(0)
+
+
+def test_a_search_drops_the_rows_it_hides_from_the_selection(page):
+    table, _ = _serve(page, searchable=True, selectable=True)
+
+    page.get_by_label("Select r0", exact=True).check()
+    page.get_by_label("Select r1", exact=True).check()
+    wait_until(lambda: sorted(table.selection) == ["r0", "r1"], page)
+
+    page.locator(".fd-table-search input").fill("wind")
+    wait_until(lambda: table.selection == ["r0"], page)
+
+    page.locator(".fd-table-search input").fill("")
+    expect(page.locator(".fd-table-row")).to_have_count(30)
+    expect(page.locator(".fd-table-row.fd-selected")).to_have_count(1)
+    assert table.selection == ["r0"]
+
+
+def test_a_refused_switch_edit_snaps_back(page):
+    table, events = _serve(page)
+    table.on_edit(lambda *_args: table.reset_edits())
+    switch = page.locator(".fd-table-row-r3 .MuiSwitch-input")
+    expect(switch).not_to_be_checked()
+
+    switch.click()
+
+    wait_until(lambda: events == [("edit", "r3", "on", True)], page)
+    expect(switch).not_to_be_checked()
+
+
+def test_the_table_marks_its_roles_and_sort(page):
+    table, _ = _serve(page)
+    expect(page.locator(".fd-data-table[role=table]")).to_have_count(1)
+    head = page.locator(".fd-table-head-versions")
+    expect(head).to_have_attribute("aria-sort", "none")
+
+    table.sort = ["versions", "desc"]
+
+    expect(head).to_have_attribute("aria-sort", "descending")
 
 
 def test_an_empty_table_says_so(page):

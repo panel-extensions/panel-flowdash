@@ -30,7 +30,6 @@ KINDS = (
     "button",
     "link",
     "actions",
-    "html",
 )
 
 _HERE = pathlib.Path(__file__).parent
@@ -66,7 +65,6 @@ class DataTable(MaterialUIComponent):
     - ``link``: like ``text`` with an ``action``; clicking either calls the
       :meth:`on_action` callbacks.
     - ``actions``: a list of menu items ``{"label", "icon", "action", "disabled"}``.
-    - ``html``: markup that is already escaped.
 
     A row's ``"_search"`` text is searched as well as its cells. Any cell
     may carry ``"sort"`` to sort by. Columns sort unless they say
@@ -135,6 +133,14 @@ class DataTable(MaterialUIComponent):
     def on_edit(self, callback: Callable[[str, str, t.Any], t.Any]):
         """Call ``callback(row_id, key, value)`` when a switch or tags cell changes."""
         self._edit_callbacks.append(callback)
+
+    def reset_edits(self):
+        """Show the rows' own values again in the switch and tags cells.
+
+        A cell shows an edit as soon as it is made; call this when an
+        :meth:`on_edit` callback refuses one without changing the rows.
+        """
+        self._send_msg({"type": "reset"})
 
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):
