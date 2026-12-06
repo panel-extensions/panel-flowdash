@@ -41,6 +41,26 @@ DATABASE_SECTION = "database"
 
 _KEYS = ("url", "prefix")
 
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "url": {
+            "type": "string",
+            "description": (
+                "The SQLAlchemy URL of the database, e.g. "
+                "`postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash`; "
+                "`${NAME}` reads an environment variable. The section can also be the URL alone."
+            ),
+        },
+        "prefix": {
+            "type": "string",
+            "default": "flowdash_",
+            "description": "Starts the name of every table FlowDash creates in the database.",
+        },
+    },
+}
+
 
 @dataclass(frozen=True)
 class DatabaseConfig:
@@ -72,6 +92,7 @@ register_section(
     title="Database",
     description="The database the assets, usage ledger and audit log are kept in.",
     group="App",
+    schema=SCHEMA,
 )
 
 

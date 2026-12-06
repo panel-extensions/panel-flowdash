@@ -21,14 +21,14 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser = subs.add_parser(Serve.name, help=Serve.help, description=Serve.help)
     serve_cmd = Serve(parser=serve_parser)
     serve_parser.set_defaults(invoke=serve_cmd.invoke)
+
+    store.add_parser(subs)
     return parser
 
 
 def main(args: list[str] | None = None):
     """Entry point for the panel-flowdash CLI."""
     parser = build_parser()
-
-    store.add_parser(subs)
 
     if args is None:
         args = sys.argv[1:]
