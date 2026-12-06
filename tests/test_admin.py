@@ -1,7 +1,6 @@
 """Tests for the admin view: who gets it, its sections and how they reach the project file."""
 
 import argparse
-import asyncio
 import concurrent.futures
 import getpass
 import importlib.metadata
@@ -658,22 +657,27 @@ def test_theme_preview_tints_dark_primary_text_like_panel_material_ui(primary, t
     assert dark_primary_text(primary, ["#121212", "#1a1a1a"]).lower() == text
 
 
-def test_switching_admin_sections_keeps_the_docked_page_mounted(tmp_path, sections, monkeypatch):
+@pytest.mark.parametrize("nav_variant", ["rail", "left", "right"])
+async def test_switching_admin_sections_keeps_the_docked_page_mounted(
+    tmp_path, sections, monkeypatch, nav_variant
+):
     (tmp_path / PROJECT_FILE).write_text("theme:\n  title: Wind\n")
-    app = _app(tmp_path, agent_models=["test"])
+    app = _app(tmp_path, agent_models=["test"], nav_variant=nav_variant)
     drawer = app._agent_session.drawer
 
-    def visit(pathname):
+    async def visit(pathname):
         monkeypatch.setattr(
             type(pn.state), "location", SimpleNamespace(pathname=pathname, search="")
         )
-        asyncio.run(app._load_page_layout())
+        await app._load_page_layout()
 
-    visit(f"{ADMIN_ROUTE}/general")
+    await visit(f"{ADMIN_ROUTE}/general")
     docked = list(drawer._layout.objects)
+    nav_row = list(app._nav_row.objects)
 
-    visit(f"{ADMIN_ROUTE}/theme")
+    await visit(f"{ADMIN_ROUTE}/theme")
 
     assert app._admin_page.section == "theme"
     # A new wrapper around the same page would make the browser mount it anew.
     assert drawer._layout.objects == docked
+    assert app._nav_row.objects == nav_row
