@@ -105,6 +105,30 @@ def wait_for_page(page):
     page.wait_for_function(_STYLESHEETS_SETTLED, timeout=15000)
 
 
+def in_session(page, editor, fn):
+    """Run *fn* on the session's event loop, holding its document like a browser event would, and return its result.
+
+    Changes made from the test's thread reach the page through next-tick
+    callbacks, which can arrive after messages that callbacks holding the
+    document send meanwhile; the agent's tools always run holding it.
+    """
+    doc = next(iter(editor._view._models.values()))[0].document
+    done = []
+
+    def run():
+        try:
+            done.append((fn(), None))
+        except Exception as exc:
+            done.append((None, exc))
+
+    doc.add_next_tick_callback(run)
+    wait_until(lambda: bool(done), page, timeout=30000)
+    result, error = done[0]
+    if error is not None:
+        raise error
+    return result
+
+
 def stable_box(locator, page=None, timeout=8000):
     """Return the bounding box of *locator* once it stops moving.
 

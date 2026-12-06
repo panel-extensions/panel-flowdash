@@ -27,6 +27,7 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.custom import Child, JSComponent
+from panel.io.state import set_curdoc
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.asset_store import REPORT_KIND
@@ -1187,15 +1188,29 @@ class AnswerCard(Viewer):
         if self._add is None:
             return
 
+        # The button changes under the document's lock: changed from the task
+        # below, the page could get the stale loading state after the new one.
+        doc = pn.state.curdoc
+        self.add_button.loading = True
+
+        def done():
+            self.add_button.loading = False
+            self.refresh()
+
+        def locked():
+            with set_curdoc(doc):
+                done()
+
         async def run():
-            self.add_button.loading = True
             try:
                 result = self._add(target)
                 if hasattr(result, "__await__"):
                     await result
             finally:
-                self.add_button.loading = False
-                self.refresh()
+                if doc is not None and doc.session_context is not None:
+                    doc.add_next_tick_callback(locked)
+                else:
+                    done()
 
         pn.state.execute(run)
 
