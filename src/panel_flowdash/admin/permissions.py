@@ -20,10 +20,8 @@ import panel_material_ui as pmui
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
-    Table,
     caption,
     cell,
-    chip,
     clear_text,
     esc,
     field_size,
@@ -33,6 +31,7 @@ from panel_flowdash.admin.kit import (
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.permissions import describe_rule, load_permissions, rule_problems
 from panel_flowdash.project import Project, ProjectSection, register_section
+from panel_flowdash.ui.data_table import DataTable
 
 POLICY_GROUPS = (
     Group(
@@ -79,17 +78,34 @@ BUILT_IN_RULES = (
 
 _AVATAR_COLORS = ("#00796b", "#5e35b1", "#c2185b", "#ef6c00", "#1565c0", "#6d4c41", "#2e7d32")
 
-_PERSON_CSS = """
-.k .person { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.k .initials { width: 32px; height: 32px; border-radius: 50%; color: #fff; font-size: 0.8125rem;
-  display: flex; align-items: center; justify-content: center; flex: 0 0 auto; font-weight: 500; }
-.k .person .who { min-width: 0; }
-"""
+PEOPLE_COLUMNS = [
+    {"key": "person", "label": "Person", "width": "2fr", "kind": "person"},
+    {"key": "groups", "label": "Groups", "width": "2.4fr", "kind": "tags"},
+    {"key": "role", "label": "Role", "width": "0.8fr", "kind": "chip"},
+    {"key": "owns", "label": "Owns", "width": "56px", "kind": "number", "align": "left"},
+    {"key": "seen", "label": "Last seen", "width": "1fr", "kind": "date"},
+    {"key": "assistant", "label": "Assistant", "width": "88px", "kind": "switch"},
+    {"key": "remove", "label": "", "width": "40px", "kind": "button"},
+]
+
+SENSITIVE_COLUMNS = [
+    {"key": "pattern", "label": "Component", "width": "1.3fr"},
+    {"key": "matches", "label": "Matches", "width": "1.5fr"},
+    {"key": "set", "label": "Set", "width": "1fr", "kind": "chip"},
+    {"key": "remove", "label": "", "width": "40px", "kind": "button"},
+]
+
+RULE_COLUMNS = [
+    {"key": "tool", "label": "Tool", "width": "1.6fr"},
+    {"key": "when", "label": "When", "width": "1.8fr"},
+    {"key": "set", "label": "Set", "width": "1fr", "kind": "chip"},
+    {"key": "on", "label": "On", "width": "72px", "kind": "switch"},
+    {"key": "remove", "label": "", "width": "40px", "kind": "button"},
+]
 
 
-def _initials(name: str) -> str:
-    parts = [p for p in name.replace(".", " ").replace("_", " ").replace("@", " ").split() if p]
-    return "".join(p[0] for p in parts[:2]).upper() or "?"
+def _remove(title: str, disabled: bool = False) -> dict[str, t.Any]:
+    return {"icon": "delete_outline", "action": "remove", "title": title, "disabled": disabled}
 
 
 def _seen(value: str | None) -> str:
@@ -211,24 +227,19 @@ class PermissionsForm(SettingsForm):
         self._app = current_app()
         self._load_extra()
         policy = super()._build(None)
-        self._people = Table(
-            [
-                ("Person", "2fr"),
-                ("Groups", "2.4fr"),
-                ("Role", "0.8fr"),
-                ("Owns", "56px"),
-                ("Last seen", "1fr"),
-                ("Assistant", "88px"),
-                ("", "40px"),
-            ],
+        self._people = DataTable(
+            columns=PEOPLE_COLUMNS,
+            row_class="flowdash-admin-row",
             footer=caption(
                 "Roles are derived: Admin from the admin groups and Admins under General, Editor "
                 "from owning a dashboard or an edit rule on one.",
                 margin=(12, 12),
             ),
             empty="No one has opened the app yet.",
-            css_classes=["flowdash-admin-people"],
+            css_classes=["flowdash-admin-table", "flowdash-admin-people"],
         )
+        self._people.on_edit(self._on_person_edit)
+        self._people.on_action(lambda user, _action: self.remove_person(user))
         self._new_person = pmui.TextInput(
             placeholder="User name, then Enter", size="small", margin=0, **field_size(220)
         )
@@ -257,11 +268,13 @@ class PermissionsForm(SettingsForm):
         self._assistant_groups.param.watch(self._on_assistant_groups, "value")
         self._assistant_text = cell("")
         # Sensitive components.
-        self._sensitive = Table(
-            [("Component", "1.3fr"), ("Matches", "1.5fr"), ("Set", "1fr"), ("", "40px")],
+        self._sensitive = DataTable(
+            columns=SENSITIVE_COLUMNS,
+            row_class="flowdash-admin-row",
             empty="No sensitive components.",
-            css_classes=["flowdash-admin-sensitive"],
+            css_classes=["flowdash-admin-table", "flowdash-admin-sensitive"],
         )
+        self._sensitive.on_action(lambda pattern, _action: self.remove_pattern(pattern))
         self._new_pattern = pmui.TextInput(
             placeholder="Id or pattern, e.g. Sources/*", size="small", margin=0, **field_size(240)
         )
@@ -271,10 +284,13 @@ class PermissionsForm(SettingsForm):
         )
         add_pattern.on_click(lambda _event: self.add_pattern())
         # Approval rules.
-        self._rules = Table(
-            [("Tool", "1.6fr"), ("When", "1.8fr"), ("Set", "1fr"), ("On", "72px"), ("", "40px")],
-            css_classes=["flowdash-admin-rules"],
+        self._rules = DataTable(
+            columns=RULE_COLUMNS,
+            row_class="flowdash-admin-row",
+            css_classes=["flowdash-admin-table", "flowdash-admin-rules"],
         )
+        self._rules.on_edit(self._on_rule_edit)
+        self._rules.on_action(self._on_rule_action)
         self._new_tool = pmui.TextInput(
             placeholder="Tool, e.g. run_sql", size="small", margin=0, **field_size(180)
         )
@@ -423,60 +439,39 @@ class PermissionsForm(SettingsForm):
             return
         groups = self._known_groups()
         locked = not self.editable
+        assistant_locked = locked or bool(self._assistant_lock())
         rows = []
         for index, (user, person) in enumerate(self.people().items()):
-            color = _AVATAR_COLORS[index % len(_AVATAR_COLORS)]
-            who = cell(
-                f'<div class="person"><span class="initials" style="background:{color}">'
-                f'{esc(_initials(user))}</span><span class="who"><span class="main">{esc(user)}</span>'
-                "</span></div>",
-                stylesheets=[_PERSON_CSS],
-            )
-            fixed = "".join(chip(g) for g in person["fixed_groups"])
-            choose = pmui.MultiChoice(
-                options=sorted(set(groups) | set(person["groups"])),
-                value=list(person["groups"]),
-                placeholder="Add groups",
-                sizing_mode="stretch_width",
-                margin=0,
-                disabled=locked,
-            )
-            choose.param.watch(lambda event, user=user: self.set_groups(user, event.new), "value")
             role_tone = {"Admin": "primary", "Editor": "", "Viewer": "outlined"}[person["role"]]
-            switch = pmui.Switch(
-                value=bool(person["assistant"]),
-                margin=0,
-                disabled=locked or bool(self._assistant_lock()),
-            )
-            switch.param.watch(
-                lambda event, user=user: self.set_assistant(user, event.new), "value"
-            )
-            remove = pmui.IconButton(
-                icon="delete_outline",
-                description=f"Remove {user}'s settings",
-                size="small",
-                margin=0,
-                visible=person["in_file"],
-                disabled=locked,
-            )
-            remove.on_click(lambda _event, user=user: self.remove_person(user))
+            seen = person["last_seen"]
             rows.append(
-                (
-                    user,
-                    [
-                        who,
-                        pn.Column(cell(fixed), choose, margin=0, sizing_mode="stretch_width")
-                        if fixed
-                        else choose,
-                        cell(chip(person["role"], role_tone)),
-                        cell(f"<span>{person['owns']}</span>"),
-                        cell(f'<span class="muted">{esc(_seen(person["last_seen"]))}</span>'),
-                        switch,
-                        remove,
-                    ],
-                )
+                {
+                    "id": user,
+                    "person": {
+                        "name": user,
+                        "color": _AVATAR_COLORS[index % len(_AVATAR_COLORS)],
+                    },
+                    "groups": {
+                        "fixed": person["fixed_groups"],
+                        "value": list(person["groups"]),
+                        "options": sorted(set(groups) | set(person["groups"])),
+                        "placeholder": "Add groups",
+                        "disabled": locked,
+                    },
+                    "role": {"label": person["role"], "tone": role_tone},
+                    "owns": person["owns"],
+                    "seen": {"value": seen, "text": _seen(seen), "muted": True},
+                    "assistant": {
+                        "value": bool(person["assistant"]),
+                        "disabled": assistant_locked,
+                        "label": f"Assistant for {user}",
+                    },
+                    "remove": _remove(f"Remove {user}'s settings", locked)
+                    if person["in_file"]
+                    else None,
+                }
             )
-        self._people.set_rows(rows)
+        self._people.rows = rows
         # Who gets the assistant.
         where = self._assistant_lock()
         description = (
@@ -516,52 +511,36 @@ class PermissionsForm(SettingsForm):
                 title for cid, title in components.items() if fnmatch.fnmatchcase(cid, pattern)
             ]
             if len(matches) == 1:
-                matched = esc(matches[0])
+                matched = {"text": matches[0]}
             elif matches:
-                matched = f"{len(matches)} components"
+                matched = {"text": f"{len(matches)} components"}
             else:
-                matched = '<span class="muted">No component yet</span>'
+                matched = {"text": "No component yet", "muted": True}
             in_code = pattern in code
-            remove = pmui.IconButton(
-                icon="delete_outline",
-                description=f"Remove {pattern}",
-                size="small",
-                margin=0,
-                visible=not in_code,
-                disabled=not self.editable,
-            )
-            remove.on_click(lambda _event, pattern=pattern: self.remove_pattern(pattern))
             rows.append(
-                (
-                    pattern,
-                    [
-                        cell(f"<code>{esc(pattern)}</code>"),
-                        cell(f'<span class="main">{matched}</span>'),
-                        cell(
-                            lock("in code", where)
-                            if in_code
-                            else '<span class="muted">Added here</span>'
-                        ),
-                        remove,
-                    ],
-                )
+                {
+                    "id": pattern,
+                    "pattern": {"text": pattern, "code": True},
+                    "matches": matched,
+                    "set": {"lock": "in code", "title": where}
+                    if in_code
+                    else {"text": "Added here"},
+                    "remove": None if in_code else _remove(f"Remove {pattern}", not self.editable),
+                }
             )
-        self._sensitive.set_rows(rows)
+        self._sensitive.rows = rows
 
     def _render_rules(self):
         rows = []
         for tool, when in BUILT_IN_RULES:
             rows.append(
-                (
-                    tool,
-                    [
-                        cell(f"<code>{esc(tool)}</code>"),
-                        cell(f'<span class="main">{esc(when)}</span>'),
-                        cell(chip("Built in")),
-                        pmui.Switch(value=True, disabled=True, margin=0),
-                        pn.Spacer(width=0),
-                    ],
-                )
+                {
+                    "id": tool,
+                    "tool": {"text": tool, "code": True},
+                    "when": when,
+                    "set": {"label": "Built in"},
+                    "on": {"value": True, "disabled": True},
+                }
             )
         code = list(self._app.agent_approval_rules) if self._app is not None else []
         where = (
@@ -570,48 +549,53 @@ class PermissionsForm(SettingsForm):
         for rule in code:
             tool, when = describe_rule(rule)
             rows.append(
-                (
-                    f"code-{tool}",
-                    [
-                        cell(f"<code>{esc(tool)}</code>"),
-                        cell(f'<span class="main">{esc(when)}</span>'),
-                        cell(lock("in code", where)),
-                        pmui.Switch(value=True, disabled=True, margin=0),
-                        pn.Spacer(width=0),
-                    ],
-                )
+                {
+                    "id": f"code-{tool}",
+                    "tool": {"text": tool, "code": True},
+                    "when": when,
+                    "set": {"lock": "in code", "title": where},
+                    "on": {"value": True, "disabled": True},
+                }
             )
         for index, rule in enumerate(self._extra["approval_rules"]):
             tool, when = describe_rule(rule)
-            switch = pmui.Switch(
-                value=rule.get("enabled", True) is not False,
-                margin=0,
-                disabled=not self.editable,
-            )
-            switch.param.watch(
-                lambda event, index=index: self.enable_rule(index, event.new), "value"
-            )
-            remove = pmui.IconButton(
-                icon="delete_outline",
-                description=f"Remove the rule for {tool}",
-                size="small",
-                margin=0,
-                disabled=not self.editable,
-            )
-            remove.on_click(lambda _event, index=index: self.remove_rule(index))
             rows.append(
-                (
-                    f"file-{index}-{tool}",
-                    [
-                        cell(f"<code>{esc(tool)}</code>"),
-                        cell(f'<span class="main">{esc(when)}</span>'),
-                        cell('<span class="muted">Added here</span>'),
-                        switch,
-                        remove,
-                    ],
-                )
+                {
+                    "id": f"file-{index}-{tool}",
+                    "tool": {"text": tool, "code": True},
+                    "when": when,
+                    "set": {"text": "Added here"},
+                    "on": {
+                        "value": rule.get("enabled", True) is not False,
+                        "disabled": not self.editable,
+                        "label": f"Ask before {tool}",
+                    },
+                    "remove": _remove(f"Remove the rule for {tool}", not self.editable),
+                }
             )
-        self._rules.set_rows(rows)
+        self._rules.rows = rows
+
+    def _on_person_edit(self, user: str, key: str, value: t.Any):
+        if key == "groups":
+            self.set_groups(user, value)
+        elif key == "assistant":
+            self.set_assistant(user, bool(value))
+
+    @staticmethod
+    def _rule_index(row: str) -> int | None:
+        kind, _, rest = row.partition("-")
+        index = rest.partition("-")[0]
+        return int(index) if kind == "file" and index.isdigit() else None
+
+    def _on_rule_edit(self, row: str, key: str, value: t.Any):
+        index = self._rule_index(row)
+        if index is not None and key == "on":
+            self.enable_rule(index, bool(value))
+
+    def _on_rule_action(self, row: str, _action: str):
+        index = self._rule_index(row)
+        if index is not None:
+            self.remove_rule(index)
 
     # ------------------------------------------------------------------
     # Edits

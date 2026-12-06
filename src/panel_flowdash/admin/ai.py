@@ -29,7 +29,6 @@ from panel_flowdash.admin.kit import (
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
-    Table,
     caption,
     cell,
     chip,
@@ -71,6 +70,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -201,6 +201,17 @@ def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
     type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
 
 
+MODEL_COLUMNS = [
+    {"key": "default", "label": "Default", "width": "64px", "kind": "button"},
+    {"key": "model", "label": "Model", "width": "2.2fr", "kind": "link"},
+    {"key": "provider", "label": "Provider", "width": "1fr"},
+    {"key": "status", "label": "Status", "width": "1fr", "kind": "chip"},
+    {"key": "offered", "label": "Offered to", "width": "1.3fr"},
+    {"key": "settings", "label": "Settings", "width": "1.4fr"},
+    {"key": "spend", "label": "This month", "width": "1.3fr", "kind": "number", "align": "left"},
+]
+
+
 class ProviderStatus(t.NamedTuple):
     """How a provider's card and its models' rows describe it."""
 
@@ -311,16 +322,9 @@ class AISettings(Viewer):
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
         )
-        self._table = Table(
-            [
-                ("Default", "64px"),
-                ("Model", "2.2fr"),
-                ("Provider", "1fr"),
-                ("Status", "1fr"),
-                ("Offered to", "1.3fr"),
-                ("Settings", "1.4fr"),
-                ("This month", "1.3fr"),
-            ],
+        self._table = DataTable(
+            columns=MODEL_COLUMNS,
+            row_class="flowdash-admin-row",
             toolbar=toolbar,
             footer=caption(
                 "The picker shows the models a person may use; with one usable model it shows "
@@ -328,8 +332,9 @@ class AISettings(Viewer):
                 margin=(12, 12),
             ),
             empty="No models yet. Add one, or start the app with --agent-model.",
-            css_classes=["flowdash-admin-models"],
+            css_classes=["flowdash-admin-table", "flowdash-admin-models"],
         )
+        self._table.on_action(self._on_model_action)
         self._build_drawer()
         self._build_key_dialog()
         self._layout = pn.Column(
@@ -449,7 +454,7 @@ class AISettings(Viewer):
             else:
                 self._models_note.object = ""
             ledger = self._ledger()
-            self._table.set_rows([(e.id, self._row(ai, e, default, ledger)) for e in entries])
+            self._table.rows = [self.row_data(ai, e, default, ledger) for e in entries]
 
     def _card(self, ai, name: str):
         provider = PROVIDERS[name]
@@ -488,89 +493,67 @@ class AISettings(Viewer):
             css_classes=["flowdash-admin-provider", f"flowdash-admin-provider-{name}"],
         )
 
-    def _row(self, ai, entry: ModelEntry, default: str | None, ledger) -> list:
+    def row_data(self, ai, entry: ModelEntry, default: str | None, ledger) -> dict[str, t.Any]:
+        """Return what the models table shows for *entry*, as data."""
         is_default = entry.id == default
         locked = self._default_locked()
-        radio = pmui.IconButton(
-            icon="radio_button_checked" if is_default else "radio_button_unchecked",
-            description=(
-                f"The default model, {locked}"
-                if is_default and locked
-                else "The default model"
-                if is_default
-                else f"Make {entry.name} the default"
-            ),
-            color="primary" if is_default else "default",
-            size="small",
-            margin=0,
-            disabled=bool(locked) or not self.editable,
-            css_classes=["flowdash-admin-default"],
-        )
-        radio.on_click(lambda _event, model=entry.id: self.set_default(model))
-        name = pmui.Button(
-            label=entry.name,
-            variant="text",
-            size="small",
-            margin=(0, 0, 0, -8),
-            sx={
-                "textTransform": "none",
-                "fontSize": "0.875rem",
-                "fontWeight": 400,
-                "justifyContent": "flex-start",
-                "color": "text.primary",
-                "minWidth": 0,
-                "py": 0,
-                "px": 1,
-                "minHeight": 0,
-                "lineHeight": 1.5,
-                "letterSpacing": "0.15px",
-            },
-            description=f"Change {entry.name}",
-            css_classes=["flowdash-admin-model-name"],
-        )
-        name.on_click(lambda _event, model=entry.id: self.open_model(model))
         provider = PROVIDERS.get(entry.provider or "")
         status = provider_status(ai, entry.provider) if provider else None
-        if status is None:
-            model_status = chip("Usable", "success")
-        elif status.usable:
-            model_status = chip("Usable", "success")
+        if status is None or status.usable:
+            model_status = {"label": "Usable", "tone": "success"}
         elif status.rejected:
-            model_status = chip(status.chip, "error")
+            model_status = {"label": status.chip, "tone": "error"}
         else:
-            model_status = chip("Needs a key", "")
+            model_status = {"label": "Needs a key"}
         spent, requests = ledger.month(entry.id)
+        spend: dict[str, t.Any] = {"value": spent, "text": _dollars(spent)}
         if entry.monthly_limit:
-            share = min(spent / entry.monthly_limit, 1.0) if entry.monthly_limit else 1.0
-            tone = "error" if share >= 1 else ("warning" if share >= 0.8 else "")
-            spend = (
-                f'<div class="spend"><span>{_dollars(spent)}</span><span class="muted">of '
-                f'{_dollars(entry.monthly_limit)}</span></div><div class="bar"><i class="{tone}" '
-                f'style="width:{share * 100:.0f}%"></i></div>'
-            )
+            share = min(spent / entry.monthly_limit, 1.0)
+            spend["text"] = f"{_dollars(spent)} of {_dollars(entry.monthly_limit)}"
+            spend["bar"] = {
+                "share": share,
+                "tone": "error" if share >= 1 else ("warning" if share >= 0.8 else ""),
+            }
         else:
-            spend = f'<span title="{requests} requests">{_dollars(spent)}</span>'
+            spend["title"] = f"{requests} requests"
         if entry.person_limit is not None:
-            spend += f'<div class="muted small">{_dollars(entry.person_limit)} per person</div>'
-        return [
-            radio,
-            pn.Column(
-                name,
-                cell(f'<span class="mono">{esc(entry.id)}</span>'),
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "0"},
-            ),
-            cell(
-                f'<span class="main">{esc(provider.label if provider else entry.provider or "")}</span>'
-            ),
-            cell(model_status),
-            cell(f'<span class="main">{esc(offered_summary(entry))}</span>'),
-            cell(
-                f'<span class="main muted" title="{esc(settings_summary(entry.settings))}">{esc(settings_summary(entry.settings))}</span>'
-            ),
-            cell(spend),
-        ]
+            spend["secondary"] = f"{_dollars(entry.person_limit)} per person"
+        settings = settings_summary(entry.settings)
+        return {
+            "id": entry.id,
+            "default": {
+                "icon": "radio_button_checked" if is_default else "radio_button_unchecked",
+                "action": "default",
+                "title": (
+                    f"The default model, {locked}"
+                    if is_default and locked
+                    else "The default model"
+                    if is_default
+                    else f"Make {entry.name} the default"
+                ),
+                "color": "primary" if is_default else "default",
+                "disabled": bool(locked) or not self.editable,
+                "sort": 0 if is_default else 1,
+            },
+            "model": {
+                "text": entry.name,
+                "secondary": entry.id,
+                "mono_secondary": True,
+                "action": "open",
+                "title": f"Change {entry.name}",
+            },
+            "provider": provider.label if provider else entry.provider or "",
+            "status": model_status,
+            "offered": offered_summary(entry),
+            "settings": {"text": settings, "muted": True, "title": settings},
+            "spend": spend,
+        }
+
+    def _on_model_action(self, model_id: str, action: str):
+        if action == "default":
+            self.set_default(model_id)
+        elif action == "open":
+            self.open_model(model_id)
 
     # ------------------------------------------------------------------
     # Actions

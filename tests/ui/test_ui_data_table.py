@@ -1,0 +1,157 @@
+import re
+
+import panel_material_ui as pmui
+import pytest
+from panel.tests.util import wait_until
+from playwright.sync_api import expect
+
+from panel_flowdash.ui.data_table import DataTable
+
+from .util import serve_component
+
+pytestmark = pytest.mark.ui
+
+COLUMNS = [
+    {"key": "name", "label": "Asset", "width": "2fr"},
+    {"key": "owner", "label": "Owner", "width": "1fr", "kind": "person"},
+    {"key": "versions", "label": "Versions", "width": "1fr", "kind": "number"},
+    {"key": "on", "label": "On", "width": "64px", "kind": "switch"},
+    {"key": "menu", "label": "", "width": "40px", "kind": "actions"},
+]
+
+
+def _rows(n=30):
+    return [
+        {
+            "id": f"r{i}",
+            "name": {"text": f"Dashboard {i:02d}", "secondary": "wind" if i % 3 == 0 else "solar"},
+            "owner": f"user{i % 4}",
+            "versions": (i * 7) % 13,
+            "on": i % 2 == 0,
+            "menu": [
+                {"label": "Open", "icon": "open_in_new", "action": "open"},
+                {"label": "Delete", "icon": "delete", "action": "delete", "disabled": i == 1},
+            ],
+        }
+        for i in range(n)
+    ]
+
+
+def _serve(page, **params):
+    table = DataTable(rows=_rows(), columns=COLUMNS, label_key="id", **params)
+    events = []
+    table.on_action(lambda row, action: events.append(("action", row, action)))
+    table.on_click(lambda row: events.append(("click", row)))
+    table.on_edit(lambda row, key, value: events.append(("edit", row, key, value)))
+    serve_component(page, pmui.Page(main=[table]))
+    expect(page.locator(".fd-table-row").first).to_be_visible(timeout=15000)
+    return table, events
+
+
+def _names(page):
+    return page.locator(".fd-table-row .fd-cell-name .fd-main").all_inner_texts()
+
+
+def test_search_filters_in_the_browser_and_syncs_the_query(page):
+    table, _ = _serve(page, searchable=True)
+
+    page.locator(".fd-table-search input").fill("wind")
+
+    expect(page.locator(".fd-table-row")).to_have_count(10)
+    wait_until(lambda: table.search == "wind", page)
+    page.locator(".fd-table-search input").fill("dashboard 07")
+    expect(page.locator(".fd-table-row")).to_have_count(1)
+    page.locator(".fd-table-search input").fill("nothing like it")
+    expect(page.locator(".fd-table-empty")).to_have_text('Nothing matches "nothing like it".')
+
+
+def test_clicking_a_header_sorts_up_then_down_then_not(page):
+    table, _ = _serve(page)
+    header = page.locator(".fd-table-head-versions .MuiTableSortLabel-root")
+
+    header.click()
+    wait_until(lambda: table.sort == ["versions", "asc"], page)
+    values = page.locator(".fd-table-row .fd-cell-versions").all_inner_texts()
+    assert [int(v) for v in values] == sorted(int(v) for v in values)
+
+    header.click()
+    wait_until(lambda: table.sort == ["versions", "desc"], page)
+    values = page.locator(".fd-table-row .fd-cell-versions").all_inner_texts()
+    assert [int(v) for v in values] == sorted((int(v) for v in values), reverse=True)
+
+    header.click()
+    wait_until(lambda: table.sort == [], page)
+    expect(page.locator(".fd-table-row").first).to_contain_text("Dashboard 00")
+
+
+def test_sorting_from_python_reorders_the_rows(page):
+    table, _ = _serve(page)
+
+    table.sort = ["name", "desc"]
+
+    expect(page.locator(".fd-table-row").first).to_contain_text("Dashboard 29")
+
+
+def test_pages_hold_page_size_rows_and_search_goes_back_to_the_first(page):
+    table, _ = _serve(page, page_size=10, searchable=True)
+
+    expect(page.locator(".fd-table-row")).to_have_count(10)
+    expect(page.locator(".fd-table-pager")).to_contain_text(re.compile(r"1\D10 of 30"))
+    page.locator(".fd-table-pager [aria-label='Go to next page']").click()
+    expect(page.locator(".fd-table-row").first).to_contain_text("Dashboard 10")
+    wait_until(lambda: table.page == 1, page)
+
+    page.locator(".fd-table-search input").fill("dashboard 2")
+    wait_until(lambda: table.page == 0, page)
+    expect(page.locator(".fd-table-row")).to_have_count(10)
+
+
+def test_a_menu_item_calls_on_action_with_the_row(page):
+    _, events = _serve(page)
+
+    page.locator(".fd-table-row-r1 .fd-table-menu").click()
+    expect(page.locator(".fd-table-menu-item-delete")).to_have_attribute("aria-disabled", "true")
+    page.locator(".fd-table-menu-item-open").click()
+
+    wait_until(lambda: events == [("action", "r1", "open")], page)
+
+
+def test_clicking_a_row_calls_on_click_but_not_from_its_controls(page):
+    _, events = _serve(page, clickable=True)
+
+    page.locator(".fd-table-row-r2 .fd-cell-name").click()
+    wait_until(lambda: events == [("click", "r2")], page)
+
+    page.locator(".fd-table-row-r3 .MuiSwitch-input").click()
+    wait_until(lambda: events[-1] == ("edit", "r3", "on", True), page)
+    assert [e for e in events if e[0] == "click"] == [("click", "r2")]
+
+
+def test_selecting_rows_and_the_page(page):
+    table, _ = _serve(page, selectable=True, page_size=10)
+
+    page.get_by_label("Select r4", exact=True).check()
+    wait_until(lambda: table.selection == ["r4"], page)
+    page.get_by_label("Select the rows on this page").check()
+    wait_until(lambda: len(table.selection) == 10, page)
+
+    table.selection = []
+    expect(page.locator(".fd-table-row.fd-selected")).to_have_count(0)
+
+
+def test_an_empty_table_says_so(page):
+    table, _ = _serve(page)
+
+    table.rows = []
+
+    expect(page.locator(".fd-table-empty")).to_have_text("Nothing here yet.")
+
+
+def test_it_follows_the_page_into_dark_mode(page):
+    _serve(page)
+    row = page.locator(".fd-table-row").first
+    light = row.evaluate("el => getComputedStyle(el).color")
+
+    page.locator('[aria-label="Toggle theme"]').click()
+
+    wait_until(lambda: row.evaluate("el => getComputedStyle(el).color") != light, page)

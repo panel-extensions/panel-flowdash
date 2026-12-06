@@ -25,8 +25,8 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
-from panel_flowdash.admin.permissions import _AVATAR_COLORS, _PERSON_CSS, _initials
+from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading
+from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
@@ -37,6 +37,7 @@ from panel_flowdash.asset_store import (
 from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -66,23 +67,15 @@ PAGE_SIZE = 25
 
 _CHIP_SX = {"fontSize": "0.875rem"}
 
-_MENU_SX = {
-    "minWidth": 0,
-    "padding": "6px",
-    "borderRadius": "50%",
-    "color": "text.secondary",
-    "& .MuiButton-startIcon": {"margin": 0},
-    "& .MuiButton-endIcon": {"display": "none"},
-}
-
-_ROW_CSS = """
-.k .dash .main { font-weight: 400; }
-.k .health { display: inline-flex; align-items: center; gap: 6px; }
-.k .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block;
-  background: var(--mui-palette-success-main, #2e7d32); }
-.k .dot.warning { background: var(--mui-palette-warning-main, #ed6c02); }
-.k .dot.error { background: var(--mui-palette-error-main, #d32f2f); }
-"""
+ASSET_COLUMNS = [
+    {"key": "asset", "label": "Asset", "width": "2.4fr"},
+    {"key": "owner", "label": "Owner", "width": "1.4fr", "kind": "person"},
+    {"key": "edited", "label": "Last edited", "width": "1.3fr", "kind": "date"},
+    {"key": "versions", "label": "Versions", "width": "0.9fr", "kind": "number", "align": "left"},
+    {"key": "access", "label": "Access", "width": "1.2fr", "kind": "chip"},
+    {"key": "health", "label": "Health", "width": "0.8fr", "kind": "status"},
+    {"key": "menu", "label": "", "width": "40px", "kind": "actions"},
+]
 
 _LOG_CSS = """
 .k ul { margin: 0; padding: 0; list-style: none; }
@@ -179,7 +172,6 @@ class AssetsAdmin(Viewer):
         self.editable = editable
         self._app: FlowDashApp | None = current_app()
         self.selection: set[str] = set()
-        self._syncing = False
         self._rows: list[AssetRow] = []
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
@@ -211,24 +203,21 @@ class AssetsAdmin(Viewer):
             styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
         )
         self._build_bulk_bar()
-        self._select_page = pmui.Checkbox(value=False, margin=0, label="")
-        self._select_page.param.watch(self._on_select_page, "value")
-        self._table = Table(
-            [
-                (self._select_page, "40px"),
-                ("Asset", "2.4fr"),
-                ("Owner", "1.4fr"),
-                ("Last edited", "1.3fr"),
-                ("Versions", "0.9fr"),
-                ("Access", "1.2fr"),
-                ("Health", "0.8fr"),
-                ("", "40px"),
-            ],
+        self._table = DataTable(
+            columns=ASSET_COLUMNS,
+            label_key="title",
+            selectable=True,
+            searchable=True,
+            search_placeholder="Search by title, owner or access",
+            page_size=PAGE_SIZE,
             toolbar=self._bulk,
-            footer=self._build_pager(),
             empty="No assets match.",
-            css_classes=["flowdash-admin-assets"],
+            row_class="flowdash-admin-row",
+            css_classes=["flowdash-admin-table", "flowdash-admin-assets"],
         )
+        self._table.on_action(lambda asset_id, action: self.run(action, asset_id))
+        self._table.param.watch(self._on_table_selection, "selection")
+        self._table.param.watch(self._on_table_page, "page")
         self._log = cell("", stylesheets=[_LOG_CSS])
         self._build_dialog()
         self._layout = pn.Column(
@@ -379,9 +368,13 @@ class AssetsAdmin(Viewer):
     def _set_filter(self, key: str, *_args):
         self.param.update(filter=key, page=0)
 
-    @param.depends("filter", "page", watch=True)
+    @param.depends("filter", watch=True)
     def _redraw(self):
         self._render()
+
+    @param.depends("page", watch=True)
+    def _turn_page(self):
+        self._table.page = self.page
 
     def refresh(self):
         """Read the store again and redraw everything."""
@@ -393,9 +386,6 @@ class AssetsAdmin(Viewer):
     def _render(self):
         counts = self.counts()
         visible = self.visible()
-        pages = max(1, -(-len(visible) // PAGE_SIZE))
-        page = min(self.page, pages - 1)
-        shown = visible[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
         with pn.io.hold():
             for key, widget in self._chips.items():
                 active = key == self.filter
@@ -406,12 +396,11 @@ class AssetsAdmin(Viewer):
                     color="primary" if active else "default",
                 )
             self._store_note.object = self._store_text()
-            self._table.set_rows([(r.id, self._cells(r)) for r in shown])
-            self._set_page_box(bool(shown) and all(r.id in self.selection for r in shown))
-            first = page * PAGE_SIZE + 1 if visible else 0
-            self._pager_text.object = f"{first}-{page * PAGE_SIZE + len(shown)} of {len(visible)}"
-            self._prev.disabled = page == 0
-            self._next.disabled = page >= pages - 1
+            self._table.param.update(
+                rows=[self.row_data(r) for r in visible],
+                page=self.page,
+                selection=sorted(self.selection),
+            )
             self._sync_bulk()
             self._render_log()
 
@@ -431,74 +420,61 @@ class AssetsAdmin(Viewer):
             return f"Store: {Path(folder).name}/ (JSON files)"
         return f"Store: {type(store).__name__}"
 
-    def _cells(self, row: AssetRow) -> list:
+    def row_data(self, row: AssetRow) -> dict[str, t.Any]:
+        """Return what the table shows for *row*, as data."""
         model = row.model
-        check = pmui.Checkbox(value=row.id in self.selection, margin=0, label="")
-        check.param.watch(lambda event, did=row.id: self.select(did, event.new), "value")
-        description = (model.settings or {}).get("description") or ""
         home = self.home_dashboard()
         if model.kind == CHAT_KIND:
-            home_chip = chip("Chat", "outlined")
+            badge = {"label": "Chat", "tone": "outlined"}
         elif model.kind == REPORT_KIND:
-            home_chip = chip("Report", "outlined")
+            badge = {"label": "Report", "tone": "outlined"}
         elif home in (model.asset_id, model.title):
-            home_chip = chip("Home", "primary")
+            badge = {"label": "Home", "tone": "primary"}
         else:
-            home_chip = ""
-        title = cell(
-            f'<div class="dash"><span class="main">{esc(model.title)} {home_chip}</span>'
-            f'<span class="main muted small">{esc(description) or "&nbsp;"}</span></div>',
-            stylesheets=[_ROW_CSS],
-        )
+            badge = None
+        description = (model.settings or {}).get("description") or ""
         owner = model.owner
-        color = _AVATAR_COLORS[sum(map(ord, owner)) % len(_AVATAR_COLORS)]
-        who = cell(
-            f'<div class="person"><span class="initials" style="background:{color}">'
-            f'{esc(_initials(owner))}</span><span class="who"><span class="main">{esc(owner)}</span>'
-            "</span></div>",
-            stylesheets=[_PERSON_CSS],
-        )
-        edited = cell(
-            f'<span class="main">{esc(_when(model.updated_at))}</span>'
-            + (
-                f'<span class="main muted small">by {esc(row.edited_by)}</span>'
-                if row.edited_by
-                else ""
-            )
-        )
-        versions = cell(
-            f'<span class="main">{row.versions}</span>'
-            f'<span class="main muted small">{_bytes(row.history_bytes) if row.versions else "No history"}</span>'
-        )
+        updated = model.updated_at
+        if updated is not None and updated.tzinfo is None:
+            updated = updated.replace(tzinfo=dt.UTC)
         if row.access == ("Everyone",):
-            access = chip("Everyone", "outlined")
+            access = [{"label": "Everyone", "tone": "outlined"}]
         elif row.access == ("Private",):
-            access = chip("Private")
+            access = [{"label": "Private"}]
         else:
-            access = "".join(chip(name, "outlined") for name in row.access)
+            access = [{"label": name, "tone": "outlined"} for name in row.access]
         ok = row.tiles - len(row.issues)
-        tone = "" if not row.issues else ("error" if ok == 0 else "warning")
-        health = cell(
-            f'<span class="health" title="{esc("; ".join(row.issues))}">'
-            f'<span class="dot {tone}"></span>{ok}/{row.tiles}</span>',
-            stylesheets=[_ROW_CSS],
-        )
-        menu = pmui.MenuButton(
-            items=self._menu_items(row),
-            icon="more_vert",
-            label="",
-            variant="text",
-            color="default",
-            size="small",
-            icon_size="20px",
-            margin=0,
-            sx=_MENU_SX,
-            description=f"More actions for {model.title}",
-            css_classes=["flowdash-admin-dashboard-menu"],
-            visible=model.kind != CHAT_KIND,
-        )
-        menu.on_click(lambda item, did=row.id: self.run(item.get("action"), did))
-        return [check, title, who, edited, versions, cell(access), health, menu]
+        return {
+            "id": row.id,
+            "title": model.title,
+            "asset": {
+                "text": model.title,
+                "secondary": description,
+                "badges": [badge] if badge else None,
+            },
+            "owner": {
+                "name": owner,
+                "color": _AVATAR_COLORS[sum(map(ord, owner)) % len(_AVATAR_COLORS)],
+            },
+            "edited": {
+                "value": updated.isoformat() if updated else None,
+                "text": _when(model.updated_at),
+                "secondary": f"by {row.edited_by}" if row.edited_by else None,
+            },
+            "versions": {
+                "value": row.versions,
+                "text": str(row.versions),
+                "secondary": _bytes(row.history_bytes) if row.versions else "No history",
+            },
+            "access": access,
+            "health": {
+                "text": f"{ok}/{row.tiles}",
+                "tone": "" if not row.issues else ("error" if ok == 0 else "warning"),
+                "title": "; ".join(row.issues),
+                "sort": ok - row.tiles,
+            },
+            "menu": self._menu_items(row),
+        }
 
     def _menu_items(self, row: AssetRow) -> list[dict[str, t.Any]]:
         # A chat is private to its owner, so it is not opened, copied or made the home page.
@@ -542,27 +518,6 @@ class AssetsAdmin(Viewer):
                 f"{esc(what)}{esc(extra)} · {esc(_when(_parse_time(entry.get('when'))))}</li>"
             )
         self._log.object = f'<div class="k"><ul>{"".join(lines)}</ul></div>'
-
-    def _build_pager(self):
-        self._pager_text = caption("")
-        self._prev = pmui.IconButton(
-            icon="chevron_left", description="Previous page", size="small", margin=0
-        )
-        self._next = pmui.IconButton(
-            icon="chevron_right", description="Next page", size="small", margin=0
-        )
-        self._prev.on_click(lambda _event: self.param.update(page=max(0, self.page - 1)))
-        self._next.on_click(lambda _event: self.param.update(page=self.page + 1))
-        return pn.Row(
-            pn.layout.HSpacer(),
-            caption(f"Rows per page: {PAGE_SIZE}"),
-            self._pager_text,
-            self._prev,
-            self._next,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={"padding": "8px 12px", "gap": "16px", "align-items": "center"},
-        )
 
     # ------------------------------------------------------------------
     # Selection and the bulk bar
@@ -619,29 +574,14 @@ class AssetsAdmin(Viewer):
         else:
             self.selection.discard(asset_id)
         self._sync_bulk()
-        shown = self._shown_ids()
-        self._set_page_box(bool(shown) and all(i in self.selection for i in shown))
+        self._table.selection = sorted(self.selection)
 
-    def _set_page_box(self, value: bool):
-        self._syncing = True
-        try:
-            self._select_page.value = value
-        finally:
-            self._syncing = False
+    def _on_table_selection(self, event):
+        self.selection = set(event.new)
+        self._sync_bulk()
 
-    def _shown_ids(self) -> list[str]:
-        visible = self.visible()
-        return [r.id for r in visible[self.page * PAGE_SIZE : (self.page + 1) * PAGE_SIZE]]
-
-    def _on_select_page(self, event):
-        if self._syncing:
-            return
-        ids = self._shown_ids()
-        if event.new:
-            self.selection |= set(ids)
-        else:
-            self.selection -= set(ids)
-        self._render()
+    def _on_table_page(self, event):
+        self.page = event.new
 
     def clear_selection(self):
         """Select nothing."""

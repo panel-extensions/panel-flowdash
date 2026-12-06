@@ -477,7 +477,7 @@ def test_dashboard_items_render(sections, tmp_path):
     store = MemoryAssetStore({"d": model})
     app = _app(tmp_path, store=store)
     view = _section(app, "assets")
-    assert view._table._rows.objects
+    assert [row["title"] for row in view._table.rows] == ["T"]
 
 
 def _file(*components, owner="ana"):
