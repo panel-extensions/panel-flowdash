@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import inspect
 import json
 import logging
@@ -441,6 +442,30 @@ def _decode_revision(value: Any) -> int | None:
     return value
 
 
+#: The store methods that change what is derived from the stored assets, such as their lineage.
+CHANGING_METHODS = ("save_asset", "delete_asset", "rename_asset", "set_owner")
+
+
+def changed(store: BaseAssetStore) -> None:
+    """Note that *store*'s assets changed, so what is derived from them is worked out again."""
+    store._lineage_generation = getattr(store, "_lineage_generation", 0) + 1
+
+
+def _noting_changes(method: Callable) -> Callable:
+    if getattr(method, "_flowdash_notes_changes", False):
+        return method
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            changed(self)
+
+    wrapper._flowdash_notes_changes = True  # type: ignore[attr-defined]
+    return wrapper
+
+
 class BaseAssetStore(ABC):
     """The persistence interface the editor and app shell depend on.
 
@@ -467,6 +492,9 @@ class BaseAssetStore(ABC):
         """Map a subclass's overrides of the pre-rename method names onto the new ones."""
         super().__init_subclass__(**kwargs)
         add_legacy_methods(cls)
+        for name in CHANGING_METHODS:
+            if name in cls.__dict__:
+                setattr(cls, name, _noting_changes(cls.__dict__[name]))
 
     random_ids: bool = True
     """Whether dashboard ids are random, so only someone given a link knows one.

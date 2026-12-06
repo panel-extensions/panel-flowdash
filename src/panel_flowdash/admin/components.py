@@ -27,7 +27,13 @@ from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import dump_components, load_components
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
-from panel_flowdash.ui.gallery import ROLE_FILTERS, GalleryEntry, gallery_entry, usage_index
+from panel_flowdash.ui.gallery import (
+    ROLE_FILTERS,
+    DashboardRef,
+    GalleryEntry,
+    gallery_entry,
+    usage_index,
+)
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -239,6 +245,18 @@ class ComponentsSettings(Viewer):
         except Exception:
             return []
 
+    def _usage(self, entries: dict[str, RegistryEntry]) -> dict[str, list[DashboardRef]]:
+        """Return the dashboards placing each component, from the app's lineage when it has one."""
+        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        if lineage is None:
+            return usage_index(self._dashboards(), entries)
+        return {
+            cid: [
+                DashboardRef(u.asset_id, u.title, u.kind) for u in uses if u.kind == DASHBOARD_KIND
+            ]
+            for cid, uses in lineage.component_usage().items()
+        }
+
     def _sensitive_patterns(self) -> list[tuple[str, str]]:
         """Return the sensitive component patterns set elsewhere, each with where it is set."""
         app = self._app
@@ -265,7 +283,7 @@ class ComponentsSettings(Viewer):
         """Return what the table shows for each registered component, in display order."""
         entries = self._entries()
         settings = self.settings()
-        usage = usage_index(self._dashboards(), entries)
+        usage = self._usage(entries)
         specs = self._app._editor._component_specs if self._app is not None else {}
         project_dir = getattr(self._app, "project_dir", None)
         rows = []
