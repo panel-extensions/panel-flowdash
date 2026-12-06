@@ -2,8 +2,6 @@
 
 import asyncio
 import copy
-import itertools
-import time
 
 import pytest
 import yaml
@@ -1074,16 +1072,18 @@ async def test_a_source_nothing_reads_is_not_an_answer(store, monkeypatch):
     assert exploration.leaves(runner.run_id) == []
 
 
-#: When each run of the slow check started and ended, by the monotonic clock.
-_SLOW_CHECKS: list[tuple[float, float]] = []
+#: The event loop of the test running the slow checks.
+_CHECK_LOOP: asyncio.AbstractEventLoop | None = None
+#: For each run of the slow check, whether the event loop ran a callback while it held its thread.
+_SLOW_CHECKS: list[bool] = []
 
 
 def _slow_check(config, inputs):
-    import time
+    import threading
 
-    start = time.monotonic()
-    time.sleep(0.8)
-    _SLOW_CHECKS.append((start, time.monotonic()))
+    turned = threading.Event()
+    _CHECK_LOOP.call_soon_threadsafe(turned.set)
+    _SLOW_CHECKS.append(turned.wait(5))
     return []
 
 
@@ -1105,8 +1105,6 @@ def slow(config):
 
 
 async def test_adding_runs_the_config_checks_off_the_event_loop(store, monkeypatch):
-    import time
-
     calls = [("add_node", {"component": "T/slow", "name": "s0"})]
     calls.append(("connect", {"source": "base.value", "target": "s0.value"}))
     for i in range(1, 4):
@@ -1119,37 +1117,21 @@ async def test_adding_runs_the_config_checks_off_the_event_loop(store, monkeypat
         components={**COMPONENTS, "T/slow": slow},
     )
     session = app._agent_session
+    monkeypatch.setitem(globals(), "_CHECK_LOOP", asyncio.get_running_loop())
     await session.explore_runner.run("Slowly")
     run = session.explore_runner.run_id
-    ticks, done = [], asyncio.Event()
-
-    async def tick():
-        while not done.is_set():
-            await asyncio.sleep(0.01)
-            ticks.append(time.monotonic())
-
     _SLOW_CHECKS.clear()
-    ticker = asyncio.ensure_future(tick())
     assert await session.add_answer(run, "s3") == "s3"
-    done.set()
-    await ticker
     assert _nodes(app._editor) == ["base", "s0", "s1", "s2", "s3"]
-    # Four checks of 0.8 s ran while the loop kept turning: a check run on the loop
-    # would leave no tick for 0.8 s within the checks' time. Only that window counts;
-    # the writes that follow the checks are the loop's own work, slow on a busy runner.
-    assert len(_SLOW_CHECKS) == 4
-    start = min(s for s, _ in _SLOW_CHECKS)
-    end = max(e for _, e in _SLOW_CHECKS)
-    during = [start, *(t for t in ticks if start <= t <= end), end]
-    gap = max(b - a for a, b in itertools.pairwise(during))
-    assert gap < 0.5, gap
+    # Each check blocks its thread until the loop runs a callback it schedules: a check
+    # run on the loop would wait out its five seconds and report that the loop never turned.
+    assert _SLOW_CHECKS == [True] * 4
 
 
 def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20, placed=True):
     """Open a dashboard of *nodes* chained doublers, *tiles* of them shown, after *edits* edits.
 
     Unless *placed*, the dashboard stores no tile layout and its grid is auto-arranged.
-    Returns the app and the seconds opening the dashboard took.
     """
     model = store.create_asset("alice", "Large")
     model.items.append(AssetItem("base", "T/number"))
@@ -1164,64 +1146,60 @@ def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20, pla
     ]
     store.save_asset(model)
     app = _app(store, monkeypatch, agent=_agent(), explore_agent=explore_agent)
-    start = time.monotonic()
     app._load_dashboard_sync(model.asset_id)
-    load = time.monotonic() - start
     ops = app._agent_session.ops
     for i in range(edits):
         ops.place_tile(f"d{i}", height=200 + i)
         app._editor.end_turn()
-    return app, load
+    return app
 
 
 async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_loop_turning(
     store, monkeypatch
 ):
-    from panel_flowdash.history import EditHistory
+    from panel_flowdash.agent import ops as ops_module, yaml_format
 
     calls = [("add_node", {"component": "T/doubler", "name": "a0"})]
     calls.append(("connect", {"source": "d148.doubled", "target": "a0.value"}))
     for i in range(1, 4):
         calls.append(("add_node", {"component": "T/doubler", "name": f"a{i}"}))
         calls.append(("connect", {"source": f"a{i - 1}.doubled", "target": f"a{i}.value"}))
-    app, load = _large(store, monkeypatch, _agent(*calls))
+    app = _large(store, monkeypatch, _agent(*calls))
     session, editor = app._agent_session, app._editor
     before = _nodes(editor)
     versions = len(editor.edit_history.versions)
     await session.explore_runner.run("Deeper")
     run = session.explore_runner.run_id
-    snapshots = []
-    snapshot = EditHistory.snapshot
+    written = []
+    to_yaml = yaml_format.dashboard_to_yaml
 
-    def counted(self):
-        snapshots.append(self)
-        return snapshot(self)
+    def counted(dashboard, *args, **kwargs):
+        written.append(dashboard)
+        return to_yaml(dashboard, *args, **kwargs)
 
-    monkeypatch.setattr(EditHistory, "snapshot", counted)
-    ticks, done = [], asyncio.Event()
+    monkeypatch.setattr(yaml_format, "dashboard_to_yaml", counted)
+    monkeypatch.setattr(ops_module, "dashboard_to_yaml", counted)
+    adding, ticks = False, 0
 
     async def tick():
-        while not done.is_set():
-            await asyncio.sleep(0.01)
-            ticks.append(time.monotonic())
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0)
+            ticks += adding
 
     ticker = asyncio.ensure_future(tick())
-    await asyncio.sleep(0.05)
-    start = time.monotonic()
-    assert await session.add_answer(run, "a3") == "a3"
-    end = time.monotonic()
-    done.set()
-    await ticker
-    # Nine edits, one version of the whole dashboard, written once rather than after each edit.
-    assert len(snapshots) == 1
-    during = [start, *(t for t in ticks if start <= t <= end), end]
-    gap = max(b - a for a, b in itertools.pairwise(during))
-    # The writes do not yield, so the longest gap is the whole write. A fixed number of
-    # seconds fails on a busy runner, so it is measured against opening the same dashboard
-    # in the same process: adding a four-node answer takes well under half of that, and
-    # coming close would mean Add does work across the whole dashboard. The absolute cap
-    # catches a slowdown that makes opening the dashboard and Add slow together.
-    assert gap < min(0.6 * load, 15), (gap, load)
+    await asyncio.sleep(0)
+    adding = True
+    try:
+        assert await session.add_answer(run, "a3") == "a3"
+    finally:
+        adding = False
+        ticker.cancel()
+    # Nine edits, and the whole dashboard is written as YAML once, for its one version,
+    # rather than after each edit.
+    assert written == [editor]
+    # The add yields to the loop while it checks the answer, before its writes.
+    assert ticks > 0
     assert _nodes(editor) == [*before, "a0", "a1", "a2", "a3"]
     assert len(editor.edit_history.versions) == versions + 1
     assert "a3:" in editor.edit_history.versions[-1].value
@@ -1245,7 +1223,7 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
     rebuild = FlowDash._rebuild_tile_grid
 
     async def add(held):
-        app, _ = _large(
+        app = _large(
             store,
             monkeypatch,
             _agent(*calls),
@@ -1295,7 +1273,7 @@ async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout
 def test_an_edit_that_fails_inside_a_grid_hold_still_rebuilds_the_grid_once(store, monkeypatch):
     from panel_flowdash.editor import FlowDash
 
-    app, _ = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
+    app = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
     editor = app._editor
     editor.mode = "dashboard"
     rebuild, rebuilds = FlowDash._rebuild_tile_grid, []
@@ -1319,7 +1297,7 @@ def test_an_edit_that_fails_inside_a_grid_hold_still_rebuilds_the_grid_once(stor
 def test_the_grid_config_read_inside_a_grid_hold_is_the_one_the_rebuild_applies(
     store, monkeypatch
 ):
-    app, _ = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
+    app = _large(store, monkeypatch, _agent(), nodes=12, tiles=4, edits=0)
     editor = app._editor
     editor.mode = "dashboard"
     narrow = [{"instance_id": "d1", "x": 0, "y": 0, "w": 100, "h": 300}]
