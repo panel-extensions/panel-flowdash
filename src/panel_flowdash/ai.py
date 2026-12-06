@@ -74,6 +74,19 @@ MODEL_SETTINGS: dict[str, tuple[str, float, float | None, bool]] = {
     "timeout": ("Timeout", 1, None, False),
 }
 
+_SETTING_DESCRIPTIONS = {
+    "temperature": "Sampling temperature, from 0 (most predictable) to 2.",
+    "max_tokens": "The most tokens the model may write in one response.",
+    "timeout": "How long to wait for a response, in seconds.",
+}
+
+_TOP_KEYS = ("default", "providers", "models")
+_PROVIDER_KEYS = ("api_key", "base_url")
+
+
+def _known(keys: t.Iterable[str]) -> str:
+    return ", ".join(f"`{k}`" for k in keys)
+
 
 @dataclass(frozen=True)
 class Provider:
@@ -181,11 +194,9 @@ def load_ai(section: Section) -> dict[str, t.Any]:
         raise SectionError("`ai` is a mapping with `providers`, `models` and `default`.")
     problems = []
     for key in value:
-        if key not in ("default", "providers", "models"):
+        if key not in _TOP_KEYS:
             problems.append(
-                section.problem(
-                    (key,), f"Unknown key {key!r}; known: `default`, `providers`, `models`.", True
-                )
+                section.problem((key,), f"Unknown key {key!r}; known: {_known(_TOP_KEYS)}.", True)
             )
     providers = value.get("providers") or {}
     if not isinstance(providers, Mapping):
@@ -216,12 +227,10 @@ def load_ai(section: Section) -> dict[str, t.Any]:
                 ok = isinstance(item, str) and item.lower().startswith(("http://", "https://"))
                 message = None if ok else "`base_url` is an http(s) URL."
             else:
-                message = f"Unknown provider setting {key!r}; known: `api_key`, `base_url`."
+                message = f"Unknown provider setting {key!r}; known: {_known(_PROVIDER_KEYS)}."
             if message:
                 problems.append(
-                    section.problem(
-                        ("providers", name, key), message, key not in ("api_key", "base_url")
-                    )
+                    section.problem(("providers", name, key), message, key not in _PROVIDER_KEYS)
                 )
     models = value.get("models") or []
     if not isinstance(models, list):
@@ -235,7 +244,7 @@ def load_ai(section: Section) -> dict[str, t.Any]:
         problems.append(section.problem(("default",), "`default` is a model id."))
     if problems:
         raise ProjectError(problems)
-    return {key: value[key] for key in ("default", "providers", "models") if key in value}
+    return {key: value[key] for key in _TOP_KEYS if key in value}
 
 
 _MODEL_KEYS = (
@@ -325,9 +334,9 @@ SCHEMA: dict[str, t.Any] = {
                                 "type": "integer" if integer else "number",
                                 "minimum": low,
                                 **({} if high is None else {"maximum": high}),
-                                "description": label,
+                                "description": _SETTING_DESCRIPTIONS[key],
                             }
-                            for key, (label, low, high, integer) in MODEL_SETTINGS.items()
+                            for key, (_label, low, high, integer) in MODEL_SETTINGS.items()
                         },
                     },
                     "monthly_limit": {

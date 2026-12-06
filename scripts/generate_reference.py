@@ -20,9 +20,9 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import functools
 import inspect
 import json
-import os
 import re
 import sys
 import textwrap
@@ -562,9 +562,16 @@ def _subparsers(parser: argparse.ArgumentParser) -> Iterator[tuple[str, argparse
             yield from action.choices.items()
 
 
+def _help(parser: argparse.ArgumentParser) -> str:
+    # A fixed width and no colour (Python 3.14 colours help on a TTY or with
+    # FORCE_COLOR), so the page doesn't depend on the terminal it is built in.
+    parser.formatter_class = functools.partial(parser.formatter_class, width=HELP_WIDTH)
+    parser.color = False
+    return parser.format_help().rstrip()
+
+
 def cli_page() -> str:
     """Return the ``flowdash --help`` tree."""
-    os.environ["COLUMNS"] = str(HELP_WIDTH)
     from panel_flowdash.command import build_parser
 
     parser = build_parser()
@@ -579,7 +586,7 @@ def cli_page() -> str:
         "## `flowdash`",
         "",
         "```text",
-        parser.format_help().rstrip(),
+        _help(parser),
         "```",
         "",
     ]
@@ -587,7 +594,7 @@ def cli_page() -> str:
     def walk(parent: argparse.ArgumentParser, prefix: str) -> None:
         for name, sub in _subparsers(parent):
             command = f"{prefix} {name}"
-            lines.extend([f"## `{command}`", "", "```text", sub.format_help().rstrip(), "```", ""])
+            lines.extend([f"## `{command}`", "", "```text", _help(sub), "```", ""])
             walk(sub, command)
 
     walk(parser, "flowdash")

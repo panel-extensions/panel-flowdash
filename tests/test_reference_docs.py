@@ -59,7 +59,8 @@ def test_every_extension_point_and_its_members_have_docstrings(reference):
 def test_hooks_are_the_callables_and_the_named_object_hooks(reference):
     hooks = reference.hook_parameters()
     assert {"data_chips", "suggest_questions", "agent_factory", "decision_provider"} <= set(hooks)
-    assert set(reference.OBJECT_HOOKS) <= set(hooks)
+    renamed = set(reference.OBJECT_HOOKS) - set(reference.app_parameters())
+    assert not renamed, f"OBJECT_HOOKS names no FlowDashApp parameter: {renamed}"
 
 
 def test_every_builtin_section_describes_every_key(reference):
@@ -74,11 +75,10 @@ def test_every_builtin_section_describes_every_key(reference):
 
 
 def test_section_schemas_list_the_keys_their_loaders_accept():
-    assert _properties(ai.SCHEMA) == {"default", "providers", "models"}
-    assert _properties(ai.SCHEMA, "properties", "providers", "additionalProperties") == {
-        "api_key",
-        "base_url",
-    }
+    assert _properties(ai.SCHEMA) == set(ai._TOP_KEYS)
+    assert _properties(ai.SCHEMA, "properties", "providers", "additionalProperties") == set(
+        ai._PROVIDER_KEYS
+    )
     models = ai.SCHEMA["properties"]["models"]["items"]
     assert set(models["properties"]) == set(ai._MODEL_KEYS)
     assert set(models["properties"]["settings"]["properties"]) == set(ai.MODEL_SETTINGS)
@@ -91,6 +91,7 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
         component_settings.KEYS
     )
 
+    assert _properties(mcp.SCHEMA) == set(mcp._TOP_KEYS)
     server = mcp.SCHEMA["properties"]["servers"]["additionalProperties"]
     assert set(server["properties"]) == set(mcp._HTTP_KEYS) | set(mcp._STDIO_KEYS)
     assert set(server["properties"]["access"]["properties"]) == set(mcp.ACCESS_KEYS)
@@ -147,3 +148,15 @@ def test_numpy_sections_become_markdown_lists(reference):
     )
     assert "**Parameters**" in text
     assert "- `x` (int): The `x` to use,\n    over two lines." in text
+
+
+@pytest.mark.parametrize("env", [{"FORCE_COLOR": "1"}, {"COLUMNS": "40"}])
+def test_cli_page_ignores_the_terminal(reference, monkeypatch, env):
+    for name in ("FORCE_COLOR", "NO_COLOR", "COLUMNS"):
+        monkeypatch.delenv(name, raising=False)
+    plain = reference.cli_page()
+    for name, value in env.items():
+        monkeypatch.setenv(name, value)
+    cli = reference.cli_page()
+    assert "\x1b" not in cli
+    assert cli == plain

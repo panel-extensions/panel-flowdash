@@ -110,6 +110,7 @@ _COMMON_KEYS = (
     "access",
     "tool_access",
 )
+_TOP_KEYS = ("servers",)
 _HTTP_KEYS = (*_COMMON_KEYS, "url", "token", "headers")
 _STDIO_KEYS = (*_COMMON_KEYS, "command", "args", "env", "cwd")
 
@@ -1134,10 +1135,9 @@ def load_mcp(section: Section) -> dict[str, t.Any]:
         raise SectionError("`mcp` is a mapping with `servers`.")
     problems = []
     for key in value:
-        if key != "servers":
-            problems.append(
-                section.problem((key,), f"Unknown key {key!r}; known: `servers`.", True)
-            )
+        if key not in _TOP_KEYS:
+            known = ", ".join(f"`{k}`" for k in _TOP_KEYS)
+            problems.append(section.problem((key,), f"Unknown key {key!r}; known: {known}.", True))
     servers = value.get("servers")
     if servers is not None:
         if not isinstance(servers, Mapping):
