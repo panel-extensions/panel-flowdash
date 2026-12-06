@@ -1,0 +1,137 @@
+"""Where a deployment keeps its assets, usage ledger and audit log: files, or one database.
+
+Without a database URL, FlowDash keeps assets in ``assets.db`` and the
+ledger and audit log in ``.flowdash/usage.json`` and ``.flowdash/audit.jsonl``.
+With one, all three live in that database (see :mod:`panel_flowdash.sql_store`),
+which every process on every host can share. The URL comes from the first of:
+
+1. ``FlowDashApp(database_url=...)``;
+2. the ``FLOWDASH_DATABASE_URL`` environment variable;
+3. the project file's ``database`` section::
+
+       database:
+         url: postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash
+         prefix: flowdash_   # optional, starts every table's name
+
+``${NAME}`` references are read from the environment when the database is
+opened, so the file never holds the password.
+
+This module does not import SQLAlchemy; it is imported only once a URL is
+set.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import typing as t
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from panel_flowdash.project import Project, SectionError, expand_env, register_section
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.sql_store import SQLAssetStore, SQLAuditTrail, SQLUsageLedger
+
+#: The environment variable naming the database, when the app is given none in code.
+DATABASE_ENV = "FLOWDASH_DATABASE_URL"
+
+#: The project file section naming the database.
+DATABASE_SECTION = "database"
+
+_KEYS = ("url", "prefix")
+
+
+@dataclass(frozen=True)
+class DatabaseConfig:
+    """A database URL, its ``${NAME}`` references expanded, and the prefix of its tables."""
+
+    url: str
+    prefix: str = "flowdash_"
+
+
+def _load(section) -> dict[str, t.Any]:
+    value = section.value
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        value = {"url": value}
+    if not isinstance(value, Mapping):
+        raise SectionError("`database` is a mapping, e.g. `url: postgresql+psycopg://...`.")
+    for key, item in value.items():
+        if key not in _KEYS:
+            raise SectionError(f"Unknown setting {key!r}; known: `url`, `prefix`.", (key,), True)
+        if not isinstance(item, str) or not item:
+            raise SectionError(f"`{key}` is text.", (key,))
+    return dict(value)
+
+
+register_section(
+    DATABASE_SECTION,
+    _load,
+    title="Database",
+    description="The database the assets, usage ledger and audit log are kept in.",
+    group="App",
+)
+
+
+def database_config(
+    url: str | None = None,
+    project: Project | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> DatabaseConfig | None:
+    """Return the database to use: *url* if given, else the environment's, else *project*'s.
+
+    None keeps the assets, ledger and audit log in files. Raises
+    ``ValueError`` when the project file's URL names an environment
+    variable that is not set.
+    """
+    env = os.environ if environ is None else environ
+    section: dict[str, t.Any] = {}
+    if project is not None:
+        section = dict(project.get(DATABASE_SECTION) or {})
+    prefix = section.get("prefix") or "flowdash_"
+    if url:
+        return DatabaseConfig(url, prefix)
+    if env.get(DATABASE_ENV):
+        return DatabaseConfig(env[DATABASE_ENV], prefix)
+    if section.get("url"):
+        return DatabaseConfig(expand_env(section["url"], env), prefix)
+    return None
+
+
+def stores(config: DatabaseConfig) -> tuple[SQLAssetStore, SQLUsageLedger, SQLAuditTrail]:
+    """Return the asset store, usage ledger and audit log kept in *config*'s database.
+
+    Each is made once per process and URL, so every session shares them.
+    """
+    try:
+        from panel_flowdash import sql_store
+    except ImportError as exc:
+        raise ImportError(
+            "Keeping FlowDash's assets in a database needs SQLAlchemy: "
+            "pip install 'panel-flowdash[sql]' and the database's driver."
+        ) from exc
+    key = (config.url, config.prefix)
+    with _STORES_LOCK:
+        if key in _STORES:
+            return _STORES[key]
+        db = sql_store.database(config.url, config.prefix)
+        _STORES[key] = (
+            sql_store.SQLAssetStore(db),
+            sql_store.SQLUsageLedger(db),
+            sql_store.SQLAuditTrail(db),
+        )
+        return _STORES[key]
+
+
+_STORES: dict[tuple[str, str], t.Any] = {}
+_STORES_LOCK = threading.Lock()
+
+__all__ = [
+    "DATABASE_ENV",
+    "DATABASE_SECTION",
+    "DatabaseConfig",
+    "database_config",
+    "stores",
+]

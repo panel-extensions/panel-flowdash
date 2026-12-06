@@ -187,11 +187,9 @@ processes get a "changed in another session" refusal instead of one losing
 the other's edit (see [Concurrent edits](persist-dashboards.md#concurrent-edits)).
 `JSONFolderAssetStore` is safe across processes too, as long as the file system
 supports advisory locks. SQLite needs a local disk: do not put `assets.db` on
-a network share, and do not share it between machines. FlowDash has no
-Postgres store; to spread processes over several machines, implement
-`BaseAssetStore` on a shared database, or use `JSONFolderAssetStore` on a
-shared file system with working locks, and set it as `store` in the project's
-`__init__.py` (see [Persist Dashboards](persist-dashboards.md)).
+a network share, and do not share it between machines. To spread processes
+over several machines, keep the assets, ledger and audit log in a database
+server, see [One host or several](#one-host-or-several).
 
 **Spend limits under load.** A request checks the model's spend this month
 before it starts and adds its cost when it ends, since the cost is only known
@@ -262,9 +260,57 @@ when someone edits or a turn ends, a few times a minute at most.
 Spreading processes over **several hosts** needs a database server. SQLite
 locks rely on one machine's file system, so `assets.db`, `usage.json` and
 `audit.jsonl` must not be shared between machines or put on a network share.
-FlowDash has no server-database store yet: implement `BaseAssetStore` on one
-(see [Persist Dashboards](persist-dashboards.md)), and keep in mind that
-spend, usage and the audit log stay files in the project directory.
+Point every host at one database instead, and the assets, the usage ledger
+and the audit log all live there:
+
+```bash
+pip install 'panel-flowdash[sql]' 'psycopg[binary]'
+export FLOWDASH_DATABASE_URL='postgresql+psycopg://flowdash:secret@db.internal/flowdash'
+flowdash serve my_project --num-procs 4
+```
+
+The URL is any [SQLAlchemy URL](https://docs.sqlalchemy.org/en/20/core/engines.html#database-urls)
+with its driver installed: PostgreSQL (`postgresql+psycopg://`), MySQL or
+MariaDB (`mysql+pymysql://`), or a SQLite file (`sqlite:///path/flowdash.db`)
+for trying it out on one host. Instead of the environment variable, set it in
+the project file, reading the password from the environment so the file
+never holds it:
+
+```yaml
+# flowdash.yaml
+database:
+  url: postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash
+  prefix: flowdash_   # optional, starts every table's name
+```
+
+or in code with `FlowDashApp(database_url=...)`, which wins over both. The
+environment variable wins over the project file. A `store` defined in the
+project's `__init__.py` still keeps the assets; the ledger and audit log go
+to the database.
+
+FlowDash creates its tables when they are missing, all named with the
+prefix, so they can share a database with other applications; a
+`flowdash_schema` row records their version, and a release refuses tables
+newer than it reads. The same guarantees hold across hosts as across
+processes on one host: a save checks the asset's revision in one
+transaction, spend is added in the database so every host's requests count
+against a monthly limit, and each audit entry is one row. The database
+user needs to create tables on the first start, and to read and write them
+after.
+
+To move an existing project into the database, stop the servers and copy it:
+
+```bash
+flowdash store migrate my_project --to 'postgresql+psycopg://flowdash:secret@db.internal/flowdash'
+```
+
+It copies the assets with their edit history and revisions (from
+`assets.db`, or a JSON folder with `--json-folder`), `.flowdash/usage.json`
+and `.flowdash/audit.jsonl`, and leaves the files as they are. Without
+`--to` it uses `FLOWDASH_DATABASE_URL` or the project file's `database`.
+Running it again copies only assets the database does not hold yet, and
+the ledger and audit log only into empty tables, so nothing is counted
+twice.
 
 ### Back up the store
 

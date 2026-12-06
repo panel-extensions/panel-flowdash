@@ -56,6 +56,18 @@ theme:
   favicon: favicon.png       # the same; without one, it is made from the logo
 ```
 
+`database` names the database a deployment over several hosts keeps the
+assets, usage ledger and audit log in, see
+[One host or several](../how-to/deploy-for-many-users.md#one-host-or-several).
+It is not edited in the admin view, and `FLOWDASH_DATABASE_URL` or
+`FlowDashApp(database_url=...)` win over it:
+
+```yaml
+database:
+  url: postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash
+  prefix: flowdash_          # optional, starts every table's name
+```
+
 Without a `favicon`, the browser tab shows one made from the logo: an SVG
 logo as it is, any other image padded to a 32 px square. The Apple touch
 icon (180 px, on white) is made from the logo too. Both are embedded in the

@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from panel_flowdash import __version__
+from panel_flowdash.command import store
 from panel_flowdash.command.serve import Serve
 
 
@@ -20,6 +21,8 @@ def main(args: list[str] | None = None):
     serve_parser = subs.add_parser(Serve.name, help=Serve.help)
     serve_cmd = Serve(parser=serve_parser)
     serve_parser.set_defaults(invoke=serve_cmd.invoke)
+
+    store.add_parser(subs)
 
     if args is None:
         args = sys.argv[1:]

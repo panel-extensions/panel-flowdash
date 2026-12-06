@@ -4,8 +4,10 @@ FlowDash stores dashboard configurations: which components are placed, how they
 are connected, and their grid layout. Dashboards and chats are both *assets*,
 one stored model (`AssetModel`) told apart by its `kind`, kept in an asset
 store. A store handles all CRUD operations.
-Three backends are provided: `AssetStore` (SQLite, the default),
-`JSONFolderAssetStore` (one JSON file per dashboard) and
+Four backends are provided: `AssetStore` (SQLite, the default),
+`JSONFolderAssetStore` (one JSON file per dashboard),
+`panel_flowdash.sql_store.SQLAssetStore` (a database server through SQLAlchemy, see
+[One host or several](deploy-for-many-users.md#one-host-or-several)) and
 `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
 implement `BaseAssetStore`, so you can also bring your own.
 

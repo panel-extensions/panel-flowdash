@@ -1,0 +1,126 @@
+"""The `flowdash store` subcommand: copy a project's files into a database."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+from panel_flowdash.ai import USAGE_FILE
+from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME, AssetStore
+from panel_flowdash.audit import AUDIT_FILE
+from panel_flowdash.database import DATABASE_ENV, database_config
+from panel_flowdash.project import ProjectError, find_project, load_project
+
+HELP = "Manage where a project keeps its assets, usage ledger and audit log."
+
+MIGRATE_HELP = """\
+Copy a project's assets (assets.db, or a JSON folder with --json-folder),
+its usage ledger (.flowdash/usage.json) and its audit log
+(.flowdash/audit.jsonl) into a database.
+
+The database is --to, else $FLOWDASH_DATABASE_URL, else the project file's
+`database` section. Assets the database holds already are left as they are,
+so running it again copies only new ones; the ledger and the audit log are
+copied only into empty tables. The files are not changed.
+"""
+
+
+def add_parser(subs) -> None:
+    """Add ``flowdash store`` and its subcommands to *subs*."""
+    parser = subs.add_parser("store", help=HELP, description=HELP)
+    commands = parser.add_subparsers(help="Sub-commands")
+    migrate = commands.add_parser(
+        "migrate",
+        help="Copy a project's assets, usage ledger and audit log into a database.",
+        description=MIGRATE_HELP,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    migrate.add_argument(
+        "directory",
+        nargs="?",
+        default=".",
+        help="The project directory (default: the working directory).",
+    )
+    migrate.add_argument(
+        "--to",
+        metavar="URL",
+        default=None,
+        help=f"The SQLAlchemy URL of the database (default: ${DATABASE_ENV}).",
+    )
+    migrate.add_argument(
+        "--prefix",
+        default=None,
+        help="Start every table's name with this (default: flowdash_).",
+    )
+    migrate.add_argument(
+        "--db-path",
+        metavar="FILE",
+        default=None,
+        help=f"The SQLite asset store to copy (default: {DEFAULT_DB_NAME} in DIRECTORY).",
+    )
+    migrate.add_argument(
+        "--json-folder",
+        metavar="FOLDER",
+        default=None,
+        help="Copy the assets of a JSON folder store instead of a SQLite one.",
+    )
+    migrate.set_defaults(invoke=_migrate)
+    parser.set_defaults(invoke=lambda _args: parser.print_help())
+
+
+def _fail(message: str) -> None:
+    print(f"ERROR: {message}", file=sys.stderr)  # noqa: T201
+    raise SystemExit(1)
+
+
+def _migrate(args: argparse.Namespace) -> None:
+    directory = Path(args.directory).resolve()
+    if not directory.is_dir():
+        _fail(f"'{args.directory}' is not a directory.")
+    try:
+        project_file = find_project(cwd=directory)
+        project = load_project(project_file, lazy=True) if project_file is not None else None
+        config = database_config(args.to, project)
+    except (ProjectError, ValueError) as exc:
+        _fail(str(exc))
+    if config is None:
+        _fail(f"Name the database with --to, ${DATABASE_ENV} or the project file's `database`.")
+    if args.db_path and args.json_folder:
+        _fail("Pass either --db-path or --json-folder.")
+    try:
+        from panel_flowdash.sql_store import database, migrate
+    except ImportError:
+        _fail("It needs SQLAlchemy: pip install 'panel-flowdash[sql]' and the database's driver.")
+
+    if args.json_folder:
+        from panel_flowdash.json_store import JSONFolderAssetStore
+
+        folder = Path(args.json_folder)
+        if not folder.is_dir():
+            _fail(f"'{args.json_folder}' is not a directory.")
+        source = JSONFolderAssetStore(folder, read_only=True)
+    else:
+        path = Path(args.db_path) if args.db_path else directory / DEFAULT_DB_NAME
+        if not args.db_path and not path.exists() and (directory / LEGACY_DB_NAME).exists():
+            path = directory / LEGACY_DB_NAME
+        if args.db_path and not path.is_file():
+            _fail(f"'{args.db_path}' is not a file.")
+        source = AssetStore(path) if path.is_file() else None
+        if source is None:
+            print(f"No asset store at {path}; copying the ledger and audit log only.")  # noqa: T201
+
+    try:
+        db = database(config.url, args.prefix or config.prefix)
+    except Exception as exc:
+        _fail(f"Could not open the database: {exc}")
+    print(f"Copying into {db}")  # noqa: T201
+    migrate(
+        source,
+        db,
+        usage=directory / USAGE_FILE,
+        audit=directory / AUDIT_FILE,
+        echo=print,
+    )
+    if isinstance(source, AssetStore):
+        source.close()
