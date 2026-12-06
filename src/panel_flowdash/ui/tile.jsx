@@ -33,6 +33,17 @@ const NOTE_SX = {
   "& .MuiChip-icon": {fontSize: 18, color: "text.secondary", m: 0},
 }
 
+// As panel-material-ui's description tooltips, so tabbing past an action does not open one.
+const DESCRIPTION_DELAY = 1000
+
+function Tip({title, children}) {
+  return (
+    <Tooltip title={title} arrow enterDelay={DESCRIPTION_DELAY} enterNextDelay={DESCRIPTION_DELAY}>
+      {children}
+    </Tooltip>
+  )
+}
+
 function MIcon({sx, children, ...props}) {
   return <Icon baseClassName="fd-icon" {...props} sx={{...ICON_FONT, ...sx}}>{children}</Icon>
 }
@@ -92,14 +103,14 @@ function Note({note, warning}) {
       sx={NOTE_SX}
     />
   )
-  return note.description ? <Tooltip title={note.description}>{chip}</Tooltip> : chip
+  return note.description ? <Tip title={note.description}>{chip}</Tip> : chip
 }
 
 function MoreMenu({items, label, onAction}) {
   const [anchor, setAnchor] = useState(null)
   return (
     <>
-      <Tooltip title={`More for ${label}`}>
+      <Tip title={`More for ${label}`}>
         <IconButton
           aria-label={`More for ${label}`}
           aria-haspopup="menu"
@@ -110,7 +121,7 @@ function MoreMenu({items, label, onAction}) {
         >
           <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
         </IconButton>
-      </Tooltip>
+      </Tip>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
         {items.map((item, index) => (
           <MenuItem
@@ -187,7 +198,7 @@ export function render({model, view}) {
           {status ? statusLabel : ""}
         </Box>
         {inspectable && (
-          <Tooltip title={`Inspect data for ${label}`}>
+          <Tip title={`Inspect data for ${label}`}>
             <IconButton
               aria-label={`Inspect data for ${label}`}
               size="small"
@@ -196,9 +207,9 @@ export function render({model, view}) {
             >
               <MIcon sx={{fontSize: 20}}>data_object</MIcon>
             </IconButton>
-          </Tooltip>
+          </Tip>
         )}
-        <Tooltip title={`Expand ${label}`}>
+        <Tip title={`Expand ${label}`}>
           <IconButton
             aria-label={`Expand ${label}`}
             size="small"
@@ -207,7 +218,7 @@ export function render({model, view}) {
           >
             <MIcon sx={{fontSize: 20}}>open_in_full</MIcon>
           </IconButton>
-        </Tooltip>
+        </Tip>
         {menu.length > 0 && (
           <MoreMenu items={menu} label={label} onAction={(action) => send({type: "menu", action})} />
         )}
