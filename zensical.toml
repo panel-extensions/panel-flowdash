@@ -27,6 +27,14 @@ nav = [
     {"Spend and Audit" = "concepts/spend-and-audit.md"},
     {"Storage" = "concepts/storage.md"}
   ]},
+  {"Trust" = [
+    {"Overview" = "trust/index.md"},
+    {"Data Handling" = "trust/data-handling.md"},
+    {"Security Model" = "trust/security-model.md"},
+    {"Audit Log" = "trust/audit-log.md"},
+    {"Deployment Sizing" = "trust/deployment-sizing.md"},
+    {"Upgrade Policy" = "trust/upgrade-policy.md"}
+  ]},
   {"How-to" = [
     {"Build Dashboards" = [
       {"Wire the Dataflow" = "how-to/wire-dataflow.md"},

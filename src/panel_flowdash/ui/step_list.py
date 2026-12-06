@@ -14,12 +14,13 @@ import typing as t
 from collections.abc import Callable
 
 import param
-from panel_material_ui.base import MaterialUIComponent
+
+from .compiled import CompiledComponent
 
 _HERE = pathlib.Path(__file__).parent
 
 
-class StepList(MaterialUIComponent):
+class StepList(CompiledComponent):
     """The steps of one run: a sentence that opens to a row per step, then its notices.
 
     Each step is a dict with an ``id``, a ``status`` (``running``,
