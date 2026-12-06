@@ -166,7 +166,10 @@ def test_an_async_suggestion_hook_fills_in_on_load_and_on_chip_changes(page, led
     expect(suggestions.get_by_text("Async about turbines?")).to_be_visible()
     expect(suggestions.get_by_text("Async about everything?")).to_have_count(0)
 
-    # Adding prices picks both chips, which is all of the data again.
+    # Adding prices picks both chips, which is all of the data again. The pointer
+    # leaves turbines first, as its description tooltip opens over prices.
+    page.mouse.move(0, 0)
+    expect(page.get_by_role("tooltip")).to_have_count(0)
     chips.get_by_text("prices", exact=True).click()
     expect(suggestions.get_by_text("Async about everything?")).to_be_visible()
     expect(suggestions.get_by_text("Async about turbines?")).to_have_count(0)
