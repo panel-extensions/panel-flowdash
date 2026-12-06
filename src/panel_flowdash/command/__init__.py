@@ -8,8 +8,8 @@ from panel_flowdash.command import store
 from panel_flowdash.command.serve import Serve
 
 
-def main(args: list[str] | None = None):
-    """Entry point for the panel-flowdash CLI."""
+def build_parser() -> argparse.ArgumentParser:
+    """Return the ``flowdash`` argument parser with its sub-commands."""
     parser = argparse.ArgumentParser(
         prog="flowdash",
         description="Panel FlowDash: visual dataflow dashboard builder.",
@@ -18,9 +18,15 @@ def main(args: list[str] | None = None):
     parser.add_argument("-v", "--version", action="version", version=__version__)
     subs = parser.add_subparsers(help="Sub-commands")
 
-    serve_parser = subs.add_parser(Serve.name, help=Serve.help)
+    serve_parser = subs.add_parser(Serve.name, help=Serve.help, description=Serve.help)
     serve_cmd = Serve(parser=serve_parser)
     serve_parser.set_defaults(invoke=serve_cmd.invoke)
+    return parser
+
+
+def main(args: list[str] | None = None):
+    """Entry point for the panel-flowdash CLI."""
+    parser = build_parser()
 
     store.add_parser(subs)
 

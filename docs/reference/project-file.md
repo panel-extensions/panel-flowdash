@@ -15,7 +15,9 @@ metrics:          # read by the extension that registered `metrics`
 FlowDash registers `general`, `theme`, `ai`, `permissions` and
 `components`, which the admin view edits;
 extensions add theirs, see
-[Add a Project File Section](../how-to/project-sections.md).
+[Add a Project File Section](../how-to/project-sections.md). Every key of
+the built-in sections, with its type and default, is listed in
+[Project File Schema](generated/project-file-schema.md).
 
 ---
 
@@ -284,7 +286,7 @@ into the process environment; it goes to the provider's client.
 | `Project.problem(path, message, key=False)` | A `Problem` positioned at a value, or at its key. |
 | `register_section(section)` | Register a `ProjectSection`, or `register_section(name, loader, **fields)`. |
 | `sections()` | The registered sections, including those of entry points. |
-| `ProjectSection` | `name`, `loader`, `title`, `icon`, `description`, `dump`, `settings_view`. |
+| `ProjectSection` | `name`, `loader`, `title`, `icon`, `description`, `dump`, `settings_view`, `group`, `wizard_view`, `schema`. |
 | `SectionError(message, path=(), key=False)` | Raised by a loader for one problem. |
 | `ProjectError(problems)` | Raised for the problems of a file; `problems` lists each `Problem`. |
 

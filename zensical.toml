@@ -127,7 +127,12 @@ nav = [
       {"widgets" = "reference/api/widgets.md"}
     ]},
     {"Dashboard YAML Format" = "reference/dashboard-yaml.md"},
-    {"Project File" = "reference/project-file.md"}
+    {"Project File" = "reference/project-file.md"},
+    {"Project File Schema" = "reference/generated/project-file-schema.md"},
+    {"FlowDashApp Parameters" = "reference/generated/app-parameters.md"},
+    {"register" = "reference/generated/register.md"},
+    {"Host Hooks" = "reference/generated/hooks.md"},
+    {"Command Line" = "reference/generated/cli.md"}
   ]},
   {"Releases" = "releases.md"}
 ]
