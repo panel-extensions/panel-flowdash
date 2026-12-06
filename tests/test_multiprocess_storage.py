@@ -7,9 +7,14 @@ that nothing is lost, torn or refused with ``database is locked``.
 
 import json
 import multiprocessing
+import sqlite3
+import threading
 import traceback
 from pathlib import Path
 
+import pytest
+
+from panel_flowdash import asset_store
 from panel_flowdash.ai import ModelEntry, UsageLedger, select_model
 from panel_flowdash.asset_store import (
     BUSY_TIMEOUT,
@@ -113,16 +118,106 @@ def test_processes_sharing_the_asset_store_lose_no_writes(tmp_path):
         assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
-def _open_store(tmp_path: Path, index: int) -> None:
-    store = AssetStore(tmp_path / "fresh.db")
-    store.create_asset(f"user{index}", "First")
-    store.close()
+FRESH_DATABASES = 25
+
+
+def _open_stores(tmp_path: Path, index: int, barrier) -> None:
+    """Open each of FRESH_DATABASES new databases at the same moment as the other processes."""
+    for n in range(FRESH_DATABASES):
+        barrier.wait(60)
+        store = AssetStore(tmp_path / f"fresh-{n}.db")
+        store.create_asset(f"user{index}", "First")
+        store.close()
 
 
 def test_processes_opening_a_new_database_at_once_all_start(tmp_path):
-    _run(_open_store, tmp_path)
-    store = AssetStore(tmp_path / "fresh.db")
-    assert len(store.all_assets()) == PROCESSES
+    barrier = multiprocessing.get_context("spawn").Barrier(PROCESSES)
+    _run(_open_stores, tmp_path, barrier)
+    for n in range(FRESH_DATABASES):
+        store = AssetStore(tmp_path / f"fresh-{n}.db")
+        assert len(store.all_assets()) == PROCESSES
+        with store._get_conn() as conn:
+            assert conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+        store.close()
+
+
+def test_threads_opening_a_new_database_at_once_all_start(tmp_path):
+    # Connections in one process lock the file as separate processes do, so
+    # threads race the first open many times in the time one spawn takes.
+    threads, rounds = 16, 40
+    for n in range(rounds):
+        path = tmp_path / f"fresh-{n}.db"
+        barrier = threading.Barrier(threads)
+        errors = []
+
+        def open_store(index, path=path, barrier=barrier, errors=errors):
+            barrier.wait(60)
+            try:
+                store = AssetStore(path)
+                store.create_asset(f"user{index}", "First")
+                store.close()
+            except Exception as e:
+                errors.append(e)
+
+        workers = [threading.Thread(target=open_store, args=(i,)) for i in range(threads)]
+        for worker in workers:
+            worker.start()
+        for worker in workers:
+            worker.join(120)
+        assert not errors, errors[0]
+        store = AssetStore(path)
+        assert len(store.all_assets()) == threads
+        store.close()
+
+
+class _LockedConnection:
+    """Stands in for a connection whose WAL switch another connection is racing."""
+
+    def __init__(self, failures):
+        self.failures = list(failures)
+        self.calls = 0
+
+    def execute(self, sql):
+        self.calls += 1
+        if self.failures:
+            failure = self.failures.pop(0)
+            if isinstance(failure, Exception):
+                raise failure
+            return _Result(failure)
+        return _Result("wal")
+
+
+class _Result:
+    def __init__(self, mode):
+        self.mode = mode
+
+    def fetchone(self):
+        return (self.mode,)
+
+
+def test_the_wal_switch_is_retried_while_another_connection_holds_the_lock(monkeypatch):
+    monkeypatch.setattr(asset_store.time, "sleep", lambda _: None)
+    locked = sqlite3.OperationalError("database is locked")
+    conn = _LockedConnection([locked, locked, "delete"])
+    asset_store._enable_wal(conn, "assets.db")
+    assert conn.calls == 4
+
+
+def test_the_wal_switch_gives_up_after_the_busy_timeout(monkeypatch):
+    clock = iter(range(0, 1000, 10))
+    monkeypatch.setattr(asset_store.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(asset_store.time, "sleep", lambda _: None)
+    conn = _LockedConnection([sqlite3.OperationalError("database is locked")] * 100)
+    with pytest.raises(sqlite3.OperationalError, match="locked"):
+        asset_store._enable_wal(conn, "assets.db")
+    assert conn.calls <= BUSY_TIMEOUT / 10 + 1
+
+
+def test_the_wal_switch_does_not_retry_other_errors(monkeypatch):
+    conn = _LockedConnection([sqlite3.OperationalError("disk I/O error")])
+    with pytest.raises(sqlite3.OperationalError, match="disk"):
+        asset_store._enable_wal(conn, "assets.db")
+    assert conn.calls == 1
 
 
 def _spend(tmp_path: Path, index: int, requests: int) -> None:
