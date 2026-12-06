@@ -69,7 +69,7 @@ def test_browse_filters_by_kind_and_lists_each_kind(page, tmp_path):
     expect(_titles(page)).to_have_text(["Plant"])
 
     page.get_by_role("button", name="All 3").click()
-    page.get_by_role("button", name="view list").click()
+    page.get_by_role("button", name="List view").click()
     rows = page.locator(".flowdash-dashboard-card .card.row")
     expect(rows).to_have_count(2)
     expect(rows.filter(has_text="Board deck")).to_contain_text("Report")

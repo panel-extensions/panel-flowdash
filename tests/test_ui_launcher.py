@@ -5,7 +5,6 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 
@@ -30,13 +29,14 @@ from panel_flowdash.ui.launcher import (
     _thumbnail_boxes,
     _tile_boxes,
     chat_meta,
-    chat_thumbnail_html,
+    chat_thumbnail,
     component_icon,
     component_role,
     copy_dashboard,
     parse_dashboard_file,
     relative_time,
     thumbnail_html,
+    thumbnail_tiles,
     unique_title,
 )
 
@@ -105,21 +105,38 @@ def _dashboard(app, title, owner=None, items=(), **fields):
     return model
 
 
-def _titles(launcher):
-    return [launcher._menus[did].description for did in launcher._menus]
-
-
 def _card_titles(launcher):
-    return [title.removeprefix("More actions for ") for title in _titles(launcher)]
+    """The titles of the cards Browse shows, in order, as the browser filters and sorts them."""
+    shown = {item["id"]: item["title"] for item in launcher._browser.items}
+    return [shown[model.asset_id] for model in launcher.assets]
 
 
 def _labels(items):
     return ["---" if item is None else item["label"] for item in items]
 
 
-def _click(menu, label):
-    index = next(i for i, item in enumerate(menu.items) if item and item["label"] == label)
-    menu._handle_msg({"type": "click", "item": index})
+def _item(launcher, asset_id=None):
+    items = launcher._browser.items
+    if asset_id is None:
+        (item,) = items
+        return item
+    return next(item for item in items if item["id"] == asset_id)
+
+
+def _menu(launcher, asset_id=None):
+    return _item(launcher, asset_id)["menu"]
+
+
+def _pick(launcher, asset_id, label):
+    """Pick a card menu item through the browser's message handler, as the frontend does."""
+    entry = next(e for e in _menu(launcher, asset_id) if e and e["label"] == label)
+    launcher._browser._handle_msg({"type": "action", "id": asset_id, "action": entry["action"]})
+
+
+def _new(launcher, label):
+    """Pick an item of New through the browser's message handler."""
+    entry = next(e for e in launcher._browser.new_items if e and e["label"] == label)
+    launcher._browser._handle_msg({"type": "new", "new": entry["new"]})
 
 
 class TestRelativeTime:
@@ -317,6 +334,9 @@ class TestThumbnail:
         assert grid[0][2] == pytest.approx(82.0)
         html = thumbnail_html(model, {}, {"S/a"})
         assert html.count('class="tile control"') == 2
+        tiles = thumbnail_tiles(model, {}, {"S/a"})
+        assert [tile["control"] for tile in tiles] == [True, True, False, False]
+        assert tiles[0]["left"] == 0.0 and tiles[2]["width"] == pytest.approx(82.0)
 
     def test_controls_go_to_the_top_row_by_default_and_stay_off_the_grid(self):
         model = self._model([], items=("a", "b"))
@@ -393,27 +413,35 @@ class TestLauncher:
         launcher = app._build_launcher()
         launcher.sort = "name"
         assert _card_titles(launcher) == ["Alpha", "beta", "gamma"]
-        assert launcher._sort_menu.label == "Name"
+        assert launcher._browser.sort == "name"
 
-    async def test_sort_menu_sets_sort(self, app):
+    async def test_the_browser_sets_sort_filter_and_view(self, app):
         _dashboard(app, "A")
         launcher = app._build_launcher()
-        _click(launcher._sort_menu, "Name")
-        assert launcher.sort == "name"
+        assert launcher._browser.sort_labels == {"edited": "Last edited", "name": "Name"}
+        launcher._browser.param.update(sort="name", owner="owned", view_mode="list")
+        assert (launcher.sort, launcher.filter, launcher.view_mode) == ("name", "owned", "list")
 
     async def test_owner_filter(self, app):
         _dashboard(app, "Mine")
         _dashboard(app, "Theirs", owner="maya")
         launcher = app._build_launcher()
         assert sorted(_card_titles(launcher)) == ["Mine", "Theirs"]
-        assert launcher._owner_menu.label == "Anyone"
+        assert launcher._browser.owner_labels == {
+            "all": "Anyone",
+            "owned": "Me",
+            "shared": "Shared with me",
+        }
+        assert {item["title"]: item["owned"] for item in launcher._browser.items} == {
+            "Mine": True,
+            "Theirs": False,
+        }
 
-        _click(launcher._owner_menu, "Me")
+        launcher._browser.owner = "owned"
         assert launcher.filter == "owned"
         assert _card_titles(launcher) == ["Mine"]
-        assert launcher._owner_menu.label == "Me"
 
-        _click(launcher._owner_menu, "Shared with me")
+        launcher._browser.owner = "shared"
         assert _card_titles(launcher) == ["Theirs"]
 
     async def test_kind_chips_count_and_filter_each_kind(self, app):
@@ -424,30 +452,28 @@ class TestLauncher:
         _dashboard(app, "Which state?", kind=CHAT_KIND)
         _dashboard(app, "Their chat", owner="maya", kind=CHAT_KIND)
         launcher = app._build_launcher()
-        assert {key: chip.label for key, chip in launcher._chips.items()} == {
-            "all": "All 4",
-            "dashboard": "Dashboards 1",
-            "report": "Reports 2",
-            "chat": "Chats 1",
-        }
-        assert launcher._chips["all"].variant == "filled"
+        assert launcher._browser.kinds == [
+            {"key": "all", "label": "All", "count": 4},
+            {"key": "dashboard", "label": "Dashboards", "count": 1},
+            {"key": "report", "label": "Reports", "count": 2},
+            {"key": "chat", "label": "Chats", "count": 1},
+        ]
+        assert launcher._browser.kind == "all"
 
-        launcher._chips["report"].clicks += 1
+        launcher._browser.kind = "report"
         assert launcher.kind == "report"
         assert sorted(_card_titles(launcher)) == ["Board deck", "Wind overview"]
-        assert launcher._chips["report"].variant == "filled"
-        assert launcher._chips["all"].variant == "outlined"
 
-        launcher._chips["chat"].clicks += 1
+        launcher._browser.kind = "chat"
         assert _card_titles(launcher) == ["Which state?"]
 
     async def test_new_offers_a_chat_only_with_the_ask_home_and_a_model(self, app, monkeypatch):
         launcher = app._build_launcher()
-        assert "chat" not in [i.get("new") for i in launcher._new_menu.items if i]
+        assert "chat" not in [i.get("new") for i in launcher._browser.new_items if i]
         app.home = "explore"
         monkeypatch.setattr(app, "_can_ask", lambda: True)
         launcher.refresh()
-        assert launcher._new_menu.items[0] == {"label": "Chat", "icon": "forum", "new": "chat"}
+        assert launcher._browser.new_items[0] == {"label": "Chat", "icon": "forum", "new": "chat"}
         went = []
         monkeypatch.setattr(app, "_request_navigation", went.append)
         launcher.new("chat")
@@ -458,28 +484,32 @@ class TestLauncher:
         _dashboard(app, "A question", kind=CHAT_KIND)
         launcher = app._build_launcher()
         assert _card_titles(launcher) == ["Sales"]
-        assert launcher._chips["all"].label == "All 1"
-        toolbar = launcher._layout[0]
-        assert launcher._chips["chat"] not in list(toolbar)
-        assert launcher._chips["report"] in list(toolbar)
+        assert [(k["key"], k["count"]) for k in launcher._browser.kinds] == [
+            ("all", 1),
+            ("dashboard", 1),
+            ("report", 0),
+        ]
 
     async def test_search_keeps_titles_with_the_text(self, app):
         for title in ("Fleet overview", "Turbine health", "Wind overview"):
             _dashboard(app, title)
         launcher = app._build_launcher()
-        launcher._search_input._process_events({"value_input": "OVERVIEW"})
+        launcher._browser.search = "OVERVIEW"
         assert launcher.search == "OVERVIEW"
         assert sorted(_card_titles(launcher)) == ["Fleet overview", "Wind overview"]
 
-    async def test_filter_without_matches_says_so(self, app):
+    async def test_python_filters_reach_the_browser(self, app):
         _dashboard(app, "Mine")
         launcher = app._build_launcher()
-        launcher.filter = "shared"
-        assert launcher._menus == {}
-        assert "No assets match" in launcher._cards[0].object
-        launcher.filter = "all"
-        launcher.kind = "report"
-        assert launcher._cards[0].object == "No reports yet."
+        launcher.param.update(filter="shared", kind="report", search="x", view_mode="list")
+        browser = launcher._browser
+        assert (browser.owner, browser.kind, browser.search, browser.view_mode) == (
+            "shared",
+            "report",
+            "x",
+            "list",
+        )
+        assert launcher.assets == []
 
     async def test_filter_survives_refresh(self, app):
         _dashboard(app, "Mine")
@@ -487,33 +517,36 @@ class TestLauncher:
         launcher.filter = "owned"
         assert app._build_launcher().filter == "owned"
 
-    async def test_list_view(self, app):
+    async def test_list_view_fields(self, app):
         _dashboard(app, "Mine")
-        launcher = app._build_launcher()
-        launcher._view_toggle.value = "list"
-        assert launcher.view_mode == "list"
-        html = _card_html(launcher)
-        assert '<div class="card row">' in html
-        assert ">Dashboard<" in html and ">You<" in html and ">Everyone<" in html
-        head = launcher._cards[0][0]
-        assert "flowdash-browse-list-head" in head.css_classes
-        for column in ("Name", "Kind", "Owner", "Last edited", "Shared with"):
-            assert f"<div>{column}</div>" in head.object
+        item = _item(app._build_launcher())
+        assert (item["kind_label"], item["owner_label"], item["sharing"]["text"]) == (
+            "Dashboard",
+            "You",
+            "Everyone",
+        )
+        assert item["updated_text"] == "just now"
 
     async def test_card_text(self, app):
-        _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
+        theirs = _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
         _dashboard(app, "Empty one")
-        html = _card_html(app._build_launcher())
-        assert "Edited just now by you" in html
-        assert "Edited just now by maya" in html
-        assert '<span class="badge">' in html and "Dashboard</span>" in html
-        assert ">MA</span>" in html
+        launcher = app._build_launcher()
+        assert {item["meta"] for item in launcher._browser.items} == {
+            "Edited just now by you",
+            "Edited just now by maya",
+        }
+        item = _item(launcher, theirs.asset_id)
+        assert (item["kind_label"], item["kind_icon"], item["initials"]) == (
+            "Dashboard",
+            "space_dashboard",
+            "MA",
+        )
+        assert [tile["icon"] for tile in item["thumb"]["tiles"]] == ["bar_chart"]
 
-    async def test_title_is_escaped(self, app):
+    async def test_the_items_carry_text_not_markup(self, app):
         _dashboard(app, "<b>Bold</b>")
-        html = _card_html(app._build_launcher())
-        assert "&lt;b&gt;Bold&lt;/b&gt;" in html
-        assert "<b>Bold" not in html
+        item = _item(app._build_launcher())
+        assert item["title"] == "<b>Bold</b>"
 
     @pytest.mark.parametrize(
         ("permission", "default_allow", "expected"),
@@ -530,12 +563,12 @@ class TestLauncher:
     async def test_sharing_indicator(self, app, permission, default_allow, expected):
         _dashboard(app, "Mine", permission=permission)
         app.auth_config = AuthConfig(default_allow=default_allow)
-        assert expected in _card_html(app._build_launcher())
+        assert _item(app._build_launcher())["sharing"]["text"] == expected
 
     async def test_admin_menu(self, app):
         _dashboard(app, "Mine")
-        (menu,) = app._build_launcher()._menus.values()
-        assert _labels(menu.items) == [
+        menu = _menu(app._build_launcher())
+        assert _labels(menu) == [
             "Open",
             "Edit",
             "Rename",
@@ -546,15 +579,14 @@ class TestLauncher:
             "---",
             "Delete",
         ]
-        assert menu.stylesheets == [
-            ".MuiMenu-list > :nth-child(9) { color: var(--mui-palette-error-main); }"
-        ]
+        assert [entry["label"] for entry in menu if entry and entry.get("color")] == ["Delete"]
+        assert menu[0] == {"label": "Open", "action": "Open", "icon": "visibility"}
 
     async def test_viewer_menu(self, app):
         _dashboard(app, "Theirs", owner="maya")
-        (menu,) = app._build_launcher()._menus.values()
-        assert _labels(menu.items) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
-        assert menu.stylesheets == []
+        menu = _menu(app._build_launcher())
+        assert _labels(menu) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert not [entry for entry in menu if entry.get("color")]
 
     async def test_nav_menus_have_no_dividers(self, app):
         # pmui's MenuList fails to render item actions that contain a divider.
@@ -566,8 +598,7 @@ class TestLauncher:
     async def test_editor_menu(self, app):
         _dashboard(app, "Theirs", owner="maya")
         app._can_edit_dashboard = lambda dashboard: True
-        (menu,) = app._build_launcher()._menus.values()
-        assert _labels(menu.items) == [
+        assert _labels(_menu(app._build_launcher())) == [
             "Open",
             "Edit",
             "Duplicate",
@@ -579,20 +610,20 @@ class TestLauncher:
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
         launcher = app._build_launcher()
-        card = launcher._cards[0][0]
-        card[0].clicks += 1
+        _pick(launcher, model.asset_id, "Open")
         assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
 
     async def test_menu_open_navigates(self, app, location):
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
-        _click(app._build_launcher()._menus[model.asset_id], "Open")
+        launcher = app._build_launcher()
+        launcher._browser._handle_msg({"type": "action", "id": model.asset_id, "action": "Open"})
         assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
 
     async def test_menu_share_opens_share_dialog(self, app):
         model = _dashboard(app, "Mine")
-        _click(app._build_launcher()._menus[model.asset_id], "Share")
+        _pick(app._build_launcher(), model.asset_id, "Share")
         assert app._share_dialog.open is True
         assert app._editor._settings_view._target_id == model.asset_id
         assert app._editor._settings_view.section == "sharing"
@@ -604,7 +635,7 @@ class TestLauncher:
 
     async def test_menu_delete_opens_delete_dialog(self, app):
         model = _dashboard(app, "Mine")
-        _click(app._build_launcher()._menus[model.asset_id], "Delete")
+        _pick(app._build_launcher(), model.asset_id, "Delete")
         assert app._dialog.open is True
         assert app._dialog_context == {"action": "delete", "asset_id": model.asset_id}
 
@@ -639,7 +670,8 @@ class TestEmptyState:
         assert _section(launcher, "flowdash-launcher-components") is None
         assert _section(launcher, "flowdash-launcher-pages") is not None
         # The toolbar stays, so New is in the same place before and after.
-        assert "flowdash-browse-toolbar" in launcher._layout[0].css_classes
+        assert launcher._layout[0] is launcher._browser
+        assert launcher._browser.show_cards is False
 
     async def test_first_run_offers_ask_with_the_ask_home(self, app, location):
         app.home = "explore"
@@ -665,7 +697,7 @@ class TestEmptyState:
 
     async def test_new_dashboard_opens_create_dialog(self, app):
         launcher = app._build_launcher()
-        _click(launcher._new_menu, "Dashboard")
+        _new(launcher, "Dashboard")
         assert app._dialog.open is True
         assert app._dialog.title == "Create dashboard"
         assert app._dialog_context == {"action": "create"}
@@ -673,7 +705,7 @@ class TestEmptyState:
 
     async def test_new_report_opens_create_dialog(self, app):
         launcher = app._build_launcher()
-        _click(launcher._new_menu, "Report")
+        _new(launcher, "Report")
         assert app._dialog.open is True
         assert app._dialog.title == "Create report"
         assert app._dialog_context == {"action": "create", "kind": "report"}
@@ -681,17 +713,17 @@ class TestEmptyState:
 
     async def test_new_menu(self, app):
         launcher = app._build_launcher()
-        assert _labels(launcher._new_menu.items) == [
+        assert _labels(launcher._browser.new_items) == [
             "Dashboard",
             "Report",
             "---",
             "From a template",
             "Import a file",
         ]
-        _click(launcher._new_menu, "From a template")
+        _new(launcher, "From a template")
         assert app._dialog.open is True
         assert app._template_picker.visible is True
-        _click(launcher._new_menu, "Import a file")
+        _new(launcher, "Import a file")
         assert launcher._import_dialog.open is True
 
     async def test_first_dashboard_replaces_empty_state(self, app):
@@ -699,6 +731,7 @@ class TestEmptyState:
         _dashboard(app, "First")
         app._refresh_sidebar_dashboards()
         assert _card_titles(launcher) == ["First"]
+        assert launcher._browser.show_cards is True
         assert not [o for o in launcher._layout if "flowdash-launcher-empty" in o.css_classes]
 
 
@@ -706,7 +739,7 @@ class TestDuplicate:
     async def test_duplicate_from_card(self, app):
         source = _dashboard(app, "Sales", items=["Analytics/chart"])
         launcher = app._build_launcher()
-        _click(launcher._menus[source.asset_id], "Duplicate")
+        _pick(launcher, source.asset_id, "Duplicate")
         (copy,) = [m for m in app.store.list_assets(app._user_id) if m.title == "Sales copy"]
         assert copy.items == source.items
         assert sorted(_card_titles(launcher)) == ["Sales", "Sales copy"]
@@ -754,7 +787,7 @@ class TestDuplicate:
 class TestDownload:
     async def test_download_sends_the_editor_export(self, app):
         source = _dashboard(app, "Sales Q3/Q4", items=["Analytics/chart"])
-        _click(app._build_launcher()._menus[source.asset_id], "Download as file")
+        _pick(app._build_launcher(), source.asset_id, "Download as file")
         downloader = app._downloader
         assert downloader in app._page_dialogs
         assert downloader.filename == "Sales_Q3_Q4.json"
@@ -807,11 +840,6 @@ class TestImport:
         assert app.store.list_assets(app._user_id) == []
 
 
-def _card_html(launcher):
-    cards = launcher._cards[0]
-    return "".join(card[0].object.object for card in cards if isinstance(card, pmui.Paper))
-
-
 def _section(launcher, css_class):
     return next((o for o in launcher._layout if css_class in o.css_classes), None)
 
@@ -857,24 +885,32 @@ class TestChatCards:
             ],
             items=[("Count", "t1"), ("Bars", "t2")],
         )
-        html = chat_thumbnail_html(chat, {"Bars": "bar_chart", "Count": "pin"})
-        assert '<div class="bubble">By state?</div>' in html
-        assert "bar_chart" in html and "pin" not in html
-        assert "Added a bar chart by state" in html
+        assert chat_thumbnail(chat, {"Bars": "bar_chart", "Count": "pin"}) == {
+            "type": "chat",
+            "question": "By state?",
+            "icon": "bar_chart",
+            "summary": "Added a bar chart by state",
+        }
 
     def test_the_thumbnail_and_the_count_agree_when_nodes_are_gone(self):
         turns = [
             {"id": "t1", "question": "How many turbines?", "summary": "Added a count"},
             {"id": "t2", "question": "By state?", "summary": "Added a bar chart by state"},
         ]
-        html = chat_thumbnail_html(self._chat(turns, items=[("Count", "t1")]), {"Count": "pin"})
-        assert '<div class="bubble">How many turbines?</div>' in html
-        assert "pin" in html and "Added a count" in html
-        html = chat_thumbnail_html(self._chat(turns))
-        assert '<div class="bubble">By state?</div>' in html
-        assert "Added a bar chart by state" in html and "No answers yet" not in html
+        thumb = chat_thumbnail(self._chat(turns, items=[("Count", "t1")]), {"Count": "pin"})
+        assert (thumb["question"], thumb["icon"], thumb["summary"]) == (
+            "How many turbines?",
+            "pin",
+            "Added a count",
+        )
+        thumb = chat_thumbnail(self._chat(turns))
+        assert (thumb["question"], thumb["icon"], thumb["summary"]) == (
+            "By state?",
+            "notes",
+            "Added a bar chart by state",
+        )
 
     def test_a_chat_without_answers_says_so(self):
-        html = chat_thumbnail_html(self._chat())
-        assert '<div class="bubble">How many turbines?</div>' in html
-        assert "No answers yet" in html
+        thumb = chat_thumbnail(self._chat())
+        assert thumb["question"] == "How many turbines?"
+        assert thumb["icon"] is None

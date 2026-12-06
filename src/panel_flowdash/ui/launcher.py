@@ -27,6 +27,7 @@ from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
+from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 
 if t.TYPE_CHECKING:
@@ -52,22 +53,6 @@ _MIN_TILE_HEIGHT = 120.0
 _SIDEBAR_WIDTH = 18.0
 _CONTROL_HEIGHT = 96.0
 _CONTROL_WIDTH = 20.0
-
-# Filter chips: every chip has the check, as a chip keeps an icon once it had
-# one, and only the selected chip shows it. It is drawn at the 18px of a Material
-# filter chip, centred like the label (Panel's chip icon is a 2em font glyph,
-# set inline, hence !important). Every chip reserves the check's room as label
-# padding, so selecting one changes no chip's width and the row never shifts:
-# 6px + 18px - 4px of icon plus 12px of padding on each side is 44px in all,
-# which an outlined chip, inside its 1px border, splits as 21px either side.
-_CHIP_ICON_SX = {
-    "fontSize": "18px !important",
-    "lineHeight": 1,
-    "ml": "6px",
-    "mr": "-4px",
-}
-_SELECTED_CHIP_SX = {"& .MuiChip-icon": _CHIP_ICON_SX, "& .MuiChip-label": {"px": "12px"}}
-_CHIP_SX = {"& .MuiChip-icon": {"display": "none"}, "& .MuiChip-label": {"px": "21px"}}
 
 _ICON_CSS = """
 .mi {
@@ -157,21 +142,6 @@ _CARD_CSS = (
   color: var(--mui-palette-text-primary);
 }}
 .chip .mi {{ font-size: 14px; }}
-.row {{ display: flex; align-items: center; gap: 16px; padding: 10px 56px 10px 12px; }}
-.row .thumb {{
-  flex: none;
-  width: 112px;
-  height: 64px;
-  border: 1px solid var(--mui-palette-divider);
-  border-radius: 6px;
-}}
-.row .thumb .inner {{ inset: 4px; }}
-.row .thumb .tile {{ padding: 1.5px; }}
-.row .thumb .tile > div {{ border-radius: 3px; }}
-.row .thumb .mi {{ font-size: 12px; }}
-.row .thumb.empty span:not(.mi) {{ display: none; }}
-.row .body {{ flex: 1; padding: 0; }}
-.row .chips {{ margin-top: 0; flex-wrap: nowrap; }}
 """
 )
 
@@ -240,15 +210,6 @@ _ITEM_CSS = (
 }
 """
 )
-
-_MENU_SX = {
-    "minWidth": 0,
-    "padding": "6px",
-    "borderRadius": "50%",
-    "color": "text.secondary",
-    "& .MuiButton-startIcon": {"margin": 0},
-    "& .MuiButton-endIcon": {"display": "none"},
-}
 
 
 def relative_time(when: datetime | None, now: datetime | None = None) -> str | None:
@@ -430,11 +391,6 @@ def _icon(name: str) -> str:
     return f'<span class="mi" aria-hidden="true">{escape(name)}</span>'
 
 
-def _chip(icon: str | None, text: str, title: str | None = None) -> str:
-    tooltip = f' title="{escape(title)}"' if title else ""
-    return f'<span class="chip"{tooltip}>{_icon(icon) if icon else ""}{escape(text)}</span>'
-
-
 def _layout_specs(model: AssetModel) -> dict[str, dict]:
     return {spec.get("instance_id"): spec for spec in model.tile_layout if isinstance(spec, dict)}
 
@@ -535,40 +491,64 @@ def _thumbnail_boxes(
     return boxes
 
 
-def thumbnail_html(
+def thumbnail_tiles(
     model: AssetModel,
     icons: dict[str, str | None],
     controls: t.Collection[str] = (),
     position: str = "top",
-) -> str:
-    """Draw the dashboard's saved tile layout as blocks with component icons.
+) -> list[dict]:
+    """Return the dashboard's saved tile layout as blocks with component icons.
 
-    *icons* maps component ids to their icon; components without one are
-    drawn with the icon of the role they play in this dashboard's wiring.
-    The controls, the component ids of *controls*, and the components moved
-    beside the grid are drawn in the sidebar or top row, see `_thumbnail_boxes`.
+    Each block is ``{"left", "top", "width", "height", "icon", "control"}``,
+    in percent of the thumbnail. *icons* maps component ids to their icon;
+    components without one are drawn with the icon of the role they play in
+    this dashboard's wiring. The controls, the component ids of *controls*,
+    and the components moved beside the grid are drawn in the sidebar or top
+    row, see `_thumbnail_boxes`.
     """
     boxes = _thumbnail_boxes(model, controls, position)
     if not boxes:
-        return (
-            '<div class="thumb empty">'
-            f"{_icon('space_dashboard')}<span>No components yet</span></div>"
-        )
+        return []
     reference = float(model.reference_width or _DEFAULT_REFERENCE_WIDTH)
     bottom = max(top + height for _, top, _, height, _, _ in boxes)
     # Short layouts keep their proportions; tall ones show their top part.
     span = min(max(bottom, reference * 0.45), reference * 0.9)
     components = {item.instance_id: item.component_id for item in model.items}
     wiring = _wiring_roles(model)
-    tiles = "".join(
-        f'<div class="tile{" control" if beside else ""}" '
-        f'style="left:{left:.2f}%;top:{top / span * 100:.2f}%;'
-        f'width:{width:.2f}%;height:{height / span * 100:.2f}%">'
-        f"<div>{_icon(_tile_icon(icons, components[instance_id], wiring.get(instance_id)))}"
-        "</div></div>"
+    return [
+        {
+            "left": round(left, 2),
+            "top": round(top / span * 100, 2),
+            "width": round(width, 2),
+            "height": round(height / span * 100, 2),
+            "icon": _tile_icon(icons, components[instance_id], wiring.get(instance_id)),
+            "control": beside,
+        }
         for left, top, width, height, instance_id, beside in boxes
+    ]
+
+
+def thumbnail_html(
+    model: AssetModel,
+    icons: dict[str, str | None],
+    controls: t.Collection[str] = (),
+    position: str = "top",
+) -> str:
+    """Draw :func:`thumbnail_tiles` as HTML, for the template picker's previews."""
+    tiles = thumbnail_tiles(model, icons, controls, position)
+    if not tiles:
+        return (
+            '<div class="thumb empty">'
+            f"{_icon('space_dashboard')}<span>No components yet</span></div>"
+        )
+    blocks = "".join(
+        f'<div class="tile{" control" if tile["control"] else ""}" '
+        f'style="left:{tile["left"]:.2f}%;top:{tile["top"]:.2f}%;'
+        f'width:{tile["width"]:.2f}%;height:{tile["height"]:.2f}%">'
+        f"<div>{_icon(tile['icon'])}</div></div>"
+        for tile in tiles
     )
-    return f'<div class="thumb" aria-hidden="true"><div class="inner">{tiles}</div></div>'
+    return f'<div class="thumb" aria-hidden="true"><div class="inner">{blocks}</div></div>'
 
 
 def _grid(cards: list) -> pn.Column:
@@ -591,134 +571,7 @@ KIND_LABELS = {
 # Blocks a report's thumbnail draws, from the top of its page.
 _PAGE_BLOCKS = 4
 
-_BROWSE_CSS = """
-/* Below the kind badge. */
-.card:not(.template) .thumb .inner { top: 38px; }
-.thumb .badge {
-  position: absolute;
-  top: 8px;
-  left: 8px;
-  z-index: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 11px;
-  font-size: 12px;
-  background: var(--mui-palette-background-paper);
-  border: 1px solid var(--mui-palette-divider);
-  color: var(--mui-palette-text-secondary);
-}
-.thumb .badge .mi { font-size: 14px; }
-.thumb.page, .thumb.chat { display: flex; justify-content: center; }
-.thumb.page .sheet {
-  box-sizing: border-box;
-  width: 72%;
-  margin-top: 34px;
-  padding: 12px 14px;
-  background: var(--mui-palette-background-paper);
-  border: 1px solid var(--mui-palette-divider);
-  border-bottom: none;
-  border-radius: 4px 4px 0 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow: hidden;
-}
-.sheet .ptitle {
-  font-size: 11px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sheet .ph { height: 6px; width: 45%; border-radius: 3px; background: var(--mui-palette-text-secondary); opacity: 0.5; }
-.sheet .pl { height: 4px; border-radius: 2px; background: var(--mui-palette-divider); }
-.sheet .pl.short { width: 70%; }
-.sheet .pc {
-  flex: none;
-  height: 34px;
-  border: 1px solid var(--mui-palette-divider);
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
-  color: var(--mui-palette-primary-main);
-}
-.sheet .pc .mi { font-size: 18px; }
-.sheet .pempty { font-size: 11px; color: var(--mui-palette-text-secondary); }
-.thumb.chat { flex-direction: column; align-items: stretch; gap: 8px; padding: 36px 14px 0; }
-.thumb.chat .bubble {
-  align-self: flex-end;
-  max-width: 85%;
-  padding: 4px 10px;
-  border-radius: 12px;
-  font-size: 11px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  background: var(--mui-palette-action-selected);
-  color: var(--mui-palette-text-primary);
-}
-.thumb.chat .answer {
-  flex: 1;
-  border: 1px solid var(--mui-palette-divider);
-  border-bottom: none;
-  border-radius: 6px 6px 0 0;
-  background: var(--mui-palette-background-paper);
-  display: grid;
-  place-items: center;
-  color: var(--mui-palette-primary-main);
-  font-size: 11px;
-}
-.thumb.chat .answer .mi { font-size: 28px; }
-.thumb.chat .answer:has(.snippet) { place-items: center; align-content: center; gap: 4px; padding: 0 10px; }
-.thumb.chat .answer .snippet {
-  color: var(--mui-palette-text-secondary);
-  text-align: center;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.thumb.chat .answer.none { color: var(--mui-palette-text-secondary); }
-.avatar {
-  display: inline-grid;
-  place-items: center;
-  flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--mui-palette-action-selected);
-  color: var(--mui-palette-text-secondary);
-}
-.card.row {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr);
-  align-items: center;
-  gap: 12px;
-  padding: 12px 56px 12px 16px;
-  font-size: 13px;
-}
-.card.row.head {
-  cursor: default;
-  padding-top: 10px;
-  padding-bottom: 10px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--mui-palette-text-secondary);
-}
-.card.row > div { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card.row .kind-icon { color: var(--mui-palette-primary-main); }
-.card.row .name { font-size: 14px; font-weight: 500; }
-.card.row .muted, .card.row .who { color: var(--mui-palette-text-secondary); }
-.card.row .who { display: flex; align-items: center; gap: 8px; }
-@media (max-width: 700px) {
-  .card.row { grid-template-columns: 28px minmax(0, 1fr) auto; padding-right: 48px; }
-  .card.row .muted, .card.row .who { display: none; }
-}
+_TEMPLATE_CSS = """
 .template .caption { margin: 0; padding: 4px 14px 14px; font-size: 12px; line-height: 17px; color: var(--mui-palette-text-secondary); }
 .template .name { padding: 12px 14px 0; font-size: 14px; font-weight: 500; }
 """
@@ -749,10 +602,6 @@ _EMPTY_CARD_CSS = (
 """
 )
 
-_TOOLBAR_CSS = """
-:host { flex-wrap: wrap; }
-"""
-
 
 def initials(name: str) -> str:
     """Return up to two initials of *name*, e.g. ``"SK"`` for ``"sam.kim"`` or ``"Sam Kim"``."""
@@ -772,21 +621,19 @@ def _block_icon(block: t.Mapping[str, t.Any]) -> str:
     return "insert_chart"
 
 
-def report_thumbnail_html(model: AssetModel) -> str:
-    """Draw a report as the top of its page: its title, then its first blocks."""
+def report_thumbnail(model: AssetModel) -> dict:
+    """Return what a report's card draws: its title, then its first blocks."""
     blocks = list((model.report or {}).get("blocks") or [])
     title = (model.report or {}).get("title") or model.title
-    parts = [f'<div class="ptitle">{escape(title)}</div>']
+    drawn = []
     for block in blocks[:_PAGE_BLOCKS]:
         if "heading" in block:
-            parts.append('<div class="ph"></div>')
+            drawn.append({"kind": "heading"})
         elif "text" in block:
-            parts.append('<div class="pl"></div><div class="pl short"></div>')
+            drawn.append({"kind": "text"})
         else:
-            parts.append(f'<div class="pc">{_icon(_block_icon(block))}</div>')
-    if not blocks:
-        parts.append('<div class="pempty">An empty report</div>')
-    return f'<div class="thumb page" aria-hidden="true"><div class="sheet">{"".join(parts)}</div></div>'
+            drawn.append({"kind": "icon", "icon": _block_icon(block)})
+    return {"type": "page", "title": title, "blocks": drawn}
 
 
 def chat_question(model: AssetModel) -> str:
@@ -810,13 +657,14 @@ def chat_meta(model: AssetModel, now: datetime | None = None) -> str:
     return " · ".join(parts)
 
 
-def chat_thumbnail_html(model: AssetModel, icons: dict[str, str | None] | None = None) -> str:
-    """Draw a chat as its latest question over a glimpse of its latest answer.
+def chat_thumbnail(model: AssetModel, icons: dict[str, str | None] | None = None) -> dict:
+    """Return what a chat's card draws: its latest question over a glimpse of its latest answer.
 
     The answer is the latest one whose nodes are still there: the icon of the
     last node it made and what it changed. A chat whose answers predate their
     questions being kept shows its last node under its latest question, and
-    one without nodes shows its latest answer's summary alone.
+    one without nodes shows its latest answer's summary alone. A chat without
+    answers has no icon.
     """
     answers = chat_answers(model)
     latest, item = (answers[-1] if answers else None), (model.items[-1] if model.items else None)
@@ -825,29 +673,16 @@ def chat_thumbnail_html(model: AssetModel, icons: dict[str, str | None] | None =
             latest, item = turn, made[-1]
             break
     question = latest.question if latest is not None else chat_question(model)
-    if latest is not None or item is not None:
-        icon = (icons or {}).get(item.component_id) if item is not None else "notes"
-        icon = icon or "insert_chart"
-        summary = latest.summary if latest is not None and latest.summary else ""
-        text = f'<div class="snippet">{escape(summary)}</div>' if summary else ""
-        answer = f'<div class="answer">{_icon(icon)}{text}</div>'
-    else:
-        answer = '<div class="answer none">No answers yet</div>'
-    return (
-        '<div class="thumb chat" aria-hidden="true">'
-        f'<div class="bubble">{escape(question)}</div>{answer}</div>'
-    )
-
-
-def _badge(kind: str) -> str:
-    label, icon = KIND_LABELS[kind]
-    return f'<span class="badge">{_icon(icon)}{label}</span>'
-
-
-def _with_badge(thumb: str, kind: str) -> str:
-    """Put the kind's badge in the top left corner of a thumbnail."""
-    start = thumb.index(">") + 1
-    return f"{thumb[:start]}{_badge(kind)}{thumb[start:]}"
+    if latest is None and item is None:
+        return {"type": "chat", "question": question, "icon": None, "summary": ""}
+    icon = (icons or {}).get(item.component_id) if item is not None else "notes"
+    summary = latest.summary if latest is not None and latest.summary else ""
+    return {
+        "type": "chat",
+        "question": question,
+        "icon": icon or "insert_chart",
+        "summary": summary,
+    }
 
 
 class Launcher(Viewer):
@@ -910,61 +745,27 @@ class Launcher(Viewer):
         super().__init__(**params)
         self._app = app
         self._assets: list[AssetModel] = []
-        self._menus: dict[str, pmui.MenuButton] = {}
-        self._chips = {
-            key: pmui.Chip(label=label, icon="check", size="medium", margin=0)
-            for key, label in self._KIND_CHIP_LABELS.items()
-        }
-        for key, chip in self._chips.items():
-            chip.on_click(partial(self._set_kind, key))
-        self._search_input = pmui.TextInput(
-            placeholder="Search",
-            value=self.search,
-            size="small",
-            width=220,
-            sx={"& .MuiInputBase-root": {"height": "34px"}},
-            margin=0,
-            css_classes=["flowdash-browse-search"],
+        self._browser = AssetBrowser(
+            kind=self.kind,
+            owner=self.filter,
+            search=self.search,
+            sort=self.sort,
+            view_mode=self.view_mode,
+            sort_labels=dict(self._SORT_LABELS),
+            thumb_height=_THUMB_HEIGHT,
+            css_classes=["flowdash-browse"],
         )
-        self._search_input.param.watch(
-            lambda event: setattr(self, "search", event.new or ""), "value_input"
+        self._browser.link(
+            self,
+            kind="kind",
+            owner="filter",
+            search="search",
+            sort="sort",
+            view_mode="view_mode",
+            bidirectional=True,
         )
-        self._owner_menu = pmui.MenuButton(
-            items=[{"label": label, "filter": key} for key, label in self._FILTER_LABELS.items()],
-            variant="outlined",
-            color="default",
-            size="small",
-            margin=0,
-            css_classes=["flowdash-browse-owner"],
-            on_click=lambda item: setattr(self, "filter", item["filter"]),
-        )
-        self._sort_menu = pmui.MenuButton(
-            items=[{"label": label, "sort": key} for key, label in self._SORT_LABELS.items()],
-            icon="sort",
-            variant="outlined",
-            color="default",
-            size="small",
-            margin=0,
-            css_classes=["flowdash-browse-sort"],
-            on_click=lambda item: setattr(self, "sort", item["sort"]),
-        )
-        self._view_toggle = pmui.RadioButtonGroup(
-            options={":material/grid_view:": "grid", ":material/view_list:": "list"},
-            value=self.view_mode,
-            size="small",
-            variant="outlined",
-            margin=0,
-        )
-        self._view_toggle.link(self, value="view_mode", bidirectional=True)
-        self._new_menu = pmui.MenuButton(
-            label="New",
-            icon="add",
-            variant="contained",
-            size="small",
-            margin=0,
-            css_classes=["flowdash-browse-new"],
-            on_click=self._on_new,
-        )
+        self._browser.on_action(self._on_action)
+        self._browser.on_new(self.new)
         self._import_input = self._make_import_input("Choose a file")
         self._import_dialog = pmui.Dialog(
             pmui.Typography(
@@ -980,7 +781,6 @@ class Launcher(Viewer):
             open=False,
             css_classes=["flowdash-import-dialog"],
         )
-        self._cards = pn.Column(sizing_mode="stretch_width", margin=0)
         self._layout = pn.Column(
             sizing_mode="stretch_width",
             margin=0,
@@ -1009,10 +809,18 @@ class Launcher(Viewer):
             )
             if model.kind in kinds
         ]
-        self._new_menu.items = self._new_items()
         with pn.io.hold():
+            self._browser.param.update(
+                items=self._items(),
+                kinds=self._kind_chips(),
+                show_kinds=not self.fixed_kind,
+                owner_labels={}
+                if self.fixed_kind and self.kind == CHAT_KIND
+                else dict(self._FILTER_LABELS),
+                new_items=self._new_items(),
+                show_cards=self._has_cards(),
+            )
             self._layout.objects = self._page_sections()
-            self._render_cards()
 
     def _kinds(self) -> tuple[str, ...]:
         """Return the kinds Browse lists: chats only when the app lists people's chats."""
@@ -1055,42 +863,21 @@ class Launcher(Viewer):
     # Page structure
     # ------------------------------------------------------------------
 
-    def _page_sections(self) -> list:
-        sections = [self._toolbar()]
+    def _has_cards(self) -> bool:
         # A page of one kind starts empty until it has one of that kind,
         # whatever else the project holds.
-        if any(not self.fixed_kind or m.kind == self.kind for m in self._assets):
-            sections.append(self._cards)
-        else:
+        return any(not self.fixed_kind or m.kind == self.kind for m in self._assets)
+
+    def _page_sections(self) -> list:
+        # The toolbar stays above the empty state, so New is in the same place before and after.
+        sections = [self._browser]
+        if not self._has_cards():
             sections.append(self._empty_state())
         pages = self._pages_section()
         if pages is not None:
             sections.append(pages)
         sections.append(self._import_dialog)
         return sections
-
-    def _toolbar(self):
-        chips = [
-            chip
-            for key, chip in self._chips.items()
-            if not self.fixed_kind and (key == "all" or key in self._kinds())
-        ]
-        return pn.FlexBox(
-            *chips,
-            pn.Spacer(styles={"flex": "1 1 0"}, width=0, margin=0),
-            self._search_input,
-            # Chats are private, so on the Chats page every one is the person's own.
-            *(() if self.fixed_kind and self.kind == CHAT_KIND else (self._owner_menu,)),
-            self._sort_menu,
-            self._view_toggle,
-            self._new_menu,
-            align_items="center",
-            gap="8px",
-            margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            stylesheets=[_TOOLBAR_CSS],
-            css_classes=["flowdash-browse-toolbar"],
-        )
 
     def _new_items(self) -> list[dict | None]:
         # No tooltips: pmui's MenuButton then reports clicks on the wrong item.
@@ -1129,9 +916,6 @@ class Launcher(Viewer):
             }
         )
         return items
-
-    def _on_new(self, item: dict):
-        self.new(item.get("new", ""))
 
     def new(self, what: str, template: str | None = None):
         """Start a new asset: a ``"chat"`` on Home, a ``"dashboard"``, a ``"report"``, one from a ``"template"``, or ``"import"`` a file."""
@@ -1314,7 +1098,7 @@ class Launcher(Viewer):
             + "</div>",
             sizing_mode="stretch_width",
             margin=0,
-            stylesheets=[_CARD_CSS, _BROWSE_CSS],
+            stylesheets=[_CARD_CSS, _TEMPLATE_CSS],
         )
         clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
         clickable.on_click(lambda *_: self.new("template", template.id))
@@ -1388,61 +1172,52 @@ class Launcher(Viewer):
     # Asset cards
     # ------------------------------------------------------------------
 
-    @param.depends("kind", "filter", "search", "sort", "view_mode", watch=True)
-    def _render_cards(self):
+    def _kind_chips(self) -> list[dict]:
         counts = self._counts()
-        for key, chip in self._chips.items():
-            selected = key == self.kind
-            chip.param.update(
-                label=f"{self._KIND_CHIP_LABELS[key]} {counts.get(key, 0)}",
-                color="primary" if selected else "default",
-                variant="filled" if selected else "outlined",
-                sx=_SELECTED_CHIP_SX if selected else _CHIP_SX,
-            )
-        self._owner_menu.label = self._FILTER_LABELS[self.filter]
-        self._sort_menu.label = self._SORT_LABELS[self.sort]
-        if self._search_input.value != self.search:
-            self._search_input.value = self.search
+        return [
+            {"key": key, "label": label, "count": counts.get(key, 0)}
+            for key, label in self._KIND_CHIP_LABELS.items()
+            if key == "all" or key in self._kinds()
+        ]
+
+    def _items(self) -> list[dict]:
         icons = self._component_icons()
         controls = control_ids(self._app._component_entries)
-        self._menus = {}
-        cards = [self._asset_card(model, icons, controls) for model in self._visible_assets()]
-        if not cards:
-            self._cards.objects = [self._no_match()]
-        elif self.view_mode == "grid":
-            self._cards.objects = [_grid(cards)]
-        else:
-            self._cards.objects = [
-                pn.Column(*cards, margin=0, sizing_mode="stretch_width", styles={"gap": "8px"}),
-            ]
-            self._cards.objects[0].insert(0, self._list_head())
+        # A page of one kind sends only that kind; its chips are hidden.
+        models = [m for m in self._assets if not self.fixed_kind or m.kind == self.kind]
+        return [self._item(model, icons, controls) for model in models]
 
-    def _no_match(self):
-        noun = "assets" if self.kind == "all" else self._KIND_CHIP_LABELS[self.kind].lower()
-        if self.filter == "all" and not self.search.strip():
-            text = f"No {noun} yet."
-        else:
-            text = f"No {noun} match this filter."
-        return pmui.Typography(
-            text,
-            variant="body2",
-            sx={"color": "text.secondary"},
-            margin=(24, 0),
-            css_classes=["flowdash-launcher-no-match"],
-        )
+    def _item(self, model: AssetModel, icons: dict[str, str | None], controls: set[str]) -> dict:
+        """Return what :class:`AssetBrowser` shows of *model*."""
+        label, icon = KIND_LABELS[model.kind]
+        sharing_icon, sharing_text, sharing_title = self._sharing(model)
+        return {
+            "id": model.asset_id,
+            "title": model.title,
+            "kind": model.kind,
+            "kind_label": label,
+            "kind_icon": icon,
+            "owner": model.owner,
+            "owner_label": self._owner_name(model),
+            "initials": initials(model.owner),
+            "owned": self._owned(model),
+            "meta": self._meta_text(model),
+            "updated": model.updated_at.timestamp() * 1000 if model.updated_at else None,
+            "updated_text": relative_time(model.updated_at) or "",
+            "sharing": {"icon": sharing_icon, "text": sharing_text, "title": sharing_title},
+            "thumb": self._thumbnail(model, icons, controls),
+            "menu": [
+                None if item is None else self._menu_entry(item)
+                for item in self._menu_items(model)
+            ],
+        }
 
-    def _list_head(self):
-        return pn.pane.HTML(
-            '<div class="card row head"><div></div><div>Name</div><div>Kind</div>'
-            "<div>Owner</div><div>Last edited</div><div>Shared with</div></div>",
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_CARD_CSS, _BROWSE_CSS],
-            css_classes=["flowdash-browse-list-head"],
-        )
-
-    def _set_kind(self, key: str, *_):
-        self.kind = key
+    def _menu_entry(self, item: dict) -> dict:
+        entry = {"label": item["label"], "action": self._app._action_key(item)}
+        for key in ("icon", "color", "disabled"):
+            if item.get(key):
+                entry[key] = item[key]
+        return entry
 
     def _owner_name(self, model: AssetModel) -> str:
         return "You" if self._owned(model) else model.owner
@@ -1468,42 +1243,15 @@ class Launcher(Viewer):
             return "group", f"Shared with {len(names)}", ", ".join(names)
         return "lock", "Only you", "Only the owner and admins can open it"
 
-    def _sharing_chip(self, model: AssetModel) -> str:
-        return _chip(*self._sharing(model))
-
     def _thumbnail(
         self, model: AssetModel, icons: dict[str, str | None], controls: set[str]
-    ) -> str:
+    ) -> dict:
         if model.kind == REPORT_KIND:
-            thumb = report_thumbnail_html(model)
-        elif model.kind == CHAT_KIND:
-            thumb = chat_thumbnail_html(model, icons)
-        else:
-            thumb = thumbnail_html(model, icons, controls, self._app.controls_position)
-        return _with_badge(thumb, model.kind)
-
-    def _card_html(
-        self, model: AssetModel, icons: dict[str, str | None], controls: set[str]
-    ) -> str:
-        avatar = f'<span class="avatar" title="{escape(model.owner)}">{escape(initials(model.owner))}</span>'
-        if self.view_mode == "list":
-            label, icon = KIND_LABELS[model.kind]
-            when = relative_time(model.updated_at) or ""
-            return (
-                f'<div class="card row"><div class="kind-icon">{_icon(icon)}</div>'
-                f'<div class="name" title="{escape(model.title)}">{escape(model.title)}</div>'
-                f'<div class="muted">{label}</div>'
-                f'<div class="who">{avatar}{escape(self._owner_name(model))}</div>'
-                f'<div class="muted">{escape(when)}</div>'
-                f'<div class="muted">{escape(self._sharing(model)[1])}</div></div>'
-            )
-        return (
-            f'<div class="card {model.kind}">{self._thumbnail(model, icons, controls)}'
-            f'<div class="body"><div class="title" title="{escape(model.title)}">'
-            f"{escape(model.title)}</div>"
-            f'<div class="meta">{escape(self._meta_text(model))}</div>'
-            f'<div class="chips">{avatar}{self._sharing_chip(model)}</div></div></div>'
-        )
+            return report_thumbnail(model)
+        if model.kind == CHAT_KIND:
+            return chat_thumbnail(model, icons)
+        tiles = thumbnail_tiles(model, icons, controls, self._app.controls_position)
+        return {"type": "tiles", "tiles": tiles}
 
     def _menu_items(self, model: AssetModel) -> list[dict | None]:
         """Open, then the app's actions with a divider before destructive ones."""
@@ -1523,55 +1271,10 @@ class Launcher(Viewer):
             items.append(dict(action))
         return items
 
-    def _asset_card(self, model: AssetModel, icons: dict[str, str | None], controls: set[str]):
-        asset_id, title = model.asset_id, model.title
-        html = pn.pane.HTML(
-            self._card_html(model, icons, controls),
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_CARD_CSS, _BROWSE_CSS],
-        )
-        clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
-        clickable.on_click(lambda *_: self._dispatch(asset_id, title, OPEN_ACTION))
-        items = self._menu_items(model)
-        # MenuButton has no per-item colour, so destructive items are styled by position.
-        danger = [
-            f".MuiMenu-list > :nth-child({i + 1}) {{ color: var(--mui-palette-error-main); }}"
-            for i, item in enumerate(items)
-            if item is not None and item.get("color") == "error"
-        ]
-        top = "calc(50% - 16px)" if self.view_mode == "list" else f"{_THUMB_HEIGHT + 8}px"
-        menu = pmui.MenuButton(
-            items=items,
-            icon="more_vert",
-            label="",
-            variant="text",
-            color="default",
-            size="small",
-            icon_size="20px",
-            description=f"More actions for {title}",
-            margin=0,
-            sx=_MENU_SX,
-            stylesheets=danger,
-            # No z-index or transform here: either would trap the open menu in a
-            # stacking context below the cards that follow.
-            styles={"position": "absolute", "right": "6px", "top": top},
-            css_classes=["flowdash-card-menu"],
-            on_click=partial(self._dispatch, asset_id, title),
-        )
-        self._menus[asset_id] = menu
-        return pmui.Paper(
-            clickable,
-            menu,
-            variant="outlined",
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_PAPER_CSS],
-            css_classes=["flowdash-dashboard-card", f"flowdash-{model.kind}-card"],
-        )
-
-    def _dispatch(self, asset_id: str, title: str, item: dict):
-        self._app._on_dashboard_action(self._app._action_key(item), asset_id, title)
+    def _on_action(self, asset_id: str, action: str):
+        model = next((m for m in self._assets if m.asset_id == asset_id), None)
+        if model is not None:
+            self._app._on_dashboard_action(action, asset_id, model.title)
 
 
 # A chat in Browse offers what the Chats page does.
