@@ -53,6 +53,7 @@ per reviewed rating:
 name: flowdash_feedback
 cases:
 # Helpful, by ada on 2026-12-05, in chat Sales
+# No fixture: set inputs.fixture to the data this chat used.
 - name: what_is_the_total_amount_overall_9f9e62
   inputs:
     prompts:
@@ -62,6 +63,7 @@ cases:
 # Wrong, by ada on 2026-12-05, in chat Sales
 # Note: B is missing
 # Write the expected answer from the note before running this case.
+# No fixture: set inputs.fixture to the data this chat used.
 - name: by_category_1a82cc
   inputs:
     prompts:
@@ -73,7 +75,9 @@ The `inputs` and `metadata` keys are those of Lumen's eval suite (its
 `Dataset[Inputs, Output, Expected].from_file("flowdash_feedback.yaml")`. A
 helpful answer's SQL becomes its `gold_sql`, whose rows a run must give. A
 wrong answer has no expectations of its own: write them from the note, the
-rating and the note being comments above the case.
+rating and the note being comments above the case. Without a host hook
+naming the fixture (see below), Lumen would run a case on its default
+`sales` fixture, so each case without one says so in a comment.
 
 ## 4. Attaching the host's context
 

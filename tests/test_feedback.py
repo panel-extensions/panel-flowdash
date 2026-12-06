@@ -10,7 +10,12 @@ pytest.importorskip("pydantic_ai")
 from panel_flowdash import MemoryAssetStore, ai, app as app_module, audit
 from panel_flowdash.admin.feedback import FeedbackAdmin
 from panel_flowdash.admin.form import using_app
-from panel_flowdash.asset_store import CHAT_KIND, AssetConflictError
+from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    DASHBOARD_KIND,
+    AssetConflictError,
+    AssetStoreError,
+)
 from panel_flowdash.feedback import (
     FEEDBACK_SETTING,
     FeedbackItem,
@@ -147,6 +152,44 @@ async def test_answers_in_a_read_only_chat_have_no_rating_buttons(monkeypatch):
     assert feed._answer_card(exploration, run, "twice").feedback is None
 
 
+async def test_answers_explored_beside_a_dashboard_have_no_rating_buttons(monkeypatch):
+    store = MemoryAssetStore()
+    app, _, run = await _ask(store, monkeypatch)
+    feed = app._editor.explore_feed
+    exploration = app._agent_session.explorations.exploration()
+    app._editor.dashboard.kind = DASHBOARD_KIND
+    assert feed._answer_card(exploration, run, "twice").feedback is None
+
+
+async def test_a_rating_the_store_refuses_is_not_shown_or_logged(monkeypatch):
+    store = MemoryAssetStore()
+    app, chat_id, run = await _ask(store, monkeypatch)
+    feed = app._editor.explore_feed
+    card = feed._answer_card(app._agent_session.explorations.exploration(), run, "twice")
+
+    def refuse(model):
+        raise AssetStoreError("disk full")
+
+    monkeypatch.setattr(store, "save_asset", refuse)
+    with pytest.raises(ValueError, match="could not be saved"):
+        rate(app._editor, run, "twice", "up")
+    card.feedback.rate("down")
+    assert card.feedback.rating is None
+    assert feedback_of(store._load_any(chat_id)) == {}
+    assert feedback_of(app._editor.dashboard) == {}
+    assert _feedback_entries(app) == []
+
+
+async def test_rating_is_refused_once_the_chat_is_given_to_someone_else(monkeypatch):
+    store = MemoryAssetStore()
+    app, chat_id, run = await _ask(store, monkeypatch)
+    assert store.set_owner(chat_id, "bob")
+    with pytest.raises(ValueError, match="no longer rate"):
+        rate(app._editor, run, "twice", "up")
+    assert feedback_of(store._load_any(chat_id)) == {}
+    assert _feedback_entries(app) == []
+
+
 def test_the_buttons_rate_take_back_and_ask_for_a_note_when_wrong():
     calls = []
     widget = AnswerFeedback(lambda rating, note: calls.append((rating, note)))
@@ -166,6 +209,12 @@ def test_the_buttons_rate_take_back_and_ask_for_a_note_when_wrong():
     assert widget.buttons["up"].icon == "thumb_up_off_alt"
     widget.buttons["down"].clicks += 1
     assert widget.rating == "down" and widget.note == ""
+    widget.buttons["wrong"].clicks += 1
+    assert widget.note_input.value == ""
+    widget.note_input.value = "Typed, then cleared"
+    widget.note_input.value = ""
+    widget.send.clicks += 1
+    assert widget.rating == "wrong" and calls[-1] == ("wrong", "")
 
 
 def test_cancel_leaves_the_rating_and_a_refused_one_is_not_shown():
@@ -286,6 +335,12 @@ def test_the_export_is_a_dataset_file_with_the_ratings_as_comments():
     assert len({c["name"] for c in data["cases"]}) == 2
     assert "# Wrong, by alice on 2026-12-05, in chat Wind speeds" in text
     assert "# Note: Uses April not May" in text
+    assert text.count("# No fixture: set inputs.fixture") == 2
+    hosted = to_eval_cases([_item("up", context={"inputs": {"fixture": "winds"}})])
+    assert "# No fixture" not in hosted
+    named = to_eval_cases([_item("up", by="Eve\nname: injected")])
+    assert yaml.safe_load(named)["name"] == "flowdash_feedback"
+    assert "# Helpful, by Eve name: injected on" in named
     assert yaml.safe_load(to_eval_cases([])) == {"name": "flowdash_feedback", "cases": []}
 
 
@@ -364,6 +419,28 @@ def test_admin_marks_items_reviewed_logs_it_and_exports_only_reviewed_ones():
     assert actions == ["reviewed", "exported"]
     section._on_edit(wrong.key, "reviewed", False)
     assert len(section.filtered()) == 3
+
+
+def test_admin_says_when_marking_reviewed_fails_or_the_item_is_gone(monkeypatch):
+    store = MemoryAssetStore()
+    _two_chats(store)
+    app = _admin(store)
+    with using_app(app):
+        section = FeedbackAdmin(Project(None))
+    wrong = next(i for i in section.filtered() if i.rating == "wrong")
+
+    def refuse(model):
+        raise AssetStoreError("disk full")
+
+    save = store.save_asset
+    monkeypatch.setattr(store, "save_asset", refuse)
+    assert section.review(wrong.key) is None
+    assert section._alert.visible and "disk full" in section._alert.object
+    monkeypatch.setattr(store, "save_asset", save)
+    assert store.delete_asset("alice", wrong.asset_id)
+    assert section.review(wrong.key) is None
+    assert section._alert.visible and "gone" in section._alert.object
+    assert [e for e in app._audit_trail().entries() if e["kind"] == "feedback"] == []
 
 
 def test_admin_feedback_opens_only_the_admins_own_chats():

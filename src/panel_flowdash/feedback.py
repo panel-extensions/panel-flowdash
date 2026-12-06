@@ -7,6 +7,10 @@ under :data:`FEEDBACK_SETTING` by run and answer node, with what the admin
 needs to review it without opening the chat (a chat is private to its
 owner): the question, the answer's title, a one-line summary and its SQL.
 Older chats have no such setting, so nothing changes in the stored format.
+A chat open in a session keeps the settings it was loaded with plus its
+own ratings, so an admin's later review flags only show once the chat is
+opened again; a full save of the open chat writes those settings back, as
+for every key :func:`~panel_flowdash.home.note_on_chat` keeps.
 
 The admin view's Feedback section (:mod:`panel_flowdash.admin.feedback`)
 lists every chat's feedback, marks items reviewed and exports the reviewed
@@ -151,7 +155,8 @@ def rate(
     Raises
     ------
     ValueError
-        If *rating* is not one of :data:`RATINGS`, or no chat is open.
+        If *rating* is not one of :data:`RATINGS`, no chat is open, the
+        session may no longer edit the chat, or the store refused the save.
     """
     from panel_flowdash.home import note_on_chat
 
@@ -162,6 +167,8 @@ def rate(
         raise ValueError(f"Unknown rating {rating!r}; expected one of {', '.join(RATINGS)}.")
     store = editor.store
     stored = store._load_any(current.asset_id) if store is not None else None
+    if store is not None and (stored is None or not editor._dashboard_authorized(stored, "edit")):
+        raise ValueError("You can no longer rate answers in this chat.")
     entries = feedback_of(stored if stored is not None else current)
     feedback = service(editor)
     entry: dict[str, t.Any] | None = None
@@ -192,7 +199,10 @@ def rate(
             if extra:
                 entry["context"] = dict(extra)
         entries[(run, node)] = entry
-    note_on_chat(editor, FEEDBACK_SETTING, _nested(entries))
+    previous = current.settings
+    if not note_on_chat(editor, FEEDBACK_SETTING, _nested(entries)):
+        current.settings = previous
+        raise ValueError("The chat could not be saved.")
     if feedback is not None and feedback.audit is not None:
         try:
             feedback.audit(
@@ -210,6 +220,8 @@ def rate(
 
 def all_feedback(store: BaseAssetStore) -> list[FeedbackItem]:
     """Return the feedback on every chat in *store*, newest first."""
+    # Loads every chat with its answers; a large shared store will want a
+    # query on the chat settings, or a cache, instead.
     items = []
     for chat in store.all_assets(CHAT_KIND):
         for (run, node), entry in feedback_of(chat).items():
@@ -329,16 +341,18 @@ def to_eval_cases(items: Iterable[FeedbackItem], name: str = DATASET_NAME) -> st
     ]
     for item in items:
         lines.append(
-            f"# {RATINGS.get(item.rating, item.rating)}, by {item.by or 'someone'}"
-            f"{f' on {item.at[:10]}' if item.at else ''}, in chat {_comment(item.chat_title)}"
+            f"# {RATINGS.get(item.rating, item.rating)}, by {_comment(item.by or 'someone')}"
+            f"{f' on {_comment(item.at[:10])}' if item.at else ''}, "
+            f"in chat {_comment(item.chat_title)}"
         )
         if item.note:
             lines.append(f"# Note: {_comment(item.note)}")
         if item.rating != "up":
             lines.append("# Write the expected answer from the note before running this case.")
-        lines.append(
-            yaml.safe_dump([to_eval_case(item)], sort_keys=False, allow_unicode=True).rstrip()
-        )
+        case = to_eval_case(item)
+        if "fixture" not in case["inputs"]:
+            lines.append("# No fixture: set inputs.fixture to the data this chat used.")
+        lines.append(yaml.safe_dump([case], sort_keys=False, allow_unicode=True).rstrip())
     return "\n".join(lines) + "\n"
 
 

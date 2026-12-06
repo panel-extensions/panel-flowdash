@@ -15,7 +15,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.feedback import RATINGS
+from panel_flowdash.feedback import MAX_NOTE, RATINGS
 
 # The icons of each rating, unrated and rated.
 _ICONS = {
@@ -24,7 +24,9 @@ _ICONS = {
     "wrong": ("outlined_flag", "flag"),
 }
 
-_DESCRIPTIONS = {"up": "Helpful", "down": "Not helpful", "wrong": "This was wrong"}
+_DESCRIPTIONS = {**RATINGS, "wrong": "This was wrong"}
+
+_SHARED = "Admins see the question, this answer and your note, to improve the answers."
 
 _BUTTON_SX = {
     "minWidth": "30px",
@@ -79,7 +81,7 @@ class AnswerFeedback(Viewer):
             label="What was wrong? (optional)",
             placeholder="e.g. the total counts cancelled orders",
             rows=3,
-            max_length=2000,
+            max_length=MAX_NOTE,
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
             css_classes=["answer-feedback-note"],
@@ -95,7 +97,7 @@ class AnswerFeedback(Viewer):
         self.dialog = pmui.Dialog(
             objects=[
                 pmui.Typography(
-                    "Admins see the question, this answer and your note, to improve the answers.",
+                    _SHARED,
                     variant="body2",
                     sx={"color": "text.secondary"},
                     margin=0,
@@ -127,23 +129,26 @@ class AnswerFeedback(Viewer):
             button.param.update(
                 icon=_ICONS[key][1 if chosen else 0],
                 sx={**_BUTTON_SX, "color": _CHOSEN_COLOR[key] if chosen else "text.secondary"},
-                description=f"{_DESCRIPTIONS[key]} (press again to take it back)"
-                if chosen
-                else _DESCRIPTIONS[key],
+                description=(
+                    f"{_DESCRIPTIONS[key]} (press again to take it back). {_SHARED}"
+                    if chosen
+                    else f"{_DESCRIPTIONS[key]}. {_SHARED}"
+                ),
             )
 
     def _pressed(self, key: str):
         if self.rating == key:
             self.rate(None)
         elif key == "wrong":
-            self.note_input.value = self.note if self.rating == "wrong" else ""
+            self.note_input.value = ""
             self.dialog.open = True
         else:
             self.rate(key)
 
     def _send(self):
         self._close()
-        self.rate("wrong", self.note_input.value_input or self.note_input.value or "")
+        typed = self.note_input.value_input
+        self.rate("wrong", (typed if typed is not None else self.note_input.value) or "")
 
     def _close(self):
         self.dialog.open = False

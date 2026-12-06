@@ -22,6 +22,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import caption
+from panel_flowdash.asset_store import AssetStoreError
 from panel_flowdash.feedback import (
     DATASET_NAME,
     RATINGS,
@@ -247,10 +248,20 @@ class FeedbackAdmin(Viewer):
             self._table.reset_edits()
             return None
         user = self._app._identity.user
-        updated = set_reviewed(store, item.asset_id, item.run, item.node, reviewed, user)
+        try:
+            updated = set_reviewed(store, item.asset_id, item.run, item.node, reviewed, user)
+        except AssetStoreError as error:
+            self._table.reset_edits()
+            self._alert.param.update(object=f"Could not update the chat: {error}", visible=True)
+            return None
         if updated is None:
             self.refresh()
+            self._alert.param.update(
+                object="The chat or its feedback changed or is gone; the list is reloaded.",
+                visible=True,
+            )
             return None
+        self._alert.visible = False
         self._items[self._items.index(item)] = updated
         self._app._audit(
             "feedback",
