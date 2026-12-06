@@ -62,6 +62,7 @@ Build dashboards:
 - [Layout & Sizing](how-to/layout-and-sizing.md) - dashboard mode, sidebar components, and responsive tiles
 - [Dashboard Settings and Refresh](how-to/dashboard-settings.md) - dashboard-wide settings and the shared refresh signal
 - [Model Nodes](how-to/model-nodes.md) - summaries, decisions and gates
+- [Tool Nodes](how-to/tool-nodes.md) - calling MCP and registered Python tools, with approval per run
 
 Run a project:
 

@@ -84,7 +84,9 @@ the project file's `mcp` section add their tools behind the same approvals.
 
 See [Configure it in the project](../how-to/enable-the-agent.md#configure-it-in-the-project),
 [Use the tools in your own agent](../how-to/enable-the-agent.md#use-the-tools-in-your-own-agent)
-and the [`mcp` module](../reference/api/mcp.md).
+and the [`mcp` module](../reference/api/mcp.md). A Python function you
+register as a tool can also be placed on the graph as a Tool node; see
+[Registering Python tools](../how-to/tool-nodes.md#registering-python-tools).
 
 ## 8. Bring your own store
 

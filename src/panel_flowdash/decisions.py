@@ -252,6 +252,7 @@ class DecisionContext:
     refused: str | None = field(default=None, init=False)
     _record: Callable[[str, t.Any, float | None], None] | None = field(default=None, repr=False)
     _limit: Callable[[str], str | None] | None = field(default=None, repr=False)
+    _spender: str = field(default="The decision provider", repr=False)
 
     @property
     def remaining(self) -> float | None:
@@ -281,7 +282,7 @@ class DecisionContext:
             self._record(model, usage, cost)
         if self.cost_cap is not None and self.spent > self.cost_cap:
             self.refused = (
-                f"The decision provider spent {dollars(self.spent)}, over the node's cap of "
+                f"{self._spender} spent {dollars(self.spent)}, over the node's cap of "
                 f"{dollars(self.cost_cap)} per run."
             )
         elif limits and self._limit is not None:

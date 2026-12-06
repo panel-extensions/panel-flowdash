@@ -88,7 +88,12 @@ feeds a text tile or the report, and a **Gate** or **Route** node uses a
 decision to hold back what runs behind it. You choose how much of the data
 the model sees and cap what a run may cost.
 
-See [Model Nodes](../how-to/model-nodes.md) and
+A **Tool** node calls one tool of the project's MCP servers or one the app
+registers, with its arguments typed in or wired from upstream, and can wait
+for your approval before each run.
+
+See [Model Nodes](../how-to/model-nodes.md),
+[Tool Nodes](../how-to/tool-nodes.md) and
 [Scope and sharing](../concepts/scope-and-sharing.md).
 
 ## 9. Write the report
