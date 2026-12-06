@@ -15,13 +15,16 @@ shows this in three places:
   says what happens to them.
 
 Nothing extra is stored: the lineage is derived from the stored assets the
-first time it is needed and kept until an asset is saved, deleted, renamed
-or given to a new owner. With several server processes sharing one store,
-another process's change shows within a minute.
+first time it is needed and kept after that. When an asset is saved,
+deleted, renamed or given to a new owner, only that asset is read again.
+With several server processes sharing one store, another process's change
+shows within a minute.
 
 Chats are private. Their owner sees them by name; everyone else sees only
 how many there are. The delete and rename dialogs also only name dashboards
-and reports you may open.
+and reports you may open. Anyone who may view a dashboard or report can open
+its info, which names the sources, tables and components it reads; the
+dashboard itself shows that data already.
 
 ## Tell FlowDash what your nodes read
 
@@ -54,6 +57,11 @@ It replaces the default. It is called once per asset and again only after
 that asset is saved, so it may parse queries. If it raises, the asset counts
 as reading nothing and the error is logged.
 
+Give every session the same function, so they share one index. A function
+made per session (a closure over the app, or one of its methods) works too:
+FlowDash holds it weakly and drops its index with the session, but each
+session then builds its own.
+
 ## Read the lineage from Python
 
 `FlowDashApp.lineage` is the store's `LineageIndex`, shared by every session
@@ -71,6 +79,10 @@ lineage.used_by_asset(asset_id)               # reports made from it, chats addi
 lineage.table_usage()                         # {(source, table): [AssetUse, ...]}
 lineage.reads(asset_id)                       # AssetReads: sources, tables, components, ...
 ```
+
+These read the store the first time and after another process changes it,
+so in a server callback call them off the event loop, with
+`await asyncio.to_thread(app.lineage.used_by_table, "warehouse", "orders")`.
 
 Each `AssetUse` has the asset's `asset_id`, `title`, `kind`, `owner` and the
 names of the `nodes` that use the thing. `Dependents.visible_to(identity,

@@ -515,7 +515,9 @@ class FlowDashApp(Viewer):
         `panel_flowdash.lineage`): called with an `AssetModel`, it returns
         `panel_flowdash.lineage.DataRead` objects, ``(source, table, node)``
         tuples or source names. None reads the ``source`` and ``table``
-        strings of each node's config. Read it through :attr:`lineage`.""",
+        strings of each node's config. Read it through :attr:`lineage`.
+        Sessions given the same function share one index; one made per
+        session is held weakly and its index goes with the session.""",
     )
 
     decision_provider = param.Callable(
@@ -3858,10 +3860,7 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
-        show_breaks(
-            self._dialog_breaks,
-            self._what_breaks(asset_id, "They link to it by id, so they follow the new name."),
-        )
+        self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._nav_drawer.open = False
         self._dialog.open = True
 
@@ -3870,15 +3869,23 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = self._delete_consequence(asset_id)
-        show_breaks(
-            self._dialog_breaks,
-            self._what_breaks(
-                asset_id, "They keep what they copied from it, but lose their link back to it."
-            ),
+        self._show_what_breaks(
+            asset_id, "They keep what they copied from it, but lose their link back to it."
         )
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
         self._dialog.open = True
+
+    def _show_what_breaks(self, asset_id: str, effect: str) -> None:
+        """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
+        context = self._dialog_context
+
+        async def fill():
+            markup = await asyncio.to_thread(self._what_breaks, asset_id, effect)
+            if self._dialog_context is context:
+                show_breaks(self._dialog_breaks, markup)
+
+        pn.state.execute(fill)
 
     def _what_breaks(self, asset_id: str, effect: str) -> str:
         """Return the markup listing the assets made from or adding to *asset_id*, as this person may see them."""

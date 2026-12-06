@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import getpass
 import sys
+import time
+import weakref
 
 import panel as pn
 import pytest
 
+from panel_flowdash import lineage as lineage_module
 from panel_flowdash.admin.sources import SourcesAdmin
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
@@ -17,10 +21,17 @@ from panel_flowdash.asset_store import (
     AssetEdge,
     AssetItem,
     AssetModel,
+    AssetStore,
     MemoryAssetStore,
 )
 from panel_flowdash.auth import Identity, Permission
-from panel_flowdash.lineage import DataRead, LineageIndex, lineage_index
+from panel_flowdash.json_store import JSONFolderAssetStore
+from panel_flowdash.lineage import (
+    DataRead,
+    LineageIndex,
+    invalidate as store_changed,
+    lineage_index,
+)
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.sources import SourceRequest
 from panel_flowdash.ui.lineage import asset_lineage_markup, used_by_icons, what_breaks_markup
@@ -35,9 +46,16 @@ def _table(iid, source, table=None, component="Table"):
     return AssetItem(iid, component, config=config)
 
 
-def _project() -> MemoryAssetStore:
+async def _until(predicate, timeout=5.0):
+    deadline = time.monotonic() + timeout
+    while not predicate():
+        assert time.monotonic() < deadline, "timed out"
+        await asyncio.sleep(0.01)
+
+
+def _project(store=None):
     """Two dashboards on one source, a report made from one, and two people's chats."""
-    store = MemoryAssetStore()
+    store = MemoryAssetStore() if store is None else store
     store.save_asset(
         AssetModel(
             "sales",
@@ -86,6 +104,15 @@ def _project() -> MemoryAssetStore:
 @pytest.fixture
 def store():
     return _project()
+
+
+@pytest.fixture(params=["memory", "sqlite", "json"])
+def any_store(request, tmp_path):
+    if request.param == "memory":
+        return _project()
+    if request.param == "sqlite":
+        return _project(AssetStore(tmp_path / "assets.db"))
+    return _project(JSONFolderAssetStore(tmp_path / "assets"))
 
 
 @pytest.fixture
@@ -201,18 +228,46 @@ class TestCache:
         index.assets()
         assert calls == ["ops"]
 
-    def test_a_save_shows_at_once(self, store, index):
+    def test_a_save_shows_at_once(self, any_store):
+        store, index = any_store, LineageIndex(any_store)
         assert not index.used_by_table("warehouse", "returns")
         model = store._load_any("ops")
         model.items.append(_table("returns", "warehouse", "returns"))
         store.save_asset(model)
         assert [u.asset_id for u in index.used_by_table("warehouse", "returns").uses] == ["ops"]
 
-    def test_a_delete_and_a_rename_show_at_once(self, store, index):
+    def test_a_delete_a_rename_and_a_new_owner_show_at_once(self, any_store):
+        store, index = any_store, LineageIndex(any_store)
         store.rename_asset("bob", "ops", "Ops daily")
         assert [u.title for u in index.used_by_source("files").uses] == ["Ops daily"]
-        store.delete_asset("bob", "ops")
+        store.set_owner("ops", "cy")
+        assert [u.owner for u in index.used_by_source("files").uses] == ["cy"]
+        store.delete_asset("cy", "ops")
         assert not index.used_by_source("files")
+
+    def test_a_change_re_reads_only_that_asset(self, store, monkeypatch):
+        index = LineageIndex(store)
+        index.assets()
+        listed = []
+        monkeypatch.setattr(store, "all_assets", lambda *a, **k: listed.append(1) or [])
+        model = store._load_any("ops")
+        model.items.append(_table("returns", "warehouse", "returns"))
+        store.save_asset(model)
+        store.rename_asset("ana", "sales", "Sales daily")
+        assert index.used_by_table("warehouse", "returns")
+        assert "Sales daily" in [u.title for u in index.used_by_source("warehouse").uses]
+        assert len(index.assets()) == 5
+        assert listed == []
+
+    def test_a_change_naming_no_asset_reads_them_all_again(self, store, monkeypatch):
+        index = LineageIndex(store)
+        index.assets()
+        listed = []
+        all_assets = store.all_assets
+        monkeypatch.setattr(store, "all_assets", lambda *a, **k: listed.append(1) or all_assets())
+        store_changed(store)
+        index.assets()
+        assert listed == [1]
 
     def test_a_subclass_overriding_save_still_invalidates(self):
         class Recording(MemoryAssetStore):
@@ -228,6 +283,21 @@ class TestCache:
     def test_sessions_share_one_index_per_store_and_hook(self, store):
         assert lineage_index(store) is lineage_index(store)
         assert lineage_index(store) is not lineage_index(store, lambda model: [])
+
+    def test_a_hook_made_per_session_does_not_keep_the_session_alive(self, store):
+        class Session:
+            def reads(self, model):
+                return []
+
+        session = Session()
+        closure = lambda model, session=session: []
+        lineage_index(store, session.reads)
+        lineage_index(store, closure)
+        alive = weakref.ref(session)
+        del session, closure
+        gc.collect()
+        assert alive() is None
+        assert len(lineage_module._indexes[store]) == 0
 
 
 class TestHook:
@@ -343,7 +413,7 @@ class TestApp:
         app = await make_app(store)
         app._open_delete_dialog("sales", "Sales")
         breaks = app._dialog_breaks
-        assert breaks.visible
+        await _until(lambda: breaks.visible)
         assert "Sales report" in breaks.object
         assert "lose their link back to it" in breaks.object
 
@@ -351,16 +421,34 @@ class TestApp:
         store = _project()
         app = await make_app(store)
         app._open_rename_dialog("sales", "Sales")
-        assert "follow the new name" in app._dialog_breaks.object
+        await _until(lambda: "follow the new name" in app._dialog_breaks.object)
 
     async def test_an_asset_nothing_uses_shows_no_list(self, make_app):
         store = _project()
         app = await make_app(store)
         app._open_delete_dialog("ops", "Operations")
+        await asyncio.sleep(0.2)
         assert not app._dialog_breaks.visible
         app._open_delete_dialog("sales", "Sales")
         app._open_create_dialog()
+        await asyncio.sleep(0.2)
         assert not app._dialog_breaks.visible
+
+    async def test_deleting_in_admin_assets_lists_what_else_uses_them(self, tmp_path):
+        from tests.test_admin_components_dashboards import _app, _section
+
+        app = _app(tmp_path, store=_project())
+        view = _section(app, "assets")
+        view.refresh()
+        view.select("sales")
+        view.ask("delete")
+        breaks = view._dialog_breaks
+        await _until(lambda: breaks.visible)
+        assert "Sales report" in breaks.object
+        view.select("sales-report")
+        view.ask("delete")
+        await asyncio.sleep(0.2)
+        assert "Sales report" not in breaks.object
 
 
 class TestSourcesAdmin:
@@ -416,17 +504,18 @@ class TestInfoPopup:
             model.user_id = ME
             store.save_asset(model)
         app = await make_app(store)
+        await asyncio.sleep(0.2)
         editor = app._editor
         editor.load("sales")
         editor.editable = False
         bar = editor._dashboard_bar
         bar.sync()
         assert bar.info in bar.lead.objects
-        bar.toggle_info()
+        await bar.toggle_info()
         assert bar.info_popup.open
         assert "Reads data from" in bar._lineage.object
         assert "Sales report" in bar._lineage.object
-        bar.toggle_info()
+        await bar.toggle_info()
         assert not bar.info_popup.open
 
     async def test_without_a_lineage_hook_the_bar_offers_no_info(self, make_app):

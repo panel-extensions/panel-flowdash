@@ -8,6 +8,7 @@ changes anything and is written to the admin log with who did it and when.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime as dt
 import io
@@ -733,9 +734,17 @@ class AssetsAdmin(Viewer):
                 widget.visible = shown
             self._dialog_alert.visible = False
             self._dialog_text.object = f'<div class="k"><span>{text}</span></div>'
-            show(self._dialog_breaks, self._what_breaks(ids) if action == "delete" else "")
+            show(self._dialog_breaks, "")
             self._confirm.param.update(label=label, color=color)
             self._dialog.param.update(title=title, open=True)
+        if action == "delete":
+            pn.state.execute(partial(self._show_what_breaks, self._pending, ids))
+
+    async def _show_what_breaks(self, pending: t.Any, asset_ids: t.Sequence[str]) -> None:
+        """Fill the dialog's what-breaks list once it is worked out off the event loop."""
+        markup = await asyncio.to_thread(self._what_breaks, asset_ids)
+        if self._pending is pending:
+            show(self._dialog_breaks, markup)
 
     def _what_breaks(self, asset_ids: t.Sequence[str]) -> str:
         """Return the markup listing what uses the assets *asset_ids*, other than one another."""

@@ -1,9 +1,10 @@
 """Lineage across assets: what each dashboard, report and chat reads, and what uses each thing.
 
 Nothing new is stored. The index is derived from the stored asset models
-when it is first asked for and kept per store until the store saves,
-deletes, renames or re-owns an asset (or :data:`MAX_AGE` seconds pass, for
-saves made by another process sharing the store). What an asset reads:
+when it is first asked for and kept per store. When the store saves,
+deletes, renames or re-owns an asset only that asset is read again; every
+asset is, after :data:`MAX_AGE` seconds (for saves made by another process
+sharing the store) or a change naming no asset. What an asset reads:
 
 - **Sources and tables**: each node names the data it reads. FlowDash knows
   no data model of its own, so by default a node reads the ``source`` and
@@ -40,7 +41,7 @@ from panel_flowdash.asset_store import (
     AssetModel,
     BaseAssetStore,
     changed,
-    may_view,
+    recent_changes,
 )
 
 if t.TYPE_CHECKING:
@@ -198,9 +199,9 @@ class Dependents:
             elif store is None or identity is None:
                 visible = True
             else:
-                model = store._load_any(use.asset_id)
-                visible = model is not None and may_view(
-                    model, identity, default_allow=default_allow
+                visible = (
+                    store.load_for_access(identity, use.asset_id, default_allow=default_allow)
+                    is not None
                 )
             if visible:
                 shown.append(use)
@@ -303,10 +304,11 @@ class LineageIndex:
         aliases: Mapping[str, str] | None = None,
     ):
         self._store = weakref.ref(store)
-        self.reads_hook = reads
+        self._hook: Callable[[], ReadsHook | None] = lambda: reads
         self.aliases = dict(aliases or {})
         self._lock = threading.RLock()
         self._built: tuple[int, float] | None = None
+        self._models: dict[str, AssetModel] = {}
         self._assets: dict[str, AssetReads] = {}
         self._memo: dict[str, tuple[t.Any, AssetReads]] = {}
         self._used: dict[tuple[str, t.Any], list[AssetUse]] = {}
@@ -314,6 +316,11 @@ class LineageIndex:
     @property
     def store(self) -> BaseAssetStore | None:
         return self._store()
+
+    @property
+    def reads_hook(self) -> ReadsHook | None:
+        """The hook saying what each asset reads, or None for :func:`config_reads`."""
+        return self._hook()
 
     def invalidate(self) -> None:
         """Forget the index, so the next question builds it again from the store."""
@@ -324,26 +331,47 @@ class LineageIndex:
         store = self.store
         if store is None:
             return
-        generation = _generation(store)
         with self._lock:
-            if (
-                self._built is not None
-                and self._built[0] == generation
-                and time.monotonic() - self._built[1] < MAX_AGE
-            ):
-                return
+            built = self._built
+            if built is not None and time.monotonic() - built[1] < MAX_AGE:
+                generation, ids = recent_changes(store, built[0])
+                if generation == built[0]:
+                    return
+                if ids is not None and self._reload(store, ids):
+                    self._built = (generation, built[1])
+                    return
+            generation = recent_changes(store, 0)[0]
             try:
                 models = store.all_assets()
             except Exception:
                 logger.exception("Could not list the assets for their lineage")
                 models = []
+            self._models = {model.asset_id: model for model in models}
             self._build(models)
             self._built = (generation, time.monotonic())
+
+    def _reload(self, store: BaseAssetStore, asset_ids: set[str]) -> bool:
+        """Read just the assets *asset_ids* again and rebuild from them; False when that fails."""
+        try:
+            loaded = {asset_id: store._load_any(asset_id) for asset_id in asset_ids}
+        except Exception:
+            logger.exception("Could not read the changed assets for their lineage")
+            return False
+        for asset_id, model in loaded.items():
+            if model is None:
+                self._models.pop(asset_id, None)
+            else:
+                self._models[asset_id] = model
+        models = sorted(self._models.values(), key=_updated, reverse=True)
+        self._models = {model.asset_id: model for model in models}
+        self._build(models)
+        return True
 
     def _build(self, models: list[AssetModel]) -> None:
         assets: dict[str, AssetReads] = {}
         memo: dict[str, tuple[t.Any, AssetReads]] = {}
         for model in models:
+            # Renaming and re-owning keep the revision, so the title and owner are in the key too.
             key = (model.revision, model.updated_at, model.title, model.user_id, len(model.items))
             cached = self._memo.get(model.asset_id)
             reads = (
@@ -432,6 +460,11 @@ def _order(use: AssetUse) -> tuple[int, str, str]:
     return rank, use.title.casefold(), use.asset_id
 
 
+def _updated(model: AssetModel) -> float:
+    updated = model.updated_at
+    return updated.timestamp() if hasattr(updated, "timestamp") else 0.0
+
+
 def _with_fed_by(reads: AssetReads, chats: list[str]) -> AssetReads:
     return replace(reads, fed_by=tuple(sorted(chats)))
 
@@ -445,13 +478,44 @@ _lock = threading.Lock()
 _PER_STORE = 8
 
 
-def _generation(store: BaseAssetStore) -> int:
-    return getattr(store, "_lineage_generation", 0)
+def _weak_hook(reads: ReadsHook | None) -> Callable[[], ReadsHook | None]:
+    """Return a callable giving *reads* back while it lives, holding it weakly when it can be."""
+    if reads is None:
+        return lambda: None
+    if hasattr(reads, "__self__") and hasattr(reads, "__func__"):
+        return weakref.WeakMethod(reads)
+    try:
+        return weakref.ref(reads)
+    except TypeError:
+        return lambda: reads
+
+
+def _hook_owner(reads: ReadsHook) -> t.Any:
+    """Return the object whose life the index for *reads* follows: the hook, or a bound method's instance."""
+    return getattr(reads, "__self__", reads) if hasattr(reads, "__func__") else reads
+
+
+def _hook_key(reads: ReadsHook | None) -> t.Any:
+    if reads is None:
+        return None
+    if hasattr(reads, "__func__") and hasattr(reads, "__self__"):
+        return (id(reads.__self__), id(reads.__func__))
+    return id(reads)
 
 
 def invalidate(store: BaseAssetStore) -> None:
     """Drop the lineage of *store*'s assets; the store does on every save, delete, rename and new owner."""
     changed(store)
+
+
+def _forget(store_ref: weakref.ref, key: t.Any) -> None:
+    store = store_ref()
+    if store is None:
+        return
+    with _lock:
+        per_store = _indexes.get(store)
+        if per_store is not None:
+            per_store.pop(key, None)
 
 
 def lineage_index(
@@ -463,15 +527,25 @@ def lineage_index(
 
     *aliases* maps former component ids to current ones, so a node saved
     under a renamed component counts for it. Every session asking with the
-    same hook and aliases shares one index, rebuilt after the store changes,
-    so give ``FlowDashApp.lineage_reads`` one function rather than one per session.
+    same hook and aliases shares one index, rebuilt after the store changes.
+    The index holds *reads* weakly and goes when it does, so a hook made per
+    session (a closure over the app, or one of its methods) is fine, but
+    one function for every session shares one index between them.
     """
-    key = (reads, tuple(sorted((aliases or {}).items())))
+    key = (_hook_key(reads), tuple(sorted((aliases or {}).items())))
     with _lock:
         per_store = _indexes.setdefault(store, {})
         index = per_store.get(key)
+        if index is not None and index.reads_hook is not reads and index.reads_hook != reads:
+            index = None
         if index is None:
             index = per_store[key] = LineageIndex(store, reads, aliases)
+            index._hook = _weak_hook(reads)
+            if reads is not None:
+                try:
+                    weakref.finalize(_hook_owner(reads), _forget, weakref.ref(store), key)
+                except TypeError:
+                    pass
             while len(per_store) > _PER_STORE:
                 del per_store[next(iter(per_store))]
     return index

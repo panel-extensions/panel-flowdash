@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import logging
 import threading
@@ -437,7 +438,7 @@ class DashboardBar(Viewer):
             css_classes=["fd-description"],
             sx={"color": "text.secondary"},
         )
-        self.info_button.on_click(lambda _event: self.toggle_info())
+        self.info_button.on_click(self._on_info_click)
         self._about = pmui.Typography(
             variant="body2", margin=0, sx={"color": "text.secondary", "whiteSpace": "pre-wrap"}
         )
@@ -747,17 +748,29 @@ class DashboardBar(Viewer):
     def _offers_lineage(self) -> bool:
         return self.lineage is not None and self.editor.dashboard is not None
 
-    def toggle_info(self) -> None:
-        """Open the info popup, with the asset's lineage worked out again, or close it."""
+    async def _on_info_click(self, _event) -> None:
+        await self.toggle_info()
+
+    async def toggle_info(self) -> None:
+        """Open the info popup, with the asset's lineage worked out again, or close it.
+
+        The lineage is worked out off the event loop, since it may read
+        every stored asset.
+        """
         if self.info_popup.open:
             self.info_popup.open = False
             return
         markup = ""
+        dashboard = self.editor.dashboard
         if self._offers_lineage():
             try:
-                markup = self.lineage(self.editor.dashboard) or ""
+                markup = await asyncio.to_thread(self.lineage, dashboard) or ""
             except Exception:
                 logger.exception("Could not show the lineage of the dashboard")
+        if getattr(self.editor.dashboard, "asset_id", None) != getattr(
+            dashboard, "asset_id", None
+        ):
+            return
         show_lineage(self._lineage, markup)
         self.info_popup.open = True
 
