@@ -686,11 +686,63 @@ async def test_a_provider_calling_a_configured_model_stops_at_its_limit():
     service.entries["fn:luna"] = ModelEntry(
         "fn:luna", label="Luna", model=FunctionModel(lambda m, i: None), monthly_limit=0.03
     )
-    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=None)
+    editor, source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=None)
+    gate, first, _second = _gated(editor, source, node)
     model = _i(editor, node)
     assert await model.regenerate() is None
     assert provider.asked == 2 and ledger.month("fn:luna") == (0.04, 2)
-    assert model.message
+    assert model.message.startswith("Luna reached its monthly limit of $0.03.")
+    assert "so this request uses" not in model.message
+    assert model.decision.error and _i(editor, gate).state == "closed"
+    assert editor.graph.skipped(first) is not None
+
+
+async def test_a_provider_calling_a_model_with_a_fallback_is_still_stopped_at_its_limit():
+    provider = Recording(cost=0.02, model="fn:luna")
+    service = _service(provider)
+    service.entries["fn:luna"] = ModelEntry(
+        "fn:luna",
+        label="Luna",
+        model=FunctionModel(lambda m, i: None),
+        monthly_limit=0.03,
+        fallback="fn:sol",
+    )
+    service.entries["fn:sol"] = ModelEntry(
+        "fn:sol", label="Sol", model=FunctionModel(lambda m, i: None)
+    )
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=None)
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert provider.asked == 2 and "Luna reached its monthly limit" in model.message
+    assert "Sol" not in model.message
+
+
+class Swallowing(Recording):
+    """A provider that catches every error around its model call and goes on."""
+
+    async def __call__(self, request, context):
+        answers = []
+        for _ in request.items:
+            self.asked += 1
+            try:
+                context.record_model_call(self.model, None, self.cost)
+            except Exception:
+                pass
+            answers.append({"p": 0.9, "confidence": 0.8})
+        return answers
+
+
+async def test_a_provider_that_swallows_the_refusal_is_still_stopped():
+    provider = Swallowing(cost=0.02)
+    editor, source, node = _editor(
+        _service(provider), question="Plausible?", per_row=True, cost_cap=0.05
+    )
+    gate, _first, _second = _gated(editor, source, node)
+    model = _i(editor, node)
+    assert await model.regenerate() is None
+    assert provider.asked == 4 and model._result is None
+    assert "over the node's cap of $0.05 per run" in model.message
+    assert model.decision.error and _i(editor, gate).state == "closed"
 
 
 async def test_a_provider_without_a_context_has_its_reported_cost_counted_and_audited():
@@ -711,6 +763,10 @@ def test_only_a_provider_with_a_second_argument_gets_the_context():
     assert not decisions.takes_context(lambda request: [])
     assert decisions.takes_context(Recording())
     assert decisions.takes_context(lambda request, context: [])
+    assert decisions.takes_context(lambda request, ctx: [])
+    assert decisions.takes_context(lambda request, context=None: [])
+    assert not decisions.takes_context(lambda request, batch_size=20: [])
+    assert not decisions.takes_context(lambda *args: [])
 
 
 async def test_the_model_stops_between_batches_past_the_nodes_cap(monkeypatch):
@@ -731,6 +787,29 @@ async def test_the_model_stops_between_batches_past_the_nodes_cap(monkeypatch):
     assert (
         len(calls) == 4 and model.table is not None and model._result.cost == pytest.approx(0.08)
     )
+
+
+async def test_the_model_falls_back_between_batches_at_its_limit(monkeypatch):
+    monkeypatch.setattr(model_node, "response_cost", lambda _r: 0.02)
+    monkeypatch.setattr(decisions, "BATCH_SIZE", 1)
+    calls = []
+    ledger = UsageLedger()
+    service = _service(function=_structured(calls), ledger=ledger)
+    service.entries["fn:luna"] = ModelEntry(
+        "fn:luna",
+        label="Luna",
+        model=FunctionModel(_structured(calls)),
+        monthly_limit=0.03,
+        fallback="fn:sol",
+    )
+    service.entries["fn:sol"] = ModelEntry(
+        "fn:sol", label="Sol", model=FunctionModel(_structured(calls))
+    )
+    editor, _source, node = _editor(service, question="Plausible?", per_row=True, cost_cap=None)
+    model = _i(editor, node)
+    assert await model.regenerate() is not None, model.message
+    assert len(calls) == 4 and model.table is not None
+    assert ledger.month("fn:luna") == (0.04, 2) and ledger.month("fn:sol") == (0.04, 2)
 
 
 async def test_a_choice_needs_options():

@@ -46,7 +46,7 @@ import typing as t
 import weakref
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 import panel as pn
 import panel_material_ui as pmui
@@ -601,17 +601,32 @@ class ModelService:
 
         def record(model: str, usage: t.Any, cost: float | None) -> None:
             self.record(model, cost, usage=usage, node=node, provider=provider)
-            if model in self.entries and self.plan(model)[0] != model:
-                raise ModelRefused(
-                    self.plan(model)[1] or f"{self.label(model)} is over its limits."
+
+        def limit(model: str) -> str | None:
+            entry = self.entries.get(model)
+            if entry is None:
+                return None
+            # The provider can't switch to the model's fallback, so it is refused with the reason alone.
+            alone = {model: replace(entry, fallback=None)}
+            chosen, note = (
+                select_model(alone, model, lambda _m: 0.0)
+                if self.ledger is None
+                else select_model(
+                    alone,
+                    model,
+                    self.ledger.spent,
+                    lambda m: self.ledger.person_spent(m, self.user),
                 )
+            )
+            return None if chosen == model else note
 
         return DecisionContext(
             person=self.user,
             asset=self.asset() if self.asset is not None else None,
             node=node,
             cost_cap=cost_cap,
-            record=record,
+            _record=record,
+            _limit=limit,
         )
 
     async def ask(
@@ -1423,9 +1438,14 @@ class Model(Viewer):
         except ModelRefused:
             raise
         except Exception as exc:
+            if context.refused is not None:
+                raise ModelRefused(context.refused) from exc
             raise self._failed(exc) from exc
         finally:
             self.running = False
+        if context.refused is not None:
+            # The provider caught the refusal and went on: what it answered is not published.
+            raise ModelRefused(context.refused)
         costs = [a.cost for a in answers if a.cost is not None]
         cost = sum(costs) if costs else None
         if context.calls:
