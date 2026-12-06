@@ -148,7 +148,7 @@ def test_filters_and_sort(page, tmp_path):
     expect(titles).to_have_text(["beta", "Alpha", "gamma"])
 
     page.get_by_role("button", name="Last edited").click()
-    page.get_by_role("menuitem", name="Name").click()
+    page.get_by_role("menuitem", name="Name", exact=True).click()
     expect(titles).to_have_text(["Alpha", "beta", "gamma"])
 
     page.get_by_role("button", name="Anyone").click()
@@ -156,7 +156,7 @@ def test_filters_and_sort(page, tmp_path):
     expect(titles).to_have_text(["beta", "gamma"])
 
     page.get_by_role("button", name="Me", exact=True).click()
-    page.get_by_role("menuitem", name="Shared with me").click()
+    page.get_by_role("menuitem", name="Shared with me", exact=True).click()
     expect(titles).to_have_text(["Alpha"])
     expect(page.get_by_text("Edited 1 minute ago by maya")).to_be_visible()
 
@@ -195,7 +195,7 @@ def test_filter_chips_line_up(page, tmp_path):
 def test_list_view(page, tmp_path):
     _serve(page, tmp_path, [("Sales", None)])
 
-    page.get_by_role("button", name="view list").click()
+    page.get_by_role("button", name="List view").click()
 
     expect(page.locator(".flowdash-dashboard-card .card.row")).to_have_count(1)
     _open_menu(page, "Sales")
@@ -246,3 +246,102 @@ def test_import_a_file(page, tmp_path):
     wait_until(lambda: page.url.endswith(f"/asset/{stored.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)
+
+
+def _models(page):
+    return page.evaluate("() => Bokeh.documents[0].all_models.size")
+
+
+def test_search_sort_and_toggle_add_no_models(page, tmp_path):
+    _serve(page, tmp_path, [("beta", None), ("Alpha", "maya"), ("gamma", None)])
+    titles = page.locator(".flowdash-dashboard-card .title")
+    expect(titles).to_have_count(3)
+    models = _models(page)
+
+    search = page.locator(".flowdash-browse-search input")
+    search.fill("A")
+    expect(titles).to_have_text(["beta", "Alpha", "gamma"])
+    search.fill("")
+    # Typed one key at a time, so an echo of an older value would clobber the field.
+    search.press_sequentially("alp")
+    expect(search).to_have_value("alp")
+    expect(titles).to_have_text(["Alpha"])
+    search.fill("ALP")
+    expect(titles).to_have_text(["Alpha"])
+    page.locator(".flowdash-browse-search input").fill("nothing")
+    expect(page.locator(".flowdash-launcher-no-match")).to_have_text(
+        "No assets match this filter."
+    )
+    search.press("Escape")
+    expect(titles).to_have_count(3)
+
+    page.locator(".flowdash-browse-sort").click()
+    page.get_by_role("menuitem", name="Name", exact=True).click()
+    expect(titles).to_have_text(["Alpha", "beta", "gamma"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Me", exact=True).click()
+    expect(titles).to_have_text(["beta", "gamma"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Shared with me", exact=True).click()
+    expect(titles).to_have_text(["Alpha"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Anyone", exact=True).click()
+    page.locator(".flowdash-browse-sort").click()
+    page.get_by_role("menuitem", name="Last edited", exact=True).click()
+    expect(titles).to_have_text(["beta", "Alpha", "gamma"])
+
+    page.get_by_role("button", name="List view").click()
+    expect(page.locator(".flowdash-dashboard-card .card.row")).to_have_count(3)
+    page.get_by_role("button", name="Grid view").click()
+    expect(titles).to_have_count(3)
+
+    assert _models(page) == models
+
+
+def test_arrow_keys_move_between_cards_and_enter_opens_one(page, tmp_path):
+    _serve(page, tmp_path, [("Sales", None), ("Costs", None), ("Plans", None)])
+    cards = page.locator(".flowdash-dashboard-card [role=button]")
+    expect(cards).to_have_count(3)
+
+    page.locator(".flowdash-browse-search input").press("ArrowDown")
+    expect(cards.nth(0)).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(cards.nth(1)).to_be_focused()
+    page.keyboard.press("End")
+    expect(cards.nth(2)).to_be_focused()
+    page.keyboard.press("Home")
+    expect(cards.nth(0)).to_be_focused()
+    # Only the focused card is a tab stop, then its menu button.
+    assert [c.get_attribute("tabindex") for c in cards.all()] == ["0", "-1", "-1"]
+    page.keyboard.press("Tab")
+    expect(page.get_by_role("button", name="More actions for Sales")).to_be_focused()
+
+    cards.nth(1).focus()
+    page.keyboard.press("Shift+F10")
+    expect(page.get_by_role("menuitem", name="Open")).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(page.get_by_role("menu")).to_have_count(0)
+
+    cards.nth(1).focus()
+    page.keyboard.press("Enter")
+    expect(page.locator(".header").get_by_role("button", name="Costs")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+
+def test_on_a_phone_the_cards_stack_and_the_list_drops_its_columns(page, tmp_path):
+    page.set_viewport_size({"width": 390, "height": 800})
+    _serve(page, tmp_path, [("Sales", None), ("Costs", "maya")])
+    cards = page.locator(".flowdash-dashboard-card")
+    expect(cards).to_have_count(2)
+
+    first, second = (card.bounding_box() for card in cards.all())
+    assert first["x"] == second["x"] and second["y"] > first["y"]
+    assert first["x"] + first["width"] <= 390
+    search = page.locator(".flowdash-browse-search").bounding_box()
+    assert search["width"] > 300
+
+    page.get_by_role("button", name="List view").click()
+    row = page.locator(".flowdash-dashboard-card .card.row").first
+    expect(row.locator(".who")).to_be_hidden()
+    expect(row.locator(".name")).to_be_visible()

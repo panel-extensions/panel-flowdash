@@ -947,14 +947,18 @@ async def keyed_menubar_app(tmp_path):
 
 
 def _launcher_menus(app):
-    """The actions MenuButton of each dashboard card in the launcher."""
-    return list(app._build_launcher()._menus.values())
+    """The card menu of each asset in Browse, with the browser that sends its picks."""
+    browser = app._build_launcher()._browser
+    return [
+        SimpleNamespace(browser=browser, id=item["id"], items=item["menu"])
+        for item in browser.items
+    ]
 
 
 def _click_menu(menu, label):
-    """Click the item with *label* through pmui's message handler, as the frontend does."""
-    index = next(i for i, item in enumerate(menu.items) if item and item["label"] == label)
-    menu._handle_msg({"type": "click", "item": index})
+    """Pick the item with *label* through the browser's message handler, as the frontend does."""
+    item = next(item for item in menu.items if item and item["label"] == label)
+    menu.browser._handle_msg({"type": "action", "id": menu.id, "action": item["action"]})
 
 
 def _menu_bar_path(items, label, path=()):

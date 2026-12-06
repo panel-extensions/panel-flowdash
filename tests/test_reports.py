@@ -322,7 +322,7 @@ class TestApp:
         assert isinstance(page, Launcher)
         assert page.kind == REPORT_KIND
         assert [m.title for m in page.assets] == ["Board deck"]
-        assert not set(page._chips.values()) & set(page._toolbar())
+        assert page._browser.show_kinds is False
         assert app._reports_page() is page
 
     async def test_the_reports_page_starts_empty_and_offers_a_report_first(self, app):
