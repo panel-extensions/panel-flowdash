@@ -50,6 +50,7 @@ from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, RunState, events as ev
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.feedback import feedback_of, rate
 from panel_flowdash.port_types import port_types_compatible
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.answer_card import (
@@ -62,6 +63,7 @@ from panel_flowdash.ui.answer_card import (
     derive_title,
     find_sql,
 )
+from panel_flowdash.ui.answer_feedback import AnswerFeedback
 from panel_flowdash.ui.approval import ChatApprovalCard
 from panel_flowdash.ui.chat_dashboards import AddTargetDialog, MakeDashboardDialog
 from panel_flowdash.ui.chat_page import (
@@ -1277,6 +1279,28 @@ class ExploreFeed(Viewer):
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
+        feedback = None
+        if self._in_chat() and not self.editor.read_only:
+            stored = feedback_of(self.editor.dashboard).get(answer) or {}
+
+            def on_rate(rating: str | None, note: str):
+                rate(
+                    self.editor,
+                    run_id,
+                    node,
+                    rating,
+                    note,
+                    answer={
+                        "question": question,
+                        "title": card.title,
+                        "summary": card.summary,
+                        "sql": sql,
+                    },
+                )
+
+            feedback = AnswerFeedback(
+                on_rate, rating=stored.get("rating"), note=stored.get("note") or ""
+            )
         card = AnswerCard(
             title=title,
             kind=kind,
@@ -1305,6 +1329,7 @@ class ExploreFeed(Viewer):
             targets=self._add_targets if self.explorations is not None else None,
             add=partial(self._add_answer, answer) if may_add else None,
             refine=partial(self.refine, run_id, node) if self.runner is not None else None,
+            feedback=feedback,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
             labels=self.column_labels,

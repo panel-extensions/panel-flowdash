@@ -21,6 +21,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import caption
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
+from panel_flowdash.feedback import RATINGS
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
 
@@ -72,6 +73,15 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         return " · ".join(str(p) for p in parts)
     if kind == "data_access":
         return " · ".join(str(p) for p in (entry.get("source"), entry.get("table")) if p)
+    if kind == "feedback":
+        text = str(entry.get("action") or "rated")
+        if entry.get("rating"):
+            text += f" {RATINGS.get(entry['rating'], entry['rating']).lower()}"
+        if entry.get("count") is not None:
+            text += f" {entry['count']} item{'' if entry['count'] == 1 else 's'}"
+        if entry.get("note"):
+            text += f": “{entry['note']}”"
+        return text
     if kind == "source":
         text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
         if entry.get("status") == "failed":

@@ -438,7 +438,9 @@ class AnswerCard(CompiledComponent):
     *add* adds the answer to a target; *refine* hands the card to the
     composer. Without *add* or *refine* their buttons are left out.
     *slot* returns the text of the slot the feed shows while the main
-    button is hovered, or None for no slot.
+    button is hovered, or None for no slot. *feedback*, e.g. an
+    :class:`~panel_flowdash.ui.answer_feedback.AnswerFeedback`, is shown in
+    the footer before the other actions.
 
     The chrome is data rendered in the browser: only the answer's own view
     (``object``) is a model of its own, plus the Add to… menu once it was
@@ -453,6 +455,8 @@ class AnswerCard(CompiledComponent):
     menu = Child(allow_None=True, doc="The Add to… popup and sheet, made when first opened.")
 
     scroller = Child(allow_None=True, doc="Scrolls to the card a follow-up builds on.")
+
+    feedback_view = Child(allow_None=True, doc="The rating buttons, shown in the footer.")
 
     title = param.String(default="", doc="The card's title, in words.")
 
@@ -532,6 +536,7 @@ class AnswerCard(CompiledComponent):
         targets: t.Callable[[], list[AddTarget]] | None = None,
         add: t.Callable[[AddTarget], t.Any] | None = None,
         refine: t.Callable[[], None] | None = None,
+        feedback: Viewable | None = None,
         phone: t.Callable[[], bool] | None = None,
         compact: bool = False,
         labels: t.Callable[[str], str | None] | None = None,
@@ -576,8 +581,10 @@ class AnswerCard(CompiledComponent):
             can_refine=refine is not None,
             can_add=add is not None,
             add_menu=targets is not None,
+            feedback_view=feedback,
             **params,
         )
+        self.feedback = feedback
         self._open_sql = open_sql
         self._labels = labels
         self._placed = placed or (lambda: None)
@@ -608,6 +615,11 @@ class AnswerCard(CompiledComponent):
         except Exception:
             return None
         return frame if hasattr(frame, "columns") and hasattr(frame, "itertuples") else None
+
+    @property
+    def summary(self) -> str:
+        """What the answer is, as its caption says it, e.g. "13 rows · from turbines · line chart"."""
+        return self.caption
 
     def _caption_text(self) -> str:
         parts = []

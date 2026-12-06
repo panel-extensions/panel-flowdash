@@ -58,6 +58,8 @@ its kind and the time:
 | Model call | A model call, with the model and its tokens |
 | Data access | A query a component reports running on a source: the source and the table |
 | Review | An editor's verdict on a decision a gate held for review |
+| Source | An admin testing, connecting, editing, checking or disconnecting a source |
+| Feedback | A person rating a chat's answer, and an admin reviewing or exporting ratings |
 
 Arguments are kept with their credentials masked and long values cut short.
 Tool results and data rows are never logged. Admins read the log in Admin,
