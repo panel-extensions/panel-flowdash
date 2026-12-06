@@ -88,7 +88,7 @@ def test_admin_tests_connects_edits_and_disconnects_a_source(page, tmp_path, reg
     assert PASSWORD not in page.content()
     assert PASSWORD not in caplog.text
 
-    row.locator(".flowdash-sources-edit").click()
+    row.locator(".fd-table-button-edit").click()
     expect(dialog).to_be_visible()
     expect(dialog.get_by_label("Host")).to_have_value("db.example.com")
     expect(dialog.get_by_role("textbox", name="Password")).to_have_value("")
@@ -101,7 +101,7 @@ def test_admin_tests_connects_edits_and_disconnects_a_source(page, tmp_path, reg
     save.click()
     expect(row).to_contain_text("warehouse://db2.example.com")
 
-    row.locator(".flowdash-sources-disconnect").click()
+    row.locator(".fd-table-button-disconnect").click()
     expect(page.locator(".flowdash-sources-used-by")).to_contain_text("Sales overview")
     page.locator(".flowdash-sources-remove").click()
     expect(content).to_contain_text("No sources are connected yet")

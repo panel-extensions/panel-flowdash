@@ -354,8 +354,8 @@ class TestAdminSection:
             SourceRequest("warehouse", "sales", {"host": "db", "password": PASSWORD}, ME)
         )
         view = SourcesAdmin(app._settings_project(), app=app)
-        (row,) = view._table._rows
-        text = " ".join(str(getattr(c[0], "object", "")) for c in row)
+        (row,) = view._table.rows
+        text = repr(row)
         assert "sales" in text and "warehouse://db" in text and "Warehouse" in text
         assert "Connected" in text and "t0, t1, t2" in text and "2 more" in text and ME in text
 

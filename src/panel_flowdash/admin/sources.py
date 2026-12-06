@@ -28,7 +28,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
+from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.sources import (
     ConnectedSource,
@@ -43,6 +43,7 @@ from panel_flowdash.sources import (
     reference_problems,
     validate_values,
 )
+from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -59,6 +60,19 @@ _STATUS = {
 
 # How many table names a row shows before it says how many more there are.
 _TABLES_SHOWN = 3
+
+
+SOURCE_COLUMNS = [
+    {"key": "source", "label": "Source", "width": "2fr"},
+    {"key": "kind", "label": "Kind", "width": "1fr"},
+    {"key": "status", "label": "Status", "width": "110px", "kind": "chip"},
+    {"key": "tables", "label": "Tables", "width": "2fr"},
+    {"key": "checked", "label": "Last checked", "width": "120px", "kind": "date"},
+    {"key": "added_by", "label": "Added by", "width": "1fr"},
+    {"key": "check", "label": "", "width": "40px", "kind": "button", "sortable": False},
+    {"key": "edit", "label": "", "width": "40px", "kind": "button", "sortable": False},
+    {"key": "disconnect", "label": "", "width": "40px", "kind": "button", "sortable": False},
+]
 
 
 def _when(text: str | None) -> str:
@@ -80,14 +94,17 @@ def _when(text: str | None) -> str:
     return f"{when.day} {when:%b %Y}"
 
 
-def _tables(tables: t.Sequence[str]) -> str:
+def _tables(tables: t.Sequence[str]) -> dict[str, t.Any]:
     if not tables:
-        return '<span class="muted">None</span>'
-    shown = ", ".join(esc(name) for name in tables[:_TABLES_SHOWN])
+        return {"text": "None", "muted": True}
+    shown = ", ".join(tables[:_TABLES_SHOWN])
     more = len(tables) - _TABLES_SHOWN
-    if more > 0:
-        shown += f' <span class="muted">and {more} more</span>'
-    return f'<span class="main" title="{esc(", ".join(tables))}">{shown}</span>'
+    return {
+        "text": shown,
+        "secondary": f"and {more} more" if more > 0 else None,
+        "title": ", ".join(tables),
+        "sort": len(tables),
+    }
 
 
 def _message(exc: BaseException) -> str:
@@ -141,19 +158,13 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-sources-connect"],
         )
         self._connect_button.on_click(lambda _event: self.open_dialog())
-        self._table = Table(
-            [
-                ("Source", "2fr"),
-                ("Kind", "1fr"),
-                ("Status", "110px"),
-                ("Tables", "2fr"),
-                ("Last checked", "110px"),
-                ("Added by", "1fr"),
-                ("", "200px"),
-            ],
+        self._table = DataTable(
+            columns=SOURCE_COLUMNS,
+            row_class="flowdash-admin-row",
             empty="No sources are connected yet. Connect a source to add one.",
-            css_classes=["flowdash-sources-table"],
+            css_classes=["flowdash-admin-table", "flowdash-sources-table"],
         )
+        self._table.on_action(self._on_action)
         self._build_dialog()
         self._build_remove_dialog()
         self._layout = pn.Column(
@@ -249,72 +260,67 @@ class SourcesAdmin(Viewer):
     def refresh(self) -> None:
         """Redraw the list from the kinds and sources last read from the registry."""
         if self._registry is None:
-            self._table.set_rows([])
+            self._table.rows = []
             self._show_problem(
                 "This app has no source registry, so sources cannot be connected here."
             )
             return
         labels = {k.name: k.label for k in self.kinds()}
+        can_check = self.editable and self._can_check()
+        can_disconnect = self._can_disconnect()
         rows = []
         for source in self.sources():
             label, tone = _STATUS.get(source.status, (source.status, "outlined"))
-            status = chip(label, tone)
-            if source.message:
-                status = f'<span title="{esc(source.message)}">{status}</span>'
-            name = f'<span class="main">{esc(source.name)}</span>'
-            if source.location:
-                name += f'<span class="mono" title="{esc(source.location)}">{esc(source.location)}</span>'
-            actions = []
-            if self.editable and self._can_check():
-                check = pmui.Button(
-                    label="Check",
-                    variant="text",
-                    size="small",
-                    margin=0,
-                    css_classes=["flowdash-sources-check"],
-                )
-                check.on_click(lambda _e, n=source.name: pn.state.execute(partial(self.check, n)))
-                actions.append(check)
-            if self.editable and source.editable:
-                edit = pmui.Button(
-                    label="Edit",
-                    variant="text",
-                    size="small",
-                    margin=0,
-                    css_classes=["flowdash-sources-edit"],
-                )
-                edit.on_click(lambda _e, n=source.name: self.open_dialog(n))
-                actions.append(edit)
-                if self._can_disconnect():
-                    remove = pmui.Button(
-                        label="Disconnect",
-                        variant="text",
-                        size="small",
-                        color="error",
-                        margin=0,
-                        css_classes=["flowdash-sources-disconnect"],
-                    )
-                    remove.on_click(lambda _e, n=source.name: self.ask_disconnect(n))
-                    actions.append(remove)
+            editable = self.editable and source.editable
             rows.append(
-                (
-                    source.name,
-                    [
-                        cell(name),
-                        cell(esc(labels.get(source.kind, source.kind))),
-                        cell(status),
-                        cell(_tables(source.tables)),
-                        cell(f'<span class="muted">{esc(_when(source.checked_at))}</span>'),
-                        cell(esc(source.added_by or "")),
-                        pn.Row(
-                            *actions,
-                            margin=0,
-                            styles={"gap": "4px", "justify-content": "flex-end"},
-                        ),
-                    ],
-                )
+                {
+                    "id": source.name,
+                    "source": {
+                        "text": source.name,
+                        "secondary": source.location or None,
+                        "mono_secondary": True,
+                        "title": source.location or None,
+                    },
+                    "kind": labels.get(source.kind, source.kind),
+                    "status": {"label": label, "tone": tone, "title": source.message or None},
+                    "tables": _tables(source.tables),
+                    "checked": {"value": source.checked_at, "text": _when(source.checked_at)},
+                    "added_by": source.added_by or "",
+                    "check": (
+                        {
+                            "icon": "network_check",
+                            "action": "check",
+                            "title": f"Check {source.name}",
+                        }
+                        if can_check
+                        else None
+                    ),
+                    "edit": (
+                        {"icon": "edit", "action": "edit", "title": f"Edit {source.name}"}
+                        if editable
+                        else None
+                    ),
+                    "disconnect": (
+                        {
+                            "icon": "link_off",
+                            "action": "disconnect",
+                            "title": f"Disconnect {source.name}",
+                            "color": "error",
+                        }
+                        if editable and can_disconnect
+                        else None
+                    ),
+                }
             )
-        self._table.set_rows(rows)
+        self._table.rows = rows
+
+    def _on_action(self, name: str, action: str) -> None:
+        if action == "check":
+            pn.state.execute(partial(self.check, name))
+        elif action == "edit":
+            self.open_dialog(name)
+        elif action == "disconnect":
+            self.ask_disconnect(name)
 
     async def check(self, name: str) -> SourceCheck:
         """Test connected source *name* again and redraw the list."""

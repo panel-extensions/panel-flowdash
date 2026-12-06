@@ -173,7 +173,7 @@ results, assistant conversation in progress and caches.
 | Dashboards, chats, reports, edit history | Asset store (`assets.db` by default) | Yes; see below |
 | Spend, usage and admin actions | `.flowdash/usage.json` | Yes, each change is written under a file lock (`usage.json.lock`), so spend limits count every process's runs |
 | Dashboard opens ("last opened") | `.flowdash/usage.json` | Yes, but each process writes them at most once a minute |
-| Audit log | `.flowdash/audit.jsonl` | Yes, every process appends to the file, and the admin view reads the file |
+| Audit log | `.flowdash/audit.jsonl` | Yes, every process appends whole lines under a file lock (`audit.jsonl.lock`), and the admin view reads the file |
 | Permissions, component settings, MCP servers, admins | `flowdash.yaml` | Yes, read again when the file changes |
 | Models, spend limits, theme and other project file sections | `flowdash.yaml` | Read once per process, see below |
 | Encrypted secrets | `flowdash.yaml`, key from `FLOWDASH_SECRET_KEY` | Yes, when every process has the same key |
@@ -192,6 +192,13 @@ Postgres store; to spread processes over several machines, implement
 `BaseAssetStore` on a shared database, or use `JSONFolderAssetStore` on a
 shared file system with working locks, and set it as `store` in the project's
 `__init__.py` (see [Persist Dashboards](persist-dashboards.md)).
+
+**Spend limits under load.** A request checks the model's spend this month
+before it starts and adds its cost when it ends, since the cost is only known
+then. Once the recorded spend reaches a limit, no process starts another
+request on that model, but requests already running when it is reached still
+count: the spend can end above the limit by the cost of the requests in
+flight at that moment.
 
 **Project file settings.** The admin view writes `flowdash.yaml` atomically.
 Permissions, component settings, the MCP servers and the list of admins are
@@ -224,6 +231,69 @@ the same `FLOWDASH_ADMIN_TOKEN` for every process gives them one link, but
 that link then works once in each process and again after every restart, so
 set it only for the first start and remove it once you have claimed the
 admin role.
+
+---
+
+## One host or several
+
+Several processes on **one host** may share the project directory and the
+SQLite store, whether `--num-procs` forks them or you start them behind a
+proxy. FlowDash's tests run six processes writing at once and check that
+nothing is lost: dashboards and chats created, saved, renamed and deleted,
+turns added to one chat from every process, spend that must add up to the
+cent and a monthly limit that must hold, and audit entries that must stay
+whole lines. A write waits up to 30 seconds for another process's write to
+finish instead of failing with "database is locked"; a write takes
+milliseconds, so the wait is only reached when the disk stalls.
+
+On a laptop SSD, with 200 operations per process, the stores kept up with
+far more writes than people make:
+
+| Processes | Asset store (create, save, history, rename, list) | Spend entries | Audit entries |
+|---|---|---|---|
+| 1 | 130 a second | 400 a second | 860 a second |
+| 4 | 290 a second | 620 a second | 3,400 a second |
+| 8 | 550 a second | 940 a second | 2,600 a second |
+
+Writes to each store are serialized, so the totals grow less than the
+number of processes, but no process waited long at these rates. A session saves
+when someone edits or a turn ends, a few times a minute at most.
+
+Spreading processes over **several hosts** needs a database server. SQLite
+locks rely on one machine's file system, so `assets.db`, `usage.json` and
+`audit.jsonl` must not be shared between machines or put on a network share.
+FlowDash has no server-database store yet: implement `BaseAssetStore` on one
+(see [Persist Dashboards](persist-dashboards.md)), and keep in mind that
+spend, usage and the audit log stay files in the project directory.
+
+### Back up the store
+
+The SQLite store keeps recent writes in `assets.db-wal` next to `assets.db`
+until it folds them into the database, so copying `assets.db` alone while
+the server runs can miss them or copy a torn page. Use SQLite's online
+backup, which is safe while every process keeps writing:
+
+```bash
+sqlite3 my_project/assets.db ".backup 'backups/assets-$(date +%F).db'"
+```
+
+or, without the `sqlite3` command:
+
+```python
+import sqlite3
+from contextlib import closing
+
+with (
+    closing(sqlite3.connect("my_project/assets.db")) as source,
+    closing(sqlite3.connect("backups/assets.db")) as target,
+):
+    source.backup(target)
+```
+
+To restore, stop every process, replace `assets.db` with the backup and
+delete `assets.db-wal` and `assets.db-shm`. `.flowdash/usage.json` is
+replaced whole on each write, and `.flowdash/audit.jsonl` only grows, so
+copying either file at any time gives a consistent copy.
 
 ---
 

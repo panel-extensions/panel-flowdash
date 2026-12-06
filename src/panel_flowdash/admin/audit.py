@@ -19,9 +19,10 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import Table, caption, cell, chip, esc
+from panel_flowdash.admin.kit import caption
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.ui.data_table import DataTable
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -77,6 +78,16 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
             text += " · failed"
         return text
     return ""
+
+
+AUDIT_COLUMNS = [
+    {"key": "time", "label": "Time", "width": "1.3fr", "kind": "date"},
+    {"key": "person", "label": "Person", "width": "1fr"},
+    {"key": "asset", "label": "Asset", "width": "1.4fr"},
+    {"key": "kind", "label": "Kind", "width": "0.9fr", "kind": "chip"},
+    {"key": "tool", "label": "Tool", "width": "1.3fr"},
+    {"key": "details", "label": "Details", "width": "2fr"},
+]
 
 
 class AuditAdmin(Viewer):
@@ -157,17 +168,11 @@ class AuditAdmin(Viewer):
             sizing_mode="stretch_width",
             styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
         )
-        self._table = Table(
-            [
-                ("Time", "1.3fr"),
-                ("Person", "1fr"),
-                ("Asset", "1.4fr"),
-                ("Kind", "0.9fr"),
-                ("Tool", "1.3fr"),
-                ("Details", "2fr"),
-            ],
+        self._table = DataTable(
+            columns=AUDIT_COLUMNS,
             empty="Nothing in the audit log matches.",
-            css_classes=["flowdash-admin-audit"],
+            row_class="flowdash-admin-row",
+            css_classes=["flowdash-admin-table", "flowdash-admin-audit"],
         )
         where = self._where()
         self._layout = pn.Column(
@@ -259,32 +264,22 @@ class AuditAdmin(Viewer):
         rows = []
         for i, entry in enumerate(entries[:SHOWN]):
             asset = entry.get("asset_title") or entry.get("asset") or ""
-            asset_kind = entry.get("asset_kind")
+            kind = entry.get("kind")
             rows.append(
-                (
-                    f"{entry.get('kind')}-{i}",
-                    [
-                        cell(esc(_when(entry.get("time")))),
-                        cell(esc(entry.get("person") or "")),
-                        cell(
-                            esc(asset)
-                            + (
-                                f' <span class="muted">{esc(asset_kind)}</span>'
-                                if asset and asset_kind
-                                else ""
-                            )
-                        ),
-                        cell(chip(KINDS.get(entry.get("kind"), str(entry.get("kind"))))),
-                        cell(
-                            f'<code style="overflow-wrap: anywhere">{esc(entry["tool"])}</code>'
-                            if entry.get("tool")
-                            else ""
-                        ),
-                        cell(esc(describe(entry))),
-                    ],
-                )
+                {
+                    "id": f"{kind}-{i}",
+                    "time": {"value": entry.get("time"), "text": _when(entry.get("time"))},
+                    "person": entry.get("person") or "",
+                    "asset": {
+                        "text": asset,
+                        "secondary": entry.get("asset_kind") if asset else None,
+                    },
+                    "kind": {"label": KINDS.get(kind, str(kind))},
+                    "tool": {"text": entry.get("tool") or "", "code": True},
+                    "details": {"text": describe(entry), "title": describe(entry)},
+                }
             )
-        self._table.set_rows(rows)
+        self._table.rows = rows
         total = len(entries)
         shown = f"{total:,} entr{'y' if total == 1 else 'ies'}"
         if len(self._entries) >= MEMORY_SIZE:
