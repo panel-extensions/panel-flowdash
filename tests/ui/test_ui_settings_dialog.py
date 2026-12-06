@@ -204,7 +204,8 @@ def test_refresh_presets_set_the_period_and_save_it(page, tmp_path):
         page,
     )
     assert apps[-1]._editor.settings.refresh_period == 300
-    assert not apps[-1]._editor.dirty
+    # The store has the save before the session marks the editor clean.
+    wait_until(lambda: not apps[-1]._editor.dirty, page)
 
 
 def test_editor_who_may_not_share_gets_no_sharing_or_delete(page, tmp_path):
