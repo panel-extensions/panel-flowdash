@@ -325,6 +325,8 @@ def test_a_tiles_chrome_is_one_model_around_its_view(page):
     editor.settings.tile_titles = True
     serve_component(page, editor)
 
-    expect(page.locator(".flowdash-tile-header").get_by_text("Turbines", exact=True)).to_be_visible()
+    expect(
+        page.locator(".flowdash-tile-header").get_by_text("Turbines", exact=True)
+    ).to_be_visible()
     # The tile, its data model and its stylesheet; the title, status, actions and notes are data.
     assert page.evaluate(_CHROME_MODELS) <= 3

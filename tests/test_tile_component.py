@@ -62,7 +62,9 @@ def test_the_chrome_is_data_and_only_the_view_and_a_warning_are_models():
     assert [item["action"] for item in tile.menu] == ["editor", "how_made"]
     assert tile.warning is None and tile.dialog is None
 
-    warning = type("W", (), {"label": "First 10 rows", "detail": "Cut", "icon": None, "kind": "limit"})
+    warning = type(
+        "W", (), {"label": "First 10 rows", "detail": "Cut", "icon": None, "kind": "limit"}
+    )
     tile.set_provenance(None, warning())
 
     assert isinstance(tile.warning, WarningNote)
