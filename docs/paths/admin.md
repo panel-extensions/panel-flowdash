@@ -118,4 +118,6 @@ and [Storage](../concepts/storage.md).
 - [Manage Permissions](../how-to/manage-permissions.md#recipes), for common setups
 - [Serve a Project](../how-to/serve-project.md#project-configuration), for every
   option a project's `__init__.py` can set
+- [Trust](../trust/index.md), for what to hand a security review: data handling,
+  the security model, the audit log, sizing and the upgrade policy
 - [Release notes](../releases.md#security), for security notes on each release
