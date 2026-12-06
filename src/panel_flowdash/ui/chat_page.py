@@ -24,10 +24,11 @@ from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown
 
 #: The width of the chat page's reading column, in pixels.
-READING_WIDTH = 820
+READING_WIDTH = 960
 
-#: Below this window width the outline is left out, as the column needs the room.
-OUTLINE_BREAKPOINT = 1280
+#: Below this window width the outline is left out, as the column needs the room: the
+#: rail (80), the reading column and the outline with its margins (264) need about 1300.
+OUTLINE_BREAKPOINT = 1400
 
 _ON_PHONE_ONLY = (
     f"@media (min-width: {PHONE_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"

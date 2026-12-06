@@ -66,9 +66,6 @@ from panel_flowdash.component_settings import (
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.home import (
-    HOME_ASK,
-    HOME_BROWSE,
-    HOME_PREFERENCE,
     SCOPE_SETTING,
     DataAction,
     DataChip,
@@ -97,7 +94,6 @@ from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
     CHATS_SECTION_ID,
-    ChatList,
     chats_section,
     own_chats,
 )
@@ -267,6 +263,20 @@ AGENT_EXTRA_MISSING = (
 )
 
 
+# Covers the page on its way out while the next one loads. `pointer-events`
+# would not do: each Bokeh component resets it on its host.
+_NAVIGATING_SX = {
+    "& .main-content": {"position": "relative"},
+    "& .main-content::after": {
+        "content": '""',
+        "position": "absolute",
+        "inset": 0,
+        "zIndex": 1000,
+        "cursor": "progress",
+    },
+}
+
+
 class FlowDashApp(Viewer):
     """FlowDash application: scans a project directory and serves its pages and components."""
 
@@ -375,11 +385,10 @@ class FlowDashApp(Viewer):
     chats = param.Boolean(
         default=False,
         doc="""
-        Whether people's chats are listed: a Chats section in the rail lists
-        the signed-in person's chats, newest first, and ``/chats`` lists them
-        with Rename and Delete. A chat is a dashboard of kind ``"chat"``,
-        private to its owner and left out of every dashboard listing; it
-        opens on the Explore view.""",
+        Whether people's chats are listed: a Chats destination in the rail
+        opens ``/chats``, Browse with only the signed-in person's chats. A
+        chat is a dashboard of kind ``"chat"``, private to its owner and left
+        out of every dashboard listing; it opens on the Explore view.""",
     )
 
     home = param.Selector(
@@ -387,10 +396,10 @@ class FlowDashApp(Viewer):
         objects=["launcher", "explore"],
         doc="""
         What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
-        also at ``/browse``. ``"explore"`` shows a switch between Ask, a
-        composer that starts a chat about the project's data, and Browse; the
-        choice each person made last is the one they land on. ``"explore"``
-        turns `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+        also at ``/browse``. ``"explore"`` shows the Ask landing, a composer
+        that starts a chat about the project's data, with Browse at
+        ``/browse``; without a model it shows Browse. ``"explore"`` turns
+        `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
     )
 
     data_chips = param.Callable(
@@ -854,6 +863,13 @@ class FlowDashApp(Viewer):
     # touching the page, so a slow load cannot overwrite a newer navigation.
     _nav_generation: int = 0
 
+    # Counts in-app navigations; the latest one's number until its page has
+    # loaded, else 0. The URL, breadcrumb and rail move at once, the page a tick
+    # later; until then the outgoing page is covered, as a click on it would be
+    # lost when it is replaced.
+    _navigation_requests: int = 0
+    _pending_navigation: int = 0
+
     # A dashboard just created from a template, and the template's id, which opens with
     # Ask on once loaded.
     _fresh_dashboard: tuple[str, str | None] | None = None
@@ -995,9 +1011,10 @@ class FlowDashApp(Viewer):
         if self.nav_variant == "rail":
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
-        self._chat_list: ChatList | None = None
         # Browse with only reports, the Reports section's page, one per session.
         self._reports_launcher: Launcher | None = None
+        # Browse with only chats, the Chats section's page, one per session.
+        self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
         # Home with `home="explore"`, one per session, and the question a chat
@@ -1886,7 +1903,12 @@ class FlowDashApp(Viewer):
             "view": DASHBOARD_HEADER_SX,
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
-        return {**self._page_sx, **header_sx[self._dashboard_header]}
+        inert = _NAVIGATING_SX if self._pending_navigation else {}
+        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+
+    def _sync_page_sx(self):
+        if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
+            self._page.sx = sx
 
     def _set_dashboard_header(self, mode: str | None):
         """Make room in the top bar for the dashboard's "view" or "edit" actions, or None.
@@ -1895,8 +1917,7 @@ class FlowDashApp(Viewer):
         composer is where to ask, so the assistant's toggle is left out.
         """
         self._dashboard_header = mode
-        if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
-            self._page.sx = sx
+        self._sync_page_sx()
         session = getattr(self, "_agent_session", None)
         if session is not None:
             toggle = session.drawer.toggle
@@ -2176,10 +2197,18 @@ class FlowDashApp(Viewer):
             self._reports_launcher.refresh()
         return self._reports_launcher
 
-    def _chats_page(self) -> ChatList:
-        """Build the ``/chats`` page, refreshed when a chat is renamed or deleted."""
-        self._chat_list = ChatList(self)
-        return self._chat_list
+    def _chats_page(self, subpath: str = ""):
+        """Build the ``/chats`` page: Browse with only chats listed. Paths below it do not exist."""
+        if subpath.strip("/"):
+            return page_not_found(
+                f"/{CHATS_ROUTE}/{subpath.strip('/')}",
+                on_home=partial(self._request_navigation, "/"),
+            )
+        if self._chats_launcher is None:
+            self._chats_launcher = Launcher(app=self, kind=CHAT_KIND, fixed_kind=True)
+        else:
+            self._chats_launcher.refresh()
+        return self._chats_launcher
 
     def _access_denied_view(self, title: str | None = None, owner: str | None = None):
         """Generate the view shown when the user is not authorized for the target.
@@ -3042,8 +3071,8 @@ class FlowDashApp(Viewer):
             if self.chats:
                 self._shell.refresh(CHATS_SECTION_ID)
             self._shell.refresh(REPORTS_SECTION_ID)
-        if self._chat_list is not None:
-            self._chat_list.refresh()
+        if self._chats_launcher is not None:
+            self._chats_launcher.refresh()
         if self._reports_launcher is not None:
             self._reports_launcher.refresh()
         self._editor._dashboard_bar.sync()
@@ -3074,7 +3103,7 @@ class FlowDashApp(Viewer):
         return self._launcher
 
     def _home_content(self, pathname: str):
-        """Return the page *pathname*, ``/`` or a launcher route, shows: Home's switch or the launcher."""
+        """Return the page *pathname*, ``/`` or a launcher route, shows: the Ask home or the launcher."""
         if pathname != "/" or self.home != "explore":
             return self._build_launcher()
         if self._home_page is None:
@@ -3095,14 +3124,6 @@ class FlowDashApp(Viewer):
         """
         return self._can_ask() or self.is_admin or bool(own_chats(self))
 
-    def _home_choice(self) -> str:
-        """Return the Home page the session's person chose last, Ask unless they chose Browse."""
-        try:
-            choice = self._usage_ledger().preference(self._identity.user, HOME_PREFERENCE)
-        except OSError:
-            choice = None
-        return choice if choice in (HOME_ASK, HOME_BROWSE) else HOME_ASK
-
     def _rail_choice(self) -> bool:
         """Return whether the session's person last left the navigation rail shown, by default yes."""
         try:
@@ -3119,24 +3140,8 @@ class FlowDashApp(Viewer):
             logger.debug("Could not remember the rail choice", exc_info=True)
 
     def _show_ask_home(self):
-        """Show Home's Ask view, remembered as the view the person lands on."""
-        self._remember_home_choice(HOME_ASK)
-        home = self._home_page
-        if (
-            home is not None
-            and pn.state.location is not None
-            and pn.state.location.pathname == "/"
-        ):
-            home.choice = HOME_ASK
-        else:
-            self._request_navigation("/")
-
-    def _remember_home_choice(self, choice: str):
-        """Remember *choice*, ``"ask"`` or ``"browse"``, as the Home page the person lands on."""
-        try:
-            self._usage_ledger().set_preference(self._identity.user, HOME_PREFERENCE, choice)
-        except OSError:
-            logger.debug("Could not remember the Home choice", exc_info=True)
+        """Go to Home, where the Ask landing is."""
+        self._request_navigation("/")
 
     def _ask_from_home(
         self, question: str, chips: t.Sequence[DataChip] = (), model_id: str | None = None
@@ -4263,6 +4268,9 @@ class FlowDashApp(Viewer):
     def _navigate_to(self, path: str, search: str = ""):
         if pn.state.location is None:
             return
+        self._navigation_requests += 1
+        self._pending_navigation = self._navigation_requests
+        self._sync_page_sx()
         pn.state.location.param.update(pathname=path, search=search)
         self._sync_menu_active(path, search)
         doc = pn.state.curdoc
@@ -4270,9 +4278,19 @@ class FlowDashApp(Viewer):
             # Started right away, loading could send the new page before the
             # changes above (URL, breadcrumb) leave, and the browser rejects it:
             # "reference ... isn't known". A next-tick callback runs once they went out.
-            doc.add_next_tick_callback(partial(pn.state.execute, self._load_page_layout))
+            load = partial(self._load_navigated_page, self._pending_navigation)
+            doc.add_next_tick_callback(partial(pn.state.execute, load))
         else:
-            pn.state.execute(self._load_page_layout)
+            pn.state.execute(partial(self._load_navigated_page, self._pending_navigation))
+
+    async def _load_navigated_page(self, request: int):
+        """Load the page navigated to, uncovering the page once the latest navigation's has loaded."""
+        try:
+            await self._load_page_layout()
+        finally:
+            if self._pending_navigation == request:
+                self._pending_navigation = 0
+                self._sync_page_sx()
 
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""

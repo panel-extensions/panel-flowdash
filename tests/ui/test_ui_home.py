@@ -1,8 +1,9 @@
-"""UI tests for Home with ``home="explore"``: the Ask | Browse switch and the Ask landing."""
+"""UI tests for Home with ``home="explore"``: the Ask landing, with Browse its own rail destination."""
 
 import asyncio
 import re
 import threading
+import time
 from urllib.parse import urlparse
 
 import pytest
@@ -22,6 +23,7 @@ from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
+from panel_flowdash.ui.chat_page import READING_WIDTH
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
@@ -84,9 +86,6 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
         suggest_questions=_suggest,
     )
 
-    switch = page.locator(".flowdash-home-switch")
-    expect(switch.get_by_role("button", name="Ask")).to_be_visible()
-    expect(switch.get_by_role("button", name="Browse")).to_be_visible()
     chips = page.locator(".flowdash-home-chips")
     expect(chips.get_by_text("turbines", exact=True)).to_be_visible()
     expect(chips.get_by_text("Add a file", exact=True)).to_be_visible()
@@ -115,34 +114,35 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     expect(explore.get_by_text("There are 12 turbines.")).to_be_visible(timeout=10000)
 
     page.get_by_role("navigation").get_by_role("button", name="Chats", exact=True).click()
-    expect(page.get_by_role("menuitem", name=re.compile("How many turbines"))).to_be_visible()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
+    card = page.locator(".flowdash-chat-card")
+    expect(card.locator(".bubble").get_by_text("How many turbines are there?")).to_be_attached()
+    expect(card.get_by_text(re.compile(r"^turbines · just now"))).to_be_visible()
 
 
-def test_browse_is_remembered_and_served_at_both_routes(page, ledger):
+def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
-    expect(page.locator(".flowdash-home-chips")).to_be_hidden()
-    expect(page.locator(".flowdash-home-suggestions")).to_be_hidden()
+    expect(page.locator(".flowdash-home-switch")).to_have_count(0)
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards).to_have_count(0)
 
-    page.locator(".flowdash-home-switch").get_by_role("button", name="Browse").click()
-    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
-    wait_until(lambda: ledger.preference(resolve_identity().user, "home") == "browse", page)
-
-    page.reload()
-    wait_for_page(page)
+    nav = page.get_by_role("navigation")
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    wait_until(lambda: urlparse(page.url).path == "/browse", page, timeout=10000)
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
-    for route in ("/browse", "/dashboards"):
-        page.goto(urlparse(page.url)._replace(path=route).geturl())
-        wait_for_page(page)
-        expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
-        expect(page.locator(".flowdash-home-switch")).to_have_count(0)
+    page.goto(urlparse(page.url)._replace(path="/").geturl())
+    wait_for_page(page)
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
+
+    page.goto(urlparse(page.url)._replace(path="/dashboards").geturl())
+    wait_for_page(page)
+    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
 
 
 async def _suggest_slowly(chips):
@@ -192,11 +192,11 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
     page.locator(".flowdash-home-chips").get_by_text("turbines", exact=True).click()
     expect(suggestions).to_have_css("opacity", "0.6")
 
-    # The hook is still blocked, yet the page answers the switch.
-    switch = page.locator(".flowdash-home-switch")
-    switch.get_by_role("button", name="Browse").click()
+    # The hook is still blocked, yet the page answers the rail.
+    nav = page.get_by_role("navigation")
+    nav.get_by_role("button", name="Browse", exact=True).click()
     expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
-    switch.get_by_role("button", name="Ask").click()
+    nav.get_by_role("button", name="Home", exact=True).click()
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()
     expect(suggestions).to_have_css("opacity", "1")
@@ -224,23 +224,6 @@ def _landing(page, store, **params):
     )
 
 
-def _selected_colours(page) -> tuple[str, str]:
-    return page.locator(".flowdash-home-switch .Mui-selected").evaluate(
-        "el => [getComputedStyle(el).backgroundColor, getComputedStyle(el).color]"
-    )
-
-
-def _luminance(colour: str) -> float:
-    channels = [int(c) / 255 for c in re.findall(r"\d+", colour)[:3]]
-    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels]
-    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-
-
-def _contrast(a: str, b: str) -> float:
-    high, low = sorted((_luminance(a), _luminance(b)), reverse=True)
-    return (high + 0.05) / (low + 0.05)
-
-
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, scheme):
     page.emulate_media(color_scheme=scheme)
@@ -255,6 +238,8 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(composer.get_by_text("turbines · 2 tables")).to_be_visible()
     expect(composer.get_by_text("windfarm · 1 table")).to_be_visible()
     expect(composer.get_by_role("button", name=re.compile("^Model:"))).to_be_visible()
+    ask = page.locator(".flowdash-home-ask").bounding_box()
+    assert abs(ask["width"] - READING_WIDTH) <= 1
 
     suggestions = page.locator(".flowdash-home-suggestions")
     card = suggestions.get_by_role("button", name=re.compile("most turbines"))
@@ -266,11 +251,6 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(
         page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
     ).to_be_visible()
-
-    white = "rgb(255, 255, 255)"
-    background, colour = _selected_colours(page)
-    assert (background == white) == (scheme == "light"), background
-    assert _contrast(background, colour) >= 3, (background, colour)
 
     card.click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
@@ -429,7 +409,7 @@ def _no_model(page, store):
     serve_component(page, routes)
 
 
-def test_without_a_model_earlier_chats_are_listed_to_reread(page, ledger):
+def test_without_a_model_earlier_chats_stay_readable_under_chats(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")
     store.create_asset(
@@ -439,18 +419,61 @@ def test_without_a_model_earlier_chats_are_listed_to_reread(page, ledger):
 
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
-    switch = page.locator(".flowdash-home-switch")
-    switch.get_by_role("button", name="Ask").click()
-
-    earlier = page.locator(".flowdash-home-earlier-chats")
-    expect(
-        earlier.get_by_text("Asking is off until an admin sets up a model.", exact=False)
-    ).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
-    expect(page.locator(".flowdash-home-suggestions")).to_have_count(0)
-    expect(page.locator(".flowdash-home-setup")).to_be_hidden()
-    earlier.get_by_text("Which manufacturers built the most?").click()
+    expect(page.locator(".flowdash-home-setup")).to_have_count(0)
+    page.get_by_role("navigation").get_by_role("button", name="Chats", exact=True).click()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
+    page.locator(".flowdash-chat-card .title").get_by_text(
+        "Which manufacturers built the most?"
+    ).click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+_HIT_BY_A_CLICK = """(el) => {
+    const r = el.getBoundingClientRect();
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    let root = document, hit = null;
+    while (root) {
+        const next = root.elementFromPoint(x, y);
+        if (!next || next === hit) break;
+        hit = next;
+        root = next.shadowRoot;
+    }
+    return el.contains(hit);
+}"""
+
+
+def test_the_page_being_left_takes_no_clicks_until_the_next_one_shows(page, ledger, monkeypatch):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(
+        resolve_identity().user, "Which manufacturers built the most?", kind=CHAT_KIND
+    )
+    chats_page = FlowDashApp._chats_page
+
+    def slow_chats_page(self, *args, **kwargs):
+        # A click on Browse's chat card while the server builds /chats
+        # would reach it after the card was replaced, and be lost.
+        time.sleep(1.5)
+        return chats_page(self, *args, **kwargs)
+
+    monkeypatch.setattr(FlowDashApp, "_chats_page", slow_chats_page)
+    _no_model(page, store)
+
+    browse_card = page.locator(".flowdash-dashboard-card").get_by_text(
+        "Fleet overview", exact=True
+    )
+    expect(browse_card).to_be_visible()
+    page.get_by_role("navigation").get_by_role("button", name="Chats", exact=True).click()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
+    assert browse_card.count() == 1
+    assert not browse_card.evaluate(_HIT_BY_A_CLICK)
+
+    page.locator(".flowdash-chat-card .title").get_by_text(
+        "Which manufacturers built the most?"
+    ).click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    expect(browse_card).to_have_count(0)
 
 
 def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, ledger):
@@ -459,7 +482,6 @@ def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, 
     _no_model(page, store)
 
     expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
-    expect(page.locator(".flowdash-home-switch")).to_be_hidden()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
     nav = page.get_by_role("navigation")
     expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
@@ -471,9 +493,6 @@ def test_without_a_model_an_admin_is_offered_to_set_one_up(page, ledger, monkeyp
     monkeypatch.setattr(FlowDashApp, "_project_is_new", lambda self: False)
     _no_model(page, MemoryAssetStore())
 
-    switch = page.locator(".flowdash-home-switch")
-    expect(switch).to_be_visible()
-    switch.get_by_role("button", name="Ask").click()
     setup = page.locator(".flowdash-home-setup")
     expect(setup.get_by_text("Set up a model to start asking")).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)

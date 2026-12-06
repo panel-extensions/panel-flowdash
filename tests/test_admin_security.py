@@ -480,7 +480,16 @@ class TestRealServer:
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             port = probe.getsockname()[1]
-        server = pn.serve({"app": app}, port=port, address="127.0.0.1", show=False, start=False)
+        # The tokens below are forged unsigned, which a server that signs its
+        # sessions (BOKEH_SIGN_SESSIONS) turns away before the app runs.
+        server = pn.serve(
+            {"app": app},
+            port=port,
+            address="127.0.0.1",
+            show=False,
+            start=False,
+            sign_sessions=False,
+        )
         server.start()
         yield port, seen
         server.stop()
@@ -534,6 +543,8 @@ def test_panel_serve_basic_auth_with_a_password_is_a_shared_password(tmp_path, m
     command = PanelServe(parser)
     args = parser.parse_args([str(app), "--basic-auth", "sharedpw", "--cookie-secret", "s"])
     monkeypatch.delenv("PANEL_BASIC_AUTH", raising=False)
+    # Panel refuses a cookie secret given both as an argument and in the environment.
+    monkeypatch.delenv("PANEL_COOKIE_SECRET", raising=False)
     try:
         kwargs = command.customize_kwargs(args, {})
         assert "auth_provider" in kwargs
