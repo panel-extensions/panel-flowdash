@@ -77,14 +77,14 @@ INPUT_DATA_CSS = """
 """
 
 
-#: What a row may ask for, by the state of its input: a connected input
-#: (``wired``) or one without a connection (``free``).
-_ROW_ACTIONS = {
-    "edge": "wired",
-    "source": "wired",
-    "disconnect": "wired",
-    "clear": "free",
-}
+def _offers(row: dict) -> frozenset[str]:
+    """Return the actions the row of one input offers, by the state of that input."""
+    if row["wired"]:
+        offers = {"edge", "source"}
+        if row.get("ignored") is not None:
+            offers.add("disconnect")
+        return frozenset(offers)
+    return frozenset({"clear"}) if row.get("set") else frozenset()
 
 
 class InputRows(MaterialUIComponent):
@@ -101,7 +101,9 @@ class InputRows(MaterialUIComponent):
     Python hears the actions through :meth:`on_action` as ``(action, name)``:
     ``edge`` inspects a row's connection, ``source`` selects the component it
     comes from, ``disconnect`` removes it so the value set here applies, and
-    ``clear`` removes the value set here.
+    ``clear`` removes the value set here. Set the rows with :meth:`show`,
+    which also keeps on the server what each row offers: ``rows`` syncs
+    with the browser, so an action is checked against that copy instead.
     """
 
     rows = param.List(default=[], doc="The rows, one dict per input in the node's order.")
@@ -123,6 +125,18 @@ class InputRows(MaterialUIComponent):
         params["stylesheets"] = [INPUT_DATA_CSS, *params.get("stylesheets", [])]
         super().__init__(**params)
         self._action_callbacks: list[Callable[[str, str], t.Any]] = []
+        self._shown: list[dict] = list(self.rows)
+        self._offered = {r["name"]: _offers(r) for r in self._shown}
+
+    def show(self, rows: list[dict], **params):
+        """Show *rows*, updating any other *params* at the same time."""
+        self._shown = list(rows)
+        self._offered = {r["name"]: _offers(r) for r in self._shown}
+        self.param.update(rows=rows, **params)
+
+    def update_row(self, name: str, **changes):
+        """Show the row of input *name* with *changes*, from the rows last shown."""
+        self.show([{**row, **changes} if row["name"] == name else row for row in self._shown])
 
     def on_action(self, callback: Callable[[str, str], t.Any]):
         """Call ``callback(action, name)`` when the person acts on the row of input *name*."""
@@ -132,15 +146,7 @@ class InputRows(MaterialUIComponent):
         if not isinstance(msg, dict):
             return
         action, name = msg.get("type"), msg.get("name")
-        row = next((r for r in self.rows if r["name"] == name), None)
-        # Only what the row offers runs, whatever the browser sends.
-        if row is None or action not in _ROW_ACTIONS:
-            return
-        if _ROW_ACTIONS[action] != ("wired" if row["wired"] else "free"):
-            return
-        if action == "disconnect" and row.get("ignored") is None:
-            return
-        if action == "clear" and not row.get("set"):
+        if not isinstance(name, str) or action not in self._offered.get(name, ()):
             return
         for callback in list(self._action_callbacks):
             callback(action, name)
@@ -151,7 +157,8 @@ class IssueList(MaterialUIComponent):
 
     Each issue is a dict with ``label``, ``severity`` (error, warning or
     info) and ``target``, whether it names a component or a connection to
-    select. ``more`` counts the issues left out.
+    select. ``more`` counts the issues left out. The issues are given when
+    the list is made.
     """
 
     issues = param.List(default=[], doc="The issues shown, one dict each.")
@@ -168,6 +175,8 @@ class IssueList(MaterialUIComponent):
         params.setdefault("css_classes", ["fd-issue-list"])
         super().__init__(**params)
         self._select_callbacks: list[Callable[[int], t.Any]] = []
+        # ``issues`` syncs with the browser; which can be opened is kept here.
+        self._targets = [bool(issue.get("target")) for issue in self.issues]
 
     def on_select(self, callback: Callable[[int], t.Any]):
         """Call ``callback(index)`` when the person opens the issue at *index*."""
@@ -177,9 +186,9 @@ class IssueList(MaterialUIComponent):
         if not isinstance(msg, dict) or msg.get("type") != "issue":
             return
         index = msg.get("index")
-        if not isinstance(index, int) or not 0 <= index < len(self.issues):
+        if not isinstance(index, int) or not 0 <= index < len(self._targets):
             return
-        if not self.issues[index].get("target"):
+        if not self._targets[index]:
             return
         for callback in list(self._select_callbacks):
             callback(index)

@@ -13,6 +13,7 @@ from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import Placeholder
 from panel_flowdash.ui.input_rows import IssueList
+from panel_flowdash.ui.inspector import _MAX_ISSUES
 from panel_flowdash.ui.node_card import (
     CARD_WIDTH,
     NodeCard,
@@ -266,6 +267,20 @@ class TestInspector:
             {"label": "Table: Needs Rows", "severity": "warning", "target": True}
         ]
         assert issues.more == 0
+
+    async def test_issues_past_the_limit_are_counted_and_each_opens_its_own(self, editor):
+        for _ in range(_MAX_ISSUES + 2):
+            editor.add_component(TABLE)
+        (view,) = pn.Column(*editor._inspector._body).select(IssueList)
+        assert len(view.issues) == _MAX_ISSUES
+        assert view.more == 2
+
+        view._handle_msg({"type": "issue", "index": 5})
+
+        assert editor._flow.selection == {
+            "nodes": [canvas_issues(editor)[5].instance_id],
+            "edges": [],
+        }
 
     async def test_selecting_a_node_shows_its_config(self, editor):
         table = editor.add_component(TABLE)

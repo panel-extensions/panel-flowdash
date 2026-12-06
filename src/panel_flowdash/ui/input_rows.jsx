@@ -19,7 +19,7 @@ const NAME_SX = {flexShrink: 0, fontSize: "0.78125rem", fontWeight: 500}
 
 const CAPTION_SX = {color: "text.secondary", display: "block", fontSize: "0.75rem"}
 
-// The dense fields of the inspector's _DENSE_SX.
+// Copies the input part of _DENSE_SX in inspector.py; change both together.
 const DENSE_SX = {
   "& .MuiInputBase-input": {py: "8px", fontSize: "0.875rem", lineHeight: "20px", height: "20px"},
 }

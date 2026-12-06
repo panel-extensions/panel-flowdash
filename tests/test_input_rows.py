@@ -51,6 +51,35 @@ def test_disconnect_and_clear_run_once_there_is_a_value_to_use():
     assert heard == [("disconnect", "a"), ("clear", "b")]
 
 
+def test_rows_rewritten_by_the_browser_offer_nothing_new():
+    view = InputRows()
+    view.show([WIRED, FREE])
+    heard = _actions(view)
+
+    view.rows = [{**WIRED, "ignored": "1"}, {**FREE, "set": True}, {**FREE, "name": "c"}]
+    for msg in [
+        {"type": "disconnect", "name": "a"},
+        {"type": "clear", "name": "b"},
+        {"type": "clear", "name": "c"},
+        {"type": "edge", "name": ["a"]},
+    ]:
+        view._handle_msg(msg)
+
+    assert heard == []
+
+
+def test_updating_a_row_changes_what_it_offers():
+    view = InputRows()
+    view.show([WIRED, FREE], connected="1 of 2 connected")
+    heard = _actions(view)
+
+    view.update_row("b", set=True)
+    view._handle_msg({"type": "clear", "name": "b"})
+
+    assert view.rows[1]["set"] and view.connected == "1 of 2 connected"
+    assert heard == [("clear", "b")]
+
+
 def test_only_an_issue_with_a_target_can_be_opened():
     view = IssueList(
         issues=[
@@ -62,6 +91,12 @@ def test_only_an_issue_with_a_target_can_be_opened():
     view.on_select(heard.append)
 
     for index in [0, 1, 2, -1, "0", None]:
+        view._handle_msg({"type": "issue", "index": index})
+
+    assert heard == [0]
+
+    view.issues = [{**issue, "target": True} for issue in view.issues * 2]
+    for index in [1, 2]:
         view._handle_msg({"type": "issue", "index": index})
 
     assert heard == [0]
@@ -113,6 +148,17 @@ class TestInspectorRows:
         await _inspect(editor, show)
         inspector._inputs._handle_msg({"type": "source", "name": "value"})
         assert inspector._shown == ("node", num)
+
+    async def test_a_forged_row_does_not_disconnect_an_input(self, editor):  # noqa: F811
+        num, show = _placed(editor)
+        editor.connect(num, "value", show, "value")
+        inspector = await _inspect(editor, show)
+        view = inspector._inputs
+
+        view.rows = [{**row, "ignored": "1"} if row["wired"] else row for row in view.rows]
+        view._handle_msg({"type": "disconnect", "name": "value"})
+
+        assert len(editor._edge_id_map) == 1
 
     async def test_clearing_a_value_updates_its_row(self, editor):  # noqa: F811
         _, show = _placed(editor)

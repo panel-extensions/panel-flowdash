@@ -552,7 +552,7 @@ class TestInspector:
         literal._holder.value = 30
         assert editor.input_values(show) == {"value": 30}
         assert editor.graph.get_state(show).value == 30
-        assert literal.clear_button.visible
+        assert literal.is_set
         row = next(r for r in inspector._inputs.rows if r["name"] == "value")
         assert row["set"] and row["caption"].startswith("Set here")
 
@@ -581,10 +581,10 @@ class TestInspector:
         inspector = await _inspect(editor, show)
         literal = _literal_editor(inspector, "span")
         literal._holder.value = (3, 4)
-        literal.clear_button.clicks += 1
+        literal.clear()
         assert editor.input_values(show) == {}
         assert literal._holder.value == (0, 1)
-        assert not literal.clear_button.visible
+        assert not literal.is_set
 
     async def test_text_that_is_no_value_is_explained_and_changes_nothing(self, editor):
         _, show = _placed(editor)
@@ -639,7 +639,7 @@ class TestInspector:
         editor.undo()
         literal = _literal_editor(inspector, "value")
         assert literal._holder.value is None
-        assert not literal.clear_button.visible
+        assert not literal.is_set
 
     async def test_a_wired_input_says_its_literal_waits(self, editor):
         num, show = _placed(editor)

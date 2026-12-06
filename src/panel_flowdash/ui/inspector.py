@@ -341,6 +341,7 @@ _CAPS_SX = {
     "textTransform": "uppercase",
 }
 
+# DENSE_SX in input_rows.jsx copies the input part; change both together.
 _DENSE_SX = {
     "& .MuiInputBase-input": {
         "py": "8px",
@@ -897,6 +898,7 @@ class Inspector(Viewer):
         self._opening_spec = False
         self._opening = False
         self._refresh_inputs: t.Callable[[], None] = lambda: None
+        self._filling_inputs = False
         # The latest config check started per node, see ConfigDraft.
         self._check_runs: dict[str, int] = {}
         self._check_results: dict[str, tuple[dict, tuple, CheckResult]] = {}
@@ -2249,9 +2251,15 @@ class Inspector(Viewer):
         offered in its field, so a value being typed into one input's field is
         not replaced while another input changes or choices arrive.
         """
-        view = self._inputs
-        if view is None or not spec.inputs:
+        if self._inputs is None or not spec.inputs:
             return
+        self._filling_inputs = True
+        try:
+            self._fill_input_rows(self._inputs, instance_id, spec)
+        finally:
+            self._filling_inputs = False
+
+    def _fill_input_rows(self, view: InputRows, instance_id: str, spec: ComponentSpec):
         editor = self.editor
         incoming = self._incoming(instance_id)
         literals = editor.input_values(instance_id)
@@ -2293,14 +2301,13 @@ class Inspector(Viewer):
                     literal.set_choices(choices.get(name))
                     literal.sync(literals.get(name), name in literals)
                 row["editor"] = len(fields)
-                row["set"] = literal.clear_button.visible
+                row["set"] = literal.is_set
                 row["caption"] = _literal_caption(row["set"], port.required)
                 fields.append(literal.__panel__())
             else:
                 row["caption"] = "Required, not connected" if port.required else "Not connected"
             rows.append(row)
         changes: dict[str, t.Any] = {
-            "rows": rows,
             "connected": f"{len(self._input_targets)} of {len(rows)} connected",
             # Right under the tabs when there are no settings above.
             "top": 0 if self._no_settings else 16,
@@ -2310,7 +2317,7 @@ class Inspector(Viewer):
             a is not b for a, b in zip(fields, view.editors, strict=False)
         ):
             changes["editors"] = fields
-        view.param.update(**changes)
+        view.show(rows, **changes)
 
     def _literal_editor(self, instance_id: str, port, literals: dict, choices: dict):
         name = port.name
@@ -2327,28 +2334,26 @@ class Inspector(Viewer):
 
         def shown(event):
             owner = inspector()
+            # While the rows are filled, they take the new state with the rest.
             if (
                 owner is None
+                or owner._filling_inputs
                 or owner._inputs is None
                 or owner._literal_editors.get(name) is not literal
             ):
                 return
-            rows = [
-                {**row, "set": event.new, "caption": _literal_caption(event.new, port.required)}
-                if row["name"] == name
-                else row
-                for row in owner._inputs.rows
-            ]
-            owner._inputs.rows = rows
+            owner._inputs.update_row(
+                name, set=event.new, caption=_literal_caption(event.new, port.required)
+            )
 
-        literal.clear_button.param.watch(shown, "visible")
+        literal.param.watch(shown, "is_set")
         return literal
 
     def _on_input_action(self, instance_id: str, action: str, name: str):
         if action == "clear":
             literal = self._literal_editors.get(name)
             if literal is not None:
-                literal._clear(None)
+                literal.clear()
             return
         target = self._input_targets.get(name)
         if target is None:
