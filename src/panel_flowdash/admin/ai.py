@@ -41,6 +41,7 @@ from panel_flowdash.ai import (
     MODEL_SETTINGS,
     OLLAMA_URL,
     PROVIDERS,
+    SCHEMA as AI_SCHEMA,
     SURFACES,
     KeyCheck,
     ModelEntry,
@@ -1292,6 +1293,7 @@ AI = ProjectSection(
     dump=dump_ai,
     settings_view=ai_settings,
     group="App",
+    schema=AI_SCHEMA,
 )
 
 register_section(AI)
