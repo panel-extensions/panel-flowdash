@@ -3,8 +3,6 @@
 import dataclasses
 import time
 
-import panel as pn
-import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -555,7 +553,8 @@ class TestInspector:
         assert editor.input_values(show) == {"value": 30}
         assert editor.graph.get_state(show).value == 30
         assert literal.clear_button.visible
-        assert inspector._literal_captions["value"].object.startswith("Set here")
+        row = next(r for r in inspector._inputs.rows if r["name"] == "value")
+        assert row["set"] and row["caption"].startswith("Set here")
 
     async def test_typing_a_value_does_not_rebuild_the_row(self, editor):
         _, show = _placed(editor)
@@ -648,17 +647,9 @@ class TestInspector:
         editor.connect(num, "value", show, "value")
         inspector = await _inspect(editor, show)
         assert "value" not in inspector._literal_editors
-        (ignored,) = [
-            c
-            for c in inspector._inputs_column.select(pn.Column)
-            if "fd-literal-overridden" in c.css_classes
-        ]
-        (field,) = ignored.select(pmui.TextInput)
-        assert field.disabled and field.value == "30"
-        texts = [str(c.object) for c in ignored.select(pmui.Typography)]
-        assert "Ignored while connected" in texts
-        (button,) = [b for b in ignored.select(pmui.Button) if b.label == "Disconnect to use"]
-        button.clicks += 1
+        row = next(r for r in inspector._inputs.rows if r["name"] == "value")
+        assert row["wired"] and row["ignored"] == "30"
+        inspector._inputs._handle_msg({"type": "disconnect", "name": "value"})
         assert not editor._edge_id_map
         assert editor._component_instances[show].value == 30
 
