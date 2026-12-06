@@ -16,22 +16,20 @@ from __future__ import annotations
 
 import datetime as dt
 import html
-import io
 import math
+import pathlib
 import re
 import typing as t
-from dataclasses import dataclass
-from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
 import param
-from panel.custom import Child, JSComponent
+from panel.custom import Child
 from panel.viewable import Viewable, Viewer
 
-from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
+from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
-from panel_flowdash.ui.sheet import bottom_sheet
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import safe_frame, safe_str
@@ -49,9 +47,6 @@ MAX_ROWS = 50
 #: The rows Copy puts on the clipboard. Each card keeps them in the page, so
 #: a large answer's full rows are left to Download.
 COPY_ROWS = 1000
-
-#: How many recent dashboards and reports Add to… lists in each group before a search.
-RECENT_SHOWN = 3
 
 #: How long the snackbar stays, in milliseconds.
 SNACKBAR_MS = 8000
@@ -75,9 +70,24 @@ _UNITS = {
     "kg": "kg",
 }
 
+_HERE = pathlib.Path(__file__).parent
+
 _CARD_CSS = """
 :host { container-type: inline-size; }
+.answer-card-inner { display: flex; flex-direction: column; width: 100%; min-width: 0; }
+.answer-card-header {
+  display: flex; align-items: flex-start; gap: 8px; padding: 12px 16px 8px 16px; min-width: 0;
+}
+.answer-card-heading { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }
+.answer-card-body { display: flex; flex-direction: column; min-width: 0; }
+.answer-card-footer {
+  display: flex; align-items: center; gap: 4px; padding: 8px 12px;
+  border-top: 1px solid var(--mui-palette-divider);
+}
+.answer-card-add-group { display: inline-flex; }
+.answer-card-overlays { display: inline-block; width: 0; height: 0; overflow: visible; }
 """
+
 
 _TABLE_CSS = """
 table.fd-answer-table { border-collapse: collapse; width: 100%; font-size: 0.875rem; }
@@ -123,54 +133,6 @@ _SNACKBAR_STYLES = {
     "background": "var(--mui-palette-text-primary)",
     "color": "var(--mui-palette-background-paper)",
     "box-shadow": "var(--mui-shadows-6)",
-}
-
-# Joins the split button's two halves into one control.
-_MAIN_SX = {
-    "textTransform": "none",
-    "borderTopRightRadius": 0,
-    "borderBottomRightRadius": 0,
-    "whiteSpace": "nowrap",
-}
-_CARET_SX = {
-    "minWidth": "32px",
-    "px": 0,
-    "borderTopLeftRadius": 0,
-    "borderBottomLeftRadius": 0,
-    "borderLeft": "1px solid",
-    "borderLeftColor": "primary.dark",
-}
-
-_ICON_SX = {"textTransform": "none", "color": "text.secondary"}
-
-# A text button showing its icon only, as tall as the labelled ones beside it.
-_ICON_ONLY_SX = {
-    "minWidth": "34px",
-    "px": 0.75,
-    "color": "text.secondary",
-    "& .MuiButton-startIcon": {"m": 0},
-    "& .MuiButton-endIcon": {"display": "none"},
-}
-
-# The tabs as a segmented control: the picked one raised on a quiet track.
-_TABS_SX = {
-    "bgcolor": "action.hover",
-    "borderRadius": "8px",
-    "p": "2px",
-    "& .MuiToggleButton-root": {
-        "textTransform": "none",
-        "px": 1.5,
-        "py": 0.25,
-        "border": 0,
-        "borderRadius": "6px !important",
-        "color": "text.secondary",
-    },
-    "& .MuiToggleButton-root.Mui-selected": {
-        "bgcolor": "background.paper",
-        "color": "text.primary",
-        "boxShadow": 1,
-    },
-    "& .MuiToggleButton-root.Mui-selected:hover": {"bgcolor": "background.paper"},
 }
 
 _SQL_KEYWORDS = (
@@ -313,7 +275,7 @@ def frame_text(frame: t.Any, sep: str = "\t", max_rows: int | None = None) -> st
     frame = safe_frame(frame)
     if max_rows is not None:
         frame = frame.head(max_rows)
-    return frame.to_csv(index=False, sep=sep)
+    return frame.to_csv(index=False, sep=sep, lineterminator="\n")
 
 
 #: How a question names something it is about: ``@`` and a token or a quoted,
@@ -370,238 +332,6 @@ def sql_html(sql: str) -> str:
         last = match.end()
     out.append(html.escape(sql[last:]))
     return '<pre class="fd-sql"><code>' + "".join(out) + "</code></pre>"
-
-
-class ClipboardText(JSComponent):
-    """Holds the text a Copy button puts on the clipboard, which the button's own click reads.
-
-    The browser only lets a click write to the clipboard, so the text waits
-    here, kept up to date, and the button's ``js_on_click`` copies it with
-    :func:`copy_on_click`. It renders nothing, but must be on the page.
-    """
-
-    text = param.String(default="")
-
-    _esm = "answer_card_clipboard.js"
-
-    def copy(self):
-        """Copy the text from the server, e.g. for a menu item; the browser allows it just after a click."""
-        self._send_msg({"copy": True})
-
-
-class HoverArea(JSComponent):
-    """Holds a control and says whether the pointer, or the keyboard's focus, is on it."""
-
-    object = Child()
-
-    hovered = param.Boolean(
-        default=False, doc="Whether the pointer or the focus is on the control."
-    )
-
-    _esm = "answer_card_hover.js"
-
-
-def copy_on_click(button, clip: ClipboardText):
-    """Make a click on *button* copy the text *clip* holds."""
-    button.js_on_click(args={"clip": clip}, code="navigator.clipboard.writeText(clip.data.text)")
-
-
-# ----------------------------------------------------------------------
-# Where an answer goes
-# ----------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class AddTarget:
-    """Somewhere an answer can be added: a new or existing dashboard or report."""
-
-    #: The asset's id, or None for a new one of ``kind``.
-    asset_id: str | None
-    kind: str
-    title: str
-    #: Who it belongs to or when it changed, shown under the title.
-    detail: str = ""
-    last_used: bool = False
-
-    @property
-    def new(self) -> bool:
-        return self.asset_id is None
-
-    @property
-    def icon(self) -> str:
-        return "article" if self.kind == REPORT_KIND else "space_dashboard"
-
-
-# Height of the Add to… search row (field and its margins) under the scrolling list.
-SEARCH_ROW = 64
-SCROLL_STYLES = {"overflow-y": "auto", "overscroll-behavior": "contain"}
-
-
-class AddToMenu(Viewer):
-    """The targets of Add to…: New, recent dashboards and recent reports, and a search for the rest.
-
-    On a wide window it is a popup opening upwards from the button, so it
-    does not cover the card's title; on a phone a bottom sheet.
-    """
-
-    def __init__(self, on_pick: t.Callable[[AddTarget], None], **params):
-        super().__init__(**params)
-        self._on_pick = on_pick
-        self._targets: list[AddTarget] = []
-        self._new_title = ""
-        self.search = pmui.TextInput(
-            placeholder="Find another dashboard or report…",
-            size="small",
-            sizing_mode="stretch_width",
-            margin=(4, 12, 8, 12),
-            css_classes=["fd-add-to-search"],
-        )
-        self._query = ""
-        self.search.param.watch(self._on_search, "value_input")
-        self._lists = pn.Column(sizing_mode="stretch_width", margin=0)
-        # The list scrolls inside the popup; the search below it stays in view.
-        self._scroll = pn.Column(
-            self._lists, scroll="y", sizing_mode="stretch_width", margin=0, styles=SCROLL_STYLES
-        )
-        body = pn.Column(
-            self._scroll, self.search, sizing_mode="stretch_width", margin=0, min_width=300
-        )
-        self.popup = pmui.Popup(
-            body,
-            anchor_origin={"vertical": "top", "horizontal": "left"},
-            transform_origin={"vertical": "bottom", "horizontal": "left"},
-            modal=False,
-            label="Add to",
-            css_classes=["fd-add-to-menu"],
-            sx=self._paper_sx(400),
-        )
-        self.sheet, self._sheet_body = bottom_sheet("Add to", "fd-add-to-sheet", "auto")
-        self._phone = False
-
-    def __panel__(self):
-        """Render the popup and the sheet, both closed until :meth:`offer`."""
-        return pn.Row(self.popup, self.sheet, margin=0, width=0, height=0)
-
-    @staticmethod
-    def _paper_sx(height: int) -> dict:
-        # The popover places its paper once, as it opens, before the lists inside have
-        # rendered; a height set up front lets it open upwards from the button.
-        return {
-            "& .MuiPopover-paper": {
-                "mb": 1,
-                "py": 1,
-                "width": "min(360px, calc(100vw - 32px))",
-                "height": f"{height}px",
-                "maxHeight": "calc(100vh - 96px)",
-                "overflowY": "hidden",
-                "borderRadius": "12px",
-            }
-        }
-
-    @property
-    def parts(self) -> list:
-        """The popup and the sheet, which go beside the button opening them: the popup anchors to it."""
-        return [self.popup, self.sheet]
-
-    def offer(self, targets: list[AddTarget], new_title: str, phone: bool = False):
-        """Open with *targets*; a new dashboard or report would be titled *new_title*."""
-        self._targets, self._new_title, self._phone = list(targets), new_title, phone
-        self._query = ""
-        self.search.value = ""
-        rows = self._fill()
-        self.popup.sx = self._paper_sx(rows)
-        self._scroll.styles = {
-            **SCROLL_STYLES,
-            "max-height": f"min({rows - SEARCH_ROW}px, calc(100vh - {96 + SEARCH_ROW}px))",
-        }
-        if phone:
-            self._sheet_body.objects = [self._lists, self.search]
-            self.sheet.open = True
-        else:
-            self.popup.open = True
-
-    def close(self):
-        self.popup.open = False
-        self.sheet.open = False
-
-    def _fill(self):
-        query = self._query
-        groups: dict[str, list[AddTarget]] = {}
-        if not query:
-            groups["New"] = [
-                AddTarget(None, "dashboard", "New dashboard", f"Named “{self._new_title}”"),
-                AddTarget(
-                    None, REPORT_KIND, "New report", "A document with this answer and its text"
-                ),
-            ]
-        for target in self._targets:
-            if query and query not in target.title.casefold():
-                continue
-            group = "Recent reports" if target.kind == REPORT_KIND else "Recent dashboards"
-            groups.setdefault(group, []).append(target)
-        objects = []
-        for name, targets in groups.items():
-            if not query and name != "New":
-                targets = targets[:RECENT_SHOWN]
-            if not targets:
-                continue
-            if objects:
-                objects.append(pmui.Divider(margin=(4, 0)))
-            objects.append(
-                pmui.Typography(
-                    name.upper(),
-                    variant="overline",
-                    margin=(4, 16, 0, 16),
-                    sx={"color": "text.secondary", "lineHeight": 2},
-                )
-            )
-            objects.append(
-                pmui.MenuList(
-                    items=[
-                        {
-                            "label": target.title,
-                            "secondary": target.detail,
-                            "icon": target.icon,
-                            "actions": [],
-                            "target": i,
-                            **({"color": "primary"} if target.last_used else {}),
-                        }
-                        for i, target in enumerate(targets)
-                    ],
-                    dense=True,
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    on_click=partial(self._picked, targets),
-                    css_classes=[f"fd-add-to-{name.lower().replace(' ', '-')}"],
-                )
-            )
-        if not objects:
-            objects.append(
-                pmui.Typography(
-                    "No dashboard or report matches.",
-                    variant="body2",
-                    margin=(8, 16),
-                    sx={"color": "text.secondary"},
-                )
-            )
-        self._lists.objects = objects
-        groups = sum(isinstance(o, pmui.MenuList) for o in objects)
-        items = sum(len(o.items) for o in objects if isinstance(o, pmui.MenuList))
-        return 16 + 56 + groups * 34 + max(groups - 1, 0) * 9 + items * 52
-
-    def _on_search(self, event):
-        self._query = (event.new or "").strip().casefold()
-        self._fill()
-
-    def _picked(self, targets: list[AddTarget], item: dict):
-        if not isinstance(item, dict):
-            return
-        index = item.get("target")
-        if not isinstance(index, int) or not 0 <= index < len(targets):
-            return
-        target = targets[index]
-        self.close()
-        self._on_pick(target)
 
 
 class Snackbar(Viewer):
@@ -698,7 +428,7 @@ class Snackbar(Viewer):
 # ----------------------------------------------------------------------
 
 
-class AnswerCard(Viewer):
+class AnswerCard(CompiledComponent):
     """One answer as a card: title, caption, tabs, and its actions.
 
     The callables come from the feed: *data* returns the rows the answer was
@@ -707,11 +437,78 @@ class AnswerCard(Viewer):
     or None to make it open the menu; *targets* lists the menu's;
     *add* adds the answer to a target; *refine* hands the card to the
     composer. Without *add* or *refine* their buttons are left out.
+    *slot* returns the text of the slot the feed shows while the main
+    button is hovered, or None for no slot.
+
+    The chrome is data rendered in the browser: only the answer's own view
+    (``object``) is a model of its own, plus the Add to… menu once it was
+    opened and, on a follow-up, what scrolls to the card it builds on. The
+    Data and SQL tabs are filled the first time they are shown, Copy and
+    Download fetch the rows when clicked, and hovering Add to this
+    dashboard shows its slot without asking the server.
     """
+
+    object = Child(allow_None=True, doc="The answer's own view, shown on its tab.")
+
+    menu = Child(allow_None=True, doc="The Add to… popup and sheet, made when first opened.")
+
+    scroller = Child(allow_None=True, doc="Scrolls to the card a follow-up builds on.")
+
+    title = param.String(default="", doc="The card's title, in words.")
+
+    caption = param.String(default="", doc="What the answer is, e.g. '13 rows · from turbines'.")
+
+    kind = param.Selector(
+        default="chart",
+        objects=["chart", "number", "data"],
+        doc="The tab the answer shows itself on.",
+    )
 
     tab = param.Selector(default="chart", objects=list(TABS), doc="The tab shown.")
 
-    title = param.String(doc="The card's title, in words.")
+    tabs = param.List(default=[], doc="The card's tabs, its own first.")
+
+    compact = param.Boolean(
+        default=False, doc="Whether the tabs, Copy and Download go into ⋮, as in a narrow dock."
+    )
+
+    builds_on = param.String(default="", doc="The title of the card a follow-up builds on.")
+
+    data_html = param.String(default="", doc="The Data tab's table, once shown.")
+
+    sql_html = param.String(default="", doc="The SQL tab's query, marked up, once shown.")
+
+    sql = param.String(default="", doc="The query Copy SQL copies, once the SQL tab was shown.")
+
+    ran = param.String(default="", doc="When and on what the query ran.")
+
+    can_open_sql = param.Boolean(default=False)
+
+    has_data = param.Boolean(
+        default=False, doc="Whether the answer has rows to copy and download."
+    )
+
+    can_refine = param.Boolean(default=False, doc="Whether the card offers Refine.")
+
+    can_add = param.Boolean(default=False, doc="Whether the card offers Add to.")
+
+    add_label = param.String(default="Add to…", doc="The main button's label.")
+
+    add_menu = param.Boolean(default=False, doc="Whether the split button has its caret.")
+
+    adding = param.Boolean(default=False, doc="Whether an add is under way.")
+
+    placed = param.String(default="", doc="Where the answer is, or empty.")
+
+    more_items = param.List(
+        default=[], doc="The items of ⋮: label, icon and what they do; None divides."
+    )
+
+    slot = param.String(default="", doc="The hover slot's text, or empty for none.")
+
+    _bundle = _HERE / "AnswerCard.bundle.js"
+
+    _esm = "answer_card.jsx"
 
     def __init__(
         self,
@@ -729,7 +526,7 @@ class AnswerCard(Viewer):
         builds_on_key: str | None = None,
         placed: t.Callable[[], str | None] | None = None,
         on_placed: t.Callable[[], None] | None = None,
-        on_hover: t.Callable[[bool], None] | None = None,
+        slot: t.Callable[[], str | None] | None = None,
         primary: t.Callable[[], AddTarget | None] | None = None,
         primary_label: t.Callable[[AddTarget], str] | None = None,
         targets: t.Callable[[], list[AddTarget]] | None = None,
@@ -742,252 +539,64 @@ class AnswerCard(Viewer):
         key: str = "",
         **params,
     ):
-        super().__init__(title=title, tab=kind, **params)
-        self.kind = kind
-        self._main = main
         self._data = data
         self._sql = sql
         self._sources = list(sources)
-        self._ran = ran
-        self._open_sql = open_sql
-        self._labels = labels
-        self._placed = placed or (lambda: None)
-        self._primary = primary or (lambda: None)
-        self._primary_label = primary_label or (lambda target: f"Add to {target.title}")
-        self._targets = targets or (list)
-        self._has_menu = targets is not None
-        self._add = add
-        self._phone = phone or (lambda: False)
-        # In a narrow dock the tabs, Copy and Download go into ⋮, as on a phone.
-        self._compact = compact
-        self._filename = filename
-        self.key = key
+        self._kind_label = kind_label
         self._frame = self._read()
         tabs = [kind]
         if kind != "data" and self._frame is not None:
             tabs.append("data")
         if sql:
             tabs.append("sql")
-        self.tabs = tabs
-
-        self._title = text_typography(
-            title,
-            variant="subtitle1",
-            margin=0,
-            sx={"fontWeight": 500, "lineHeight": 1.3},
-            css_classes=["answer-card-title"],
+        params.setdefault("sizing_mode", "stretch_width")
+        params.setdefault("margin", 0)
+        params["stylesheets"] = [
+            _CARD_CSS,
+            _TABLE_CSS,
+            _SQL_CSS,
+            _HIDE_ON_PHONE,
+            *params.get("stylesheets", []),
+        ]
+        params.setdefault(
+            "css_classes", ["answer-card", f"answer-card-kind-{kind}", *([key] if key else [])]
         )
-        self._caption = text_typography(
-            self._caption_text(kind_label),
-            variant="caption",
-            margin=0,
-            sx={"color": "text.secondary"},
-            css_classes=["answer-card-caption"],
+        super().__init__(
+            object=None if kind == "data" else main,
+            title=title,
+            kind=kind,
+            tab=kind,
+            tabs=tabs,
+            compact=compact,
+            caption=self._caption_text(),
+            builds_on=builds_on or "",
+            ran=ran or "",
+            can_open_sql=open_sql is not None,
+            has_data=self._frame is not None,
+            can_refine=refine is not None,
+            can_add=add is not None,
+            add_menu=targets is not None,
+            **params,
         )
-        self._kind_label = kind_label
-        icon = pmui.Avatar(
-            content=f":material/{TABS[kind][1]}:",
-            alt_text=TABS[kind][0],
-            variant="rounded",
-            size="small",
-            margin=(2, 10, 0, 0),
-            sx={"bgcolor": "action.hover", "color": "primary.main", "width": 32, "height": 32},
-        )
-        heading = [self._title, self._caption]
-        self.builds_on_button = None
-        if builds_on:
-            link = pmui.Button(
-                label=f"Builds on {builds_on}",
-                icon="subdirectory_arrow_right",
-                variant="text",
-                size="small",
-                margin=(2, 0, 0, -6),
-                sx={"textTransform": "none", "justifyContent": "flex-start", "py": 0},
-                css_classes=["answer-card-builds-on"],
-            )
-            heading.append(link)
-            if builds_on_key is not None:
-                # Only a follow-up's card has one: one always in the feed left it blank after quick view switches.
-                scroller = SettledScroll(width=0, height=0, margin=0)
-                link.on_click(lambda _event: scroller.scroll_to(builds_on_key))
-                heading.append(scroller)
-            self.builds_on_button = link
-        self.tab_buttons = pmui.RadioButtonGroup(
-            options={TABS[k][0]: k for k in tabs},
-            value=kind,
-            size="small",
-            margin=0,
-            visible=len(tabs) > 1 and not compact,
-            sx=_TABS_SX,
-            css_classes=["answer-card-tabs", "answer-card-desktop"],
-        )
-        self.tab_buttons.link(self, value="tab", bidirectional=True)
-        header = pmui.Row(
-            icon,
-            pn.Column(*heading, margin=0, sizing_mode="stretch_width", min_width=0),
-            self.tab_buttons,
-            margin=0,
-            sizing_mode="stretch_width",
-            sx={"alignItems": "flex-start", "px": 2, "pt": 1.5, "pb": 1, "gap": 1},
-            css_classes=["answer-card-header"],
-            stylesheets=[_HIDE_ON_PHONE],
-        )
-        self._body = pn.Column(
-            sizing_mode="stretch_width", margin=0, css_classes=["answer-card-body"]
-        )
-        self._views: dict[str, Viewable] = {}
-
-        # Copy and Download hand over the rows; Copy SQL the query.
-        self._clip = ClipboardText(
-            text=self._copy_text(),
-            width=0,
-            height=0,
-            margin=0,
-        )
-        self.copy_button = pmui.Button(
-            icon="content_copy",
-            label="",
-            variant="text",
-            color="default",
-            sx=_ICON_ONLY_SX,
-            description="Copy the data",
-            size="small",
-            margin=0,
-            visible=self._frame is not None and not compact,
-            css_classes=["answer-card-copy", "answer-card-desktop"],
-        )
-        copy_on_click(self.copy_button, self._clip)
-        self.download = pmui.FileDownload(
-            callback=self._csv,
-            filename=f"{filename}.csv",
-            label="",
-            icon="download",
-            variant="text",
-            color="default",
-            size="small",
-            description="Download the data as CSV",
-            margin=0,
-            visible=self._frame is not None and not compact,
-            sx=_ICON_ONLY_SX,
-            css_classes=["answer-card-download", "answer-card-desktop"],
-        )
-        self._downloader = pmui.FileDownload(
-            callback=self._csv,
-            filename=f"{filename}.csv",
-            auto=True,
-            visible=False,
-            label="Download",
-        )
-        self.more = pmui.MenuButton(
-            icon="more_vert",
-            label="",
-            variant="text",
-            size="small",
-            color="default",
-            description="More",
-            margin=0,
-            sx=_ICON_ONLY_SX,
-            css_classes=["answer-card-more"],
-        )
-        self.more.on_click(self._on_more)
-        self.refine_button = pmui.Button(
-            label="" if compact else "Refine",
-            description="Refine",
-            icon="edit_note",
-            variant="text",
-            size="small",
-            margin=0,
-            visible=refine is not None,
-            sx=_ICON_ONLY_SX if compact else _ICON_SX,
-            css_classes=["answer-card-refine"],
-        )
-        if refine is not None:
-            self.refine_button.on_click(lambda _event: refine())
-
-        self.add_button = pmui.Button(
-            label="Add to…",
-            icon="add",
-            variant="contained",
-            size="small",
-            margin=0,
-            sx=_MAIN_SX,
-            css_classes=["answer-card-add"],
-        )
-        self.add_caret = pmui.Button(
-            label="",
-            icon="arrow_drop_down",
-            variant="contained",
-            size="small",
-            margin=0,
-            description="Other dashboards and reports",
-            sx=_CARET_SX,
-            css_classes=["answer-card-add-more"],
-        )
-        self.add_button.on_click(lambda _event: self._on_add_main())
-        self.add_caret.on_click(lambda _event: self.open_menu())
-        self.add_caret.visible = targets is not None
-        self.menu = AddToMenu(self._pick)
-        main: Viewable = self.add_button
-        if on_hover is not None:
-            # Hovering the main button shows where the answer would land.
-            main = HoverArea(object=self.add_button, margin=0)
-            main.param.watch(lambda event: on_hover(event.new), "hovered")
-        self._add_group = pn.Row(
-            main,
-            self.add_caret,
-            *self.menu.parts,
-            margin=0,
-            visible=add is not None,
-            css_classes=["answer-card-add-group"],
-        )
-        self.placed_chip = pmui.Chip(
-            label="",
-            icon="check",
-            size="small",
-            color="success",
-            variant="outlined",
-            visible=False,
-            margin=(0, 0, 0, 8),
-            css_classes=["answer-card-placed"],
-        )
-        if on_placed is not None:
-            self.placed_chip.on_click(lambda _event: on_placed())
-        footer = pn.Row(
-            self._add_group,
-            self.placed_chip,
-            pn.layout.HSpacer(),
-            self.refine_button,
-            self.copy_button,
-            self.download,
-            self.more,
-            self._clip,
-            self._downloader,
-            margin=0,
-            sizing_mode="stretch_width",
-            styles={
-                "align-items": "center",
-                "padding": "8px 12px",
-                "gap": "4px",
-                "border-top": "1px solid var(--mui-palette-divider)",
-            },
-            css_classes=["answer-card-footer"],
-            stylesheets=[_HIDE_ON_PHONE],
-        )
-        self._layout = pn.Column(
-            header,
-            self._body,
-            footer,
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_CARD_CSS],
-            css_classes=["answer-card", f"answer-card-kind-{kind}", *([key] if key else [])],
-        )
-        self._show()
+        self._open_sql = open_sql
+        self._labels = labels
+        self._placed = placed or (lambda: None)
+        self._on_placed = on_placed
+        self._slot = slot or (lambda: None)
+        self._primary = primary or (lambda: None)
+        self._primary_label = primary_label or (lambda target: f"Add to {target.title}")
+        self._targets = targets or (list)
+        self._has_menu = targets is not None
+        self._add = add
+        self._refine = refine
+        self._phone = phone or (lambda: False)
+        self._filename = filename
+        self._builds_on_key = builds_on_key
+        self._add_menu: AddToMenu | None = None
+        self._busy = False
+        self.key = key
+        self._fill_tab()
         self.refresh()
-
-    def __panel__(self):
-        """Render the card."""
-        return self._layout
 
     # The data -------------------------------------------------------
 
@@ -1000,31 +609,31 @@ class AnswerCard(Viewer):
             return None
         return frame if hasattr(frame, "columns") and hasattr(frame, "itertuples") else None
 
-    def _caption_text(self, kind_label: str) -> str:
+    def _caption_text(self) -> str:
         parts = []
         if self._frame is not None:
             parts.append(_count(len(self._frame), "row"))
         if self._sources:
             parts.append(f"from {', '.join(self._sources)}")
-        if kind_label:
-            parts.append(kind_label)
+        if self._kind_label:
+            parts.append(self._kind_label)
         return " · ".join(parts)
 
-    def _copy_text(self) -> str:
-        return frame_text(self._frame, max_rows=COPY_ROWS) if self._frame is not None else ""
-
-    def _csv(self):
+    def _csv(self) -> str:
         frame = self._read()
-        return io.StringIO(frame_text(frame, ",") if frame is not None else "")
+        return frame_text(frame, ",") if frame is not None else ""
 
     def update_data(self):
         """Read the rows again, e.g. after the answer's node ran anew."""
         self._frame = self._read()
-        self._caption.object = text_typography(self._caption_text(self._kind_label)).object
-        self._clip.text = self._copy_text()
-        self._views.pop("data", None)
-        if self.tab == "data":
-            self._show()
+        update: dict[str, t.Any] = {
+            "caption": self._caption_text(),
+            "has_data": self._frame is not None,
+            "data_html": "",
+        }
+        self.param.update(update)
+        self._fill_tab()
+        self.more_items = self._more_items()
 
     # The tabs -------------------------------------------------------
 
@@ -1040,102 +649,34 @@ class AnswerCard(Viewer):
             self.tab = name
 
     @param.depends("tab", watch=True)
-    def _show(self):
+    def _fill_tab(self):
+        """Fill the Data or SQL tab the first time it is shown, so a card not opened on them carries neither."""
         tab = self.tab
-        if tab not in self._views:
-            self._views[tab] = self._build(tab)
-        self._body.objects = [self._views[tab]]
-        if self.tab_buttons.value != tab:
-            self.tab_buttons.value = tab
-
-    def _build(self, tab: str) -> Viewable:
-        if tab == "sql":
-            return self._sql_view()
-        if tab == "data" or (tab == self.kind and self._main is None):
-            if self._frame is None:
-                return text_typography(
-                    "No rows to show yet.",
-                    variant="body2",
-                    margin=(8, 16),
-                    sx={"color": "text.secondary"},
-                )
-            return pn.pane.HTML(
-                table_html(self._frame, self._labels),
-                sizing_mode="stretch_width",
-                margin=(0, 8, 4, 8),
-                stylesheets=[_TABLE_CSS],
-                css_classes=["answer-card-data"],
-            )
-        return self._main
-
-    def _sql_view(self) -> Viewable:
-        sql = self._sql or ""
-        code = pn.pane.HTML(
-            sql_html(sql),
-            sizing_mode="stretch_width",
-            margin=(4, 16, 8, 16),
-            stylesheets=[_SQL_CSS],
-            css_classes=["answer-card-sql"],
-        )
-        holder = ClipboardText(text=sql, width=0, height=0, margin=0)
-        copy = pmui.Button(
-            label="Copy SQL",
-            icon="content_copy",
-            variant="text",
-            size="small",
-            margin=0,
-            sx={"textTransform": "none"},
-            css_classes=["answer-card-copy-sql"],
-        )
-        copy_on_click(copy, holder)
-        objects: list = [copy]
-        if self._open_sql is not None:
-            editor = pmui.Button(
-                label="Open in the SQL editor",
-                icon="open_in_new",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"textTransform": "none"},
-                css_classes=["answer-card-open-sql"],
-            )
-            editor.on_click(lambda _event: self._open_sql())
-            objects.append(editor)
-        objects.append(pn.layout.HSpacer())
-        if self._ran:
-            objects.append(
-                text_typography(
-                    self._ran,
-                    variant="caption",
-                    margin=0,
-                    sx={"color": "text.secondary"},
-                    css_classes=["answer-card-ran"],
-                )
-            )
-        objects.append(holder)
-        bar = pn.Row(
-            *objects,
-            margin=(0, 12, 8, 12),
-            sizing_mode="stretch_width",
-            styles={"align-items": "center", "gap": "8px"},
-        )
-        return pn.Column(code, bar, sizing_mode="stretch_width", margin=0)
+        if tab not in self.tabs:
+            self.tab = self.kind
+            return
+        if (tab == "data" or (tab == self.kind and self.object is None)) and not self.data_html:
+            if self._frame is not None:
+                self.data_html = table_html(self._frame, self._labels)
+        elif tab == "sql" and not self.sql_html and self._sql:
+            self.param.update(sql_html=sql_html(self._sql), sql=self._sql)
 
     # The actions ----------------------------------------------------
 
     def refresh(self):
         """Say again where the answer is and what the main button adds to."""
-        placed = self._placed()
-        self.placed_chip.param.update(label=placed or "", visible=bool(placed))
         primary = self._primary()
-        label = self._primary_label(primary) if primary is not None else "Add to…"
-        if self.add_button.label != label:
-            self.add_button.label = label
-        self.more.items = self._more_items()
+        update = {
+            "placed": self._placed() or "",
+            "add_label": self._primary_label(primary) if primary is not None else "Add to…",
+            "more_items": self._more_items(),
+            "slot": self._slot() or "",
+        }
+        self.param.update({k: v for k, v in update.items() if getattr(self, k) != v})
 
-    def _more_items(self) -> list[dict]:
+    def _more_items(self) -> list[dict | None]:
         items: list[dict | None] = []
-        if self._compact or self._phone():
+        if self.compact or self._phone():
             for key in self.tabs:
                 label, icon = TABS[key]
                 items.append(
@@ -1165,17 +706,25 @@ class AnswerCard(Viewer):
             return
         if "tab" in item:
             self.show_tab(item["tab"])
-        elif item.get("do") == "copy":
-            self._clip.copy()
         elif item.get("do") == "download":
-            self._downloader.data = None
-            self._downloader.transfer(download=True)
+            self._send_download()
         elif item.get("do") == "menu":
             self.open_menu()
 
+    def _copy_text(self) -> str:
+        return frame_text(self._frame, max_rows=COPY_ROWS) if self._frame is not None else ""
+
+    def _send_download(self):
+        self._send_msg(
+            {"type": "download", "text": self._csv(), "filename": f"{self._filename}.csv"}
+        )
+
     def open_menu(self):
-        """Open the menu of everywhere the answer can go: a popup, or a bottom sheet on a phone."""
-        self.menu.offer(self._targets(), self.title, phone=self._phone())
+        """Open the menu of everywhere the answer can go: a popup above the button, or a bottom sheet on a phone."""
+        if self._add_menu is None:
+            self._add_menu = AddToMenu(self._pick)
+            self.menu = self._add_menu.__panel__()
+        self._add_menu.offer(self._targets(), self.title, phone=self._phone())
 
     def _on_add_main(self):
         primary = self._primary()
@@ -1185,14 +734,15 @@ class AnswerCard(Viewer):
             self._pick(primary)
 
     def _pick(self, target: AddTarget):
-        if self._add is None:
+        if self._add is None or self._busy:
             return
 
         # The add changes the page and the editor, and so does clearing the
         # button: from an unlocked task those changes could reach the page
-        # after later locked ones, the cleared button before the set one.
+        # after later locked ones, the cleared state before the set one.
         doc = pn.state.curdoc
-        self.add_button.loading = True
+        self._busy = True
+        self.adding = True
 
         async def add():
             try:
@@ -1200,13 +750,56 @@ class AnswerCard(Viewer):
                 if hasattr(result, "__await__"):
                     await result
             finally:
-                self.add_button.loading = False
+                self._busy = False
+                self.adding = False
                 self.refresh()
 
         async def run():
             await run_locked(doc, add())
 
         pn.state.execute(run)
+
+    def _scroll_to_builds_on(self):
+        if self._builds_on_key is None:
+            return
+        if self.scroller is None:
+            self.scroller = SettledScroll(width=0, height=0, margin=0)
+        self.scroller.scroll_to(self._builds_on_key)
+
+    def _handle_msg(self, msg: t.Any):
+        if not isinstance(msg, dict):
+            return
+        # Only what the card offers runs, whatever the browser sends: the gates read
+        # server-side state, never the params the browser can write.
+        kind = msg.get("type")
+        if kind == "add" and self._add is not None and not self._busy:
+            self._on_add_main()
+        elif kind == "menu" and self._add is not None and self._has_menu:
+            self.open_menu()
+        elif kind == "placed" and self._on_placed is not None and self._placed():
+            self._on_placed()
+        elif kind == "refine" and self._refine is not None:
+            self._refine()
+        elif kind == "open_sql" and self._open_sql is not None:
+            self._open_sql()
+        elif kind == "builds_on" and self._builds_on_key is not None:
+            self._scroll_to_builds_on()
+        elif kind == "copy":
+            # Answered even without rows, so the page's pending clipboard write ends.
+            self._send_msg(
+                {"type": "copy", "text": self._copy_text() if self._frame is not None else None}
+            )
+        elif kind == "download" and self._frame is not None:
+            self._send_download()
+        elif kind == "more":
+            index = msg.get("index")
+            items = self._more_items()
+            if isinstance(index, int) and 0 <= index < len(items):
+                item = items[index]
+                if isinstance(item, dict) and item.get("do") == "menu":
+                    self.open_menu()
+                else:
+                    self._on_more(item)
 
 
 def card_time(timestamp: float | None) -> str:

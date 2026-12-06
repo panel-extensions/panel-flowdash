@@ -35,7 +35,6 @@ with their answers rebuilt live.
 from __future__ import annotations
 
 import hashlib
-import html
 import json
 import logging
 import re
@@ -46,6 +45,7 @@ from functools import partial
 import panel as pn
 import panel_material_ui as pmui
 import param
+from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
 from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, RunState, events as ev
 
@@ -193,12 +193,46 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
 
 
 _SLOT_CSS = """
-.slot {
+.explore-drop-slot {
+  margin: 8px 16px;
   border: 2px dashed var(--mui-palette-primary-main); border-radius: 12px; padding: 14px 18px;
   color: var(--mui-palette-text-secondary); font-size: 0.8125rem;
 }
-.slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
+.explore-drop-slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
 """
+
+
+class DropSlot(JSComponent):
+    """The dashed slot below the tiles that shows where an answer lands while its Add to this dashboard is hovered.
+
+    The answer card announces the hover in the browser (see ``answer_card.jsx``),
+    so showing and hiding the slot never asks the server. It renders nothing
+    until then.
+    """
+
+    _esm = """
+    export function render({el, model}) {
+      const show = (event) => {
+        el.replaceChildren()
+        const {text, show} = event.detail || {}
+        if (!show || !text) { return }
+        const slot = document.createElement("div")
+        slot.className = "explore-drop-slot"
+        const what = document.createElement("div")
+        what.className = "what"
+        what.textContent = `+ ${text} goes here`
+        const why = document.createElement("div")
+        why.className = "why"
+        why.textContent = "Add to this dashboard puts it below the tiles."
+        slot.append(what, why)
+        el.append(slot)
+      }
+      window.addEventListener("fd-answer-slot", show)
+      model.on("remove", () => window.removeEventListener("fd-answer-slot", show))
+    }
+    """
+
+    _stylesheets: t.ClassVar[list[str]] = [_SLOT_CSS]
 
 
 def _card_key(answer: tuple[str, str]) -> str:
@@ -307,7 +341,7 @@ class ExploreFeed(Viewer):
         self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
-        self._slot: pn.pane.HTML | None = None
+        self._slot: DropSlot | None = None
         self._dock_bar: pmui.Row | None = None
         self._dock_title = None
         self.runner = None
@@ -425,6 +459,10 @@ class ExploreFeed(Viewer):
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
+        # The editor rebuilds its workspace when its mode changes, dropping the slot below the tiles.
+        area = getattr(editor, "_workspace_area", None)
+        if area is not None:
+            area.param.watch(lambda _event: self._place_slot(), "objects")
 
     def _on_dashboard(self, *_events):
         self._first = None
@@ -711,6 +749,7 @@ class ExploreFeed(Viewer):
     @param.depends("docked", watch=True)
     def _on_docked(self):
         self._frame_chat()
+        self._place_slot()
         # The cards rendered for the other placement show or leave out the dashboard's
         # views, so they are rendered anew, now or once the feed is shown.
         if self.shown:
@@ -1136,6 +1175,7 @@ class ExploreFeed(Viewer):
         finally:
             self._refreshing = False
             self._last_target = _UNSET
+        self._place_slot()
         self._refresh_chat_bar()
 
     # ------------------------------------------------------------------
@@ -1255,8 +1295,8 @@ class ExploreFeed(Viewer):
             builds_on_key=builds_on[1] if builds_on else None,
             placed=partial(self._placed_label, answer),
             on_placed=partial(self._open_placed, answer),
-            on_hover=(
-                partial(self._show_slot, answer, title)
+            slot=(
+                partial(self._slot_text, answer, title)
                 if self.docked and not self._in_chat()
                 else None
             ),
@@ -1380,34 +1420,31 @@ class ExploreFeed(Viewer):
         where = "in this report" if self.editor.is_report else "on this dashboard"
         return f"Already {where}" if record.already else where[:1].upper() + where[1:]
 
-    def _show_slot(self, answer: tuple[str, str], title: str, hovered: bool):
-        """Show, while Add to this dashboard is hovered, a dashed slot below the tiles where the answer lands."""
+    def _wants_slot(self) -> bool:
+        """Whether the slot belongs below the tiles: docked beside a dashboard's workspace."""
+        return self.docked and self.editor.surface == "workspace" and not self._in_chat()
+
+    def _slot_text(self, answer: tuple[str, str], title: str) -> str | None:
+        """Return what the slot below the tiles says while Add to this dashboard is hovered, or None for no slot."""
+        if not self._wants_slot() or self._primary_target(answer) is None:
+            return None
+        return title
+
+    def _place_slot(self):
+        """Keep the slot below the tiles while docked beside the workspace, empty until a card's main button is hovered."""
         area = getattr(self.editor, "_workspace_area", None)
         if area is None:
             return
+        if not self._wants_slot():
+            if self._slot is not None and self._slot in area.objects:
+                area.remove(self._slot)
+            return
         if self._slot is None:
-            self._slot = pn.pane.HTML(
-                "",
-                sizing_mode="stretch_width",
-                margin=(8, 16),
-                stylesheets=[_SLOT_CSS],
-                css_classes=["explore-drop-slot"],
+            self._slot = DropSlot(
+                sizing_mode="stretch_width", margin=0, css_classes=["explore-drop-zone"]
             )
-        show = (
-            hovered
-            and self.docked
-            and self.editor.surface == "workspace"
-            and self._primary_target(answer) is not None
-        )
-        if show:
-            self._slot.object = (
-                f'<div class="slot"><div class="what">+ {html.escape(title)} goes here</div>'
-                '<div class="why">Add to this dashboard puts it below the tiles.</div></div>'
-            )
-            if self._slot not in area.objects:
-                area.append(self._slot)
-        elif self._slot in area.objects:
-            area.remove(self._slot)
+        if self._slot not in area.objects:
+            area.append(self._slot)
 
     def _open_placed(self, answer: tuple[str, str]):
         """Show the answer where it was added: its tile beside the feed, or the dashboard it went to."""

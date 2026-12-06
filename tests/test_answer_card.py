@@ -134,14 +134,14 @@ async def _asked(store, monkeypatch, calls=CHART_CALLS, kind=CHAT_KIND, question
 async def test_a_chart_answers_card(store, monkeypatch):
     _app, feed, card, _run = await _asked(store, monkeypatch)
     assert card.title == "New capacity by year online"
-    assert card._caption.object == "13 rows · from turbines · line chart"
+    assert card.caption == "13 rows · from turbines · line chart"
     assert card.tabs == ["chart", "data", "sql"] and card.tab == "chart"
     assert find_sql(feed._exploration().editor, ["capacity_chart", "capacity_by_year"]) == (
         SQL,
         "capacity_by_year",
     )
     card.show_tab("sql")
-    assert card.tab == "sql" and "GROUP" in card._body.objects[0].objects[0].object
+    assert card.tab == "sql" and "GROUP" in card.sql_html
     card.show_tab("number")
     assert card.tab == "chart"
     card.show_tab("nonsense")
@@ -149,7 +149,7 @@ async def test_a_chart_answers_card(store, monkeypatch):
     # No header actions on an answer's cell: the card has its own.
     (artifact,) = [a for a in feed.state.artifacts if a.artifact_id.startswith("explore:")]
     assert feed._placement_in(CHAT_KIND, artifact) is None
-    assert card.add_button.label == "Add to…" and card.add_caret.visible
+    assert card.add_label == "Add to…" and card.add_menu
 
 
 async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, monkeypatch):
@@ -158,7 +158,7 @@ async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, mon
     )
     assert card.kind == "data" and card.tabs == ["data", "sql"]
     assert card.title == "Turbines since 2010 by year"
-    assert "<div>Year online</div>" in card._body.objects[0].object
+    assert "<div>Year online</div>" in card.data_html
 
 
 async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(store, monkeypatch):
@@ -176,15 +176,15 @@ async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(stor
     stored = store._load_any(fleet.asset_id)
     assert "capacity_chart" in [i.instance_id for i in stored.items]
     card.refresh()
-    assert card.placed_chip.label == "On Fleet Overview" and card.placed_chip.visible
-    assert card.add_button.label == "Add to Fleet Overview"
+    assert card.placed == "On Fleet Overview"
+    assert card.add_label == "Add to Fleet Overview"
     assert feed.snackbar.paper.visible
     assert "Added “New capacity by year online” to Fleet Overview" in feed.snackbar.text.object
 
     feed.snackbar._on_undo()
     assert store._load_any(fleet.asset_id).items == []
     card.refresh()
-    assert not card.placed_chip.visible
+    assert not card.placed
 
 
 async def test_a_new_dashboard_from_the_card_is_named_after_it_and_undo_deletes_it(
@@ -233,8 +233,8 @@ async def test_refine_puts_the_card_in_the_composer(store, monkeypatch):
 async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch):
     other = store.create_asset("alice", "Turbine health")
     app, feed, card, run = await _asked(store, monkeypatch, kind="dashboard")
-    assert card.add_button.label == "Add to this dashboard" and card.add_caret.visible
-    assert not card.placed_chip.visible
+    assert card.add_label == "Add to this dashboard" and card.add_menu
+    assert not card.placed
     targets = feed._add_targets()
     assert [t.title for t in targets] == ["Turbine health"]
     await feed._add_answer((run, "capacity_chart"), targets[0])
@@ -242,7 +242,7 @@ async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch
     # The open dashboard is unchanged, and the card says where the answer went.
     assert "capacity_chart" not in [i["instance_id"] for i in app._editor._tile_items]
     card.refresh()
-    assert card.placed_chip.label == "On Turbine health"
+    assert card.placed == "On Turbine health"
     feed.snackbar._on_undo()
     assert store._load_any(other.asset_id).items == []
 
@@ -253,9 +253,51 @@ def test_add_to_picks_the_clicked_target_among_same_titled_ones():
     mine = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     theirs = AddTarget("b", "dashboard", "Fleet Overview", "bob · you can edit")
     menu.offer([mine, theirs], "Capacity")
-    (recent,) = [o for o in menu._lists.objects if "fd-add-to-recent-dashboards" in o.css_classes]
-    recent._process_click(None, 1, recent.items[1])
+    picker = menu.picker
+    assert [i["group"] for i in picker.items] == ["New", "New", *["Recent dashboards"] * 2]
+    picker._handle_msg({"type": "pick", "offer": picker.offer, "index": 3})
     assert picked == [theirs]
+    assert not picker.open
+
+
+def test_add_to_lists_new_first_and_groups_reports_apart():
+    menu = AddToMenu(lambda target: None)
+    menu.offer(
+        [
+            AddTarget("a", "dashboard", "Fleet Overview", "Yours", last_used=True),
+            AddTarget("r", REPORT_KIND, "Board deck", "Yours"),
+        ],
+        "Capacity",
+        phone=True,
+    )
+    picker = menu.picker
+    assert picker.open and picker.phone
+    assert [(i["title"], i["group"], i["new"]) for i in picker.items] == [
+        ("New dashboard", "New", True),
+        ("New report", "New", True),
+        ("Fleet Overview", "Recent dashboards", False),
+        ("Board deck", "Recent reports", False),
+    ]
+    assert picker.items[0]["detail"] == "Named “Capacity”"
+    assert picker.items[2]["primary"] and picker.items[3]["icon"] == "article"
+
+
+def test_add_to_ignores_a_pick_from_an_earlier_opening_or_out_of_range():
+    picked = []
+    menu = AddToMenu(picked.append)
+    menu.offer([AddTarget("a", "dashboard", "Fleet Overview")], "Capacity")
+    stale = menu.picker.offer
+    menu.offer([AddTarget("b", "dashboard", "Turbine health")], "Capacity")
+    menu.picker._handle_msg({"type": "pick", "offer": stale, "index": 2})
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 7})
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": "2"})
+    menu.picker._handle_msg("pick")
+    # Items the page grew past what was offered.
+    menu.picker.items = [*menu.picker.items, *menu.picker.items]
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 5})
+    assert picked == []
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 0})
+    assert picked == [AddTarget(None, "dashboard", "New dashboard", "Named “Capacity”")]
 
 
 def test_the_data_tab_reads_the_first_dataframe_output_not_the_first_output():
@@ -289,16 +331,173 @@ async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
 
     card = AnswerCard(title="Capacity", kind="data", main=None, add=add)
     card._pick(AddTarget("a", "dashboard", "Fleet Overview", "Yours"))
-    assert card.add_button.loading
+    assert card.adding
 
     await asyncio.wait_for(started.wait(), 5)
-    assert card.add_button.loading
+    assert card.adding
     finish.set()
     for _ in range(50):
-        if not card.add_button.loading:
+        if not card.adding:
             break
         await asyncio.sleep(0.01)
-    assert not card.add_button.loading
+    assert not card.adding
+
+
+def _card(**params):
+    import panel as pn
+
+    from panel_flowdash.ui.answer_card import AnswerCard
+
+    frame = pd.DataFrame({"year_online": [2010, 2011], "new_capacity_mw": [5214.5, 6810.2]})
+    return AnswerCard(
+        title="Capacity",
+        kind="chart",
+        main=pn.pane.HTML("chart"),
+        data=lambda: frame,
+        sql="SELECT 1",
+        filename="capacity",
+        **params,
+    )
+
+
+def test_the_data_and_sql_tabs_are_filled_when_first_shown():
+    card = _card()
+    assert card.tabs == ["chart", "data", "sql"] and card.has_data
+    assert card.data_html == "" and card.sql_html == "" and card.sql == ""
+    card.show_tab("data")
+    assert "<div>Year online</div>" in card.data_html and card.sql_html == ""
+    card.tab = "sql"
+    assert "SELECT" in card.sql_html and card.sql == "SELECT 1"
+
+
+def test_copy_and_download_send_the_rows_when_asked(monkeypatch):
+    card = _card()
+    sent = []
+    monkeypatch.setattr(card, "_send_msg", sent.append)
+    card._handle_msg({"type": "copy"})
+    card._handle_msg({"type": "download"})
+    (copied, downloaded) = sent
+    assert copied == {
+        "type": "copy",
+        "text": "year_online\tnew_capacity_mw\n2010\t5214.5\n2011\t6810.2\n",
+    }
+    assert downloaded["type"] == "download" and downloaded["filename"] == "capacity.csv"
+    assert downloaded["text"].startswith("year_online,new_capacity_mw\n")
+
+
+def test_the_card_only_runs_the_actions_it_offers():
+    calls = []
+    card = _card(refine=lambda: calls.append("refine"))
+    for msg in ({"type": "add"}, {"type": "menu"}, {"type": "placed"}, {"type": "open_sql"},
+                {"type": "builds_on"}, {"type": "more", "index": 99}, "add"):  # fmt: skip
+        card._handle_msg(msg)
+    assert calls == [] and card.menu is None and card.scroller is None
+    card._handle_msg({"type": "refine"})
+    assert calls == ["refine"]
+
+
+def test_the_card_gates_its_actions_on_what_the_browser_cannot_write():
+    card = _card()
+    card.param.update(can_add=True, add_menu=True, adding=False, placed="On X", builds_on="Y")
+    for msg in ({"type": "add"}, {"type": "menu"}, {"type": "builds_on"}):
+        card._handle_msg(msg)
+    assert card.menu is None and card.scroller is None
+
+
+async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_adding():
+    import asyncio
+
+    target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
+    started = []
+    release = asyncio.Event()
+
+    async def add(target):
+        started.append(target)
+        await release.wait()
+
+    card = _card(primary=lambda: target, add=add)
+    card._handle_msg({"type": "add"})
+    await asyncio.sleep(0.01)
+    card.adding = False
+    card._handle_msg({"type": "add"})
+    await asyncio.sleep(0.01)
+    assert started == [target]
+    release.set()
+    for _ in range(100):
+        if not card._busy:
+            break
+        await asyncio.sleep(0.01)
+    assert not card._busy
+
+
+def test_copy_is_answered_even_without_rows(monkeypatch):
+    card = _card()
+    card._frame = None
+    sent = []
+    monkeypatch.setattr(card, "_send_msg", sent.append)
+    card._handle_msg({"type": "copy"})
+    assert sent == [{"type": "copy", "text": None}]
+
+
+def test_add_to_is_made_when_first_opened_and_opens_from_the_split_button():
+    target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
+    card = _card(targets=lambda: [target], add=lambda target: None)
+    assert card.menu is None and card.add_menu
+    card._handle_msg({"type": "menu"})
+    assert card.menu is card._add_menu.picker
+    assert card._add_menu.picker.open
+    assert card._add_menu.shown[-1] == target
+
+
+async def test_a_docked_cards_slot_names_it_and_is_placed_below_the_tiles(store, monkeypatch):
+    app, feed, card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    feed.docked = True
+    feed.sync()
+    (card,) = feed._cards.values()
+    assert card.slot == "New capacity by year online"
+    assert feed._slot in app._editor._workspace_area.objects
+
+
+async def test_the_docked_slot_stays_below_the_tiles_when_the_workspace_is_rebuilt(
+    store, monkeypatch
+):
+    app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    feed.docked = True
+    feed.sync()
+    editor = app._editor
+    editor.preview = not editor.preview
+    editor.preview = not editor.preview
+    assert feed._slot in editor._workspace_area.objects
+    feed.docked = False
+    assert feed._slot not in editor._workspace_area.objects
+
+
+async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypatch):
+    app, feed, _card, _run = await _asked(store, monkeypatch, kind="dashboard")
+    feed.docked = True
+    feed.sync()
+    app._editor.surface = "report"
+    feed.refresh()
+    (card,) = feed._cards.values()
+    assert card.slot == ""
+    assert feed._slot not in app._editor._workspace_area.objects
+
+
+def test_the_card_bundle_was_compiled_from_the_current_source():
+    import hashlib
+    from pathlib import Path
+
+    from panel_flowdash.ui.answer_card import AnswerCard
+
+    first = AnswerCard._bundle.read_text(encoding="utf-8").partition("\n")[0]
+    source = (
+        (Path(AnswerCard._bundle).parent / AnswerCard._esm).read_bytes().replace(b"\r\n", b"\n")
+    )
+    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
+        "Recompile with `python scripts/compile_components.py`"
+    )
+    bundle = AnswerCard._bundle.read_text(encoding="utf-8")
+    assert len(bundle) < 40_000 and "createTheme" not in bundle
 
 
 async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_lock(
@@ -328,12 +527,12 @@ async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_l
     target = next(t for t in feed._add_targets() if t.title == "Fleet Overview")
     with set_curdoc(doc):
         card._pick(target)
-    assert card.add_button.loading
+    assert card.adding
     for _ in range(200):
-        if not card.add_button.loading:
+        if not card.adding:
             break
         await asyncio.sleep(0.01)
-    assert not card.add_button.loading
+    assert not card.adding
 
     assert "capacity_chart" in [i.instance_id for i in store._load_any(fleet.asset_id).items]
     assert ("save_asset", True) in seen and ("show", True) in seen
