@@ -200,7 +200,7 @@ def test_the_dragged_split_survives_switching_nodes_and_collapsing(page):
     editor.open_code_panel(other, "expr")
     wait_until(lambda: editor.code_panel.instance_id == other, timeout=15000)
     expect(page.locator(".fd-code-panel-header")).to_contain_text(
-        editor._node_name(other), timeout=15000
+        editor.node_name(other), timeout=15000
     )
     wait_until(lambda: abs(code.bounding_box()["width"] - dragged) <= 2, timeout=15000)
     page.locator(".fd-code-collapse").click()

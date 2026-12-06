@@ -251,11 +251,11 @@ class TestTiles:
 
     def test_arranging_keeps_plumbing_hidden_and_puts_shown_plumbing_last(self, ops):
         _build(ops)
-        ops.arrange_layout()
+        ops.arrange_tiles()
         hidden = {t["instance_id"] for t in _tiles(ops.editor) if t.get("visible") is False}
         assert hidden == {"source", "combined"}
         ops.place_tile("source", visible=True)
-        ops.arrange_layout()
+        ops.arrange_tiles()
         shown = [t["instance_id"] for t in _tiles(ops.editor) if t.get("visible", True)]
         assert shown[-1] == "source"
 
@@ -362,7 +362,7 @@ class TestTiles:
             {**e, "framed": False} if e["instance_id"] == "kpi" else e for e in editor.layout
         ]
         editor._set_tile_layout(layout, {})
-        ops.arrange_layout()
+        ops.arrange_tiles()
         (entry,) = [e for e in editor.layout if e["instance_id"] == "kpi"]
         assert entry["framed"] is False
 
@@ -379,12 +379,12 @@ class TestTiles:
             }
         assert "rows" in after
 
-    def test_arrange_layout_rearranges_every_tile_in_one_edit(self, ops):
+    def test_arrange_tiles_rearranges_every_tile_in_one_edit(self, ops):
         _build(ops, GRAPH[:3])
         ops.place_tile("kpi", width=30, height=200, index=2)
         editor = ops.editor
         editor.end_turn()
-        ops.arrange_layout()
+        ops.arrange_tiles()
         assert editor.turns[-1].summary == "Arranged the tile layout."
         assert [t["instance_id"] for t in _tiles(editor)] == ["kpi", "trend", "source"]
         # The KPI keeps the width it was given and the chart fills the rest of its row.
@@ -393,12 +393,12 @@ class TestTiles:
         # Without the sizes given, the KPI gets its 3 columns again.
         assert [t["width"] for t in _tiles(editor)[:2]] == [25, 75]
 
-    def test_arrange_layout_drops_band_layouts(self, ops):
+    def test_arrange_tiles_drops_band_layouts(self, ops):
         _build(ops, GRAPH[:3])
         editor = ops.editor
         editor.mode = "dashboard"
         editor._tile_grid.responsive_layouts = {"xs": [{"index": 0, "width": 100}]}
-        ops.arrange_layout()
+        ops.arrange_tiles()
         assert editor._grid_config()["responsive_layouts"] == {}
 
     def test_removing_a_tile_closes_the_gap(self, ops):
@@ -497,8 +497,9 @@ class TestTools:
         names = set(dashboard_toolset().tools)
         assert {"arrange_canvas", "arrange_tiles"} <= names
         assert set(dashboard_toolset(["arrange_tiles"]).tools) == {"arrange_tiles"}
-        # The former name still selects the tool.
-        assert set(dashboard_toolset(["arrange_layout"]).tools) == {"arrange_tiles"}
+        # The former name still selects the tool until 0.2.0.
+        with pytest.warns(DeprecationWarning, match="'arrange_layout' dashboard tool.*0\\.2\\.0"):
+            assert set(dashboard_toolset(["arrange_layout"]).tools) == {"arrange_tiles"}
 
     async def test_an_agent_builds_a_laid_out_dashboard(self, ops):
         runner = _runner(ops, *GRAPH, ("arrange_canvas", {}), ("arrange_tiles", {}))
@@ -534,7 +535,8 @@ class TestHistory:
         history = editor.edit_history
         history.flush()
         before = (len(history.versions), _positions(editor), _tiles(editor))
-        getattr(ops, op)()
+        # The editor records a tile arrangement as its arrange_layout op.
+        getattr(ops, "arrange_tiles" if op == "arrange_layout" else op)()
         history.flush()
         assert len(history.versions) == before[0] + 1
         assert history.versions[-1].metadata["op"] == op

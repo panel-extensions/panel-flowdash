@@ -269,7 +269,11 @@ class TestRoutes:
     async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
         app = _home_app(store, monkeypatch)
         location.pathname = path
-        await app._load_page_layout()
+        if path == "/dashboards":
+            with pytest.warns(FutureWarning, match=r"/dashboards route.*0\.2\.0.*/browse"):
+                await app._load_page_layout()
+        else:
+            await app._load_page_layout()
         assert app._launcher is not None and app._home_page is None
         assert app._on_launcher()
 

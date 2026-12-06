@@ -129,6 +129,14 @@ def module_cleanup():
 
 
 @pytest.fixture(autouse=True)
+def deprecations_warn_again():
+    """Let each test see the deprecation warnings that warn only once per process."""
+    from panel_flowdash import _deprecated
+
+    _deprecated.reset_warnings()
+
+
+@pytest.fixture(autouse=True)
 def server_cleanup():
     """Clean up server state after each test."""
     try:

@@ -604,7 +604,7 @@ class UsageLedger:
                 data = self._read()
                 people = data.setdefault("people", {})
                 known = people.get(user)
-                # The person's preferences, e.g. which Home page they last chose, stay.
+                # The person's preferences, e.g. whether they keep the rail open, stay.
                 people[user] = {
                     **(known if isinstance(known, dict) else {}),
                     "last_seen": (when or dt.datetime.now(dt.UTC)).isoformat(timespec="seconds"),
@@ -615,7 +615,7 @@ class UsageLedger:
             logger.warning("Could not record a visit: %s", exc)
 
     def preference(self, user: str, key: str, default: t.Any = None) -> t.Any:
-        """Return what *user* last chose for *key*, e.g. ``"home"``, else *default*."""
+        """Return what *user* last chose for *key*, e.g. ``"rail"``, else *default*."""
         person = self.people().get(user)
         preferences = person.get("preferences") if isinstance(person, dict) else None
         if not isinstance(preferences, dict):

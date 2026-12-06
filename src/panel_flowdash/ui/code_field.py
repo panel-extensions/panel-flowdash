@@ -554,8 +554,6 @@ class CodeField(CompositeWidget):
             },
             css_classes=["fd-code-expand", "fd-code-edit"],
         )
-        # Alias kept for existing callers and tests.
-        self.expand_button = self.edit_button
         self._large = self._make_editor(_EXPANDED_HEIGHT, ["fd-code-field-large"])
         self._ace = AceFocus(focus_class="fd-code-field-large")
         done = pmui.Button(label="Done", variant="text")

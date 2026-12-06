@@ -46,7 +46,7 @@ def test_a_chat_shows_under_chats_and_on_browse(page):
         chats=True,
     )
     page.set_viewport_size({"width": 1280, "height": 800})
-    serve_component(page, routes, suffix="/dashboards")
+    serve_component(page, routes, suffix="/browse")
 
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()

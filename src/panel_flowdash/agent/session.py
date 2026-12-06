@@ -359,8 +359,6 @@ class AgentSession:
             ops=self.ops,
         )
 
-    _approval_policy = approval_policy
-
     def _mcp_toolsets(self, surface: str) -> list:
         """Build resilient MCP toolsets for *surface* using current config and dynamic auth."""
         from pathlib import Path
