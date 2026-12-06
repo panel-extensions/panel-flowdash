@@ -149,6 +149,10 @@ class ProjectSection:
     wizard (a ``panel_flowdash.admin.wizard.WizardStep`` or a ``SettingsForm``);
     a ``"Data"`` section's step takes the place of the wizard's Data step,
     any other comes after People. The wizard writes nothing until its Review.
+    ``schema``, if given, describes the section's YAML data as JSON Schema,
+    each property with a ``description`` and, where it has one, its
+    ``default``; the generated Project File Schema reference is made from it.
+    The loader still does the checking.
     """
 
     name: str
@@ -160,6 +164,7 @@ class ProjectSection:
     settings_view: SettingsView | None = None
     group: str = "Extensions"
     wizard_view: WizardView | None = None
+    schema: Mapping[str, Any] | None = None
 
     @property
     def label(self) -> str:

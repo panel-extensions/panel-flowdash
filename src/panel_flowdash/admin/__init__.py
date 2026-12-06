@@ -7,7 +7,14 @@ wizard (``/admin/setup``) walks a first admin through them.
 
 from panel_flowdash.admin.access import admin_path, admin_token, is_admin
 from panel_flowdash.admin.ai import AI, AISettings
-from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app, settings_loader
+from panel_flowdash.admin.form import (
+    Group,
+    Setting,
+    SettingsForm,
+    current_app,
+    settings_loader,
+    settings_schema,
+)
 from panel_flowdash.admin.mcp import MCP, MCPSettings
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage, admin_sections
 from panel_flowdash.admin.permission_editor import (
@@ -49,4 +56,5 @@ __all__ = [
     "parse_name_list",
     "project_overrides",
     "settings_loader",
+    "settings_schema",
 ]

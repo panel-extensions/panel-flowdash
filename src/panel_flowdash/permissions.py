@@ -56,6 +56,86 @@ AUTH_FIELDS = ("default_allow", "admin_groups")
 
 _RULE_KEYS = ("tool", "when", "enabled")
 
+_NAMES = {"type": "array", "items": {"type": "string"}}
+
+#: The ``permissions`` section as JSON Schema, for ``ProjectSection.schema``.
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "default_allow": {
+            "type": "boolean",
+            "description": (
+                "Whether dashboards nobody shared are open to everyone; applies when the "
+                "app's `auth_config` does not set it."
+            ),
+        },
+        "admin_groups": {
+            **_NAMES,
+            "description": (
+                "Groups whose members administer the app; applies when the app's "
+                "`auth_config` does not set them."
+            ),
+        },
+        "people": {
+            "type": "object",
+            "description": "Settings per user name.",
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "groups": {
+                        **_NAMES,
+                        "description": "Groups added to the ones from code and sign-in.",
+                    },
+                    "assistant": {
+                        "type": "boolean",
+                        "description": "`false` takes the assistant away from this person.",
+                    },
+                },
+            },
+        },
+        "assistant_groups": {
+            **_NAMES,
+            "description": "Who gets the assistant, unless the app sets `agent_authorize`.",
+        },
+        "sensitive_components": {
+            **_NAMES,
+            "description": (
+                "Component ids or patterns the agent may only add with approval, added to "
+                "`agent_sensitive_components`."
+            ),
+        },
+        "approval_rules": {
+            "type": "array",
+            "description": "Tool calls that need approval, added to `agent_approval_rules`.",
+            "items": {
+                "type": "object",
+                "required": ["tool"],
+                "additionalProperties": False,
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "description": "A tool name, or a pattern such as `delete_*`.",
+                    },
+                    "when": {
+                        "type": "object",
+                        "description": (
+                            "Argument values that need approval; text may use `*` wildcards. "
+                            "Without it every call does."
+                        ),
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "`false` turns the tool off instead.",
+                    },
+                },
+            },
+        },
+    },
+}
+
 
 def _names(value: t.Any) -> bool:
     return isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
