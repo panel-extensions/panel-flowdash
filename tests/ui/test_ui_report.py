@@ -92,6 +92,33 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
     assert errors == []
 
 
+def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
+    # Muuri keeps every grid in a module-level registry until it is destroyed, and the
+    # grid holds every tile's view, so a grid left behind leaks the whole dashboard.
+    editor = _editor(report=False)
+    serve_component(page, editor)
+    expect(page.get_by_text("40 MW")).to_be_visible()
+
+    for _ in range(3):
+        page.locator(".muuri-grid").evaluate_all(
+            "(els) => { window.__fdGrids = (window.__fdGrids || []).concat(els) }"
+        )
+        page.get_by_role("button", name="Report", exact=True).click()
+        expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+        page.get_by_role("button", name="Dashboard", exact=True).click()
+        expect(_report(page)).to_have_count(0)
+        expect(page.get_by_text("40 MW")).to_be_visible()
+
+    def released():
+        return page.evaluate(
+            """() => window.__fdGrids.filter((el) => !el.isConnected)
+                .every((el) => !el.classList.contains('muuri'))"""
+        )
+
+    assert page.evaluate("() => window.__fdGrids.some((el) => !el.isConnected)")
+    wait_until(released, page)
+
+
 def test_live_values_follow_a_control(page):
     editor = _editor()
     serve_component(page, editor)

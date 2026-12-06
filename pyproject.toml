@@ -70,8 +70,9 @@ dependencies = [
     # collapse_threshold, which the Split tab's collapse buttons rely on, arrived in 0.4.0.
     "panel-splitjs >=0.4.0",
     # TileGrid.selected, preview_band and show_breakpoint_toolbar arrived in 0.6.0b0;
-    # 0.6.0b1 adds the --tile-padding variable and clears edit-only state after editing.
-    "panel-tiles >=0.6.0",
+    # 0.6.0b1 adds the --tile-padding variable and clears edit-only state after editing;
+    # 0.6.1rc0 destroys a grid's Muuri instance when it is removed, so it no longer leaks its tiles.
+    "panel-tiles >=0.6.1rc0",
     # Parameter.metadata, read for output port declarations, arrived in 2.3; 2.5 carries
     # failures along edges (ReactiveError, rx error_mode, bind process_failures), batches
     # cascading watchers, disposes rx expressions and drops a replaced reference's watchers.
