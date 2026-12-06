@@ -21,6 +21,7 @@ from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
 from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.form import SettingsForm, using_app
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
+from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
 from panel_flowdash.ui.text import alert_pane, escape_markdown
@@ -89,11 +90,12 @@ _SAVED_ICON = (
 def admin_sections() -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
-    Assets and Audit, which work on the asset store and the audit log
-    rather than the project file, are listed with them.
+    Assets, Audit and Sources, which work on the asset store, the audit log
+    and the app's source registry rather than the project file, are listed
+    with them.
     """
     registered = [s for s in sections().values() if s.settings_view is not None]
-    registered.extend([ASSETS, AUDIT])
+    registered.extend([ASSETS, AUDIT, SOURCES])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
         (s for s in registered if s.name not in BUILTIN_SECTIONS),
@@ -130,6 +132,8 @@ class AdminPage(Viewer):
         self._on_select = on_select
         self._on_saved = on_saved
         hidden = app._hidden_admin_sections() if hasattr(app, "_hidden_admin_sections") else set()
+        if getattr(app, "source_registry", None) is None:
+            hidden = {*hidden, SOURCES.name}
         self._sections = {s.name: s for s in admin_sections() if s.name not in hidden}
         self._views: dict[str, t.Any] = {}
         self._saved: set[str] = set()
