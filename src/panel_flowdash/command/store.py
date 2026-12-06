@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import argparse
 import sys
+import typing as t
 from pathlib import Path
 
 from panel_flowdash.ai import USAGE_FILE
-from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME, AssetStore
+from panel_flowdash.asset_store import (
+    DEFAULT_DB_NAME,
+    LEGACY_DB_NAME,
+    AssetStore,
+    AssetStoreError,
+)
 from panel_flowdash.audit import AUDIT_FILE
 from panel_flowdash.database import DATABASE_ENV, database_config
 from panel_flowdash.project import ProjectError, find_project, load_project
@@ -69,7 +75,7 @@ def add_parser(subs) -> None:
     parser.set_defaults(invoke=lambda _args: parser.print_help())
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> t.NoReturn:
     print(f"ERROR: {message}", file=sys.stderr)  # noqa: T201
     raise SystemExit(1)
 
@@ -112,6 +118,8 @@ def _migrate(args: argparse.Namespace) -> None:
 
     try:
         db = database(config.url, args.prefix or config.prefix)
+    except AssetStoreError as exc:
+        _fail(str(exc))
     except Exception as exc:
         _fail(f"Could not open the database: {exc}")
     print(f"Copying into {db}")  # noqa: T201

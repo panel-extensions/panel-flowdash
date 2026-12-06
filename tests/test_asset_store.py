@@ -114,6 +114,16 @@ class TestDashboardStoreBasic:
     async def test_load_nonexistent_returns_none(self, store):
         assert store.load_asset("user1", "does_not_exist") is None
 
+    async def test_an_owner_differing_only_in_case_or_accents_is_someone_else(self, store):
+        dashboard = store.create_asset("jose", "Sales")
+        for other in ("Jose", "JOSE", "José"):
+            assert store.load_asset(other, dashboard.asset_id) is None
+            assert store.list_assets(other) == []
+            assert not store.title_exists(other, "Sales")
+            assert not store.delete_asset(other, dashboard.asset_id)
+        assert not store.title_exists("jose", "SALES")
+        assert store.load_asset("jose", dashboard.asset_id).title == "Sales"
+
 
 class TestTileLayoutPersistence:
     async def test_tile_layout_round_trip(self, store, sample_dashboard):

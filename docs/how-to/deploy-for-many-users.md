@@ -296,7 +296,16 @@ processes on one host: a save checks the asset's revision in one
 transaction, spend is added in the database so every host's requests count
 against a monthly limit, and each audit entry is one row. The database
 user needs to create tables on the first start, and to read and write them
-after.
+after. On MySQL and MariaDB the tables compare names and ids byte for byte,
+so `ada` and `Ada` are two people there as everywhere else.
+
+Every store, ledger and audit call is one round trip to the database on the
+server's thread, so keep the database close to the servers. A server that
+can't reach it gives up on a connection after 10 seconds (add
+`?connect_timeout=N` to the URL to change that) and logs the failure. While
+the spend can't be read, a model with a `monthly_limit` or `person_limit`
+counts as over it and gives way to its fallback, or the request is refused;
+spend that can't be recorded is logged as an error with the model and cost.
 
 To move an existing project into the database, stop the servers and copy it:
 

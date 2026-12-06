@@ -152,9 +152,28 @@ def test_the_admin_log_keeps_the_latest_entries(ledger, monkeypatch):
 def test_a_database_that_fails_does_not_end_the_request(sql_database, caplog):
     ledger = SQLUsageLedger(sql_database)
     sql_database.metadata.drop_all(sql_database.engine)
-    ledger.add("openai:luna", 1.0)
+    with caplog.at_level("ERROR", logger="panel_flowdash.sql_store"):
+        ledger.add("openai:luna", 1.0, user="ada")
+    assert "Could not record the spend of openai:luna ($1.0 by ada)" in caplog.text
     assert ledger.month("openai:luna") == (0.0, 0)
-    assert "Could not record the spend" in caplog.text
+    assert ledger.people_spent("openai:luna") == {}
+
+
+def test_while_the_spend_cannot_be_read_a_limited_model_gives_way(sql_database):
+    ledger = SQLUsageLedger(sql_database)
+    sql_database.metadata.drop_all(sql_database.engine)
+    entries = {
+        "openai:luna": ModelEntry(id="openai:luna", monthly_limit=50, fallback="openai:mini"),
+        "openai:mini": ModelEntry(id="openai:mini"),
+        "openai:solo": ModelEntry(id="openai:solo", person_limit=5),
+    }
+    assert ledger.spent("openai:luna") == float("inf")
+    assert ledger.person_spent("openai:luna", "ada") == float("inf")
+    assert ledger.person_spent("openai:luna", None) == 0.0
+    person = lambda m: ledger.person_spent(m, "ada")
+    assert select_model(entries, "openai:luna", ledger.spent, person)[0] == "openai:mini"
+    assert select_model(entries, "openai:mini", ledger.spent, person) == ("openai:mini", None)
+    assert select_model(entries, "openai:solo", ledger.spent, person)[0] is None
 
 
 # --------------------------------------------------------------------------
@@ -220,14 +239,66 @@ def test_tables_of_a_newer_release_are_refused(sql_database):
         Database(sql_database.url, prefix=sql_database.prefix)
 
 
-def test_the_password_is_not_shown(tmp_path):
-    db = Database(f"sqlite:///{tmp_path / 'x.db'}")
-    try:
-        assert "x.db" in str(db)
-    finally:
-        db.dispose()
-    url = sa.engine.make_url("postgresql://flowdash:hunter2@db.internal/flowdash")
-    assert "hunter2" not in url.render_as_string(hide_password=True)
+def test_the_password_is_not_shown(sql_database, tmp_path):
+    db = object.__new__(Database)
+    db.url = sa.engine.make_url("postgresql+psycopg://flowdash:hunter2@db.internal/flowdash")
+    db.tables = sql_database.tables
+    assert "hunter2" not in str(db) and "db.internal" in str(db)
+    assert "hunter2" not in repr(SQLAssetStore(db))
+    assert "hunter2" not in SQLAuditTrail(db).database
+    config = database_config(sql_database.url)
+    _, description = _resolve_store(None, tmp_path, None, config)
+    password = sql_database.url.password
+    assert not password or password not in description
+
+
+def test_mysql_compares_owners_ids_and_titles_byte_for_byte():
+    from sqlalchemy.dialects import mysql
+    from sqlalchemy.schema import CreateTable
+
+    _, tables = sql_store._tables("flowdash_")
+    for name, columns in {
+        "assets": ("asset_id", "user_id", "title"),
+        "people": ("user",),
+        "spend": ("model_id", "person"),
+    }.items():
+        ddl = str(CreateTable(tables[name]).compile(dialect=mysql.dialect()))
+        for column in columns:
+            line = next(row for row in ddl.splitlines() if row.strip().startswith(column))
+            assert "COLLATE utf8mb4_bin" in line, line
+
+
+def test_only_a_unique_key_violation_runs_a_transaction_again():
+    import sqlite3
+
+    def error(message):
+        return sa.exc.IntegrityError("INSERT", {}, sqlite3.IntegrityError(message))
+
+    assert sql_store._retryable(error("UNIQUE constraint failed: t.id"))
+    assert not sql_store._retryable(error("NOT NULL constraint failed: t.title"))
+    assert not sql_store._retryable(error("FOREIGN KEY constraint failed"))
+
+
+def test_a_database_that_cannot_be_opened_is_reported(tmp_path):
+    url = f"sqlite:///{tmp_path / 'missing' / 'x.db'}"
+    with pytest.raises(AssetStoreError, match="Could not open the database"):
+        Database(url)
+    with pytest.raises(AssetStoreError, match="Could not open the database"):
+        _resolve_store(None, tmp_path, None, database_config(url))
+
+
+def test_a_server_connection_times_out(monkeypatch):
+    seen = []
+    monkeypatch.setattr(Database, "create", lambda self: None)
+    monkeypatch.setattr(
+        sql_store.sa, "create_engine", lambda url, **options: seen.append(options) or object()
+    )
+    Database("postgresql+psycopg://u:p@h/db")
+    Database("postgresql+psycopg://u:p@h/db?connect_timeout=30")
+    Database("mysql+pymysql://u:p@h/db", engine_options={"connect_args": {"connect_timeout": 3}})
+    assert seen[0]["connect_args"] == {"connect_timeout": sql_store.CONNECT_TIMEOUT}
+    assert "connect_timeout" not in seen[1].get("connect_args", {})
+    assert seen[2]["connect_args"] == {"connect_timeout": 3}
 
 
 def test_a_save_based_on_an_old_revision_is_refused(sql_database):
@@ -313,7 +384,13 @@ def test_processes_sharing_the_asset_store_lose_no_writes(sql_database, tmp_path
     store.save_asset(chat)
     start = chat.revision
 
-    _run(_store_work, tmp_path, str(sql_database.url), sql_database.prefix, rounds)
+    _run(
+        _store_work,
+        tmp_path,
+        sql_database.url.render_as_string(hide_password=False),
+        sql_database.prefix,
+        rounds,
+    )
 
     for index in range(PROCESSES):
         kept = store.list_assets(f"user{index}")
@@ -338,7 +415,13 @@ def _spend(tmp_path: Path, index: int, url: str, prefix: str, requests: int) -> 
 
 def test_processes_sharing_the_ledger_add_up_exactly(sql_database, tmp_path):
     requests = 30
-    _run(_spend, tmp_path, str(sql_database.url), sql_database.prefix, requests)
+    _run(
+        _spend,
+        tmp_path,
+        sql_database.url.render_as_string(hide_password=False),
+        sql_database.prefix,
+        requests,
+    )
     ledger = SQLUsageLedger(sql_database)
     usd, count = ledger.month("openai:luna")
     assert count == PROCESSES * requests
@@ -366,7 +449,12 @@ def _spend_under_limit(tmp_path: Path, index: int, url: str, prefix: str) -> Non
 
 
 def test_a_monthly_limit_holds_across_processes(sql_database, tmp_path):
-    _run(_spend_under_limit, tmp_path, str(sql_database.url), sql_database.prefix)
+    _run(
+        _spend_under_limit,
+        tmp_path,
+        sql_database.url.render_as_string(hide_password=False),
+        sql_database.prefix,
+    )
     ledger = SQLUsageLedger(sql_database)
     usd, _count = ledger.month("openai:luna")
     # Each process checks the limit before its request and counts the cost
@@ -384,7 +472,13 @@ def _audit(tmp_path: Path, index: int, url: str, prefix: str, entries: int) -> N
 
 def test_processes_sharing_the_audit_log_keep_every_entry(sql_database, tmp_path):
     entries = 30
-    _run(_audit, tmp_path, str(sql_database.url), sql_database.prefix, entries)
+    _run(
+        _audit,
+        tmp_path,
+        sql_database.url.render_as_string(hide_password=False),
+        sql_database.prefix,
+        entries,
+    )
     records = SQLAuditTrail(sql_database).entries()
     assert len(records) == PROCESSES * entries
     for index in range(PROCESSES):
@@ -499,7 +593,7 @@ def _sqlite_project(directory: Path) -> tuple[str, str]:
 
 def test_migrate_copies_a_project_into_the_database(sql_database, tmp_path, capsys):
     dashboard_id, chat_id = _sqlite_project(tmp_path)
-    url = str(sql_database.url)
+    url = sql_database.url.render_as_string(hide_password=False)
     args = ["store", "migrate", str(tmp_path), "--to", url, "--prefix", sql_database.prefix]
     main(args)
 
@@ -543,7 +637,7 @@ def test_migrate_copies_a_json_folder(sql_database, tmp_path):
 
     folder = JSONFolderAssetStore(tmp_path / "dashboards")
     model = folder.create_asset("ada", "Sales")
-    url = str(sql_database.url)
+    url = sql_database.url.render_as_string(hide_password=False)
     main(
         [
             "store",

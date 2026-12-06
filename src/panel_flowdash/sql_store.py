@@ -25,6 +25,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import math
 import os
 import random
 import threading
@@ -65,8 +66,15 @@ DEFAULT_PREFIX = "flowdash_"
 # key, a deadlock or a serialization failure) is run again.
 _ATTEMPTS = 20
 
+#: Seconds to wait for a PostgreSQL or MySQL server to accept a connection,
+#: unless the URL's ``?connect_timeout=`` or ``engine_options`` give another.
+CONNECT_TIMEOUT = 10
+
 _LONG_TEXT = sa.Text().with_variant(mysql.LONGTEXT(), "mysql", "mariadb")
-_KEY = sa.String(191)
+# MySQL and MariaDB compare text case- and accent-insensitively by default,
+# so "ada" would match "Ada"'s assets: keys and titles compare as bytes there.
+_KEY = sa.String(191).with_variant(mysql.VARCHAR(191, collation="utf8mb4_bin"), "mysql", "mariadb")
+_TITLE = sa.Text().with_variant(mysql.TEXT(collation="utf8mb4_bin"), "mysql", "mariadb")
 _TIME = sa.DateTime(timezone=True).with_variant(mysql.DATETIME(fsp=6), "mysql", "mariadb")
 _SEQ = sa.BigInteger().with_variant(sa.Integer(), "sqlite")
 
@@ -100,7 +108,7 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             metadata,
             sa.Column("asset_id", _KEY, primary_key=True),
             sa.Column("user_id", _KEY, nullable=False, index=True),
-            sa.Column("title", sa.Text, nullable=False),
+            sa.Column("title", _TITLE, nullable=False),
             sa.Column("kind", sa.String(32), nullable=False, default=DASHBOARD_KIND),
             sa.Column("revision", sa.Integer, nullable=False, default=0),
             # The model as `AssetModel.to_dict` writes it, as the JSON folder store does.
@@ -158,10 +166,21 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
     return metadata, tables
 
 
+def _unique_violation(exc: IntegrityError) -> bool:
+    orig = exc.orig
+    if getattr(orig, "sqlstate", None) == "23505" or getattr(orig, "pgcode", None) == "23505":
+        return True
+    args = getattr(orig, "args", ())
+    if args and args[0] == 1062:
+        return True
+    return "UNIQUE constraint failed" in str(orig)
+
+
 def _retryable(exc: BaseException) -> bool:
     """Whether *exc* means the transaction lost a race and running it again may succeed."""
     if isinstance(exc, IntegrityError):
-        return True
+        # A concurrent insert of the same key; other violations would fail again.
+        return _unique_violation(exc)
     if not isinstance(exc, DBAPIError):
         return False
     orig = exc.orig
@@ -201,9 +220,16 @@ class Database:
         self.prefix = prefix
         self.metadata, self.tables = _tables(prefix)
         self._pid = os.getpid()
-        self.engine = self._create_engine(dict(engine_options or {}))
+        try:
+            self.engine = self._create_engine(dict(engine_options or {}))
+        except SQLAlchemyError as exc:
+            raise AssetStoreError(f"Could not open the database {self}: {exc}") from exc
         try:
             self.create()
+        except SQLAlchemyError as exc:
+            self.engine.dispose()
+            reason = getattr(exc, "orig", None) or exc
+            raise AssetStoreError(f"Could not open the database {self}: {reason}") from exc
         except BaseException:
             self.engine.dispose()
             raise
@@ -217,7 +243,16 @@ class Database:
 
     def _create_engine(self, options: dict[str, t.Any]) -> Engine:
         options.setdefault("pool_pre_ping", True)
-        if self.url.get_backend_name() != "sqlite":
+        backend = self.url.get_backend_name()
+        if backend != "sqlite":
+            if (
+                backend in ("postgresql", "mysql", "mariadb")
+                and "connect_timeout" not in self.url.query
+            ):
+                # Store calls run on the server's thread: an unreachable host
+                # must not stall every session for the OS's connect timeout.
+                connect_args = options.setdefault("connect_args", {})
+                connect_args.setdefault("connect_timeout", CONNECT_TIMEOUT)
             return sa.create_engine(self.url, **options)
         connect_args = options.setdefault("connect_args", {})
         connect_args.setdefault("timeout", BUSY_TIMEOUT)
@@ -243,6 +278,9 @@ class Database:
 
     def create(self) -> None:
         """Create the tables that are missing and check the schema version."""
+        # A database that can't be reached fails once, not once per attempt below.
+        with self.engine.connect():
+            pass
         for attempt in range(_ATTEMPTS):
             try:
                 with self.begin(write=True) as conn:
@@ -646,11 +684,17 @@ class SQLUsageLedger(UsageLedger):
     def __repr__(self) -> str:  # noqa: D105
         return f"{type(self).__name__}({str(self.db)!r})"
 
-    def _safely(self, what: str, work: Callable[[Connection], t.Any], default: t.Any = None):
+    def _safely(
+        self,
+        what: str,
+        work: Callable[[Connection], t.Any],
+        default: t.Any = None,
+        level: int = logging.WARNING,
+    ):
         try:
             return self.db.run(work)
         except SQLAlchemyError as exc:
-            logger.warning("Could not %s: %s", what, exc)
+            logger.log(level, "Could not %s: %s", what, exc)
             return default
 
     def _read(self, work: Callable[[Connection], t.Any], default: t.Any) -> t.Any:
@@ -690,27 +734,52 @@ class SQLUsageLedger(UsageLedger):
                         )
                     )
 
-        self._safely(f"record the spend of {model_id}", add)
+        self._safely(
+            f"record the spend of {model_id} (${amount}{f' by {user}' if user else ''})",
+            add,
+            level=logging.ERROR,
+        )
 
-    def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any]:
+    def _rows(self, model_id: str, when: dt.datetime | None) -> list[t.Any] | None:
+        """Return the month's spend rows of *model_id*, or None if the database can't be read."""
         c = self._t["spend"].c
         query = sa.select(c.person, c.usd, c.requests).where(
             c.month == month_key(when), c.model_id == model_id
         )
-        return self._read(lambda conn: conn.execute(query).all(), [])
+        return self._read(lambda conn: conn.execute(query).all(), None)
 
-    def month(self, model_id: str, when: dt.datetime | None = None) -> tuple[float, int]:
-        for row in self._rows(model_id, when):
+    @staticmethod
+    def _total(rows: list[t.Any]) -> tuple[float, int]:
+        for row in rows:
             if row.person == "":
                 return round(float(row.usd), 6), int(row.requests)
         return 0.0, 0
 
+    def month(self, model_id: str, when: dt.datetime | None = None) -> tuple[float, int]:
+        return self._total(self._rows(model_id, when) or [])
+
     def people_spent(self, model_id: str, when: dt.datetime | None = None) -> dict[str, float]:
         return {
             row.person: round(float(row.usd), 6)
-            for row in self._rows(model_id, when)
+            for row in self._rows(model_id, when) or []
             if row.person
         }
+
+    # The limits read the spend through these two. While the database can't
+    # be read the spend is unknown, so a model with a limit counts as over it
+    # (and gives way to its fallback) rather than spending without one.
+
+    def spent(self, model_id: str) -> float:
+        rows = self._rows(model_id, None)
+        return math.inf if rows is None else self._total(rows)[0]
+
+    def person_spent(self, model_id: str, user: str | None) -> float:
+        if not user:
+            return 0.0
+        rows = self._rows(model_id, None)
+        if rows is None:
+            return math.inf
+        return next((round(float(r.usd), 6) for r in rows if r.person == user), 0.0)
 
     def _change_person(self, user: str, change: Callable[[dict[str, t.Any]], None]):
         people = self._t["people"]

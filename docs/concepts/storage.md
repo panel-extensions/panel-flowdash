@@ -83,7 +83,9 @@ sqlite3 my_project/assets.db ".backup 'backups/assets.db'"
 `.flowdash/usage.json` is replaced whole on each write and
 `.flowdash/audit.jsonl` only grows, so copying either at any time gives a
 consistent copy. With a database server, back it up with its own tools,
-e.g. `pg_dump`; FlowDash's tables are the ones named with its prefix. Keep `flowdash.yaml` in version control, and keep the key
-that encrypts its secrets (`FLOWDASH_SECRET_KEY`, or the server account's OS
-keyring without it) wherever you keep other secrets: without it, the
-encrypted values in the project file can't be read.
+e.g. `pg_dump`; FlowDash's tables are the ones named with its prefix.
+
+Keep `flowdash.yaml` in version control, and keep the key that encrypts its
+secrets (`FLOWDASH_SECRET_KEY`, or the server account's OS keyring without
+it) wherever you keep other secrets: without it, the encrypted values in the
+project file can't be read.
