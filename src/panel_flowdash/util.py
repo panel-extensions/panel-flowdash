@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import html
 import inspect
 import logging
 import threading
 import typing as t
 import weakref
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 
@@ -145,19 +147,42 @@ class _Stepped:
     A coroutine only runs between two suspensions, so wrapping every
     ``send``/``throw`` attributes exactly the code of this coroutine to the
     context, never that of other tasks interleaved at its awaits.
+
+    `resume` builds one that carries on an already started ``__await__``
+    iterator, first throwing a pending error into it. Given a *context*, every
+    step runs in it, so the coroutine sees one set of context variables.
     """
 
-    def __init__(self, awaitable, step: Callable[[], AbstractContextManager]):
+    def __init__(
+        self,
+        awaitable,
+        step: Callable[[], AbstractContextManager] = nullcontext,
+        context: contextvars.Context | None = None,
+    ):
         self._awaitable = awaitable
         self._step = step
+        self._context = context
+        self._inner = None
+        self._error: BaseException | None = None
+
+    @classmethod
+    def resume(
+        cls, inner, error: BaseException | None = None, context: contextvars.Context | None = None
+    ):
+        stepped = cls(None, context=context)
+        stepped._inner, stepped._error = inner, error
+        return stepped
 
     def __await__(self):
-        inner = self._awaitable.__await__()
-        value, error = None, None
+        inner = self._inner if self._inner is not None else self._awaitable.__await__()
+        run = self._context.run if self._context is not None else _call
+        value, error = None, self._error
         while True:
             with self._step():
                 try:
-                    yielded = inner.throw(error) if error is not None else inner.send(value)
+                    yielded = (
+                        run(inner.throw, error) if error is not None else run(inner.send, value)
+                    )
                 except StopIteration as stop:
                     return stop.value
             value, error = None, None
@@ -168,6 +193,10 @@ class _Stepped:
                 raise
             except BaseException as exc:
                 error = exc
+
+
+def _call(func: Callable, *args):
+    return func(*args)
 
 
 async def _stepped_gen(agen, step: Callable[[], AbstractContextManager]):
@@ -267,19 +296,22 @@ async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:
     the changes it makes to the page can reach it after ones made later under
     the lock. Here each step, from one suspension to the next, runs in a next
     tick callback as `call_locked` does, while its waits run outside the lock,
-    so a slow wait never holds up the session. Outside a session *awaitable* is
+    so a slow load or check never holds up the session. Every step runs in one
+    copy of the caller's context, as a task's would, so a context variable set
+    before an await is still set after it. Outside a session *awaitable* is
     simply awaited, and once the session ends the rest of it runs unlocked.
     """
     if not _served(doc):
         return await awaitable
 
     loop = asyncio.get_running_loop()
+    context = contextvars.copy_context()
     inner = awaitable.__await__()
     error: BaseException | None = None
     pending: list[asyncio.Future] = []
 
     def ended(_session_context):
-        # The session drops its pending callbacks, so a step waiting for one never runs.
+        # The session drops its pending callbacks, so a step not yet started never runs.
         for stepped in pending:
             if not stepped.done():
                 stepped.set_result(None)
@@ -295,15 +327,17 @@ async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:
             async def step(error=error, stepped=stepped):
                 if stepped.done():
                     return
-                with set_curdoc(doc):
-                    try:
-                        yielded = inner.throw(error) if error is not None else inner.send(None)
-                    except StopIteration as stop:
-                        stepped.set_result((True, stop.value))
-                    except BaseException as exc:
-                        stepped.set_exception(exc)
-                    else:
-                        stepped.set_result((False, yielded))
+                # Started, so a session ending from here on lets it finish.
+                pending.clear()
+                call, arg = (inner.throw, error) if error is not None else (inner.send, None)
+                try:
+                    yielded = _locked_step(doc, context, call, arg)
+                except StopIteration as stop:
+                    stepped.set_result((True, stop.value))
+                except BaseException as exc:
+                    stepped.set_exception(exc)
+                else:
+                    stepped.set_result((False, yielded))
 
             doc.add_next_tick_callback(step)
             outcome = await stepped
@@ -327,31 +361,24 @@ async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:
     finally:
         if doc.session_context is not None:
             doc.callbacks.session_destroyed_callbacks.discard(ended)
-    return await _Resumed(inner, error)
+    return await _Stepped.resume(inner, error, context)
 
 
-class _Resumed:
-    """Await the rest of the coroutine *inner*, first throwing *error* into it if given."""
+def _locked_step(doc: Document, context: contextvars.Context, call: Callable, *args):
+    """Call *call* in *context*, with *doc* current and the lock the calling callback holds marked held."""
+    # Panel marks the lock as held in the locked callback's own context,
+    # which the coroutine's context has to see to send its changes at once.
+    lock = pn.state._document_lock.get()
 
-    def __init__(self, inner, error: BaseException | None):
-        self._inner = inner
-        self._error = error
+    def run():
+        token = pn.state._document_lock.set(lock)
+        try:
+            with set_curdoc(doc):
+                return call(*args)
+        finally:
+            pn.state._document_lock.reset(token)
 
-    def __await__(self):
-        inner, error = self._inner, self._error
-        while True:
-            try:
-                yielded = inner.throw(error) if error is not None else inner.send(None)
-            except StopIteration as stop:
-                return stop.value
-            error = None
-            try:
-                yield yielded
-            except GeneratorExit:
-                inner.close()
-                raise
-            except BaseException as exc:
-                error = exc
+    return context.run(run)
 
 
 class _SteppedParamMethod(pn.pane.ParamMethod):

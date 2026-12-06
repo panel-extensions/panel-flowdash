@@ -1,9 +1,11 @@
 """The answer card: its words and numbers, and the feed's cards in a chat and on a dashboard."""
 
+import asyncio
 import datetime as dt
 
 import pandas as pd
 import pytest
+from panel.io.state import set_curdoc
 
 from panel_flowdash.ui.answer_card import (
     AddTarget,
@@ -25,6 +27,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 
+from ._docs import LockedDoc
 from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS
 from .test_agent_tools import _app, scripted
 
@@ -301,15 +304,9 @@ async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
 async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_lock(
     store, monkeypatch
 ):
-    import asyncio
-
-    from panel.io.state import set_curdoc
-
-    from .test_util import _LockedDoc
-
     fleet = store.create_asset("alice", "Fleet Overview")
     _app, feed, card, _run = await _asked(store, monkeypatch)
-    doc = _LockedDoc()
+    doc = LockedDoc()
     seen = []
     ops = feed.explorations
     add_to_other = ops.add_to_other

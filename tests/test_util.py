@@ -1,12 +1,11 @@
 """Tests for the session-scoped page dialog helpers in ``panel_flowdash.util``."""
 
 import asyncio
+import contextvars
 import gc
-import inspect
 import logging
 import threading
 import weakref
-from types import SimpleNamespace
 
 import panel as pn
 import panel_material_ui as pmui
@@ -28,6 +27,8 @@ from panel_flowdash.util import (
     page_dialog,
     run_locked,
 )
+
+from ._docs import LockedDoc
 
 
 class _Location(param.Parameterized):
@@ -523,64 +524,8 @@ class TestLayout:
         assert page_dialog().open is False
 
 
-class _LockedDoc(Document):
-    """A served document whose next tick callbacks run on the loop with ``locked`` set, as Bokeh's hold its lock."""
-
-    def __init__(self):
-        super().__init__()
-        context = SimpleNamespace(
-            id="session",
-            request=SimpleNamespace(arguments={}, cookies={}, headers={}),
-            server_context=None,
-        )
-        self._session_context = lambda: context
-        self.locked = False
-        self._tasks = set()
-
-    def add_next_tick_callback(self, callback):
-        if self.session_context is None:
-            raise RuntimeError("Attempting to add session callback to already-destroyed Document")
-        asyncio.get_running_loop().call_soon(self._run, callback)
-
-    def add_timeout_callback(self, callback, timeout_milliseconds):
-        pass
-
-    def add_periodic_callback(self, callback, period_milliseconds):
-        pass
-
-    def _run(self, callback):
-        if self.session_context is None:
-            return
-        if getattr(callback, "nolock", False):
-            result = callback()
-            if inspect.isawaitable(result):
-                self._tasks.add(asyncio.ensure_future(result))
-            return
-        self.locked = True
-        try:
-            result = callback()
-        finally:
-            self.locked = False
-        if inspect.isawaitable(result):
-            self._tasks.add(asyncio.ensure_future(self._hold(result)))
-
-    async def _hold(self, awaitable):
-        # Bokeh keeps the lock while it awaits a locked callback's coroutine.
-        self.locked = True
-        try:
-            await awaitable
-        finally:
-            self.locked = False
-
-    def end(self):
-        callbacks = list(self.session_destroyed_callbacks)
-        self._session_context = None
-        for callback in callbacks:
-            callback(None)
-
-
 async def test_run_locked_runs_each_step_under_the_lock_and_each_wait_outside_it():
-    doc = _LockedDoc()
+    doc = LockedDoc()
     seen = []
 
     async def work():
@@ -602,7 +547,7 @@ async def test_run_locked_runs_each_step_under_the_lock_and_each_wait_outside_it
 
 
 async def test_run_locked_raises_what_the_awaitable_raises_and_hands_errors_of_its_waits_back():
-    doc = _LockedDoc()
+    doc = LockedDoc()
 
     async def failing_wait():
         raise ValueError("the store is gone")
@@ -620,7 +565,7 @@ async def test_run_locked_raises_what_the_awaitable_raises_and_hands_errors_of_i
 
 
 async def test_run_locked_finishes_unlocked_once_the_session_ends():
-    doc = _LockedDoc()
+    doc = LockedDoc()
     gate = asyncio.Event()
     seen = []
 
@@ -639,7 +584,7 @@ async def test_run_locked_finishes_unlocked_once_the_session_ends():
 
 
 async def test_cancelling_run_locked_cancels_the_awaitable_where_it_waits():
-    doc = _LockedDoc()
+    doc = LockedDoc()
     seen = []
 
     async def work():
@@ -666,7 +611,7 @@ async def test_run_locked_outside_a_session_just_awaits():
 
 
 async def test_call_locked_calls_on_the_next_tick_under_the_lock_or_at_once_outside_a_session():
-    doc = _LockedDoc()
+    doc = LockedDoc()
     seen = []
     call_locked(doc, lambda: seen.append((doc.locked, pn.state.curdoc is doc)))
     assert seen == []
@@ -674,3 +619,85 @@ async def test_call_locked_calls_on_the_next_tick_under_the_lock_or_at_once_outs
 
     call_locked(None, lambda: seen.append("now"))
     assert seen[-1] == "now"
+
+
+_VAR = contextvars.ContextVar("_VAR", default=None)
+
+
+async def test_run_locked_keeps_a_context_variable_set_across_its_waits():
+    doc = LockedDoc()
+    seen = []
+
+    async def work():
+        token = _VAR.set("set before the wait")
+        await asyncio.sleep(0.01)
+        seen.append(_VAR.get())
+        _VAR.reset(token)
+        token = _VAR.set("set in a locked step")
+        doc.end()
+        await asyncio.sleep(0)
+        seen.append(_VAR.get())
+        _VAR.reset(token)
+        return _VAR.get()
+
+    assert await run_locked(doc, work()) is None
+    assert seen == ["set before the wait", "set in a locked step"]
+    assert _VAR.get() is None
+
+
+@pytest.fixture
+async def served_session():
+    contexts = []
+
+    def app():
+        contexts.append(pn.state.curdoc.session_context)
+        return pn.pane.Markdown("x")
+
+    server = pn.serve({"app": app}, port=0, address="127.0.0.1", show=False, start=False)
+    server.start()
+    from tornado.httpclient import AsyncHTTPClient
+
+    port = server.port
+    response = await AsyncHTTPClient().fetch(f"http://127.0.0.1:{port}/app")
+    assert response.code == 200
+    await async_wait_until(lambda: bool(contexts) and contexts[0]._session is not None)
+    yield contexts[0]._session
+    server.stop()
+
+
+async def test_run_locked_holds_a_real_sessions_lock_in_each_step(served_session):
+    session = served_session
+    doc = session.document
+    seen = []
+
+    def state():
+        return (session._lock.locked(), pn.state._document_lock_held, pn.state.curdoc is doc)
+
+    async def work():
+        seen.append(state())
+        await asyncio.to_thread(lambda: seen.append(session._lock.locked()))
+        seen.append(state())
+        return "added"
+
+    assert await asyncio.wait_for(run_locked(doc, work()), 10) == "added"
+    assert seen == [(True, True, True), False, (True, True, True)]
+
+
+async def test_run_locked_finishes_when_a_real_session_is_destroyed_mid_wait(served_session):
+    session = served_session
+    doc = session.document
+    gate = asyncio.Event()
+    seen = []
+
+    async def work():
+        seen.append(session._lock.locked())
+        await gate.wait()
+        seen.append(session._lock.locked())
+        return "done"
+
+    task = asyncio.ensure_future(run_locked(doc, work()))
+    await async_wait_until(lambda: seen == [True])
+    session.destroy()
+    gate.set()
+    assert await asyncio.wait_for(task, 10) == "done"
+    assert seen == [True, False]
