@@ -15,7 +15,7 @@ Initial release of panel-flowdash.
 
 ### Deprecations
 
-These names and paths keep working in 0.1.x and are removed in 0.2.0. Each warns once per process, naming its replacement: Python names with a `DeprecationWarning`, and routes, app settings and files, which deployments rather than code depend on, with a `FutureWarning` in the server's output.
+These names and paths keep working in 0.1.x and are removed in 0.2.0. Each warns once per process, naming its replacement: Python names with a `DeprecationWarning`, and routes, app settings and files, which deployments rather than code depend on, with a `FutureWarning` in the server's output. A test suite asserting on these warnings can call `panel_flowdash._deprecated.reset_warnings()` before each test so every name warns again.
 
 | Deprecated | Use instead | Warning |
 | --- | --- | --- |
@@ -32,7 +32,7 @@ Rename a project's `dashboards.db` before upgrading to 0.2.0, which would start 
 
 Stored data is not deprecated: databases, JSON folders, `.flowdash/usage.json` and files written by earlier pre-releases, including model version 3, keep loading and are migrated in place as described under Upgrading, with no warning and no removal planned. `/chats` and `/reports` are pages of their own, not aliases. The Ask | Browse choice earlier pre-releases remembered per person is no longer read; the value stays in `usage.json` unused.
 
-The private aliases `FlowDash._node_name`, `FlowDash._node_names`, `Project._load_all` and `AgentSession._approval_policy`, kept in pre-releases while hosts moved to the public `node_name`, `node_names`, `load_all` and `approval_policy`, are removed.
+The private aliases `FlowDash._node_name`, `FlowDash._node_names`, `Project._load_all` `AgentSession._approval_policy` and `CodeField.expand_button`, kept in pre-releases while hosts moved to the public `node_name`, `node_names`, `load_all`, `approval_policy` and `edit_button`, are removed.
 
 ### Upgrading from 0.1.0rc2
 

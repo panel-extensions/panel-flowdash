@@ -133,7 +133,7 @@ def deprecations_warn_again():
     """Let each test see the deprecation warnings that warn only once per process."""
     from panel_flowdash import _deprecated
 
-    _deprecated._WARNED.clear()
+    _deprecated.reset_warnings()
 
 
 @pytest.fixture(autouse=True)

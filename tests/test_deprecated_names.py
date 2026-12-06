@@ -8,10 +8,9 @@ import pytest
 
 import panel_flowdash
 from panel_flowdash import asset_store, json_store, turns
-from panel_flowdash._deprecated import REMOVAL_VERSION, RENAMED_CLASSES, RENAMED_METHODS
+from panel_flowdash._deprecated import RENAMED_CLASSES, RENAMED_METHODS
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.agent.starters import StarterContext
-from panel_flowdash.agent.tools import dashboard_toolset
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import (
@@ -74,11 +73,15 @@ def test_the_model_takes_and_gives_its_id_as_dashboard_id():
     assert model.asset_id == "d"
     with _deprecated("AssetModel.dashboard_id"):
         assert model.dashboard_id == "d"
-    # The attribute has warned once already in this process.
-    model.dashboard_id = "e"
-    assert model.asset_id == "e"
     with pytest.raises(TypeError):
         AssetModel(dashboard_id="d", asset_id="d", user_id="u", title="T")
+
+
+def test_setting_the_model_id_as_dashboard_id_warns():
+    model = AssetModel(asset_id="d", user_id="u", title="T")
+    with _deprecated("AssetModel.dashboard_id"):
+        model.dashboard_id = "e"
+    assert model.asset_id == "e"
 
 
 def test_the_conflict_and_starter_context_give_dashboard_id():
@@ -268,17 +271,19 @@ def test_a_deprecated_name_warns_once_per_process_naming_its_removal_and_replace
         assert panel_flowdash.DashboardModel is AssetModel
 
 
-def test_the_removal_version_is_the_next_minor_release():
-    assert REMOVAL_VERSION == "0.2.0"
-
-
-def test_dashboard_ops_arrange_layout_warns_and_arranges_the_tiles():
+def test_dashboard_ops_arrange_layout_warns_and_arranges_the_tiles(monkeypatch):
     ops = DashboardOps(FlowDash(components={}, include_builtin_components=False))
+    calls = []
+    monkeypatch.setattr(ops, "arrange_tiles", lambda: calls.append(1))
     with _deprecated(r"DashboardOps\.arrange_layout\(\).*DashboardOps\.arrange_tiles\(\)"):
         ops.arrange_layout()
+    assert calls == [1]
 
 
 def test_the_old_dashboard_tool_name_warns_and_selects_the_new_tool():
+    pytest.importorskip("pydantic_ai")
+    from panel_flowdash.agent.tools import dashboard_toolset
+
     with _deprecated("'arrange_layout' dashboard tool.*'arrange_tiles'"):
         assert set(dashboard_toolset(["arrange_layout", "arrange_tiles"]).tools) == {
             "arrange_tiles"

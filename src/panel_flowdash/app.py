@@ -2343,7 +2343,7 @@ class FlowDashApp(Viewer):
             *self.admin_section_redirects,
         }:
             warn_deprecated(
-                f"The admin section name {name!r} in admin_hidden_sections and "
+                f"The admin section name {name!r} in admin_hidden_sections or "
                 "admin_section_redirects",
                 repr(OLD_SECTION_NAMES[name]),
                 category=FutureWarning,

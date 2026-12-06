@@ -43,6 +43,11 @@ REMOVAL_VERSION = "0.2.0"
 _WARNED: set[tuple[type[Warning], str]] = set()
 
 
+def reset_warnings() -> None:
+    """Let every deprecated name warn again, for test suites asserting on these warnings."""
+    _WARNED.clear()
+
+
 def warn_deprecated(
     old: str,
     new: str,
