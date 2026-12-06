@@ -175,9 +175,9 @@ class ToolArguments(CompositeWidget):
             widget = pmui.Checkbox(
                 label=name, value=bool(current if current is not None else default), margin=0
             )
-        elif kind == "integer":
+        elif kind == "integer" and (current is None or _is_int(current)):
             widget = pmui.IntInput(value=current, placeholder=_hint(default), **common)
-        elif kind == "number":
+        elif kind == "number" and (current is None or _is_number(current)):
             widget = pmui.FloatInput(value=current, placeholder=_hint(default), **common)
         elif kind == "string":
             widget = pmui.TextInput(
@@ -199,6 +199,14 @@ class ToolArguments(CompositeWidget):
             return widget
         widget.param.watch(lambda event: self._set(name, event.new), "value")
         return widget
+
+
+def _is_int(value: t.Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_number(value: t.Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
 def _hint(default: t.Any) -> str:

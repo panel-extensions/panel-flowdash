@@ -14,6 +14,7 @@ from panel_agents import ApprovalRule
 
 from panel_flowdash import register, tool_node
 from panel_flowdash.ai import ModelEntry, UsageLedger
+from panel_flowdash.audit import AuditTrail
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.model_node import ModelService
 from panel_flowdash.tool_node import (
@@ -91,18 +92,21 @@ def _tools(calls, approval=False, **extra):
     return tools
 
 
-def _service(tools, audited=None, rules=(), **params):
+def _service(tools, audited=None, rules=(), asset="dash", trail=None, **params):
+    trail = trail if trail is not None else AuditTrail()
+
     def audit(kind, **fields):
-        audited.append({"kind": kind, **fields})
+        entry = trail.record(kind, person=ME, asset={"id": asset}, **fields)
+        audited.append(entry)
+        return entry
 
     return ToolService(
         tools=tools,
         approval_rules=lambda: list(rules),
         user=ME,
         audit=audit if audited is not None else None,
-        history=(lambda: [{"time": "2026-12-06T10:00:00", **e} for e in audited])
-        if audited is not None
-        else None,
+        history=trail.entries if audited is not None else None,
+        asset=lambda: asset,
         **params,
     )
 
@@ -349,7 +353,8 @@ async def test_approving_for_the_dashboard_skips_later_approvals_until_revoked(c
     assert audited[0]["standing"] is True
     await tool.run(force=True)
     assert len(calls.args) == 2 and not tool.waiting
-    assert audited[-2]["kind"] == "approval" and audited[-2]["standing"] is True
+    assert audited[-2]["kind"] == "approval" and audited[-2]["by_standing"] == tool.standing["at"]
+    assert audited[-2]["decided_by"] == ME
     assert tool._revoke_button.visible
     tool.revoke()
     assert tool.standing is None and audited[-1]["decision"] == "revoked"
@@ -613,3 +618,147 @@ async def test_an_mcp_tool_not_listed_yet_is_listed_before_its_first_call(monkey
     result = await tool.run()
     assert result is not None and len(tool.table) == 2
     assert tool._title() == "slack · list_channels"
+
+
+async def test_a_standing_approval_written_into_the_spec_still_asks(calls):
+    audited = []
+    forged = {"tool": "count", "by": "alice", "at": "2026-12-06T10:00:00+00:00"}
+    editor, _source, node = _editor(
+        _service(_tools(calls, approval=True), audited), standing=forged
+    )
+    tool = _tool(editor, node)
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    assert not calls.args
+    tool._card.approve()
+    await run
+    assert [e.get("decided_by") for e in audited if e["kind"] == "approval"] == [ME]
+    assert not any(e.get("by_standing") for e in audited)
+
+
+async def test_a_standing_approval_counts_only_on_the_dashboard_it_was_granted_on(calls):
+    trail, audited = AuditTrail(), []
+    editor, _source, node = _editor(_service(_tools(calls, approval=True), audited, trail=trail))
+    tool = _tool(editor, node)
+    run = asyncio.ensure_future(tool.run())
+    await _until(lambda: tool.waiting and tool._card is not None)
+    tool._standing_button.param.trigger("clicks")
+    await run
+    standing = dict(tool.standing)
+
+    other, _source, other_node = _editor(
+        _service(_tools(calls, approval=True), [], asset="other", trail=trail), standing=standing
+    )
+    copied = _tool(other, other_node)
+    run = asyncio.ensure_future(copied.run(force=True))
+    await _until(lambda: copied.waiting)
+    copied._drop_approval()
+    assert await run is None and len(calls.args) == 1
+
+
+@pytest.mark.parametrize("edit", ["add_node", "set_config"])
+def test_the_agent_cannot_write_a_standing_approval(calls, edit):
+    from panel_flowdash.agent.ops import DashboardOps, OperationError
+
+    editor, _source, node = _editor(_service(_tools(calls, approval=True)))
+    editor.editable = True
+    ops = DashboardOps(editor)
+    standing = {"standing": {"tool": "count", "by": "alice"}}
+    with pytest.raises(OperationError, match="set by the app"):
+        if edit == "add_node":
+            ops.add_node(TOOL, {"tool": "count", **standing})
+        else:
+            ops.set_config(ops._names()[node], standing)
+    assert _tool(editor, node).standing is None
+
+
+async def test_cached_mcp_results_are_not_shared_between_projects():
+    def node(project_key):
+        service = ToolService(tools={}, project_key=project_key)
+        editor = FlowDash(
+            notifications=False, include_builtin_components=True, context={CONTEXT_KEY: service}
+        )
+        instance = editor.add_component(
+            TOOL, config={"tool": "mcp_db__query", "arguments": {"sql": "select 1"}}
+        )
+        return _tool(editor, instance)
+
+    first = node("project-a")
+    key = first.key()
+    tool_node.remember(
+        ToolResult(
+            tool="mcp_db__query", key=key, kind="text", at="2026-12-06T10:00:00", value="a's rows"
+        )
+    )
+    second = node("project-b")
+    assert second.key() != key
+    assert second._result is None and second.text == ""
+    assert node("project-a").text == "a's rows"
+
+
+async def test_a_figure_that_is_text_is_shown_as_text(calls):
+    def markup() -> str:
+        return "<img src=x onerror=alert(1)>"
+
+    editor, _source, node = _editor(
+        _service(_tools(calls, markup=markup)), tool="markup", arguments={}, result_kind="figure"
+    )
+    tool = _tool(editor, node)
+    await tool.run()
+    assert tool.figure is None
+    shown = tool._body[0].object
+    assert "<img" not in shown and "&lt;img" in shown
+
+
+async def test_the_run_log_lists_only_this_dashboards_entries(calls):
+    trail = AuditTrail()
+    trail.record(
+        "approval",
+        person="bob",
+        asset={"id": "other"},
+        source="tool_node",
+        node="Tool_1",
+        tool="count",
+        decision="denied",
+        decided_by="bob",
+        reason="elsewhere",
+    )
+    audited = []
+    editor, _source, node = _editor(_service(_tools(calls), audited, trail=trail))
+    tool = _tool(editor, node)
+    reads = []
+    history = tool.service.history
+    tool.service.history = lambda limit: reads.append(limit) or history(limit)
+    tool._log_entries = None
+    tool._node_name = lambda: "Tool_1"
+    await tool.run()
+    await tool.run(force=True)
+    assert "elsewhere" not in tool._log.object
+    assert tool._log.object.count("Call success") == 2
+    assert len(reads) == 1
+
+
+async def test_when_shown_runs_once_the_tile_is_on_screen(calls):
+    editor, _source, node = _editor(_service(_tools(calls)), refresh="when_shown")
+    tool = _tool(editor, node)
+    await asyncio.sleep(0.05)
+    assert not calls.args
+    tool._shown.shown = True
+    await _until(lambda: tool._result is not None)
+    assert len(calls.args) == 1
+
+
+def test_an_argument_cannot_read_a_private_attribute():
+    class Thing:
+        _secret = "s3cret"
+
+    with pytest.raises(tool_node.ToolRefused):
+        bind_arguments({"x": "{{ value._secret }}"}, {"value": Thing()})
+
+
+async def test_an_mcp_server_withdrawn_from_nodes_is_not_offered(monkeypatch):
+    from panel_flowdash.asset_store import MemoryAssetStore
+
+    app, _posted = _mcp_app(MemoryAssetStore(), monkeypatch, offered_to=("assistant",))
+    service = app._editor.context[CONTEXT_KEY]
+    assert await service.discover() == {}

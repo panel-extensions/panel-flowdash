@@ -86,7 +86,7 @@ MAX_TOOL_NAME_LENGTH = 64
 
 TRANSPORTS = ("http", "stdio")
 
-SURFACES = ("assistant", "explore")
+SURFACES = ("assistant", "explore", "nodes")
 
 ACCESS_KEYS = ("allow_users", "allow_groups", "deny_users", "deny_groups")
 
@@ -593,7 +593,7 @@ class MCPServerConfig:
         return any(fnmatch.fnmatchcase(raw_tool, pattern) for pattern in self.auto_approve)
 
     def offered(self, surface: str) -> bool:
-        """Whether this server is offered on *surface* (``assistant`` or ``explore``)."""
+        """Whether this server is offered on *surface* (``assistant``, ``explore`` or ``nodes``, Tool nodes)."""
         return self.enabled and surface in self.offered_to
 
     def secret_problems(
@@ -938,7 +938,7 @@ def _server_problems(section: Section, name: str, config: t.Any) -> list:
     if not isinstance(offered, list) or any(s not in SURFACES for s in offered):
         problems.append(
             section.problem(
-                (*path, "offered_to"), "`offered_to` lists `assistant` and/or `explore`."
+                (*path, "offered_to"), "`offered_to` lists `assistant`, `explore` and/or `nodes`."
             )
         )
     for timeout_key in ("init_timeout", "timeout"):

@@ -19,6 +19,7 @@ import typing as t
 import unicodedata
 
 import panel as pn
+import param
 import yaml
 
 from panel_flowdash import auto_layout
@@ -115,6 +116,11 @@ def _tile_text(names: dict[str, str], entry: dict, shown: float | None = None) -
     if entry.get("under"):
         text += f" (under {names.get(entry['under'], entry['under'])})"
     return text
+
+
+def _kept_from_agent(p: param.Parameter) -> bool:
+    """Whether the config field *p* is the app's to write, e.g. a stored result or an approval."""
+    return (p.metadata or {}).get("flowdash", {}).get("agent") is False
 
 
 def _refuse_config(what: str, problems: list[str]):
@@ -1665,6 +1671,10 @@ class DashboardOps:
                 raise OperationError(
                     f"'{spec.title}' has no config field '{key}'."
                     + (_suggest(key, fields) if fields else " It takes no config.")
+                )
+            if name in params and _kept_from_agent(params[name]):
+                raise OperationError(
+                    f"Config '{key}' of '{spec.title}' is set by the app, not through edits."
                 )
             if name in params and (reason := _check_value(params[name], value)):
                 raise OperationError(f"Config '{key}': {reason}")

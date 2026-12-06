@@ -34,7 +34,9 @@ use: those the app registers and those of the MCP servers configured for the
 assistant (see [Enable the AI Agent](enable-the-agent.md)), named
 `server · tool`. The node connects to an MCP server the way the assistant
 does, with the same access rules, credentials and `stdio` policy, and opens a
-connection for each call.
+connection for each call. A server whose `offered_to` leaves out `nodes` is
+not offered to Tool nodes (by default it lists `assistant`, `explore` and
+`nodes`).
 
 ---
 
@@ -88,7 +90,11 @@ arguments. **Approve and run** runs this call; **Deny** asks for a reason and
 cancels it, and the node shows who denied it and why. **Approve for this
 dashboard** runs it and approves every later call of this tool on this
 dashboard, until someone clicks **Revoke approval** on the node (a node set to
-**Every run** still asks each time). If an approval rule names `approvers`,
+**Every run** still asks each time). The dashboard keeps the approval, but it
+counts only while the audit log holds the matching approval of that tool on
+that node of that dashboard, not revoked since: one written into the spec by
+hand or by the agent, or copied to another dashboard, asks again. If an
+approval rule names `approvers`,
 only they can decide; others see the card with its buttons disabled. Only
 people who may edit the dashboard run Tool nodes: viewers see the stored
 result.
@@ -103,11 +109,13 @@ was a standing approval). The node lists its latest entries under its result.
 ## Results, caching and refresh
 
 The result is published by kind: a table on `table`, text on `text`, a
-figure or image on `figure`, and always on `result`. **Result** in the
+figure or image on `figure`, and always on `result`. Text or plain data
+picked as **Figure** is shown as text, never as markup. **Result** in the
 settings picks the kind when the tool's own answer isn't what you want, e.g.
 to read a list of records as a table.
 
-As for a Model node, the result is cached by the tool and its arguments and
+As for a Model node, the result is cached by the tool and its arguments (an
+MCP tool's also by the project) and
 stored with the dashboard (a table up to 500 rows and text up to 20,000
 characters; a larger result is kept for the session only). When an input
 changes, **Refresh** decides what happens: **Manual** keeps the result,
