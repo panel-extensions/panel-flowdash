@@ -166,14 +166,43 @@ decide.label = "House classifier"
 app = FlowDashApp(decision_provider=decide)
 ```
 
+A provider that takes a second argument is also given a
+`panel_flowdash.decisions.DecisionContext`: who runs the node (`person`), the
+dashboard or report it is on (`asset`), the node's name (`node`), its cost cap
+(`cost_cap`) and what the run may still spend (`remaining`). Report each model
+call with `context.record_model_call(model, usage, cost)`: it is counted in
+the app's usage ledger and written to the audit log like the node's own calls,
+and once the run's spend passes the node's cap, or a model the app configures
+reaches its limit, the call raises `ModelRefused`. Let that propagate: the run
+stops and the gates behind the node apply their failure policy. A run that was
+refused fails even if the provider catches the refusal and goes on, so its
+answers are never published past the cap. The context goes to a provider whose
+second parameter is named `context` or has no default.
+
+```python
+async def decide(request, context):
+    answers = []
+    for item in request.items:
+        result = await my_model.run(item)
+        context.record_model_call("jev:calibrated", result.usage, result.cost)
+        answers.append(result.answer)
+    return answers
+```
+
+A provider that takes only the request still works: the costs its answers
+report are counted once it is done, against the node's model or, without
+one, the provider's label, and audited as one call. Its run cannot be stopped
+part way, so the node's cap only bounds providers that record their calls, and
+one that raises part way records nothing of what it spent before. Take the
+context to have every call counted as it happens.
+
 Without a provider the node asks its configured model with structured output,
 20 items per request, for the answer, each option's probability and a
 confidence. Those probabilities are the model's own estimate, so the node and
-its caption say *uncalibrated*. Either way the run counts against the model's
-limits like any other (a provider's reported `cost` is added to the node's
-model, when the node has one), and only editors run it unless viewers may.
-The node's cost cap applies only without a provider, since a provider
-estimates nothing before it runs.
+its caption say *uncalibrated*. The run is refused when its estimate is over
+the node's cap and stops between requests once their reported cost passes it.
+Either way the run counts against the model's limits like any other, every
+model call is in the audit log, and only editors run it unless viewers may.
 
 ### Gates
 

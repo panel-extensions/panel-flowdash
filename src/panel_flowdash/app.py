@@ -485,9 +485,13 @@ class FlowDashApp(Viewer):
         Answers the questions of Model nodes in Decide mode: called with a
         `panel_flowdash.decisions.DecisionRequest` (the question, one text per
         item and, per row, the rows), returning one answer per item with each
-        option's probability and a confidence; it may be async. None asks the
-        node's configured model with structured output, whose probabilities
-        are its own estimate and shown as uncalibrated.""",
+        option's probability and a confidence; it may be async. One that takes
+        a second argument also gets a `panel_flowdash.decisions.DecisionContext`
+        (the person, asset, node and the node's cost cap) whose
+        `record_model_call` counts and audits its model calls and stops the run
+        at the cap. None asks the node's configured model with structured
+        output, whose probabilities are its own estimate and shown as
+        uncalibrated.""",
     )
 
     mcp_servers = param.Dict(
