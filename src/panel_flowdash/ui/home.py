@@ -1,16 +1,14 @@
-"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch.
+"""Home with ``FlowDashApp(home="explore")``: the Ask landing.
 
 Ask is a composer holding the project's data as chips, one per source, and
 the Explore view's model picker, with suggested questions as cards, the
 person's recent chats and a "Your data" card from the host. Asking makes a
 chat and continues on its Explore view, see
-:meth:`FlowDashApp._ask_from_home`. Browse is the launcher. The person's
-last choice is remembered in the usage ledger, so it is the one they land
-on.
+:meth:`FlowDashApp._ask_from_home`. Browse, the launcher, is its own rail
+destination at ``/browse``.
 
-Without a model there are no chat features: Home opens on Browse, and Ask
-only lists the person's earlier chats to reread, with a way to set up a
-model for admins. Someone with neither sees no Ask at all.
+Without a model there are no chat features: Home opens on Browse, with a way
+to set up a model for admins. Earlier chats stay readable under Chats.
 """
 
 from __future__ import annotations
@@ -31,8 +29,6 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.sections import AI_SECTION
 from panel_flowdash.home import (
-    HOME_ASK,
-    HOME_BROWSE,
     DataAction,
     DataChip,
     Suggestion,
@@ -41,6 +37,7 @@ from panel_flowdash.home import (
     read_questions,
     resolve,
 )
+from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
@@ -77,8 +74,6 @@ def _suggest_executor() -> ThreadPoolExecutor:
     return _suggest_pool
 
 
-_SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
-
 # The composer's footer, as in panel-agents' chat: one row below the text with the chips
 # on the left and the model picker and send button on the right. The send button sits
 # at the bottom, level with the footer's last row, rather than centred on the composer.
@@ -108,30 +103,6 @@ textarea ~ div { margin-bottom: 0 !important; }
 }
 .MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline { border-radius: 20px !important; }
 """
-
-_SWITCH_SX = {
-    "bgcolor": "action.hover",
-    "borderRadius": "999px",
-    "p": "4px",
-    "gap": "4px",
-    "& .MuiToggleButton-root, & .MuiToggleButtonGroup-grouped": {
-        "border": "0 !important",
-        "borderRadius": "999px !important",
-        "m": "0 !important",
-        "px": 3,
-        "py": 0.75,
-        "minWidth": "110px",
-        "textTransform": "none",
-        "fontSize": "0.95rem",
-        "fontWeight": 500,
-        "color": "text.secondary",
-    },
-    "& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover": {
-        "bgcolor": "var(--mui-palette-background-paper) !important",
-        "color": "var(--mui-palette-primary-main) !important",
-        "boxShadow": 1,
-    },
-}
 
 # Suggestions as outlined cards, two to a row from tablet width, the columns below each in mono.
 _SUGGESTIONS_SX = {
@@ -168,7 +139,7 @@ _DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "1
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
-_MAX_WIDTH = 820
+_MAX_WIDTH = READING_WIDTH
 
 
 def _heading(title: str, line: str | None = None) -> pn.Column:
@@ -799,163 +770,77 @@ class AskLanding(Viewer):
         self._suggestion_list.disabled = asked
 
 
-class ChatsToReread(Viewer):
-    """Ask without a model: the person's earlier chats to reread and, for an admin, "Set up a model"."""
-
-    def __init__(self, app: FlowDashApp, **params):
-        super().__init__(**params)
-        self._app = app
-        button = pmui.Button(
-            label="Set up a model",
-            icon="arrow_forward",
-            variant="contained",
-            align="center",
-            margin=(12, 0, 4, 0),
-            css_classes=["flowdash-home-setup-model"],
-        )
-        button.on_click(lambda _event: app._show_admin_section(AI_SECTION))
-        self._setup = pmui.Paper(
-            pmui.Typography(
-                "Set up a model to start asking",
-                variant="h6",
-                sx={"textAlign": "center"},
-                sizing_mode="stretch_width",
-            ),
-            pmui.Typography(
-                "Connect a model provider in Admin › AI. Until then nobody sees chat "  # noqa: RUF001
-                "features, and Home opens on Browse.",
-                variant="body2",
-                sx={"textAlign": "center", "color": "text.secondary"},
-                sizing_mode="stretch_width",
-            ),
-            button,
-            variant="outlined",
-            sx={"p": 3, "borderRadius": "16px"},
-            max_width=520,
-            align="center",
-            margin=(48, 0, 24, 0),
-            visible=app.is_admin,
-            css_classes=["flowdash-home-setup"],
-        )
-        self._list = pmui.MenuList(
-            items=[],
-            dense=True,
-            highlight=False,
+def setup_model_card(app: FlowDashApp) -> pmui.Paper:
+    """Return the card that points an admin at the AI section of Admin to set up a model."""
+    button = pmui.Button(
+        label="Set up a model",
+        icon="arrow_forward",
+        variant="contained",
+        align="center",
+        margin=(12, 0, 4, 0),
+        css_classes=["flowdash-home-setup-model"],
+    )
+    button.on_click(lambda _event: app._show_admin_section(AI_SECTION))
+    return pmui.Paper(
+        pmui.Typography(
+            "Set up a model to start asking",
+            variant="h6",
+            sx={"textAlign": "center"},
             sizing_mode="stretch_width",
-            sx=_CHATS_SX,
-            margin=0,
-            css_classes=["flowdash-home-chats"],
-            on_click=lambda item: open_chat(app, item),
-        )
-        self._chats = pn.Column(
-            _heading(
-                "Your chats",
-                "Asking is off until an admin sets up a model. Earlier chats stay "
-                "readable, with their answers.",
-            ),
-            _section_title("Earlier chats", app, all_chats=True),
-            self._list,
+        ),
+        pmui.Typography(
+            "Connect a model provider in Admin › AI. Until then nobody sees chat "  # noqa: RUF001
+            "features, and Home opens on Browse.",
+            variant="body2",
+            sx={"textAlign": "center", "color": "text.secondary"},
             sizing_mode="stretch_width",
-            margin=0,
-            css_classes=["flowdash-home-earlier-chats"],
-        )
-        self._layout = _centred(
-            pn.Column(
-                self._chats,
-                self._setup,
-                sizing_mode="stretch_width",
-                max_width=_MAX_WIDTH,
-                margin=0,
-                css_classes=["flowdash-home-ask", "flowdash-home-no-model"],
-            )
-        )
-        self.refresh()
-
-    def __panel__(self):  # noqa: D105
-        return self._layout
-
-    def refresh(self):
-        """List the person's chats again."""
-        self._list.items = chat_list_items(own_chats(self._app)[:RECENT_CHATS])
-        self._chats.visible = bool(self._list.items)
+        ),
+        button,
+        variant="outlined",
+        sx={"p": 3, "borderRadius": "16px"},
+        max_width=520,
+        align="center",
+        margin=(16, 0, 24, 0),
+        css_classes=["flowdash-home-setup"],
+    )
 
 
 class HomePage(Viewer):
-    """Home with ``home="explore"``: the Ask | Browse switch over the Ask landing or the launcher.
+    """Home with ``home="explore"``: the Ask landing, or Browse when there is no model to ask.
 
-    Without a model Home opens on Browse, and the switch is shown only when
-    Ask has something for the person: earlier chats to reread, or for an
-    admin, a way to set up a model.
+    Without a model an admin also gets a card pointing at the AI section of Admin.
+    Browse has its own rail destination either way.
     """
 
-    choice = param.Selector(default=HOME_ASK, objects=[HOME_ASK, HOME_BROWSE])
-
     def __init__(self, app: FlowDashApp, **params):
-        asking = app._can_ask()
-        params.setdefault("choice", app._home_choice() if asking else HOME_BROWSE)
         super().__init__(**params)
         self._app = app
-        self._asking = asking
-        self.switch = pmui.RadioButtonGroup(
-            options=_SWITCH_OPTIONS,
-            value=self.choice,
-            variant="outlined",
-            align="center",
-            sx=_SWITCH_SX,
-            margin=(20, 0, 4, 0),
-            css_classes=["flowdash-home-switch"],
-        )
-        self.switch.param.watch(self._on_switch, "value")
+        self._asking = app._can_ask()
         self.ask: AskLanding | None = None
-        self.reread: ChatsToReread | None = None
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
-        self._layout = pn.Column(
-            self.switch,
-            self._body,
-            sizing_mode="stretch_width",
-            css_classes=["flowdash-home"],
-        )
-        self._sync_switch()
+        self.setup: pmui.Paper | None = None
+        self._layout = pn.Column(sizing_mode="stretch_width", css_classes=["flowdash-home"])
         self._show()
 
     def __panel__(self):  # noqa: D105
         return self._layout
 
     @property
-    def ask_offered(self) -> bool:
-        """Whether Ask is offered: with a model, or without one to an admin or someone with chats."""
-        return self._asking or self._app._chats_offered()
+    def asking(self) -> bool:
+        """Whether Home shows the Ask landing, rather than Browse for want of a model."""
+        return self._asking
 
-    def _sync_switch(self):
-        offered = self.ask_offered
-        self.switch.visible = offered
-        if not offered and self.choice == HOME_ASK:
-            self.choice = HOME_BROWSE
-
-    def _on_switch(self, event):
-        if event.new == self.choice:
-            return
-        self.choice = event.new
-        self._app._remember_home_choice(event.new)
-
-    @param.depends("choice", watch=True)
     def _show(self):
-        if self.switch.value != self.choice:
-            self.switch.value = self.choice
-        if self.choice == HOME_ASK and self._asking:
+        if self._asking:
             if self.ask is None:
                 self.ask = AskLanding(self._app)
-            else:
-                self._refresh_ask()
-            self._body.objects = [self.ask]
-        elif self.choice == HOME_ASK:
-            if self.reread is None:
-                self.reread = ChatsToReread(self._app)
-            else:
-                self.reread.refresh()
-            self._body.objects = [self.reread]
-        else:
-            self._body.objects = [self._app._build_launcher()]
+            self._layout.objects = [self.ask]
+            return
+        objects: list = []
+        if self._app.is_admin:
+            if self.setup is None:
+                self.setup = setup_model_card(self._app)
+            objects.append(self.setup)
+        self._layout.objects = [*objects, self._app._build_launcher()]
 
     def _refresh_ask(self):
         self.ask.reset()
@@ -968,18 +853,9 @@ class HomePage(Viewer):
         asking = self._app._can_ask()
         if asking != self._asking:
             self._asking = asking
-            self.ask = self.reread = None
-            choice = self.choice
-            if not asking:
-                self.choice = HOME_BROWSE
-            self._sync_switch()
-            if self.choice == choice:
-                self._show()
-            return
-        self._sync_switch()
-        if self.choice == HOME_ASK and self.ask is not None and self._asking:
+            self.ask = None
+            self._show()
+        elif asking:
             self._refresh_ask()
-        elif self.choice == HOME_ASK and self.reread is not None:
-            self.reread.refresh()
-        elif self.choice == HOME_BROWSE and self._app._launcher is not None:
-            self._app._launcher.refresh()
+        else:
+            self._show()

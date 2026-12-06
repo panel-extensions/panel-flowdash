@@ -66,9 +66,6 @@ from panel_flowdash.component_settings import (
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.home import (
-    HOME_ASK,
-    HOME_BROWSE,
-    HOME_PREFERENCE,
     SCOPE_SETTING,
     DataAction,
     DataChip,
@@ -97,7 +94,6 @@ from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
     CHATS_SECTION_ID,
-    ChatList,
     chats_section,
     own_chats,
 )
@@ -375,11 +371,10 @@ class FlowDashApp(Viewer):
     chats = param.Boolean(
         default=False,
         doc="""
-        Whether people's chats are listed: a Chats section in the rail lists
-        the signed-in person's chats, newest first, and ``/chats`` lists them
-        with Rename and Delete. A chat is a dashboard of kind ``"chat"``,
-        private to its owner and left out of every dashboard listing; it
-        opens on the Explore view.""",
+        Whether people's chats are listed: a Chats destination in the rail
+        opens ``/chats``, Browse with only the signed-in person's chats. A
+        chat is a dashboard of kind ``"chat"``, private to its owner and left
+        out of every dashboard listing; it opens on the Explore view.""",
     )
 
     home = param.Selector(
@@ -387,10 +382,10 @@ class FlowDashApp(Viewer):
         objects=["launcher", "explore"],
         doc="""
         What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
-        also at ``/browse``. ``"explore"`` shows a switch between Ask, a
-        composer that starts a chat about the project's data, and Browse; the
-        choice each person made last is the one they land on. ``"explore"``
-        turns `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+        also at ``/browse``. ``"explore"`` shows the Ask landing, a composer
+        that starts a chat about the project's data, with Browse at
+        ``/browse``; without a model it shows Browse. ``"explore"`` turns
+        `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
     )
 
     data_chips = param.Callable(
@@ -995,9 +990,10 @@ class FlowDashApp(Viewer):
         if self.nav_variant == "rail":
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
-        self._chat_list: ChatList | None = None
         # Browse with only reports, the Reports section's page, one per session.
         self._reports_launcher: Launcher | None = None
+        # Browse with only chats, the Chats section's page, one per session.
+        self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
         # Home with `home="explore"`, one per session, and the question a chat
@@ -2176,10 +2172,18 @@ class FlowDashApp(Viewer):
             self._reports_launcher.refresh()
         return self._reports_launcher
 
-    def _chats_page(self) -> ChatList:
-        """Build the ``/chats`` page, refreshed when a chat is renamed or deleted."""
-        self._chat_list = ChatList(self)
-        return self._chat_list
+    def _chats_page(self, subpath: str = ""):
+        """Build the ``/chats`` page: Browse with only chats listed. Paths below it do not exist."""
+        if subpath.strip("/"):
+            return page_not_found(
+                f"/{CHATS_ROUTE}/{subpath.strip('/')}",
+                on_home=partial(self._request_navigation, "/"),
+            )
+        if self._chats_launcher is None:
+            self._chats_launcher = Launcher(app=self, kind=CHAT_KIND, fixed_kind=True)
+        else:
+            self._chats_launcher.refresh()
+        return self._chats_launcher
 
     def _access_denied_view(self, title: str | None = None, owner: str | None = None):
         """Generate the view shown when the user is not authorized for the target.
@@ -3042,8 +3046,8 @@ class FlowDashApp(Viewer):
             if self.chats:
                 self._shell.refresh(CHATS_SECTION_ID)
             self._shell.refresh(REPORTS_SECTION_ID)
-        if self._chat_list is not None:
-            self._chat_list.refresh()
+        if self._chats_launcher is not None:
+            self._chats_launcher.refresh()
         if self._reports_launcher is not None:
             self._reports_launcher.refresh()
         self._editor._dashboard_bar.sync()
@@ -3074,7 +3078,7 @@ class FlowDashApp(Viewer):
         return self._launcher
 
     def _home_content(self, pathname: str):
-        """Return the page *pathname*, ``/`` or a launcher route, shows: Home's switch or the launcher."""
+        """Return the page *pathname*, ``/`` or a launcher route, shows: the Ask home or the launcher."""
         if pathname != "/" or self.home != "explore":
             return self._build_launcher()
         if self._home_page is None:
@@ -3095,14 +3099,6 @@ class FlowDashApp(Viewer):
         """
         return self._can_ask() or self.is_admin or bool(own_chats(self))
 
-    def _home_choice(self) -> str:
-        """Return the Home page the session's person chose last, Ask unless they chose Browse."""
-        try:
-            choice = self._usage_ledger().preference(self._identity.user, HOME_PREFERENCE)
-        except OSError:
-            choice = None
-        return choice if choice in (HOME_ASK, HOME_BROWSE) else HOME_ASK
-
     def _rail_choice(self) -> bool:
         """Return whether the session's person last left the navigation rail shown, by default yes."""
         try:
@@ -3119,24 +3115,8 @@ class FlowDashApp(Viewer):
             logger.debug("Could not remember the rail choice", exc_info=True)
 
     def _show_ask_home(self):
-        """Show Home's Ask view, remembered as the view the person lands on."""
-        self._remember_home_choice(HOME_ASK)
-        home = self._home_page
-        if (
-            home is not None
-            and pn.state.location is not None
-            and pn.state.location.pathname == "/"
-        ):
-            home.choice = HOME_ASK
-        else:
-            self._request_navigation("/")
-
-    def _remember_home_choice(self, choice: str):
-        """Remember *choice*, ``"ask"`` or ``"browse"``, as the Home page the person lands on."""
-        try:
-            self._usage_ledger().set_preference(self._identity.user, HOME_PREFERENCE, choice)
-        except OSError:
-            logger.debug("Could not remember the Home choice", exc_info=True)
+        """Go to Home, where the Ask landing is."""
+        self._request_navigation("/")
 
     def _ask_from_home(
         self, question: str, chips: t.Sequence[DataChip] = (), model_id: str | None = None
