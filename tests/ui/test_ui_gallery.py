@@ -1,5 +1,6 @@
 """UI tests for the component gallery at /components."""
 
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -254,4 +255,23 @@ def test_detail_panel_covers_the_page_on_narrow_screens(page):
     assert box["x"] == 0
     assert box["width"] == 400
     page.get_by_role("button", name="Close details").click()
+    expect(detail).to_be_hidden()
+
+
+def test_cards_take_the_keyboard_and_open_their_details(page):
+    _serve(page)
+
+    search = page.get_by_placeholder("Search by name, description, tag or port")
+    search.fill("dataframe")
+    expect(page.locator(".flowdash-gallery-card")).to_have_count(3)
+    search.press("ArrowDown")
+    first = page.get_by_role("button", name="Show Turbines")
+    expect(first).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(page.get_by_role("button", name="Show State Filter")).to_be_focused()
+    page.keyboard.press("Enter")
+    detail = page.locator(".flowdash-gallery-detail")
+    expect(detail).to_contain_text("Keeps one state.")
+    expect(_card(page, "State Filter")).to_have_class(re.compile("selected"))
+    page.keyboard.press("Escape")
     expect(detail).to_be_hidden()

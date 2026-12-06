@@ -20,11 +20,13 @@ import tempfile
 
 from panel.io.compile import generate_index
 
+from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.tile import Tile
 
-COMPONENTS = [AssetBrowser, DataTable, Tile]
+COMPONENTS = [AddToPicker, AssetBrowser, DataTable, GalleryBrowser, Tile]
 
 
 def source_hash(cls) -> str:

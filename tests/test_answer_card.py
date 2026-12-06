@@ -250,9 +250,48 @@ def test_add_to_picks_the_clicked_target_among_same_titled_ones():
     mine = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     theirs = AddTarget("b", "dashboard", "Fleet Overview", "bob · you can edit")
     menu.offer([mine, theirs], "Capacity")
-    (recent,) = [o for o in menu._lists.objects if "fd-add-to-recent-dashboards" in o.css_classes]
-    recent._process_click(None, 1, recent.items[1])
+    picker = menu.picker
+    assert [i["group"] for i in picker.items] == ["New", "New", *["Recent dashboards"] * 2]
+    picker._handle_msg({"type": "pick", "offer": picker.offer, "index": 3})
     assert picked == [theirs]
+    assert not picker.open
+
+
+def test_add_to_lists_new_first_and_groups_reports_apart():
+    menu = AddToMenu(lambda target: None)
+    menu.offer(
+        [
+            AddTarget("a", "dashboard", "Fleet Overview", "Yours", last_used=True),
+            AddTarget("r", REPORT_KIND, "Board deck", "Yours"),
+        ],
+        "Capacity",
+        phone=True,
+    )
+    picker = menu.picker
+    assert picker.open and picker.phone
+    assert [(i["title"], i["group"], i["new"]) for i in picker.items] == [
+        ("New dashboard", "New", True),
+        ("New report", "New", True),
+        ("Fleet Overview", "Recent dashboards", False),
+        ("Board deck", "Recent reports", False),
+    ]
+    assert picker.items[0]["detail"] == "Named “Capacity”"
+    assert picker.items[2]["primary"] and picker.items[3]["icon"] == "article"
+
+
+def test_add_to_ignores_a_pick_from_an_earlier_opening_or_out_of_range():
+    picked = []
+    menu = AddToMenu(picked.append)
+    menu.offer([AddTarget("a", "dashboard", "Fleet Overview")], "Capacity")
+    stale = menu.picker.offer
+    menu.offer([AddTarget("b", "dashboard", "Turbine health")], "Capacity")
+    menu.picker._handle_msg({"type": "pick", "offer": stale, "index": 2})
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 7})
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": "2"})
+    menu.picker._handle_msg("pick")
+    assert picked == []
+    menu.picker._handle_msg({"type": "pick", "offer": menu.picker.offer, "index": 0})
+    assert picked == [AddTarget(None, "dashboard", "New dashboard", "Named “Capacity”")]
 
 
 def test_the_data_tab_reads_the_first_dataframe_output_not_the_first_output():

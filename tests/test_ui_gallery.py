@@ -12,13 +12,13 @@ from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.gallery import (
+    ROLE_FILTERS,
     ComponentGallery,
     DashboardRef,
     GalleryEntry,
     GalleryPort,
-    card_html,
+    entry_payload,
     gallery_entry,
-    ports_html,
     usage_index,
 )
 from panel_flowdash.ui.launcher import component_role as launcher_role
@@ -204,19 +204,19 @@ class TestEntries:
             "Built in, in 2 dashboards"
         )
 
-    def test_card_escapes_text(self):
-        html = card_html(gallery_entry(REGISTRY[CHART]))
-        assert "Capacity &lt;Chart&gt;" in html
-        assert "<Chart>" not in html
-        assert "in: filtered" in html
-
-    def test_ports_table(self):
-        html = ports_html(gallery_entry(REGISTRY[FILTER]))
-        assert "The turbines" in html
-        assert "Required" in html
-        assert "<th>Label</th>" in html
-        assert "<th>Label</th>" not in ports_html(gallery_entry(REGISTRY[CHART]))
-        assert "Optional" in ports_html(gallery_entry(REGISTRY[CHART]))
+    def test_payload_carries_the_card_and_detail(self):
+        payload = entry_payload(gallery_entry(REGISTRY[FILTER]))
+        assert payload["title"] == "State Filter" and payload["role"] == "transform"
+        assert payload["inputs"] == [
+            {"name": "table", "label": "The turbines", "type": "DataFrame", "required": True}
+        ]
+        assert payload["outputs"][0]["name"] == "filtered"
+        assert payload["outputs"][0]["required"] is None
+        assert payload["input_types"] == ["dataframe"]
+        # Every word of a search is looked up in this text, as GalleryEntry.matches does.
+        assert all(word in payload["search"] for word in ("geo", "turbines", "keeps"))
+        assert not payload["page"] and payload["used_in"] == []
+        assert entry_payload(gallery_entry(REGISTRY[CHART]))["title"] == "Capacity <Chart>"
 
 
 class TestUsage:
@@ -280,37 +280,44 @@ class TestFilters:
         assert counts["view"] == 2 + len(views)
         assert counts["widget"] == roles.count("widget")
         assert counts["all"] == len(gallery.entries)
-        gallery.role = "view"
+        # The chip a person clicks reaches Python as the role.
+        gallery.browser._process_events({"role": "view"})
+        assert gallery.role == "view"
         assert sorted(_visible(gallery)) == sorted([CHART, NOTES, *views])
-        chip = gallery.role_chips["view"]
-        assert chip.label == f"Views {2 + len(views)}"
-        assert chip.variant == "filled"
-        assert gallery.role_chips["all"].variant == "outlined"
 
-    async def test_search_updates_cards_and_counts(self, app):
+    async def test_the_page_gets_every_component_once_and_filters_them_itself(self, app):
         gallery = _gallery(app)
-        gallery.search._process_events({"value_input": "geo"})
+        ids = [e["id"] for e in gallery.browser.entries]
+        assert ids == [e.component_id for e in gallery.entries]
+        assert gallery.browser.role_labels == ROLE_FILTERS
+        gallery.browser._process_events({"query": "geo"})
         assert gallery.query == "geo"
         assert _visible(gallery) == [FILTER]
-        assert gallery._cards[FILTER].visible
-        assert not gallery._cards[SOURCE].visible
-        assert gallery.role_chips["all"].label == "All 1"
-        assert not gallery.role_chips["view"].visible
+        assert gallery.role_counts()["all"] == 1
+        # Filtering sends nothing back: the list the page holds is unchanged.
+        assert [e["id"] for e in gallery.browser.entries] == ids
 
-    async def test_no_match_message(self, app):
+    async def test_filters_set_from_python_reach_the_page(self, app):
         gallery = _gallery(app)
-        gallery.query = "nothing like this"
-        assert gallery._empty.visible
-        assert gallery._empty.object == "No components match."
-
-    async def test_accepts_menu_lists_input_types(self, app):
-        gallery = _gallery(app)
-        labels = [item["label"] for item in gallery.accepts_menu.items]
-        assert labels[0] == "Any type"
-        assert "DataFrame" in labels
-        gallery._on_accepts(
-            next(i for i in gallery.accepts_menu.items if i["label"] == "DataFrame")
+        gallery.param.update(query="nothing like this", role="view", accepts="dataframe")
+        assert (gallery.browser.query, gallery.browser.role, gallery.browser.accepts) == (
+            "nothing like this",
+            "view",
+            "dataframe",
         )
+        assert _visible(gallery) == []
+
+    async def test_an_unknown_role_from_the_page_is_ignored(self, app):
+        gallery = _gallery(app)
+        gallery.browser._process_events({"role": "nonsense"})
+        assert gallery.role == "all"
+
+    async def test_accepts_lists_input_types(self, app):
+        gallery = _gallery(app)
+        types = gallery.browser.input_types
+        assert {"key": "dataframe", "label": "DataFrame"} in types
+        gallery.browser._process_events({"accepts": "dataframe"})
+        assert gallery.accepts == "dataframe"
         assert set(_visible(gallery)) == {
             FILTER,
             CHART,
@@ -320,22 +327,18 @@ class TestFilters:
             "Models/Model",
             "Models/Row gate",
         }
-        assert gallery.accepts_menu.label == "Accepts DataFrame"
-        gallery._on_accepts(gallery.accepts_menu.items[0])
+        gallery.browser._process_events({"accepts": None})
         assert gallery.accepts is None
-        assert gallery.accepts_menu.label == "Accepts"
 
 
 class TestDetail:
-    async def test_hidden_until_a_card_is_selected(self, app):
+    async def test_selection_is_shared_with_the_page(self, app):
         gallery = _gallery(app)
-        assert not gallery.detail.visible
-        gallery.selected = FILTER
-        assert gallery.detail.visible
-        assert "selected" in gallery._cards[FILTER].css_classes
-        gallery.close_button.param.trigger("clicks")
-        assert gallery.selected is None
-        assert not gallery.detail.visible
+        assert gallery.browser.selected is None
+        gallery.browser._process_events({"selected": FILTER})
+        assert gallery.selected == FILTER
+        gallery.selected = None
+        assert gallery.browser.selected is None
 
     async def test_add_menu_lists_editable_dashboards_and_new(self, app, store):
         user = app._identity.user
@@ -349,8 +352,7 @@ class TestDetail:
             permission=Permission.from_spec(allow_edit_users=[user]),
         )
         gallery = _gallery(app)
-        gallery.selected = SOURCE
-        labels = [item["label"] if item else None for item in gallery.add_menu.items]
+        labels = [item["label"] if item else None for item in gallery.browser.add_items]
         assert labels == ["Mine", "Shared edit", None, "New dashboard", "New report"]
 
     async def test_add_menu_lists_editable_reports_apart_and_no_chats(self, app, store):
@@ -360,32 +362,45 @@ class TestDetail:
         _seed(store, "someone-else", "Their report", [], kind=REPORT_KIND)
         _seed(store, user, "A chat", [], kind=CHAT_KIND)
         gallery = _gallery(app)
-        gallery.selected = SOURCE
-        items = gallery.add_menu.items
+        items = gallery.browser.add_items
         labels = [item["label"] if item else None for item in items]
         assert labels == ["Mine", None, "Quarterly", None, "New dashboard", "New report"]
-        assert gallery.add_menu.label == "Add to…"
         assert items[2]["icon"] == "article" and items[-1]["kind"] == REPORT_KIND
+
+    async def test_a_pick_in_the_add_menu_adds_the_component(self, app, store, monkeypatch):
+        model = _seed(store, app._identity.user, "Mine", [])
+        gallery = _gallery(app)
+        calls = []
+        monkeypatch.setattr(pn.state, "execute", lambda fn: calls.append(fn))
+        gallery.browser._handle_msg({"type": "add", "id": SOURCE, "index": 0})
+        gallery.browser._handle_msg({"type": "add", "id": SOURCE, "index": 1})
+        gallery.browser._handle_msg({"type": "add", "id": "Nope/unknown", "index": 0})
+        gallery.browser._handle_msg({"type": "add", "id": SOURCE, "index": 99})
+        ((call),) = calls
+        assert call.args == (SOURCE, model.asset_id)
+        assert call.keywords == {"kind": DASHBOARD_KIND}
 
     async def test_open_as_page_only_for_routable_pages(self, app):
         gallery = _gallery(app)
-        gallery.selected = SOURCE
-        assert not gallery.page_button.visible
-        gallery.selected = CHART
-        assert gallery.page_button.visible
+        payload = {e["id"]: e for e in gallery.browser.entries}
+        assert not payload[SOURCE]["page"]
+        assert payload[CHART]["page"]
         calls = []
         app._navigate_to = lambda path, search="": calls.append(path)
-        gallery.page_button.param.trigger("clicks")
+        gallery.browser._handle_msg({"type": "page", "id": SOURCE})
+        gallery.browser._handle_msg({"type": "page", "id": CHART})
         assert calls == [f"/{CHART}"]
 
     async def test_used_in_links(self, app, store):
         model = _seed(store, app._identity.user, "Mine", [FILTER])
         gallery = _gallery(app)
-        gallery.selected = FILTER
-        assert gallery.used_in.items[0]["label"] == "Mine"
+        (ref,) = next(e for e in gallery.browser.entries if e["id"] == FILTER)["used_in"]
+        assert ref["title"] == "Mine"
         calls = []
         app._navigate_to = lambda path, search="": calls.append(path)
-        gallery._on_used_in(gallery.used_in.items[0])
+        gallery.browser._handle_msg({"type": "open", "path": ref["path"]})
+        # Only a dashboard's route: the path comes from the page.
+        gallery.browser._handle_msg({"type": "open", "path": "/admin"})
         assert calls == [f"{ASSET_ROUTE_PREFIX}{model.asset_id}"]
 
 
