@@ -675,12 +675,22 @@ async def test_run_locked_holds_a_real_sessions_lock_in_each_step(served_session
 
     async def work():
         seen.append(state())
-        await asyncio.to_thread(lambda: seen.append(session._lock.locked()))
+        # Another locked callback runs during the wait, which it could not if
+        # the wait held the lock (the session's own work may take it too).
+        other = asyncio.Event()
+
+        async def run_other():
+            seen.append("other")
+            other.set()
+
+        doc.add_next_tick_callback(run_other)
+        await asyncio.to_thread(lambda: None)
+        await other.wait()
         seen.append(state())
         return "added"
 
     assert await asyncio.wait_for(run_locked(doc, work()), 10) == "added"
-    assert seen == [(True, True, True), False, (True, True, True)]
+    assert seen == [(True, True, True), "other", (True, True, True)]
 
 
 async def test_run_locked_finishes_when_a_real_session_is_destroyed_mid_wait(served_session):
@@ -690,9 +700,9 @@ async def test_run_locked_finishes_when_a_real_session_is_destroyed_mid_wait(ser
     seen = []
 
     async def work():
-        seen.append(session._lock.locked())
+        seen.append(pn.state._document_lock_held)
         await gate.wait()
-        seen.append(session._lock.locked())
+        seen.append(pn.state._document_lock_held)
         return "done"
 
     task = asyncio.ensure_future(run_locked(doc, work()))
