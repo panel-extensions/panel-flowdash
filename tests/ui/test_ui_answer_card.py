@@ -322,8 +322,11 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
 
     card.get_by_role("button", name="Copy the data").click()
     wait_until(
-        lambda: page.evaluate("navigator.clipboard.readText()").startswith(
-            "year_online\tnew_capacity_mw\n2010\t5214.5"
+        # Windows' clipboard hands text back with CRLF line endings.
+        lambda: (
+            page.evaluate("navigator.clipboard.readText()")
+            .replace("\r\n", "\n")
+            .startswith("year_online\tnew_capacity_mw\n2010\t5214.5")
         ),
         page,
     )
