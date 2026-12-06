@@ -12,6 +12,7 @@ from panel_flowdash.sources import (
     SourceRegistry,
     SourceRequest,
     public_values,
+    request_values,
     resolve_values,
     store_values,
 )
@@ -49,7 +50,10 @@ SCHEMA = {
 
 
 class FakeRegistry(SourceRegistry):
+    allowed_env = ("FLOWDASH_SOURCE_*",)
+
     def __init__(self, tables=("orders", "customers"), used=()):
+        self.listed = 0
         self.stored: dict[str, dict] = {}
         self.requests: list[SourceRequest] = []
         self.tables = tuple(tables)
@@ -78,10 +82,9 @@ class FakeRegistry(SourceRegistry):
 
     def _values(self, request: SourceRequest) -> dict:
         previous = self.stored.get(request.replaces or "", {}).get("values")
-        stored = store_values(
-            SCHEMA, request.values, signed_in=request.signed_in, previous=previous
+        return request_values(
+            SCHEMA, request.values, previous=previous, allowed_env=self.allowed_env
         )
-        return resolve_values(SCHEMA, stored)
 
     def test(self, request: SourceRequest) -> SourceCheck:
         self.requests.append(request)
@@ -101,6 +104,7 @@ class FakeRegistry(SourceRegistry):
                 SCHEMA,
                 request.values,
                 signed_in=request.signed_in,
+                allowed_env=self.allowed_env,
                 previous=previous["values"] if previous else None,
             ),
             "added_by": previous["added_by"] if previous else request.person,
@@ -122,6 +126,7 @@ class FakeRegistry(SourceRegistry):
         )
 
     def sources(self):
+        self.listed += 1
         return [self._source(name) for name in self.stored]
 
     def disconnect(self, name, person=None):
@@ -132,5 +137,5 @@ class FakeRegistry(SourceRegistry):
         return self.used
 
     def check(self, name):
-        values = resolve_values(SCHEMA, self.stored[name]["values"])
+        values = resolve_values(SCHEMA, self.stored[name]["values"], allowed_env=self.allowed_env)
         return SourceCheck(values.get("password") == PASSWORD, "Still connected.", self.tables)

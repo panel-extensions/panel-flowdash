@@ -13,7 +13,14 @@ The registry keeps its sources itself. Secrets are never kept in plain
 text: `store_values` encrypts each secret field with
 `panel_flowdash.secret_store`, as the admin view stores a model provider's
 key (or keeps a ``${VARIABLE}`` reference the host allows), and
-`resolve_values` reads them back.
+`resolve_values` reads them back. `request_values` gives ``test`` the
+values to try, with references read from the environment and the stored
+secrets of a source being edited, without storing anything.
+
+A ``${VARIABLE}`` reference typed into any field is refused before
+``test`` or ``connect`` sees it unless the variable matches a pattern of
+`SourceRegistry.allowed_env`, so an admin cannot send the server's other
+secrets to a database of their choosing.
 
 The JSON schema is an object schema; each property may have ``title``,
 ``description``, ``type`` (``string``, ``integer``, ``number`` or
@@ -26,11 +33,12 @@ must be filled in.
 
 from __future__ import annotations
 
+import asyncio
 import fnmatch
 import inspect
 import re
 import typing as t
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 
 __all__ = [
@@ -44,6 +52,8 @@ __all__ = [
     "call",
     "form_fields",
     "public_values",
+    "reference_problems",
+    "request_values",
     "resolve_values",
     "secret_fields",
     "store_values",
@@ -110,9 +120,6 @@ class SourceRequest:
     signed_in: bool = False
 
 
-MaybeAwaitable = t.Any | Awaitable[t.Any]
-
-
 @dataclass(frozen=True)
 class SourceKind:
     """A kind of source an admin may connect, e.g. PostgreSQL.
@@ -128,8 +135,8 @@ class SourceKind:
     name: str
     label: str
     schema: Mapping[str, t.Any]
-    test: Callable[[SourceRequest], MaybeAwaitable]
-    connect: Callable[[SourceRequest], MaybeAwaitable]
+    test: Callable[[SourceRequest], t.Any]
+    connect: Callable[[SourceRequest], t.Any]
     description: str = ""
     missing: str | None = None
     icon: str = "storage"
@@ -142,7 +149,16 @@ class SourceRegistry:
     for the admin view to offer it. `used_by` names what uses a source (its
     dashboards, say) so disconnecting can warn; `check` tests a connected
     source again with its stored credentials.
+
+    The admin view reads `kinds` and `sources` in a worker thread when it
+    opens and after each action, but they should still be cheap: report the
+    status last found rather than querying each database, and leave that
+    to `check`. ``allowed_env`` lists the patterns of environment variables
+    a ``${VARIABLE}`` reference may name; any other reference is refused
+    before `SourceKind.test` or `SourceKind.connect` is called.
     """
+
+    allowed_env: Sequence[str] = ()
 
     def kinds(self) -> Sequence[SourceKind]:
         """Return the kinds of source an admin may connect."""
@@ -152,7 +168,7 @@ class SourceRegistry:
         """Return the connected sources."""
         raise NotImplementedError
 
-    def disconnect(self, name: str, person: str | None = None) -> MaybeAwaitable:
+    def disconnect(self, name: str, person: str | None = None) -> t.Any:
         """Remove source *name* for everyone; raise `SourceError` when it cannot be."""
         raise SourceError("This app cannot disconnect sources.")
 
@@ -160,7 +176,7 @@ class SourceRegistry:
         """Return what uses source *name*, e.g. the titles of its dashboards; empty when unknown."""
         return ()
 
-    def check(self, name: str) -> MaybeAwaitable:
+    def check(self, name: str) -> t.Any:
         """Test source *name* again with its stored credentials and return a `SourceCheck`."""
         raise SourceError("This app cannot check a connected source again.")
 
@@ -171,8 +187,6 @@ class SourceRegistry:
 
 async def call(function: Callable[..., t.Any], *args: t.Any) -> t.Any:
     """Call *function*: await it when it is async, otherwise run it in a worker thread."""
-    import asyncio
-
     if inspect.iscoroutinefunction(function):
         return await function(*args)
     result = await asyncio.to_thread(function, *args)
@@ -289,6 +303,33 @@ def _allowed(name: str, allowed_env: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(name, pattern) for pattern in allowed_env)
 
 
+def _reference(value: t.Any) -> str | None:
+    match = _REFERENCE.match(value.strip()) if isinstance(value, str) else None
+    return match.group(1) if match else None
+
+
+def _refused(variable: str) -> SourceError:
+    return SourceError(f"${{{variable}}} is not an environment variable sources may read.")
+
+
+def reference_problems(
+    schema: Mapping[str, t.Any], values: Mapping[str, t.Any], allowed_env: Sequence[str] = ()
+) -> list[str]:
+    """Return a problem for each ``${VARIABLE}`` reference in *values* that *allowed_env* does not allow."""
+    titles = {f.name: f.title for f in form_fields(schema)}
+    problems = []
+    for name, value in values.items():
+        variable = _reference(value)
+        if variable and not _allowed(variable, allowed_env):
+            problems.append(f"{titles.get(name, name)}: {_refused(variable)}")
+    return problems
+
+
+def _shown_secrets(schema: Mapping[str, t.Any], values: Mapping[str, t.Any]) -> set[str]:
+    fields = form_fields(schema)
+    return {f.name for f in fields if f.secret and f.shown(values, fields)}
+
+
 def store_values(
     schema: Mapping[str, t.Any],
     values: Mapping[str, t.Any],
@@ -303,13 +344,15 @@ def store_values(
     the variable matches a pattern of *allowed_env*, and refused otherwise,
     so an admin cannot send the server's other secrets to a database of
     their choosing. A secret missing from *values* is taken from *previous*,
-    the stored values of the source being edited. Raises `SourceError`.
+    the stored values of the source being edited, while its field is still
+    asked for; a secret the form no longer asks for (another way to sign in
+    was chosen) is dropped. Raises `SourceError`.
     """
     from panel_flowdash.secret_store import SecretError, encrypt_secret
 
     secrets = set(secret_fields(schema))
     stored: dict[str, t.Any] = {}
-    for name in secrets:
+    for name in _shown_secrets(schema, values):
         if previous and name in previous and _empty(values.get(name)):
             stored[name] = previous[name]
     for name, value in values.items():
@@ -318,12 +361,10 @@ def store_values(
             continue
         if _empty(value):
             continue
-        match = _REFERENCE.match(str(value).strip())
-        if match:
-            if not _allowed(match.group(1), allowed_env):
-                raise SourceError(
-                    f"${{{match.group(1)}}} is not an environment variable sources may read."
-                )
+        variable = _reference(value)
+        if variable:
+            if not _allowed(variable, allowed_env):
+                raise _refused(variable)
             stored[name] = str(value).strip()
             continue
         try:
@@ -352,11 +393,9 @@ def resolve_values(
         if name not in secrets or value is None:
             values[name] = value
             continue
-        match = _REFERENCE.match(value) if isinstance(value, str) else None
-        if match and not _allowed(match.group(1), allowed_env):
-            raise SourceError(
-                f"${{{match.group(1)}}} is not an environment variable sources may read."
-            )
+        variable = _reference(value)
+        if variable and not _allowed(variable, allowed_env):
+            raise _refused(variable)
         try:
             values[name] = resolve_secret(value, environ)
         except SecretError as exc:
@@ -372,3 +411,43 @@ def public_values(schema: Mapping[str, t.Any], stored: Mapping[str, t.Any]) -> d
         for name, value in stored.items()
         if name not in secrets or (isinstance(value, str) and _REFERENCE.match(value))
     }
+
+
+def request_values(
+    schema: Mapping[str, t.Any],
+    values: Mapping[str, t.Any],
+    *,
+    previous: Mapping[str, t.Any] | None = None,
+    allowed_env: Sequence[str] = (),
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, t.Any]:
+    """Return a request's *values* ready to try, without storing anything.
+
+    Each secret written as a ``${VARIABLE}`` reference is read from the
+    environment when *allowed_env* allows it, and a secret missing from
+    *values* is read from *previous* (what `store_values` stored for the
+    source being edited) while its field is still asked for. Raises
+    `SourceError`, never with a secret's value.
+    """
+    from panel_flowdash.secret_store import SecretError, resolve_secret
+
+    secrets = set(secret_fields(schema))
+    resolved: dict[str, t.Any] = {}
+    for name, value in values.items():
+        variable = _reference(value) if name in secrets else None
+        if variable is None:
+            resolved[name] = value
+            continue
+        if not _allowed(variable, allowed_env):
+            raise _refused(variable)
+        try:
+            resolved[name] = resolve_secret(value.strip(), environ)
+        except SecretError as exc:
+            raise SourceError(f"The credentials cannot be read: {exc}") from None
+    kept = {
+        name: previous[name]
+        for name in _shown_secrets(schema, values)
+        if previous and name in previous and _empty(values.get(name))
+    }
+    resolved.update(resolve_values(schema, kept, allowed_env=allowed_env, environ=environ))
+    return resolved

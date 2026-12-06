@@ -13,8 +13,8 @@ Sources section is not shown. Lumen provides a registry for its sources.
 
 A `SourceKind` declares its form as a JSON schema and two functions. The
 secret fields are marked `"writeOnly": true`: the dialog shows them as
-password fields, never fills them in again and clears them as soon as they
-are used.
+password fields, never fills them in again and clears them when the source
+is connected or the dialog closes.
 
 ```python
 from panel_flowdash.sources import SourceCheck, SourceKind
@@ -51,7 +51,10 @@ value. A kind with `missing` set is listed as not available, with that reason.
 admin gave, the form's `values` (typed per the schema, secrets as typed), the
 `person` and, when an existing source is edited, `replaces`, its name. A
 secret left empty while editing is missing from `values`: keep the stored
-one. Either function may be async; a plain function runs in a worker thread.
+one. `request_values` gives `test` the values to try, with `${VARIABLE}`
+references read from the environment and the stored secrets of the source
+being edited, without storing anything (see below). Either function may be
+async; a plain function runs in a worker thread.
 `test` returns a `SourceCheck(ok, message, tables)`; `connect` adds the source
 for every session, keeps it and returns a `ConnectedSource`, or raises
 `SourceError` with a message for the admin. The dialog only connects details
@@ -80,7 +83,22 @@ form_values = public_values(POSTGRES_SCHEMA, stored)  # ConnectedSource.values
 A secret typed as `${VARIABLE}` is kept as that reference, read from the
 server's environment, only when the name matches `allowed_env`; otherwise it
 is refused, so an admin cannot send the server's other secrets to a database
-of their choosing.
+of their choosing. Set the same patterns as the registry's `allowed_env`:
+the dialog then refuses any other reference, in any field, before `test` or
+`connect` sees it, whatever the registry does with references itself. When
+an admin switches a source to another way of signing in, the secret the form
+no longer asks for is dropped rather than kept.
+
+To test a request, resolve it without storing it:
+
+```python
+from panel_flowdash.sources import request_values
+
+values = request_values(
+    POSTGRES_SCHEMA, request.values, previous=kept.get(request.replaces),
+    allowed_env=["FLOWDASH_SOURCE_*"],
+)
+```
 
 ## 3. Provide the registry
 
@@ -90,6 +108,8 @@ from panel_flowdash.sources import SourceRegistry
 
 
 class Sources(SourceRegistry):
+    allowed_env = ["FLOWDASH_SOURCE_*"]
+
     def kinds(self):
         return [postgres]
 
@@ -109,7 +129,10 @@ class Sources(SourceRegistry):
 FlowDashApp(registry=..., source_registry=Sources())
 ```
 
-`disconnect`, `used_by` and `check` are optional: without `disconnect` and
+The Sources section reads `kinds` and `sources` in a worker thread when it
+opens and after each action, never while the admin types, but keep them
+cheap: report each source's status as last found and leave querying the
+database to `check`. `disconnect`, `used_by` and `check` are optional: without `disconnect` and
 `check` the list does not offer them, and the disconnect confirmation names
 what `used_by` returns. A `ConnectedSource` with `editable=False`, such as
 one set up in code, is listed without Edit and Disconnect.

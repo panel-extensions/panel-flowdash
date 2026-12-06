@@ -23,6 +23,8 @@ from panel_flowdash.sources import (
     call,
     form_fields,
     public_values,
+    reference_problems,
+    request_values,
     resolve_values,
     secret_fields,
     store_values,
@@ -129,6 +131,41 @@ class TestStoredValues:
         previous = store_values(SCHEMA, {"host": "db", "password": PASSWORD})
         stored = store_values(SCHEMA, {"host": "db2"}, previous=previous)
         assert stored == {"host": "db2", "password": previous["password"]}
+
+    def test_a_secret_no_longer_asked_for_is_dropped(self):
+        previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
+        stored = store_values(
+            SCHEMA,
+            {"host": "db", "auth": "token", "token": "${FLOWDASH_SOURCE_TOKEN}"},
+            previous=previous,
+            allowed_env=["FLOWDASH_SOURCE_*"],
+        )
+        assert "password" not in stored
+        assert stored["token"] == "${FLOWDASH_SOURCE_TOKEN}"
+
+    def test_request_values_resolve_references_and_kept_secrets(self, monkeypatch):
+        monkeypatch.setenv("FLOWDASH_SOURCE_PASSWORD", PASSWORD)
+        allowed = ["FLOWDASH_SOURCE_*"]
+        assert request_values(
+            SCHEMA, {"host": "db", "password": "${FLOWDASH_SOURCE_PASSWORD}"}, allowed_env=allowed
+        ) == {"host": "db", "password": PASSWORD}
+        with pytest.raises(SourceError, match="not an environment variable"):
+            request_values(SCHEMA, {"password": "${OPENAI_API_KEY}"}, allowed_env=allowed)
+        previous = store_values(SCHEMA, {"host": "db", "auth": "password", "password": PASSWORD})
+        assert request_values(SCHEMA, {"host": "db2", "auth": "password"}, previous=previous) == {
+            "host": "db2",
+            "auth": "password",
+            "password": PASSWORD,
+        }
+        assert "password" not in request_values(
+            SCHEMA, {"host": "db2", "auth": "token"}, previous=previous
+        )
+
+    def test_reference_problems_name_the_field(self):
+        values = {"host": "${DB_HOST}", "password": "${OPENAI_API_KEY}", "token": "plain"}
+        assert reference_problems(SCHEMA, values, ["DB_*"]) == [
+            "Password: ${OPENAI_API_KEY} is not an environment variable sources may read."
+        ]
 
     def test_an_unreadable_secret_never_shows_its_value(self, monkeypatch):
         stored = store_values(SCHEMA, {"password": PASSWORD})
@@ -321,3 +358,44 @@ class TestAdminSection:
         text = " ".join(str(getattr(c[0], "object", "")) for c in row)
         assert "sales" in text and "warehouse://db" in text and "Warehouse" in text
         assert "Connected" in text and "t0, t1, t2" in text and "2 more" in text and ME in text
+
+    def test_typing_reads_no_registry_and_keeps_no_plain_secret(self, tmp_path):
+        registry = FakeRegistry()
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        view.open_dialog()
+        listed = registry.listed
+        _fill(view, name="sales", host="db", password=PASSWORD)
+        view._widgets["host"].value = "db.example.com"
+        assert registry.listed == listed
+        assert asyncio.run(view.test()).ok
+        assert PASSWORD not in repr(view._passed)
+        asyncio.run(view.save())
+        assert registry.listed == listed + 1
+
+    def test_a_reference_the_registry_does_not_allow_is_never_tried(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", PASSWORD)
+        registry = FakeRegistry()
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        view.open_dialog()
+        _fill(view, name="sales", host="db", password="${OPENAI_API_KEY}")
+        assert view._test_button.disabled
+        result = asyncio.run(view.test())
+        assert "${OPENAI_API_KEY} is not an environment variable" in result.message
+        assert not registry.requests
+
+    def test_a_failed_audit_write_does_not_undo_the_connect(self, tmp_path, monkeypatch):
+        registry = FakeRegistry()
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        view.open_dialog()
+        _fill(view, name="sales", host="db", password=PASSWORD)
+        assert asyncio.run(view.test()).ok
+
+        def broken(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(app, "_audit", broken)
+        assert asyncio.run(view.save()).name == "sales"
+        assert not view._dialog.open and "sales" in registry.stored

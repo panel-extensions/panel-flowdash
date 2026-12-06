@@ -5,12 +5,17 @@ has connected and opens a dialog that builds each kind's form from its JSON
 schema, tests the connection and connects it, edits a source or rotates its
 credentials, and disconnects one, saying what uses it. Each action is
 logged in the audit log as a ``"source"`` entry. Typed secrets are cleared
-as soon as they are used or the dialog closes, and never logged.
+when the dialog connects or closes, and never logged.
+
+The registry's kinds and sources are read in a worker thread when the
+section opens and after each action, and kept: the form checks each
+keystroke against that copy, never against the registry.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import logging
 import types
 import typing as t
@@ -21,6 +26,7 @@ import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
@@ -34,6 +40,7 @@ from panel_flowdash.sources import (
     SourceRequest,
     call,
     form_fields,
+    reference_problems,
     validate_values,
 )
 from panel_flowdash.value_text import error_text, redact_secrets
@@ -52,10 +59,6 @@ _STATUS = {
 
 # How many table names a row shows before it says how many more there are.
 _TABLES_SHOWN = 3
-
-
-def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
-    type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
 
 
 def _when(text: str | None) -> str:
@@ -113,7 +116,9 @@ class SourcesAdmin(Viewer):
             registry if registry is not None else getattr(self._app, "source_registry", None)
         )
         self._editing: str | None = None
-        self._passed: tuple[str, tuple] | None = None
+        self._passed: str | None = None
+        self._kinds: list[SourceKind] = []
+        self._sources: list[ConnectedSource] = []
         self._widgets: dict[str, t.Any] = {}
         self._fields: list[FormField] = []
         self._removing: str | None = None
@@ -162,6 +167,8 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-admin-sources"],
         )
         self.refresh()
+        if self._registry is not None:
+            pn.state.execute(self.reload)
 
     # ------------------------------------------------------------------
     # Rights, audit and messages
@@ -184,13 +191,17 @@ class SourcesAdmin(Viewer):
     def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
         if self._app is None or not hasattr(self._app, "_audit"):
             return
-        self._app._audit(
-            "source",
-            action=action,
-            source=name,
-            source_kind=kind,
-            status="ok" if ok else "failed",
-        )
+        try:
+            self._app._audit(
+                "source",
+                action=action,
+                source=name,
+                source_kind=kind,
+                status="ok" if ok else "failed",
+            )
+        except Exception:
+            # The action already happened; a failed audit write must not hide that.
+            logger.exception("Could not record the source %s of %r in the audit log", action, name)
 
     def _notify(self, severity: str, message: str) -> None:
         if self._app is not None and hasattr(self._app, "_notify"):
@@ -204,29 +215,30 @@ class SourcesAdmin(Viewer):
     # ------------------------------------------------------------------
 
     def kinds(self) -> list[SourceKind]:
-        """Return the kinds of source the registry offers."""
-        if self._registry is None:
-            return []
-        try:
-            return list(self._registry.kinds())
-        except Exception as exc:
-            logger.exception("The source registry could not list its kinds")
-            self._show_problem(f"The kinds of source could not be listed: {_message(exc)}")
-            return []
+        """Return the kinds of source the registry offered when last read."""
+        return list(self._kinds)
 
     def sources(self) -> list[ConnectedSource]:
-        """Return the connected sources."""
-        if self._registry is None:
-            return []
+        """Return the connected sources as the registry listed them when last read."""
+        return list(self._sources)
+
+    async def _list(self, method: t.Callable[[], t.Any], what: str) -> list:
         try:
-            return list(self._registry.sources())
+            return list(await call(method))
         except Exception as exc:
-            logger.exception("The source registry could not list its sources")
-            self._show_problem(f"The sources could not be listed: {_message(exc)}")
+            logger.exception("The source registry could not list its %s", what)
+            self._show_problem(f"The {what} could not be listed: {_message(exc)}")
             return []
 
+    async def reload(self) -> None:
+        """Read the kinds and sources from the registry, in a worker thread, and redraw the list."""
+        if self._registry is not None:
+            self._kinds = await self._list(self._registry.kinds, "kinds of source")
+            self._sources = await self._list(self._registry.sources, "sources")
+        self.refresh()
+
     def _source(self, name: str) -> ConnectedSource | None:
-        return next((s for s in self.sources() if s.name == name), None)
+        return next((s for s in self._sources if s.name == name), None)
 
     def _can_check(self) -> bool:
         return type(self._registry).check is not SourceRegistry.check
@@ -235,7 +247,7 @@ class SourcesAdmin(Viewer):
         return type(self._registry).disconnect is not SourceRegistry.disconnect
 
     def refresh(self) -> None:
-        """Redraw the list from the registry."""
+        """Redraw the list from the kinds and sources last read from the registry."""
         if self._registry is None:
             self._table.set_rows([])
             self._show_problem(
@@ -315,7 +327,7 @@ class SourcesAdmin(Viewer):
         except Exception as exc:
             result = SourceCheck(False, _message(exc))
         self._audit("checked", name, source.kind if source else None, result.ok)
-        self.refresh()
+        await self.reload()
         self._notify(
             "success" if result.ok else "error", f"{name}: {result.message or 'Connected'}"
         )
@@ -466,7 +478,7 @@ class SourcesAdmin(Viewer):
             self._sync_dialog()
 
     def _current_kind(self) -> SourceKind | None:
-        return next((k for k in self.kinds() if k.name == self._kind.value), None)
+        return next((k for k in self._kinds if k.name == self._kind.value), None)
 
     @staticmethod
     def _text(widget) -> t.Any:
@@ -493,10 +505,13 @@ class SourcesAdmin(Viewer):
         values, problems = validate_values(
             kind.schema, self.values(), keep_secrets=self._editing is not None
         )
+        problems += reference_problems(
+            kind.schema, values, getattr(self._registry, "allowed_env", ())
+        )
         name = self._typed_name()
         if not name:
             problems.insert(0, "Name is required.")
-        elif name != self._editing and any(s.name == name for s in self.sources()):
+        elif name != self._editing and any(s.name == name for s in self._sources):
             problems.insert(0, f"A source named {name!r} is already connected.")
         request = SourceRequest(
             kind=kind.name,
@@ -508,12 +523,14 @@ class SourcesAdmin(Viewer):
         )
         return request, problems
 
-    def _fingerprint(self, request: SourceRequest) -> tuple:
-        return (
+    def _fingerprint(self, request: SourceRequest) -> str:
+        # A digest, so the session never holds another copy of the typed secrets.
+        details = (
             request.kind,
             request.name,
             tuple(sorted((k, repr(v)) for k, v in request.values.items())),
         )
+        return hashlib.sha256(repr(details).encode()).hexdigest()
 
     def _sync_dialog(self) -> None:
         request, problems = self._request()
@@ -532,11 +549,11 @@ class SourcesAdmin(Viewer):
         """Open the dialog to connect a new source, or to edit connected source *name*."""
         if not self.editable or self._registry is None:
             return
-        kinds = self.kinds()
+        kinds = self._kinds
         source = self._source(name) if name else None
         if name and source is None:
             self._show_problem(f"There is no source {name!r} any more.")
-            self.refresh()
+            pn.state.execute(self.reload)
             return
         self._editing = name
         available = {k.label: k.name for k in kinds if not k.missing}
@@ -635,7 +652,7 @@ class SourcesAdmin(Viewer):
         )
         self.close_dialog()
         self._show_problem(None)
-        self.refresh()
+        await self.reload()
         self._notify(
             "success", f"{request.name} is {'saved' if request.replaces else 'connected'}."
         )
@@ -723,7 +740,7 @@ class SourcesAdmin(Viewer):
         logger.info("Admin: %s disconnected the source %r.", self._person(), name)
         self._removing = None
         self._show_problem(None)
-        self.refresh()
+        await self.reload()
         self._notify("success", f"{name} is disconnected.")
         return True
 
