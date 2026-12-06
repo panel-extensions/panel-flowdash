@@ -122,7 +122,11 @@ class TestFirstVisit:
         visited = []
         app._navigate_to = visited.append
         _at(monkeypatch, path)
-        asyncio.run(app._load_page_layout())
+        if path == "/dashboards":
+            with pytest.warns(FutureWarning, match="/dashboards route"):
+                asyncio.run(app._load_page_layout())
+        else:
+            asyncio.run(app._load_page_layout())
         assert visited == ["/admin/setup"] and not app._wizard_due
 
     def test_the_wizard_opens_only_on_the_first_visit(self, tmp_path, sections):

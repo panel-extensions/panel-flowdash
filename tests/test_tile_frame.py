@@ -323,7 +323,7 @@ class TestAgent:
         editor.mode = "dashboard"
         ops.place_tile(names[1], frame="framed")
         ops.place_tile(names[2], frame="unframed")
-        ops.arrange_layout()
+        ops.arrange_tiles()
         frames = {e["instance_id"]: e.get("framed") for e in editor.layout}
         ids = [i["instance_id"] for i in editor._tile_items]
         assert [frames.get(i) for i in ids] == [None, True, False]
