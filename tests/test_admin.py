@@ -285,6 +285,7 @@ class TestSections:
             "assets",
             "audit",
             "components",
+            "transfer",
             "sources",
             "limits",
         ]

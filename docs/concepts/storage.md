@@ -81,3 +81,7 @@ consistent copy. Keep `flowdash.yaml` in version control, and keep the key
 that encrypts its secrets (`FLOWDASH_SECRET_KEY`, or the server account's OS
 keyring without it) wherever you keep other secrets: without it, the
 encrypted values in the project file can't be read.
+
+To copy a project to another environment rather than back it up, export it
+as one archive without its secrets, see
+[Promote a Project from Dev to Prod](../how-to/promote-a-project.md).

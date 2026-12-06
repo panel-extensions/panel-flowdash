@@ -10,7 +10,8 @@ a source: the source and the table, never the rows. ``"review"`` entries are
 a person's verdict on a decision a gate held for review (see
 :mod:`panel_flowdash.gate_nodes`), and ``"source"`` entries an admin testing,
 connecting, editing, checking or disconnecting a source in the admin view's
-Sources section (see :mod:`panel_flowdash.sources`).
+Sources section (see :mod:`panel_flowdash.sources`), and ``"project"``
+entries a project exported or imported (see :mod:`panel_flowdash.project_archive`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
@@ -59,6 +60,7 @@ KINDS = {
     "data_access": "Data access",
     "review": "Review",
     "source": "Source",
+    "project": "Project",
 }
 
 #: The columns of an exported log, in order.
