@@ -719,24 +719,17 @@ class AnswerCard(CompiledComponent):
             {"type": "download", "text": self._csv(), "filename": f"{self._filename}.csv"}
         )
 
-    def open_menu(self, anchor: t.Sequence[float] | None = None):
-        """Open the menu of everywhere the answer can go: a popup, or a bottom sheet on a phone.
-
-        *anchor* is where the popup opens upwards from, ``(top, left)`` in
-        the window, as the browser reports the split button's corner.
-        """
+    def open_menu(self):
+        """Open the menu of everywhere the answer can go: a popup above the button, or a bottom sheet on a phone."""
         if self._add_menu is None:
             self._add_menu = AddToMenu(self._pick)
             self.menu = self._add_menu.__panel__()
-        popup = self._add_menu.popup
-        if anchor is not None:
-            popup.anchor_position = tuple(anchor)
         self._add_menu.offer(self._targets(), self.title, phone=self._phone())
 
-    def _on_add_main(self, anchor=None):
+    def _on_add_main(self):
         primary = self._primary()
         if primary is None:
-            self.open_menu(anchor)
+            self.open_menu()
         else:
             self._pick(primary)
 
@@ -785,17 +778,10 @@ class AnswerCard(CompiledComponent):
         # Only what the card offers runs, whatever the browser sends: the gates read
         # server-side state, never the params the browser can write.
         kind = msg.get("type")
-        anchor = msg.get("anchor")
-        if not (
-            isinstance(anchor, (list, tuple))
-            and len(anchor) == 2
-            and all(isinstance(v, (int, float)) for v in anchor)
-        ):
-            anchor = None
         if kind == "add" and self._add is not None and not self._busy:
-            self._on_add_main(anchor)
+            self._on_add_main()
         elif kind == "menu" and self._add is not None and self._has_menu:
-            self.open_menu(anchor)
+            self.open_menu()
         elif kind == "placed" and self._on_placed is not None and self._placed():
             self._on_placed()
         elif kind == "refine" and self._refine is not None:
@@ -817,7 +803,7 @@ class AnswerCard(CompiledComponent):
             if isinstance(index, int) and 0 <= index < len(items):
                 item = items[index]
                 if isinstance(item, dict) and item.get("do") == "menu":
-                    self.open_menu(anchor)
+                    self.open_menu()
                 else:
                     self._on_more(item)
 

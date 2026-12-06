@@ -147,7 +147,6 @@ export function render({model, view}) {
   const object = model.get_child("object")
   const menu = model.get_child("menu")
   const scroller = model.get_child("scroller")
-  const addRef = useRef(null)
   const clipRef = useRef(null)
 
   useEffect(() => {
@@ -179,11 +178,7 @@ export function render({model, view}) {
     return () => model.off("msg:custom", handler)
   }, [])
 
-  // Where Add to… opens: above the split button, from its left edge.
-  const send = (msg) => {
-    const box = addRef.current?.getBoundingClientRect()
-    model.send_msg(box ? {...msg, anchor: [box.top, box.left]} : msg)
-  }
+  const send = (msg) => model.send_msg(msg)
 
   // The rows are not kept in the page: the clipboard is handed a promise of
   // them within the click, which the browser allows, and the server fills it.
@@ -336,7 +331,7 @@ export function render({model, view}) {
       <div className="answer-card-body">{body}</div>
       <div className="answer-card-footer">
         {add && (
-          <span className="answer-card-add-group" ref={addRef}>
+          <span className="answer-card-add-group">
             <Button
               className="answer-card-add"
               variant="contained"

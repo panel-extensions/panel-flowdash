@@ -440,10 +440,10 @@ def test_add_to_is_made_when_first_opened_and_opens_from_the_split_button():
     target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     card = _card(targets=lambda: [target], add=lambda target: None)
     assert card.menu is None and card.add_menu
-    card._handle_msg({"type": "menu", "anchor": [480, 120]})
-    assert card.menu is not None
-    popup = card._add_menu.popup
-    assert popup.open and tuple(popup.anchor_position) == (480, 120)
+    card._handle_msg({"type": "menu"})
+    assert card.menu is card._add_menu.picker
+    assert card._add_menu.picker.open
+    assert card._add_menu.shown[-1] == target
 
 
 async def test_a_docked_cards_slot_names_it_and_is_placed_below_the_tiles(store, monkeypatch):
