@@ -661,6 +661,7 @@ def test_theme_preview_tints_dark_primary_text_like_panel_material_ui(primary, t
 async def test_switching_admin_sections_keeps_the_docked_page_mounted(
     tmp_path, sections, monkeypatch, nav_variant
 ):
+    pytest.importorskip("pydantic_ai")
     (tmp_path / PROJECT_FILE).write_text("theme:\n  title: Wind\n")
     app = _app(tmp_path, agent_models=["test"], nav_variant=nav_variant)
     drawer = app._agent_session.drawer
