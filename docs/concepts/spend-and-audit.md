@@ -58,19 +58,22 @@ its kind and the time:
 | Model call | A model call, with the model and its tokens |
 | Data access | A query a component reports running on a source: the source and the table |
 | Review | An editor's verdict on a decision a gate held for review |
+| Source | An admin testing, connecting, updating, checking or disconnecting a data source |
 
 Arguments are kept with their credentials masked and long values cut short.
 Tool results and data rows are never logged. Admins read the log in Admin,
 Audit, filter it by person, asset, kind, tool and time, and export what the
 filters keep as CSV. A host can send it elsewhere with `audit_sink`.
 
-See [Audit log](../how-to/enable-the-agent.md#audit-log).
+See [Audit log](../how-to/enable-the-agent.md#audit-log), and
+[Audit log](../trust/audit-log.md) in Trust for what it leaves out and how
+long it is kept.
 
 ## Where they are kept
 
 Both are files in the project directory: `.flowdash/usage.json` for the
 ledger and `.flowdash/audit.jsonl` for the log. Processes on one host that
-share the directory update the ledger under a file lock, so limits count
-every process's requests; the audit log is only locked within each process.
+share the directory update the ledger and append to the log under a file
+lock, so limits count every process's requests and log lines stay whole.
 An app with no project directory or project file keeps
 the audit log in memory until it stops. See [Storage](storage.md).
