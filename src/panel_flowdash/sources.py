@@ -1,0 +1,374 @@
+"""Data sources an admin connects from the admin view, through the host app's registry.
+
+panel-flowdash ships no database drivers. A host app (Lumen, say) gives
+``FlowDashApp.source_registry`` a `SourceRegistry`, and the admin view's
+Sources section lists what it has connected and connects more. Each
+`SourceKind` of the registry declares its form as a JSON schema, with the
+secret fields marked ``"writeOnly": true``, and two functions:
+``test(request)``, which tries the connection and lists its tables, and
+``connect(request)``, which adds the source for every session and keeps it
+so it is connected again after a restart.
+
+The registry keeps its sources itself. Secrets are never kept in plain
+text: `store_values` encrypts each secret field with
+`panel_flowdash.secret_store`, as the admin view stores a model provider's
+key (or keeps a ``${VARIABLE}`` reference the host allows), and
+`resolve_values` reads them back.
+
+The JSON schema is an object schema; each property may have ``title``,
+``description``, ``type`` (``string``, ``integer``, ``number`` or
+``boolean``), ``default``, ``enum`` (or ``oneOf`` of ``{const, title}``),
+``format: "textarea"`` for multi-line text, ``writeOnly: true`` for a
+secret, and the extension ``x-when: {field: value}`` to ask for it only
+while another field has that value. ``required`` lists the fields that
+must be filled in.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import inspect
+import re
+import typing as t
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+
+__all__ = [
+    "ConnectedSource",
+    "FormField",
+    "SourceCheck",
+    "SourceError",
+    "SourceKind",
+    "SourceRegistry",
+    "SourceRequest",
+    "call",
+    "form_fields",
+    "public_values",
+    "resolve_values",
+    "secret_fields",
+    "store_values",
+    "validate_values",
+]
+
+_REFERENCE = re.compile(r"^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$")
+
+
+class SourceError(ValueError):
+    """Why a source cannot be tested, connected or stored, to show the admin; never holds a secret."""
+
+
+@dataclass(frozen=True)
+class SourceCheck:
+    """The outcome of testing a connection: whether it worked, a message and the tables it found."""
+
+    ok: bool
+    message: str = ""
+    tables: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ConnectedSource:
+    """A source the registry has connected, as the admin view lists it.
+
+    ``status`` is ``"connected"``, ``"error"`` (``message`` says why) or
+    ``"unknown"``. ``location`` is a short description without secrets, e.g.
+    ``postgresql://ana@db.example.com/sales``. ``values`` fills the edit form
+    again: its fields, without any secret value written out (a ``${VARIABLE}``
+    reference may stay). ``added_at`` and ``checked_at`` are ISO 8601 times.
+    ``editable`` is False for a source set up in code or a file, which the
+    admin view shows but does not edit or disconnect.
+    """
+
+    name: str
+    kind: str
+    status: str = "connected"
+    message: str = ""
+    tables: tuple[str, ...] = ()
+    location: str = ""
+    added_by: str | None = None
+    added_at: str | None = None
+    checked_at: str | None = None
+    values: Mapping[str, t.Any] = field(default_factory=dict)
+    editable: bool = True
+
+
+@dataclass(frozen=True)
+class SourceRequest:
+    """What the admin asked for: a source of *kind* named *name* with the form's *values*.
+
+    Secret values are as typed. When an existing source is edited
+    (*replaces* names it), a secret field left empty is missing from
+    *values*: keep the stored one. *person* is who asked; *signed_in*
+    whether people sign in to the app, which `store_values` needs.
+    """
+
+    kind: str
+    name: str
+    values: Mapping[str, t.Any]
+    person: str | None = None
+    replaces: str | None = None
+    signed_in: bool = False
+
+
+MaybeAwaitable = t.Any | Awaitable[t.Any]
+
+
+@dataclass(frozen=True)
+class SourceKind:
+    """A kind of source an admin may connect, e.g. PostgreSQL.
+
+    ``test(request)`` returns a `SourceCheck`; ``connect(request)`` adds the
+    source and returns the `ConnectedSource`, or raises `SourceError`. Either
+    may be async; a plain function runs in a worker thread, as both may wait
+    on a database. ``missing`` says why the kind cannot be used here, e.g.
+    ``"Needs the psycopg package."``; the dialog shows it greyed out with
+    that reason.
+    """
+
+    name: str
+    label: str
+    schema: Mapping[str, t.Any]
+    test: Callable[[SourceRequest], MaybeAwaitable]
+    connect: Callable[[SourceRequest], MaybeAwaitable]
+    description: str = ""
+    missing: str | None = None
+    icon: str = "storage"
+
+
+class SourceRegistry:
+    """The sources a host app can connect: subclass it and give it to ``FlowDashApp.source_registry``.
+
+    `kinds` and `sources` are required; `disconnect` should be implemented
+    for the admin view to offer it. `used_by` names what uses a source (its
+    dashboards, say) so disconnecting can warn; `check` tests a connected
+    source again with its stored credentials.
+    """
+
+    def kinds(self) -> Sequence[SourceKind]:
+        """Return the kinds of source an admin may connect."""
+        raise NotImplementedError
+
+    def sources(self) -> Sequence[ConnectedSource]:
+        """Return the connected sources."""
+        raise NotImplementedError
+
+    def disconnect(self, name: str, person: str | None = None) -> MaybeAwaitable:
+        """Remove source *name* for everyone; raise `SourceError` when it cannot be."""
+        raise SourceError("This app cannot disconnect sources.")
+
+    def used_by(self, name: str) -> Sequence[str]:
+        """Return what uses source *name*, e.g. the titles of its dashboards; empty when unknown."""
+        return ()
+
+    def check(self, name: str) -> MaybeAwaitable:
+        """Test source *name* again with its stored credentials and return a `SourceCheck`."""
+        raise SourceError("This app cannot check a connected source again.")
+
+    def kind(self, name: str) -> SourceKind | None:
+        """Return the kind called *name*, or None."""
+        return next((k for k in self.kinds() if k.name == name), None)
+
+
+async def call(function: Callable[..., t.Any], *args: t.Any) -> t.Any:
+    """Call *function*: await it when it is async, otherwise run it in a worker thread."""
+    import asyncio
+
+    if inspect.iscoroutinefunction(function):
+        return await function(*args)
+    result = await asyncio.to_thread(function, *args)
+    if inspect.isawaitable(result):
+        result = await result
+    return result
+
+
+@dataclass(frozen=True)
+class FormField:
+    """One field of a source kind's form, read from its JSON schema."""
+
+    name: str
+    title: str
+    type: str = "string"
+    description: str = ""
+    default: t.Any = None
+    options: Mapping[str, t.Any] | None = None
+    required: bool = False
+    secret: bool = False
+    multiline: bool = False
+    when: Mapping[str, t.Any] | None = None
+
+    def shown(self, values: Mapping[str, t.Any], fields: Sequence[FormField] = ()) -> bool:
+        """Whether the field is asked for, given the form's *values*."""
+        if not self.when:
+            return True
+        defaults = {f.name: f.default for f in fields}
+        return all(
+            values.get(name, defaults.get(name)) == value for name, value in self.when.items()
+        )
+
+
+def form_fields(schema: Mapping[str, t.Any]) -> list[FormField]:
+    """Return the fields of a source kind's JSON *schema*, in its order."""
+    required = set(schema.get("required") or ())
+    fields = []
+    for name, spec in (schema.get("properties") or {}).items():
+        spec = spec or {}
+        options = None
+        if "enum" in spec:
+            options = {str(v): v for v in spec["enum"]}
+        elif "oneOf" in spec:
+            options = {str(o.get("title", o.get("const"))): o.get("const") for o in spec["oneOf"]}
+        default = spec.get("default")
+        if default is None and options:
+            default = next(iter(options.values()))
+        fields.append(
+            FormField(
+                name=name,
+                title=spec.get("title") or name.replace("_", " ").capitalize(),
+                type=spec.get("type", "string"),
+                description=spec.get("description", ""),
+                default=default,
+                options=options,
+                required=name in required,
+                secret=bool(spec.get("writeOnly")),
+                multiline=spec.get("format") == "textarea",
+                when=spec.get("x-when"),
+            )
+        )
+    return fields
+
+
+def secret_fields(schema: Mapping[str, t.Any]) -> list[str]:
+    """Return the names of the secret fields of *schema*."""
+    return [f.name for f in form_fields(schema) if f.secret]
+
+
+def _empty(value: t.Any) -> bool:
+    return value is None or (isinstance(value, str) and not value.strip())
+
+
+def validate_values(
+    schema: Mapping[str, t.Any],
+    values: Mapping[str, t.Any],
+    *,
+    keep_secrets: bool = False,
+) -> tuple[dict[str, t.Any], list[str]]:
+    """Return *values* typed by *schema*, with the fields not asked for dropped, and the problems.
+
+    With *keep_secrets* (editing a connected source) an empty secret field
+    keeps the stored one, so it is not a problem.
+    """
+    fields = form_fields(schema)
+    clean: dict[str, t.Any] = {}
+    problems: list[str] = []
+    for f in fields:
+        if not f.shown(values, fields):
+            continue
+        value = values.get(f.name)
+        if _empty(value):
+            if f.required and not (keep_secrets and f.secret):
+                problems.append(f"{f.title} is required.")
+            continue
+        if f.type in ("integer", "number") and not isinstance(value, (int, float)):
+            try:
+                value = int(value) if f.type == "integer" else float(value)
+            except (TypeError, ValueError):
+                problems.append(f"{f.title} is not a number.")
+                continue
+        elif f.type == "boolean":
+            value = bool(value)
+        elif isinstance(value, str) and not f.multiline:
+            value = value.strip()
+        if f.options is not None and value not in f.options.values():
+            problems.append(f"{f.title} is not one of {', '.join(f.options)}.")
+            continue
+        clean[f.name] = value
+    return clean, problems
+
+
+def _allowed(name: str, allowed_env: Sequence[str]) -> bool:
+    return any(fnmatch.fnmatchcase(name, pattern) for pattern in allowed_env)
+
+
+def store_values(
+    schema: Mapping[str, t.Any],
+    values: Mapping[str, t.Any],
+    *,
+    signed_in: bool = False,
+    allowed_env: Sequence[str] = (),
+    previous: Mapping[str, t.Any] | None = None,
+) -> dict[str, t.Any]:
+    """Return *values* as a registry may keep them: each secret encrypted, never in plain text.
+
+    A secret written as a ``${VARIABLE}`` reference is kept as written when
+    the variable matches a pattern of *allowed_env*, and refused otherwise,
+    so an admin cannot send the server's other secrets to a database of
+    their choosing. A secret missing from *values* is taken from *previous*,
+    the stored values of the source being edited. Raises `SourceError`.
+    """
+    from panel_flowdash.secret_store import SecretError, encrypt_secret
+
+    secrets = set(secret_fields(schema))
+    stored: dict[str, t.Any] = {}
+    for name in secrets:
+        if previous and name in previous and _empty(values.get(name)):
+            stored[name] = previous[name]
+    for name, value in values.items():
+        if name not in secrets:
+            stored[name] = value
+            continue
+        if _empty(value):
+            continue
+        match = _REFERENCE.match(str(value).strip())
+        if match:
+            if not _allowed(match.group(1), allowed_env):
+                raise SourceError(
+                    f"${{{match.group(1)}}} is not an environment variable sources may read."
+                )
+            stored[name] = str(value).strip()
+            continue
+        try:
+            stored[name] = encrypt_secret(str(value), signed_in=signed_in)
+        except SecretError as exc:
+            raise SourceError(f"Could not store the credentials: {exc}") from None
+    return stored
+
+
+def resolve_values(
+    schema: Mapping[str, t.Any],
+    stored: Mapping[str, t.Any],
+    *,
+    allowed_env: Sequence[str] = (),
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, t.Any]:
+    """Return what `store_values` stored, with each secret decrypted or read from the environment.
+
+    Raises `SourceError` saying why a secret cannot be read, never its value.
+    """
+    from panel_flowdash.secret_store import SecretError, resolve_secret
+
+    secrets = set(secret_fields(schema))
+    values: dict[str, t.Any] = {}
+    for name, value in stored.items():
+        if name not in secrets or value is None:
+            values[name] = value
+            continue
+        match = _REFERENCE.match(value) if isinstance(value, str) else None
+        if match and not _allowed(match.group(1), allowed_env):
+            raise SourceError(
+                f"${{{match.group(1)}}} is not an environment variable sources may read."
+            )
+        try:
+            values[name] = resolve_secret(value, environ)
+        except SecretError as exc:
+            raise SourceError(f"The credentials cannot be read: {exc}") from None
+    return values
+
+
+def public_values(schema: Mapping[str, t.Any], stored: Mapping[str, t.Any]) -> dict[str, t.Any]:
+    """Return *stored* without the secrets, to fill the edit form in again; references stay."""
+    secrets = set(secret_fields(schema))
+    return {
+        name: value
+        for name, value in stored.items()
+        if name not in secrets or (isinstance(value, str) and _REFERENCE.match(value))
+    }

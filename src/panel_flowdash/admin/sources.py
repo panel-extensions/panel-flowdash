@@ -1,0 +1,756 @@
+"""The Sources section of the admin view: the data sources the host app connected, and connecting more.
+
+It lists what ``FlowDashApp.source_registry`` (see `panel_flowdash.sources`)
+has connected and opens a dialog that builds each kind's form from its JSON
+schema, tests the connection and connects it, edits a source or rotates its
+credentials, and disconnects one, saying what uses it. Each action is
+logged in the audit log as a ``"source"`` entry. Typed secrets are cleared
+as soon as they are used or the dialog closes, and never logged.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import types
+import typing as t
+from functools import partial
+
+import panel as pn
+import panel_material_ui as pmui
+from panel.viewable import Viewer
+
+from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.form import current_app
+from panel_flowdash.admin.kit import Table, caption, cell, chip, clear_text, esc, heading
+from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.sources import (
+    ConnectedSource,
+    FormField,
+    SourceCheck,
+    SourceError,
+    SourceKind,
+    SourceRegistry,
+    SourceRequest,
+    call,
+    form_fields,
+    validate_values,
+)
+from panel_flowdash.value_text import error_text, redact_secrets
+
+logger = logging.getLogger(__name__)
+
+NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
+
+KEEP_SECRET = "Stored; leave empty to keep it, or type a new one to replace it."
+
+_STATUS = {
+    "connected": ("Connected", "success"),
+    "error": ("Error", "error"),
+    "unknown": ("Not checked", "outlined"),
+}
+
+# How many table names a row shows before it says how many more there are.
+_TABLES_SHOWN = 3
+
+
+def _redacted_log(widget, msg: str, *args, level: str = "debug") -> None:
+    type(widget)._log(widget, msg, *("<redacted>" for _ in args), level=level)
+
+
+def _when(text: str | None) -> str:
+    if not text:
+        return "Never"
+    try:
+        when = dt.datetime.fromisoformat(text)
+    except ValueError:
+        return text
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=dt.UTC)
+    seconds = (dt.datetime.now(dt.UTC) - when).total_seconds()
+    if seconds < 60:
+        return "just now"
+    if seconds < 3600:
+        return f"{int(seconds // 60)} min ago"
+    if seconds < 86400:
+        return f"{int(seconds // 3600)} h ago"
+    return f"{when.day} {when:%b %Y}"
+
+
+def _tables(tables: t.Sequence[str]) -> str:
+    if not tables:
+        return '<span class="muted">None</span>'
+    shown = ", ".join(esc(name) for name in tables[:_TABLES_SHOWN])
+    more = len(tables) - _TABLES_SHOWN
+    if more > 0:
+        shown += f' <span class="muted">and {more} more</span>'
+    return f'<span class="main" title="{esc(", ".join(tables))}">{shown}</span>'
+
+
+def _message(exc: BaseException) -> str:
+    if isinstance(exc, SourceError):
+        return str(exc)
+    return redact_secrets(error_text(exc))
+
+
+class SourcesAdmin(Viewer):
+    """The admin view's Sources section, backed by the app's `SourceRegistry`."""
+
+    def __init__(
+        self,
+        project: Project | None = None,
+        editable: bool = True,
+        *,
+        app: t.Any = None,
+        registry: SourceRegistry | None = None,
+        **params,
+    ):
+        super().__init__(**params)
+        self.project = project
+        self.editable = editable
+        self._app = app if app is not None else current_app()
+        self._registry = (
+            registry if registry is not None else getattr(self._app, "source_registry", None)
+        )
+        self._editing: str | None = None
+        self._passed: tuple[str, tuple] | None = None
+        self._widgets: dict[str, t.Any] = {}
+        self._fields: list[FormField] = []
+        self._removing: str | None = None
+        self._shown: list[str] = []
+
+        self._alert = pmui.Alert(
+            object="",
+            severity="error",
+            visible=False,
+            sizing_mode="stretch_width",
+            margin=(0, 0, 8, 0),
+        )
+        self._connect_button = pmui.Button(
+            label="Connect a source",
+            icon="add",
+            variant="contained",
+            size="small",
+            margin=0,
+            visible=self.editable and self._registry is not None,
+            css_classes=["flowdash-sources-connect"],
+        )
+        self._connect_button.on_click(lambda _event: self.open_dialog())
+        self._table = Table(
+            [
+                ("Source", "2fr"),
+                ("Kind", "1fr"),
+                ("Status", "110px"),
+                ("Tables", "2fr"),
+                ("Last checked", "110px"),
+                ("Added by", "1fr"),
+                ("", "200px"),
+            ],
+            empty="No sources are connected yet. Connect a source to add one.",
+            css_classes=["flowdash-sources-table"],
+        )
+        self._build_dialog()
+        self._build_remove_dialog()
+        self._layout = pn.Column(
+            self._alert,
+            heading("Connected sources", self._connect_button, margin=(8, 0, 12, 0)),
+            self._table,
+            self._dialog,
+            self._remove_dialog,
+            margin=0,
+            sizing_mode="stretch_width",
+            css_classes=["flowdash-admin-sources"],
+        )
+        self.refresh()
+
+    # ------------------------------------------------------------------
+    # Rights, audit and messages
+    # ------------------------------------------------------------------
+
+    def _still_admin(self) -> bool:
+        if not self.editable:
+            return False
+        if self._app is None:
+            return True
+        return bool(self._app.still_admin())
+
+    def _person(self) -> str | None:
+        identity = getattr(self._app, "_identity", None)
+        return getattr(identity, "user", None)
+
+    def _signed_in(self) -> bool:
+        return has_sign_in(getattr(self._app, "_identity", None))
+
+    def _audit(self, action: str, name: str, kind: str | None, ok: bool = True) -> None:
+        if self._app is None or not hasattr(self._app, "_audit"):
+            return
+        self._app._audit(
+            "source",
+            action=action,
+            source=name,
+            source_kind=kind,
+            status="ok" if ok else "failed",
+        )
+
+    def _notify(self, severity: str, message: str) -> None:
+        if self._app is not None and hasattr(self._app, "_notify"):
+            self._app._notify(severity, message, duration=5000)
+
+    def _show_problem(self, message: str | None) -> None:
+        self._alert.param.update(object=message or "", visible=bool(message))
+
+    # ------------------------------------------------------------------
+    # The list
+    # ------------------------------------------------------------------
+
+    def kinds(self) -> list[SourceKind]:
+        """Return the kinds of source the registry offers."""
+        if self._registry is None:
+            return []
+        try:
+            return list(self._registry.kinds())
+        except Exception as exc:
+            logger.exception("The source registry could not list its kinds")
+            self._show_problem(f"The kinds of source could not be listed: {_message(exc)}")
+            return []
+
+    def sources(self) -> list[ConnectedSource]:
+        """Return the connected sources."""
+        if self._registry is None:
+            return []
+        try:
+            return list(self._registry.sources())
+        except Exception as exc:
+            logger.exception("The source registry could not list its sources")
+            self._show_problem(f"The sources could not be listed: {_message(exc)}")
+            return []
+
+    def _source(self, name: str) -> ConnectedSource | None:
+        return next((s for s in self.sources() if s.name == name), None)
+
+    def _can_check(self) -> bool:
+        return type(self._registry).check is not SourceRegistry.check
+
+    def _can_disconnect(self) -> bool:
+        return type(self._registry).disconnect is not SourceRegistry.disconnect
+
+    def refresh(self) -> None:
+        """Redraw the list from the registry."""
+        if self._registry is None:
+            self._table.set_rows([])
+            self._show_problem(
+                "This app has no source registry, so sources cannot be connected here."
+            )
+            return
+        labels = {k.name: k.label for k in self.kinds()}
+        rows = []
+        for source in self.sources():
+            label, tone = _STATUS.get(source.status, (source.status, "outlined"))
+            status = chip(label, tone)
+            if source.message:
+                status = f'<span title="{esc(source.message)}">{status}</span>'
+            name = f'<span class="main">{esc(source.name)}</span>'
+            if source.location:
+                name += f'<span class="mono" title="{esc(source.location)}">{esc(source.location)}</span>'
+            actions = []
+            if self.editable and self._can_check():
+                check = pmui.Button(
+                    label="Check",
+                    variant="text",
+                    size="small",
+                    margin=0,
+                    css_classes=["flowdash-sources-check"],
+                )
+                check.on_click(lambda _e, n=source.name: pn.state.execute(partial(self.check, n)))
+                actions.append(check)
+            if self.editable and source.editable:
+                edit = pmui.Button(
+                    label="Edit",
+                    variant="text",
+                    size="small",
+                    margin=0,
+                    css_classes=["flowdash-sources-edit"],
+                )
+                edit.on_click(lambda _e, n=source.name: self.open_dialog(n))
+                actions.append(edit)
+                if self._can_disconnect():
+                    remove = pmui.Button(
+                        label="Disconnect",
+                        variant="text",
+                        size="small",
+                        color="error",
+                        margin=0,
+                        css_classes=["flowdash-sources-disconnect"],
+                    )
+                    remove.on_click(lambda _e, n=source.name: self.ask_disconnect(n))
+                    actions.append(remove)
+            rows.append(
+                (
+                    source.name,
+                    [
+                        cell(name),
+                        cell(esc(labels.get(source.kind, source.kind))),
+                        cell(status),
+                        cell(_tables(source.tables)),
+                        cell(f'<span class="muted">{esc(_when(source.checked_at))}</span>'),
+                        cell(esc(source.added_by or "")),
+                        pn.Row(
+                            *actions,
+                            margin=0,
+                            styles={"gap": "4px", "justify-content": "flex-end"},
+                        ),
+                    ],
+                )
+            )
+        self._table.set_rows(rows)
+
+    async def check(self, name: str) -> SourceCheck:
+        """Test connected source *name* again and redraw the list."""
+        if not self._still_admin():
+            self._notify("error", NOT_ADMIN)
+            return SourceCheck(False, NOT_ADMIN)
+        source = self._source(name)
+        try:
+            result = await call(self._registry.check, name)
+        except Exception as exc:
+            result = SourceCheck(False, _message(exc))
+        self._audit("checked", name, source.kind if source else None, result.ok)
+        self.refresh()
+        self._notify(
+            "success" if result.ok else "error", f"{name}: {result.message or 'Connected'}"
+        )
+        return result
+
+    # ------------------------------------------------------------------
+    # The Connect a source dialog
+    # ------------------------------------------------------------------
+
+    def _build_dialog(self) -> None:
+        self._kind = pmui.Select(
+            label="Kind of source",
+            options={},
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["flowdash-sources-kind"],
+        )
+        self._kind.param.watch(lambda _event: self._show_kind(), "value")
+        self._unavailable = caption(
+            "", visible=False, css_classes=["flowdash-sources-unavailable"]
+        )
+        self._kind_description = caption("", visible=False)
+        self._name = pmui.TextInput(
+            label="Name",
+            placeholder="e.g. warehouse",
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["flowdash-sources-name"],
+        )
+        self._name.param.watch(lambda *_events: self._sync_dialog(), ["value", "value_input"])
+        self._form = pn.Column(margin=0, sizing_mode="stretch_width", styles={"gap": "16px"})
+        self._result = pmui.Alert(
+            object="",
+            severity="info",
+            visible=False,
+            sizing_mode="stretch_width",
+            margin=0,
+            css_classes=["flowdash-sources-result"],
+        )
+        self._test_button = pmui.Button(
+            label="Test connection",
+            icon="network_check",
+            variant="outlined",
+            margin=0,
+            css_classes=["flowdash-sources-test"],
+        )
+        self._test_button.on_click(lambda _event: pn.state.execute(self.test))
+        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel.on_click(lambda _event: self.close_dialog())
+        self._save_button = pmui.Button(
+            label="Connect",
+            variant="contained",
+            margin=0,
+            disabled=True,
+            css_classes=["flowdash-sources-save"],
+        )
+        self._save_button.on_click(lambda _event: pn.state.execute(self.save))
+        self._dialog = pmui.Dialog(
+            pn.Column(
+                self._kind,
+                self._kind_description,
+                self._unavailable,
+                self._name,
+                self._form,
+                self._result,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"gap": "16px"},
+                css_classes=["flowdash-sources-dialog"],
+            ),
+            actions=[self._test_button, pn.layout.HSpacer(), cancel, self._save_button],
+            title="Connect a source",
+            title_variant="h5",
+            show_close_button=True,
+            open=False,
+            width_option="sm",
+            sizing_mode="stretch_width",
+        )
+        self._dialog.param.watch(self._on_dialog_open, "open")
+
+    def _on_dialog_open(self, event) -> None:
+        if not event.new:
+            self._clear_secrets()
+
+    def _clear_secrets(self) -> None:
+        for f in self._fields:
+            if f.secret and f.name in self._widgets:
+                clear_text(self._widgets[f.name])
+
+    def _widget(self, f: FormField, value: t.Any) -> t.Any:
+        params = {
+            "label": f.title + ("" if f.required else " (optional)"),
+            "sizing_mode": "stretch_width",
+            "margin": 0,
+            "css_classes": [f"flowdash-sources-field-{f.name}"],
+        }
+        if f.description:
+            params["helper_text"] = f.description
+        if f.options is not None:
+            options = dict(f.options)
+            widget = pmui.Select(
+                options=options, value=value if value in options.values() else f.default, **params
+            )
+        elif f.type == "boolean":
+            params.pop("helper_text", None)
+            widget = pmui.Checkbox(
+                label=f.title, value=bool(value), margin=0, css_classes=params["css_classes"]
+            )
+        elif f.secret:
+            if self._editing is not None and not value:
+                params["helper_text"] = KEEP_SECRET
+            if f.multiline:
+                widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+            else:
+                widget = pmui.PasswordInput(value=str(value or ""), **params)
+            # Panel's debug log records each value a widget receives; never a secret's.
+            widget._log = types.MethodType(_redacted_log, widget)
+        elif f.multiline:
+            widget = pmui.TextAreaInput(value=str(value or ""), rows=4, **params)
+        else:
+            default = "" if f.default is None else str(f.default)
+            widget = pmui.TextInput(value=str(value) if value is not None else default, **params)
+        names = ["value", "value_input"] if hasattr(widget, "value_input") else ["value"]
+        widget.param.watch(lambda *_events: self._on_change(), names)
+        return widget
+
+    def _show_kind(self, values: t.Mapping[str, t.Any] | None = None) -> None:
+        kind = self._current_kind()
+        self._fields = form_fields(kind.schema) if kind else []
+        self._widgets = {f.name: self._widget(f, (values or {}).get(f.name)) for f in self._fields}
+        self._kind_description.param.update(
+            object=kind.description if kind else "", visible=bool(kind and kind.description)
+        )
+        self._passed = None
+        self._result.visible = False
+        self._sync_form()
+
+    def _sync_form(self) -> None:
+        values = self.values()
+        self._shown = [f.name for f in self._fields if f.shown(values, self._fields)]
+        self._form[:] = [self._widgets[name] for name in self._shown]
+        self._sync_dialog()
+
+    def _on_change(self) -> None:
+        if [f.name for f in self._fields if f.shown(self.values(), self._fields)] != self._shown:
+            self._sync_form()
+        else:
+            self._sync_dialog()
+
+    def _current_kind(self) -> SourceKind | None:
+        return next((k for k in self.kinds() if k.name == self._kind.value), None)
+
+    @staticmethod
+    def _text(widget) -> t.Any:
+        if isinstance(widget, (pmui.Checkbox, pmui.Select)):
+            return widget.value
+        value = getattr(widget, "value_input", None)
+        return value if value is not None else widget.value
+
+    def values(self) -> dict[str, t.Any]:
+        """Return the values typed into the dialog's form, secrets included."""
+        return {name: self._text(widget) for name, widget in self._widgets.items()}
+
+    def _typed_name(self) -> str:
+        return (
+            self._name.value_input
+            if self._name.value_input is not None
+            else self._name.value or ""
+        ).strip()
+
+    def _request(self) -> tuple[SourceRequest | None, list[str]]:
+        kind = self._current_kind()
+        if kind is None:
+            return None, ["Choose the kind of source."]
+        values, problems = validate_values(
+            kind.schema, self.values(), keep_secrets=self._editing is not None
+        )
+        name = self._typed_name()
+        if not name:
+            problems.insert(0, "Name is required.")
+        elif name != self._editing and any(s.name == name for s in self.sources()):
+            problems.insert(0, f"A source named {name!r} is already connected.")
+        request = SourceRequest(
+            kind=kind.name,
+            name=name,
+            values=values,
+            person=self._person(),
+            replaces=self._editing,
+            signed_in=self._signed_in(),
+        )
+        return request, problems
+
+    def _fingerprint(self, request: SourceRequest) -> tuple:
+        return (
+            request.kind,
+            request.name,
+            tuple(sorted((k, repr(v)) for k, v in request.values.items())),
+        )
+
+    def _sync_dialog(self) -> None:
+        request, problems = self._request()
+        passed = request is not None and self._passed == self._fingerprint(request)
+        self._test_button.disabled = bool(problems)
+        self._save_button.disabled = bool(problems) or not passed
+        if request is not None and self._passed and not passed:
+            self._passed = None
+            self._result.param.update(
+                object="The details changed; test the connection again.",
+                severity="info",
+                visible=True,
+            )
+
+    def open_dialog(self, name: str | None = None) -> None:
+        """Open the dialog to connect a new source, or to edit connected source *name*."""
+        if not self.editable or self._registry is None:
+            return
+        kinds = self.kinds()
+        source = self._source(name) if name else None
+        if name and source is None:
+            self._show_problem(f"There is no source {name!r} any more.")
+            self.refresh()
+            return
+        self._editing = name
+        available = {k.label: k.name for k in kinds if not k.missing}
+        missing = [k for k in kinds if k.missing]
+        if source is not None:
+            kind = next((k for k in kinds if k.name == source.kind), None)
+            available = {kind.label if kind else source.kind: source.kind}
+            missing = []
+        with pn.io.hold():
+            self._kind.param.update(options=available, disabled=source is not None)
+            self._kind.value = source.kind if source else next(iter(available.values()), None)
+            self._unavailable.param.update(
+                object="Not available here: "
+                + "; ".join(f"{k.label} ({k.missing})" for k in missing),
+                visible=bool(missing),
+            )
+            clear_text(self._name)
+            self._name.value = source.name if source else ""
+            self._show_kind(dict(source.values) if source else None)
+            self._dialog.title = f"Edit {source.name}" if source else "Connect a source"
+            self._save_button.label = "Save" if source else "Connect"
+            self._dialog.open = True
+
+    def close_dialog(self) -> None:
+        """Close the dialog, clearing the secrets typed into it."""
+        self._clear_secrets()
+        self._dialog.open = False
+        self._editing = None
+        self._passed = None
+
+    async def test(self) -> SourceCheck:
+        """Test the connection the dialog describes."""
+        if not self._still_admin():
+            self._result.param.update(object=NOT_ADMIN, severity="error", visible=True)
+            return SourceCheck(False, NOT_ADMIN)
+        request, problems = self._request()
+        if request is None or problems:
+            message = " ".join(problems)
+            self._result.param.update(object=message, severity="error", visible=True)
+            return SourceCheck(False, message)
+        kind = self._current_kind()
+        self._test_button.loading = True
+        self._result.param.update(object="Testing the connection…", severity="info", visible=True)
+        try:
+            result = await call(kind.test, request)
+        except Exception as exc:
+            result = SourceCheck(False, _message(exc))
+        finally:
+            self._test_button.loading = False
+        self._audit("tested", request.name, request.kind, result.ok)
+        if result.ok:
+            self._passed = self._fingerprint(request)
+            found = f"{len(result.tables)} table{'' if len(result.tables) == 1 else 's'}"
+            message = result.message or "Connected."
+            if result.tables:
+                message += f" Found {found}: {', '.join(result.tables[:5])}"
+                message += "…" if len(result.tables) > 5 else "."
+            self._result.param.update(object=message, severity="success", visible=True)
+        else:
+            self._passed = None
+            self._result.param.update(
+                object=result.message or "The connection failed.", severity="error", visible=True
+            )
+        self._sync_dialog()
+        return result
+
+    async def save(self) -> ConnectedSource | None:
+        """Connect the source the dialog describes, after a test of these details passed."""
+        if not self._still_admin():
+            self._result.param.update(object=NOT_ADMIN, severity="error", visible=True)
+            return None
+        request, problems = self._request()
+        if request is None or problems or self._passed != self._fingerprint(request):
+            self._result.param.update(
+                object=" ".join(problems) or "Test the connection before you connect it.",
+                severity="error",
+                visible=True,
+            )
+            return None
+        kind = self._current_kind()
+        self._save_button.loading = True
+        try:
+            source = await call(kind.connect, request)
+        except Exception as exc:
+            self._audit(
+                "updated" if request.replaces else "connected", request.name, request.kind, False
+            )
+            self._result.param.update(object=_message(exc), severity="error", visible=True)
+            return None
+        finally:
+            self._save_button.loading = False
+        action = "updated" if request.replaces else "connected"
+        self._audit(action, request.name, request.kind)
+        logger.info(
+            "Admin: %s %s the source %r (%s).", request.person, action, request.name, request.kind
+        )
+        self.close_dialog()
+        self._show_problem(None)
+        self.refresh()
+        self._notify(
+            "success", f"{request.name} is {'saved' if request.replaces else 'connected'}."
+        )
+        return source
+
+    # ------------------------------------------------------------------
+    # Disconnecting
+    # ------------------------------------------------------------------
+
+    def _build_remove_dialog(self) -> None:
+        self._remove_text = pmui.Typography(
+            "", margin=0, css_classes=["flowdash-sources-remove-text"]
+        )
+        self._used_by = cell("", visible=False, css_classes=["flowdash-sources-used-by"])
+        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel.on_click(lambda _event: setattr(self._remove_dialog, "open", False))
+        self._remove_button = pmui.Button(
+            label="Disconnect",
+            variant="contained",
+            color="error",
+            margin=0,
+            css_classes=["flowdash-sources-remove"],
+        )
+        self._remove_button.on_click(
+            lambda _event: pn.state.execute(partial(self.disconnect, self._removing))
+        )
+        self._remove_dialog = pmui.Dialog(
+            pn.Column(
+                self._remove_text,
+                self._used_by,
+                margin=0,
+                sizing_mode="stretch_width",
+                styles={"gap": "12px"},
+            ),
+            actions=[pn.layout.HSpacer(), cancel, self._remove_button],
+            title="Disconnect the source?",
+            title_variant="h5",
+            open=False,
+            width_option="xs",
+            sizing_mode="stretch_width",
+        )
+
+    def used_by(self, name: str) -> list[str]:
+        """Return what uses source *name*, as the registry says."""
+        try:
+            return list(self._registry.used_by(name))
+        except Exception:
+            logger.exception("The source registry could not say what uses %r", name)
+            return []
+
+    def ask_disconnect(self, name: str) -> None:
+        """Ask whether to disconnect source *name*, saying what uses it."""
+        if not self.editable:
+            return
+        self._removing = name
+        used = self.used_by(name)
+        self._remove_text.object = f"{name} is removed for everyone. Its credentials are deleted; connect it again to bring it back."
+        self._used_by.param.update(
+            object=(
+                f"<b>Used by</b> {', '.join(esc(u) for u in used)}. These will no longer find its tables."
+                if used
+                else ""
+            ),
+            visible=bool(used),
+        )
+        self._remove_dialog.open = True
+
+    async def disconnect(self, name: str | None) -> bool:
+        """Disconnect source *name* for everyone."""
+        if not name:
+            return False
+        self._remove_dialog.open = False
+        if not self._still_admin():
+            self._show_problem(NOT_ADMIN)
+            return False
+        source = self._source(name)
+        kind = source.kind if source else None
+        try:
+            await call(self._registry.disconnect, name, self._person())
+        except Exception as exc:
+            self._audit("disconnected", name, kind, False)
+            self._show_problem(f"{name} could not be disconnected: {_message(exc)}")
+            return False
+        self._audit("disconnected", name, kind)
+        logger.info("Admin: %s disconnected the source %r.", self._person(), name)
+        self._removing = None
+        self._show_problem(None)
+        self.refresh()
+        self._notify("success", f"{name} is disconnected.")
+        return True
+
+    def __panel__(self):
+        """Render the section."""
+        return self._layout
+
+
+def sources_admin(project: Project, editable: bool) -> SourcesAdmin:
+    """Build the Sources section of the admin view."""
+    return SourcesAdmin(project, editable)
+
+
+def _no_section(section):
+    raise ProjectError([Problem("`data_sources` is not a project file section.")])
+
+
+# Listed in the admin view when the app has a source registry; the registry keeps the sources.
+SOURCES = ProjectSection(
+    "data_sources",
+    _no_section,
+    title="Sources",
+    icon="storage",
+    description=(
+        "The databases, warehouses and files this app reads, connected without YAML or code. "
+        "Credentials are stored encrypted and never shown again."
+    ),
+    settings_view=sources_admin,
+    group="Data",
+)

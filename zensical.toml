@@ -24,6 +24,7 @@ nav = [
     {"Serve a Project" = "how-to/serve-project.md"},
     {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
     {"Add a Project File Section" = "how-to/project-sections.md"},
+    {"Let Admins Connect Data Sources" = "how-to/connect-sources.md"},
     {"Node Actions and Provenance" = "how-to/node-actions.md"},
     {"Model Nodes" = "how-to/model-nodes.md"},
     {"Embed the Editor" = "how-to/embed-the-editor.md"},

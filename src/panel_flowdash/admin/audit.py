@@ -71,6 +71,11 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         return " · ".join(str(p) for p in parts)
     if kind == "data_access":
         return " · ".join(str(p) for p in (entry.get("source"), entry.get("table")) if p)
+    if kind == "source":
+        text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
+        if entry.get("status") == "failed":
+            text += " · failed"
+        return text
     return ""
 
 

@@ -487,6 +487,16 @@ class FlowDashApp(Viewer):
         defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
     )
 
+    source_registry = param.Parameter(
+        default=None,
+        doc="""
+        The data sources an admin may connect from the admin view, a
+        `panel_flowdash.sources.SourceRegistry` the host app provides: its
+        kinds of source, each with a form, a test and a connect, and the
+        sources it connected. With one, Admin lists a Sources section;
+        None hides it, as panel-flowdash ships no database drivers.""",
+    )
+
     decision_provider = param.Callable(
         default=None,
         allow_None=True,
