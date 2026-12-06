@@ -218,7 +218,7 @@ def _signature(component: dict[str, t.Any]) -> str:
     line = f"- {component['component']} ({component['title']})"
     if component["control"]:
         line += " [control]"
-    if summary := component.get("summary") or component["description"]:
+    if summary := component["summary"] or component["description"]:
         line += f": {' '.join(summary.split())}"
     details = []
     if component["inputs"]:

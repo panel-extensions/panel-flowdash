@@ -79,8 +79,7 @@ def _parameter_schema(p: param.Parameter) -> dict[str, t.Any]:
     if default is None or isinstance(default, (str, int, float, bool, list, dict)):
         schema["default"] = copy.deepcopy(default)
     schema["x-flowdash-type"] = type(p).__name__
-    if p.precedence is not None and p.precedence < 0:
-        # State the component stores, e.g. a gate's reviews, rather than a setting.
+    if (p.metadata or {}).get("flowdash", {}).get("agent") is False:
         schema["x-flowdash-hidden"] = True
     return schema
 
@@ -450,7 +449,7 @@ def dashboard_schema(
             component_id: {
                 key: value
                 for key, value in component_schema(spec, control=component_id in controls).items()
-                if key != "config"
+                if key not in ("config", "summary")
             }
             for component_id, spec in sorted(specs.items())
         },

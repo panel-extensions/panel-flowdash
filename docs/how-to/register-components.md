@@ -35,6 +35,7 @@ def app(config):
 | `title` | `str` | Module name | Human-readable display title. |
 | `icon` | `str` | `None` | [Material icon](https://fonts.google.com/icons?icon.set=Material+Icons) name shown in the component palette, e.g. `"filter_alt"`. |
 | `description` | `str` | `None` | Short description shown in tooltips and matched by the palette search. |
+| `summary` | `str` | `None` | A sentence the agent's component catalogue lists in place of the description; `list_components` still returns the description. See [Enable the agent](enable-the-agent.md). |
 | `tags` | `list[str]` | `[]` | Keywords matched by the palette search. A `source`, `transform`, `view` or `widget` tag also picks the palette group. See [The component palette](#the-component-palette). |
 | `provides` | `list` | `[]` | Output port declarations. See [Define ports](define-ports.md). |
 | `requires` | `list` | `[]` | Input port declarations. See [Define ports](define-ports.md). |

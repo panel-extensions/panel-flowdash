@@ -327,7 +327,8 @@ async def test_the_builtins_leave_room_for_a_host_library_in_the_catalogue(store
 
     builtins = built({})
     assert "- Models/Gate (Gate): Passes value on" in builtins
-    assert "reviews=" not in builtins
+    assert "reviews=" not in builtins and "output=" not in builtins
+    assert "config(text='', placeholder='Write notes here')" in builtins
     assert len(builtins) < CATALOGUE_LIMIT / 2, len(builtins)
     # 25 components of about 180 characters each, a typical host library.
     text = built({f"Host/table_{i}": _host_component(i) for i in range(25)})
@@ -353,6 +354,7 @@ async def test_the_catalogue_lists_a_summary_and_the_lookup_the_description(stor
     assert "- T/summed (Summed): Short." in text and "A long description" not in text
     looked_up = list_components(SimpleNamespace(deps=FlowDashDeps(session.ops)), "summed")
     assert "A long description" in looked_up and "Short." not in looked_up
+    assert [c["component"] for c in session.ops.list_components("short")] == ["T/summed"]
 
 
 async def test_the_drawer_docks_beside_every_page(store, monkeypatch):

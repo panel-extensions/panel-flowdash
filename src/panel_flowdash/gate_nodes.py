@@ -107,7 +107,7 @@ class _GateBase(Viewer):
             "The verdicts people gave on decisions that needed review, by decision "
             "(and row), stored with the dashboard as labelled examples."
         ),
-        metadata={"flowdash": {"two_way": True}},
+        metadata={"flowdash": {"two_way": True, "agent": False}},
     )
 
     def __init__(self, **params):
@@ -187,7 +187,7 @@ class _DecisionGate(_GateBase):
         "Passes its value on only while a decision clears a threshold; otherwise "
         "everything behind it is skipped and does not run."
     ),
-    summary="Passes value on while the decision clears threshold; otherwise what follows is skipped.",
+    summary="Passes value on while its decision clears the threshold; otherwise what follows is skipped.",
     config=["option", "threshold", "review_from", "on_failure", "skipped_text", "reviews"],
     requires=[
         {"key": "decision", "label": "Decision", "type": "Decision", "blocking": False},

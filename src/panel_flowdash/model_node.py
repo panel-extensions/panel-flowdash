@@ -739,7 +739,10 @@ _CSS = """
         "outputs the answer. "
         "The answer is stored and only asked for again as its refresh policy says."
     ),
-    summary="Asks a model to summarize its inputs, or a yes-or-no, choice or score question of them or each row, for gates.",
+    summary=(
+        "Asks a model to summarize its inputs or answer a yes-or-no, choice or score "
+        "question about them or each row."
+    ),
     config=[
         "mode",
         "prompt",
@@ -907,7 +910,7 @@ class Model(Viewer):
         allow_None=True,
         precedence=-1,
         doc="The last answer, with the key of the inputs it answers, stored with the dashboard.",
-        metadata={"flowdash": {"two_way": True}},
+        metadata={"flowdash": {"two_way": True, "agent": False}},
     )
 
     stale = param.Boolean(default=False, doc="Whether the inputs changed since the answer.")
