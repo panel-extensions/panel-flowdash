@@ -2,6 +2,10 @@
 
 import asyncio
 import copy
+import cProfile
+import pstats
+import threading
+from contextlib import nullcontext
 
 import pytest
 import yaml
@@ -1079,8 +1083,6 @@ _SLOW_CHECKS: list[bool] = []
 
 
 def _slow_check(config, inputs):
-    import threading
-
     turned = threading.Event()
     _CHECK_LOOP.call_soon_threadsafe(turned.set)
     _SLOW_CHECKS.append(turned.wait(5))
@@ -1154,22 +1156,74 @@ def _large(store, monkeypatch, explore_agent, nodes=150, tiles=40, edits=20, pla
     return app
 
 
+def _deeper(nodes):
+    """Script an Explore run that chains four doublers onto the last node of a :func:`_large` dashboard."""
+    calls = [("add_node", {"component": "T/doubler", "name": "a0"})]
+    calls.append(("connect", {"source": f"d{nodes - 2}.doubled", "target": "a0.value"}))
+    for i in range(1, 4):
+        calls.append(("add_node", {"component": "T/doubler", "name": f"a{i}"}))
+        calls.append(("connect", {"source": f"a{i - 1}.doubled", "target": f"a{i}.value"}))
+    return _agent(*calls)
+
+
+async def _add_profiled(app, run, monkeypatch):
+    """Add the answer ``a3`` of Explore run *run* to *app*'s dashboard.
+
+    Return the number of Python calls made from the first write until the
+    add next yields to the event loop, and the number of turns the loop took
+    during the add before that first write.
+    """
+    session = app._agent_session
+    loop = asyncio.get_running_loop()
+    adding, ticks, ticks_at_write = False, 0, None
+    writing = cProfile.Profile()
+    write = ExplorationOps._write
+
+    def profiled_write(self, *args, **kwargs):
+        nonlocal ticks_at_write
+        ticks_at_write = ticks
+        writing.enable()
+        loop.call_soon(writing.disable)
+        return write(self, *args, **kwargs)
+
+    async def tick():
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.001)
+            if adding:
+                ticks += 1
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ExplorationOps, "_write", profiled_write)
+        ticker = asyncio.ensure_future(tick())
+        await asyncio.sleep(0)
+        adding = True
+        try:
+            assert await session.add_answer(run, "a3") == "a3"
+        finally:
+            adding = False
+            ticker.cancel()
+            writing.disable()
+    stats = pstats.Stats(writing).stats
+    calls = sum(n for (path, *_), (_, n, *_) in stats.items() if path != "~")
+    return calls, ticks_at_write
+
+
 async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_loop_turning(
     store, monkeypatch
 ):
     from panel_flowdash.agent import ops as ops_module, yaml_format
 
-    calls = [("add_node", {"component": "T/doubler", "name": "a0"})]
-    calls.append(("connect", {"source": "d148.doubled", "target": "a0.value"}))
-    for i in range(1, 4):
-        calls.append(("add_node", {"component": "T/doubler", "name": f"a{i}"}))
-        calls.append(("connect", {"source": f"a{i - 1}.doubled", "target": f"a{i}.value"}))
-    app = _large(store, monkeypatch, _agent(*calls))
+    small = _large(store, monkeypatch, _deeper(40), nodes=40, tiles=10)
+    await small._agent_session.explore_runner.run("Deeper")
+    small_calls, _ = await _add_profiled(
+        small, small._agent_session.explore_runner.run_id, monkeypatch
+    )
+    app = _large(store, monkeypatch, _deeper(150))
     session, editor = app._agent_session, app._editor
     before = _nodes(editor)
     versions = len(editor.edit_history.versions)
     await session.explore_runner.run("Deeper")
-    run = session.explore_runner.run_id
     written = []
     to_yaml = yaml_format.dashboard_to_yaml
 
@@ -1179,27 +1233,16 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
 
     monkeypatch.setattr(yaml_format, "dashboard_to_yaml", counted)
     monkeypatch.setattr(ops_module, "dashboard_to_yaml", counted)
-    adding, ticks = False, 0
-
-    async def tick():
-        nonlocal ticks
-        while True:
-            await asyncio.sleep(0)
-            ticks += adding
-
-    ticker = asyncio.ensure_future(tick())
-    await asyncio.sleep(0)
-    adding = True
-    try:
-        assert await session.add_answer(run, "a3") == "a3"
-    finally:
-        adding = False
-        ticker.cancel()
+    calls, ticks_at_write = await _add_profiled(app, session.explore_runner.run_id, monkeypatch)
     # Nine edits, and the whole dashboard is written as YAML once, for its one version,
     # rather than after each edit.
     assert written == [editor]
     # The add yields to the loop while it checks the answer, before its writes.
-    assert ticks > 0
+    assert ticks_at_write
+    # The writes, the grid rebuild and the version do not yield, so they stay close to the
+    # size of what is added: on almost four times the nodes and tiles, the same add does
+    # less than twice the work, where one more pass over every node per edit takes it over.
+    assert calls < 2 * small_calls
     assert _nodes(editor) == [*before, "a0", "a1", "a2", "a3"]
     assert len(editor.edit_history.versions) == versions + 1
     assert "a3:" in editor.edit_history.versions[-1].value
@@ -1211,8 +1254,6 @@ async def test_adding_to_a_large_dashboard_takes_the_version_once_and_keeps_the_
 async def test_adding_an_answer_rebuilds_the_tile_grid_once_with_the_same_layout(
     store, monkeypatch, viewing, placed
 ):
-    from contextlib import nullcontext
-
     from panel_flowdash.editor import FlowDash
 
     calls = [("add_node", {"component": "T/doubler", "name": "a0"})]
