@@ -9,10 +9,11 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.custom import Child
-from panel_material_ui.base import MaterialUIComponent
 
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
+
+from .compiled import CompiledComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -262,7 +263,7 @@ class UnshownView(pn.layout.Spacer):
     """The stand-in for the view of a hidden tile until it is shown, see ``FlowDash._unshown_view``."""
 
 
-class Tile(MaterialUIComponent):
+class Tile(CompiledComponent):
     """A component's view in a frame with a title bar, drawn as one component around the view.
 
     The title bar holds an optional title and subtitle (FlowDash's own

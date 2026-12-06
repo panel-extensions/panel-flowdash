@@ -38,6 +38,19 @@ def test_the_bundle_leaves_react_and_material_ui_out(cls):
     assert "MuiButtonBase" not in bundle
 
 
+def test_every_compiled_component_anchors_its_import_map_the_same_way():
+    # The page keeps the first import map it is given for the shared bundle,
+    # so one component resolving it against the page breaks every other one.
+    root = pathlib.Path(__file__).parents[1] / "scripts"
+    sys.path.insert(0, str(root))
+    try:
+        import compile_components
+    finally:
+        sys.path.remove(str(root))
+
+    assert all(issubclass(cls, CompiledComponent) for cls in compile_components.COMPONENTS)
+
+
 class _Doc:
     def __init__(self, server=True):
         self.session_context = SimpleNamespace(server_context=object() if server else None)
