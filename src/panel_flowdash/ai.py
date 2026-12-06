@@ -250,6 +250,109 @@ _MODEL_KEYS = (
     "fallback",
 )
 
+#: The ``ai`` section as JSON Schema, for ``ProjectSection.schema``.
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "default": {
+            "type": "string",
+            "description": "The id of the model sessions start with, e.g. `openai:gpt-5`.",
+        },
+        "providers": {
+            "type": "object",
+            "description": "The model providers, by name: "
+            + ", ".join(f"`{p}`" for p in PROVIDERS)
+            + ".",
+            "propertyNames": {"enum": list(PROVIDERS)},
+            "additionalProperties": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "api_key": {
+                        "description": (
+                            "The provider's key: a `${VARIABLE}` reference, or a key stored "
+                            "encrypted from the admin view. Never the key itself."
+                        ),
+                    },
+                    "base_url": {
+                        "type": "string",
+                        "description": "The http(s) URL of the provider's API, e.g. a local Ollama.",
+                    },
+                },
+            },
+        },
+        "models": {
+            "type": "array",
+            "description": (
+                "The models people may pick in the assistant and Explore, after the ones given "
+                "in code; an entry with the id of a model given in code adds to it."
+            ),
+            "items": {
+                "type": "object",
+                "required": ["id"],
+                "additionalProperties": False,
+                "properties": {
+                    "id": {
+                        "type": "string",
+                        "description": "The model as pydantic-ai names it, e.g. `openai:gpt-5`.",
+                    },
+                    "label": {"type": "string", "description": "The name the model picker shows."},
+                    "description": {
+                        "type": "string",
+                        "description": "A line the model picker shows under the label.",
+                    },
+                    "offered_to": {
+                        "type": "array",
+                        "items": {"enum": list(SURFACES)},
+                        "default": list(SURFACES),
+                        "description": "Where the model is offered; `[]` offers it nowhere.",
+                    },
+                    "groups": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "default": [],
+                        "description": "Offer the model only to these groups; omit it for everyone.",
+                    },
+                    "settings": {
+                        "type": "object",
+                        "additionalProperties": False,
+                        "description": "Model settings: "
+                        + ", ".join(f"`{k}`" for k in MODEL_SETTINGS)
+                        + ".",
+                        "properties": {
+                            key: {
+                                "type": "integer" if integer else "number",
+                                "minimum": low,
+                                **({} if high is None else {"maximum": high}),
+                                "description": label,
+                            }
+                            for key, (label, low, high, integer) in MODEL_SETTINGS.items()
+                        },
+                    },
+                    "monthly_limit": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "What everyone together may spend on it a month, in US dollars.",
+                    },
+                    "person_limit": {
+                        "type": "number",
+                        "minimum": 0,
+                        "description": "What each person may spend on it a month, in US dollars.",
+                    },
+                    "fallback": {
+                        "type": "string",
+                        "description": (
+                            "The id of another model used at either limit; without one, "
+                            "requests are refused."
+                        ),
+                    },
+                },
+            },
+        },
+    },
+}
+
 
 def _model_problems(section: Section, i: int, model: t.Any, seen: set[str]) -> list:
     path = ("models", i)

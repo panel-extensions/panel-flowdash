@@ -113,6 +113,141 @@ _COMMON_KEYS = (
 _HTTP_KEYS = (*_COMMON_KEYS, "url", "token", "headers")
 _STDIO_KEYS = (*_COMMON_KEYS, "command", "args", "env", "cwd")
 
+_ACCESS_SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        key: {"type": "array", "items": {"type": "string"}, "description": description}
+        for key, description in zip(
+            ACCESS_KEYS,
+            (
+                "Users allowed; with only allow rules, one must match.",
+                "Groups allowed; with only allow rules, one must match.",
+                "Users refused; deny rules always win.",
+                "Groups refused; deny rules always win.",
+            ),
+            strict=True,
+        )
+    },
+}
+
+#: The ``mcp`` section as JSON Schema, for ``ProjectSection.schema``.
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "servers": {
+            "type": "object",
+            "description": (
+                "MCP servers by id: letters, digits, hyphens and single underscores. "
+                "Their tools are named `mcp_<server>__<tool>`."
+            ),
+            "additionalProperties": {
+                "type": "object",
+                "required": ["transport"],
+                "additionalProperties": False,
+                "properties": {
+                    "transport": {
+                        "enum": list(TRANSPORTS),
+                        "description": (
+                            "`http` connects to `url`; `stdio` starts `command`, which the "
+                            "operator must allowlist."
+                        ),
+                    },
+                    "description": {
+                        "type": "string",
+                        "description": "What the server offers, shown in the admin view.",
+                    },
+                    "enabled": {
+                        "type": "boolean",
+                        "default": True,
+                        "description": "`false` keeps the server configured but unused.",
+                    },
+                    "offered_to": {
+                        "type": "array",
+                        "items": {"enum": list(SURFACES)},
+                        "default": list(SURFACES),
+                        "description": "Where its tools are offered.",
+                    },
+                    "init_timeout": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": DEFAULT_INIT_TIMEOUT,
+                        "description": "Seconds to wait for the server to start.",
+                    },
+                    "timeout": {
+                        "type": "number",
+                        "exclusiveMinimum": 0,
+                        "default": DEFAULT_TIMEOUT,
+                        "description": "Seconds to wait for a tool call.",
+                    },
+                    "auto_approve": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "default": [],
+                        "description": (
+                            "Tool names or patterns that run without approval; every other "
+                            "tool asks first."
+                        ),
+                    },
+                    "access": {
+                        **_ACCESS_SCHEMA,
+                        "description": "Who may use the server's tools.",
+                    },
+                    "tool_access": {
+                        "type": "object",
+                        "description": "Access rules per tool name or pattern, like `access`.",
+                        "additionalProperties": _ACCESS_SCHEMA,
+                    },
+                    "url": {
+                        "type": "string",
+                        "description": "The server's http(s) URL (`http` only).",
+                    },
+                    "token": {
+                        "description": (
+                            "A bearer token, as a `${FLOWDASH_MCP_*}` reference or stored "
+                            "encrypted (`http` only)."
+                        ),
+                    },
+                    "headers": {
+                        "type": "object",
+                        "description": (
+                            "Extra request headers; values are secrets, as for `token` "
+                            "(`http` only)."
+                        ),
+                    },
+                    "command": {
+                        "type": "string",
+                        "description": (
+                            "An absolute path or bare executable name (`stdio` only); its argv "
+                            "must match a prefix in `FlowDashApp.mcp_stdio_commands`."
+                        ),
+                    },
+                    "args": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Arguments passed to `command` (`stdio` only).",
+                    },
+                    "env": {
+                        "type": "object",
+                        "description": (
+                            "Environment variables for the process, allowlisted by "
+                            "`FlowDashApp.mcp_stdio_env`; values are secrets (`stdio` only)."
+                        ),
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": (
+                            "Working directory, relative to and inside the project directory "
+                            "(`stdio` only)."
+                        ),
+                    },
+                },
+            },
+        },
+    },
+}
+
 
 def _positive_number(value: t.Any) -> bool:
     return (
