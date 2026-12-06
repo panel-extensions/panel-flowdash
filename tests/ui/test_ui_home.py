@@ -3,6 +3,7 @@
 import asyncio
 import re
 import threading
+import time
 from urllib.parse import urlparse
 
 import pytest
@@ -427,6 +428,53 @@ def test_without_a_model_earlier_chats_stay_readable_under_chats(page, ledger):
         "Which manufacturers built the most?"
     ).click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+
+
+_HIT_BY_A_CLICK = """(el) => {
+    const r = el.getBoundingClientRect();
+    const [x, y] = [r.x + r.width / 2, r.y + r.height / 2];
+    let root = document, hit = null;
+    while (root) {
+        const next = root.elementFromPoint(x, y);
+        if (!next || next === hit) break;
+        hit = next;
+        root = next.shadowRoot;
+    }
+    return el.contains(hit);
+}"""
+
+
+def test_the_page_being_left_takes_no_clicks_until_the_next_one_shows(page, ledger, monkeypatch):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(
+        resolve_identity().user, "Which manufacturers built the most?", kind=CHAT_KIND
+    )
+    chats_page = FlowDashApp._chats_page
+
+    def slow_chats_page(self, *args, **kwargs):
+        # A click on Browse's chat card while the server builds /chats
+        # would reach it after the card was replaced, and be lost.
+        time.sleep(1.5)
+        return chats_page(self, *args, **kwargs)
+
+    monkeypatch.setattr(FlowDashApp, "_chats_page", slow_chats_page)
+    _no_model(page, store)
+
+    browse_card = page.locator(".flowdash-dashboard-card").get_by_text(
+        "Fleet overview", exact=True
+    )
+    expect(browse_card).to_be_visible()
+    page.get_by_role("navigation").get_by_role("button", name="Chats", exact=True).click()
+    wait_until(lambda: urlparse(page.url).path == "/chats", page, timeout=10000)
+    assert browse_card.count() == 1
+    assert not browse_card.evaluate(_HIT_BY_A_CLICK)
+
+    page.locator(".flowdash-chat-card .title").get_by_text(
+        "Which manufacturers built the most?"
+    ).click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    expect(browse_card).to_have_count(0)
 
 
 def test_without_a_model_or_chats_home_is_browse_and_chats_leave_the_rail(page, ledger):

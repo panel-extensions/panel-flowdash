@@ -264,6 +264,20 @@ AGENT_EXTRA_MISSING = (
 )
 
 
+# Covers the page on its way out while the next one loads. `pointer-events`
+# would not do: each Bokeh component resets it on its host.
+_NAVIGATING_SX = {
+    "& .main-content": {"position": "relative"},
+    "& .main-content::after": {
+        "content": '""',
+        "position": "absolute",
+        "inset": 0,
+        "zIndex": 1000,
+        "cursor": "progress",
+    },
+}
+
+
 class FlowDashApp(Viewer):
     """FlowDash application: scans a project directory and serves its pages and components."""
 
@@ -849,6 +863,13 @@ class FlowDashApp(Viewer):
     # Bumped by every navigation. A load that awaited something checks it before
     # touching the page, so a slow load cannot overwrite a newer navigation.
     _nav_generation: int = 0
+
+    # Counts in-app navigations; the latest one's number until its page has
+    # loaded, else 0. The URL, breadcrumb and rail move at once, the page a tick
+    # later; until then the outgoing page is covered, as a click on it would be
+    # lost when it is replaced.
+    _navigation_requests: int = 0
+    _pending_navigation: int = 0
 
     # A dashboard just created from a template, and the template's id, which opens with
     # Ask on once loaded.
@@ -1883,7 +1904,12 @@ class FlowDashApp(Viewer):
             "view": DASHBOARD_HEADER_SX,
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
-        return {**self._page_sx, **header_sx[self._dashboard_header]}
+        inert = _NAVIGATING_SX if self._pending_navigation else {}
+        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+
+    def _sync_page_sx(self):
+        if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
+            self._page.sx = sx
 
     def _set_dashboard_header(self, mode: str | None):
         """Make room in the top bar for the dashboard's "view" or "edit" actions, or None.
@@ -1892,8 +1918,7 @@ class FlowDashApp(Viewer):
         composer is where to ask, so the assistant's toggle is left out.
         """
         self._dashboard_header = mode
-        if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
-            self._page.sx = sx
+        self._sync_page_sx()
         session = getattr(self, "_agent_session", None)
         if session is not None:
             toggle = session.drawer.toggle
@@ -4270,6 +4295,9 @@ class FlowDashApp(Viewer):
     def _navigate_to(self, path: str, search: str = ""):
         if pn.state.location is None:
             return
+        self._navigation_requests += 1
+        self._pending_navigation = self._navigation_requests
+        self._sync_page_sx()
         pn.state.location.param.update(pathname=path, search=search)
         self._sync_menu_active(path, search)
         doc = pn.state.curdoc
@@ -4277,9 +4305,19 @@ class FlowDashApp(Viewer):
             # Started right away, loading could send the new page before the
             # changes above (URL, breadcrumb) leave, and the browser rejects it:
             # "reference ... isn't known". A next-tick callback runs once they went out.
-            doc.add_next_tick_callback(partial(pn.state.execute, self._load_page_layout))
+            load = partial(self._load_navigated_page, self._pending_navigation)
+            doc.add_next_tick_callback(partial(pn.state.execute, load))
         else:
-            pn.state.execute(self._load_page_layout)
+            pn.state.execute(partial(self._load_navigated_page, self._pending_navigation))
+
+    async def _load_navigated_page(self, request: int):
+        """Load the page navigated to, uncovering the page once the latest navigation's has loaded."""
+        try:
+            await self._load_page_layout()
+        finally:
+            if self._pending_navigation == request:
+                self._pending_navigation = 0
+                self._sync_page_sx()
 
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""

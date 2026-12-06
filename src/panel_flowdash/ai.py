@@ -54,7 +54,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from panel_flowdash._deprecated import accepts_dashboard_id, accepts_old_keyword
-from panel_flowdash.project import ProjectError, SectionError, _retry_sharing
+from panel_flowdash.project import ProjectError, SectionError, _retry_sharing, file_lock
 from panel_flowdash.secret_store import SecretError, check_secret, describe_secret, resolve_secret
 
 if t.TYPE_CHECKING:
@@ -482,38 +482,6 @@ def month_key(when: dt.datetime | None = None) -> str:
     return (when or dt.datetime.now(dt.UTC)).strftime("%Y-%m")
 
 
-@contextlib.contextmanager
-def file_lock(path: Path):
-    """Hold an exclusive lock on *path* (``fcntl`` on POSIX, ``msvcrt`` on Windows), across processes."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
-
-            handle.seek(0)
-            for attempt in range(6):
-                try:
-                    # Each attempt retries for about ten seconds before raising.
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    if attempt == 5:
-                        raise
-            try:
-                yield
-            finally:
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-        else:
-            import fcntl
-
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            try:
-                yield
-            finally:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-
-
 # How many of the admins' destructive actions the ledger keeps.
 ADMIN_LOG_SIZE = 500
 
@@ -552,9 +520,18 @@ class UsageLedger:
     def _read(self) -> dict[str, t.Any]:
         if self.path is None:
             return self._memory
+        # Only a missing file reads as empty: a read failing for another reason,
+        # e.g. a sharing violation on Windows, must not reset what the file holds
+        # once a change to it is written back.
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            raw = _retry_sharing(self.path.read_bytes)
+        except FileNotFoundError:
+            return {}
+        try:
+            # A ValueError covers bytes that are not UTF-8 as well as text that is not JSON.
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            logger.warning("%s is not JSON, so it is read as empty", self.path)
             return {}
         return _renamed_keys(data) if isinstance(data, dict) else {}
 
@@ -671,7 +648,11 @@ class UsageLedger:
             with self._lock():
                 return self._read()
         except OSError:
-            return self._read()
+            try:
+                return self._read()
+            except OSError as exc:
+                logger.warning("Could not read %s: %s", self.path, exc)
+                return {}
 
     def people(self) -> dict[str, dict[str, t.Any]]:
         """Return who opened the app, with when they were last seen and their groups then."""

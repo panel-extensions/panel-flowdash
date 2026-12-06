@@ -8,7 +8,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import FlowDash
 
-from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, serve_component, stable_box
+from .util import DASHBOARD_LOAD_TIMEOUT, ask_button, in_session, serve_component, stable_box
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -227,7 +227,7 @@ def test_undo_refreshes_the_report(page):
     expect(title).to_have_text("Plant review")
     editor.set_report({**editor.report, "title": "Renamed"})
     expect(title).to_have_text("Renamed")
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     expect(title).to_have_text("Plant review")
 
 
@@ -370,10 +370,10 @@ def _shown_in_order(page, kinds, timeout=10000):
 
 def _undo_redo(page, editor, before, after):
     """Undo and redo the last gesture, checking the blocks each time."""
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     wait_until(lambda: _kinds(editor) == before, page)
     _shown_in_order(page, before)
-    assert editor.redo()
+    assert in_session(page, editor, editor.redo)
     wait_until(lambda: _kinds(editor) == after, page)
     _shown_in_order(page, after)
 
@@ -416,10 +416,10 @@ def test_customize_turns_the_derived_report_into_the_dashboards_own(page):
     expect(report.locator(".fd-report-handle")).to_have_count(1)
     expect(report.locator(".fd-report-group").get_by_text("40 MW")).to_be_visible()
 
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report is None, page)
     expect(report.get_by_text("Built from this dashboard")).to_be_visible()
-    assert editor.redo()
+    assert in_session(page, editor, editor.redo)
     wait_until(lambda: editor.report is not None, page)
     expect(report.locator(".fd-report-handle")).to_have_count(1)
 
@@ -439,11 +439,11 @@ def test_quick_structural_gestures_undo_one_at_a_time(page):
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["group", "heading"], page)
 
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     wait_until(lambda: _kinds(editor) == ["heading", "group"], page)
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     wait_until(lambda: _kinds(editor) == ["group"], page)
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report is None, page)
 
 
@@ -461,7 +461,7 @@ def test_insert_each_kind_of_block(page):
     wait_until(lambda: _kinds(editor) == ["heading", "heading", *start[1:]], page)
     expect(report.locator(".fd-report-heading-input input").nth(1)).to_have_value("New section")
     _undo_redo(page, editor, start, ["heading", "heading", *start[1:]])
-    editor.undo()
+    in_session(page, editor, editor.undo)
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
@@ -470,7 +470,7 @@ def test_insert_each_kind_of_block(page):
     # The new text block opens for writing.
     expect(report.locator(".fd-md-area").last).to_be_focused()
     page.keyboard.press("Escape")
-    editor.undo()
+    in_session(page, editor, editor.undo)
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
@@ -482,7 +482,7 @@ def test_insert_each_kind_of_block(page):
     wait_until(lambda: editor.report["blocks"][-1] == {"node": "extra"}, page)
     expect(report.locator(".fd-report-block-node").last).to_contain_text("also on the dashboard")
     _undo_redo(page, editor, start, [*start, "node"])
-    editor.undo()
+    in_session(page, editor, editor.undo)
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
@@ -490,7 +490,7 @@ def test_insert_each_kind_of_block(page):
     bar.get_by_role("button", name="Spare").click()
     wait_until(lambda: editor.report["blocks"][-1] == {"group": "spare"}, page)
     _undo_redo(page, editor, start, [*start, "group"])
-    editor.undo()
+    in_session(page, editor, editor.undo)
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
@@ -503,7 +503,7 @@ def test_insert_each_kind_of_block(page):
     assert (asked.status, asked.question) == ("pending", "Where is the most wind?")
     expect(report.locator(".fd-report-pending").last).to_contain_text("Where is the most wind?")
     _undo_redo(page, editor, start, [*start, "turn"])
-    editor.undo()
+    in_session(page, editor, editor.undo)
     assert all(t.id != turn_id for t in editor.turns)
 
 
@@ -589,7 +589,7 @@ def test_a_move_after_an_undo_moves_the_focused_block_and_is_announced_again(pag
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
     wait_until(lambda: len(page.evaluate("window.fdSaid")) == 1, page)
-    assert editor.undo()
+    assert in_session(page, editor, editor.undo)
     _shown_in_order(page, ["heading", "text", "turn", "turn"])
     report.locator(".fd-report-handle button").first.focus()
     page.keyboard.press("ArrowDown")
@@ -647,9 +647,9 @@ def test_edit_prose_and_insert_a_value(page):
     editor._component_instances["level"].value = 65
     expect(text.locator(".fd-report-value")).to_have_text("65")
 
-    editor.undo()
+    in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report["blocks"][1]["text"] == expected, page)
-    editor.redo()
+    in_session(page, editor, editor.redo)
     wait_until(lambda: editor.report["blocks"][1]["text"] == f"**{expected}**", page)
 
     # The title is edited in place, and an empty one goes back to the dashboard's.
@@ -657,7 +657,7 @@ def test_edit_prose_and_insert_a_value(page):
     title.fill("Plant notes")
     title.press("Enter")
     wait_until(lambda: editor.report.get("title") == "Plant notes", page)
-    editor.undo()
+    in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report.get("title") == "Plant review", page)
     expect(title).to_have_value("Plant review")
 

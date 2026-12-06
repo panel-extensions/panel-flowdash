@@ -20,6 +20,7 @@ factory of its admin settings tab.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import importlib.metadata
 import io
@@ -714,6 +715,38 @@ def _retry_sharing(operation: Callable[[], Any]) -> Any:
                 raise
             time.sleep(delay)
             delay = min(delay * 2, 0.1)
+
+
+@contextlib.contextmanager
+def file_lock(path: Path):
+    """Hold an exclusive lock on *path* (``fcntl`` on POSIX, ``msvcrt`` on Windows), across processes."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            for attempt in range(6):
+                try:
+                    # Each attempt retries for about ten seconds before raising.
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    if attempt == 5:
+                        raise
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _read(path: Path) -> str:

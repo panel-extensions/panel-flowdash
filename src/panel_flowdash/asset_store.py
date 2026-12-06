@@ -7,9 +7,11 @@ import inspect
 import json
 import logging
 import os
+import random
 import re
 import sqlite3
 import threading
+import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
@@ -893,6 +895,43 @@ class MemoryAssetStore(BaseAssetStore):
 # would close them, so they are kept alive here for the life of the process.
 _INHERITED: list[sqlite3.Connection] = []
 
+# How long a write waits for another process's transaction to commit before
+# failing with "database is locked", in seconds. Several server processes on one
+# host share the database file, and a write transaction takes milliseconds.
+BUSY_TIMEOUT = 30.0
+
+
+def _enable_wal(conn: sqlite3.Connection, path: str) -> None:
+    """Switch the database to WAL mode, waiting out other connections that hold it.
+
+    The switch needs an exclusive lock, and SQLite refuses it at once with
+    "database is locked", without waiting for the busy timeout, when another
+    connection is switching or reading too. That happens whenever several
+    processes open a new database together, so the switch is retried with
+    jittered backoff for up to ``BUSY_TIMEOUT``.
+    """
+    deadline = time.monotonic() + BUSY_TIMEOUT
+    delay = 0.002
+    while True:
+        try:
+            mode = conn.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        except sqlite3.OperationalError as e:
+            if not _is_busy(e) or time.monotonic() >= deadline:
+                raise
+        else:
+            if mode.lower() == "wal" or path == ":memory:":
+                return
+            if time.monotonic() >= deadline:
+                logger.warning("Could not switch %s to WAL mode, it stays in %s mode.", path, mode)
+                return
+        time.sleep(delay * (1 + random.random()))
+        delay = min(delay * 2, 0.1)
+
+
+def _is_busy(error: sqlite3.OperationalError) -> bool:
+    message = str(error)
+    return "locked" in message or "busy" in message
+
 
 def _rename_dashboard_tables(conn: sqlite3.Connection) -> None:
     """Rename the tables and id columns of a database written before dashboards became assets.
@@ -982,7 +1021,7 @@ class AssetStore(BaseAssetStore):
         if conn is None or self._local.pid != pid:
             # Each connection is only used by the thread that opened it; the
             # flag lets close(), pruning and the finalizer close it elsewhere.
-            conn = sqlite3.connect(self._db_path, check_same_thread=False)
+            conn = sqlite3.connect(self._db_path, timeout=BUSY_TIMEOUT, check_same_thread=False)
             conn.row_factory = sqlite3.Row
             with self._lock:
                 self._prune(pid)
@@ -1011,11 +1050,14 @@ class AssetStore(BaseAssetStore):
             raise
 
     def _init_db(self):
+        conn = self._connection()
+        # WAL mode is a property of the database file, so setting it once is enough.
+        _enable_wal(conn, self._db_path)
+        _rename_dashboard_tables(conn)
         with self._get_conn() as conn:
-            # WAL mode is a property of the database file, so setting it once is enough.
-            conn.execute("PRAGMA journal_mode=WAL")
-        _rename_dashboard_tables(self._connection())
-        with self._get_conn() as conn:
+            # One write transaction, so processes opening a new database together
+            # create and migrate the schema one after another.
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS assets (
                     asset_id TEXT PRIMARY KEY,
@@ -1034,32 +1076,26 @@ class AssetStore(BaseAssetStore):
                 ON assets (user_id)
             """)
             migrations = [
-                ("edges_json", "'[]'"),
-                ("tile_layout_json", "'[]'"),
-                ("breakpoints_json", "'[]'"),
-                ("responsive_layouts_json", "'{}'"),
-                ("permission_json", "'{}'"),
-                ("reference_width_json", "'null'"),
-                ("settings_json", "'{}'"),
-                ("turns_json", "'[]'"),
-                ("parameters_json", "'{}'"),
-                ("groups_json", "'[]'"),
-                ("report_json", "'null'"),
-                ("filters_json", "'[]'"),
-                ("kind", "'dashboard'"),
-                ("source_json", "'null'"),
+                ("edges_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("tile_layout_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("breakpoints_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("responsive_layouts_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("permission_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("reference_width_json", "TEXT NOT NULL DEFAULT 'null'"),
+                ("settings_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("turns_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("parameters_json", "TEXT NOT NULL DEFAULT '{}'"),
+                ("groups_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("report_json", "TEXT NOT NULL DEFAULT 'null'"),
+                ("filters_json", "TEXT NOT NULL DEFAULT '[]'"),
+                ("kind", "TEXT NOT NULL DEFAULT 'dashboard'"),
+                ("source_json", "TEXT NOT NULL DEFAULT 'null'"),
+                ("revision", "INTEGER NOT NULL DEFAULT 0"),
             ]
-            for col, default in migrations:
-                try:
-                    conn.execute(
-                        f"ALTER TABLE assets ADD COLUMN {col} TEXT NOT NULL DEFAULT {default}"
-                    )
-                except sqlite3.OperationalError:
-                    pass
-            try:
-                conn.execute("ALTER TABLE assets ADD COLUMN revision INTEGER NOT NULL DEFAULT 0")
-            except sqlite3.OperationalError:
-                pass
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(assets)")}
+            for col, definition in migrations:
+                if col not in columns:
+                    conn.execute(f"ALTER TABLE assets ADD COLUMN {col} {definition}")
             # Added with the edit history; databases written before it gain the table here.
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS asset_history (
