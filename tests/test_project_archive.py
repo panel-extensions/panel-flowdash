@@ -205,7 +205,7 @@ class TestImport:
         (tmp_path / "prod").mkdir()
         target_store = MemoryAssetStore()
         plan = plan_import(data, target, target_store)
-        assert {r.status for r in plan.rows if r.kind != "secret"} <= {"added", "unchanged"}
+        assert {r.status for r in plan.rows if r.kind != "secret"} == {"added", "unchecked"}
         result = apply_import(plan, target, target_store)
         assert result.ok, result.failed
         prod = load_project(tmp_path / "prod" / PROJECT_FILE)
