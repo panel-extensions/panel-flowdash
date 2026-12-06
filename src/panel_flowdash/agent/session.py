@@ -724,7 +724,10 @@ class AgentSession:
 
     def dock(self, content):
         """Return the page *content* with the agent's drawer docked to its right."""
-        self.drawer.main = content
+        # Setting the same content again makes the drawer wrap it anew, which
+        # remounts it in the browser.
+        if self.drawer.main is not content:
+            self.drawer.main = content
         return self.drawer
 
     async def apply_version(self, artifact: Artifact, version: ArtifactVersion) -> bool:

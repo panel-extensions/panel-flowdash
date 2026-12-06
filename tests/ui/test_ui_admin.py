@@ -541,3 +541,41 @@ def test_an_app_without_a_project_dir_says_where_its_settings_are_saved(
     nav = page.locator(".flowdash-admin-nav").bounding_box()
     box = note.bounding_box()
     assert box["x"] + box["width"] <= nav["x"] + nav["width"] + 1
+
+
+@pytest.mark.parametrize("nav_variant", ["rail", "left"])
+def test_switching_sections_swaps_the_section_without_remounting_the_page(
+    page, tmp_path, nav_variant
+):
+    # Docked beside the assistant, as an app with a model shows it.
+    _serve(
+        page,
+        tmp_path,
+        suffix="/admin/general",
+        agent_models=["test"],
+        nav_variant=nav_variant,
+    )
+    nav = page.locator(".flowdash-admin-nav")
+    title = page.locator(".flowdash-admin-content h5").first
+    expect(title).to_have_text("General")
+    # Watch every frame: a remount takes the nav out of the document for a frame or more.
+    nav.evaluate(
+        """el => {
+            window.adminNav = el;
+            window.navLostFrames = 0;
+            const watch = () => {
+                if (!window.adminNav.isConnected) window.navLostFrames += 1;
+                requestAnimationFrame(watch);
+            };
+            requestAnimationFrame(watch);
+        }"""
+    )
+    for label in ["Theme", "Assets", "General"]:
+        path = f"/admin/{label.lower()}"
+        nav.get_by_role("button", name=label, exact=True).click()
+        wait_until(lambda path=path: urlparse(page.url).path == path, page)
+        expect(title).to_have_text(label)
+    # The navigation settles after the URL changes; a remount took up to about 1.1s.
+    page.wait_for_timeout(1200)
+    assert page.evaluate("window.navLostFrames") == 0
+    assert nav.evaluate("el => el === window.adminNav")

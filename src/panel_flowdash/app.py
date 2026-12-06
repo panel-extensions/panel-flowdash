@@ -1015,6 +1015,7 @@ class FlowDashApp(Viewer):
             variant="docked",
             width_policy="fixed",
         )
+        self._nav_row = pn.Row(sizing_mode="stretch_both")
         if self.nav_variant == "menubar":
             self._build_nav_bar()
         self._menubar_mode = self.nav_variant == "menubar"
@@ -2006,10 +2007,15 @@ class FlowDashApp(Viewer):
         variants it is paired with the docked drawer on that side. With an
         agent, its drawer is docked on the right.
         """
-        if self.nav_variant == "left":
-            content = pn.Row(self._nav_drawer, content, sizing_mode="stretch_both")
-        elif self.nav_variant == "right":
-            content = pn.Row(content, self._nav_drawer, sizing_mode="stretch_both")
+        if self.nav_variant in ("left", "right"):
+            objects = [self._nav_drawer, content]
+            if self.nav_variant == "right":
+                objects.reverse()
+            # One Row for every page: a new Row around the same content, as on
+            # a switch between admin sections, would remount it in the browser.
+            if list(map(id, self._nav_row.objects)) != list(map(id, objects)):
+                self._nav_row.objects = objects
+            content = self._nav_row
         if self._agent_session is not None:
             content = self._agent_session.dock(content)
         return content
