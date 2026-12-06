@@ -101,7 +101,7 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
 
     for _ in range(3):
         page.locator(".muuri-grid").evaluate_all(
-            "(els) => { window.__fdGrids = (window.__fdGrids || []).concat(els) }"
+            "(els) => { window.__fdGrids = Array.from(new Set([...(window.__fdGrids || []), ...els])) }"
         )
         page.get_by_role("button", name="Report", exact=True).click()
         expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
@@ -109,6 +109,8 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
         expect(_report(page)).to_have_count(0)
         expect(page.get_by_text("40 MW")).to_be_visible()
 
+    # Muuri drops its `muuri` container class in destroy(), so a detached grid element
+    # that still has it was never destroyed and is still in the registry.
     def released():
         return page.evaluate(
             """() => window.__fdGrids.filter((el) => !el.isConnected)
