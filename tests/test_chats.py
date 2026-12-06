@@ -271,7 +271,7 @@ class TestApp:
         assert isinstance(page, Launcher)
         assert page.kind == CHAT_KIND and page.fixed_kind
         assert [m.title for m in page.assets] == ["Newer", "Older"]
-        assert page._owner_menu not in list(page._layout[0])
+        assert page._browser.owner_labels == {}
         dashboards = next(s for s in app.sections if s.id == "dashboards")
         titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
         assert titles == ["Fleet"]
@@ -315,10 +315,13 @@ class TestApp:
         chat = store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
         page = app._chats_page()
         assert [m.asset_id for m in page.assets] == [chat.asset_id]
-        actions = {item["label"]: item for item in page._menus[chat.asset_id].items if item}
+        (item,) = page._browser.items
+        actions = {entry["label"]: entry["action"] for entry in item["menu"] if entry}
         assert {"Rename", "Delete"} <= set(actions)
 
-        page._dispatch(chat.asset_id, "Q", actions["Rename"])
+        page._browser._handle_msg(
+            {"type": "action", "id": chat.asset_id, "action": actions["Rename"]}
+        )
         assert app._dialog.open and app._dialog.title == "Rename chat"
         # A chat may share a dashboard's name.
         app._dialog_name_input.value = "Fleet"
@@ -327,12 +330,26 @@ class TestApp:
         assert store._load_any(chat.asset_id).title == "Fleet"
         assert [m.title for m in page.assets] == ["Fleet"]
 
-        page._dispatch(chat.asset_id, "Fleet", actions["Delete"])
+        page._browser._handle_msg(
+            {"type": "action", "id": chat.asset_id, "action": actions["Delete"]}
+        )
         assert app._dialog_confirm_button.label == "Delete chat"
         app._dialog_delete_input.value = "Fleet"
         app._on_dialog_confirm(None)
         assert store._load_any(chat.asset_id) is None
         assert page.assets == []
+
+    async def test_the_chats_page_runs_only_actions_its_menu_offers(self, chats_app, monkeypatch):
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        page = app._chats_page()
+        ran = []
+        monkeypatch.setattr(app, "_on_dashboard_action", lambda *args: ran.append(args))
+        for action in ("Duplicate", "Download as file", "Nonsense"):
+            page._browser._handle_msg({"type": "action", "id": chat.asset_id, "action": action})
+        assert ran == []
+        page._browser._handle_msg({"type": "action", "id": chat.asset_id, "action": "Rename"})
+        assert ran == [("Rename", chat.asset_id, "Q")]
 
     async def test_dashboard_dialogs_are_unchanged(self, chats_app):
         app = chats_app
