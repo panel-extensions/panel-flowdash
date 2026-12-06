@@ -1,5 +1,6 @@
 """UI tests for the component gallery at /components."""
 
+import re
 from urllib.parse import urlparse
 
 import pytest
@@ -127,6 +128,15 @@ def test_role_chips_search_and_accepts_filter(page):
     expect(_card(page, "State Filter")).to_be_visible()
     expect(_card(page, "Turbines")).to_be_hidden()
     expect(page.locator(".role-all")).to_contain_text("All 1")
+    expect(page.locator(".role-transform")).to_have_text("Transforms 1")
+    expect(page.locator(".role-view")).to_have_count(0)
+
+    # State Filter matches through its port's label; every word must match.
+    page.get_by_placeholder("Search by name, description, tag or port").fill("THE turbines")
+    expect(_card(page, "State Filter")).to_be_visible()
+    expect(_card(page, "Turbines")).to_be_visible()
+    expect(_card(page, "Capacity Chart")).to_be_hidden()
+    expect(page.locator(".role-all")).to_contain_text("All 2")
 
     page.get_by_placeholder("Search by name, description, tag or port").fill("")
     page.get_by_role("button", name="Accepts").click()
@@ -255,3 +265,46 @@ def test_detail_panel_covers_the_page_on_narrow_screens(page):
     assert box["width"] == 400
     page.get_by_role("button", name="Close details").click()
     expect(detail).to_be_hidden()
+
+
+def test_cards_take_the_keyboard_and_open_their_details(page):
+    _serve(page)
+
+    search = page.get_by_placeholder("Search by name, description, tag or port")
+    search.fill("dataframe")
+    expect(page.locator(".flowdash-gallery-card")).to_have_count(3)
+    search.press("ArrowDown")
+    first = page.get_by_role("button", name="Show Turbines")
+    expect(first).to_be_focused()
+    page.keyboard.press("ArrowRight")
+    expect(page.get_by_role("button", name="Show State Filter")).to_be_focused()
+    page.keyboard.press("Enter")
+    detail = page.locator(".flowdash-gallery-detail")
+    expect(detail).to_contain_text("Keeps one state.")
+    expect(_card(page, "State Filter")).to_have_class(re.compile("selected"))
+    page.keyboard.press("Escape")
+    expect(detail).to_be_hidden()
+
+
+def test_the_gallery_loads_when_reached_from_a_dashboard(page):
+    # Its bundle's import map must not resolve against the dashboard's path,
+    # which the browser still shows as the gallery first renders.
+    store = MemoryAssetStore()
+    model = _seed(store, "Plant", ["Test/source"])
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(COMPONENTS),
+            store=store,
+            notifications=False,
+            include_builtin_components=False,
+        )
+
+    routes = {"/": factory, "/components": factory, "/asset/[^/]+": factory}
+    serve_component(page, routes, suffix=f"/asset/{model.asset_id}")
+    page.get_by_role("button", name="Components", exact=True).click()
+    expect(_card(page, "State Filter")).to_be_visible()
+    assert _path(page) == "/components"
+    assert not [e for e in errors if "static/extensions" in e]
