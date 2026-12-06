@@ -260,7 +260,7 @@ class SourcesAdmin(Viewer):
     def refresh(self) -> None:
         """Redraw the list from the kinds and sources last read from the registry."""
         if self._registry is None:
-            self._table.rows = []
+            self._table.object = []
             self._show_problem(
                 "This app has no source registry, so sources cannot be connected here."
             )
@@ -312,7 +312,7 @@ class SourcesAdmin(Viewer):
                     ),
                 }
             )
-        self._table.rows = rows
+        self._table.object = rows
 
     def _on_action(self, name: str, action: str) -> None:
         if action == "check":

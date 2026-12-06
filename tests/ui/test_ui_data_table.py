@@ -40,7 +40,7 @@ def _rows(n=30):
 
 
 def _serve(page, **params):
-    table = DataTable(rows=_rows(), columns=COLUMNS, label_key="id", **params)
+    table = DataTable(_rows(), columns=COLUMNS, label_key="id", **params)
     events = []
     table.on_action(lambda row, action: events.append(("action", row, action)))
     table.on_click(lambda row: events.append(("click", row)))
@@ -183,7 +183,7 @@ def test_the_table_marks_its_roles_and_sort(page):
 def test_an_empty_table_says_so(page):
     table, _ = _serve(page)
 
-    table.rows = []
+    table.object = []
 
     expect(page.locator(".fd-table-empty")).to_have_text("Nothing here yet.")
 
@@ -200,9 +200,7 @@ def test_it_follows_the_page_into_dark_mode(page):
 
 def test_a_column_is_left_out_below_its_width(page):
     columns = [*COLUMNS[:2], {**COLUMNS[2], "hide_below": 700}, *COLUMNS[3:]]
-    table = DataTable(
-        rows=_rows(3), columns=columns, label_key="id", sizing_mode="fixed", width=600
-    )
+    table = DataTable(_rows(3), columns=columns, label_key="id", sizing_mode="fixed", width=600)
     serve_component(page, pmui.Page(main=[table]))
 
     expect(page.locator(".fd-table-row").first).to_be_visible(timeout=15000)
@@ -229,7 +227,7 @@ def test_icons_show_their_labels(page):
             ],
         }
     ]
-    serve_component(page, pmui.Page(main=[DataTable(rows=rows, columns=columns)]))
+    serve_component(page, pmui.Page(main=[DataTable(rows, columns=columns)]))
 
     used = page.locator(".fd-table-row .fd-cell-used")
     expect(used).to_contain_text("3")

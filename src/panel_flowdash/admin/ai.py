@@ -455,7 +455,7 @@ class AISettings(Viewer):
             else:
                 self._models_note.object = ""
             ledger = self._ledger()
-            self._table.rows = [self.row_data(ai, e, default, ledger) for e in entries]
+            self._table.object = [self.row_data(ai, e, default, ledger) for e in entries]
 
     def _card(self, ai, name: str):
         provider = PROVIDERS[name]

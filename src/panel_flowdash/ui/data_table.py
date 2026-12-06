@@ -12,7 +12,7 @@ from __future__ import annotations
 import typing as t
 
 import panel_material_ui as pmui
-from panel_material_ui.widgets.data_table import KINDS
+from panel_material_ui.pane.data_table import KINDS
 
 __all__ = ["KINDS", "DataTable"]
 

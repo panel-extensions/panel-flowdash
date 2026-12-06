@@ -397,7 +397,7 @@ class AssetsAdmin(Viewer):
                 )
             self._store_note.object = self._store_text()
             self._table.param.update(
-                rows=[self.row_data(r) for r in visible],
+                object=[self.row_data(r) for r in visible],
                 page=self.page,
                 selection=sorted(self.selection),
             )

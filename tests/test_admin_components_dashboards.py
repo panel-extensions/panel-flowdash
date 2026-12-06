@@ -489,7 +489,7 @@ def test_dashboard_items_render(sections, tmp_path):
     store = MemoryAssetStore({"d": model})
     app = _app(tmp_path, store=store)
     view = _section(app, "assets")
-    assert [row["title"] for row in view._table.rows] == ["T"]
+    assert [row["title"] for row in view._table.object] == ["T"]
 
 
 def _file(*components, owner="ana"):
@@ -632,8 +632,8 @@ def test_every_admin_table_fills_its_columns(sections, tmp_path):
         view = _section(app, name)
         for attr, table in vars(view).items():
             if isinstance(table, DataTable):
-                assert table.rows, f"{name}.{attr} has no rows"
-                keys = set().union(*table.rows)
+                assert table.object, f"{name}.{attr} has no rows"
+                keys = set().union(*table.object)
                 missing[f"{name}.{attr}"] = [
                     c["key"] for c in table.columns if c["key"] not in keys
                 ]

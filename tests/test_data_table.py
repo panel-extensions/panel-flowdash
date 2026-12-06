@@ -13,7 +13,7 @@ from panel_flowdash.ui.data_table import KINDS, DataTable
 
 @pytest.fixture
 def table():
-    table = DataTable(rows=[{"id": "a", "name": "A"}], columns=[{"key": "name", "label": "Name"}])
+    table = DataTable([{"id": "a", "name": "A"}], columns=[{"key": "name", "label": "Name"}])
     events = []
     table.on_action(lambda row, action: events.append(("action", row, action)))
     table.on_click(lambda row: events.append(("click", row)))

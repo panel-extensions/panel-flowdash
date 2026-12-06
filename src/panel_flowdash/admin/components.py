@@ -366,7 +366,9 @@ class ComponentsSettings(Viewer):
                     color="primary" if active else "default",
                     visible=key == "all" or counts[key] > 0 or active,
                 )
-            self._table.rows = [self.row_data(row) for row in rows if self._passes(row, query="")]
+            self._table.object = [
+                self.row_data(row) for row in rows if self._passes(row, query="")
+            ]
 
     def row_data(self, row: dict[str, t.Any]) -> dict[str, t.Any]:
         """Return what the table shows for *row*, as data."""
