@@ -372,6 +372,14 @@ def test_the_chats_page_is_empty_without_chats(chats_app):
     assert any("flowdash-launcher-empty" in o.css_classes for o in page._layout)
 
 
+def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
+    chats_app.store.create_asset(chats_app._user_id, "Sales")
+    page = chats_app._chats_page()
+    (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
+    assert empty[1].object == "Your chats show up here."
+    assert list(empty[2]) == []
+
+
 class TestChatPage:
     async def test_a_chat_has_its_own_bar_instead_of_the_dashboards(self, chats_app):
         app = chats_app

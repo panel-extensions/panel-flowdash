@@ -372,9 +372,9 @@ class FlowDashApp(Viewer):
         default=False,
         doc="""
         Whether people's chats are listed: a Chats destination in the rail
-        opens ``/chats``, Browse with only the signed-in person's chats. A chat is a dashboard of kind ``"chat"``,
-        private to its owner and left out of every dashboard listing; it
-        opens on the Explore view.""",
+        opens ``/chats``, Browse with only the signed-in person's chats. A
+        chat is a dashboard of kind ``"chat"``, private to its owner and left
+        out of every dashboard listing; it opens on the Explore view.""",
     )
 
     home = param.Selector(
@@ -382,10 +382,10 @@ class FlowDashApp(Viewer):
         objects=["launcher", "explore"],
         doc="""
         What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
-        also at ``/browse``. ``"explore"`` shows a switch between Ask, a
-        composer that starts a chat about the project's data, and Browse; the
-        choice each person made last is the one they land on. ``"explore"``
-        turns `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+        also at ``/browse``. ``"explore"`` shows the Ask landing, a composer
+        that starts a chat about the project's data, with Browse at
+        ``/browse``; without a model it shows Browse. ``"explore"`` turns
+        `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
     )
 
     data_chips = param.Callable(

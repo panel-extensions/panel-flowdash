@@ -325,6 +325,15 @@ class TestApp:
         assert not set(page._chips.values()) & set(page._toolbar())
         assert app._reports_page() is page
 
+    async def test_the_reports_page_starts_empty_and_offers_a_report_first(self, app):
+        app.store.create_asset(app._user_id, "Fleet")
+        page = app._reports_page()
+        (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
+        assert empty[1].object == "Reports you and your team make show up here."
+        (step,) = empty[2]
+        assert "New report" in step[0].object and step[1].variant == "contained"
+        assert page._new_items()[0]["new"] == REPORT_KIND
+
     async def test_creating_a_report_opens_its_editor(self, app):
         app._open_create_dialog(REPORT_KIND)
         assert app._dialog_context == {"action": "create", "kind": "report"}

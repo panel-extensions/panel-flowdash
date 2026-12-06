@@ -862,6 +862,18 @@ class TestChatCards:
         assert "bar_chart" in html and "pin" not in html
         assert "Added a bar chart by state" in html
 
+    def test_the_thumbnail_and_the_count_agree_when_nodes_are_gone(self):
+        turns = [
+            {"id": "t1", "question": "How many turbines?", "summary": "Added a count"},
+            {"id": "t2", "question": "By state?", "summary": "Added a bar chart by state"},
+        ]
+        html = chat_thumbnail_html(self._chat(turns, items=[("Count", "t1")]), {"Count": "pin"})
+        assert '<div class="bubble">How many turbines?</div>' in html
+        assert "pin" in html and "Added a count" in html
+        html = chat_thumbnail_html(self._chat(turns))
+        assert '<div class="bubble">By state?</div>' in html
+        assert "Added a bar chart by state" in html and "No answers yet" not in html
+
     def test_a_chat_without_answers_says_so(self):
         html = chat_thumbnail_html(self._chat())
         assert '<div class="bubble">How many turbines?</div>' in html

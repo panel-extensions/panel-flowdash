@@ -813,16 +813,21 @@ def chat_meta(model: AssetModel, now: datetime | None = None) -> str:
 def chat_thumbnail_html(model: AssetModel, icons: dict[str, str | None] | None = None) -> str:
     """Draw a chat as its latest question over a glimpse of its latest answer.
 
-    The answer shows the icon of the last node it made and what it changed,
-    or a chart icon for a chat whose answers predate their questions being kept.
+    The answer is the latest one whose nodes are still there: the icon of the
+    last node it made and what it changed. A chat whose answers predate their
+    questions being kept shows its last node under its latest question, and
+    one without nodes shows its latest answer's summary alone.
     """
     answers = chat_answers(model)
-    latest = answers[-1] if answers else None
+    latest, item = (answers[-1] if answers else None), (model.items[-1] if model.items else None)
+    for turn in reversed(answers):
+        if made := [node for node in model.items if node.origin == turn.id]:
+            latest, item = turn, made[-1]
+            break
     question = latest.question if latest is not None else chat_question(model)
-    made = [item for item in model.items if latest is not None and item.origin == latest.id]
-    if made or model.items:
-        item = (made or model.items)[-1]
-        icon = (icons or {}).get(item.component_id) or "insert_chart"
+    if latest is not None or item is not None:
+        icon = (icons or {}).get(item.component_id) if item is not None else "notes"
+        icon = icon or "insert_chart"
         summary = latest.summary if latest is not None and latest.summary else ""
         text = f'<div class="snippet">{escape(summary)}</div>' if summary else ""
         answer = f'<div class="answer">{_icon(icon)}{text}</div>'
@@ -1052,7 +1057,9 @@ class Launcher(Viewer):
 
     def _page_sections(self) -> list:
         sections = [self._toolbar()]
-        if self._assets:
+        # A page of one kind starts empty until it has one of that kind,
+        # whatever else the project holds.
+        if any(not self.fixed_kind or m.kind == self.kind for m in self._assets):
             sections.append(self._cards)
         else:
             sections.append(self._empty_state())
@@ -1102,6 +1109,9 @@ class Launcher(Viewer):
         ]
         if self._app.home == "explore" and self._app._can_ask():
             items.insert(0, {"label": "Chat", "icon": KIND_LABELS[CHAT_KIND][1], "new": CHAT_KIND})
+        if self.fixed_kind:
+            own = [item for item in items if item and item["new"] == self.kind]
+            items = own + [item for item in items if item not in own]
         templates = self._app._offered_templates()
         if templates:
             items.append(
@@ -1318,13 +1328,26 @@ class Launcher(Viewer):
         )
 
     def _empty_state(self):
-        steps = [self._step_card(*step) for step in self._first_steps()]
+        first_steps = self._first_steps()
+        text = "Dashboards, reports and chats you and your team make show up here."
+        if self.fixed_kind:
+            icon = KIND_LABELS[self.kind][1]
+            first_steps = [
+                (*step[:5], i == 0)
+                for i, step in enumerate(step for step in first_steps if step[0] == icon)
+            ]
+            text = (
+                "Your chats show up here."
+                if self.kind == CHAT_KIND
+                else f"{KIND_LABELS[self.kind][0]}s you and your team make show up here."
+            )
+        steps = [self._step_card(*step) for step in first_steps]
         objects = [
             pmui.Typography(
                 "Nothing here yet", variant="h5", margin=(24, 0, 0, 0), align="center"
             ),
             pmui.Typography(
-                "Dashboards, reports and chats you and your team make show up here.",
+                text,
                 variant="body2",
                 sx={"color": "text.secondary"},
                 margin=(4, 0, 0, 0),
@@ -1338,7 +1361,7 @@ class Launcher(Viewer):
                 stylesheets=[_row_css(len(steps))],
             ),
         ]
-        templates = self._app._offered_templates()
+        templates = self._app._offered_templates() if self.kind != CHAT_KIND else []
         if templates:
             objects += [
                 pmui.Typography(
