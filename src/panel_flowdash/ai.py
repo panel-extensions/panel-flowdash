@@ -552,9 +552,17 @@ class UsageLedger:
     def _read(self) -> dict[str, t.Any]:
         if self.path is None:
             return self._memory
+        # Only a missing file reads as empty: a read failing for another reason,
+        # e.g. a sharing violation on Windows, must not reset what the file holds
+        # once a change to it is written back.
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            text = _retry_sharing(lambda: self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            logger.warning("%s is not JSON, so it is read as empty", self.path)
             return {}
         return _renamed_keys(data) if isinstance(data, dict) else {}
 
@@ -671,7 +679,11 @@ class UsageLedger:
             with self._lock():
                 return self._read()
         except OSError:
-            return self._read()
+            try:
+                return self._read()
+            except OSError as exc:
+                logger.warning("Could not read %s: %s", self.path, exc)
+                return {}
 
     def people(self) -> dict[str, dict[str, t.Any]]:
         """Return who opened the app, with when they were last seen and their groups then."""

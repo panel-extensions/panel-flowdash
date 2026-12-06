@@ -39,6 +39,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from panel_flowdash.ai import file_lock
 from panel_flowdash.value_text import redact_secrets
 
 if t.TYPE_CHECKING:
@@ -192,9 +193,12 @@ class AuditTrail:
             return
         try:
             if self.path is not None:
-                self.path.parent.mkdir(parents=True, exist_ok=True)
-                with self.path.open("a", encoding="utf-8") as f:
-                    f.write(json.dumps(entry, default=str) + "\n")
+                line = (json.dumps(entry, default=str) + "\n").encode("utf-8")
+                # Other processes serving the project append to the same file;
+                # the lock keeps their lines whole where appends are not atomic.
+                with file_lock(self.path.with_name(self.path.name + ".lock")):
+                    with self.path.open("ab") as f:
+                        f.write(line)
             else:
                 sink(dict(entry))
         except Exception:
@@ -213,7 +217,11 @@ class AuditTrail:
         if not self.path.is_file():
             return []
         with self._lock, self.path.open(encoding="utf-8") as f:
-            lines = deque((line for line in f if line.strip()), maxlen=limit or None)
+            # A line without its newline is still being written by another process.
+            lines = deque(
+                (line for line in f if line.strip() and line.endswith("\n")),
+                maxlen=limit or None,
+            )
         entries = []
         for line in lines:
             try:
