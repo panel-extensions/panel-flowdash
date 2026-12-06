@@ -112,6 +112,7 @@ def in_session(page, editor, fn):
     callbacks, which can arrive after messages that callbacks holding the
     document send meanwhile; the agent's tools always run holding it.
     """
+    # The first rendered root's document: the page's session.
     doc = next(iter(editor._view._models.values()))[0].document
     done = []
 

@@ -1188,8 +1188,8 @@ class AnswerCard(Viewer):
         if self._add is None:
             return
 
-        # The button changes under the document's lock: changed from the task
-        # below, the page could get the stale loading state after the new one.
+        # Set and cleared under the document's lock: from the unlocked task
+        # below, the cleared state could reach the page before the set one.
         doc = pn.state.curdoc
         self.add_button.loading = True
 
