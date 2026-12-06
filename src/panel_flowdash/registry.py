@@ -185,121 +185,170 @@ def register(
 
     Annotates an app object/callable without altering runtime behavior.
 
-    The ``config_schema``, ``config`` and ``config_editor`` arguments declare
-    design-time configuration options that appear in the node editor. Use
-    ``config_schema`` (a ``param.Parameterized`` subclass, a Pydantic model, or
-    a JSON Schema dict) to define config explicitly, or ``config`` to name which
-    of a Viewer's own params are configuration rather than input ports. Pass
-    ``config_editor`` to supply a custom editor callable instead of the
-    auto-generated form.
+    Parameters
+    ----------
+    page : bool
+        Register the app as a routable page.
+    component : bool
+        Register the app as a dataflow component that can be placed on a
+        dashboard as a tile.
+    sidebar : bool
+        Render the component's view in the controls bar above the tiles
+        instead of in the tile grid.
+    title : str, optional
+        Human-readable title; defaults to one made from the module name.
+        Arguments ``register`` refuses, and a component class it refuses,
+        are named by their title when one is given rather than by the
+        Python name.
+    icon : str, optional
+        Material icon name shown in the component palette, e.g.
+        ``"filter_alt"``.
+    description : str, optional
+        Description shown in tooltips and matched by the palette search.
+    summary : str, optional
+        A short form of the ``description``, a sentence or two, that the
+        agent's component catalogue lists in its place so that many
+        components fit in the agent's instructions; the agent reads the full
+        description when it looks a component up. Without one the catalogue
+        lists the description.
+    tags : list of str, optional
+        Keywords matched by the palette search. A ``source``, ``transform``,
+        ``view`` or ``widget`` tag also picks the palette group.
+    extensions : list of str, optional
+        The Panel extensions (e.g. ``["tabulator"]``) the app's output needs.
+        Components are imported lazily, after the page has loaded its
+        JavaScript, so an editor loads every declared extension up front; an
+        undeclared one fails to render in the browser.
+    default_size : dict, optional
+        Size of a new tile in pixels, e.g. ``{"width": 600, "height": 400}``.
+    min_size : dict, optional
+        Smallest size a tile can be resized to, in pixels.
+    max_size : dict, optional
+        Largest size a tile can be resized to, in pixels.
+    framed : bool or None
+        Whether the component's dashboard tile is drawn as a framed card:
+        ``False`` for components that are layout chrome themselves, e.g. a
+        divider or a section heading, ``True`` for ones that need a frame,
+        and ``None`` (the default) to follow the dashboard's "Frame tiles"
+        setting. A tile's own frame option, set in the Layout tab, takes
+        precedence over it.
+    singleton : bool
+        Allow only one instance of the component on a dashboard.
+    provides : list, optional
+        Output port declarations, see :mod:`panel_flowdash.component_spec`.
+    requires : list, optional
+        Input port declarations, see :mod:`panel_flowdash.component_spec`.
+    placeholder : str, optional
+        The message a dashboard tile shows while a blocking input of the
+        component is unset, in place of the default "Waiting for <inputs>"
+        text.
+    config_schema : type or dict, optional
+        Design-time configuration shown in the node editor: a
+        ``param.Parameterized`` subclass, a Pydantic model or a JSON Schema
+        dict.
+    config : list of str, optional
+        Names the params of a Viewer component that are configuration
+        rather than input ports, as an alternative to ``config_schema``.
+    config_editor : callable, optional
+        A custom editor callable for the node's configuration, in place of
+        the auto-generated form.
+    check_config : callable, optional
+        Checks a node's config before it is applied, sync or async:
+        ``check(config, inputs)`` gets the node's whole config with the
+        change applied and its input values that are set and not failed
+        (``{}`` before the node is placed). It returns ``None``, a string or
+        an iterable of strings, each non-empty string a problem, or raises
+        ``ValueError`` with the problem as its message. A
+        :class:`~panel_flowdash.CheckWarning` in place of a string is a
+        warning, shown with the config but not refusing it. Any other result
+        or exception, or taking longer than 10 seconds, counts as a failed
+        check. The check runs again when an input of the node is connected
+        or disconnected. A sync check runs in a worker thread and must not
+        change the editor. A config with problems is refused in the
+        inspector and by the agent tools, and reported by validation and
+        previews.
+    contract : ParameterContract, optional
+        What the dashboard needs of a value bound to a parameter on one of
+        the component's config fields, e.g. the columns its downstream nodes
+        read from a data source, as a
+        :class:`~panel_flowdash.ParameterContract`. Its
+        ``expects(context)`` writes the parameter's ``expects`` and its
+        ``check(context, expects)`` runs whenever the parameter is rebound,
+        see :mod:`panel_flowdash.parameters`.
+    config_choices : callable, optional
+        Returns the values each config field may take, sync or async, called
+        like ``check_config`` as ``choices(config, inputs)``:
+        ``{field: choices}``, where choices are a list of values, a
+        ``{label: value}`` dict or a :class:`~panel_flowdash.Choices`. The
+        inspector offers them in a dropdown, or as suggestions with
+        ``Choices(restrict=False)``, and asks again when the node's inputs or
+        config change. Choices under the name of an input are offered for
+        the value that input takes while it is not connected. A config param
+        may also declare that it names a column of an input, with
+        ``metadata={"flowdash": {"choices": "columns", "of": "<input>"}}``.
+    config_completions : callable, optional
+        Returns the words the code editor of a code field completes while
+        typing, sync or async, called like ``config_choices``:
+        ``{field: words}``, where words are a list, a ``{label: word}`` dict
+        or a :class:`~panel_flowdash.Choices` whose ``types`` are shown
+        beside each word, e.g. the columns of the tables a query reads.
+        Without it a code field completes the column names of the node's
+        tabular inputs.
+    palette_presets : callable, optional
+        Called with the editor's ``context``, returns further entries the
+        component palette and the command palette offer for the component,
+        each placing it with a config filled in: dicts with a ``title`` and
+        a ``config``, and optionally a ``description``, a ``tooltip``,
+        ``tags`` and an ``icon``, e.g. one entry per data source the host
+        provides. It is asked again when the editor's context changes, not
+        on every search; an entry without a title or config, or whose config
+        is not JSON-serializable, is skipped, and a failing callable offers
+        none. An entry's optional ``id`` identifies it in the command
+        palette; without one, its title and config do. Components found by
+        scanning a project directory offer their presets once imported,
+        which the app does when a dashboard is edited.
+    handles_failures : list of str, optional
+        The inputs that can receive a failure. With
+        ``FlowDash(propagate_failures=True)`` an upstream failure reaches
+        such an input as a ``param.ReactiveError`` instead of leaving the
+        input on its last value; the parameter behind it must accept one, so
+        use an untyped ``param.Parameter``.
+    aliases : list of str, optional
+        Ids the component was registered under before (e.g.
+        ``["Old/section_name"]``), so a saved dashboard that references the
+        old id still loads after a rename.
+    port_aliases : dict, optional
+        Former port or config names mapped to current ones (e.g.
+        ``{"ticker": "symbol"}``), so a saved dashboard that references the
+        old names still loads after a rename.
+    allow_users : list of str, optional
+        Users allowed to open the page, matched against the OAuth login or
+        the system user. When only allow rules are present the identity must
+        match at least one; with no rules the project's default policy
+        applies.
+    allow_groups : list of str, optional
+        Groups allowed to open the page, matched against the identity's
+        resolved group membership.
+    deny_users : list of str, optional
+        Users refused the page; deny rules always win.
+    deny_groups : list of str, optional
+        Groups refused the page; deny rules always win.
+    authorize : callable, optional
+        A custom check taking the resolved ``Identity`` and returning a bool
+        (resolved on import), in place of the allow and deny rules.
 
-    The ``check_config`` argument takes a callable, sync or async, that checks
-    a node's config before it is applied: ``check(config, inputs)`` gets the
-    node's whole config with the change applied and its input values that are
-    set and not failed (``{}`` before the node is placed). It returns ``None``,
-    a string or an iterable of strings, each non-empty string a problem, or
-    raises ``ValueError`` with the problem as its message. A
-    :class:`~panel_flowdash.CheckWarning` in place of a string is a warning,
-    shown with the config but not refusing it. Any other result or exception,
-    or taking longer than 10 seconds, counts as a failed check. The check runs
-    again when an input of the node is connected or disconnected.
-    A sync check runs in a worker thread and must not change the editor. A
-    config with problems is refused in the inspector and by the agent tools,
-    and reported by validation and previews.
+    Returns
+    -------
+    Registration
+        The decorator. It exposes the metadata as its ``record`` before it
+        is applied, so a factory that builds the class can read the
+        registered title and the rest of the declaration while it builds
+        it::
 
-    The ``contract`` argument takes a
-    :class:`~panel_flowdash.ParameterContract`: what the dashboard needs of
-    a value bound to a parameter on one of the component's config fields,
-    e.g. the columns its downstream nodes read from a data source. Its
-    ``expects(context)`` writes the parameter's ``expects`` and its
-    ``check(context, expects)`` runs whenever the parameter is rebound,
-    see :mod:`panel_flowdash.parameters`.
-
-    The ``config_choices`` argument takes a callable, sync or async, called
-    like ``check_config`` as ``choices(config, inputs)``, that returns the
-    values each config field may take: ``{field: choices}``, where choices are
-    a list of values, a ``{label: value}`` dict or a
-    :class:`~panel_flowdash.Choices`. The inspector offers them in a dropdown,
-    or as suggestions with ``Choices(restrict=False)``, and asks again when
-    the node's inputs or config change. Choices under the name of an input
-    are offered for the value that input takes while it is not connected. A
-    config param may also declare that
-    it names a column of an input, with
-    ``metadata={"flowdash": {"choices": "columns", "of": "<input>"}}``.
-
-    The ``config_completions`` argument takes a callable, sync or async,
-    called like ``config_choices``, that returns the words the code editor
-    of a code field completes while typing: ``{field: words}``, where words
-    are a list, a ``{label: word}`` dict or a
-    :class:`~panel_flowdash.Choices` whose ``types`` are shown beside each
-    word, e.g. the columns of the tables a query reads. Without it a code
-    field completes the column names of the node's tabular inputs.
-
-    The ``palette_presets`` argument takes a callable, called with the
-    editor's ``context``, that returns further entries the component
-    palette and the command palette offer for the component, each placing
-    it with a config filled in: dicts with a ``title`` and a ``config``, and
-    optionally a ``description``, a ``tooltip``, ``tags`` and an ``icon``,
-    e.g. one entry per data source the host provides. It is asked again
-    when the editor's context changes, not on every search; an entry without
-    a title or config, or whose config is not JSON-serializable, is
-    skipped, and a failing callable offers none. An entry's optional ``id``
-    identifies it in the command palette; without one, its title and config
-    do. Components found by scanning a project directory offer their presets
-    once imported, which the app does when a dashboard is edited.
-
-    The ``summary`` argument is a short form of the ``description``, a
-    sentence or two, that the agent's component catalogue lists in its place
-    so that many components fit in the agent's instructions; the agent reads
-    the full description when it looks a component up. Without one the
-    catalogue lists the description.
-
-    The ``placeholder`` argument sets the message a dashboard tile shows while a
-    blocking input of the component is unset, in place of the default
-    "Waiting for <inputs>" text.
-
-    The ``handles_failures`` argument names the inputs that can receive a
-    failure. With ``FlowDash(propagate_failures=True)`` an upstream failure
-    reaches such an input as a ``param.ReactiveError`` instead of leaving the
-    input on its last value; the parameter behind it must accept one, so use an
-    untyped ``param.Parameter``.
-
-    The ``aliases`` argument lists ids the component was registered under
-    before (e.g. ``["Old/section_name"]``) and ``port_aliases`` maps former
-    port or config names to current ones (e.g. ``{"ticker": "symbol"}``), so a
-    saved dashboard that references the old names still loads after a rename.
-
-    The ``framed`` argument says whether the component's dashboard tile is
-    drawn as a framed card: ``False`` for components that are layout chrome
-    themselves, e.g. a divider or a section heading, ``True`` for ones that
-    need a frame, and ``None`` (the default) to follow the dashboard's "Frame
-    tiles" setting. A tile's own frame option, set in the Layout tab, takes
-    precedence over it.
-
-    The ``extensions`` argument names the Panel extensions (e.g.
-    ``["tabulator"]``) the app's output needs. Components are imported lazily,
-    after the page has loaded its JavaScript, so an editor loads every declared
-    extension up front; an undeclared one fails to render in the browser.
-
-    The ``allow_users``, ``allow_groups``, ``deny_users`` and ``deny_groups``
-    arguments declare page-level authorization rules. Users are matched against
-    either the OAuth login or the system user; groups against the identity's
-    resolved group membership. Deny rules always win; when only allow rules are
-    present the identity must match at least one; with no rules the project's
-    default policy applies. Pass ``authorize`` for a custom callable taking the
-    resolved ``Identity`` and returning a bool (resolved on import).
-
-    The returned decorator exposes the metadata as its ``record`` before it is
-    applied, so a factory that builds the class can read the registered title
-    and the rest of the declaration while it builds it::
-
-        registration = register(component=True, title=spec["title"])
-        if not spec.get("columns"):
-            raise ValueError(f"{registration.record.title}: declares no columns.")
-        return registration(type(name, (Viewer,), namespace))
-
-    Arguments ``register`` refuses, and a component class it refuses, are
-    named by their ``title`` when one is given rather than by the Python name.
+            registration = register(component=True, title=spec["title"])
+            if not spec.get("columns"):
+                raise ValueError(f"{registration.record.title}: declares no columns.")
+            return registration(type(name, (Viewer,), namespace))
     """
     try:
         metadata = PanelAppMetadata(

@@ -29,7 +29,12 @@ from panel_flowdash.admin.kit import (
     lock,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
-from panel_flowdash.permissions import describe_rule, load_permissions, rule_problems
+from panel_flowdash.permissions import (
+    SCHEMA as PERMISSIONS_SCHEMA,
+    describe_rule,
+    load_permissions,
+    rule_problems,
+)
 from panel_flowdash.project import Project, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
 
@@ -738,6 +743,7 @@ PERMISSIONS = ProjectSection(
     ),
     settings_view=permissions_settings,
     group="App",
+    schema=PERMISSIONS_SCHEMA,
 )
 
 register_section(PERMISSIONS)
