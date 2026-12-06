@@ -1074,8 +1074,10 @@ class ReportView(Viewer):
             and editor._tile_framed(item)
         )
         view = self._view_of(instance_id)
+        comments = editor.comment_counts.get(f"node:{instance_id}", 0) if editor.on_comments else 0
         key = (
             instance_id,
+            comments,
             id(view),
             kind,
             table,
@@ -1099,6 +1101,8 @@ class ReportView(Viewer):
             )
         if warning is not None:
             objects.append(self._warning(warning))
+        if comments:
+            objects.append(self._comments_button(instance_id, comments))
         classes = ["fd-report-node", f"fd-report-{kind}"]
         if framed:
             wrapper = pmui.Paper(
@@ -1115,6 +1119,21 @@ class ReportView(Viewer):
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
         return wrapper
+
+    def _comments_button(self, instance_id: str, count: int) -> Viewable:
+        """Return the button under a node's block that opens its open comments."""
+        button = pmui.Button(
+            label=f"{count} open comment{'s' if count != 1 else ''}",
+            icon="chat_bubble_outline",
+            variant="text",
+            size="small",
+            margin=0,
+            align="start",
+            css_classes=["fd-report-comments"],
+        )
+        anchor = {"kind": "node", "id": instance_id}
+        button.on_click(lambda _event: self.editor.open_comments(anchor))
+        return button
 
     def _warning(self, provenance: Provenance) -> Viewable:
         """Return the caption line of a node whose provenance warns about its numbers, e.g. a row limit."""

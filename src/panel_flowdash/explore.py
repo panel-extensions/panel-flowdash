@@ -1305,6 +1305,14 @@ class ExploreFeed(Viewer):
             targets=self._add_targets if self.explorations is not None else None,
             add=partial(self._add_answer, answer) if may_add else None,
             refine=partial(self.refine, run_id, node) if self.runner is not None else None,
+            comment=(
+                partial(
+                    self.editor.open_comments,
+                    {"kind": "answer", "id": f"{run_id}:{node}", "label": title},
+                )
+                if getattr(self.editor, "on_comments", None) is not None
+                else None
+            ),
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
             labels=self.column_labels,

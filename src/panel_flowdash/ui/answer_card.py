@@ -532,6 +532,7 @@ class AnswerCard(CompiledComponent):
         targets: t.Callable[[], list[AddTarget]] | None = None,
         add: t.Callable[[AddTarget], t.Any] | None = None,
         refine: t.Callable[[], None] | None = None,
+        comment: t.Callable[[], None] | None = None,
         phone: t.Callable[[], bool] | None = None,
         compact: bool = False,
         labels: t.Callable[[str], str | None] | None = None,
@@ -589,6 +590,7 @@ class AnswerCard(CompiledComponent):
         self._has_menu = targets is not None
         self._add = add
         self._refine = refine
+        self._comment = comment
         self._phone = phone or (lambda: False)
         self._filename = filename
         self._builds_on_key = builds_on_key
@@ -699,6 +701,10 @@ class AnswerCard(CompiledComponent):
             if items:
                 items.append(None)
             items.append({"label": "Add to…", "icon": "add", "do": "menu"})
+        if self._comment is not None:
+            if items:
+                items.append(None)
+            items.append({"label": "Comment", "icon": "add_comment", "do": "comment"})
         return items
 
     def _on_more(self, item):
@@ -710,6 +716,8 @@ class AnswerCard(CompiledComponent):
             self._send_download()
         elif item.get("do") == "menu":
             self.open_menu()
+        elif item.get("do") == "comment" and self._comment is not None:
+            self._comment()
 
     def _copy_text(self) -> str:
         return frame_text(self._frame, max_rows=COPY_ROWS) if self._frame is not None else ""

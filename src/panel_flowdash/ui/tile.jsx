@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react"
 import {
-  Box, Chip, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
+  Badge, Box, Chip, Icon, IconButton, ListItemIcon, ListItemText, Menu, MenuItem, Tooltip, Typography,
 } from "@mui/material"
 
 // Spelled out, as the shadow root of a compiled component lacks the
@@ -88,20 +88,25 @@ function fill(view) {
   }
 }
 
-function Note({note, warning}) {
+const COUNT_SX = {
+  "& .MuiBadge-badge": {fontSize: 10, height: 14, minWidth: 14, px: "3px", top: 2, right: 2},
+}
+
+function Note({note, warning, send}) {
   if (note.kind === "warning") {
     return warning
   }
+  const icon = <MIcon sx={note.count ? {fontSize: 18} : undefined}>{note.icon}</MIcon>
   const chip = (
     <Chip
       className={(note.classes || []).join(" ")}
       label={note.label}
-      icon={<MIcon>{note.icon}</MIcon>}
+      icon={note.count ? <Badge badgeContent={note.count} color="primary" sx={COUNT_SX}>{icon}</Badge> : icon}
       size="small"
       variant="outlined"
       aria-label={note.description || note.label}
-      onClick={() => {}}
-      sx={NOTE_SX}
+      onClick={note.action ? () => send({type: "note", action: note.action}) : () => {}}
+      sx={note.action ? {...NOTE_SX, cursor: "pointer"} : NOTE_SX}
     />
   )
   return note.description ? <Tip title={note.description}>{chip}</Tip> : chip
@@ -170,7 +175,7 @@ export function render({model, view}) {
 
   const notesBox = notes.length > 0 && (
     <div className="flowdash-tile-filters" style={{margin: px(notesMargin)}}>
-      {notes.map((note, index) => <Note key={`${note.kind}-${index}`} note={note} warning={warning} />)}
+      {notes.map((note, index) => <Note key={`${note.kind}-${index}`} note={note} warning={warning} send={send} />)}
     </div>
   )
 
