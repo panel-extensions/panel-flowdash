@@ -477,7 +477,7 @@ async def test_answers_are_cards_of_the_exploration(store, monkeypatch):
     assert card.value == {"exploration": run, "node": "twice"}
     assert card.title == "twice"
     feed._render(card)
-    value = feed.answer_card(run, "twice")._body.objects[0]
+    value = feed.answer_card(run, "twice").object
     assert value.objects[0].object == 42
     # The card follows the dashboard's data.
     app._editor.graph.get_state("base").value = 3

@@ -14,7 +14,8 @@ from collections.abc import Callable
 
 import param
 from panel.custom import Child
-from panel_material_ui.base import MaterialUIComponent
+
+from .compiled import CompiledComponent
 
 #: The cell kinds a column can have; see :class:`DataTable` for the value each one takes.
 KINDS = (
@@ -35,7 +36,7 @@ KINDS = (
 _HERE = pathlib.Path(__file__).parent
 
 
-class DataTable(MaterialUIComponent):
+class DataTable(CompiledComponent):
     """A table of *rows* (dicts) with the given *columns*, rendered as one component.
 
     Each column is a dict with a ``key`` into the rows, a ``label``, a

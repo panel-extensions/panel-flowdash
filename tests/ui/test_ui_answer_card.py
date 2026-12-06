@@ -1,6 +1,7 @@
 """UI tests of an answer's card: its title, caption and tabs, Add to… with its snackbar, Refine, and the phone layout."""
 
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -238,6 +239,14 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     _shot(page, f"docked-{scheme}")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
+    # The editor rebuilding its workspace keeps the slot below the tiles.
+    editor = apps[0]._editor
+    editor.preview = not editor.preview
+    editor.preview = not editor.preview
+    add.hover()
+    expect(slot).to_contain_text("New capacity by year online goes here")
+    page.mouse.move(5, 5)
+    expect(slot).to_have_count(0)
     card.get_by_role("button", name="Other dashboards and reports").click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
     menu.get_by_text("Turbine health", exact=True).click()
@@ -246,7 +255,6 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     )
     page.locator(".fd-snackbar").get_by_role("button", name="Dismiss").click()
     add.click()
-    editor = apps[0]._editor
     wait_until(lambda: "capacity_chart" in [i["instance_id"] for i in editor._tile_items], page,
                timeout=DASHBOARD_LOAD_TIMEOUT)  # fmt: skip
 
@@ -301,3 +309,66 @@ def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
     assert scrolls
     search.fill("Report 3")
     expect(menu.get_by_text("Report 3", exact=True)).to_be_visible()
+
+
+def test_copy_and_download_fetch_the_rows_when_clicked(page):
+    store = MemoryAssetStore()
+    chat = _chat(store)
+    apps = []
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Copy the data").click()
+    wait_until(
+        # Windows' clipboard hands text back with CRLF line endings.
+        lambda: (
+            page.evaluate("navigator.clipboard.readText()")
+            .replace("\r\n", "\n")
+            .startswith("year_online\tnew_capacity_mw\n2010\t5214.5")
+        ),
+        page,
+    )
+    with page.expect_download() as info:
+        card.get_by_role("button", name="Download the data as CSV").click()
+    download = info.value
+    assert download.suggested_filename.endswith(".csv")
+    text = Path(download.path()).read_text()
+    assert text.startswith("year_online,new_capacity_mw\n2010,5214.5")
+    assert len(text.splitlines()) == 14
+
+
+def test_add_to_filters_in_the_page_and_picks_from_the_keyboard(page):
+    store = MemoryAssetStore()
+    user = resolve_identity().user
+    dashboards = [store.create_asset(user, f"Dashboard {i}") for i in range(8)]
+    chat = _chat(store)
+    apps = []
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
+    card = _ask(page, apps)
+
+    card.get_by_role("button", name="Add to…").click()
+    menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    search = menu.locator(".fd-add-to-search input")
+    # The search takes the focus, so typing filters at once.
+    expect(search).to_be_focused()
+    expect(menu.locator(".fd-add-to-recent-dashboards [role=option]")).to_have_count(3)
+    search.press_sequentially("dashboard 6")
+    expect(menu.get_by_text("New dashboard", exact=True)).to_have_count(0)
+    expect(menu.locator("[role=option]")).to_have_count(1)
+    search.press("ArrowDown")
+    expect(menu.locator("[role=option][aria-selected=true]")).to_have_text(
+        re.compile("Dashboard 6")
+    )
+    search.press("Enter")
+    expect(menu).to_be_hidden()
+    expect(page.locator(".fd-snackbar")).to_contain_text("to Dashboard 6")
+    placed = store._load_any(dashboards[6].asset_id).items
+    assert "capacity_chart" in [i.instance_id for i in placed]
+
+    card.get_by_role("button", name="Other dashboards and reports").click()
+    expect(search).to_have_value("")
+    search.press("Escape")
+    expect(menu).to_be_hidden()
