@@ -123,14 +123,14 @@ def test_every_cli_option_has_help():
 def test_generate_writes_every_page(reference, tmp_path):
     written = reference.generate(tmp_path)
     assert sorted(p.name for p in written) == sorted(reference.PAGES)
-    parameters = (tmp_path / "app-parameters.md").read_text()
+    parameters = (tmp_path / "app-parameters.md").read_text(encoding="utf-8")
     for name in reference.app_parameters():
         assert f"### `{name}`" in parameters
-    schema = (tmp_path / "project-file-schema.md").read_text()
+    schema = (tmp_path / "project-file-schema.md").read_text(encoding="utf-8")
     assert "`servers.<name>.transport`" in schema
     assert "`models[].fallback`" in schema
-    assert "flowdash serve" in (tmp_path / "cli.md").read_text()
-    hooks = (tmp_path / "hooks.md").read_text()
+    assert "flowdash serve" in (tmp_path / "cli.md").read_text(encoding="utf-8")
+    hooks = (tmp_path / "hooks.md").read_text(encoding="utf-8")
     assert "### `SourceRegistry`" in hooks
     assert "`__export__(ctx)`" in hooks
 
