@@ -25,10 +25,21 @@ from panel_flowdash.ui.answer_card import AnswerCard
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import GalleryBrowser
+from panel_flowdash.ui.input_rows import InputRows, IssueList
 from panel_flowdash.ui.step_list import StepList
 from panel_flowdash.ui.tile import Tile
 
-COMPONENTS = [AddToPicker, AnswerCard, AssetBrowser, DataTable, GalleryBrowser, StepList, Tile]
+COMPONENTS = [
+    AddToPicker,
+    AnswerCard,
+    AssetBrowser,
+    DataTable,
+    GalleryBrowser,
+    InputRows,
+    IssueList,
+    StepList,
+    Tile,
+]
 
 
 def source_hash(cls) -> str:
