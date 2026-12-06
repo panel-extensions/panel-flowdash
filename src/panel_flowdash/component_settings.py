@@ -35,6 +35,37 @@ logger = logging.getLogger(__name__)
 
 KEYS = ("enabled", "placed_by", "approval")
 
+#: The ``components`` section as JSON Schema, for ``ProjectSection.schema``.
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "description": "Settings per component id, e.g. `panel_flowdash/image`.",
+    "additionalProperties": {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "enabled": {
+                "type": "boolean",
+                "default": True,
+                "description": (
+                    "`false` leaves the component out of the palettes and the agent's "
+                    "components; dashboards that have it keep working."
+                ),
+            },
+            "placed_by": {
+                "type": "array",
+                "items": {"type": "string"},
+                "default": [],
+                "description": "Only members of these groups may add it to a dashboard.",
+            },
+            "approval": {
+                "type": "boolean",
+                "default": False,
+                "description": "The agent may only add it with approval.",
+            },
+        },
+    },
+}
+
 TURNED_OFF = "turned off by an admin"
 
 

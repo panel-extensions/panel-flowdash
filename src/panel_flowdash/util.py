@@ -2,18 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 import html
 import inspect
 import logging
 import threading
 import typing as t
 import weakref
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
 import param
+from panel.io.state import set_curdoc
 
 from panel_flowdash.session_state import check_requirements
 from panel_flowdash.ui.waiting import WaitingPlaceholder
@@ -143,19 +147,42 @@ class _Stepped:
     A coroutine only runs between two suspensions, so wrapping every
     ``send``/``throw`` attributes exactly the code of this coroutine to the
     context, never that of other tasks interleaved at its awaits.
+
+    `resume` builds one that carries on an already started ``__await__``
+    iterator, first throwing a pending error into it. Given a *context*, every
+    step runs in it, so the coroutine sees one set of context variables.
     """
 
-    def __init__(self, awaitable, step: Callable[[], AbstractContextManager]):
+    def __init__(
+        self,
+        awaitable,
+        step: Callable[[], AbstractContextManager] = nullcontext,
+        context: contextvars.Context | None = None,
+    ):
         self._awaitable = awaitable
         self._step = step
+        self._context = context
+        self._inner = None
+        self._error: BaseException | None = None
+
+    @classmethod
+    def resume(
+        cls, inner, error: BaseException | None = None, context: contextvars.Context | None = None
+    ):
+        stepped = cls(None, context=context)
+        stepped._inner, stepped._error = inner, error
+        return stepped
 
     def __await__(self):
-        inner = self._awaitable.__await__()
-        value, error = None, None
+        inner = self._inner if self._inner is not None else self._awaitable.__await__()
+        run = self._context.run if self._context is not None else _call
+        value, error = None, self._error
         while True:
             with self._step():
                 try:
-                    yielded = inner.throw(error) if error is not None else inner.send(value)
+                    yielded = (
+                        run(inner.throw, error) if error is not None else run(inner.send, value)
+                    )
                 except StopIteration as stop:
                     return stop.value
             value, error = None, None
@@ -166,6 +193,10 @@ class _Stepped:
                 raise
             except BaseException as exc:
                 error = exc
+
+
+def _call(func: Callable, *args):
+    return func(*args)
 
 
 async def _stepped_gen(agen, step: Callable[[], AbstractContextManager]):
@@ -233,6 +264,121 @@ def _as_deferred(awaitable) -> Callable:
             return await awaitable
 
     return view
+
+
+def _served(doc: Document | None) -> bool:
+    return doc is not None and doc.session_context is not None
+
+
+def call_locked(doc: Document | None, callback: Callable[[], t.Any]) -> None:
+    """Call *callback* under *doc*'s lock, with *doc* as the current document.
+
+    In a served session the call is a next tick callback, which Bokeh runs
+    under the document's lock, so it may be scheduled from an unlocked task or
+    another thread and its changes still go out in order with the session's
+    own. Outside a session *callback* is called at once.
+    """
+    if not _served(doc):
+        callback()
+        return
+
+    def locked():
+        with set_curdoc(doc):
+            callback()
+
+    doc.add_next_tick_callback(locked)
+
+
+async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:
+    """Await *awaitable*, running each of its synchronous steps under *doc*'s lock.
+
+    A task handed to ``pn.state.execute`` runs without the document lock, so
+    the changes it makes to the page can reach it after ones made later under
+    the lock. Here each step, from one suspension to the next, runs in a next
+    tick callback as `call_locked` does, while its waits run outside the lock,
+    so a slow load or check never holds up the session. Every step runs in one
+    copy of the caller's context, as a task's would, so a context variable set
+    before an await is still set after it. Outside a session *awaitable* is
+    simply awaited, and once the session ends the rest of it runs unlocked.
+    """
+    if not _served(doc):
+        return await awaitable
+
+    loop = asyncio.get_running_loop()
+    context = contextvars.copy_context()
+    inner = awaitable.__await__()
+    error: BaseException | None = None
+    pending: list[asyncio.Future] = []
+
+    def ended(_session_context):
+        # The session drops its pending callbacks, so a step not yet started never runs.
+        for stepped in pending:
+            if not stepped.done():
+                stepped.set_result(None)
+
+    doc.on_session_destroyed(ended)
+    try:
+        while _served(doc):
+            stepped = loop.create_future()
+            pending[:] = [stepped]
+
+            # A coroutine, though it never waits: Bokeh may run a locked sync
+            # callback on a worker thread, but always runs a coroutine on the loop.
+            async def step(error=error, stepped=stepped):
+                if stepped.done():
+                    return
+                # Started, so a session ending from here on lets it finish.
+                pending.clear()
+                call, arg = (inner.throw, error) if error is not None else (inner.send, None)
+                try:
+                    yielded = _locked_step(doc, context, call, arg)
+                except StopIteration as stop:
+                    stepped.set_result((True, stop.value))
+                except BaseException as exc:
+                    stepped.set_exception(exc)
+                else:
+                    stepped.set_result((False, yielded))
+
+            doc.add_next_tick_callback(step)
+            outcome = await stepped
+            if outcome is None:
+                break
+            finished, value = outcome
+            if finished:
+                return value
+            error = None
+            try:
+                # A coroutine awaiting a future yields it and reads its result
+                # itself once sent None, as an asyncio task would send it.
+                if value is None:
+                    await asyncio.sleep(0)
+                else:
+                    await asyncio.wait([value])
+            except asyncio.CancelledError as exc:
+                if value is not None:
+                    value.cancel()
+                error = exc
+    finally:
+        if doc.session_context is not None:
+            doc.callbacks.session_destroyed_callbacks.discard(ended)
+    return await _Stepped.resume(inner, error, context)
+
+
+def _locked_step(doc: Document, context: contextvars.Context, call: Callable, *args):
+    """Call *call* in *context*, with *doc* current and the lock the calling callback holds marked held."""
+    # Panel marks the lock as held in the locked callback's own context,
+    # which the coroutine's context has to see to send its changes at once.
+    lock = pn.state._document_lock.get()
+
+    def run():
+        token = pn.state._document_lock.set(lock)
+        try:
+            with set_curdoc(doc):
+                return call(*args)
+        finally:
+            pn.state._document_lock.reset(token)
+
+    return context.run(run)
 
 
 class _SteppedParamMethod(pn.pane.ParamMethod):

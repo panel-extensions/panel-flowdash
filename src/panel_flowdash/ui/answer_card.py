@@ -25,13 +25,13 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.custom import Child
-from panel.io.state import set_curdoc
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
 from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import safe_frame, safe_str
 
 #: The tabs a card may have, by key, with their labels and icons.
@@ -749,31 +749,25 @@ class AnswerCard(CompiledComponent):
         if self._add is None or self._busy:
             return
 
-        # Set and cleared under the document's lock: from the unlocked task
-        # below, the cleared state could reach the page before the set one.
+        # The add changes the page and the editor, and so does clearing the
+        # button: from an unlocked task those changes could reach the page
+        # after later locked ones, the cleared state before the set one.
         doc = pn.state.curdoc
         self._busy = True
         self.adding = True
 
-        def done():
-            self._busy = False
-            self.adding = False
-            self.refresh()
-
-        def locked():
-            with set_curdoc(doc):
-                done()
-
-        async def run():
+        async def add():
             try:
                 result = self._add(target)
                 if hasattr(result, "__await__"):
                     await result
             finally:
-                if doc is not None and doc.session_context is not None:
-                    doc.add_next_tick_callback(locked)
-                else:
-                    done()
+                self._busy = False
+                self.adding = False
+                self.refresh()
+
+        async def run():
+            await run_locked(doc, add())
 
         pn.state.execute(run)
 
