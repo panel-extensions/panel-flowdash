@@ -45,10 +45,9 @@ Several server processes on one machine, forked by `--num-procs` or started
 behind a sticky-session proxy, can share the project directory and its
 SQLite store. Each process opens its own database connections, and
 SQLite's write-ahead log lets them read while one writes. The ledger is
-updated under a file lock, so a spend limit counts every process's
-requests. The audit log is only locked within one process, so processes
-appending to the same `audit.jsonl` at the same moment can interleave their
-lines. Some project file sections, notably the models, limits and theme,
+updated and the audit log appended to under a file lock, so a spend limit
+counts every process's requests and every log line stays whole. Some
+project file sections, notably the models, limits and theme,
 are read once per process, so restart the processes after changing them.
 
 ## Several hosts

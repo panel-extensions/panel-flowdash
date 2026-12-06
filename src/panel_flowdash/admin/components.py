@@ -24,7 +24,11 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock
 from panel_flowdash.asset_store import DASHBOARD_KIND
-from panel_flowdash.component_settings import dump_components, load_components
+from panel_flowdash.component_settings import (
+    SCHEMA as COMPONENTS_SCHEMA,
+    dump_components,
+    load_components,
+)
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection, register_section
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import ROLE_FILTERS, GalleryEntry, gallery_entry, usage_index
@@ -786,6 +790,7 @@ COMPONENTS = ProjectSection(
     dump=dump_components,
     settings_view=components_settings,
     group="Content",
+    schema=COMPONENTS_SCHEMA,
 )
 
 register_section(COMPONENTS)

@@ -12,7 +12,7 @@ pytest.importorskip("pydantic_ai")
 from panel.viewable import Viewer
 from pydantic_ai import Agent
 
-from panel_flowdash import Identity, MemoryAssetStore, register
+from panel_flowdash import Identity, MemoryAssetStore, register, util
 from panel_flowdash.agent import (
     FORMAT_VERSION,
     StarterContext,
@@ -672,7 +672,7 @@ async def test_a_keystroke_before_the_questions_are_shown_drops_them(store, monk
 
     doc = _Doc()
     monkeypatch.setattr(starters_module, "pn", SimpleNamespace(state=SimpleNamespace(curdoc=doc)))
-    monkeypatch.setattr(starters_module, "set_curdoc", lambda _doc: contextlib.nullcontext())
+    monkeypatch.setattr(util, "set_curdoc", lambda _doc: contextlib.nullcontext())
 
     async def starters(context):
         return ["From the catalogue?"]

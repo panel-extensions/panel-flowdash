@@ -27,6 +27,14 @@ nav = [
     {"Spend and Audit" = "concepts/spend-and-audit.md"},
     {"Storage" = "concepts/storage.md"}
   ]},
+  {"Trust" = [
+    {"Overview" = "trust/index.md"},
+    {"Data Handling" = "trust/data-handling.md"},
+    {"Security Model" = "trust/security-model.md"},
+    {"Audit Log" = "trust/audit-log.md"},
+    {"Deployment Sizing" = "trust/deployment-sizing.md"},
+    {"Upgrade Policy" = "trust/upgrade-policy.md"}
+  ]},
   {"How-to" = [
     {"Build Dashboards" = [
       {"Wire the Dataflow" = "how-to/wire-dataflow.md"},
@@ -118,7 +126,12 @@ nav = [
       {"widgets" = "reference/api/widgets.md"}
     ]},
     {"Dashboard YAML Format" = "reference/dashboard-yaml.md"},
-    {"Project File" = "reference/project-file.md"}
+    {"Project File" = "reference/project-file.md"},
+    {"Project File Schema" = "reference/generated/project-file-schema.md"},
+    {"FlowDashApp Parameters" = "reference/generated/app-parameters.md"},
+    {"register" = "reference/generated/register.md"},
+    {"Host Hooks" = "reference/generated/hooks.md"},
+    {"Command Line" = "reference/generated/cli.md"}
   ]},
   {"Releases" = "releases.md"}
 ]

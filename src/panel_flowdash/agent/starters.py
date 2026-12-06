@@ -12,10 +12,10 @@ from dataclasses import dataclass
 
 import panel as pn
 import panel_material_ui as pmui
-from panel.io.state import set_curdoc
 
 from panel_flowdash._deprecated import warn_renamed
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.util import call_locked
 
 if t.TYPE_CHECKING:
     from panel_flowdash.auth import Identity
@@ -320,16 +320,8 @@ class StarterQuestions:
                 return
             self._show(questions)
 
-        if doc is None or doc.session_context is None:
-            show()
-            return
-
-        def locked():
-            with set_curdoc(doc):
-                show()
-
         # Changed under the document's lock, as the session's own callbacks are.
-        doc.add_next_tick_callback(locked)
+        call_locked(doc, show)
 
     def _drafting(self) -> bool:
         """Whether the person has started a message in the drawer's input."""

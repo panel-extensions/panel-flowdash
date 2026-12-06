@@ -49,6 +49,7 @@ from panel_flowdash.mcp import (
     DEFAULT_INIT_TIMEOUT,
     DEFAULT_TIMEOUT,
     MCP_SECTION,
+    SCHEMA as MCP_SCHEMA,
     STDIO_COMMANDS_ENV,
     STDIO_ENV_VARS_ENV,
     SURFACES,
@@ -1717,6 +1718,7 @@ MCP = ProjectSection(
     dump=dump_mcp,
     settings_view=mcp_settings,
     group="App",
+    schema=MCP_SCHEMA,
 )
 
 register_section(MCP)
