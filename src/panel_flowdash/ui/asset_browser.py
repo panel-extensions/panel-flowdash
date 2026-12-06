@@ -13,12 +13,13 @@ import typing as t
 from collections.abc import Callable
 
 import param
-from panel_material_ui.base import MaterialUIComponent
+
+from .compiled import CompiledComponent
 
 _HERE = pathlib.Path(__file__).parent
 
 
-class AssetBrowser(MaterialUIComponent):
+class AssetBrowser(CompiledComponent):
     """The cards or rows of *items*, the assets a person may open, and the toolbar over them.
 
     Each item is a dict with:
