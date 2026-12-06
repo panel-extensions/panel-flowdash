@@ -601,7 +601,7 @@ class TestApp:
         app._load_dashboard_sync(model.asset_id, edit=False)
         editor.mode = "dashboard"
         assert editor.show_in_editor == app._show_in_editor
-        assert editor._inspect_tiles[instance_id].more_menu.visible
+        assert bool(editor._inspect_tiles[instance_id].menu)
 
         editor._on_show_in_editor(instance_id)
 

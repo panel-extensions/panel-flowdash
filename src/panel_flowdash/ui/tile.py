@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import pathlib
 import typing as t
 
 import panel as pn
 import panel_material_ui as pmui
+import param
+from panel.custom import Child
+from panel_material_ui.base import MaterialUIComponent
 
-from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
@@ -34,6 +37,14 @@ VIEW_HEADING_STYLESHEET = (
 # How far below the tile's top edge an untitled tile's notes float.
 _NOTES_TOP = 6
 
+# The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
+_NOTE_SIZE = 22
+_NOTE_GAP = 2
+# How much lower an untitled tile's notes sit while the tiles are arranged, below the grid's drag handle.
+_HANDLE_ROOM = 18
+# The height of the tallest note, a warning note's button.
+_NOTES_HEIGHT = 24
+
 # The frame is drawn only in view mode; while arranging, TileGrid draws its own
 # card around the tile, so the tile must not add a second border. Every tile
 # keeps the frame's transparent border and inset, framed or not and in either
@@ -44,6 +55,50 @@ _NOTES_TOP = 6
 # is inside the tile. They stay focusable while transparent so Tab reaches and
 # reveals them.
 _TILE_CSS = """
+.fd-tile {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  position: relative;
+  width: 100%;
+}
+.flowdash-tile-header {
+  align-items: center;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  min-width: 0;
+}
+.flowdash-tile-header[hidden] {
+  display: none !important;
+}
+/* Reachable while the floating bar is transparent, as Bokeh's hosts were. */
+.flowdash-tile-header button {
+  pointer-events: auto;
+}
+.flowdash-tile-titles {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+.flowdash-tile-filters {
+  align-items: center;
+  display: flex;
+  flex: none;
+  flex-wrap: nowrap;
+  gap: NOTE_GAPpx;
+}
+.flowdash-tile-body {
+  box-sizing: border-box;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
 :host {
   border: 1px solid transparent;
   border-radius: 12px;
@@ -129,7 +184,7 @@ _TILE_CSS = """
   opacity: 1;
   pointer-events: auto;
 }
-""".replace("NOTES_TOP", str(_NOTES_TOP))
+""".replace("NOTES_TOP", str(_NOTES_TOP)).replace("NOTE_GAP", str(_NOTE_GAP))
 
 _STATUS = {
     "failed": ("Failed", "error"),
@@ -138,57 +193,13 @@ _STATUS = {
     "skipped": ("Skipped", "secondary"),
 }
 
-# The size of a note's icon, and the room the notes of an untitled tile keep from its hover actions.
-_NOTE_SIZE = 22
-_NOTE_GAP = 2
-# How much lower an untitled tile's notes sit while the tiles are arranged, below the grid's drag handle.
-_HANDLE_ROOM = 18
-# The height of the tallest note, a warning note's button.
-_NOTES_HEIGHT = 24
 
 #: What the marker of a tile whose result does not match its spec says, by state.
 _STALE = {"draft": "Not run", "running": "Running…"}
 
-# Tile notes (filters, provenance) are quiet icons with their text as the tooltip, so they take
-# no line of their own; the label stays for screen readers.
-_NOTE_SX = {
-    "height": _NOTE_SIZE,
-    "width": _NOTE_SIZE,
-    "border": "none",
-    "backgroundColor": "transparent",
-    "color": "text.secondary",
-    "cursor": "default",
-    "&.MuiChip-clickable:hover, &.MuiChip-clickable:active": {"backgroundColor": "transparent"},
-    "& .MuiTouchRipple-root": {"display": "none"},
-    "& .MuiChip-label": {
-        "position": "absolute",
-        "width": "1px",
-        "height": "1px",
-        "padding": 0,
-        "overflow": "hidden",
-        "clip": "rect(0 0 0 0)",
-        "whiteSpace": "nowrap",
-    },
-    "& .MuiChip-icon": {"fontSize": 18, "color": "text.secondary", "m": 0},
-}
-# The notes take their own width beside a tile's title, not the stretched width of a row.
-_NOTES_CSS = ":host { width: auto !important; }"
-# A flex wrapper, so the chip is not laid out on a text line taller than itself.
-_NOTE_CSS = ".chip { display: flex; }"
+_HEADER_MARGIN = [10, 8, 6, 16]
 
-_ACTION_SX = {"color": "text.secondary"}
-
-_ELLIPSIS = {"overflow": "hidden", "textOverflow": "ellipsis", "whiteSpace": "nowrap"}
-
-# A MenuButton without a label is used as an icon button; its drop-down arrow
-# would read as a second control.
-_MORE_SX = {
-    "color": "text.secondary",
-    "minWidth": 0,
-    "px": 0.75,
-    "& .MuiButton-startIcon": {"m": 0},
-    "& .MuiButton-endIcon": {"display": "none"},
-}
+_HERE = pathlib.Path(__file__).parent
 
 
 def resolve_framed(tile: bool | None, component: bool | None, dashboard: bool) -> bool:
@@ -247,20 +258,24 @@ class UnshownView(pn.layout.Spacer):
     """The stand-in for the view of a hidden tile until it is shown, see ``FlowDash._unshown_view``."""
 
 
-class Tile(pn.Column):
-    """A component's view in a frame with a title bar.
+class Tile(MaterialUIComponent):
+    """A component's view in a frame with a title bar, drawn as one component around the view.
 
     The title bar holds an optional title and subtitle (FlowDash's own
-    tiles set no subtitle), a status chip and
-    the tile actions: Inspect, Expand (a full-screen dialog of the tile) and
-    a More menu with what has no button of its own (Show in editor, How was
-    this made?), which
-    is left out when it would be empty. :meth:`set_style` chooses whether
-    the tile is a framed card and whether it shows its title. Only a titled
+    tiles set no subtitle), a status chip and the tile actions: Inspect,
+    Expand (a full-screen dialog of the tile) and a More menu with what has
+    no button of its own (Show in editor, How was this made?), which is
+    left out when it would be empty. :meth:`set_style` chooses whether the
+    tile is a framed card and whether it shows its title. Only a titled
     card gives the title bar a row; otherwise the bar floats over the
     tile's top-right corner on hover or keyboard focus and takes no space.
     Callers choose which actions apply with :meth:`set_actions` and react to
     them through ``on_inspect``, ``on_show_in_editor`` and ``on_how_made``.
+
+    The chrome is data rendered in the browser: only the view (``object``),
+    a warning note and, once the tile was expanded, its dialog are models
+    of their own. Hover and the open menu stay in the browser; Python hears
+    about Inspect, Expand and the menu's items.
 
     ``title`` may be a reactive expression; ``label`` is the plain name the
     actions' accessible names and the expand dialog use. ``view`` is the
@@ -270,6 +285,49 @@ class Tile(pn.Column):
     whose short centred view they do not cover, or its view opens with a
     heading of its own (see :data:`VIEW_HEADING_CLASS`), beside which they sit.
     """
+
+    object = Child(allow_None=True, doc="The view in the body, or None while it is expanded.")
+
+    warning = Child(allow_None=True, doc="The WarningNote among the notes, if any.")
+
+    dialog = Child(allow_None=True, doc="The full-screen dialog, made on the first expand.")
+
+    title = param.String(default="", doc="The title, shown when the tile is titled.")
+
+    subtitle = param.String(default="")
+
+    label = param.String(default="", doc="The plain name the actions' accessible names use.")
+
+    titled = param.Boolean(default=False, doc="Whether the title bar takes a row with the title.")
+
+    chrome = param.Boolean(default=True, doc="Whether the actions show (not while arranging).")
+
+    status = param.String(default=None, allow_None=True, doc="The status chip's color, or None.")
+
+    status_label = param.String(default="")
+
+    stale = param.String(default=None, allow_None=True, doc="The stale mark's text, or None.")
+
+    inspectable = param.Boolean(default=False, doc="Whether the Inspect button shows.")
+
+    menu = param.List(default=[], doc="The More menu's items: label, icon and action.")
+
+    notes = param.List(
+        default=[],
+        doc="The notes: kind, label, icon, description and classes; kind 'warning' places `warning`.",
+    )
+
+    header_margin = param.List(default=[0, 0, 0, 0], doc="The title bar's margin in px.")
+
+    notes_margin = param.List(default=[0, 0, 0, 0], doc="The notes' margin in px.")
+
+    body_margin = param.List(default=[8, 8, 8, 8], doc="The room around the view in px.")
+
+    expanded = param.Boolean(default=False, doc="Whether the view is shown in the dialog.")
+
+    _bundle = _HERE / "Tile.bundle.js"
+
+    _esm = "tile.jsx"
 
     def __init__(
         self,
@@ -285,6 +343,16 @@ class Tile(pn.Column):
         compact: bool = False,
         **params,
     ):
+        params.setdefault("css_classes", ["flowdash-tile"])
+        params.setdefault("sizing_mode", "stretch_both")
+        params.setdefault("margin", 0)
+        params["stylesheets"] = [_TILE_CSS, *params.get("stylesheets", [])]
+        if isinstance(title, param.rx):
+            title.rx.watch(self._on_title)
+            title = title.rx.value
+        super().__init__(
+            object=view, title=str(title or ""), subtitle=subtitle or "", label=label, **params
+        )
         self.view = view
         self.compact = compact
         self._headed = _opens_with_heading(view)
@@ -292,141 +360,20 @@ class Tile(pn.Column):
         self.on_show_in_editor = on_show_in_editor
         self.on_how_made = on_how_made
         self.on_node_action = on_node_action
-        self._inspect = False
         self._show_in_editor = False
         self._how_made = False
         self._node_actions: tuple[tuple[str, str, str | None], ...] = ()
         self._provenance: t.Any = (None, None)
-        self._provenance_chip: Viewable | None = None
-        self._warning_note: WarningNote | None = None
+        self._provenance_note: dict | None = None
         self._arranging = False
         self._framed = True
         self._titled = False
-        self.title = text_typography(
-            title,
-            variant="subtitle1",
-            margin=0,
-            visible=False,
-            sx={"fontWeight": 500, "lineHeight": 1.4, **_ELLIPSIS},
-        )
-        self.subtitle = text_typography(
-            subtitle or "",
-            variant="caption",
-            margin=0,
-            visible=False,
-            sx={"color": "text.secondary", "display": "block", **_ELLIPSIS},
-        )
-        self._has_subtitle = bool(subtitle)
-        self.status = pmui.Typography(
-            "",
-            variant="caption",
-            margin=(0, 4),
-            align="center",
-            visible=False,
-            css_classes=["flowdash-tile-status"],
-        )
-        self.stale_mark = pmui.Typography(
-            "",
-            variant="caption",
-            margin=0,
-            visible=False,
-            # Opaque, as it sits over the view.
-            sx={
-                **status_chip_sx("warning"),
-                "bgcolor": "color-mix(in srgb, var(--mui-palette-warning-main) 16%, "
-                "var(--mui-palette-background-paper, #fff))",
-            },
-            css_classes=["flowdash-tile-stale-mark"],
-        )
-        self.inspect_button = pmui.IconButton(
-            icon="data_object",
-            description=f"Inspect data for {label}",
-            size="small",
-            margin=0,
-            align="center",
-            visible=False,
-            sx=_ACTION_SX,
-        )
-        self.expand_button = pmui.IconButton(
-            icon="open_in_full",
-            description=f"Expand {label}",
-            size="small",
-            margin=0,
-            align="center",
-            sx=_ACTION_SX,
-        )
-        self.more_menu = pmui.MenuButton(
-            label="",
-            icon="more_vert",
-            description=f"More for {label}",
-            items=[],
-            size="small",
-            variant="text",
-            margin=0,
-            align="center",
-            visible=False,
-            sx=_MORE_SX,
-        )
-        self.titles = pn.Column(self.title, self.subtitle, margin=0, sizing_mode="stretch_width")
-        self.header = pn.Row(
-            self.titles,
-            self.status,
-            self.inspect_button,
-            self.expand_button,
-            self.more_menu,
-            css_classes=["flowdash-tile-header"],
-            margin=(10, 8, 6, 16),
-            sizing_mode="stretch_width",
-        )
-        self.body = pn.Column(view, margin=(0, 8, 8, 8), sizing_mode="stretch_both")
-        # The Filter nodes feeding the view, and the global filters that do not reach it.
-        self.filter_notes = pn.FlexBox(
-            margin=0,
-            gap=f"{_NOTE_GAP}px",
-            flex_wrap="nowrap",
-            align_items="center",
-            align="center",
-            visible=False,
-            styles={"flex": "none"},
-            stylesheets=[_NOTES_CSS],
-            css_classes=["flowdash-tile-filters"],
-        )
         self._filter_notes: tuple = ((), "", "")
-        self._expanded_note = pmui.Typography(
-            "Shown in full screen",
-            variant="body2",
-            margin=16,
-            sx={"color": "text.secondary"},
-        )
-        self.expand_dialog = pmui.Dialog(
-            title=label,
-            full_screen=True,
-            show_close_button=True,
-            close_on_click=True,
-            open=False,
-        )
-        self.inspect_button.on_click(self._on_inspect)
-        self.expand_button.on_click(self.expand)
-        self.more_menu.on_click(self._on_menu)
-        self.expand_dialog.param.watch(self._on_dialog_open, "open")
-        params.setdefault("css_classes", ["flowdash-tile"])
-        super().__init__(
-            self.header,
-            self.filter_notes,
-            self.body,
-            self.stale_mark,
-            self.expand_dialog,
-            margin=0,
-            sizing_mode="stretch_both",
-            stylesheets=[_TILE_CSS],
-            **params,
-        )
         self._sync_menu()
         self._sync_style()
 
-    @property
-    def expanded(self) -> bool:
-        return self.expand_dialog.open
+    def _on_title(self, title):
+        self.title = str(title or "")
 
     @property
     def shown(self) -> bool:
@@ -451,25 +398,14 @@ class Tile(pn.Column):
     def _sync_style(self):
         shown = not self._arranging
         titled = self._titled and self._framed
-        self.title.visible = titled
-        self.subtitle.visible = titled and self._has_subtitle
-        self.titles.visible = titled
-        self.header.visible = shown
-        self.header.margin = (10, 8, 6, 16) if titled else 0
-        self._sync_margins()
-        self._place_notes(titled)
-        noted = self.filter_notes.visible
-        classes = [
-            c
-            for c in self.css_classes
-            if c
-            not in (
-                "flowdash-tile-framed",
-                "flowdash-tile-floating",
-                "flowdash-tile-noted",
-                "flowdash-tile-notes-float",
-            )
-        ]
+        noted = bool(self.notes)
+        keep = {
+            "flowdash-tile-framed",
+            "flowdash-tile-floating",
+            "flowdash-tile-noted",
+            "flowdash-tile-notes-float",
+        }
+        classes = [c for c in self.css_classes if c not in keep]
         if shown and self._framed:
             classes.append("flowdash-tile-framed")
         if shown and not titled:
@@ -478,11 +414,8 @@ class Tile(pn.Column):
             classes.append("flowdash-tile-noted")
         if not titled:
             classes.append("flowdash-tile-notes-float")
-        self.css_classes = classes
-        icons = len(self.filter_notes.objects)
-        warning = self._warning_note if noted else None
-        if warning is not None:
-            icons -= 1
+        icons = sum(1 for n in self.notes if n["kind"] != "warning")
+        warning = self.warning if noted else None
         width = icons * _NOTE_SIZE + max(0, icons - 1) * _NOTE_GAP + 4 if noted else 0
         wide = narrow = f"{width}px"
         if warning is not None:
@@ -494,20 +427,34 @@ class Tile(pn.Column):
             "--fd-tile-notes-width": wide,
             "--fd-tile-notes-narrow-width": narrow,
         }
+        update: dict[str, t.Any] = {
+            "chrome": shown,
+            "titled": titled,
+            "header_margin": _HEADER_MARGIN if titled else [0, 0, 0, 0],
+            **self._margins(titled, noted),
+        }
+        if classes != self.css_classes:
+            update["css_classes"] = classes
         if styles != self.styles:
-            self.styles = styles
+            update["styles"] = styles
+        self.param.update({k: v for k, v in update.items() if getattr(self, k) != v})
 
-    def _place_notes(self, titled: bool):
-        """Put the notes beside the title in the header, or in the tile, floating in its corner."""
-        notes = self.filter_notes
-        in_header = notes in self.header.objects
-        if titled and not in_header:
-            if notes in self.objects:
-                self.remove(notes)
-            self.header.insert(1, notes)
-        elif not titled and in_header:
-            self.header.remove(notes)
-            self.insert(1, notes)
+    def _margins(self, titled: bool, noted: bool) -> dict[str, list[int]]:
+        # Beside the title in its header, or floating in the top-right corner, below
+        # the grid's drag handle while the tiles are arranged.
+        below = _HANDLE_ROOM if self._arranging else 0
+        notes = [0, 4, 0, 8] if titled else [below, 0, 0, 0]
+        if titled:
+            body = [0, 8, 8, 8]
+        elif noted and self._headed:
+            # The notes sit beside the heading, which keeps their corner free, wherever the handle puts them.
+            body = [8 + below, 8, 8, 8]
+        elif noted and not self.compact:
+            # Floating notes would cover the top of the view, e.g. a table's header.
+            body = [_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8]
+        else:
+            body = [8, 8, 8, 8]
+        return {"notes_margin": notes, "body_margin": body}
 
     def set_actions(
         self,
@@ -523,11 +470,10 @@ class Tile(pn.Column):
         label, icon)``, which go to the More menu and call ``on_node_action``
         with their key.
         """
-        self._inspect = inspect
         self._show_in_editor = show_in_editor
         self._how_made = how_made
         self._node_actions = tuple(node_actions)
-        self.inspect_button.visible = inspect
+        self.inspectable = inspect
         self._sync_menu()
 
     def set_status(self, status: str | None, detail: str | None = None):
@@ -539,27 +485,27 @@ class Tile(pn.Column):
         classes = [c for c in self.css_classes if c != "flowdash-tile-skipped"]
         if status == "skipped":
             classes.append("flowdash-tile-skipped")
+        update: dict[str, t.Any] = {}
         if classes != self.css_classes:
-            self.css_classes = classes
+            update["css_classes"] = classes
         if status is None:
-            self.status.visible = False
-            return
-        label, color = _STATUS[status]
-        if status == "skipped" and detail:
-            label = detail
-        self.status.param.update(object=label, sx=status_chip_sx(color), visible=True)
+            update["status"] = None
+        else:
+            label, color = _STATUS[status]
+            if status == "skipped" and detail:
+                label = detail
+            update.update(status=color, status_label=label)
+        self.param.update(update)
 
     def set_stale(self, stale: str | None):
         """Mark the tile while its result does not match its spec: a ``"draft"`` not run, or ``"running"``."""
-        shown = stale is not None
-        if shown:
-            self.stale_mark.object = _STALE[stale]
-        self.stale_mark.visible = shown
         classes = [c for c in self.css_classes if c != "flowdash-tile-stale"]
-        if shown:
+        if stale is not None:
             classes.append("flowdash-tile-stale")
+        update: dict[str, t.Any] = {"stale": None if stale is None else _STALE[stale]}
         if classes != self.css_classes:
-            self.css_classes = classes
+            update["css_classes"] = classes
+        self.param.update(update)
 
     def set_provenance(self, provenance: t.Any, warning: t.Any = None):
         """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
@@ -573,18 +519,23 @@ class Tile(pn.Column):
             return
         self._provenance = (provenance, warning)
         if provenance is None:
-            self._provenance_chip = None
+            self._provenance_note = None
         else:
-            from panel_flowdash.ui.provenance import provenance_chip
+            from panel_flowdash.ui.provenance import provenance_classes
 
-            self._provenance_chip = provenance_chip(
-                provenance, sx=_NOTE_SX, stylesheets=[_NOTE_CSS]
-            )
+            self._provenance_note = {
+                "kind": "provenance",
+                "label": provenance.label,
+                "icon": provenance.icon
+                or ("functions" if provenance.kind == "metric" else "calculate"),
+                "description": provenance.detail or "",
+                "classes": provenance_classes(provenance),
+            }
         if warning is None:
-            self._warning_note = None
+            note = None
         else:
             kind = (warning.kind or "other").replace(" ", "-")
-            self._warning_note = WarningNote(
+            note = WarningNote(
                 label=warning.label,
                 detail=warning.detail,
                 icon=warning.icon or "warning",
@@ -592,6 +543,7 @@ class Tile(pn.Column):
                 align="center",
                 css_classes=["flowdash-provenance-warning", f"flowdash-provenance-{kind}"],
             )
+        self.warning = note
         self._render_notes()
 
     def set_filters(self, chips=(), hint: str = "", detail: str = ""):
@@ -610,82 +562,66 @@ class Tile(pn.Column):
 
     def _render_notes(self):
         chips, hint, detail = self._filter_notes
-        objects = [o for o in (self._provenance_chip, self._warning_note) if o is not None]
+        notes = [n for n in (self._provenance_note,) if n is not None]
+        if self.warning is not None:
+            notes.append({"kind": "warning"})
         if chips:
             titles = ", ".join(title for _, title in chips)
-            objects.append(
-                pmui.Chip(
-                    label=titles,
-                    icon="filter_alt",
-                    color="default",
-                    size="small",
-                    variant="outlined",
-                    description=f"Filtered by {titles}",
-                    margin=0,
-                    sx=_NOTE_SX,
-                    stylesheets=[_NOTE_CSS],
-                    css_classes=["flowdash-tile-filter-chip"],
-                )
+            notes.append(
+                {
+                    "kind": "filter",
+                    "label": titles,
+                    "icon": "filter_alt",
+                    "description": f"Filtered by {titles}",
+                    "classes": ["flowdash-tile-filter-chip"],
+                }
             )
         if hint:
-            objects.append(
-                pmui.Chip(
-                    label=hint,
-                    icon="filter_alt_off",
-                    color="default",
-                    size="small",
-                    variant="outlined",
-                    description=f"{hint}: {detail}" if detail else hint,
-                    margin=0,
-                    sx=_NOTE_SX,
-                    stylesheets=[_NOTE_CSS],
-                    css_classes=["flowdash-tile-filter-hint"],
-                )
+            notes.append(
+                {
+                    "kind": "hint",
+                    "label": hint,
+                    "icon": "filter_alt_off",
+                    "description": f"{hint}: {detail}" if detail else hint,
+                    "classes": ["flowdash-tile-filter-hint"],
+                }
             )
-        self.filter_notes[:] = objects
-        self.filter_notes.visible = bool(objects)
+        if notes != self.notes:
+            self.notes = notes
         self._sync_style()
-
-    def _sync_margins(self):
-        titled = self._titled and self._framed
-        # Beside the title in its header, or floating in the top-right corner, below
-        # the grid's drag handle while the tiles are arranged.
-        below = _HANDLE_ROOM if self._arranging else 0
-        self.filter_notes.margin = (0, 4, 0, 8) if titled else (below, 0, 0, 0)
-        if titled:
-            self.body.margin = (0, 8, 8, 8)
-        elif self.filter_notes.visible and self._headed:
-            # The notes sit beside the heading, which keeps their corner free, wherever the handle puts them.
-            self.body.margin = (8 + below, 8, 8, 8)
-        elif self.filter_notes.visible and not self.compact:
-            # Floating notes would cover the top of the view, e.g. a table's header.
-            self.body.margin = (_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8)
-        else:
-            self.body.margin = 8
 
     def expand(self, _event=None):
         """Show the tile's view in a full-screen dialog until the dialog closes."""
         if self.expanded or not self.shown:
             return
-        self.body[:] = [self._expanded_note]
-        self.expand_dialog.param.update(objects=[self.view], open=True)
+        if self.dialog is None:
+            self.dialog = pmui.Dialog(
+                title=self.label,
+                full_screen=True,
+                show_close_button=True,
+                close_on_click=True,
+                open=False,
+            )
+            self.dialog.param.watch(self._on_dialog_open, "open")
+        self.param.update(object=None, expanded=True)
+        self.dialog.param.update(objects=[self.view], open=True)
 
     def set_view(self, view: Viewable):
         """Wrap *view* in place of the current view, e.g. a hidden tile's once it is shown."""
         if view is self.view:
             return
         if self.expanded:
-            self.expand_dialog.open = False
+            self.dialog.open = False
         self.view = view
         self._headed = _opens_with_heading(view)
-        self.body[:] = [view]
-        self._sync_margins()
+        self.object = view
+        self._sync_style()
 
     def _on_dialog_open(self, event):
         if event.new:
             return
-        self.expand_dialog.objects = []
-        self.body[:] = [self.view]
+        self.dialog.objects = []
+        self.param.update(object=self.view, expanded=False)
 
     def _on_inspect(self, _event=None):
         if self.on_inspect is not None:
@@ -704,7 +640,8 @@ class Tile(pn.Column):
             {"label": label, "icon": icon, "action": f"node:{key}"}
             for key, label, icon in self._node_actions
         )
-        self.more_menu.param.update(items=items, visible=bool(items))
+        if items != self.menu:
+            self.menu = items
 
     def _on_menu(self, item):
         action = item.get("action") if isinstance(item, dict) else None
@@ -718,3 +655,14 @@ class Tile(pn.Column):
             and self.on_node_action is not None
         ):
             self.on_node_action(action.removeprefix("node:"))
+
+    def _handle_msg(self, msg: t.Any):
+        if not isinstance(msg, dict):
+            return
+        kind = msg.get("type")
+        if kind == "inspect":
+            self._on_inspect()
+        elif kind == "expand":
+            self.expand()
+        elif kind == "menu":
+            self._on_menu({"action": msg.get("action")})

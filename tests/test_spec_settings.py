@@ -1259,14 +1259,14 @@ class TestStale:
         panel = editor.code_panel
         item = next(i for i in editor._tile_items if i["instance_id"] == node)
         tile = editor._grid_view(item, pn.pane.Str("chart"))
-        assert not tile.stale_mark.visible
+        assert tile.stale is None
         assert not panel._stale_badge.visible and editor._find_node_card(node).stale is None
         field._controls["title"][1].value = "Draft"
         assert panel._stale_badge.visible and panel.stale_run_button.visible
         assert "Not run" in panel._stale_text.object
         assert "fd-code-result-dimmed" in panel._result_body.css_classes
         assert editor._find_node_card(node).stale == "draft"
-        assert tile.stale_mark.visible and tile.stale_mark.object == "Not run"
+        assert tile.stale == "Not run"
         assert "flowdash-tile-stale" in tile.css_classes
         _field(editor, other)
         assert editor._find_node_card(node).stale == "draft", "a held draft is not run either"
@@ -1278,7 +1278,7 @@ class TestStale:
         assert not panel._stale_badge.visible
         assert "fd-code-result-dimmed" not in panel._result_body.css_classes
         assert editor._find_node_card(node).stale is None
-        assert not tile.stale_mark.visible and "flowdash-tile-stale" not in tile.css_classes
+        assert tile.stale is None and "flowdash-tile-stale" not in tile.css_classes
 
     async def test_text_that_does_not_parse_is_stale(self, editor):
         node = editor.add_component("D/plain")

@@ -177,7 +177,7 @@ class TestPlaceholders:
         editor.mode = "dashboard"
         tile = editor._tile_grid[editor._grid_ids.index("b1")]
         assert tile.view is editor._tile_objects[2]
-        assert not tile.inspect_button.visible
+        assert not tile.inspectable
         assert (tile.min_width, tile.max_width) == (None, None)
         assert editor.to_model().tile_layout == editor.layout
         (entry,) = [e for e in editor.layout if e["instance_id"] == "b1"]
@@ -187,7 +187,7 @@ class TestPlaceholders:
         editor.settings.viewers_can_inspect = True
         tile = editor._tile_grid[editor._grid_ids.index("b1")]
         assert tile.view is editor._tile_objects[2]
-        assert not tile.inspect_button.visible
+        assert not tile.inspectable
         assert (tile.min_width, tile.max_width) == (None, None)
 
     async def test_removing_a_placeholder_drops_it_and_its_edges(self):

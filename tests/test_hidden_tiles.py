@@ -192,8 +192,8 @@ def test_a_hidden_tile_whose_wiring_was_released_gets_a_new_frame(propagate_fail
         tile_layout.update_tile(editor, "needs", visible=True)
         shown = editor._inspect_tiles["needs"]
         assert shown is not tile and shown.shown
-        assert shown.status.visible and shown.status.object == "Waiting"
+        assert shown.status is not None and shown.status_label == "Waiting"
         editor.connect("count", "x", "needs", "x")
-        assert not shown.status.visible
+        assert shown.status is None
     finally:
         editor.dispose()

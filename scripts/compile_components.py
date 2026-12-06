@@ -21,8 +21,9 @@ import tempfile
 from panel.io.compile import generate_index
 
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.tile import Tile
 
-COMPONENTS = [DataTable]
+COMPONENTS = [DataTable, Tile]
 
 
 def source_hash(cls) -> str:

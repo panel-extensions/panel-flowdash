@@ -264,10 +264,10 @@ class TestOptOutAndHints:
         editor.mode = "dashboard"
         editor.set_filters([{"column": "state", "value": ["TX"]}])
         tile = editor._inspect_tiles[ops._instance("regional")]
-        assert tile.filter_notes.visible
-        assert [o.label for o in tile.filter_notes] == ["Not filtered by state"]
+        assert bool(tile.notes)
+        assert [n["label"] for n in tile.notes] == ["Not filtered by state"]
         editor.set_filter_value("state", None)
-        assert not tile.filter_notes.visible
+        assert not tile.notes
 
     def test_removing_a_view_drops_its_opt_out(self, ops):
         editor = ops.editor
@@ -336,12 +336,12 @@ class TestSummaryViews:
         editor.mode = "dashboard"
         editor.set_filters([{"column": "state", "value": ["TX"]}])
         tile = editor._inspect_tiles[kpi._instance("capacity")]
-        assert not tile.filter_notes.visible
+        assert not tile.notes
         editor._component_instances[kpi._instance("total")].total = 15.0
-        assert tile.filter_notes.visible
-        assert [o.label for o in tile.filter_notes] == ["Not filtered by state"]
+        assert bool(tile.notes)
+        assert [n["label"] for n in tile.notes] == ["Not filtered by state"]
         editor._component_instances[kpi._instance("total")].total = None
-        assert not tile.filter_notes.visible
+        assert not tile.notes
 
     @pytest.mark.parametrize("area", ["top", "sidebar"])
     def test_a_kpi_beside_the_grid_shows_the_hint(self, kpi, area):
@@ -375,7 +375,7 @@ class TestLocalFilters:
         assert notes(ops, "by_state")[0] == []
         ops.editor.mode = "dashboard"
         tile = ops.editor._inspect_tiles[ops._instance("latest")]
-        assert [o.icon for o in tile.filter_notes] == ["filter_alt"]
+        assert [n["icon"] for n in tile.notes] == ["filter_alt"]
 
 
 class TestProtocol:
@@ -462,11 +462,11 @@ class TestReportedSkips:
         assert hint == "Not filtered by State"
         assert detail == "State: is a number in this table"
         tile = late.editor._inspect_tiles[late._instance("late")]
-        assert [o.label for o in tile.filter_notes] == ["Not filtered by State"]
+        assert [n["label"] for n in tile.notes] == ["Not filtered by State"]
         query.unsupported = {}
         request_filters(query)
         assert notes(late, "late")[1] == ""
-        assert not tile.filter_notes.visible
+        assert not tile.notes
 
     def test_a_failure_skips_every_filter_handed_over(self, late):
         query = instance(late, "late")
