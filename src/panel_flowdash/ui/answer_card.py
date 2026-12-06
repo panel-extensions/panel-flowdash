@@ -275,7 +275,7 @@ def frame_text(frame: t.Any, sep: str = "\t", max_rows: int | None = None) -> st
     frame = safe_frame(frame)
     if max_rows is not None:
         frame = frame.head(max_rows)
-    return frame.to_csv(index=False, sep=sep)
+    return frame.to_csv(index=False, sep=sep, lineterminator="\n")
 
 
 #: How a question names something it is about: ``@`` and a token or a quoted,
