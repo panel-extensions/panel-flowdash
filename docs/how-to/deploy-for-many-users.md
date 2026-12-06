@@ -281,8 +281,12 @@ or, without the `sqlite3` command:
 
 ```python
 import sqlite3
+from contextlib import closing
 
-with sqlite3.connect("my_project/assets.db") as source, sqlite3.connect("backups/assets.db") as target:
+with (
+    closing(sqlite3.connect("my_project/assets.db")) as source,
+    closing(sqlite3.connect("backups/assets.db")) as target,
+):
     source.backup(target)
 ```
 

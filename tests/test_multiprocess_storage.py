@@ -38,6 +38,9 @@ def _run(target, tmp_path: Path, *args) -> None:
     start.set()
     for worker in workers:
         worker.join(120)
+    for worker in workers:
+        if worker.is_alive():
+            worker.terminate()
     errors = sorted(tmp_path.glob("error-*.txt"))
     assert not errors, errors[0].read_text()
     assert [w.exitcode for w in workers] == [0] * PROCESSES
@@ -205,17 +208,26 @@ def test_the_store_waits_for_another_writer_rather_than_failing(tmp_path):
 def test_a_ledger_read_that_fails_does_not_reset_the_ledger(tmp_path, monkeypatch):
     ledger = UsageLedger(tmp_path / "usage.json")
     ledger.add("openai:luna", 5.0)
-    read_text = Path.read_text
+    read_bytes = Path.read_bytes
 
-    def sharing_violation(self, *args, **kwargs):
+    def sharing_violation(self):
         if self.name == "usage.json":
             raise PermissionError("in use by another process")
-        return read_text(self, *args, **kwargs)
+        return read_bytes(self)
 
-    monkeypatch.setattr(Path, "read_text", sharing_violation)
+    monkeypatch.setattr(Path, "read_bytes", sharing_violation)
     ledger.add("openai:luna", 1.0)
     monkeypatch.undo()
     assert ledger.month("openai:luna") == (5.0, 1)
+
+
+def test_a_ledger_that_is_not_utf8_reads_as_empty(tmp_path, caplog):
+    path = tmp_path / "usage.json"
+    path.write_bytes(b'\xff\xfe{"x":')
+    ledger = UsageLedger(path)
+    ledger.add("openai:luna", 1.0)
+    assert ledger.spent("openai:luna") == 1.0
+    assert "not JSON" in caplog.text
 
 
 def test_the_audit_log_skips_a_line_another_process_is_still_writing(tmp_path, caplog):
@@ -225,3 +237,12 @@ def test_the_audit_log_skips_a_line_another_process_is_still_writing(tmp_path, c
         f.write('{"kind": "tool_ca')
     assert [e["kind"] for e in trail.entries()] == ["tool_call"]
     assert "not JSON" not in caplog.text
+
+
+def test_an_audit_line_cut_short_by_a_crash_does_not_swallow_the_next(tmp_path, caplog):
+    trail = AuditTrail(tmp_path / "audit.jsonl")
+    trail.record("tool_call", person="me")
+    with (tmp_path / "audit.jsonl").open("a", encoding="utf-8") as f:
+        f.write('{"kind": "tool_ca')
+    trail.record("query", person="me")
+    assert [e["kind"] for e in trail.entries()] == ["tool_call", "query"]

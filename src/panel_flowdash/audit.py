@@ -39,7 +39,7 @@ from collections import deque
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from panel_flowdash.ai import file_lock
+from panel_flowdash.project import file_lock
 from panel_flowdash.value_text import redact_secrets
 
 if t.TYPE_CHECKING:
@@ -197,7 +197,13 @@ class AuditTrail:
                 # Other processes serving the project append to the same file;
                 # the lock keeps their lines whole where appends are not atomic.
                 with file_lock(self.path.with_name(self.path.name + ".lock")):
-                    with self.path.open("ab") as f:
+                    with self.path.open("ab+") as f:
+                        # A line left without its newline by a crash or a full disk
+                        # is closed first, so it doesn't swallow this entry too.
+                        if f.seek(0, os.SEEK_END):
+                            f.seek(-1, os.SEEK_END)
+                            if f.read(1) != b"\n":
+                                line = b"\n" + line
                         f.write(line)
             else:
                 sink(dict(entry))
@@ -217,7 +223,8 @@ class AuditTrail:
         if not self.path.is_file():
             return []
         with self._lock, self.path.open(encoding="utf-8") as f:
-            # A line without its newline is still being written by another process.
+            # A line without its newline is still being written by another process;
+            # the next write closes one a crash left behind.
             lines = deque(
                 (line for line in f if line.strip() and line.endswith("\n")),
                 maxlen=limit or None,
