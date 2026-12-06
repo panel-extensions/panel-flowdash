@@ -148,7 +148,7 @@ def test_filters_and_sort(page, tmp_path):
     expect(titles).to_have_text(["beta", "Alpha", "gamma"])
 
     page.get_by_role("button", name="Last edited").click()
-    page.get_by_role("menuitem", name="Name").click()
+    page.get_by_role("menuitem", name="Name", exact=True).click()
     expect(titles).to_have_text(["Alpha", "beta", "gamma"])
 
     page.get_by_role("button", name="Anyone").click()
@@ -156,7 +156,7 @@ def test_filters_and_sort(page, tmp_path):
     expect(titles).to_have_text(["beta", "gamma"])
 
     page.get_by_role("button", name="Me", exact=True).click()
-    page.get_by_role("menuitem", name="Shared with me").click()
+    page.get_by_role("menuitem", name="Shared with me", exact=True).click()
     expect(titles).to_have_text(["Alpha"])
     expect(page.get_by_text("Edited 1 minute ago by maya")).to_be_visible()
 
@@ -258,16 +258,38 @@ def test_search_sort_and_toggle_add_no_models(page, tmp_path):
     expect(titles).to_have_count(3)
     models = _models(page)
 
-    page.locator(".flowdash-browse-search input").fill("A")
+    search = page.locator(".flowdash-browse-search input")
+    search.fill("A")
     expect(titles).to_have_text(["beta", "Alpha", "gamma"])
-    page.locator(".flowdash-browse-search input").fill("ALP")
+    search.fill("")
+    # Typed one key at a time, so an echo of an older value would clobber the field.
+    search.press_sequentially("alp")
+    expect(search).to_have_value("alp")
+    expect(titles).to_have_text(["Alpha"])
+    search.fill("ALP")
     expect(titles).to_have_text(["Alpha"])
     page.locator(".flowdash-browse-search input").fill("nothing")
     expect(page.locator(".flowdash-launcher-no-match")).to_have_text(
         "No assets match this filter."
     )
-    page.locator(".flowdash-browse-search input").press("Escape")
+    search.press("Escape")
     expect(titles).to_have_count(3)
+
+    page.locator(".flowdash-browse-sort").click()
+    page.get_by_role("menuitem", name="Name", exact=True).click()
+    expect(titles).to_have_text(["Alpha", "beta", "gamma"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Me", exact=True).click()
+    expect(titles).to_have_text(["beta", "gamma"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Shared with me", exact=True).click()
+    expect(titles).to_have_text(["Alpha"])
+    page.locator(".flowdash-browse-owner").click()
+    page.get_by_role("menuitem", name="Anyone", exact=True).click()
+    page.locator(".flowdash-browse-sort").click()
+    page.get_by_role("menuitem", name="Last edited", exact=True).click()
+    expect(titles).to_have_text(["beta", "Alpha", "gamma"])
+
     page.get_by_role("button", name="List view").click()
     expect(page.locator(".flowdash-dashboard-card .card.row")).to_have_count(3)
     page.get_by_role("button", name="Grid view").click()

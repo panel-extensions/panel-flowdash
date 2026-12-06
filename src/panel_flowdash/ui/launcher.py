@@ -112,36 +112,6 @@ _CARD_CSS = (
   color: var(--mui-palette-text-secondary);
 }}
 .thumb.empty .mi {{ font-size: 28px; }}
-.body {{ padding: 12px 48px 14px 16px; min-width: 0; }}
-.title {{
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 22px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}}
-.meta {{
-  font-size: 12px;
-  line-height: 18px;
-  color: var(--mui-palette-text-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}}
-.chips {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; min-height: 22px; }}
-.chip {{
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 22px;
-  padding: 0 8px;
-  border-radius: 11px;
-  font-size: 12px;
-  background: var(--mui-palette-action-selected);
-  color: var(--mui-palette-text-primary);
-}}
-.chip .mi {{ font-size: 14px; }}
 """
 )
 
@@ -765,7 +735,7 @@ class Launcher(Viewer):
             bidirectional=True,
         )
         self._browser.on_action(self._on_action)
-        self._browser.on_new(self.new)
+        self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
         self._import_dialog = pmui.Dialog(
             pmui.Typography(
@@ -836,6 +806,7 @@ class Launcher(Viewer):
         return model.owner in self._app._identity.user_names
 
     def _visible_assets(self) -> list[AssetModel]:
+        # Mirrors the filter and sort the browser applies (asset_browser.jsx), for Python callers.
         models = [m for m in self._assets if self.kind == "all" or m.kind == self.kind]
         if self.filter == "owned":
             models = [m for m in models if self._owned(m)]
@@ -880,7 +851,6 @@ class Launcher(Viewer):
         return sections
 
     def _new_items(self) -> list[dict | None]:
-        # No tooltips: pmui's MenuButton then reports clicks on the wrong item.
         items: list[dict | None] = [
             {
                 "label": "Dashboard",
@@ -1272,9 +1242,21 @@ class Launcher(Viewer):
         return items
 
     def _on_action(self, asset_id: str, action: str):
+        # The browser names the action, so run only one this asset's menu offers.
         model = next((m for m in self._assets if m.asset_id == asset_id), None)
-        if model is not None:
+        if model is None:
+            return
+        offered = {
+            self._app._action_key(item)
+            for item in self._menu_items(model)
+            if item is not None and not item.get("disabled")
+        }
+        if action in offered:
             self._app._on_dashboard_action(action, asset_id, model.title)
+
+    def _on_new(self, what: str):
+        if any(item and item["new"] == what for item in self._new_items()):
+            self.new(what)
 
 
 # A chat in Browse offers what the Chats page does.

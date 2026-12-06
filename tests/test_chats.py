@@ -339,6 +339,18 @@ class TestApp:
         assert store._load_any(chat.asset_id) is None
         assert page.assets == []
 
+    async def test_the_chats_page_runs_only_actions_its_menu_offers(self, chats_app, monkeypatch):
+        app = chats_app
+        chat = app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        page = app._chats_page()
+        ran = []
+        monkeypatch.setattr(app, "_on_dashboard_action", lambda *args: ran.append(args))
+        for action in ("Duplicate", "Download as file", "Nonsense"):
+            page._browser._handle_msg({"type": "action", "id": chat.asset_id, "action": action})
+        assert ran == []
+        page._browser._handle_msg({"type": "action", "id": chat.asset_id, "action": "Rename"})
+        assert ran == [("Rename", chat.asset_id, "Q")]
+
     async def test_dashboard_dialogs_are_unchanged(self, chats_app):
         app = chats_app
         dash = app.store.create_asset(app._user_id, "Fleet")

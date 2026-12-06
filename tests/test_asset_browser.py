@@ -64,3 +64,6 @@ def test_the_bundle_leaves_react_and_material_ui_out():
     assert len(bundle) < 40_000
     assert "useSyncExternalStore" not in bundle
     assert 'from"react"' in bundle.replace(" ", "")
+    # Material UI's own source, which the externals list keeps out.
+    assert "createTheme" not in bundle
+    assert "MuiButtonBase" not in bundle

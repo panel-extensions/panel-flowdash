@@ -479,6 +479,34 @@ class TestLauncher:
         launcher.new("chat")
         assert went == ["/"]
 
+    async def test_new_runs_only_what_its_menu_offers(self, app, monkeypatch):
+        launcher = app._build_launcher()
+        went = []
+        monkeypatch.setattr(app, "_request_navigation", went.append)
+        monkeypatch.setattr(app, "_show_ask_home", lambda: went.append("ask"))
+        launcher._browser._handle_msg({"type": "new", "new": "chat"})
+        launcher._browser._handle_msg({"type": "new", "new": "template"})
+        assert went == []
+        assert not launcher._import_dialog.open
+        _new(launcher, "Import a file")
+        assert launcher._import_dialog.open
+
+    async def test_a_disabled_menu_item_does_not_run(self, app, monkeypatch):
+        model = _dashboard(app, "Sales")
+        launcher = app._build_launcher()
+        entry = next(e for e in _menu(launcher, model.asset_id) if e and e["label"] == "Delete")
+        disabled = [
+            dict(item, disabled=True) if item and item["label"] == "Delete" else item
+            for item in launcher._menu_items(model)
+        ]
+        monkeypatch.setattr(launcher, "_menu_items", lambda m: disabled)
+        ran = []
+        monkeypatch.setattr(app, "_on_dashboard_action", lambda *args: ran.append(args))
+        launcher._browser._handle_msg(
+            {"type": "action", "id": model.asset_id, "action": entry["action"]}
+        )
+        assert ran == []
+
     async def test_chats_are_left_out_unless_the_app_lists_them(self, app):
         _dashboard(app, "Sales")
         _dashboard(app, "A question", kind=CHAT_KIND)
