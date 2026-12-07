@@ -1735,12 +1735,24 @@ class DashboardOps:
         return resolved
 
     def set_config(
-        self, name: str, config: dict[str, t.Any], inputs: dict[str, t.Any] | None = None
+        self,
+        name: str,
+        config: dict[str, t.Any],
+        inputs: dict[str, t.Any] | None = None,
+        *,
+        check: bool = True,
     ) -> dict[str, t.Any]:
         """Change some config fields of a node and return its whole config.
 
         *inputs* sets literal values of its unconnected inputs in the same
         edit, as :meth:`set_inputs` does.
+
+        ``check=False`` skips the component's config check and applies a
+        config it would refuse, as a dashboard saved before the check
+        existed may hold one. It is for tests that need such a node; the
+        fields are still checked, and :attr:`last_check` is left empty. The
+        agent's ``set_config`` tool always checks; node actions, being host
+        code, may pass it.
 
         Raises
         ------
@@ -1752,14 +1764,23 @@ class DashboardOps:
         """
         literals = self._inputs_patch(name, inputs) if inputs else {}
         instance_id, patch = self._config_patch(name, config)
+        if not check:
+            return self._apply_config(instance_id, patch, CheckResult(), literals)
         problems = check_node_sync(self.editor, instance_id, patch, timeout=self.check_timeout)
         _refuse_config(f"The config of '{name}' was not changed", problems)
         return self._apply_config(instance_id, patch, problems, literals)
 
     async def set_config_async(
-        self, name: str, config: dict[str, t.Any], inputs: dict[str, t.Any] | None = None
+        self,
+        name: str,
+        config: dict[str, t.Any],
+        inputs: dict[str, t.Any] | None = None,
+        *,
+        check: bool = True,
     ) -> dict[str, t.Any]:
         """Like :meth:`set_config`, running the component's config check off the event loop."""
+        if not check:
+            return self.set_config(name, config, inputs, check=False)
         literals = self._inputs_patch(name, inputs) if inputs else {}
         instance_id, patch = self._config_patch(name, config)
         dashboard_id = self._dashboard_id()
