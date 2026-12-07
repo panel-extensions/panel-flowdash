@@ -65,6 +65,7 @@ from panel_flowdash.component_settings import (
     placement_refusal,
     project_components,
 )
+from panel_flowdash.database import database_config, stores
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.home import (
@@ -857,6 +858,17 @@ class FlowDashApp(Viewer):
         them both are generated from ``logo``, if there is one.""",
     )
 
+    database_url = param.String(
+        default=None,
+        doc="""
+        A SQLAlchemy database URL, e.g. ``postgresql+psycopg://user:pw@host/db``,
+        to keep the assets, usage ledger and audit log in, so processes on
+        several hosts share them (see `panel_flowdash.database`). None uses
+        the ``FLOWDASH_DATABASE_URL`` environment variable, else the project
+        file's ``database`` section, else files in the project directory.
+        A `store` given too still keeps the assets. Needs the ``sql`` extra.""",
+    )
+
     project_dir = param.Path(doc="Path to the project directory.")
 
     project = param.ClassSelector(
@@ -923,6 +935,9 @@ class FlowDashApp(Viewer):
 
     _launcher: Launcher | None = None
 
+    # The asset store, ledger and audit log of the configured database, see `database_url`.
+    _database: tuple[t.Any, UsageLedger, AuditTrail] | None = None
+
     _main_task: asyncio.Task | None = None
 
     # The title of the dashboard last saved, to refresh the sidebar when a save renames it.
@@ -981,6 +996,9 @@ class FlowDashApp(Viewer):
             )
         self._registry = registry
         self._apply_project_settings()
+        self._database = self._database_stores()
+        if self._database is not None and self.store is None:
+            self.store = self._database[0]
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
@@ -1420,8 +1438,21 @@ class FlowDashApp(Viewer):
             return False
         return self._permissions_error is None and self._assistant_allowed()
 
+    def _database_stores(self) -> tuple[t.Any, UsageLedger, AuditTrail] | None:
+        """Return the asset store, ledger and audit log of the configured database, if any."""
+        project = self.project if isinstance(self.project, Project) else None
+        if project is None and self._settings_file_path().is_file():
+            try:
+                project = self._settings_project()
+            except (ProjectError, OSError) as exc:
+                logger.warning("Not reading the project file's database: %s", exc)
+        config = database_config(self.database_url, project)
+        return stores(config) if config is not None else None
+
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
+        if self._database is not None:
+            return self._database[1]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -1438,6 +1469,8 @@ class FlowDashApp(Viewer):
         """Return the audit log of approvals, tool and model calls and data access."""
         if self.audit_sink is not None:
             return trail_for(None, self.audit_sink)
+        if self._database is not None:
+            return self._database[2]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)

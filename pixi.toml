@@ -64,6 +64,8 @@ weasyprint = "*"
 holoviews = "*"
 # Draws HoloViews charts for report exports.
 matplotlib-base = "*"
+# The SQLAlchemy store (the sql extra).
+sqlalchemy = ">=2.0"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"
@@ -101,6 +103,15 @@ python = "3.13.*"
 [feature.py314.dependencies]
 python = "3.14.*"
 
+[feature.postgres.dependencies]
+# A throwaway PostgreSQL server and its driver, to run the SQLAlchemy store's tests on it
+# (see tests/test_sql_store.py).
+postgresql = "*"
+psycopg = "*"
+
+[feature.postgres.tasks]
+test-postgres = "bash scripts/test_postgres.sh"
+
 [feature.test-ui]
 channels = ["microsoft"]
 
@@ -136,6 +147,7 @@ test-312 = ["py312", "test"]
 test-313 = ["py313", "test", "agent"]
 test-314 = ["py314", "test", "agent"]
 test-ui = ["py312", "test", "test-ui", "agent"]
+test-postgres = ["py314", "test", "postgres"]
 docs = ["docs"]
 build = ["build"]
 lint = { features = ["lint"], no-default-feature = true }

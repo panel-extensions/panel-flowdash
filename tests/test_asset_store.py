@@ -1,7 +1,7 @@
 """Tests for dashboard persistence, especially tile_layout round-tripping.
 
-Every test here runs against every store backend, so the in-memory and JSON folder
-stores are held to exactly the same contract as the SQLite one.
+Every test here runs against every store backend, so the in-memory, JSON folder
+and SQLAlchemy stores are held to exactly the same contract as the SQLite one.
 """
 
 import json
@@ -30,10 +30,14 @@ def _identity(user, *, groups=()):
     return Identity(user=user, oauth_user=user, groups=frozenset(groups))
 
 
-@pytest.fixture(params=["sqlite", "memory", "json"])
+@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
 def store(request, tmp_path):
     if request.param == "sqlite":
         return AssetStore(tmp_path / "test.db")
+    if request.param == "sql":
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return SQLAssetStore(request.getfixturevalue("sql_database"))
     if request.param == "json":
         return JSONFolderAssetStore(tmp_path / "dashboards")
     return MemoryAssetStore()
@@ -109,6 +113,16 @@ class TestDashboardStoreBasic:
 
     async def test_load_nonexistent_returns_none(self, store):
         assert store.load_asset("user1", "does_not_exist") is None
+
+    async def test_an_owner_differing_only_in_case_or_accents_is_someone_else(self, store):
+        dashboard = store.create_asset("jose", "Sales")
+        for other in ("Jose", "JOSE", "José"):
+            assert store.load_asset(other, dashboard.asset_id) is None
+            assert store.list_assets(other) == []
+            assert not store.title_exists(other, "Sales")
+            assert not store.delete_asset(other, dashboard.asset_id)
+        assert not store.title_exists("jose", "SALES")
+        assert store.load_asset("jose", dashboard.asset_id).title == "Sales"
 
 
 class TestTileLayoutPersistence:
