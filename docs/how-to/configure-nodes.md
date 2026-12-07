@@ -240,8 +240,8 @@ Where a check runs:
   refuses to place a component whose check refuses its defaults. A test
   that needs a node whose config fails its check, as a dashboard saved
   before the check existed may hold, calls `set_config(name, config,
-  check=False)`; the fields are still checked, the assistant's tool never
-  skips the check.
+  check=False)`; the fields are still checked, and the assistant's tool
+  never skips the check.
 - `DashboardOps.connect` and `disconnect`, their `_async` variants and the
   assistant's tools check the target node again with its new inputs and
   return what the check found. The connection is made all the same; the

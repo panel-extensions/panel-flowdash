@@ -988,7 +988,15 @@ def dashboard_context() -> t.Mapping[str, t.Any]:
 
 
 @contextmanager
-def using_dashboard(editor: FlowDash | None):
+def _using(editor: FlowDash | None):
+    token = _INSTANTIATING.set(editor)
+    try:
+        yield editor
+    finally:
+        _INSTANTIATING.reset(token)
+
+
+def using_dashboard(editor: FlowDash) -> t.ContextManager[FlowDash]:
     """Make *editor* the :func:`current_dashboard` inside the block.
 
     FlowDash does this itself while it creates a component and while one of
@@ -997,11 +1005,7 @@ def using_dashboard(editor: FlowDash | None):
     from a thread of its own or from a test. Blocks nest, and each one
     restores the editor that was current before it.
     """
-    token = _INSTANTIATING.set(editor)
-    try:
-        yield editor
-    finally:
-        _INSTANTIATING.reset(token)
+    return _using(editor)
 
 
 class PlacementRefused(PermissionError, ValueError):
@@ -1055,7 +1059,7 @@ def _creating(
 
 def _current(editor_ref: weakref.ref[FlowDash]) -> t.ContextManager:
     """Make `current_dashboard` return the editor while one of its components' outputs runs."""
-    return using_dashboard(editor_ref())
+    return _using(editor_ref())
 
 
 class _ViewRuns:

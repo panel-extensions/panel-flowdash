@@ -1749,9 +1749,10 @@ class DashboardOps:
 
         ``check=False`` skips the component's config check and applies a
         config it would refuse, as a dashboard saved before the check
-        existed may hold one. It is for tests and migrations that need such
-        a node; the fields are still checked, and :attr:`last_check` is left
-        empty. The agent's ``set_config`` tool always checks.
+        existed may hold one. It is for tests that need such a node; the
+        fields are still checked, and :attr:`last_check` is left empty. The
+        agent's ``set_config`` tool always checks; node actions, being host
+        code, may pass it.
 
         Raises
         ------
