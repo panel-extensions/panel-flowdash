@@ -479,7 +479,7 @@ class PermissionsForm(SettingsForm):
                     else None,
                 }
             )
-        self._people.rows = rows
+        self._people.object = rows
         # Who gets the assistant.
         where = self._assistant_lock()
         description = (
@@ -536,7 +536,7 @@ class PermissionsForm(SettingsForm):
                     "remove": None if in_code else _remove(f"Remove {pattern}", not self.editable),
                 }
             )
-        self._sensitive.rows = rows
+        self._sensitive.object = rows
 
     def _render_rules(self):
         rows = []
@@ -581,7 +581,7 @@ class PermissionsForm(SettingsForm):
                     "remove": _remove(f"Remove the rule for {tool}", not self.editable),
                 }
             )
-        self._rules.rows = rows
+        self._rules.object = rows
 
     def _on_person_edit(self, user: str, key: str, value: t.Any):
         if key == "groups":

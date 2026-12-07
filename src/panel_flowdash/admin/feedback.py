@@ -229,7 +229,7 @@ class FeedbackAdmin(Viewer):
 
     def _show(self):
         items = self.filtered()
-        self._table.rows = [self._row(item) for item in items[:SHOWN]]
+        self._table.object = [self._row(item) for item in items[:SHOWN]]
         total = len(items)
         text = f"{total:,} item{'' if total == 1 else 's'}"
         if total > SHOWN:

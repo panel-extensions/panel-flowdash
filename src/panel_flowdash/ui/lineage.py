@@ -71,7 +71,7 @@ def _count(n: int, noun: str) -> str:
 
 
 def used_by_icons(uses: t.Sequence[AssetUse], hidden: int = 0) -> list[dict[str, t.Any]] | dict:
-    """Return a `DataTable` ``icons`` cell counting *uses* by kind, with their titles as tooltips.
+    """Return a table ``icons`` cell counting *uses* by kind, with their titles as tooltips.
 
     *hidden* more uses the person may not see by name count with the chats.
     Empty uses read as a muted dash.

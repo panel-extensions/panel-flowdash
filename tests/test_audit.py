@@ -348,8 +348,8 @@ def test_admin_audit_rows_fill_every_column(cwd):
     with using_app(app):
         table = AuditAdmin(Project(None))._table
 
-    assert table.rows
-    keys = set().union(*table.rows)
+    assert table.object
+    keys = set().union(*table.object)
     assert [c["key"] for c in table.columns if c["key"] not in keys] == []
 
 
