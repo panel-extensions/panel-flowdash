@@ -51,7 +51,9 @@ _ICON_PX = {"md": 18, "sm": 14}
 
 #: Turns panel-agents' ModelPicker pill into a scope chip: tonal neutral rather
 #: than tonal primary. It is the text colour at MUI's selected opacity, which is
-#: ``action.selected`` in both schemes.
+#: ``action.selected`` in both schemes. panel-agents uses the same variables in
+#: the picker's menu, so its selected option's icon and focus outlines take the
+#: text colour too, which keeps the menu neutral like the pill.
 MODEL_PILL_CSS = """
 :host {
   --pa-model-primary: var(--mui-palette-text-primary);
@@ -151,17 +153,20 @@ def chip(
     label: str,
     role: Role = "filter",
     *,
-    selected: bool = False,
+    selected: bool | None = None,
     tone: str = "neutral",
     **params: t.Any,
 ) -> pmui.Chip:
     """Return a panel-material-ui Chip in *role*.
 
-    A selected filter chip shows a check unless *icon* is given; *params* win
-    over the role's look, e.g. an ``sx`` that adds to :func:`chip_sx`. ``css_classes``
+    *selected* defaults to True for a scope chip (its data is in scope) and
+    False otherwise. A selected filter chip shows a check unless *icon* is
+    given; *params* win over the role's look, and an ``sx`` replaces the
+    role's whole ``sx``, so build on :func:`chip_sx` to add to it. ``css_classes``
     get ``fd-chip`` and ``fd-chip-<role>`` added, so tests and stylesheets can
     find the role.
     """
+    selected = role == "scope" if selected is None else selected
     params.setdefault("margin", 0)
     if role == "filter" and "icon" not in params:
         params["icon"] = "check" if selected else None
@@ -174,14 +179,16 @@ def style_chip(
     widget: pmui.Chip,
     role: Role = "filter",
     *,
-    selected: bool = False,
+    selected: bool | None = None,
     tone: str = "neutral",
     **params: t.Any,
 ) -> None:
     """Give *widget* the look of *role*, e.g. when a filter chip is switched on or off.
 
-    A filter chip's icon follows *selected* (a check when on) unless *icon* is given.
+    *selected* defaults as in :func:`chip`. A filter chip's icon follows
+    *selected* (a check when on) unless *icon* is given.
     """
+    selected = role == "scope" if selected is None else selected
     if role == "filter" and "icon" not in params:
         params["icon"] = "check" if selected else None
     widget.param.update(**{**chip_look(role, selected=selected, tone=tone), **params})

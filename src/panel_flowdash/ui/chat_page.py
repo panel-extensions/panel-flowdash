@@ -20,8 +20,10 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.home import DataChip
+from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui.tokens import px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = 960
@@ -37,6 +39,20 @@ _OFF_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )
 _OUTLINE_CSS = f"@media (max-width: {OUTLINE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+
+# A scope chip's look on a MenuButton: chip_sx's hover and icon rules target
+# MUI Chip classes, so the Button's are spelled out here.
+_SCOPE_CHIP_SX = chip_sx("scope", selected=True)
+_SCOPE_SX = {
+    **{k: v for k, v in _SCOPE_CHIP_SX.items() if not k.startswith("&")},
+    "textTransform": "none",
+    "py": 0,
+    "px": px(4),
+    "minWidth": 0,
+    "& .MuiButton-startIcon": {"color": "text.secondary", "mr": px(2), "ml": f"-{px(2)}"},
+    "& .MuiButton-startIcon > *": {"fontSize": "18px"},
+    "&:hover, &.Mui-focusVisible": _SCOPE_CHIP_SX["&.MuiChip-clickable:hover, &.Mui-focusVisible"],
+}
 
 _OVERFLOW_SX = {
     "minWidth": 0,
@@ -322,10 +338,7 @@ class ScopeChip(Viewer):
             description=f"This chat reads: {label}. Change what it reads",
             disabled=not items,
             sx={
-                "textTransform": "none",
-                "borderRadius": "16px",
-                "height": 30,
-                "py": 0,
+                **_SCOPE_SX,
                 **(
                     {
                         "boxShadow": "0 0 0 2px var(--mui-palette-primary-main)",

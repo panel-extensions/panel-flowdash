@@ -1,8 +1,10 @@
 import panel_material_ui as pmui
 import pytest
 
+from panel_flowdash.ui.answer_card import AnswerCard
+from panel_flowdash.ui.asset_browser import AssetBrowser
+from panel_flowdash.ui.chat_page import ScopeChip
 from panel_flowdash.ui.chips import (
-    MODEL_PILL_CSS,
     ROLE_SIZE,
     ROLES,
     SIZES,
@@ -11,6 +13,7 @@ from panel_flowdash.ui.chips import (
     chip_sx,
     style_chip,
 )
+from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.tokens import TYPE
 
 LOOKS = [
@@ -37,15 +40,7 @@ def test_each_role_has_its_size_and_the_full_radius(role):
     assert sx["fontSize"] == TYPE["text-md" if size == "md" else "text-sm"].size
     assert sx["borderRadius"] == "var(--fd-radius-full, 999px)"
     assert (SIZES["md"], SIZES["sm"]) == (28, 22)
-
-
-def test_filter_and_scope_are_28_px_and_status_and_value_22():
-    assert {r: ROLE_SIZE[r] for r in ROLES} == {
-        "filter": "md",
-        "scope": "md",
-        "status": "sm",
-        "value": "sm",
-    }
+    assert ROLE_SIZE == {"filter": "md", "scope": "md", "status": "sm", "value": "sm"}
 
 
 @pytest.mark.parametrize(("role", "selected", "variant", "bg", "color"), LOOKS)
@@ -102,6 +97,46 @@ def test_unknown_roles_and_tones_are_refused():
         chip_sx("status", tone="purple")
 
 
-def test_the_model_pill_takes_the_scope_look():
-    assert "--mui-palette-text-primaryChannel" in MODEL_PILL_CSS
-    assert "--mui-palette-action-selectedOpacity" in MODEL_PILL_CSS
+def test_a_scope_chip_is_in_scope_unless_told_otherwise():
+    assert chip("Wind", "scope").variant == "filled"
+    assert chip("All", "filter").variant == "outlined"
+    widget = chip("Wind", "scope", selected=False)
+    style_chip(widget, "scope")
+    assert widget.sx == chip_sx("scope", selected=True)
+
+
+def test_compiled_filter_chips_take_the_filter_look():
+    on, off = chip_sx("filter", selected=True), chip_sx("filter", selected=False)
+    assert GalleryBrowser().chip_sx == {"on": on, "off": off}
+    kinds = AssetBrowser().chip_sx
+    assert kinds["on"] == on
+    assert {k: v for k, v in kinds["off"].items() if not k.startswith("& ")} == {
+        k: v for k, v in off.items() if not k.startswith("& ")
+    }
+
+
+def test_a_browse_kind_chip_keeps_its_width_when_selected():
+    sx = AssetBrowser().chip_sx
+    icon = sx["on"]["& .MuiChip-icon"]
+    room = sum(int(v.rstrip("px")) for v in (icon["ml"], icon["fontSize"], icon["mr"]))
+    on_padding = room + 2 * int(sx["on"]["& .MuiChip-label"]["px"].rstrip("px"))
+    assert sx["off"]["& .MuiChip-icon"]["display"] == "none"
+    assert 2 * int(sx["off"]["& .MuiChip-label"]["px"].rstrip("px")) == on_padding
+
+
+def test_placed_is_a_success_status_chip():
+    sx = AnswerCard.param.placed_sx.default
+    status = chip_sx("status", tone="success")
+    assert (sx["height"], sx["bgcolor"], sx["color"]) == (
+        status["height"],
+        status["bgcolor"],
+        status["color"],
+    )
+    assert sx["cursor"] == "pointer"
+
+
+def test_the_chat_scope_chip_takes_the_scope_look():
+    scope = chip_sx("scope", selected=True)
+    sx = ScopeChip().button.sx
+    for key in ("height", "borderRadius", "bgcolor", "color", "fontSize"):
+        assert sx[key] == scope[key]

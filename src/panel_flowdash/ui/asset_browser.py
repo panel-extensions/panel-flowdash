@@ -14,9 +14,24 @@ from collections.abc import Callable
 
 import param
 
+from .chips import chip_sx
 from .compiled import CompiledComponent
 
 _HERE = pathlib.Path(__file__).parent
+
+
+# Every kind chip has the check and only the selected one shows it; the
+# others pad their label by the check's room (8 + 18 - 2 px) plus the 12 px
+# label padding, split evenly, so selecting a chip shifts no chip in the row.
+_KIND_CHIP_OFF = chip_sx("filter", selected=False)
+_KIND_CHIP_SX = {
+    "on": chip_sx("filter", selected=True),
+    "off": {
+        **_KIND_CHIP_OFF,
+        "& .MuiChip-icon": {**_KIND_CHIP_OFF["& .MuiChip-icon"], "display": "none"},
+        "& .MuiChip-label": {"px": "24px"},
+    },
+}
 
 
 class AssetBrowser(CompiledComponent):
@@ -46,6 +61,11 @@ class AssetBrowser(CompiledComponent):
     )
 
     show_kinds = param.Boolean(default=True, doc="Whether the kind chips are shown.")
+
+    chip_sx = param.Dict(
+        default=_KIND_CHIP_SX,
+        doc="Internal: the kind chips' ``sx`` when selected (``on``) and not (``off``).",
+    )
 
     kind = param.String(default="all", doc="The key of the selected kind chip.")
 

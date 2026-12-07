@@ -72,6 +72,7 @@ def test_the_person_who_asked_approves_and_the_decision_names_them(editor):
     assert card.mine and card.asked_by == "alice"
     assert card._note.object == "Only you can approve: you asked for it."
     assert card._waiting_chip.label == "Needs your OK"
+    assert {"fd-chip-status", "fd-approval-status"} <= set(card._waiting_chip.css_classes)
     assert card._approve.visible and card._deny.visible
     assert card.approve()
     request = runner.state.approvals["c1"]

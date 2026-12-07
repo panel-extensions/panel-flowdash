@@ -564,6 +564,8 @@ class AskLanding(Viewer):
         return widget
 
     def _action_chip(self, action: DataAction) -> pmui.Chip:
+        # An action, not data left out; the outlined scope look sets it apart
+        # from the data chips beside it.
         widget = role_chip(
             action.label,
             "scope",

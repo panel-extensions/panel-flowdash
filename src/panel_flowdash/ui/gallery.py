@@ -272,7 +272,7 @@ class GalleryBrowser(CompiledComponent):
             "on": role_chip_sx("filter", selected=True),
             "off": role_chip_sx("filter", selected=False),
         },
-        doc="The role chips' ``sx`` when selected (``on``) and not (``off``).",
+        doc="Internal: the role chips' ``sx`` when selected (``on``) and not (``off``).",
     )
 
     input_types = param.List(
