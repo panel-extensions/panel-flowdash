@@ -60,7 +60,7 @@ dependencies = [
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
     # and sections, which the rail is built on, and the floating label's reserved room arrived
-    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; DataTable,
+    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; Table,
     # which fd's tables subclass, arrives in the release after 0.18.0rc2 (panel-material-ui#873).
     # TODO: set the floor to the release with panel-material-ui#873 once it is out.
     "panel-material-ui >=0.18.0rc3",

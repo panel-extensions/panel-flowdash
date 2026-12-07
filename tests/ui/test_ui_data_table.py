@@ -171,7 +171,7 @@ def test_a_refused_switch_edit_snaps_back(page):
 
 def test_the_table_marks_its_roles_and_sort(page):
     table, _ = _serve(page)
-    expect(page.locator(".fd-data-table[role=table]")).to_have_count(1)
+    expect(page.locator(".fd-table[role=table]")).to_have_count(1)
     head = page.locator(".fd-table-head-versions")
     expect(head).to_have_attribute("aria-sort", "none")
 

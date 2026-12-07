@@ -39,7 +39,7 @@ panel_flowdash = { path = "." }
 # pins panel-material-ui below 0.18.
 # TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
 panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
-# TODO: >=0.18.0rc3 is the release with panel-material-ui#873 (DataTable); confirm once it is out.
+# TODO: >=0.18.0rc3 is the release with panel-material-ui#873 (Table); confirm once it is out.
 panel-material-ui = { version = ">=0.18.0rc3", channel = "pyviz/label/dev" }
 
 [pypi-dependencies]

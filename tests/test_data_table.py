@@ -76,5 +76,5 @@ def test_the_admin_tables_use_known_kinds_and_widths(columns):
 def test_it_is_panel_material_uis_table_with_fd_class_names():
     table = DataTable()
 
-    assert isinstance(table, pmui.DataTable)
+    assert isinstance(table, pmui.Table)
     assert table.get_root().data.esm_constants["class_prefix"] == "fd"
