@@ -342,6 +342,13 @@ Most of what changed since rc13 is new features. These are the changes that can 
 - When an approval rule holds an MCP tool call in a chat or Explore answer, the turn shows an approval card with the server and tool, why it asks and the arguments (an argument naming one of the chat's answers shows as a chip). Only the person who asked can Deny, Edit or Approve; others and read-only chats see the card without buttons. The composer waits, and "What I did" records "Approved by …" or "Denied by …: reason"
 - A central, append-only audit log records approval decisions, the agents' tool and model calls and data access (the person, the asset, the source and table, and the time; never results or rows), with credentials masked. It is written to `.flowdash/audit.jsonl` where the usage ledger is (a project directory or a saved `flowdash.yaml`), else kept in memory, and `audit_sink` sends it elsewhere. Admin has an admin-only Audit section to filter it by person, asset, kind, tool and time and export it as CSV, with formula-like cells neutralised
 
+### Comments
+
+- Threaded comments on dashboards, reports and answers, from a Comments button with the count of open threads in the dashboard bar, a tile's Comment menu item, its comment count, the count under a node's report block and an answer card's ⋮ menu. Threads have replies, `@mentions` of people and groups offered from `user_groups`, resolve and reopen, and authors edit and delete their own comments
+- Comments follow the asset's sharing: viewers read them, editors comment, and the owner can let viewers comment per dashboard (`FlowDashApp.comment_viewers` sets the default); `comments=False` turns them off
+- Stores keep comments beside each asset (`asset_comments` table, `.comments` folder, or memory), so they never touch a saved dashboard's format or revision; custom stores implement `load_comments`, `update_comments` and `delete_comments`
+- Each change is a `"comment"` audit entry without the comment's text, and `FlowDashApp.comment_hook` receives it with the people to tell, for sending notifications
+
 ### Stores
 
 - SQLite persistence (`AssetStore`, `AssetModel`)
