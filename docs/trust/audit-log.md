@@ -22,6 +22,8 @@ depends on the kind:
 | `data_access` | A component reports a query with `record_data_access(source, table, ...)` | `source`, `table` and whatever names the component passes, never rows |
 | `review` | An editor gives a verdict on a decision a gate held for review | `decision`, `details` |
 | `source` | An admin tests, connects, updates, checks or disconnects a data source in Admin, Sources | `action`, `source`, `source_kind`, `status` |
+| `project` | An admin exports or imports the project (see [Promote a Project from Dev to Prod](../how-to/promote-a-project.md)) | `action` (`export` or `import`); on an export `assets`, `sections`, `history` and `secrets_removed`; on an import `policy`, `written`, `failed`, `assets`, `sections`, `access`, `source_map`, `env_map`, `exported_from` and `exported_at` |
+| `feedback` | Someone rates a chat's answer or withdraws a rating, or an admin marks a rating reviewed, reopens it or exports ratings in Admin, Feedback | `action` (`rated`, `withdrew`, `reviewed`, `reopened` or `exported`); `rating`, `run` and `node` on a rating, `note` when it has one, `chat` on a review, `count` on an export |
 | `comment` | Someone posts, replies to, edits, deletes, resolves or reopens a comment, or changes who may comment (see [Comments](../how-to/comments.md)) | `action`, `comment`, `thread`, `anchor`, `mentions`, `allowed`; never the text |
 
 Before an entry is written, its fields go through `panel_flowdash.audit.redact`:

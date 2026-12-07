@@ -65,8 +65,10 @@ from panel_flowdash.component_settings import (
     placement_refusal,
     project_components,
 )
+from panel_flowdash.database import database_config, stores
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
+from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
 from panel_flowdash.home import (
     SCOPE_SETTING,
     DataAction,
@@ -76,6 +78,7 @@ from panel_flowdash.home import (
     read_chips,
     set_chat_scope,
 )
+from panel_flowdash.lineage import LineageIndex, lineage_index
 from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
@@ -106,6 +109,7 @@ from panel_flowdash.ui.comments import CommentsPanel
 from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
+    HIDE_BELOW_VIEW_MENU,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
     PASSIVE_TOOLTIP_CSS,
@@ -122,6 +126,12 @@ from panel_flowdash.ui.launcher import (
     parse_dashboard_file,
     send_download,
     unique_title,
+)
+from panel_flowdash.ui.lineage import (
+    asset_lineage_markup,
+    show as show_breaks,
+    what_breaks_markup,
+    what_breaks_pane,
 )
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
@@ -461,6 +471,21 @@ class FlowDashApp(Viewer):
         card out. The card is left out at phone width.""",
     )
 
+    feedback_context = param.Callable(
+        default=None,
+        doc="""
+        Adds the host's own context to a rating of a chat's answer, as it
+        is given: called with the rating (its ``rating``, ``note``,
+        ``question``, ``title``, ``summary``, ``sql``, ``asset_id``,
+        ``run`` and ``node``), it returns a JSON-serializable mapping
+        stored with it, or None. Its ``inputs`` and ``expected`` mappings
+        are merged into the eval case the rating is exported as from
+        Admin > Feedback, e.g. ``{"inputs": {"fixture": "orders"}}``.
+        It runs on the session's thread as the rating is stored, so keep it
+        quick; one that fails is logged and the rating is kept without it.
+        None adds nothing.""",
+    )
+
     agent_authorize = param.Callable(
         default=None,
         doc="""
@@ -532,6 +557,20 @@ class FlowDashApp(Viewer):
         kinds of source, each with a form, a test and a connect, and the
         sources it connected. With one, Admin lists a Sources section;
         None hides it, as panel-flowdash ships no database drivers.""",
+    )
+
+    lineage_reads = param.Callable(
+        default=None,
+        doc="""
+        Says what each stored dashboard, report and chat reads, for the
+        lineage shown as "Used by" in Admin > Sources, in an asset's info
+        and before deleting or renaming something others use (see
+        `panel_flowdash.lineage`): called with an `AssetModel`, it returns
+        `panel_flowdash.lineage.DataRead` objects, ``(source, table, node)``
+        tuples or source names. None reads the ``source`` and ``table``
+        strings of each node's config. Read it through :attr:`lineage`.
+        Sessions given the same function share one index; one made per
+        session is held weakly and its index goes with the session.""",
     )
 
     decision_provider = param.Callable(
@@ -835,6 +874,17 @@ class FlowDashApp(Viewer):
         them both are generated from ``logo``, if there is one.""",
     )
 
+    database_url = param.String(
+        default=None,
+        doc="""
+        A SQLAlchemy database URL, e.g. ``postgresql+psycopg://user:pw@host/db``,
+        to keep the assets, usage ledger and audit log in, so processes on
+        several hosts share them (see `panel_flowdash.database`). None uses
+        the ``FLOWDASH_DATABASE_URL`` environment variable, else the project
+        file's ``database`` section, else files in the project directory.
+        A `store` given too still keeps the assets. Needs the ``sql`` extra.""",
+    )
+
     project_dir = param.Path(doc="Path to the project directory.")
 
     project = param.ClassSelector(
@@ -901,6 +951,9 @@ class FlowDashApp(Viewer):
 
     _launcher: Launcher | None = None
 
+    # The asset store, ledger and audit log of the configured database, see `database_url`.
+    _database: tuple[t.Any, UsageLedger, AuditTrail] | None = None
+
     _main_task: asyncio.Task | None = None
 
     # The title of the dashboard last saved, to refresh the sidebar when a save renames it.
@@ -959,6 +1012,9 @@ class FlowDashApp(Viewer):
             )
         self._registry = registry
         self._apply_project_settings()
+        self._database = self._database_stores()
+        if self._database is not None and self.store is None:
+            self.store = self._database[0]
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
@@ -1018,11 +1074,15 @@ class FlowDashApp(Viewer):
         self._editor = self._build_editor()
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)
+        self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
+            user=self._user_id, audit=self._audit, context=self.feedback_context
+        )
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
         bar.on_standalone_report = self._make_standalone_report
         bar.may_make_standalone_report = self._can_copy_dashboard
         bar.report_source = self._report_source_title
+        bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
@@ -1397,8 +1457,21 @@ class FlowDashApp(Viewer):
             return False
         return self._permissions_error is None and self._assistant_allowed()
 
+    def _database_stores(self) -> tuple[t.Any, UsageLedger, AuditTrail] | None:
+        """Return the asset store, ledger and audit log of the configured database, if any."""
+        project = self.project if isinstance(self.project, Project) else None
+        if project is None and self._settings_file_path().is_file():
+            try:
+                project = self._settings_project()
+            except (ProjectError, OSError) as exc:
+                logger.warning("Not reading the project file's database: %s", exc)
+        config = database_config(self.database_url, project)
+        return stores(config) if config is not None else None
+
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
+        if self._database is not None:
+            return self._database[1]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -1415,6 +1488,8 @@ class FlowDashApp(Viewer):
         """Return the audit log of approvals, tool and model calls and data access."""
         if self.audit_sink is not None:
             return trail_for(None, self.audit_sink)
+        if self._database is not None:
+            return self._database[2]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -1577,6 +1652,23 @@ class FlowDashApp(Viewer):
     def agent_session(self) -> AgentSession | None:
         """The session's assistant: its runners, drawer and approval policy; None without an agent."""
         return getattr(self, "_agent_session", None)
+
+    @property
+    def lineage(self) -> LineageIndex | None:
+        """What every stored asset reads and what uses each source, table, component and asset.
+
+        Shared by every session with the same `lineage_reads` hook and
+        rebuilt after the store changes; None without a store. A host's
+        catalog reads its "Used by" from it, e.g.
+        ``app.lineage.used_by_table("sales", "orders")``.
+        """
+        if self.store is None:
+            return None
+        entries = self._component_entries if self.editor is not None else {}
+        aliases = {
+            alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases
+        }
+        return lineage_index(self.store, self.lineage_reads, aliases)
 
     @property
     def default_allow(self) -> bool:
@@ -3007,6 +3099,20 @@ class FlowDashApp(Viewer):
         self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
 
+    def _asset_lineage(self, model: AssetModel) -> str:
+        """Return the markup of what *model* reads and what uses it, for its info popup."""
+        lineage = self.lineage
+        if lineage is None:
+            return ""
+        titles = {cid: entry.title for cid, entry in self._component_entries.items()}
+        return asset_lineage_markup(
+            lineage,
+            model.asset_id,
+            self._identity,
+            default_allow=self._default_allow(),
+            component_titles=titles,
+        )
+
     def _report_source_title(self, report: AssetModel) -> str | None:
         """Return the title of the dashboard *report* was made from, if the current identity may open it."""
         if report.source is None:
@@ -3850,6 +3956,7 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
+        self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._nav_drawer.open = False
         self._dialog.open = True
 
@@ -3858,9 +3965,37 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = self._delete_consequence(asset_id)
+        self._show_what_breaks(
+            asset_id, "They keep what they copied from it, but lose their link back to it."
+        )
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
         self._dialog.open = True
+
+    def _show_what_breaks(self, asset_id: str, effect: str) -> None:
+        """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
+        context = self._dialog_context
+
+        async def fill():
+            markup = await asyncio.to_thread(self._what_breaks, asset_id, effect)
+            if self._dialog_context is context:
+                show_breaks(self._dialog_breaks, markup)
+
+        pn.state.execute(fill)
+
+    def _what_breaks(self, asset_id: str, effect: str) -> str:
+        """Return the markup listing the assets made from or adding to *asset_id*, as this person may see them."""
+        try:
+            lineage = self.lineage
+            if lineage is None:
+                return ""
+            uses, hidden = lineage.used_by_asset(asset_id).visible_to(
+                self._identity, default_allow=self._default_allow(), store=self.store
+            )
+        except Exception:
+            logger.exception("Could not work out what uses the asset %s", asset_id)
+            return ""
+        return what_breaks_markup(uses, hidden, effect)
 
     def _delete_consequence(self, asset_id: str) -> str:
         """Describe what deleting the dashboard removes, with counts when it loads."""
@@ -4053,6 +4188,7 @@ class FlowDashApp(Viewer):
         self._dialog_delete_input.param.update(value="", placeholder=subject, visible=deleting)
         self._dialog_name_input.param.update(error_state=False, helper_text="")
         self._dialog_message.param.update(object="", visible=deleting)
+        show_breaks(self._dialog_breaks, "")
         if action != "create":
             self._template_picker.visible = False
         self._dialog_back_button.visible = False
@@ -4152,6 +4288,7 @@ class FlowDashApp(Viewer):
         self._dialog_message = pmui.Typography(
             variant="body2", sx={"color": "text.secondary"}, visible=False
         )
+        self._dialog_breaks = what_breaks_pane(css_classes=["fd-asset-what-breaks"])
         self._dialog_delete_input = pmui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
@@ -4175,6 +4312,7 @@ class FlowDashApp(Viewer):
             objects=[
                 pn.Column(
                     self._dialog_message,
+                    self._dialog_breaks,
                     self._dialog_name_input,
                     self._template_picker,
                     self._dialog_delete_input,
@@ -4257,6 +4395,8 @@ class FlowDashApp(Viewer):
             offset=(4, 6),
             visible=False,
             css_classes=["fd-comments-badge"],
+            # Below this width Comments is in the overflow menu.
+            stylesheets=[HIDE_BELOW_VIEW_MENU],
         )
 
     def _on_comment_hook(self, event):

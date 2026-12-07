@@ -84,6 +84,8 @@ def use_cached_query(ctx):
 `Project.set` (see [Add a Project File Section](project-sections.md)),
 `ctx.context` the resources the host gave the editor, and `ctx.notify`,
 `ctx.open_dialog` and `ctx.close_dialog` talk to the person.
+Every field of `NodeAction` and member of `NodeActionContext` is listed in
+the [Host Hooks reference](../reference/generated/hooks.md#node-actions).
 
 ## 3. Report provenance
 

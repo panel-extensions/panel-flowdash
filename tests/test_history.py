@@ -603,10 +603,14 @@ def test_a_request_outside_a_run_ends_with_its_turn(editor):
 # --------------------------------------------------------------------------
 
 
-@pytest.fixture(params=["memory", "sqlite", "json"])
+@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
 def any_store(request, tmp_path):
     if request.param == "memory":
         yield MemoryAssetStore()
+    elif request.param == "sql":
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        yield SQLAssetStore(request.getfixturevalue("sql_database"))
     elif request.param == "sqlite":
         store = AssetStore(tmp_path / "d.db")
         yield store

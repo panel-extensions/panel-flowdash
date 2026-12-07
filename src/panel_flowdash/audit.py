@@ -10,11 +10,13 @@ a source: the source and the table, never the rows. ``"review"`` entries are
 a person's verdict on a decision a gate held for review (see
 :mod:`panel_flowdash.gate_nodes`), and ``"source"`` entries an admin testing,
 connecting, editing, checking or disconnecting a source in the admin view's
-Sources section (see :mod:`panel_flowdash.sources`), ``"project"`` entries
-a project exported or imported (see :mod:`panel_flowdash.project_archive`)
-and ``"comment"`` entries a comment posted, edited, deleted, resolved or
+Sources section (see :mod:`panel_flowdash.sources`). ``"project"`` entries
+are a project exported or imported (see :mod:`panel_flowdash.project_archive`).
+``"comment"`` entries are a comment posted, edited, deleted, resolved or
 reopened (see :mod:`panel_flowdash.comments`): the action, the comment and
-whom it mentions, never its text.
+whom it mentions, never its text. ``"feedback"`` entries are a person rating a
+chat's answer, and an admin reviewing or exporting ratings (see
+:mod:`panel_flowdash.feedback`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
@@ -64,6 +66,7 @@ KINDS = {
     "review": "Review",
     "source": "Source",
     "project": "Project",
+    "feedback": "Feedback",
     "comment": "Comment",
 }
 

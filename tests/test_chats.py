@@ -40,10 +40,14 @@ def _identity(user, *, groups=()):
     return Identity(user=user, oauth_user=user, groups=frozenset(groups))
 
 
-@pytest.fixture(params=["sqlite", "memory", "json"])
+@pytest.fixture(params=["sqlite", "memory", "json", "sql"])
 def store(request, tmp_path):
     if request.param == "sqlite":
         return AssetStore(tmp_path / "test.db")
+    if request.param == "sql":
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return SQLAssetStore(request.getfixturevalue("sql_database"))
     if request.param == "json":
         return JSONFolderAssetStore(tmp_path / "dashboards")
     return MemoryAssetStore()
@@ -54,6 +58,8 @@ def _reopened(store, tmp_path):
         return AssetStore(tmp_path / "test.db")
     if isinstance(store, JSONFolderAssetStore):
         return JSONFolderAssetStore(tmp_path / "dashboards")
+    if hasattr(store, "db"):
+        return type(store)(store.db)
     return store
 
 

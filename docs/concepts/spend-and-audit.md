@@ -59,6 +59,8 @@ its kind and the time:
 | Data access | A query a component reports running on a source: the source and the table |
 | Review | An editor's verdict on a decision a gate held for review |
 | Source | An admin testing, connecting, updating, checking or disconnecting a data source |
+| Project | An admin exporting or importing the whole project |
+| Feedback | A person rating a chat's answer, and an admin reviewing or exporting ratings |
 
 Arguments are kept with their credentials masked and long values cut short.
 Tool results and data rows are never logged. Admins read the log in Admin,

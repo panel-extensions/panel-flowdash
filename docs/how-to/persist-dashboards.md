@@ -1,13 +1,15 @@
 # Persist Dashboards
 
-FlowDash stores dashboard configurations: which components are placed, how they
-are connected, and their grid layout. Dashboards and chats are both *assets*,
-one stored model (`AssetModel`) told apart by its `kind`, kept in an asset
-store. A store handles all CRUD operations.
-Three backends are provided: `AssetStore` (SQLite, the default),
-`JSONFolderAssetStore` (one JSON file per dashboard) and
-`MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
-implement `BaseAssetStore`, so you can also bring your own.
+Dashboards, reports and chats are *assets*, one stored model (`AssetModel`)
+told apart by its `kind`, kept in an asset store. This page shows how to pick
+a store, use it from Python and write your own. Four backends are provided:
+`AssetStore` (SQLite, the default), `JSONFolderAssetStore` (one JSON file per
+asset), `panel_flowdash.sql_store.SQLAssetStore` (a database server through
+SQLAlchemy, see [One host or several](deploy-for-many-users.md#one-host-or-several))
+and `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
+implement `BaseAssetStore`. For what an asset holds and how the store fits
+with the rest of a deployment, see [Assets](../concepts/assets.md) and
+[Storage](../concepts/storage.md).
 
 ---
 
@@ -39,6 +41,16 @@ is never changed. `flowdash serve` keeps using a project's `dashboards.db`
 when there is no `assets.db`, with a `FutureWarning`, until 0.2.0; rename it to
 `assets.db` before upgrading to 0.2.0. Stored model version 3 files, written by
 0.1.0rc2 and earlier, still load.
+
+The names from before the rename still work until 0.2.0, each warning once per
+process with a `DeprecationWarning`: `DashboardStore`, `JSONFolderDashboardStore`,
+`MemoryDashboardStore`, `BaseDashboardStore`, `DashboardModel`, `DashboardItem`,
+`DashboardEdge`, `DashboardTurn`, `DashboardStoreError` and
+`DashboardConflictError`, the `panel_flowdash.dashboard_store` module, and the
+store methods `save_dashboard`, `load_dashboard`, `list_dashboards`,
+`all_dashboards`, `create_dashboard`, `delete_dashboard` and
+`rename_dashboard`. A custom store that overrides an old method name, such as
+`save_dashboard`, has it serve as the new one too.
 
 ---
 
@@ -277,10 +289,10 @@ opened, and malformed stored turns are dropped with a warning like malformed set
 
 `updated_at` is when the store last wrote the dashboard, as a timezone-aware UTC
 `datetime`. Stores fill it in when they load a dashboard (the SQLite store from its
-`updated_at` column, the JSON folder store from the file's modification time) and the
-launcher shows it as "Edited 12 minutes ago". It is not part of the dashboard's
+`updated_at` column, the JSON folder store from the file's modification time) and
+Browse shows it as "Edited 12 minutes ago". It is not part of the dashboard's
 contents, so it is not saved, exported or compared. A custom store that leaves it
-`None` still works; its launcher cards then name only the owner.
+`None` still works; its cards on Browse then name only the owner.
 
 ### Chats
 
@@ -288,21 +300,15 @@ A chat is an `AssetModel` with `kind="chat"`; every other dashboard has
 `kind="dashboard"`, the default. `store.create_asset(user_id, title,
 kind="chat")` creates one. Chats are private to their owner: no permission,
 sharing rule or `default_allow` lets anyone else open them, admins included,
-who see them only in Admin > Assets. The command palette, the assistant's
-dashboard listing and a homepage dashboard looked up by title leave them out,
-and Browse lists them only when chats are on: `FlowDashApp(chats=True)` adds
-a Chats rail destination that opens `/chats`, Browse with only the person's
-chats (see
-[Sidebar sections](serve-project.md#sidebar-sections)). With
-`FlowDashApp(home="explore")` asking on the homepage starts a chat, which keeps
-the data chips picked there in `settings["data_scope"]` (see
-[Ask on the homepage](serve-project.md#ask-on-the-homepage)). A chat also keeps
-the dashboard its answers were last added to in `settings["add_target"]` and
-the dashboards made from it in `settings["made_dashboards"]` (see
-[From a chat to dashboards and reports](serve-project.md#from-a-chat-to-dashboards-and-reports)). Its
-answers are its `items`, `edges` and `turns`, with an empty `tile_layout`:
-only the chat's Explore view loads them, and saving the chat from the editor
-keeps them as stored.
+who see them only in Admin > Assets. Listings leave them out unless asked
+for them (see [List](#list)); the app shows them only when chats are on, see
+[Sidebar sections](serve-project.md#sidebar-sections) and
+[Ask on the homepage](serve-project.md#ask-on-the-homepage). A chat's answers
+are its `items`, `edges` and `turns`, with an empty `tile_layout`, and its
+`settings` keep the data chips picked (`"data_scope"`), the dashboard its
+answers were last added to (`"add_target"`) and the dashboards made from it
+(`"made_dashboards"`, see
+[From a chat to dashboards and reports](serve-project.md#from-a-chat-to-dashboards-and-reports)).
 
 Every built-in store persists `kind`: the SQLite store gains a `kind` column the
 first time it opens an older database, and the JSON stores and dashboard YAML
@@ -323,14 +329,12 @@ listings unless you pass `kind="report"` or `kind=None`.
 
 A dashboard can still carry a report of its own, which shares the dashboard's
 graph. **Make a standalone report**, in the overflow menu while a dashboard's
-report is shown, turns it into a report asset: the new report holds copies of
-only the nodes the report uses (its node, group and turn blocks and the nodes
-its text placeholders read) and every node upstream of them, keeping their
-instance ids, so the document needs no rewriting. From then on it is
-independent of the dashboard, which its `source` attribute names; the report's
-overflow menu offers **From <dashboard>** to open it again, for anyone who may
-open that dashboard. A duplicated or imported report does not keep `source`. The same
-clone is available as
+report is shown, copies it into a report asset (see
+[How assets relate](../concepts/assets.md#how-assets-relate)): the copied
+nodes keep their instance ids, so the document needs no rewriting, and the
+report's `source` names the dashboard it came from, which its overflow menu
+offers as **From <dashboard>**. A duplicated or imported report does not keep
+`source`. The same copy is made in Python by
 `panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
 
 Every built-in store persists `source`: the SQLite store gains a
@@ -485,10 +489,10 @@ from panel_flowdash import AssetStoreError, MemoryAssetStore
 
 
 class UniqueTitleStore(MemoryAssetStore):
-    def create_asset(self, user_id, title):
-        if any(m.title == title for m in self.all_assets()):
-            raise AssetStoreError(f'A dashboard called "{title}" already exists.')
-        return super().create_asset(user_id, title)
+    def create_asset(self, user_id, title, kind="dashboard"):
+        if any(m.title == title for m in self.all_assets(kind=kind)):
+            raise AssetStoreError(f'A {kind} called "{title}" already exists.')
+        return super().create_asset(user_id, title, kind)
 ```
 
 The app shows the message to the user as written, logs it at `INFO` and leaves
@@ -524,11 +528,11 @@ former names, see
 
 ## Export and import dashboard files
 
-In edit mode, **Download** in the side panel saves the canvas as a JSON file named after the dashboard, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). Dropping either file onto the wiring canvas recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
+**Download** in the top bar's overflow menu saves the open dashboard as a JSON file named after it, and **Download as YAML** saves it in the readable [YAML format](../reference/dashboard-yaml.md). In edit mode, **Import file** in the same menu, or dropping either file onto the wiring canvas, recreates its components, connections and tile layout. If the canvas already has components, the editor asks before replacing them. Components the editor doesn't offer are kept as placeholders, see [Items that cannot be restored](#items-that-cannot-be-restored).
 
 The file holds the dashboard contents but not its `asset_id`, `user_id`, `permission` or `revision`. An imported file takes the identity of the dashboard currently loaded, so saving writes the imported contents to that dashboard and cannot overwrite another one or change who it is shared with. It also keeps the revision the dashboard was loaded at, so importing a file does not hide a save made by another session since then.
 
-The launcher offers the same files for any dashboard you can open: **Download as file** and **Download as YAML** in the card's menu save the stored dashboard without opening it, and **Import file** creates a new dashboard of yours from a downloaded JSON or YAML file (titled after the file's dashboard, numbered if you already have one with that title) and opens it. **Duplicate** copies a dashboard the same way, titled "Sales copy" for a dashboard called "Sales", owned by you and not shared with anyone. A copy is yours to edit and inspect, so when the app has `inspect_outputs` on and a dashboard keeps **Viewers can inspect outputs** off, only its editors and administrators get **Duplicate** and **Download as file**; viewers would otherwise get around the restriction by copying it. The same goes for **Download as YAML**.
+Browse offers the same files for any dashboard you can open: **Download as file** and **Download as YAML** in the card's menu save the stored dashboard without opening it, and **Import a file** in the **New** menu creates a new dashboard of yours from a downloaded JSON or YAML file (titled after the file's dashboard, numbered if you already have one with that title) and opens it. **Duplicate** copies a dashboard the same way, titled "Sales copy" for a dashboard called "Sales", owned by you and not shared with anyone. A copy is yours to edit and inspect, so when the app has `inspect_outputs` on and a dashboard keeps **Viewers can inspect outputs** off, only its editors and administrators get **Duplicate** and **Download as file**; viewers would otherwise get around the restriction by copying it. The same goes for **Download as YAML**.
 
 The same round trip is available from Python:
 
