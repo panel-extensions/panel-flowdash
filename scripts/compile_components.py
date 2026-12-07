@@ -23,7 +23,6 @@ from panel.io.compile import generate_index
 from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.answer_card import AnswerCard
 from panel_flowdash.ui.asset_browser import AssetBrowser
-from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.gallery import GalleryBrowser
 from panel_flowdash.ui.input_rows import InputRows, IssueList
 from panel_flowdash.ui.step_list import StepList
@@ -33,7 +32,6 @@ COMPONENTS = [
     AddToPicker,
     AnswerCard,
     AssetBrowser,
-    DataTable,
     GalleryBrowser,
     InputRows,
     IssueList,

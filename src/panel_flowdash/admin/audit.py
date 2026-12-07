@@ -292,7 +292,7 @@ class AuditAdmin(Viewer):
                     "details": {"text": describe(entry), "title": describe(entry)},
                 }
             )
-        self._table.rows = rows
+        self._table.object = rows
         total = len(entries)
         shown = f"{total:,} entr{'y' if total == 1 else 'ies'}"
         if len(self._entries) >= MEMORY_SIZE:

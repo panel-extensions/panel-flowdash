@@ -479,7 +479,7 @@ class TestSourcesAdmin:
 
     def test_each_source_says_what_uses_it(self, tmp_path):
         view = self._view(tmp_path, FakeRegistry())
-        row = next(r for r in view._table.rows if r["id"] == "warehouse")
+        row = next(r for r in view._table.object if r["id"] == "warehouse")
         assert [(c["icon"], c["label"]) for c in row["used"]] == [
             ("dashboard", "2"),
             ("description", "1"),

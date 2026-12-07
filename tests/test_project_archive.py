@@ -766,13 +766,13 @@ class TestAdminSection:
         assert view._import_button.disabled
         assert view.load(data)
         assert not view._import_button.disabled
-        rows = {r["id"]: r for r in view._table.rows}
+        rows = {r["id"]: r for r in view._table.object}
         assert rows[f"asset:{sales.asset_id}"]["status"]["text"] == "Conflict"
         assert rows["source:dev_db"]["status"]["text"] == "Missing"
         assert len(prod_store.all_assets(None)) == 1
         view.set_source("dev_db", "prod_db")
         view.policy = "keep_both"
-        rows = {r["id"]: r for r in view._table.rows}
+        rows = {r["id"]: r for r in view._table.object}
         assert rows["source:dev_db"]["action"] == "Use as prod_db"
         assert rows[f"asset:{sales.asset_id}"]["action"] == "Keep both"
         assert view.apply()
@@ -790,12 +790,12 @@ class TestAdminSection:
         prod = self._app(tmp_path / "prod", MemoryAssetStore(), "theme:\n  title: Prod\n")
         view = self._view(prod)
         assert view.load(data)
-        rows = {r["id"]: r for r in view._table.rows}
+        rows = {r["id"]: r for r in view._table.object}
         assert rows["access:general.admins"]["kind"]["label"] == "Access"
         assert rows["access:general.admins"]["action"] == "Skip"
         view.policy = "overwrite"
         view.include_access = True
-        assert {r["id"]: r for r in view._table.rows}["access:general.admins"]["action"] == (
+        assert {r["id"]: r for r in view._table.object}["access:general.admins"]["action"] == (
             "Overwrite"
         )
         before = (tmp_path / "prod" / PROJECT_FILE).read_text()
