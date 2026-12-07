@@ -434,11 +434,24 @@ def _parse_sqlite_time(value: Any) -> datetime | None:
         return None
 
 
+def _decode_comments(value: Any) -> dict[str, Any]:
+    """Return a stored comments document, an empty one when it is missing or malformed."""
+    try:
+        document = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return {}
+    return document if isinstance(document, dict) else {}
+
+
 def _decode_revision(value: Any) -> int | None:
     """Return a stored revision, or None (no conflict check) if it is not an integer."""
     if isinstance(value, bool) or not isinstance(value, int):
         return None
     return value
+
+
+# Guards the comments the base store keeps in memory, see `BaseAssetStore.load_comments`.
+_memory_comments_lock = threading.RLock()
 
 
 class BaseAssetStore(ABC):
@@ -579,6 +592,50 @@ class BaseAssetStore(ABC):
     def get_asset(self, asset_id: str) -> AssetModel | None:
         """Load an asset by id whoever owns it; no access check is applied, as for `all_assets`."""
         return self._load_any(asset_id)
+
+    # ------------------------------------------------------------------
+    # Comments
+    # ------------------------------------------------------------------
+    #
+    # An asset's comments are one JSON document beside it, never inside the
+    # model, so saving a dashboard never touches them and they add nothing to
+    # the stored model's format (see :mod:`panel_flowdash.comments`). These
+    # defaults keep them in memory for as long as the store lives; the stores
+    # FlowDash ships keep them with the assets, and drop them in ``delete_asset``.
+
+    def load_comments(self, asset_id: str) -> dict[str, Any]:
+        """Return the comments document of an asset, an empty dict when it has none."""
+        with _memory_comments_lock:
+            return copy.deepcopy(self._memory_comments().get(asset_id, {}))
+
+    def update_comments(
+        self, asset_id: str, change: Callable[[dict[str, Any]], dict[str, Any]]
+    ) -> dict[str, Any] | None:
+        """Replace an asset's comments document with what *change* returns for it, and return that.
+
+        Read and write are one step, so two people commenting at once both
+        keep their comment. Returns None, writing nothing, when the asset is
+        not stored. Stores used by several processes override this to do it
+        in one transaction.
+        """
+        if self._load_any(asset_id) is None:
+            return None
+        with _memory_comments_lock:
+            comments = self._memory_comments()
+            document = change(copy.deepcopy(comments.get(asset_id, {})))
+            comments[asset_id] = copy.deepcopy(document)
+        return document
+
+    def delete_comments(self, asset_id: str) -> None:
+        """Drop an asset's comments."""
+        with _memory_comments_lock:
+            self._memory_comments().pop(asset_id, None)
+
+    def _memory_comments(self) -> dict[str, dict[str, Any]]:
+        comments = self.__dict__.get("_comments_in_memory")
+        if comments is None:
+            comments = self.__dict__["_comments_in_memory"] = {}
+        return comments
 
     def load_asset(self, user_id: str, asset_id: str) -> AssetModel | None:
         """Load a dashboard, but only if *user_id* owns it."""
@@ -840,6 +897,7 @@ class MemoryAssetStore(BaseAssetStore):
             del self._dashboards[asset_id]
             self._order.remove(asset_id)
             self._history.pop(asset_id, None)
+        self.delete_comments(asset_id)
         return True
 
     def load_history(self, asset_id: str) -> list[dict[str, Any]]:
@@ -1112,6 +1170,45 @@ class AssetStore(BaseAssetStore):
                 CREATE INDEX IF NOT EXISTS idx_asset_history
                 ON asset_history (asset_id, seq)
             """)
+            # Added with comments, one document per asset beside it.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS asset_comments (
+                    asset_id TEXT PRIMARY KEY,
+                    document_json TEXT NOT NULL
+                )
+            """)
+
+    def load_comments(self, asset_id: str) -> dict[str, Any]:
+        with self._get_conn() as conn:
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+        return _decode_comments(row["document_json"] if row else None)
+
+    def update_comments(self, asset_id, change):
+        with self._get_conn() as conn:
+            if not conn.in_transaction:
+                # Taken before reading, so no other process writes in between.
+                conn.execute("BEGIN IMMEDIATE")
+            if (
+                conn.execute("SELECT 1 FROM assets WHERE asset_id = ?", (asset_id,)).fetchone()
+                is None
+            ):
+                return None
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            document = change(_decode_comments(row["document_json"] if row else None))
+            conn.execute(
+                "INSERT INTO asset_comments (asset_id, document_json) VALUES (?, ?) "
+                "ON CONFLICT(asset_id) DO UPDATE SET document_json = excluded.document_json",
+                (asset_id, json.dumps(document)),
+            )
+        return document
+
+    def delete_comments(self, asset_id: str) -> None:
+        with self._get_conn() as conn:
+            conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
 
     def load_history(self, asset_id: str) -> list[dict[str, Any]]:
         with self._get_conn() as conn:
@@ -1322,6 +1419,7 @@ class AssetStore(BaseAssetStore):
             )
             if cursor.rowcount > 0:
                 conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:

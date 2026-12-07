@@ -29,6 +29,7 @@ from panel_flowdash.asset_store import (
     AssetModel,
     AssetStoreError,
     BaseAssetStore,
+    _decode_comments,
     _decode_revision,
     blank_report,
     check_revision,
@@ -62,6 +63,7 @@ _LOCK_FILE = ".flowdash.lock"
 
 # The folder, inside the store's, holding each dashboard's edit history as <id>.jsonl.
 _HISTORY_DIR = ".history"
+_COMMENTS_DIR = ".comments"
 
 
 class _ReadOnlyError(AssetStoreError, PermissionError):
@@ -297,7 +299,48 @@ class JSONFolderAssetStore(BaseAssetStore):
                 return False
             (self.path / f"{asset_id}.json").unlink(missing_ok=True)
             self._history_path(asset_id).unlink(missing_ok=True)
+            self._comments_path(asset_id).unlink(missing_ok=True)
         return True
+
+    def _comments_path(self, asset_id: str) -> Path:
+        return self.path / _COMMENTS_DIR / f"{asset_id}.json"
+
+    def load_comments(self, asset_id: str) -> dict:
+        if not _SAFE_ID.match(asset_id):
+            return {}
+        try:
+            text = self._comments_path(asset_id).read_text(encoding="utf-8")
+        except OSError:
+            return {}
+        return _decode_comments(text)
+
+    def update_comments(self, asset_id, change):
+        if not self._keeps_history(asset_id):
+            return None
+        with self._locked():
+            if not (self.path / f"{asset_id}.json").exists():
+                return None
+            document = change(self.load_comments(asset_id))
+            target = self._comments_path(asset_id)
+            target.parent.mkdir(exist_ok=True)
+            handle, tmp = tempfile.mkstemp(
+                dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+            )
+            with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(document, f, ensure_ascii=False, sort_keys=True, indent=1)
+            try:
+                _replace(tmp, target)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    os.unlink(tmp)
+                raise
+        return document
+
+    def delete_comments(self, asset_id: str) -> None:
+        if not self._keeps_history(asset_id):
+            return
+        with self._locked():
+            self._comments_path(asset_id).unlink(missing_ok=True)
 
     def _keeps_history(self, asset_id: str) -> bool:
         if self.read_only or not _SAFE_ID.match(asset_id):

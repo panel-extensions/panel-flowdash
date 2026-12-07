@@ -80,19 +80,16 @@ def test_a_connected_optional_input_is_not_called_optional():
     src = editor.add_component(ROWS)
     peek = editor.add_component("Demo/peek")
     select_on_canvas(editor._flow, node_id=peek)
-    assert "optional" in _texts([_row(editor)])
+    assert _row(editor)["optional"]
     editor.connect(src, "rows", peek, "rows")
     select_on_canvas(editor._flow, node_id=src)
     select_on_canvas(editor._flow, node_id=peek)
-    assert "optional" not in _texts([_row(editor)])
+    assert "optional" not in _row(editor)
 
 
 def _row(editor):
-    return next(
-        o
-        for o in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
-        if "fd-input-rows" in getattr(o, "css_classes", [])
-    )
+    (row,) = editor._inspector._inputs.rows
+    return row
 
 
 @register(page=False, component=True, title="Query", config=["sql"])

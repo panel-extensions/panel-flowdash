@@ -41,6 +41,7 @@ from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
+from panel_flowdash.ui.input_rows import InputRows, IssueList
 from panel_flowdash.ui.node_card import (
     STATUS_TEXT,
     component_icon,
@@ -287,62 +288,6 @@ _HEADER_CSS = """
 .fd-status-text-info { color: var(--mui-palette-info-dark, #01579b); }
 """
 
-_INPUT_DATA_CSS = """
-.fd-inp-data {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  line-height: 16px;
-  color: var(--mui-palette-text-secondary, #666);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-inp-data .fd-mi {
-  flex: none;
-  font-family: "Material Icons";
-  font-size: 14px;
-  line-height: 1;
-  color: var(--mui-palette-text-disabled, #888);
-  font-feature-settings: "liga";
-}
-.fd-inp-data .fd-inp-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  min-width: 0;
-}
-.fd-inp-data code {
-  font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
-  color: var(--mui-palette-text-primary, inherit);
-}
-.fd-inp-chips {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  overflow: hidden;
-  min-width: 0;
-}
-.fd-inp-chip {
-  display: inline-flex;
-  align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 10px;
-  background: var(--mui-palette-action-selected, rgba(128, 128, 128, 0.14));
-  color: var(--mui-palette-text-primary, inherit);
-  font-size: 11px;
-  line-height: 18px;
-  font-weight: 500;
-  white-space: nowrap;
-  max-width: 96px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.fd-inp-err { color: var(--mui-palette-error-main, #d32f2f); }
-"""
-
 _OVERFLOW_SX = {
     "minWidth": 0,
     "width": "28px",
@@ -396,6 +341,7 @@ _CAPS_SX = {
     "textTransform": "uppercase",
 }
 
+# DENSE_SX in input_rows.jsx copies the input part; change both together.
 _DENSE_SX = {
     "& .MuiInputBase-input": {
         "py": "8px",
@@ -823,6 +769,14 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
     )
 
 
+def _literal_caption(is_set: bool, required: bool) -> str:
+    if is_set:
+        return "Set here; a connection would replace it."
+    if required:
+        return "Required: set a value or connect it."
+    return "Not connected; set a value or connect it."
+
+
 def _dense(widget: Viewable, stretch: bool = True) -> None:
     """Make a form field about 36px high and, with *stretch*, as wide as the panel."""
     if isinstance(widget, pn.widgets.CompositeWidget):
@@ -922,13 +876,11 @@ class Inspector(Viewer):
         self._data_generation = 0
         self._data_pending = False
         self._data_lock = threading.Lock()
-        self._inputs_column: pn.Column | None = None
-        # What the shown input rows depend on, and their parts updated in place.
-        self._inputs_key: dict[str, tuple] = {}
-        self._connected_caption: pmui.Typography | None = None
+        self._inputs: InputRows | None = None
+        # The shown fields of the inputs without a connection, and the edge and
+        # source component of each connected input.
         self._literal_editors: dict[str, LiteralEditor] = {}
-        self._literal_captions: dict[str, pmui.Typography] = {}
-        self._value_panes: dict[str, pn.pane.HTML] = {}
+        self._input_targets: dict[str, tuple[str, str]] = {}
         # The shown Tile tab's options.
         self.tile_options: TileOptions | None = None
         # The tab last chosen for each kind of component, by its role.
@@ -946,6 +898,7 @@ class Inspector(Viewer):
         self._opening_spec = False
         self._opening = False
         self._refresh_inputs: t.Callable[[], None] = lambda: None
+        self._filling_inputs = False
         # The latest config check started per node, see ConfigDraft.
         self._check_runs: dict[str, int] = {}
         self._check_results: dict[str, tuple[dict, tuple, CheckResult]] = {}
@@ -1097,7 +1050,7 @@ class Inspector(Viewer):
         if self._shown is None or self._shown != self._selected() or not self._exists():
             self.refresh(force=True)
         else:
-            if self._inputs_column is not None:
+            if self._inputs is not None:
                 self._refresh_inputs()
             if self._draft is not None:
                 self._draft.rewired()
@@ -1175,10 +1128,9 @@ class Inspector(Viewer):
             self.tile_options = None
         self._data_generation += 1
         self._data_pending = False
-        self._inputs_column = None
-        self._inputs_key = {}
+        self._inputs = None
         self._literal_editors = {}
-        self._value_panes = {}
+        self._input_targets = {}
 
     # ------------------------------------------------------------------
     # Dashboard summary, shown without a selection
@@ -1206,22 +1158,7 @@ class Inspector(Viewer):
             section = layout_panel.arrange_section
             if section.visible:
                 objects += [pmui.Divider(margin=(12, 0, 12, 0)), section]
-        issues = canvas_issues(editor)
-        objects.append(_heading(f"Issues ({len(issues)})" if issues else "Issues"))
-        if not issues:
-            objects.append(
-                pmui.Alert(
-                    object="All outputs up to date.",
-                    severity="success",
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    sx={"py": 0, "fontSize": "0.875rem"},
-                )
-            )
-        for issue in issues[:_MAX_ISSUES]:
-            objects.append(self._issue_row(issue))
-        if len(issues) > _MAX_ISSUES:
-            objects.append(_caption(f"and {len(issues) - _MAX_ISSUES} more"))
+        objects.append(self._issue_list(canvas_issues(editor)))
         if layout_panel is not None and not self.sheet and editor.editable:
             layout_panel.refresh()
             objects.append(layout_panel.off_grid_section)
@@ -1234,29 +1171,29 @@ class Inspector(Viewer):
         )
         return objects
 
-    def _issue_row(self, issue) -> Viewable:
-        severity = "error" if issue.status == "failed" else "warning"
-        if issue.status == "unavailable":
-            severity = "info"
-        label = f"{issue.title}: {issue.detail}"
-        if issue.instance_id is None and issue.edge_id is None:
-            return text_alert(label, severity=severity, margin=(0, 0, 6, 0))
-        button = pmui.Button(
-            label=label,
-            icon={"error": "error_outline", "warning": "hourglass_empty"}.get(severity, "info"),
-            color=severity,
-            variant="outlined",
-            size="small",
-            sizing_mode="stretch_width",
-            margin=(0, 0, 6, 0),
-            sx={"justifyContent": "flex-start", "textAlign": "left", "textTransform": "none"},
-        )
-        button.on_click(
-            lambda _event: select_on_canvas(
-                self._flow, node_id=issue.instance_id, edge_id=issue.edge_id
+    def _issue_list(self, issues) -> IssueList:
+        shown = issues[:_MAX_ISSUES]
+        payload = []
+        for issue in shown:
+            severity = "error" if issue.status == "failed" else "warning"
+            if issue.status == "unavailable":
+                severity = "info"
+            payload.append(
+                {
+                    "label": f"{issue.title}: {issue.detail}",
+                    "severity": severity,
+                    "target": issue.instance_id is not None or issue.edge_id is not None,
+                }
             )
-        )
-        return button
+        view = IssueList(issues=payload, more=len(issues) - len(shown))
+        flow = self._flow
+
+        def select(index):
+            issue = shown[index]
+            select_on_canvas(flow, node_id=issue.instance_id, edge_id=issue.edge_id)
+
+        view.on_select(select)
+        return view
 
     # ------------------------------------------------------------------
     # A selected component
@@ -1703,7 +1640,10 @@ class Inspector(Viewer):
             edit=edit,
         )
         self._data_column = pn.Column(margin=(12, 14, 16, 14), sizing_mode="stretch_width")
-        self._inputs_column = pn.Column(margin=0, sizing_mode="stretch_width")
+        self._inputs = None
+        if spec.inputs:
+            self._inputs = InputRows()
+            self._inputs.on_action(partial(self._on_input_action, instance_id))
         self._refresh_inputs = partial(self._fill_inputs, instance_id, spec)
         config_state = graph.get_config_state(instance_id)
         self._no_settings = not any(
@@ -1957,7 +1897,7 @@ class Inspector(Viewer):
     def _settings_tab(self, instance_id: str, item: dict, spec: ComponentSpec) -> Viewable:
         return pn.Column(
             self._config_form(instance_id, spec),
-            self._inputs_column,
+            *([self._inputs] if self._inputs is not None else []),
             margin=(12, 14, 16, 14),
             sizing_mode="stretch_width",
         )
@@ -2305,72 +2245,126 @@ class Inspector(Viewer):
         param.parameterized.async_executor(update)
 
     def _fill_inputs(self, instance_id: str, spec: ComponentSpec):
-        """Show the node's inputs, rebuilding only the rows whose wiring changed.
+        """Show the node's inputs, making a value field anew only for an input whose wiring changed.
 
-        The other rows are updated in place, and new choices for an input are
+        The other fields are updated in place, and new choices for an input are
         offered in its field, so a value being typed into one input's field is
         not replaced while another input changes or choices arrive.
         """
-        if self._inputs_column is None or not spec.inputs:
+        if self._inputs is None or not spec.inputs:
             return
-        rows = self._input_rows(instance_id, spec)
-        column = self._inputs_column
-        if not column.objects or list(rows) != list(self._inputs_key):
-            self._inputs_key = {port: row[0] for port, row in rows.items()}
-            self._literal_editors = {}
-            column[:] = self._inputs_section(instance_id, spec)
-            return
-        incoming = self._incoming(instance_id)
-        state = self.editor._dataflow_graph.get_state(instance_id)
-        literals = self.editor.input_values(instance_id)
-        ports = {port.name: port for port in spec.inputs}
-        for index, (name, (key, update)) in enumerate(rows.items(), start=1):
-            if key == self._inputs_key.get(name):
-                update()
-                continue
-            self._inputs_key[name] = key
-            self._literal_editors.pop(name, None)
-            column[index] = self._input_row(
-                instance_id, ports[name], incoming.get(name), state, literals
-            )
-        connected = sum(1 for name in ports if name in incoming)
-        self._connected_caption.object = f"{connected} of {len(ports)} connected"
+        self._filling_inputs = True
+        try:
+            self._fill_input_rows(self._inputs, instance_id, spec)
+        finally:
+            self._filling_inputs = False
 
-    def _input_rows(self, instance_id: str, spec: ComponentSpec) -> dict[str, tuple]:
-        """Return, per input, what its row shows that needs a rebuild, and how to update the rest."""
+    def _fill_input_rows(self, view: InputRows, instance_id: str, spec: ComponentSpec):
         editor = self.editor
         incoming = self._incoming(instance_id)
         literals = editor.input_values(instance_id)
         choices = self._choices.get(instance_id, {})
         state = editor._dataflow_graph.get_state(instance_id)
-        rows = {}
+        rows: list[dict] = []
+        fields: list[Viewable] = []
+        self._input_targets = {}
         for port in spec.inputs:
-            wired = incoming.get(port.name)
+            name, wired = port.name, incoming.get(port.name)
             if wired is not None:
-                key = (
-                    "wired",
-                    wired[0],
-                    self._origin_text(wired[1]),
-                    repr(literals.get(port.name)),
+                self._literal_editors.pop(name, None)
+                edge_id, mapping = wired
+                self._input_targets[name] = (edge_id, mapping[0])
+                rows.append(
+                    {
+                        "name": name,
+                        "label": port_label(port),
+                        "wired": True,
+                        "origin": self._origin_text(mapping),
+                        "summary": summarize_input_html(getattr(state, name, None), port.type),
+                        "ignored": summarize_value(literals[name]) if name in literals else None,
+                    }
                 )
-
-                def update(name=port.name, port_type=port.type):
-                    pane = self._value_panes.get(name)
-                    if pane is not None:
-                        pane.object = summarize_input_html(getattr(state, name, None), port_type)
-
+                continue
+            row = {
+                "name": name,
+                "label": port_label(port),
+                "wired": False,
+                "optional": not port.required,
+                "editor": None,
+                "set": False,
+            }
+            if takes_literal(port):
+                literal = self._literal_editors.get(name)
+                if literal is None:
+                    literal = self._literal_editor(instance_id, port, literals, choices)
+                else:
+                    literal.set_choices(choices.get(name))
+                    literal.sync(literals.get(name), name in literals)
+                row["editor"] = len(fields)
+                row["set"] = literal.is_set
+                row["caption"] = _literal_caption(row["set"], port.required)
+                fields.append(literal.__panel__())
             else:
-                key = ("free", takes_literal(port))
+                row["caption"] = "Required, not connected" if port.required else "Not connected"
+            rows.append(row)
+        changes: dict[str, t.Any] = {
+            "connected": f"{len(self._input_targets)} of {len(rows)} connected",
+            # Right under the tabs when there are no settings above.
+            "top": 0 if self._no_settings else 16,
+        }
+        # Sending the same fields again would render them anew in the browser.
+        if len(fields) != len(view.editors) or any(
+            a is not b for a, b in zip(fields, view.editors, strict=False)
+        ):
+            changes["editors"] = fields
+        view.show(rows, **changes)
 
-                def update(name=port.name, port=port):
-                    literal = self._literal_editors.get(name)
-                    if literal is not None:
-                        literal.set_choices(choices.get(name))
-                        literal.sync(literals.get(name), name in literals)
-                        self._literal_caption(name, name in literals, port)
+    def _literal_editor(self, instance_id: str, port, literals: dict, choices: dict):
+        name = port.name
+        literal = LiteralEditor(
+            port,
+            literals.get(name),
+            name in literals,
+            partial(self.editor.set_input_value, instance_id, name),
+            choices=choices.get(name),
+            style=_dense,
+        )
+        self._literal_editors[name] = literal
+        inspector = weakref.ref(self)
 
-            rows[port.name] = (key, update)
-        return rows
+        def shown(event):
+            owner = inspector()
+            # While the rows are filled, they take the new state with the rest.
+            if (
+                owner is None
+                or owner._filling_inputs
+                or owner._inputs is None
+                or owner._literal_editors.get(name) is not literal
+            ):
+                return
+            owner._inputs.update_row(
+                name, set=event.new, caption=_literal_caption(event.new, port.required)
+            )
+
+        literal.param.watch(shown, "is_set")
+        return literal
+
+    def _on_input_action(self, instance_id: str, action: str, name: str):
+        if action == "clear":
+            literal = self._literal_editors.get(name)
+            if literal is not None:
+                literal.clear()
+            return
+        target = self._input_targets.get(name)
+        if target is None:
+            return
+        edge_id, source_id = target
+        if action == "edge":
+            select_on_canvas(self._flow, edge_id=edge_id)
+        elif action == "source":
+            select_on_canvas(self._flow, node_id=source_id)
+        elif action == "disconnect":
+            self.editor.disconnect_input(instance_id, name)
 
     def _incoming(self, instance_id: str) -> dict[str, tuple[str, tuple]]:
         return {
@@ -2378,37 +2372,6 @@ class Inspector(Viewer):
             for edge_id, mapping in self.editor._edge_id_map.items()
             if mapping[2] == instance_id
         }
-
-    def _inputs_section(self, instance_id: str, spec: ComponentSpec) -> list[Viewable]:
-        editor = self.editor
-        incoming = self._incoming(instance_id)
-        state = editor._dataflow_graph.get_state(instance_id)
-        literals = editor.input_values(instance_id)
-        connected = sum(1 for p in spec.inputs if p.name in incoming)
-        self._connected_caption = _caption(
-            f"{connected} of {len(spec.inputs)} connected",
-            margin=0,
-            sx={"whiteSpace": "nowrap", "flexShrink": 0},
-        )
-        objects: list[Viewable] = [
-            pn.FlexBox(
-                _heading("Inputs", margin=0, caps=True),
-                self._connected_caption,
-                align_items="center",
-                justify_content="space-between",
-                flex_wrap="nowrap",
-                # Right under the tabs when there are no settings above.
-                margin=(0 if self._no_settings else 16, 0, 8, 0),
-                sizing_mode="stretch_width",
-            )
-        ]
-        self._value_panes = {}
-        self._literal_captions = {}
-        for port in spec.inputs:
-            objects.append(
-                self._input_row(instance_id, port, incoming.get(port.name), state, literals)
-            )
-        return objects
 
     def _origin_text(self, mapping: tuple) -> str:
         editor = self.editor
@@ -2423,178 +2386,6 @@ class Inspector(Viewer):
         if transform:
             origin += f", with transform {transform}"
         return origin
-
-    def _input_row(self, instance_id, port, wired, state, literals) -> Viewable:
-        name = port_label(port)
-        title = text_typography(
-            name,
-            variant="body2",
-            margin=0,
-            sx={"fontWeight": 500, "fontSize": "0.78125rem", "flexShrink": 0},
-        )
-        if wired is None:
-            head_items: list[Viewable] = [title]
-            if not port.required:
-                head_items.append(
-                    _caption(
-                        "optional", margin=0, sx={"color": "text.secondary", "fontSize": "0.75rem"}
-                    )
-                )
-            if takes_literal(port):
-                literal = LiteralEditor(
-                    port,
-                    literals.get(port.name),
-                    port.name in literals,
-                    partial(self.editor.set_input_value, instance_id, port.name),
-                    choices=self._choices.get(instance_id, {}).get(port.name),
-                    style=_dense,
-                )
-                self._literal_editors[port.name] = literal
-                caption = _caption("")
-                self._literal_captions[port.name] = caption
-                self._literal_caption(port.name, port.name in literals, port)
-                head_items.extend([pn.layout.HSpacer(), literal.clear_button])
-                lines: list[Viewable] = [
-                    pn.FlexBox(
-                        *head_items,
-                        align_items="center",
-                        flex_wrap="nowrap",
-                        gap="6px",
-                        margin=0,
-                        sizing_mode="stretch_width",
-                    ),
-                    literal,
-                    caption,
-                ]
-            else:
-                lines = [
-                    pn.FlexBox(
-                        *head_items,
-                        align_items="center",
-                        flex_wrap="nowrap",
-                        gap="6px",
-                        margin=0,
-                        sizing_mode="stretch_width",
-                    ),
-                    _caption(
-                        "Required, not connected" if port.required else "Not connected",
-                        margin=(3, 0, 0, 0),
-                    ),
-                ]
-            return pmui.Paper(
-                *lines,
-                margin=(0, 0, 8, 0),
-                sizing_mode="stretch_width",
-                variant="outlined",
-                sx={"p": "7px 8px 7px 10px", "borderRadius": "6px", "boxShadow": "none"},
-                css_classes=["fd-input-row", f"fd-input-{port.name}"],
-            )
-
-        edge_id, mapping = wired
-        value_pane = pn.pane.HTML(
-            summarize_input_html(getattr(state, port.name, None), port.type),
-            margin=(3, 0, 0, 0),
-            sizing_mode="stretch_width",
-            stylesheets=[_INPUT_DATA_CSS],
-            css_classes=["fd-input-summary"],
-        )
-        self._value_panes[port.name] = value_pane
-        origin_text = self._origin_text(mapping)
-        origin = text_typography(
-            origin_text,
-            variant="caption",
-            margin=0,
-            sizing_mode="stretch_width",
-            sx={
-                "color": "text.secondary",
-                "fontSize": "0.75rem",
-                "overflow": "hidden",
-                "textOverflow": "ellipsis",
-                "whiteSpace": "nowrap",
-                "minWidth": 0,
-            },
-        )
-        edit = pmui.IconButton(
-            icon="edit",
-            icon_size="16px",
-            description="Inspect this connection",
-            size="small",
-            margin=0,
-            align="center",
-            sx={"p": "2px", "color": "text.secondary", "flexShrink": 0},
-        )
-        edit.on_click(lambda _event: select_on_canvas(self._flow, edge_id=edge_id))
-        top_items: list[Viewable] = [title]
-        top_items.extend([origin, edit])
-        lines = [
-            pmui.Row(
-                *top_items,
-                margin=0,
-                sizing_mode="stretch_width",
-                sx={"alignItems": "center", "flexWrap": "nowrap", "gap": "6px"},
-            ),
-            value_pane,
-        ]
-        if port.name in literals:
-            lines.append(self._ignored_literal(instance_id, port, literals[port.name]))
-        return pmui.Paper(
-            *lines,
-            margin=(0, 0, 8, 0),
-            sizing_mode="stretch_width",
-            variant="outlined",
-            sx={"p": "7px 8px 7px 10px", "borderRadius": "6px", "boxShadow": "none"},
-            css_classes=["fd-input-row", f"fd-input-{port.name}"],
-        )
-
-    def _ignored_literal(self, instance_id: str, port, value) -> Viewable:
-        """Show the value set on a connected input greyed out, with a way to use it instead."""
-        editor = self.editor
-        field = pmui.TextInput(
-            label="Value",
-            value=summarize_value(value),
-            disabled=True,
-            sizing_mode="stretch_width",
-            margin=(6, 0, 2, 0),
-        )
-        _dense(field)
-        disconnect = pmui.Button(
-            label="Disconnect to use",
-            icon="link_off",
-            variant="text",
-            size="small",
-            margin=0,
-            sx={"textTransform": "none", "flexShrink": 0},
-            css_classes=["fd-literal-disconnect"],
-        )
-
-        disconnect.on_click(lambda _event: editor.disconnect_input(instance_id, port.name))
-        hint = _caption("Ignored while connected", margin=0, sx={"color": "text.secondary"})
-        return pn.Column(
-            field,
-            pn.FlexBox(
-                hint,
-                disconnect,
-                align_items="center",
-                justify_content="space-between",
-                flex_wrap="nowrap",
-                margin=0,
-                sizing_mode="stretch_width",
-            ),
-            margin=0,
-            sizing_mode="stretch_width",
-            css_classes=["fd-literal-overridden"],
-        )
-
-    def _literal_caption(self, name: str, is_set: bool, port) -> None:
-        caption = self._literal_captions.get(name)
-        if caption is None:
-            return
-        if is_set:
-            caption.object = "Set here; a connection would replace it."
-        elif port.required:
-            caption.object = "Required: set a value or connect it."
-        else:
-            caption.object = "Not connected; set a value or connect it."
 
     # Data
 
