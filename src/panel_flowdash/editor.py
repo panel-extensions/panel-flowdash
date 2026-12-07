@@ -987,6 +987,23 @@ def dashboard_context() -> t.Mapping[str, t.Any]:
     return MappingProxyType(editor.context if editor is not None else {})
 
 
+@contextmanager
+def using_dashboard(editor: FlowDash | None):
+    """Make *editor* the :func:`current_dashboard` inside the block.
+
+    FlowDash does this itself while it creates a component and while one of
+    its outputs runs. Use it to call code written for those places from
+    elsewhere, e.g. a host's helper that reads :func:`dashboard_context`
+    from a thread of its own or from a test. Blocks nest, and each one
+    restores the editor that was current before it.
+    """
+    token = _INSTANTIATING.set(editor)
+    try:
+        yield editor
+    finally:
+        _INSTANTIATING.reset(token)
+
+
 class PlacementRefused(PermissionError, ValueError):
     """An imported dashboard adds components `refuse_placement` keeps this session from adding."""
 
@@ -1036,14 +1053,9 @@ def _creating(
         editor._track_subscriptions(instance_id, before, wiring)
 
 
-@contextmanager
-def _current(editor_ref: weakref.ref[FlowDash]):
+def _current(editor_ref: weakref.ref[FlowDash]) -> t.ContextManager:
     """Make `current_dashboard` return the editor while one of its components' outputs runs."""
-    token = _INSTANTIATING.set(editor_ref())
-    try:
-        yield
-    finally:
-        _INSTANTIATING.reset(token)
+    return using_dashboard(editor_ref())
 
 
 class _ViewRuns:

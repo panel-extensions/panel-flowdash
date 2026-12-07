@@ -240,7 +240,9 @@ editor = FlowDash([tables], context={"my_app.source": my_source})
 `dashboard_context()` works while a component is created and while one of its
 outputs runs. Code that runs in threads of its own, such as a thread pool, does not
 know which editor it serves, so take the view when the component is created and use
-that.
+that, or run the code inside `with using_dashboard(editor):`, which makes `editor`
+the one `current_dashboard()` and `dashboard_context()` return in the block, e.g. to
+call such a helper from a test.
 
 The editor copies the dict it is given, and each dict, list or set in it, so one
 editor replacing or adding an entry, e.g. `editor.context["lumen.sources"]["s1"] =
