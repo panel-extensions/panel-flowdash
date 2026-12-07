@@ -42,7 +42,7 @@ from panel.viewable import Children, Layoutable, Viewer
 from panel_agents import RunState
 from panel_tiles import TileGrid
 
-from panel_flowdash import auto_layout
+from panel_flowdash import auto_layout, freshness
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -407,6 +407,9 @@ _HEIGHT_SIZING = ("stretch_both", "stretch_height", "scale_both", "scale_height"
 
 # How many edges up a node's inputs the editor looks for the provenance of its numbers.
 _PROVENANCE_DEPTH = 64
+
+# How often a shown dashboard checks whether the data its views read went stale.
+_FRESHNESS_CHECK_MS = 60_000
 
 
 def _hidden_everywhere(instance_id: str, entries: dict, config: dict | None) -> bool:
@@ -1088,6 +1091,7 @@ def _dispose_on_session_end(editor_ref: weakref.ref[FlowDash], session_context):
     editor = editor_ref()
     if editor is not None:
         editor._stop_refresh_timer()
+        editor._stop_freshness_timer()
         editor._dispose_components()
 
 
@@ -1843,6 +1847,8 @@ class FlowDash(Viewer):
         self._tile_signatures: dict[str, tuple] | None = None
         # Called by `refresh_provenance` with the ids it refreshes, or None for all, e.g. the sidecar's chip.
         self._provenance_listeners: list[t.Callable[[set[str] | None], None]] = []
+        self._freshness_timer: t.Any = None
+        self._stale: dict[str, str] = {}
         # Whether Ask is open in view mode and in edit mode, and the mode last seen, see `_remember_ask`.
         self._view_ask = self._edit_ask = False
         self._ask_editing: bool | None = None
@@ -3321,8 +3327,12 @@ class FlowDash(Viewer):
         nearest upstream node's, following its inputs breadth first, each
         hook told the edges between it and this node (``via``), see
         :mod:`panel_flowdash.node_actions`. None when no node reports one.
+        A "Stale data" warning (see :mod:`panel_flowdash.freshness`) is no
+        such label; `provenance_warning` gives it.
         """
-        return next(self._provenances(instance_id), None)
+        return next(
+            ((p, n) for p, n in self._provenances(instance_id) if not freshness.is_stale(p)), None
+        )
 
     def provenance_warning(self, instance_id: str) -> Provenance | None:
         """Return the nearest warning about a node's numbers, which tiles, reports and exports show.
@@ -3332,7 +3342,9 @@ class FlowDash(Viewer):
         "Derived": a label says what the nearest source is, a warning holds
         for everything computed from the numbers it is about. The walk
         stops :data:`_PROVENANCE_DEPTH` (64) edges up, so a warning further
-        up than that is not found.
+        up than that is not found. Only the nearest warning is returned: a
+        "Stale data" warning at a nearer node hides another warning, e.g. a
+        row cap, further up.
         """
         return next((p for p, _ in self._provenances(instance_id) if p.warning), None)
 
@@ -3355,15 +3367,17 @@ class FlowDash(Viewer):
                 node = edge["target"]
             return path
 
+        source_policies = freshness.policies(self.project)
         frontier = [instance_id]
         for _depth in range(_PROVENANCE_DEPTH + 1):
             for node in frontier:
                 instance = self._component_instances.get(node)
-                if getattr(instance, PROVENANCE_HOOK, None) is None:
-                    continue
-                found = call_provenance_hook(instance, via(node))
-                if found is not None:
-                    yield found, node
+                if getattr(instance, PROVENANCE_HOOK, None) is not None:
+                    found = call_provenance_hook(instance, via(node))
+                    if found is not None:
+                        yield found, node
+                if source_policies and (stale := self._stale_data(instance, source_policies)):
+                    yield stale, node
             upstream = []
             for node in frontier:
                 for edge in inputs.get(node, ()):
@@ -3374,6 +3388,35 @@ class FlowDash(Viewer):
                 return
             frontier = upstream
 
+    def _stale_data(
+        self, instance: t.Any, source_policies: dict[str, freshness.FreshnessPolicy]
+    ) -> Provenance | None:
+        """Return the warning about the stale data *instance* reads, by its ``__flowdash_reads__``."""
+        checked = [
+            freshness.check(source, table, source_policies.get(source))
+            for source, table in freshness.call_reads_hook(instance)
+            if source in source_policies
+        ]
+        return freshness.stale_provenance(checked)
+
+    def stale_nodes(self) -> dict[str, str]:
+        """Return the ids of the nodes that read stale data, directly or upstream, with what is stale.
+
+        Each node's ``__flowdash_reads__`` is asked once, and what is stale
+        is passed to every node downstream of it.
+        """
+        source_policies = freshness.policies(self.project)
+        if not source_policies:
+            return {}
+        found: dict[str, list[str]] = {}
+        for iid, instance in list(self._component_instances.items()):
+            stale = self._stale_data(instance, source_policies)
+            if stale is None:
+                continue
+            for node in self._downstream([iid]):
+                found.setdefault(node, []).append(stale.detail)
+        return {iid: " ".join(sorted(details)) for iid, details in found.items()}
+
     def _provenance_notes(self, instance_id: str) -> tuple[Provenance | None, Provenance | None]:
         """Return the label a node's view shows now, if any, and the warning it shows, if any.
 
@@ -3381,11 +3424,14 @@ class FlowDash(Viewer):
         """
         label = warning = None
         for found, _node in self._provenances(instance_id):
-            if label is None:
+            if label is None and not freshness.is_stale(found):
                 label = found
-            if found.warning:
+            if warning is None and found.warning:
                 warning = found
+            if warning is not None and label is not None:
                 break
+        if label is not None and label.warning and label is not warning:
+            label = None
         if label is warning or not self._provenance_shown():
             label = None
         return label, warning
@@ -6203,6 +6249,54 @@ class FlowDash(Viewer):
             )
             self._refresh_ms = period_ms
             self._refresh_started = time.time()
+
+    @param.depends("dashboard", watch=True)
+    def _schedule_freshness_timer(self, *_events):
+        pn.state.onload(self._sync_freshness_timer)
+
+    def _sync_freshness_timer(self):
+        """Check now and then, while a dashboard is shown, whether the data its views read went stale.
+
+        Only while the project file sets a ``stale_after`` for some source,
+        see `panel_flowdash.freshness`; data goes stale as time passes,
+        with no edit to resync the tiles.
+        """
+        wanted = self.dashboard is not None and any(
+            p.stale_after for p in freshness.policies(self.project).values()
+        )
+        if wanted and self._freshness_timer is None:
+            self._stale = self.stale_nodes()
+            self._freshness_timer = pn.state.add_periodic_callback(
+                self.check_freshness, period=_FRESHNESS_CHECK_MS
+            )
+        elif not wanted:
+            self._stop_freshness_timer()
+
+    def _stop_freshness_timer(self):
+        if self._freshness_timer is not None:
+            self._freshness_timer.stop()
+            self._freshness_timer = None
+
+    def check_freshness(self) -> set[str]:
+        """Show or clear the "Stale data" warnings of the views whose data went stale or was refreshed.
+
+        The editor does this every minute while the project file sets a
+        ``stale_after``; call it after a refresh to show it at once.
+        Returns the ids of the nodes whose warning changed, or says how old
+        the data is now.
+        """
+        if not any(p.stale_after for p in freshness.policies(self.project).values()):
+            self._stop_freshness_timer()
+        stale = self.stale_nodes()
+        changed = {
+            iid
+            for iid in stale.keys() | self._stale.keys()
+            if stale.get(iid) != self._stale.get(iid)
+        }
+        self._stale = stale
+        if changed:
+            self.refresh_provenance(changed)
+        return changed
 
     def _stop_refresh_timer(self):
         if self._refresh_timer is not None:
