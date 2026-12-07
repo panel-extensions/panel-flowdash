@@ -679,13 +679,13 @@ class SchedulesAdmin(Viewer):
         if not self._allowed() or store is None:
             self._schedules = []
             self._alert.param.update(object="Only admins can manage schedules.", visible=True)
-            self._table.rows, self._history.rows = [], []
+            self._table.object, self._history.object = [], []
             return
         self._alert.visible = False
         self.report_options()
         self._schedules = store.all()
-        self._table.rows = [self._row(s) for s in self._schedules]
-        self._history.rows = [self._delivery_row(d) for d in store.history()[:HISTORY_SHOWN]]
+        self._table.object = [self._row(s) for s in self._schedules]
+        self._history.object = [self._delivery_row(d) for d in store.history()[:HISTORY_SHOWN]]
         names = [channel_label(c) for c in self.channel_names()]
         self._channels.object = (
             f"Channels: {', '.join(names)}" if names else "No channel set up yet"
@@ -837,7 +837,7 @@ class SchedulesAdmin(Viewer):
             self._alert.param.update(object=NOT_ADMIN, visible=True)
             return None
         self._sending.add(schedule_id)
-        self._table.rows = [self._row(s) for s in self._schedules]
+        self._table.object = [self._row(s) for s in self._schedules]
         try:
             record = await run_schedule(
                 self._app._schedule_context(), schedule, reason="manual", by=self.user

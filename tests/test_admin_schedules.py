@@ -69,7 +69,7 @@ def _schedule_entries(app, kind="schedule"):
 def test_the_dialog_adds_a_schedule_that_is_listed_and_logged(tmp_path):
     app = _app(tmp_path, [])
     section = _section(app)
-    assert section._table.rows == []
+    assert section._table.object == []
     assert "Capture" in section._channels.object
 
     dialog = section.dialog
@@ -85,7 +85,7 @@ def test_the_dialog_adds_a_schedule_that_is_listed_and_logged(tmp_path):
     assert saved is not None and not dialog._dialog.open
     assert saved.owner == app._identity.user and saved.title == "Weekly sales"
     assert saved.subscribers == ["alice@example.com", "group:sales"]
-    (row,) = section._table.rows
+    (row,) = section._table.object
     assert row["report"]["text"] == "Weekly sales"
     assert row["when"] == "Daily at 07:30 Europe/Berlin"
     assert row["next"]["value"] == saved.next_run
@@ -107,7 +107,7 @@ def test_the_dialog_says_why_a_schedule_is_refused(tmp_path):
     dialog._subscribers.value = "a@example.com"
     dialog._time.value = "7 am"
     assert dialog.save() is None and "HH:MM" in dialog._message.object
-    assert section._table.rows == []
+    assert section._table.object == []
 
 
 def test_an_owner_who_may_not_open_the_report_cannot_schedule_it(tmp_path):
@@ -133,13 +133,13 @@ def test_editing_pausing_and_deleting(tmp_path):
     section.dialog._threshold.value = 10
     edited = section.dialog.save()
     assert edited.id == schedule.id and edited.alert["threshold"] == 10.0
-    assert "alert when note.value above 10" in section._table.rows[0]["when"]
+    assert "alert when note.value above 10" in section._table.object[0]["when"]
 
     section._on_edit(schedule.id, "enabled", False)
-    row = section._table.rows[0]
+    row = section._table.object[0]
     assert row["enabled"]["value"] is False and row["next"]["text"] == "Paused"
     section._on_action(schedule.id, "delete")
-    assert section._table.rows == []
+    assert section._table.object == []
     actions = [e["action"] for e in _schedule_entries(app)]
     assert actions == ["added", "changed", "paused", "deleted"]
 
@@ -156,9 +156,9 @@ async def test_send_now_delivers_and_shows_it_in_the_history(tmp_path):
     assert record["status"] == "sent"
     (message,) = posts
     assert message.reason == "manual" and "Sales are **up**" in message.text
-    (row,) = section._history.rows
+    (row,) = section._history.object
     assert row["status"]["label"] == "Sent" and row["reason"]["text"] == "Sent now"
-    assert section._table.rows[0]["last"]["label"] == "Sent"
+    assert section._table.object[0]["last"]["label"] == "Sent"
     (logged,) = _schedule_entries(app, "delivery")
     assert logged["person"] == app._identity.user and logged["action"] == "manual"
 
