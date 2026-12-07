@@ -181,10 +181,11 @@ app = FlowDashApp(
 ```
 
 `DataflowGraph(specs, propagate_failures=True)` does the same for the engine on
-its own. A project served with `flowdash serve` sets `propagate_failures = True`
-in its `__init__.py`. The setting is read when the editor or graph is constructed. The
-failure is still logged once, where it happens, and the next successful value
-replaces it.
+its own. For a project served with `flowdash serve`, set `propagate_failures = True`
+in its `__init__.py` (see
+[`propagate_failures`](../reference/generated/app-parameters.md#propagate_failures)).
+The setting is read when the editor or graph is constructed. The failure is still
+logged once, where it happens, and the next successful value replaces it.
 
 A failure travels as a [`param.ReactiveError`](https://param.holoviz.org/user_guide/Reactive_Expressions.html)
 value, Param's own channel for this, carrying the original exception. What an
@@ -278,12 +279,21 @@ graph.remove_edge("filter_1", "filtered", "chart_1", "data")
 Removing an edge unsubscribes the watcher and resets the target port to its
 default value, or to the literal value set on it.
 
+```python
+graph.remove_node("filter_1")
+```
+
+Removing a node clears all connected edges automatically and detaches its
+state from everything it was bound to, so it keeps its last values but no
+longer receives new ones.
+
 ## Set a value on an unconnected input
 
 An input can hold a literal value instead of a connection, e.g. a fixed filter
 value or a KPI reference, so it needs no extra node. In the editor it is set in
 the inspector beside the input, or with `FlowDash.set_input_value`; dashboards
-store it under the node's `inputs`. On a graph:
+store it under the node's `inputs` (see
+[Nodes](../reference/dashboard-yaml.md#nodes)). On a graph:
 
 ```python
 graph.set_literal("kpi_1", "reference", 1200)
@@ -293,17 +303,10 @@ graph.clear_literal("kpi_1", "reference")
 A connection always wins: the literal applies while the input is unwired and
 again once its edge is removed. While connected, the inspector shows the value
 greyed out as *Ignored while connected*, with a **Disconnect to use** button
-that removes the input's connections so the value applies. Only values a dashboard file can hold are
-literals (numbers, text, booleans, lists and mappings, or a selector's
-options), checked against the input like a connected value.
-
-```python
-graph.remove_node("filter_1")
-```
-
-Removing a node clears all connected edges automatically and detaches its
-state from everything it was bound to, so it keeps its last values but no
-longer receives new ones.
+that removes the input's connections so the value applies. Only values a
+dashboard file can hold are literals (numbers, text, booleans, lists and
+mappings, or a selector's options), checked against the input like a connected
+value.
 
 ---
 

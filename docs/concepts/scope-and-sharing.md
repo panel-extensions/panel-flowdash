@@ -28,13 +28,13 @@ See [Ask on the homepage](../how-to/serve-project.md#ask-on-the-homepage) and
 ## Sharing levels: how much a model sees
 
 A **Model** node's *What the model sees* setting decides what of its inputs
-is sent with the request:
+is sent with the request.
 
-| Level | A table | A chart | Text | Any other value |
-|---|---|---|---|---|
-| Aggregates + 20-row sample | Row count, columns and types, aggregates and the first 20 rows | Its spec and its data as a table | In full | In full |
-| Schema only | Row count, columns and types | Its spec and its data's schema | In full | Nothing |
-| Nothing | Nothing | What kind of chart it is | Nothing | Nothing |
+*Aggregates + 20-row sample*, the default, sends a table's shape,
+per-column aggregates and its first 20 rows; *Schema only* sends its
+row count, columns and types; *Nothing* sends none of it. What each level sends for
+tables, charts, text and other values is listed under
+[Sharing levels](../trust/data-handling.md#sharing-levels).
 
 A chart's spec is always sent without its data values. Before a table is
 sent, a host can mask it, for example to drop personal data; FlowDash does
