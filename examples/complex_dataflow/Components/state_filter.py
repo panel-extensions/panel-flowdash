@@ -6,7 +6,7 @@ import panel_material_ui as pmui
 import param
 
 from panel_flowdash import register
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui import escape_markdown
 
 
 @register(component=True, sidebar=True, title="State Filter", icon="filter_alt")

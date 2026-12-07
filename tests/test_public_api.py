@@ -1,6 +1,8 @@
 """The public API hosts such as Lumen use in place of panel-flowdash's private names."""
 
+import ast
 import importlib
+import importlib.util
 import re
 import subprocess
 import sys
@@ -643,6 +645,39 @@ def test_names_with_options_and_a_none_that_means_all(choices_file):
     assert load_project(choices_file).get("access") == {}
 
 
+class _AdminApp:
+    groups = GROUPS
+
+    def _still_admin(self):
+        return True
+
+
+def test_names_with_options_from_the_app_keep_them_after_save_and_reset(choices_file):
+    from panel_flowdash.admin import Group, Setting, SettingsForm, current_app, using_app
+
+    calls = []
+
+    def options():
+        app = current_app()
+        calls.append(app)
+        return dict(app.groups) if app is not None else {}
+
+    setting = Setting("groups", "Who", kind="names", default=[], options=options)
+    with using_app(_AdminApp()):
+        form = SettingsForm(load_project(choices_file), "access", [Group("Access", [setting])])
+    widget = form.widget("groups")
+    assert widget.options == GROUPS
+    widget.value = ["sales", "finance", "analysts"]
+    assert form.changes() == {"groups": ["analysts", "finance", "sales"]}
+    assert form.save()
+    assert widget.options == GROUPS
+    widget.value = ["sales"]
+    form.reset()
+    assert widget.options == GROUPS
+    assert widget.value == ["analysts", "finance", "sales"]
+    assert len(calls) == 1 and calls[0] is not None
+
+
 def test_names_without_options_still_take_typed_names(choices_file):
     from panel_flowdash.admin import Group, Setting, SettingsForm
 
@@ -668,11 +703,60 @@ def _documented_modules():
     )
 
 
+def _needs_missing_extra(module, name):
+    """Return whether *name* of *module* needs the agent extra and it is not installed."""
+    if module != "panel_flowdash.agent" or importlib.util.find_spec("pydantic_ai") is not None:
+        return False
+    from panel_flowdash.agent import _AGENT_NAMES
+
+    return name in _AGENT_NAMES
+
+
+def _defined_names(module):
+    """Return the names the source of *module* defines at the top level without a leading underscore."""
+    tree = ast.parse(Path(importlib.util.find_spec(module).origin).read_text(encoding="utf-8"))
+    names = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            names.append(node.name)
+        elif isinstance(node, ast.Assign):
+            names.extend(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+    return [name for name in dict.fromkeys(names) if not name.startswith("_")]
+
+
 @pytest.mark.parametrize("module", _documented_modules())
 def test_every_exported_name_of_a_documented_module_resolves(module):
     mod = importlib.import_module(module)
     for name in getattr(mod, "__all__", []):
+        if _needs_missing_extra(module, name):
+            continue
         assert getattr(mod, name) is not None, f"{module}.{name}"
+
+
+@pytest.mark.parametrize("module", _documented_modules())
+def test_a_documented_module_without_all_exposes_what_it_defines(module):
+    mod = importlib.import_module(module)
+    if hasattr(mod, "__all__"):
+        pytest.skip("lists its public names in __all__")
+    names = _defined_names(module)
+    assert names, module
+    for name in names:
+        assert hasattr(mod, name), f"{module}.{name}"
+
+
+def test_the_docs_and_examples_import_only_public_names():
+    root = Path(__file__).parent.parent
+    private = re.compile(r"from panel_flowdash\.(admin|agent|ui|export|command)\.\w+ import")
+    files = [*(root / "docs").rglob("*.md"), *(root / "examples").rglob("*.py")]
+    found = [
+        f"{path.relative_to(root)}: {match.group(0)}"
+        for path in files
+        if "generated" not in path.parts
+        for match in private.finditer(path.read_text(encoding="utf-8"))
+    ]
+    assert not found
 
 
 @pytest.mark.parametrize("package", PACKAGES)
@@ -720,6 +804,10 @@ def test_each_package_says_what_it_exports(package):
                 "escape_markdown",
                 "icon_only_below",
                 "preview_kinds",
+                "register_formatter",
+                "used_by_icons",
+                "what_breaks_markup",
+                "what_breaks_pane",
             ],
         ),
         ("panel_flowdash.secret_store", ["INSTALL_HINT", "check_secret"]),
@@ -729,7 +817,9 @@ def test_each_package_says_what_it_exports(package):
 def test_what_hosts_use_is_exported(module, names):
     mod = importlib.import_module(module)
     for name in names:
-        assert name in mod.__all__ and getattr(mod, name) is not None, name
+        assert name in mod.__all__, name
+        if not _needs_missing_extra(module, name):
+            assert getattr(mod, name) is not None, name
 
 
 def test_the_ui_names_resolve_when_ui_is_imported_first():

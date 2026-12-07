@@ -10,7 +10,9 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from panel_flowdash.ui.code_field import register_formatter
     from panel_flowdash.ui.dashboard_bar import ICON_ONLY_WHEN_COMPACT, icon_only_below
+    from panel_flowdash.ui.lineage import used_by_icons, what_breaks_markup, what_breaks_pane
     from panel_flowdash.ui.node_preview import (
         PREVIEW_KIND_KEY,
         PreviewCaller,
@@ -32,6 +34,10 @@ _NAMES = {
     "preview_context": "node_preview",
     "preview_kinds": "node_preview",
     "preview_off_loop": "node_preview",
+    "register_formatter": "code_field",
+    "used_by_icons": "lineage",
+    "what_breaks_markup": "lineage",
+    "what_breaks_pane": "lineage",
 }
 
 
@@ -57,4 +63,8 @@ __all__ = [
     "preview_context",
     "preview_kinds",
     "preview_off_loop",
+    "register_formatter",
+    "used_by_icons",
+    "what_breaks_markup",
+    "what_breaks_pane",
 ]

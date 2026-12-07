@@ -90,16 +90,17 @@ store=app.store)` splits the uses into those the person may see by name and
 a count of the rest.
 
 To show the same "what breaks" list before your own delete or rename, for a
-table, say, use the helpers in `panel_flowdash.ui.lineage`:
+table, say, use the helpers in `panel_flowdash.ui`:
 
 ```python
-from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
+from panel_flowdash.ui import what_breaks_markup, what_breaks_pane
 
 pane = what_breaks_pane()  # put it in your confirmation dialog
 uses, hidden = app.lineage.used_by_table(source, table).visible_to(
     app.identity, store=app.store
 )
-show(pane, what_breaks_markup(uses, hidden, "These dashboards will no longer find it."))
+markup = what_breaks_markup(uses, hidden, "These dashboards will no longer find it.")
+pane.param.update(object=markup, visible=bool(markup))
 ```
 
 `used_by_icons(uses, hidden)` gives the cell a `DataTable` `icons` column

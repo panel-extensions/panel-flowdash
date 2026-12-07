@@ -3,7 +3,7 @@
 import panel as pn
 
 from panel_flowdash import register
-from panel_flowdash.ui.text import escape_markdown
+from panel_flowdash.ui import escape_markdown
 
 
 @register(

@@ -512,7 +512,7 @@ class DashboardOps:
         return self._instance(name)
 
     def tile_item(self, instance_id: str) -> dict:
-        """Return the editor's tile item of the node *instance_id*, e.g. for `ui.tile_layout.area_of`."""
+        """Return the editor's tile item of the node *instance_id*; `tile` gives where it is placed."""
         return self._item(instance_id)
 
     def tile(self, name: str) -> TilePlacement | None:

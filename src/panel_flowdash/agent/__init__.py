@@ -10,6 +10,7 @@ FlowDash always installs. The agent itself (`create_agent`, `FlowDashDeps`,
 
 from typing import TYPE_CHECKING
 
+from panel_flowdash.agent.models import parse_models
 from panel_flowdash.agent.ops import (
     DashboardOps,
     NotApplied,
@@ -53,7 +54,6 @@ if TYPE_CHECKING:
         build_mcp_toolsets,
         mcp_approval_rules,
     )
-    from panel_flowdash.agent.models import parse_models
     from panel_flowdash.agent.tools import (
         LAYOUT_TOOLS,
         REPORT_TOOLS,
@@ -86,17 +86,12 @@ _AGENT_NAMES = {
     "register_tool_labels": "chrome",
 }
 
-# Names imported on first use that need no extra.
-_LAZY_NAMES = {"parse_models": "models"}
-
 
 def __getattr__(name):
     import importlib
 
     if name == "palette_actions":
         return importlib.import_module(f"{__name__}.actions").palette_actions
-    if name in _LAZY_NAMES:
-        return getattr(importlib.import_module(f"{__name__}.{_LAZY_NAMES[name]}"), name)
     module = _AGENT_NAMES.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

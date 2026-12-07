@@ -366,7 +366,7 @@ language, or give a single field its own with `"formatter"`:
 ```python
 import sqlglot
 
-from panel_flowdash.ui.code_field import register_formatter
+from panel_flowdash.ui import register_formatter
 
 
 def format_sql(sql: str) -> str:
