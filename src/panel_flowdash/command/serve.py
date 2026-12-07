@@ -21,10 +21,17 @@ from panel.io.server import DocHandler, WSHandler
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import allow_adding_admins, show_admin_link
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, FlowDashApp
-from panel_flowdash.asset_store import DEFAULT_DB_NAME, LEGACY_DB_NAME, AssetStore, BaseAssetStore
+from panel_flowdash.asset_store import (
+    DEFAULT_DB_NAME,
+    LEGACY_DB_NAME,
+    AssetStore,
+    AssetStoreError,
+    BaseAssetStore,
+)
 from panel_flowdash.auth import AuthConfig, make_authorize_callback
 from panel_flowdash.component_library import ComponentLibraryError
-from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project
+from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
+from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
 
 log = logging.getLogger(__name__)
@@ -55,6 +62,7 @@ PROJECT_OPTIONS = (
     "configure_layout",
     "controls_position",
     "data_chips",
+    "database_url",
     "editor_class",
     "editor_options",
     "header_layout",
@@ -159,15 +167,30 @@ def _admin_groups(current) -> frozenset[str]:
         return frozenset()
 
 
-def _resolve_store(init_mod, project_dir: Path, db_path: str | None) -> tuple[BaseAssetStore, str]:
+def _resolve_store(
+    init_mod,
+    project_dir: Path,
+    db_path: str | None,
+    database: DatabaseConfig | None = None,
+) -> tuple[BaseAssetStore, str]:
     """Return the project's dashboard store and a description for the log.
 
     A project ``__init__.py`` selects the backend by defining ``store``;
-    otherwise a SQLite database is used, at *db_path* if given. A project
-    folder holding a database from before dashboards became assets keeps it
-    until 0.2.0.
+    otherwise the *database* is used if one is configured, else a SQLite
+    database, at *db_path* if given. A project folder holding a database
+    from before dashboards became assets keeps it until 0.2.0.
     """
     store = getattr(init_mod, "store", None)
+    if store is None and database is not None:
+        if db_path:
+            print(  # noqa: T201
+                "ERROR: --db-path conflicts with the database the project is configured "
+                f"to use ({DATABASE_ENV}, `database_url` or the project file's `database`).",
+                file=sys.stderr,
+            )
+            raise SystemExit(1)
+        store = stores(database)[0]
+        return store, f"database {store.db}"
     if store is None:
         legacy = project_dir / LEGACY_DB_NAME
         default = project_dir / DEFAULT_DB_NAME
@@ -464,7 +487,19 @@ class Serve(_PanelServe):
             project_dir,
         )
 
-        store, store_description = _resolve_store(init_mod, project_dir, args.db_path)
+        try:
+            project = (
+                load_project(project_file, lazy=True)
+                if project_file is not None and project_file.is_file()
+                else None
+            )
+            database = database_config(options.get("database_url"), project)
+            store, store_description = _resolve_store(
+                init_mod, project_dir, args.db_path, database
+            )
+        except (ImportError, ProjectError, ValueError, AssetStoreError) as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)  # noqa: T201
+            raise SystemExit(1) from None
 
         # Install the HTTP-boundary authorization callback for page routes.
         # SPA and dashboard routes are gated in-app by FlowDashApp.

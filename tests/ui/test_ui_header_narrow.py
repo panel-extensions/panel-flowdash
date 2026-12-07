@@ -13,8 +13,9 @@ from pydantic_ai import Agent
 
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.dashboard_bar import SETTINGS_MENU_BREAKPOINT
+from panel_flowdash.ui.dashboard_bar import SETTINGS_MENU_BREAKPOINT, VIEW_MENU_BREAKPOINT
 
 from ..test_agent_tools import scripted
 from .test_ui_header_layout import EDIT_ACTIONS, TOP_BAR, VIEW_ACTIONS
@@ -68,8 +69,17 @@ def _agent():
     return Agent(scripted(), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
 
 
-def _serve(page, width, edit):
+def _described_store():
+    """The long-titled dashboard with a description, so the title shares its room with the info button."""
     store, dash = _store()
+    model = store.load_asset(resolve_identity().user, dash)
+    model.settings = {"description": "Wind capacity commissioned across Texas."}
+    store.save_asset(model)
+    return store, dash
+
+
+def _serve(page, width, edit):
+    store, dash = _described_store()
     page.set_viewport_size({"width": width, "height": 900})
 
     def factory():
@@ -84,6 +94,10 @@ def _serve(page, width, edit):
     serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
     # With an assistant, edit mode has Ask too, which opens it.
     names = [*([*EDIT_ACTIONS, "Ask"] if edit else VIEW_ACTIONS), *TOP_BAR]
+    if not edit:
+        names.append("About this dashboard")
+        if width >= VIEW_MENU_BREAKPOINT:
+            names += ["Comments", "Full screen"]
     if width < SETTINGS_MENU_BREAKPOINT:
         # Settings is in the overflow menu, so the title keeps its room.
         names = [name for name in names if name != "Settings"]
@@ -109,6 +123,19 @@ def test_top_bar_items_never_overlap(page, width, edit):
         assert before["right"] <= after["left"] + 1, f"{before['name']} overlaps {after['name']}"
     for name in names:
         assert _button(page, name).evaluate(_HITS_ITSELF), f"{name} is covered"
+
+
+@pytest.mark.parametrize("width", [640, 799])
+def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(page, width):
+    _serve(page, width, False)
+
+    for name in ("Comments", "Full screen"):
+        expect(_button(page, name)).to_be_hidden()
+    _button(page, "More actions").click()
+    for name in ("Comments", "Full screen"):
+        expect(page.get_by_role("menuitem", name=name)).to_be_visible()
+    page.get_by_role("menuitem", name="Comments").click()
+    expect(page.locator(".fd-comments-panel")).to_be_visible()
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])

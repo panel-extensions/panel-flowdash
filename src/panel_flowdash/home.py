@@ -258,27 +258,29 @@ def set_chat_scope(dashboard: AssetModel, chips: t.Iterable[DataChip]) -> None:
     dashboard.settings = settings
 
 
-def note_on_chat(editor: FlowDash, key: str, value: t.Any) -> None:
+def note_on_chat(editor: FlowDash, key: str, value: t.Any) -> bool:
     """Set *key* of the settings of the chat open in *editor* to *value*, and store it at once.
 
     Only that key of the stored chat changes, and the open chat keeps the
     stored revision, so saving it later neither conflicts nor drops the key.
+    Returns False when the store refused the save (it is logged).
     """
     current = editor.dashboard
     current.settings = {**(current.settings or {}), key: value}
     store = editor.store
     stored = store._load_any(current.asset_id) if store is not None else None
     if stored is None:
-        return
+        return True
     revision = stored.revision
     stored.settings = {**(stored.settings or {}), key: value}
     try:
         store.save_asset(stored)
     except Exception:
         logger.exception("Could not store %s on chat %s", key, current.asset_id)
-        return
+        return False
     if current.revision == revision:
         current.revision = stored.revision
+    return True
 
 
 def scope_instructions(chips: t.Sequence[DataChip]) -> str:

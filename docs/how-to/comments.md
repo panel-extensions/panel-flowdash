@@ -11,7 +11,8 @@ resolved and reopened.
 In view mode the dashboard bar has a **Comments** button with the
 number of open threads. It opens a side drawer listing them, newest first, with
 what each is on ("On Revenue by month"). The composer at the bottom posts a
-comment on the dashboard.
+comment on the dashboard. In a window narrower than 800 px, **Comments** is in
+the bar's **More actions** menu instead.
 
 To comment on a tile, choose **Comment** in the tile's ⋮ menu. The drawer then
 lists only that tile's threads and new comments go there; **Show all** lists
@@ -71,8 +72,9 @@ change to **Viewers can comment**, is a `"comment"` entry in the
 comment and thread ids, the tile or answer it is on and whom it mentions. The
 log never holds a comment's text.
 
-FlowDash sends no email or chat messages itself. Set `comment_hook` to be told
-of each change and send your own:
+FlowDash sends no email or chat messages itself. Set
+[`comment_hook`](../reference/generated/app-parameters.md#comment_hook) to be
+told of each change and send your own:
 
 ```python
 import threading
