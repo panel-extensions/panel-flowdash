@@ -461,10 +461,19 @@ class ExploreFeed(Viewer):
         )
         editor.param.watch(self._on_dashboard, "dashboard")
         editor.param.watch(self._on_surface, "surface")
+        if "can_comment" in editor.param:
+            editor.param.watch(self._on_comments_offered, ["can_comment", "on_comments"])
         # The editor rebuilds its workspace when its mode changes, dropping the slot below the tiles.
         area = getattr(editor, "_workspace_area", None)
         if area is not None:
             area.param.watch(lambda _event: self._place_slot(), "objects")
+
+    def _may_comment(self) -> bool:
+        return self.editor.on_comments is not None and self.editor.can_comment
+
+    def _on_comments_offered(self, *_events):
+        for card in list(self._cards.values()):
+            card.refresh()
 
     def _on_dashboard(self, *_events):
         self._first = None
@@ -1330,6 +1339,15 @@ class ExploreFeed(Viewer):
             add=partial(self._add_answer, answer) if may_add else None,
             refine=partial(self.refine, run_id, node) if self.runner is not None else None,
             feedback=feedback,
+            comment=(
+                partial(
+                    self.editor.open_comments,
+                    {"kind": "answer", "id": f"{run_id}:{node}", "label": title},
+                )
+                if "on_comments" in self.editor.param
+                else None
+            ),
+            may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
             labels=self.column_labels,

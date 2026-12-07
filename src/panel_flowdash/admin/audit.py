@@ -210,6 +210,9 @@ class AuditAdmin(Viewer):
         trail = self._app._audit_trail()
         if trail.path is not None:
             return f"Kept in {trail.path}."
+        database = getattr(trail, "database", None)
+        if database is not None:
+            return f"Kept in the database {database}."
         if trail.sink is not None:
             return "Sent to the app's audit sink; this lists the entries since the server started."
         return "Kept in memory until the server stops: the app has no project directory."

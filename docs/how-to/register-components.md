@@ -25,35 +25,23 @@ def app(config):
     ...
 ```
 
-### Parameters
+`page=True` (the default) serves the module as a routable page and
+`component=True` offers it in the editor's palette as a node. Every argument,
+with its type and default, is listed in the [`register` reference](../reference/generated/register.md).
+The guides for the arguments you are most likely to set:
 
-| Parameter | Type | Default | Description |
-|-----------|------|---------|-------------|
-| `page` | `bool` | `True` | Register as a routable page. |
-| `component` | `bool` | `False` | Register as a dataflow component (tile). |
-| `sidebar` | `bool` | `False` | Render this component's view in the controls bar above the tiles instead of in the tile grid. See [Layout & sizing](layout-and-sizing.md). |
-| `title` | `str` | Module name | Human-readable display title. |
-| `icon` | `str` | `None` | [Material icon](https://fonts.google.com/icons?icon.set=Material+Icons) name shown in the component palette, e.g. `"filter_alt"`. |
-| `description` | `str` | `None` | Short description shown in tooltips and matched by the palette search. |
-| `summary` | `str` | `None` | A sentence the agent's component catalogue lists in place of the description; `list_components` still returns the description. See [Enable the agent](enable-the-agent.md). |
-| `tags` | `list[str]` | `[]` | Keywords matched by the palette search. A `source`, `transform`, `view` or `widget` tag also picks the palette group. See [The component palette](#the-component-palette). |
-| `provides` | `list` | `[]` | Output port declarations. See [Define ports](define-ports.md). |
-| `requires` | `list` | `[]` | Input port declarations. See [Define ports](define-ports.md). |
-| `placeholder` | `str` | `None` | Message a tile shows while a blocking input is unset, leading the "This tile needs ..." text. See [Define ports](define-ports.md#required-inputs). |
-| `default_size` | `dict` | `None` | Size of a new tile in pixels, e.g. `{"width": 600, "height": 400}`. See [Layout & sizing](layout-and-sizing.md#tile-sizing-hints). |
-| `min_size` | `dict` | `None` | Smallest size a tile can be resized to, in pixels. |
-| `max_size` | `dict` | `None` | Largest size a tile can be resized to, in pixels. |
-| `framed` | `bool \| None` | `None` | Whether the tile is drawn as a card in view mode. `None` follows the dashboard's `tile_cards` setting. See [Layout & sizing](layout-and-sizing.md#tile-frames). |
-| `singleton` | `bool` | `False` | Only allow one instance on a dashboard. |
-| `config_schema` | `type \| dict` | `None` | Design-time configuration definition: a `param.Parameterized` subclass, a Pydantic model, or a JSON-Schema-like dict. See [Configure nodes](configure-nodes.md). |
-| `config` | `list[str]` | `[]` | For Viewer components, names the params that are design-time configuration rather than input ports. See [Configure nodes](configure-nodes.md). |
-| `config_editor` | `callable` | `None` | Custom editor callable for the node's configuration form. See [Configure nodes](configure-nodes.md). |
-| `check_config` | `callable` | `None` | Checks a node's config, with its live inputs, before it is applied and again when the node is rewired. Returns problems that refuse the config, or a `CheckWarning(message)` for one it could not verify, which is applied and shown with the warning. See [Configure nodes](configure-nodes.md#4-check-a-config-with-check_config). |
-| `config_choices` | `callable` | `None` | Returns the values each config field may take, `{field: choices}`, offered in a dropdown. See [Configure nodes](configure-nodes.md#5-offer-choices-for-a-field). |
-| `config_completions` | `callable` | `None` | Returns the words each code field completes while typing, `{field: words}`. Without it a code field completes the columns of the node's tabular inputs. See [Configure nodes](configure-nodes.md#6-edit-code-sql-or-markdown-in-a-code-editor). |
-| `palette_presets` | `callable` | `None` | Returns further palette entries that place the component with a config filled in, from the editor's `context`. See [Preset entries](#preset-entries). |
-| `aliases` | `list[str]` | `[]` | Ids the component was registered under before. See [Renaming components and ports](#renaming-components-and-ports). |
-| `port_aliases` | `dict[str, str]` | `{}` | Former port or config names mapped to the current ones. See [Renaming components and ports](#renaming-components-and-ports). |
+- `provides`, `requires` and `placeholder`: [Define Ports](define-ports.md)
+- `config_schema`, `config`, `config_editor`, `check_config`, `config_choices`
+  and `config_completions`: [Configure Nodes](configure-nodes.md)
+- `default_size`, `min_size`, `max_size`, `framed` and `sidebar`:
+  [Layout & sizing](layout-and-sizing.md)
+- `tags`, `icon`, `description` and `palette_presets`:
+  [The component palette](#the-component-palette)
+- `summary`: [Enable the agent](enable-the-agent.md)
+- `handles_failures`: [Carry failures downstream](wire-dataflow.md#carry-failures-downstream)
+- `allow_users`, `allow_groups`, `deny_users`, `deny_groups` and `authorize`:
+  [Restricting pages](manage-permissions.md#restricting-pages)
+- `aliases` and `port_aliases`: [Renaming components and ports](#renaming-components-and-ports)
 
 ### Registering classes built by a factory
 
@@ -166,9 +154,13 @@ imported, which the app does when a dashboard is opened for editing.
 
 ### Built-in widgets and views
 
-Every editor offers these components under the `Widgets/` id prefix, beside
-the text views under `Text/`, unless `include_builtin_components=False`. Inputs are optional: a control uses its
-configured options or bounds until something is wired to them.
+Unless `include_builtin_components=False`, every editor offers built-in
+components beside the project's: the controls and views below under the
+`Widgets/` id prefix, the text views under `Text/`, the
+[Filter by selection](link-selections.md) node, the [Model and gate
+nodes](model-nodes.md) under `Models/` and the [Tool node](tool-nodes.md).
+The inputs of the widgets are optional: a control uses its configured options
+or bounds until something is wired to them.
 
 | Component | Inputs | Output | Notes |
 |-----------|--------|--------|-------|
@@ -250,13 +242,9 @@ class StockFilter(pn.viewable.Viewer):
         )
 ```
 
-In this example:
-
-- **Inputs**: `ticker` (String), `start_date` (Date) are discovered from params
-- **Outputs**: `filtered_data` (DataFrame) is discovered from `@param.output`
-
-Base Parameterized and Viewable params (`name`, `loading`, etc.) are excluded
-automatically.
+Here `ticker` and `start_date` become inputs and `filtered_data` an output;
+base params such as `name` and `loading` are left out. See
+[Automatic introspection from Viewer classes](define-ports.md#automatic-introspection-from-viewer-classes).
 
 A `Viewable`, such as a `JSComponent` or a subclass of a Panel pane or widget,
 is its own view. The params it declares itself are its inputs, as on a Viewer;
@@ -275,9 +263,7 @@ class Gauge(JSComponent):
 
 Redeclare an inherited param on your class to make it an input.
 
-A Parameter can also be an output. Mark it with
-`metadata={"flowdash": {"output": True}}` and it is published as an output port
-instead of listed as an input. See
+A Parameter can also be an output, see
 [Outputs from Parameters](define-ports.md#outputs-from-parameters).
 
 ### Async outputs
@@ -377,8 +363,8 @@ class Note(pn.viewable.Viewer):
         return pn.pane.Markdown(self.param.text)
 ```
 
-The hook takes no arguments and is called on the live component instance. It
-returns one of:
+The hook is called on the live component instance, with an `output` keyword
+naming the port to preview if it accepts one. It returns one of:
 
 - `None` or a blank string, to keep the default preview of the component's ports.
 - A `str`, shown on the card as plain text, up to three lines, and in the
@@ -392,7 +378,10 @@ returns one of:
 The preview is refreshed when the component's ports or any of its parameters
 change. Several changes in quick succession, such as a slider being dragged,
 lead to one call shortly after the first, and the hook is not called at all
-while previews are off. Keep it cheap and free of side effects. If it raises,
+while previews are off. Keep it cheap and free of side effects. Inside the
+hook, `panel_flowdash.preview_context()` says who asks (`"card"`, `"popout"`,
+`"inspector"` or `"code_panel"`) and `preview_off_loop()` is True when it runs
+on FlowDash's preview worker thread, where a short query may block. If it raises,
 the error is logged and the default preview is shown. Function components
 have no instance and so no hook.
 
@@ -420,7 +409,7 @@ logged and nothing is shown.
 
 ### Exporting a component in a report
 
-**Export...** in the Report view writes the report as HTML, PDF, Word, Markdown or a
+**Export** in the Report view writes the report as HTML, PDF, Word, Markdown or a
 Jupyter notebook, with each node as it is now. Without help a node is read from the
 panes its tile shows: Vega and Vega-Lite charts become images (through
 `vl-convert-python`), tables and DataFrames their first 50 rows, Markdown and text
@@ -449,10 +438,10 @@ takes a DataFrame's first `ctx.max_rows` rows; `ctx.format` names the format bei
 written. Write values as text yourself: the export never writes an object's `repr`,
 and a hook that raises is left out with a note, its message never shown.
 
-A hook that draws its own image is told how big the node's block is in the format being
-written: `ctx.width` and `ctx.height` in CSS pixels (96 to an inch), the same in inches as
-`ctx.width_in` and `ctx.height_in`, and the resolution to draw at as `ctx.dpi`. Size a
-figure from them, so it fills the block and its text is drawn at the size it is read at:
+A hook that draws its own image sizes it from the node's block in the format being
+written, `ctx.width_in`, `ctx.height_in` and `ctx.dpi` (see
+[`ExportContext`](../reference/generated/hooks.md#exportcontext)), so it fills the block
+and its text is drawn at the size it is read at:
 
 ```python
 import io
@@ -772,27 +761,13 @@ scan can see it before the module is imported.
 
 ## Project directory layout
 
-FlowDash scans one level of subdirectories as "sections":
-
-```
-my_project/
-    Section_A/
-        __init__.py
-        component1.py    # exports `app`
-        component2.py
-    Section_B/
-        page1.py
-```
-
-Rules:
-
-- Directories starting with `.` or `_` are skipped.
-- Files starting with `_` are skipped.
-- Each module must export an `app` attribute.
-- The `app_id` is `"Section/module_name"` (e.g. `"Section_A/component1"`).
-- Modules are imported as `Section.module_name`, or as
-  `package.Section.module_name` when the project is served as an importable
-  package (see [Serving a package](serve-project.md#serving-a-package)).
+`flowdash serve` scans one level of subdirectories of the project as
+sections and imports each module there that exports an `app` decorated with
+`@register`; files and directories starting with `.` or `_` are skipped. A
+module's id, which saved dashboards store, is `"<Section>/<module_name>"`,
+e.g. `"Views/kpi"`. See
+[Project structure requirements](serve-project.md#project-structure-requirements)
+and [Serving a package](serve-project.md#serving-a-package).
 
 ---
 

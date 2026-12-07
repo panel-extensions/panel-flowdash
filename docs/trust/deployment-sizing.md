@@ -9,28 +9,25 @@ are in [Deploy for Many Users](../how-to/deploy-for-many-users.md).
 
 ## Users per process
 
-<!-- TODO(LD2, T463): replace the numbers in this section with the rerun of
-the load test against current main, and keep them in step with
-how-to/deploy-for-many-users.md#how-many-processes. -->
-
 In a load test of the `energy_transition` example, with people opening a
 dashboard, changing filters, opening the report and asking a question
 answered by a scripted model:
 
-| Active users | Processes | First render p50 | Filter change p50 / p95 | CPU |
-|---|---|---|---|---|
-| 5 | 1 | 5.2 s | 0.85 s / 1.6 s | 72% of a core |
-| 10 | 1 | 8.5 s | 1.2 s / 6.1 s | 89% |
-| 25 | 1 | 18.9 s | 3.3 s / 17.7 s | 91% |
-| 25 | 3 | 9.1 s | 1.7 s / 4.9 s | 228% |
+| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
+|---|---|---|---|---|---|
+| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
+| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
+| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
+| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
+
+CPU is the mean over the run.
 
 Plan on **one process per 5 to 8 active users**, and at most one process
 per CPU core. "Active" means clicking, filtering or asking at the same time,
 not everyone with a tab open. Components that do heavy work on the event
-loop lower that number, so measure your own project; the full table, the
-method and a harness are in
-[How many processes](../how-to/deploy-for-many-users.md#how-many-processes)
-and [Load-test your project](../how-to/deploy-for-many-users.md#load-test-your-project).
+loop lower that number, so measure your own project; the method and a
+harness are in
+[Load-test your project](../how-to/deploy-for-many-users.md#load-test-your-project).
 
 Model latency is not in these numbers: the Ask turn used a model that held
 2 seconds per request. A real model adds its own time, but waiting for it
@@ -65,12 +62,13 @@ process after changing them.
 
 SQLite, the spend ledger and the audit log rely on one machine's file
 locks, so `assets.db`, `.flowdash/usage.json` and `.flowdash/audit.jsonl`
-must not be shared between machines or put on a network share. FlowDash has
-no server-database store yet. Spreading a project over several machines
-means implementing `BaseAssetStore` on a shared database (see
-[Persist Dashboards](../how-to/persist-dashboards.md)), and accepting that
-spend limits and the audit log then count per host, unless the audit log
-goes to one place through `audit_sink`.
+must not be shared between machines or put on a network share. Give every
+host the same database URL instead (`FLOWDASH_DATABASE_URL`, the project
+file's `database` section or `FlowDashApp(database_url=...)`), and the
+assets, the spend ledger and the audit log all live in that database, e.g.
+PostgreSQL or MySQL through SQLAlchemy, so spend limits and the audit log
+count every host's requests (see
+[One host or several](../how-to/deploy-for-many-users.md#one-host-or-several)).
 
 ## A starting point
 
@@ -78,7 +76,7 @@ goes to one place through `audit_sink`.
 |---|---|
 | Up to about 5 | One process |
 | Up to about 30 | One host, 4 to 6 processes behind a sticky-session proxy, a core each |
-| More | A larger host with more processes, or several hosts with a shared-database store you provide |
+| More | A larger host with more processes, or several hosts sharing one database server |
 
 Plus the model provider's own rate limits, which the spend limits do not
 replace, and any MCP `stdio` servers, which run as subprocesses of each

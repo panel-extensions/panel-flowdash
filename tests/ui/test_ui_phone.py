@@ -118,7 +118,7 @@ def test_the_top_bar_fits_a_phone_screen(page, edit):
 @pytest.mark.parametrize(
     ("edit", "entries"),
     [
-        (False, ["Ask", "Report", "Edit", "Refresh now", "Full screen"]),
+        (False, ["Ask", "Report", "Edit", "Refresh now", "Comments", "Full screen"]),
         (True, ["Ask", "Report", "Layout", "Assistant", "Settings", "Done editing"]),
     ],
     ids=["view", "edit"],
@@ -127,7 +127,14 @@ def test_a_phone_finds_the_hidden_actions_in_the_overflow_menu(page, edit, entri
     _serve(page, PHONE, edit)
 
     assert _menu_entries(page)[: len(entries)] == entries
-    hidden = ["Dashboard", "Ask about this dashboard", "Edit", "Refresh now", "Full screen"]
+    hidden = [
+        "Dashboard",
+        "Ask about this dashboard",
+        "Edit",
+        "Refresh now",
+        "Comments",
+        "Full screen",
+    ]
     for name in [*hidden, "Dataflow", "Layout", "Done"]:
         expect(
             page.get_by_role("button", name=name, exact=True).filter(visible=True)

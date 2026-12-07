@@ -239,18 +239,18 @@ Arrange the tiles once, at the width you are working at, and the grid adapts the
 The grid's `breakpoints` divide the viewport into bands; the default `[768, 1200]` yields `xs` below 768px (*Phone*), `sm` between (*Tablet*), and `md` above 1200px (*Desktop*). With one breakpoint the bands are *Phone* and *Desktop*, with three a *Laptop* band comes between *Tablet* and *Desktop*, and with more the bands between *Phone* and *Desktop* are named by their widths. **Arrange for** in the Layout tab's panel picks the band the grid shows and edits:
 
 - The band containing `reference_width` is the main layout. Editing it changes the authored layout, `tile_layout`, however narrow the grid is on your screen: the grid keeps the tiles' widths relative to the row and never mistakes a narrow editor for a tablet.
-- Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the panel's **Selected tile** section always apply to the main layout.
+- Any other band is shown at a width inside it, framed, with the layout generated from the main one. Editing it saves a separate layout for that band in `responsive_layouts`, and **Reset to automatic** discards it again. Width and height set in the sidecar's **Tile** tab always apply to the main layout.
 
 The *Split* tab always arranges the main layout, fitted to the width of its
 pane.
 
-Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry records a tile's index, width (as a percentage of the row), height in pixels, and visibility:
+Custom layouts are stored in `responsive_layouts`, a mapping from band label to a list of tile entries. Each entry names its tile's node (`instance_id`) and records its position in the band (`index`), its width as a percentage of the row, its height in pixels and its visibility:
 
 ```json
 {
   "xs": [
-    {"index": 0, "width": 100, "height": 440, "visible": true},
-    {"index": 1, "width": 100, "height": 450, "visible": true}
+    {"instance_id": "Views__kpi_3fa2c1", "index": 0, "width": 100, "height": 440, "visible": true},
+    {"instance_id": "Views__chart_81c0b2", "index": 1, "width": 100, "height": 450, "visible": true}
   ]
 }
 ```
@@ -266,7 +266,7 @@ When you save a dashboard, the grid arrangement and responsive settings are stor
 - `breakpoints` - the pixel thresholds in use.
 - `responsive_layouts` - the custom per-band arrangements described above.
 
-On load these are restored so the dashboard reopens with the same layout at every width. Dashboards saved before `reference_width` existed are treated as authored at the largest breakpoint. See [Persist dashboards](persist-dashboards.md) for the storage model and CRUD API.
+On load these are restored so the dashboard reopens with the same layout at every width. Dashboards saved before `reference_width` existed are treated as authored at the largest breakpoint. The YAML format writes them under `layout`, see [Layout](../reference/dashboard-yaml.md#layout), and [Persist dashboards](persist-dashboards.md) covers the storage model and CRUD API.
 
 ---
 

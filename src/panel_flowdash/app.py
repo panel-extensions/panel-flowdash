@@ -57,6 +57,7 @@ from panel_flowdash.auth import (
     entry_authorized,
     resolve_identity,
 )
+from panel_flowdash.comments import Comments, Rights as CommentRights
 from panel_flowdash.component_library import merge_libraries
 from panel_flowdash.component_settings import (
     ComponentSettingsUnavailable,
@@ -64,6 +65,7 @@ from panel_flowdash.component_settings import (
     placement_refusal,
     project_components,
 )
+from panel_flowdash.database import database_config, stores
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
@@ -76,6 +78,7 @@ from panel_flowdash.home import (
     read_chips,
     set_chat_scope,
 )
+from panel_flowdash.lineage import LineageIndex, lineage_index
 from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
@@ -102,9 +105,11 @@ from panel_flowdash.ui.chats import (
 )
 from panel_flowdash.ui.color_scheme import ColorSchemeFollower
 from panel_flowdash.ui.command_palette import CommandPaletteController
+from panel_flowdash.ui.comments import CommentsPanel
 from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
+    HIDE_BELOW_VIEW_MENU,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
     PASSIVE_TOOLTIP_CSS,
@@ -121,6 +126,12 @@ from panel_flowdash.ui.launcher import (
     parse_dashboard_file,
     send_download,
     unique_title,
+)
+from panel_flowdash.ui.lineage import (
+    asset_lineage_markup,
+    show as show_breaks,
+    what_breaks_markup,
+    what_breaks_pane,
 )
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
@@ -505,6 +516,39 @@ class FlowDashApp(Viewer):
         defined once, e.g. at module level, so every session shares one log. Admin lists it in its Audit section.""",
     )
 
+    comments = param.Boolean(
+        default=True,
+        doc="""
+        Whether people may comment on dashboards, reports and answers: a
+        Comments button in the dashboard bar opens the asset's threads, and
+        tiles, report blocks and answers offer Comment. Comments are kept
+        beside the assets in the store, see `panel_flowdash.comments`.""",
+    )
+
+    comment_viewers = param.Boolean(
+        default=False,
+        doc="""
+        Whether people who may only view an asset may comment on it, until
+        its administrators choose otherwise in its Comments panel. Off by
+        default: only people who may edit an asset comment on it.""",
+    )
+
+    comment_hook = param.Callable(
+        default=None,
+        doc="""
+        Called with a dict for every comment posted, replied, edited,
+        resolved or reopened. Its keys are `action` ("add", "reply",
+        "edit", "resolve" or "reopen"), `asset` (its `id`, `title` and
+        `kind`), `comment` (the comment as a dict), `person` (who acted),
+        `mentions` (the names mentioned) and `recipients`: the people to
+        tell, that is those mentioned and the members of mentioned groups,
+        the thread's participants for a reply, the owner for a new thread
+        and the thread's author when it is resolved or reopened, without
+        the person who acted and anyone who may not open the asset. Use it
+        to send notifications; FlowDash sends none itself. It runs in the
+        session, so hand slow work such as sending mail to a thread.""",
+    )
+
     source_registry = param.Parameter(
         default=None,
         doc="""
@@ -513,6 +557,20 @@ class FlowDashApp(Viewer):
         kinds of source, each with a form, a test and a connect, and the
         sources it connected. With one, Admin lists a Sources section;
         None hides it, as panel-flowdash ships no database drivers.""",
+    )
+
+    lineage_reads = param.Callable(
+        default=None,
+        doc="""
+        Says what each stored dashboard, report and chat reads, for the
+        lineage shown as "Used by" in Admin > Sources, in an asset's info
+        and before deleting or renaming something others use (see
+        `panel_flowdash.lineage`): called with an `AssetModel`, it returns
+        `panel_flowdash.lineage.DataRead` objects, ``(source, table, node)``
+        tuples or source names. None reads the ``source`` and ``table``
+        strings of each node's config. Read it through :attr:`lineage`.
+        Sessions given the same function share one index; one made per
+        session is held weakly and its index goes with the session.""",
     )
 
     decision_provider = param.Callable(
@@ -816,6 +874,17 @@ class FlowDashApp(Viewer):
         them both are generated from ``logo``, if there is one.""",
     )
 
+    database_url = param.String(
+        default=None,
+        doc="""
+        A SQLAlchemy database URL, e.g. ``postgresql+psycopg://user:pw@host/db``,
+        to keep the assets, usage ledger and audit log in, so processes on
+        several hosts share them (see `panel_flowdash.database`). None uses
+        the ``FLOWDASH_DATABASE_URL`` environment variable, else the project
+        file's ``database`` section, else files in the project directory.
+        A `store` given too still keeps the assets. Needs the ``sql`` extra.""",
+    )
+
     project_dir = param.Path(doc="Path to the project directory.")
 
     project = param.ClassSelector(
@@ -882,6 +951,9 @@ class FlowDashApp(Viewer):
 
     _launcher: Launcher | None = None
 
+    # The asset store, ledger and audit log of the configured database, see `database_url`.
+    _database: tuple[t.Any, UsageLedger, AuditTrail] | None = None
+
     _main_task: asyncio.Task | None = None
 
     # The title of the dashboard last saved, to refresh the sidebar when a save renames it.
@@ -940,6 +1012,9 @@ class FlowDashApp(Viewer):
             )
         self._registry = registry
         self._apply_project_settings()
+        self._database = self._database_stores()
+        if self._database is not None and self.store is None:
+            self.store = self._database[0]
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
@@ -993,6 +1068,7 @@ class FlowDashApp(Viewer):
             stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
+        self._build_comments()
         # The editor owns the canvas, tile grid and persistence; this class adds
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
@@ -1006,6 +1082,7 @@ class FlowDashApp(Viewer):
         bar.on_standalone_report = self._make_standalone_report
         bar.may_make_standalone_report = self._can_copy_dashboard
         bar.report_source = self._report_source_title
+        bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
@@ -1020,6 +1097,8 @@ class FlowDashApp(Viewer):
         self._preset_tasks: set[asyncio.Task] = set()
         self._preset_loading: set[str] = set()
         self._editor.param.watch(self._on_editable, "editable")
+        self._editor.param.watch(self._sync_comments, "dashboard")
+        self._editor.param.watch(self._sync_comments_button, "editable")
         self._menu_bar = None
         self._nav_menu = self._build_nav_menu()
         self._nav_drawer = pmui.Drawer(
@@ -1073,6 +1152,7 @@ class FlowDashApp(Viewer):
         shared_dialog = page_dialog()
         self._page_dialogs = [] if shared_dialog is None else [shared_dialog]
         self._page_dialogs.append(self._build_downloader())
+        self._page_dialogs.append(self._comments_drawer)
         self._font_loader = FontLoader(
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
@@ -1377,8 +1457,21 @@ class FlowDashApp(Viewer):
             return False
         return self._permissions_error is None and self._assistant_allowed()
 
+    def _database_stores(self) -> tuple[t.Any, UsageLedger, AuditTrail] | None:
+        """Return the asset store, ledger and audit log of the configured database, if any."""
+        project = self.project if isinstance(self.project, Project) else None
+        if project is None and self._settings_file_path().is_file():
+            try:
+                project = self._settings_project()
+            except (ProjectError, OSError) as exc:
+                logger.warning("Not reading the project file's database: %s", exc)
+        config = database_config(self.database_url, project)
+        return stores(config) if config is not None else None
+
     def _usage_ledger(self) -> UsageLedger:
         """Return the ledger of the models' spend and of who opened the app."""
+        if self._database is not None:
+            return self._database[1]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -1395,6 +1488,8 @@ class FlowDashApp(Viewer):
         """Return the audit log of approvals, tool and model calls and data access."""
         if self.audit_sink is not None:
             return trail_for(None, self.audit_sink)
+        if self._database is not None:
+            return self._database[2]
         if (
             self.project_dir is None
             and not isinstance(self.project, Project)
@@ -1557,6 +1652,23 @@ class FlowDashApp(Viewer):
     def agent_session(self) -> AgentSession | None:
         """The session's assistant: its runners, drawer and approval policy; None without an agent."""
         return getattr(self, "_agent_session", None)
+
+    @property
+    def lineage(self) -> LineageIndex | None:
+        """What every stored asset reads and what uses each source, table, component and asset.
+
+        Shared by every session with the same `lineage_reads` hook and
+        rebuilt after the store changes; None without a store. A host's
+        catalog reads its "Used by" from it, e.g.
+        ``app.lineage.used_by_table("sales", "orders")``.
+        """
+        if self.store is None:
+            return None
+        entries = self._component_entries if self.editor is not None else {}
+        aliases = {
+            alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases
+        }
+        return lineage_index(self.store, self.lineage_reads, aliases)
 
     @property
     def default_allow(self) -> bool:
@@ -2368,7 +2480,11 @@ class FlowDashApp(Viewer):
                 "store and identity on FlowDashApp itself; the app lays out the "
                 "page dialog."
             )
-        toolbar_extra = [self._share_button, *(options.pop("toolbar_extra", None) or [])]
+        toolbar_extra = [
+            self._comments_badge,
+            self._share_button,
+            *(options.pop("toolbar_extra", None) or []),
+        ]
         options.setdefault("project", self._settings_project())
         editor = self.editor_class(
             authorize_admin=self._authorize_admin,
@@ -2982,6 +3098,20 @@ class FlowDashApp(Viewer):
         self._notify("success", f'Created the report "{model.title}".', duration=3000)
         self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
+
+    def _asset_lineage(self, model: AssetModel) -> str:
+        """Return the markup of what *model* reads and what uses it, for its info popup."""
+        lineage = self.lineage
+        if lineage is None:
+            return ""
+        titles = {cid: entry.title for cid, entry in self._component_entries.items()}
+        return asset_lineage_markup(
+            lineage,
+            model.asset_id,
+            self._identity,
+            default_allow=self._default_allow(),
+            component_titles=titles,
+        )
 
     def _report_source_title(self, report: AssetModel) -> str | None:
         """Return the title of the dashboard *report* was made from, if the current identity may open it."""
@@ -3826,6 +3956,7 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
+        self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._nav_drawer.open = False
         self._dialog.open = True
 
@@ -3834,9 +3965,37 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = self._delete_consequence(asset_id)
+        self._show_what_breaks(
+            asset_id, "They keep what they copied from it, but lose their link back to it."
+        )
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
         self._dialog.open = True
+
+    def _show_what_breaks(self, asset_id: str, effect: str) -> None:
+        """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
+        context = self._dialog_context
+
+        async def fill():
+            markup = await asyncio.to_thread(self._what_breaks, asset_id, effect)
+            if self._dialog_context is context:
+                show_breaks(self._dialog_breaks, markup)
+
+        pn.state.execute(fill)
+
+    def _what_breaks(self, asset_id: str, effect: str) -> str:
+        """Return the markup listing the assets made from or adding to *asset_id*, as this person may see them."""
+        try:
+            lineage = self.lineage
+            if lineage is None:
+                return ""
+            uses, hidden = lineage.used_by_asset(asset_id).visible_to(
+                self._identity, default_allow=self._default_allow(), store=self.store
+            )
+        except Exception:
+            logger.exception("Could not work out what uses the asset %s", asset_id)
+            return ""
+        return what_breaks_markup(uses, hidden, effect)
 
     def _delete_consequence(self, asset_id: str) -> str:
         """Describe what deleting the dashboard removes, with counts when it loads."""
@@ -4029,6 +4188,7 @@ class FlowDashApp(Viewer):
         self._dialog_delete_input.param.update(value="", placeholder=subject, visible=deleting)
         self._dialog_name_input.param.update(error_state=False, helper_text="")
         self._dialog_message.param.update(object="", visible=deleting)
+        show_breaks(self._dialog_breaks, "")
         if action != "create":
             self._template_picker.visible = False
         self._dialog_back_button.visible = False
@@ -4128,6 +4288,7 @@ class FlowDashApp(Viewer):
         self._dialog_message = pmui.Typography(
             variant="body2", sx={"color": "text.secondary"}, visible=False
         )
+        self._dialog_breaks = what_breaks_pane(css_classes=["fd-asset-what-breaks"])
         self._dialog_delete_input = pmui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
@@ -4151,6 +4312,7 @@ class FlowDashApp(Viewer):
             objects=[
                 pn.Column(
                     self._dialog_message,
+                    self._dialog_breaks,
                     self._dialog_name_input,
                     self._template_picker,
                     self._dialog_delete_input,
@@ -4176,6 +4338,142 @@ class FlowDashApp(Viewer):
         )
         self._share_dialog = self._editor._settings_dialog
         return self._share_dialog
+
+    # ------------------------------------------------------------------
+    # Comments
+    # ------------------------------------------------------------------
+
+    def _build_comments(self):
+        """Make the Comments button, its badge and the drawer holding the comments panel."""
+        self._comments_service = Comments(
+            self.store,
+            self._identity,
+            rights=self._comment_rights,
+            people=self._comment_people,
+            viewers_comment=self.comment_viewers,
+            audit=lambda kind, **fields: self._audit_trail().record(
+                kind, person=self._identity.user, **fields
+            ),
+            hook=self.comment_hook,
+            may_open=self._may_open_as,
+        )
+        self.param.watch(self._on_comment_viewers, "comment_viewers")
+        self.param.watch(self._on_comment_hook, "comment_hook")
+        self._comments_panel = CommentsPanel(
+            self._comments_service,
+            anchor_label=self._comment_anchor_label,
+            people=self._comment_mentionable,
+            on_counts=self._on_comment_counts,
+            notify=lambda severity, message: self._notify(severity, message, duration=5000),
+        )
+        self._comments_drawer = pmui.Drawer(
+            self._comments_panel,
+            anchor="right",
+            variant="temporary",
+            size=400,
+            css_classes=["fd-comments-drawer"],
+        )
+        self._comments_panel.close_button.on_click(
+            lambda _event: setattr(self._comments_drawer, "open", False)
+        )
+        self._comments_button = pmui.Button(
+            label="Comments",
+            icon="chat_bubble_outline",
+            variant="text",
+            size="small",
+            margin=(5, 2),
+            description="Comments",
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
+            css_classes=["fd-comments-button"],
+        )
+        self._comments_button.on_click(lambda _event: self._open_comments(None))
+        self._comments_offered = False
+        self._comments_badge = pmui.Badge(
+            self._comments_button,
+            content=0,
+            color="primary",
+            offset=(4, 6),
+            visible=False,
+            css_classes=["fd-comments-badge"],
+            # Below this width Comments is in the overflow menu.
+            stylesheets=[HIDE_BELOW_VIEW_MENU],
+        )
+
+    def _on_comment_hook(self, event):
+        self._comments_service.hook = event.new
+
+    def _on_comment_viewers(self, event):
+        self._comments_service.viewers_comment = event.new
+        self._sync_comments()
+
+    def _comment_rights(self, model: AssetModel) -> CommentRights:
+        return CommentRights(
+            view=self._authorize_dashboard(model, "view"),
+            edit=self._can_edit_dashboard(model),
+            administer=self._can_administer_dashboard(model),
+        )
+
+    def _comment_people(self) -> dict[str, frozenset[str]]:
+        """Return the people the auth config knows, with their groups, for group mentions."""
+        return dict(self.auth_config.user_groups) if self.auth_config is not None else {}
+
+    def _comment_mentionable(self) -> list[tuple[str, str]]:
+        """Return the names the comment composer offers to mention: people, then groups."""
+        people = [(name, "person") for name in self._known_users()]
+        taken = {name for name, _ in people}
+        return people + [(g, "group") for g in self._known_groups() if g not in taken]
+
+    def _may_open_as(self, model: AssetModel, name: str) -> bool:
+        """Whether the person called *name* may open *model*, as far as the static groups tell."""
+        groups = self.auth_config.user_groups.get(name, frozenset()) if self.auth_config else ()
+        identity = Identity(user=name, groups=frozenset(groups))
+        return may_view(model, identity, default_allow=self._default_allow())
+
+    def _comment_anchor_label(self, anchor: dict | None) -> str:
+        if not anchor:
+            return "this dashboard"
+        if anchor["kind"] == "node" and anchor["id"] in self._editor.node_names():
+            return self._editor._instance_title(anchor["id"])
+        return anchor.get("label") or f"a {anchor['kind']} that was removed"
+
+    def _open_comments(self, anchor: dict | None):
+        """Open the comments drawer on the open asset, narrowed to *anchor* if given."""
+        model = self._current_dashboard
+        if model is None or not self.comments:
+            return
+        self._comments_panel.param.update(asset_id=model.asset_id, scope=anchor)
+        self._comments_panel.refresh()
+        self._comments_drawer.open = True
+
+    def _on_comment_counts(self, counts: dict[str, int]):
+        self._editor.comment_counts = counts
+        self._comments_badge.content = sum(counts.values())
+
+    def _sync_comments_button(self, *_events):
+        # Like Share in edit mode, Comments is a view action: tiles offer Comment only then.
+        self._comments_badge.visible = self._comments_offered and not self._editor.editable
+
+    def _sync_comments(self, *_events):
+        """Offer comments on the asset now open, if this person may read them."""
+        model = self._current_dashboard
+        access = (
+            self._comments_service.access(model.asset_id)
+            if self.comments and model is not None
+            else None
+        )
+        self._comments_offered = access is not None and access.read
+        self._sync_comments_button()
+        if not self._comments_offered:
+            self._comments_drawer.open = False
+            self._comments_panel.asset_id = None
+            self._editor.param.update(on_comments=None, can_comment=False, comment_counts={})
+            return
+        self._editor.param.update(on_comments=self._open_comments, can_comment=access.write)
+        if self._comments_panel.asset_id != model.asset_id:
+            self._comments_drawer.open = False
+            self._comments_panel.param.update(asset_id=model.asset_id, scope=None)
+        else:
+            self._comments_panel.refresh()
 
     def _known_groups(self) -> list[str]:
         """Discoverable group names to offer in the sharing dialog."""

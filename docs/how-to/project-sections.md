@@ -188,7 +188,10 @@ AGENT = ProjectSection(
 A section can also describe its page in the admin view with
 `settings_view`, a function of the project and whether the viewer may edit
 it. Every registered section with a `settings_view` is listed in the admin
-view, after the built-in General and Theme. The view's code runs in the sessions of the app's
+view's navigation under the heading of its `group`: the built-in App group
+(General, Theme, AI and the others) first, then the other groups, such as
+Content, Data or one you name, alphabetically, and `"Extensions"`, the
+default, last. The view's code runs in the sessions of the app's
 admins, with their rights, so install only extensions you trust. The simplest view is any Panel
 component that saves on its own. Before each save it asks the app whether
 the viewer is still an admin, since an admin removed meanwhile may still

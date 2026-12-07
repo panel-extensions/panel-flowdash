@@ -11,22 +11,11 @@ processes share and how to load-test your own project.
 ## How many processes
 
 In a load test of the `energy_transition` example, one process averaged
-about 70% of a core at 5 concurrently active users and about 90% from 10
-users on; beyond that every latency grew roughly linearly with the number of
-users:
-
-| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
-|---|---|---|---|---|---|
-| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
-| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
-| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
-| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
-
-CPU is the mean over the run. The Ask turn used a scripted model holding 2 s
-of model time and answering in text, so the rest is time spent waiting for
-the loop. Three processes sharing one project
-directory and one SQLite store served 25 users with no errors and no code
-changes.
+about 70% of a core at 5 active users and about 90% from 10 users on, with
+every latency then growing with each added user. Three processes sharing
+one project directory and one SQLite store served 25 users with no errors and
+no code changes. The measurements are in
+[Deployment Sizing](../trust/deployment-sizing.md#users-per-process).
 
 Plan on **one process per 5 to 8 active users**, and at most one process per
 CPU core. "Active" means people clicking, filtering or asking at the same
@@ -187,11 +176,9 @@ processes get a "changed in another session" refusal instead of one losing
 the other's edit (see [Concurrent edits](persist-dashboards.md#concurrent-edits)).
 `JSONFolderAssetStore` is safe across processes too, as long as the file system
 supports advisory locks. SQLite needs a local disk: do not put `assets.db` on
-a network share, and do not share it between machines. FlowDash has no
-Postgres store; to spread processes over several machines, implement
-`BaseAssetStore` on a shared database, or use `JSONFolderAssetStore` on a
-shared file system with working locks, and set it as `store` in the project's
-`__init__.py` (see [Persist Dashboards](persist-dashboards.md)).
+a network share, and do not share it between machines. To spread processes
+over several machines, keep the assets, ledger and audit log in a database
+server, see [One host or several](#one-host-or-several).
 
 **Spend limits under load.** A request checks the model's spend this month
 before it starts and adds its cost when it ends, since the cost is only known
@@ -208,11 +195,9 @@ and the theme, are read once per process: a change saved in the admin view
 applies to the process that saved it, and the others pick it up when they
 restart. Restart the processes after changing models, limits or the look.
 
-**Secrets.** Give every process the same `FLOWDASH_SECRET_KEY` (several
-comma-separated keys while you rotate: the first encrypts, all decrypt). With
-sign-in, FlowDash refuses to store new secrets without it, because the OS
-keyring and the `~/.config/flowdash/secret.key` fallback belong to the
-server's account on one machine. Environment variables a secret references
+**Secrets.** Give every process the same `FLOWDASH_SECRET_KEY`; with sign-in,
+FlowDash refuses to store new secrets without it (see
+[Secrets](../reference/project-file.md#secrets)). Environment variables a secret references
 (`${OPENROUTER_API_KEY}`) and the MCP allowlists (`FLOWDASH_MCP_STDIO_COMMANDS`,
 `FLOWDASH_MCP_STDIO_ENV`, `FLOWDASH_MCP_SECRET_ENV_VARS`) must be set for every
 process.
@@ -262,9 +247,66 @@ when someone edits or a turn ends, a few times a minute at most.
 Spreading processes over **several hosts** needs a database server. SQLite
 locks rely on one machine's file system, so `assets.db`, `usage.json` and
 `audit.jsonl` must not be shared between machines or put on a network share.
-FlowDash has no server-database store yet: implement `BaseAssetStore` on one
-(see [Persist Dashboards](persist-dashboards.md)), and keep in mind that
-spend, usage and the audit log stay files in the project directory.
+Point every host at one database instead, and the assets, the usage ledger
+and the audit log all live there:
+
+```bash
+pip install 'panel-flowdash[sql]' 'psycopg[binary]'
+export FLOWDASH_DATABASE_URL='postgresql+psycopg://flowdash:secret@db.internal/flowdash'
+flowdash serve my_project --num-procs 4
+```
+
+The URL is any [SQLAlchemy URL](https://docs.sqlalchemy.org/en/20/core/engines.html#database-urls)
+with its driver installed: PostgreSQL (`postgresql+psycopg://`), MySQL or
+MariaDB (`mysql+pymysql://`), or a SQLite file (`sqlite:///path/flowdash.db`)
+for trying it out on one host. Instead of the environment variable, set it in
+the project file, reading the password from the environment so the file
+never holds it:
+
+```yaml
+# flowdash.yaml
+database:
+  url: postgresql+psycopg://flowdash:${FLOWDASH_DB_PASSWORD}@db.internal/flowdash
+  prefix: flowdash_   # optional, starts every table's name
+```
+
+or in code with `FlowDashApp(database_url=...)`, which wins over both. The
+environment variable wins over the project file. A `store` defined in the
+project's `__init__.py` still keeps the assets; the ledger and audit log go
+to the database.
+
+FlowDash creates its tables when they are missing, all named with the
+prefix, so they can share a database with other applications; a
+`flowdash_schema` row records their version, and a release refuses tables
+newer than it reads. The same guarantees hold across hosts as across
+processes on one host: a save checks the asset's revision in one
+transaction, spend is added in the database so every host's requests count
+against a monthly limit, and each audit entry is one row. The database
+user needs to create tables on the first start, and to read and write them
+after. On MySQL and MariaDB the tables compare names and ids byte for byte,
+so `ada` and `Ada` are two people there as everywhere else.
+
+Every store, ledger and audit call is one round trip to the database on the
+server's thread, so keep the database close to the servers. A server that
+can't reach it gives up on a connection after 10 seconds (add
+`?connect_timeout=N` to the URL to change that) and logs the failure. While
+the spend can't be read, a model with a `monthly_limit` or `person_limit`
+counts as over it and gives way to its fallback, or the request is refused;
+spend that can't be recorded is logged as an error with the model and cost.
+
+To move an existing project into the database, stop the servers and copy it:
+
+```bash
+flowdash store migrate my_project --to 'postgresql+psycopg://flowdash:secret@db.internal/flowdash'
+```
+
+It copies the assets with their edit history and revisions (from
+`assets.db`, or a JSON folder with `--json-folder`), `.flowdash/usage.json`
+and `.flowdash/audit.jsonl`, and leaves the files as they are. Without
+`--to` it uses `FLOWDASH_DATABASE_URL` or the project file's `database`.
+Running it again copies only assets the database does not hold yet, and
+the ledger and audit log only into empty tables, so nothing is counted
+twice.
 
 ### Back up the store
 
@@ -299,12 +341,11 @@ copying either file at any time gives a consistent copy.
 
 ## Memory
 
-Memory is rarely the limit for FlowDash itself: in the load test a process
-started at about 0.5 GB and grew by about 40 MB per session, reaching 1.5 GB
-with 25 sessions. Your components' data adds to that per process, and data a
-component copies per session adds per session: a project that loads a large
-dataset into memory holds it once in every process, so it may run out of
-memory before it runs out of cores.
+Memory is rarely the limit for FlowDash itself, but your components' data is
+held once in every process, and a copy made per session once per session, so a
+project that loads a large dataset into memory may run out of memory before it
+runs out of cores. The numbers are in
+[Deployment Sizing](../trust/deployment-sizing.md#memory).
 
 A session stays in memory after its tab closes until Bokeh discards it, and a
 session whose websocket has not connected within the unused-session lifetime
@@ -379,7 +420,7 @@ import time
 
 from playwright.async_api import async_playwright
 
-URL = "http://localhost:5101/dash/<dashboard-id>"
+URL = "http://localhost:5101/asset/<dashboard-id>"
 
 async def user(browser, results):
     context = await browser.new_context(viewport={"width": 1400, "height": 900})
