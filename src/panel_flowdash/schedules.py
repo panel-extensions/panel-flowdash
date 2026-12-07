@@ -27,6 +27,7 @@ Each delivery is also a ``"delivery"`` entry in the audit log.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import json
 import logging
@@ -37,7 +38,7 @@ import threading
 import typing as t
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from email.utils import parseaddr
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -93,6 +94,15 @@ TICK_SECONDS = 30
 
 #: How long a run waits for the report's outputs, in seconds.
 RENDER_TIMEOUT = 60.0
+
+#: How late a run may start before it counts as missed and is not sent.
+MISSED_AFTER = dt.timedelta(hours=1)
+
+#: Without a host's group lookup, people last seen longer ago get nothing.
+STALE_AFTER = dt.timedelta(days=30)
+
+#: The fields the scheduler keeps up to date, which an edit does not overwrite.
+RUN_FIELDS = ("last_run", "last_status", "alert_state")
 
 GROUP_PREFIX = "group:"
 
@@ -296,21 +306,17 @@ class ScheduleStore:
         self._thread_lock = threading.RLock()
         self._scheduler: ReportScheduler | None = None
 
+    @contextlib.contextmanager
     def _lock(self):
-        import contextlib
-
-        @contextlib.contextmanager
-        def locked():
-            with self._thread_lock:
-                if self.path is None:
-                    yield
-                    return
-                with file_lock(self.path.with_name(self.path.name + ".lock")):
-                    yield
-
-        return locked()
+        with self._thread_lock:
+            if self.path is None:
+                yield
+                return
+            with file_lock(self.path.with_name(self.path.name + ".lock")):
+                yield
 
     def _read(self) -> dict[str, t.Any]:
+        """Return the stored data; a file that cannot be read is moved aside, not overwritten."""
         if self.path is None:
             return json.loads(json.dumps(self._memory))
         try:
@@ -318,9 +324,14 @@ class ScheduleStore:
         except FileNotFoundError:
             return {}
         except ValueError:
-            logger.warning("%s is not JSON, so it is read as empty", self.path)
-            return {}
-        return data if isinstance(data, dict) else {}
+            data = None
+        if isinstance(data, dict):
+            return data
+        stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S")
+        aside = self.path.with_name(f"{self.path.name}.corrupt-{stamp}")
+        os.replace(self.path, aside)
+        logger.error("%s could not be read, so it was moved to %s", self.path, aside)
+        return {}
 
     def _write(self, data: dict[str, t.Any]) -> None:
         if self.path is None:
@@ -353,14 +364,26 @@ class ScheduleStore:
         return next((s for s in self.all() if s.id == schedule_id), None)
 
     def save(self, schedule: Schedule, now: dt.datetime | None = None) -> Schedule:
-        """Check and store *schedule*, working out its next run from *now*."""
+        """Check and store *schedule*, working out its next run from *now*.
+
+        The fields the scheduler keeps (:data:`RUN_FIELDS`) are taken from
+        the stored copy, so saving one read earlier does not undo a run in
+        between; the alert's state starts over when the alert changed.
+        """
         schedule.check()
         now = now or now_utc()
         schedule.created_at = schedule.created_at or _iso(now)
         schedule.next_run = _iso(next_run(schedule, now)) if schedule.enabled else None
         with self._lock():
             data = self._read()
-            data.setdefault("schedules", {})[schedule.id] = schedule.to_dict()
+            schedules = data.setdefault("schedules", {})
+            stored = schedules.get(schedule.id)
+            if stored is not None:
+                for name in RUN_FIELDS:
+                    setattr(schedule, name, stored.get(name))
+                if stored.get("alert") != schedule.alert:
+                    schedule.alert_state = None
+            schedules[schedule.id] = schedule.to_dict()
             self._write(data)
         return schedule
 
@@ -388,9 +411,13 @@ class ScheduleStore:
         """Return the enabled schedules due by *now*, moving each one's next run on first.
 
         Under the file's lock, so of several processes only one gets each run.
+        A run more than :data:`MISSED_AFTER` late (half an hour for an hourly
+        schedule), e.g. because no server was running, is not sent: it is
+        recorded as missed and the schedule waits for its next run.
         """
         now = now or now_utc()
         claimed = []
+        changed = False
         with self._lock():
             data = self._read()
             for stored in (data.get("schedules") or {}).values():
@@ -402,19 +429,31 @@ class ScheduleStore:
                     stored["next_run"] = _iso(next_run(schedule, now))
                 except ScheduleError:
                     stored["next_run"] = None
+                changed = True
+                grace = (
+                    dt.timedelta(minutes=30) if schedule.frequency == "hourly" else MISSED_AFTER
+                )
+                if now - due > grace:
+                    stored["last_status"] = "missed"
+                    self._append(data, _missed(schedule, due, now))
+                    continue
                 stored["last_run"] = _iso(now)
                 claimed.append(schedule)
-            if claimed:
+            if changed:
                 self._write(data)
         return claimed
+
+    @staticmethod
+    def _append(data: dict[str, t.Any], delivery: Mapping[str, t.Any]) -> None:
+        history = data.setdefault("deliveries", [])
+        history.append(dict(delivery))
+        del history[:-HISTORY_SIZE]
 
     def record(self, delivery: Mapping[str, t.Any]) -> None:
         """Add *delivery* to the history, keeping the latest :data:`HISTORY_SIZE`."""
         with self._lock():
             data = self._read()
-            history = data.setdefault("deliveries", [])
-            history.append(dict(delivery))
-            del history[:-HISTORY_SIZE]
+            self._append(data, delivery)
             stored = (data.get("schedules") or {}).get(delivery.get("schedule"))
             if stored is not None:
                 stored["last_status"] = delivery.get("status")
@@ -427,6 +466,22 @@ class ScheduleStore:
             history = self._read().get("deliveries") or []
         found = [d for d in history if schedule_id is None or d.get("schedule") == schedule_id]
         return found[::-1]
+
+
+def _missed(schedule: Schedule, due: dt.datetime, now: dt.datetime) -> dict[str, t.Any]:
+    return {
+        "id": uuid.uuid4().hex[:12],
+        "schedule": schedule.id,
+        "at": _iso(now),
+        "reason": "schedule",
+        "channel": schedule.channel,
+        "by": None,
+        "sent": [],
+        "skipped": [],
+        "status": "missed",
+        "error": f"Not sent: it was due at {_iso(due)}, when no server was running it.",
+        "asset": {"id": schedule.asset_id, "title": schedule.title, "kind": None},
+    }
 
 
 _STORES: dict[str, ScheduleStore] = {}
@@ -452,9 +507,13 @@ def recipients_of(
     """
     found: dict[str, Recipient] = {}
 
-    def add(user: str, email: str | None = None):
-        if user and user not in found:
-            found[user] = Recipient(user, email or (user if "@" in user else None))
+    def add(user: str, email: str | None = None, group: str | None = None):
+        if not user:
+            return
+        if user not in found:
+            found[user] = Recipient(user, email or (user if "@" in user else None), group)
+        elif group is None:
+            found[user] = replace(found[user], group=None)
 
     for entry in subscribers:
         entry = str(entry).strip()
@@ -463,7 +522,7 @@ def recipients_of(
             for user, person in sorted(people.items()):
                 groups = person.get("groups") if isinstance(person, Mapping) else None
                 if isinstance(groups, list | tuple) and group in groups:
-                    add(user)
+                    add(user, group=group)
             continue
         name, address = parseaddr(entry)
         if address and "<" in entry:
@@ -478,6 +537,48 @@ def identity_of(user: str, people: Mapping[str, Mapping[str, t.Any]]) -> Identit
     person = people.get(user)
     groups = person.get("groups") if isinstance(person, Mapping) else None
     return Identity(user=user, groups=frozenset(groups or ()))
+
+
+def last_seen(user: str, people: Mapping[str, Mapping[str, t.Any]]) -> str | None:
+    """Return when the app last saw *user*, as stored, or None."""
+    person = people.get(user)
+    return person.get("last_seen") if isinstance(person, Mapping) else None
+
+
+def current_identity(
+    context: ScheduleContext,
+    user: str,
+    people: Mapping[str, Mapping[str, t.Any]],
+    now: dt.datetime,
+) -> tuple[Identity | None, str | None]:
+    """Return *user*'s identity for a delivery now, and a note on how far it is trusted.
+
+    With the host's ``groups_of`` lookup, their groups are the current
+    ones, and someone it does not know gets nothing (None). Without it they
+    are the groups the app saw last; for someone not seen for longer than
+    the context's ``stale_after`` they are left out, so a group revoked at
+    the sign-in provider stops applying within that time, and the note says
+    why.
+    """
+    if context.groups_of is not None:
+        try:
+            groups = context.groups_of(user)
+        except Exception:
+            logger.exception("Could not look up the groups of %s", user)
+            return None, "their groups could not be looked up"
+        if groups is None:
+            return None, "unknown to the sign-in provider"
+        return Identity(user=user, groups=frozenset(groups)), None
+    identity = identity_of(user, people)
+    when = _parse(last_seen(user, people))
+    if (
+        context.stale_after is not None
+        and identity.groups
+        and (when is None or now - when > context.stale_after)
+    ):
+        seen = when.date().isoformat() if when else "never"
+        return Identity(user=user), f"last seen {seen}, too long ago to count their groups"
+    return identity, None
 
 
 @dataclass
@@ -506,9 +607,20 @@ class ScheduleContext:
     channels: Callable[[], Mapping[str, DeliveryHook]]
     people: Callable[[], Mapping[str, Mapping[str, t.Any]]] = dict
     audit: Callable[..., t.Any] | None = None
-    default_allow: bool = True
+    default_allow: bool | Callable[[], bool] = True
     base_url: Callable[[], str | None] = lambda: None
     render_timeout: float = RENDER_TIMEOUT
+    #: The host's lookup of a user's current groups (None for someone unknown).
+    groups_of: Callable[[str], Iterable[str] | None] | None = None
+    #: Without *groups_of*, how long ago someone may have been seen to get a report.
+    stale_after: dt.timedelta | None = STALE_AFTER
+    #: Called before each run, e.g. to read the project file's settings again.
+    refresh: Callable[[], None] | None = None
+
+    def allow_by_default(self) -> bool:
+        """Whether a report without sharing rules is open to everyone, as configured now."""
+        allow = self.default_allow
+        return bool(allow() if callable(allow) else allow)
 
 
 async def render(
@@ -609,7 +721,9 @@ async def run_schedule(
     model = context.assets._load_any(schedule.asset_id)
     record["asset"] = _asset_info(model, schedule)
     try:
-        await _deliver(context, schedule, model, record, reason)
+        if context.refresh is not None:
+            context.refresh()
+        await _deliver(context, schedule, model, record, reason, now)
     except Exception as error:
         logger.exception("Schedule %s failed", schedule.id)
         record["error"] = str(error) if isinstance(error, DeliveryError) else type(error).__name__
@@ -635,6 +749,7 @@ async def run_schedule(
                 channel=schedule.channel,
                 status=record["status"],
                 recipients=len(record["sent"]),
+                addresses=record.get("addresses") or None,
                 skipped=len(record["skipped"]),
                 error=record["error"],
             )
@@ -649,13 +764,17 @@ async def _deliver(
     model: AssetModel | None,
     record: dict[str, t.Any],
     reason: str,
+    now: dt.datetime,
 ) -> None:
     if model is None or model.kind == CHAT_KIND:
         raise DeliveryError("The report is gone.")
     people = context.people()
-    owner = identity_of(schedule.owner, people)
-    if not may_view(model, owner, default_allow=context.default_allow):
-        raise DeliveryError(f"{schedule.owner} may no longer open this report.")
+    owner, why = current_identity(context, schedule.owner, people, now)
+    if owner is None:
+        raise DeliveryError(f"Not sent as {schedule.owner}: {why}.")
+    if not may_view(model, owner, default_allow=context.allow_by_default()):
+        reason = f" ({why})" if why else ""
+        raise DeliveryError(f"{schedule.owner} may no longer open this report{reason}.")
     hook = context.channels().get(schedule.channel)
     if hook is None:
         raise DeliveryError(f"The channel {schedule.channel!r} is not configured.")
@@ -704,13 +823,24 @@ async def _deliver(
         return
     cache: dict[tuple, Rendered] = {}
     errors = []
+    allow = context.allow_by_default()
     for recipient in recipients:
         if not recipient.email:
             record["skipped"].append({"user": recipient.user, "why": "no email address"})
             continue
-        identity = identity_of(recipient.user, people)
-        if not may_view(model, identity, default_allow=context.default_allow):
-            record["skipped"].append({"user": recipient.user, "why": "may not open the report"})
+        identity, caveat = current_identity(context, recipient.user, people, now)
+        why = caveat
+        if identity is None:
+            pass
+        elif recipient.group and recipient.group not in identity.groups:
+            identity, why = None, caveat or f"no longer in {recipient.group}"
+        elif not may_view(model, identity, default_allow=allow):
+            identity, why = None, caveat or "may not open the report"
+        if identity is None:
+            seen = last_seen(recipient.user, people)
+            record["skipped"].append(
+                {"user": recipient.user, "why": why, **({"last_seen": seen} if seen else {})}
+            )
             continue
         key = (identity.user, identity.groups)
         if key not in cache:
@@ -736,6 +866,8 @@ async def _deliver(
             record["skipped"].append({"user": recipient.user, "why": str(error)})
             continue
         record["sent"].append(recipient.user)
+        if recipient.email != recipient.user:
+            record.setdefault("addresses", {})[recipient.user] = recipient.email
     if errors and not record["sent"]:
         raise DeliveryError(errors[0])
 
@@ -780,13 +912,19 @@ class ReportScheduler:
             self._busy = False
 
 
-def scheduler_for(context: ScheduleContext, start: bool = True) -> ReportScheduler:
-    """Return the scheduler of *context*'s store, with *context*; *start* runs it on the server."""
+def scheduler_for(
+    context: ScheduleContext, start: bool = True, replace: bool = False
+) -> ReportScheduler:
+    """Return the scheduler of *context*'s store; *start* runs it on the server.
+
+    The scheduler keeps the first context it is given unless *replace*.
+    """
     store = context.schedules
     scheduler = getattr(store, "_scheduler", None)
     if scheduler is None:
         scheduler = store._scheduler = ReportScheduler(store)
-    scheduler.context = context
+    if scheduler.context is None or replace:
+        scheduler.context = context
     if start:
         import panel as pn
 
@@ -804,6 +942,7 @@ __all__ = [
     "ScheduleError",
     "ScheduleStore",
     "crossed",
+    "current_identity",
     "next_run",
     "recipients_of",
     "render",

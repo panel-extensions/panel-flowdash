@@ -514,6 +514,16 @@ class FlowDashApp(Viewer):
         claimed once; with several hosts, turn it on for one host only.""",
     )
 
+    user_groups_of = param.Callable(
+        default=None,
+        doc="""
+        Returns the groups a user is in now, e.g. from the sign-in provider,
+        or None for someone it does not know: called with the user name when
+        a scheduled report or alert is sent, so access revoked there applies
+        at once. Without it, a recipient's groups are those they had when
+        last seen, and someone not seen for 30 days gets nothing.""",
+    )
+
     agent_authorize = param.Callable(
         default=None,
         doc="""
@@ -1017,32 +1027,14 @@ class FlowDashApp(Viewer):
     def __init__(self, registry: dict[str, RegistryEntry] | None = None, **params):
         self._settings_path: pathlib.Path | None = None
         super().__init__(**params)
-        # The parameters given in code, which win over the project file's settings.
-        self._explicit = frozenset(params)
+        self._configure(registry, params)
         if self.home == "explore":
             # The Ask home starts chats, so they are listed.
             self.chats = True
 
         if self.notifications:
             pn.config.notifications = True
-
-        if self.auth_config is None:
-            self.auth_config = AuthConfig()
-
-        if registry is None:
-            registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
-        registry = self._with_libraries(
-            registry, self.component_libraries, self.include_builtin_components
-        )
-        if self.project is not None and not isinstance(self.project, Project):
-            self.project = load_project(
-                self.project, self._project_context(registry, self.project_dir)
-            )
-        self._registry = registry
-        self._apply_project_settings()
-        self._database = self._database_stores()
-        if self._database is not None and self.store is None:
-            self.store = self._database[0]
+        registry = self._registry
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
@@ -1268,6 +1260,66 @@ class FlowDashApp(Viewer):
                 self._page.param.watch(self._remember_rail_choice, "rail_open")
         self.param.watch(self._sync_page_sidebar, "sidebar")
         pn.state.onload(self._load_page_layout)
+
+    def _configure(self, registry: dict[str, RegistryEntry] | None, params: t.Mapping) -> None:
+        """Resolve the registry, project, settings and stores, which need no session."""
+        # The parameters given in code, which win over the project file's settings.
+        self._explicit = frozenset(params)
+        if self.auth_config is None:
+            self.auth_config = AuthConfig()
+        if registry is None:
+            registry = build_registry(pathlib.Path(self.project_dir), package=self.package)
+        registry = self._with_libraries(
+            registry, self.component_libraries, self.include_builtin_components
+        )
+        if self.project is not None and not isinstance(self.project, Project):
+            self.project = load_project(
+                self.project, self._project_context(registry, self.project_dir)
+            )
+        self._registry = registry
+        self._apply_project_settings()
+        self._database = self._database_stores()
+        if self._database is not None and self.store is None:
+            self.store = self._database[0]
+
+    @classmethod
+    def _without_session(
+        cls, registry: dict[str, RegistryEntry] | None = None, **params
+    ) -> FlowDashApp:
+        """Return an app holding only the configuration, built outside any session."""
+        app = cls.__new__(cls)
+        app._settings_path = None
+        Viewer.__init__(app, **params)
+        app._configure(registry, params)
+        return app
+
+    @classmethod
+    def start_schedules(
+        cls,
+        project_dir: str | pathlib.Path | None = None,
+        registry: dict[str, RegistryEntry] | None = None,
+        **params,
+    ) -> ReportScheduler | None:
+        """Run the scheduled reports and alerts in this process, from when the server starts.
+
+        Takes the parameters given to :meth:`build_routes`. ``flowdash
+        serve`` calls it at startup; a host serving the app itself calls it
+        once, before or after starting the server, so schedules run without
+        waiting for anyone to open the app. Returns None when
+        ``schedule_reports`` is off or there is no asset store.
+        """
+        if not params.get("schedule_reports", cls.param.schedule_reports.default):
+            return None
+        if project_dir is not None:
+            params["project_dir"] = project_dir
+        try:
+            app = cls._without_session(registry, **params)
+            if app.store is None:
+                return None
+            return scheduler_for(app._schedule_context(follow_settings=True), replace=True)
+        except Exception:
+            logger.exception("Could not start the scheduled reports")
+            return None
 
     # ------------------------------------------------------------------
     # Project file settings and the admin view
@@ -1556,58 +1608,91 @@ class FlowDashApp(Viewer):
         """Return the channels a schedule can send through, as the project file configures them now."""
         return delivery_channels(delivery_settings(self._settings_project()), self.deliveries)
 
-    def _schedule_context(self) -> ScheduleContext:
-        """Return what the scheduler needs from this app, holding no reference to the session."""
-        editor_class = self.editor_class
-        options = {
-            "include_builtin_components": self.include_builtin_components,
-            "settings_class": self.settings_class,
-            **self._project_editor_options,
-        }
-        registry = self._registry
-        store = self.store
-        default_allow = self._default_allow()
-        project = self._settings_project()
+    #: Editor options that only shape the editor's own UI, left out of a scheduled render.
+    _SCHEDULE_UI_OPTIONS = ("toolbar_extra",)
+
+    def _schedule_context(self, follow_settings: bool = False) -> ScheduleContext:
+        """Return what a scheduled run needs from this app.
+
+        The scheduler's context comes from an app built outside any session
+        (see :meth:`start_schedules`), with *follow_settings*: the project
+        file's settings are then read again before each run, so a change to
+        ``auth.default_allow`` or the editor options applies to the next run.
+        """
+        app = self
         trail = self._audit_trail()
         ledger = self._usage_ledger()
-        hooks = dict(self.deliveries)
+
+        def refresh():
+            app._apply_project_settings()
+
+        def default_allow():
+            return app._default_allow()
 
         def make_editor(identity):
-            return editor_class(
-                components=registry,
-                store=store,
+            options = {
+                k: v
+                for k, v in app.editor_options.items()
+                if k not in app._RESERVED_EDITOR_OPTIONS and k not in app._SCHEDULE_UI_OPTIONS
+            }
+            options.setdefault("project", app._settings_project())
+            allow = app._default_allow()
+            return app.editor_class(
+                components=app._registry,
+                store=app.store,
                 user=identity.user,
                 authorize_component=lambda entry: entry_authorized(
                     entry, identity, default_allow=True, load=False
                 ),
                 authorize_dashboard=lambda model, access: (
-                    access == "view" and may_view(model, identity, default_allow=default_allow)
+                    access == "view" and may_view(model, identity, default_allow=allow)
                 ),
                 include_page_dialog=False,
-                notifications=False,
-                read_only=True,
-                **options,
+                **{
+                    "include_builtin_components": app.include_builtin_components,
+                    "settings_class": app.settings_class,
+                    **app._project_editor_options,
+                    **options,
+                    "notifications": False,
+                    "read_only": True,
+                },
             )
 
         return ScheduleContext(
-            assets=store,
+            assets=self.store,
             schedules=self._schedule_store(),
             make_editor=make_editor,
-            channels=lambda: delivery_channels(delivery_settings(project), hooks),
+            channels=lambda: delivery_channels(
+                delivery_settings(app._settings_project()), app.deliveries
+            ),
             people=ledger.people,
+            groups_of=self.user_groups_of,
             audit=trail.record,
             default_allow=default_allow,
-            base_url=lambda: delivery_settings(project).base_url,
+            base_url=lambda: delivery_settings(app._settings_project()).base_url,
+            refresh=refresh if follow_settings else None,
         )
 
     def _start_scheduler(self) -> ReportScheduler | None:
-        """Run the scheduled reports in this process, once the app is served."""
+        """Run the scheduled reports in this process if nothing started them at server start.
+
+        The context is built from a copy of this app's configuration, so the
+        scheduler holds no reference to this session.
+        """
         if not self.schedule_reports or self.store is None:
             return None
         if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
             return None
+        store = self._schedule_store()
+        scheduler = getattr(store, "_scheduler", None)
+        if scheduler is not None and scheduler.context is not None:
+            # Scheduled again in case this is a process forked after the server started.
+            return scheduler_for(scheduler.context)
+        params = {name: getattr(self, name) for name in self._explicit if name in self.param}
+        params["store"] = self.store
         try:
-            return scheduler_for(self._schedule_context())
+            app = type(self)._without_session(self._registry, **params)
+            return scheduler_for(app._schedule_context(follow_settings=True))
         except Exception:
             logger.exception("Could not start the scheduled reports")
             return None

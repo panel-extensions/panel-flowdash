@@ -286,6 +286,7 @@ class Serve(_PanelServe):
 
     _admin_link_prefix: str | None = None
     _ssl = False
+    _schedule_params: dict | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
@@ -547,6 +548,17 @@ class Serve(_PanelServe):
         log.info(f"Serving FlowDash from '{project_dir}' on port {args.port}")
         log.info(f"Dashboard store: {store_description}")
 
+        # Started from customize_server, so schedules run before anyone opens the app.
+        self._schedule_params = dict(
+            registry=registry,
+            store=store,
+            package=package,
+            auth_config=auth_config,
+            settings_sources=sources,
+            **options,
+        )
+        if project_dir.is_dir():
+            self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
@@ -568,6 +580,8 @@ class Serve(_PanelServe):
 
     def customize_server(self, server):
         server = super().customize_server(server)
+        if self._schedule_params is not None:
+            FlowDashApp.start_schedules(**self._schedule_params)
         if self._admin_link_prefix is not None:
             show_admin_link(
                 server_base_url(

@@ -187,7 +187,7 @@ def assets():
     return store
 
 
-def _context(assets, smtp=None, webhook=None, hooks=None, people=None):
+def _context(assets, smtp=None, webhook=None, hooks=None, people=None, **params):
     settings = DeliverySettings(
         base_url="https://dash.example.com",
         smtp=SMTPSettings("127.0.0.1", smtp.server_address[1], security="none") if smtp else None,
@@ -216,6 +216,7 @@ def _context(assets, smtp=None, webhook=None, hooks=None, people=None):
         default_allow=False,
         base_url=lambda: settings.base_url,
         render_timeout=2.0,
+        **{"stale_after": None, **params},
     )
     context.logged = audit
     return context
@@ -544,3 +545,211 @@ async def test_the_scheduler_runs_what_is_due_once(assets, webhook):
 def test_delivery_error_is_a_runtime_error():
     assert issubclass(DeliveryError, RuntimeError)
     assert Identity(user="x").groups == frozenset()
+
+
+# Runs that come too late, and a store file that cannot be read.
+
+
+def test_a_run_more_than_an_hour_late_is_recorded_as_missed_and_not_sent(assets):
+    store = ScheduleStore()
+    monday = dt.datetime(2026, 12, 7, 6, tzinfo=UTC)
+    schedule = store.save(_schedule(assets, frequency="weekly", weekday=0), now=monday)
+    assert schedule.next_run == "2026-12-07T08:00:00+00:00"
+
+    # Within the hour it is still sent.
+    assert [s.id for s in store.claim_due(dt.datetime(2026, 12, 7, 8, 40, tzinfo=UTC))] == [
+        schedule.id
+    ]
+    # After a server was down from Sunday to Wednesday, Monday's run is not sent late.
+    store.update(schedule.id, next_run="2026-12-14T08:00:00+00:00")
+    wednesday = dt.datetime(2026, 12, 16, 17, tzinfo=UTC)
+    assert store.claim_due(wednesday) == []
+    (missed,) = store.history(schedule.id)
+    assert missed["status"] == "missed" and "2026-12-14T08:00:00" in missed["error"]
+    stored = store.get(schedule.id)
+    assert stored.last_status == "missed" and stored.next_run == "2026-12-21T08:00:00+00:00"
+
+
+def test_an_unreadable_schedules_file_is_moved_aside_not_overwritten(tmp_path, assets):
+    path = tmp_path / "schedules.json"
+    path.write_text("{not json")
+    store = ScheduleStore(path)
+    assert store.all() == []
+    (aside,) = tmp_path.glob("schedules.json.corrupt-*")
+    assert aside.read_text() == "{not json"
+    store.save(_schedule(assets))
+    assert len(store.all()) == 1 and aside.exists()
+
+
+def test_saving_an_earlier_copy_keeps_what_the_scheduler_recorded(assets):
+    store = ScheduleStore()
+    alert = {"node": "revenue", "output": "total", "op": ">", "threshold": 150}
+    loaded = store.save(_schedule(assets, alert=alert))
+    store.update(loaded.id, alert_state=True, last_status="sent", last_run="2026-12-07T08:00:00")
+
+    loaded.enabled = False
+    store.save(loaded)
+    loaded.enabled = True
+    stored = store.save(loaded)
+    assert stored.alert_state is True and stored.last_status == "sent"
+    assert store.get(loaded.id).alert_state is True
+
+    # A changed alert starts over.
+    loaded.alert = {**alert, "threshold": 200}
+    assert store.save(loaded).alert_state is None
+
+
+# Whose rights a recipient's copy is rendered with.
+
+
+async def test_without_a_group_lookup_groups_seen_long_ago_do_not_count(assets, smtp):
+    now = dt.datetime(2026, 12, 7, 7, tzinfo=UTC)
+    people = {
+        "alice@example.com": {"groups": ["sales"], "last_seen": "2026-12-01T09:00:00+00:00"},
+        "carol@example.com": {"groups": ["sales"], "last_seen": "2026-09-01T09:00:00+00:00"},
+    }
+    context = _context(assets, smtp=smtp, people=people, stale_after=dt.timedelta(days=30))
+    schedule = context.schedules.save(_schedule(assets, subscribers=["group:sales"]))
+
+    record = await run_schedule(context, schedule, now=now)
+
+    assert record["sent"] == ["alice@example.com"]
+    ((skipped),) = record["skipped"]
+    assert skipped["user"] == "carol@example.com"
+    assert "too long ago" in skipped["why"] and skipped["last_seen"].startswith("2026-09-01")
+
+
+async def test_the_hosts_group_lookup_decides_who_is_in_a_group_now(assets, smtp):
+    current = {"alice@example.com": ["sales"], "carol@example.com": ["ops"]}
+    context = _context(assets, smtp=smtp, groups_of=current.get)
+    schedule = context.schedules.save(
+        _schedule(assets, subscribers=["group:sales", "bob@example.com"])
+    )
+
+    record = await run_schedule(context, schedule, now=dt.datetime(2026, 12, 7, 7, tzinfo=UTC))
+
+    assert record["sent"] == ["alice@example.com"]
+    assert {(s["user"], s["why"]) for s in record["skipped"]} == {
+        ("carol@example.com", "no longer in sales"),
+        ("dave", "no email address"),
+        ("bob@example.com", "unknown to the sign-in provider"),
+    }
+
+
+async def test_a_named_address_is_recorded_in_the_history_and_audit(assets, smtp):
+    context = _context(assets, smtp=smtp)
+    schedule = context.schedules.save(
+        _schedule(assets, subscribers=["dave <someone@elsewhere.example>"])
+    )
+    record = await run_schedule(context, schedule)
+    assert record["addresses"] == {"dave": "someone@elsewhere.example"}
+    assert context.logged[0]["addresses"] == record["addresses"]
+
+
+# Signing in to SMTP.
+
+
+@pytest.mark.parametrize(
+    "host, security, allowed",
+    [
+        ("smtp.example.com", "none", False),
+        ("localhost", "none", True),
+        ("127.0.0.1", "none", True),
+        ("smtp.example.com", "starttls", True),
+    ],
+)
+def test_signing_in_without_encryption_is_only_allowed_on_this_machine(host, security, allowed):
+    section = _Section({"smtp": {"host": host, "security": security, "username": "reports"}})
+    if allowed:
+        assert load_delivery(section).smtp.host == host
+    else:
+        with pytest.raises(SectionError, match="unencrypted"):
+            load_delivery(section)
+
+
+@register(
+    page=False,
+    component=True,
+    title="Margin",
+    allow_groups=["finance"],
+    provides=[{"key": "total", "type": "float"}],
+)
+def margin(config):
+    config.total = 42.0
+    return "margin"
+
+
+RESTRICTED_DOC = """\
+flowdash: 1
+title: Weekly sales
+nodes:
+  revenue: {component: S/revenue, position: [0, 0]}
+  margin: {component: S/margin, position: [0, 200]}
+  note:
+    component: Text/Markdown
+    config: {text: 'Revenue is **{{ value:,.0f }}**'}
+    position: [300, 0]
+  secret:
+    component: Text/Markdown
+    config: {text: 'Margin is **{{ value:,.0f }}**'}
+    position: [300, 200]
+edges:
+- {from: revenue.total, to: note.value}
+- {from: margin.total, to: secret.value}
+layout:
+  tiles:
+  - {node: note}
+  - {node: secret}
+"""
+
+
+async def test_each_recipients_copy_leaves_out_the_components_they_may_not_use(
+    tmp_path, monkeypatch, smtp
+):
+    from dataclasses import replace
+
+    from panel_flowdash import ai, app as app_module, audit
+    from panel_flowdash.component_library import normalize_components
+    from panel_flowdash.delivery import SMTPDelivery
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(audit, "_TRAILS", {})
+    monkeypatch.setattr(app_module, "_SETTINGS_PROJECTS", {})
+    monkeypatch.setattr(ai, "_LEDGERS", {})
+    store = MemoryAssetStore()
+    registry = normalize_components({**COMPONENTS, "S/margin": margin})
+    editor = FlowDash(components=registry, store=store, user="owner", notifications=False)
+    model = editor.new_dashboard("Weekly sales")
+    editor.import_dashboard(RESTRICTED_DOC)
+    editor.save()
+    editor.dispose()
+
+    app = app_module.FlowDashApp._without_session(registry, store=store, project_dir=tmp_path)
+    people = {
+        "fiona@example.com": {"groups": ["finance"]},
+        "sam@example.com": {"groups": ["sales"]},
+    }
+    email = SMTPDelivery(SMTPSettings("127.0.0.1", smtp.server_address[1], security="none"))
+    context = replace(
+        app._schedule_context(),
+        people=lambda: people,
+        channels=lambda: {"email": email},
+        stale_after=None,
+        render_timeout=2.0,
+    )
+    schedule = Schedule(
+        asset_id=model.asset_id,
+        owner="fiona@example.com",
+        subscribers=["fiona@example.com", "sam@example.com"],
+    )
+
+    record = await run_schedule(context, schedule)
+
+    assert sorted(record["sent"]) == ["fiona@example.com", "sam@example.com"]
+    pages = {}
+    for (to,), message in smtp.emails:
+        html = next(p for p in message.walk() if p.get_content_type() == "text/html")
+        pages[to] = html.get_payload(decode=True).decode()
+    assert "Revenue is <strong>120</strong>" in pages["sam@example.com"]
+    assert "Margin is <strong>42</strong>" in pages["fiona@example.com"]
+    assert "Margin is <strong>42</strong>" not in pages["sam@example.com"]

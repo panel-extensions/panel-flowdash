@@ -76,10 +76,15 @@ class DeliveryError(RuntimeError):
 
 @dataclass(frozen=True)
 class Recipient:
-    """A person a message goes to: their user name and the address it is sent to."""
+    """A person a message goes to: their user name and the address it is sent to.
+
+    *group* is the subscribed group they were found in, None when they are
+    subscribed by name.
+    """
 
     user: str
     email: str | None = None
+    group: str | None = None
 
 
 @dataclass
@@ -167,6 +172,26 @@ def _secret(value: t.Any, key: tuple) -> t.Any:
     )
 
 
+LOOPBACK_HOSTS = ("localhost", "127.0.0.1", "::1")
+
+
+def plaintext_login_refusal(smtp: SMTPSettings) -> str | None:
+    """Return why *smtp* may not be used, if it would send the password unencrypted.
+
+    Signing in with ``security: none`` sends the password in the clear, which
+    is only allowed to a server on this machine.
+    """
+    if smtp.security != "none" or not smtp.username:
+        return None
+    if smtp.host.strip("[]").lower() in LOOPBACK_HOSTS:
+        return None
+    return (
+        "Signing in to the SMTP server needs starttls or ssl, as `none` would send "
+        "the password unencrypted; `none` with a user name is only for a server on "
+        "this machine."
+    )
+
+
 def load_delivery(section) -> DeliverySettings:
     """Read the ``delivery`` section; secrets must be ``${ENV}`` references or encrypted."""
     value = section.value
@@ -199,6 +224,9 @@ def load_delivery(section) -> DeliverySettings:
             password=_secret(raw.get("password"), ("smtp", "password")),
             sender=_text(raw.get("sender"), ("smtp", "sender")) or SMTPSettings.sender,
         )
+        refusal = plaintext_login_refusal(smtp)
+        if refusal:
+            raise SectionError(refusal, ("smtp", "security"))
     webhooks: dict[str, dict[str, t.Any]] = {}
     raw_hooks = value.get("webhooks") or {}
     if not isinstance(raw_hooks, Mapping):

@@ -35,6 +35,7 @@ from panel_flowdash.delivery import (
     SMTPSettings,
     channel_label,
     delivery_settings,
+    plaintext_login_refusal,
 )
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.schedules import (
@@ -73,6 +74,7 @@ _STATUS = {
     "skipped": ("Nobody to send to", "warning"),
     "failed": ("Failed", "error"),
     "checked": ("Checked", "outlined"),
+    "missed": ("Missed", "warning"),
 }
 
 _REASONS = {"schedule": "On schedule", "manual": "Sent now", "alert": "Alert"}
@@ -106,11 +108,19 @@ def _names(text: str) -> list[str]:
     return [p for p in parts if p]
 
 
-def _people(values: list[str]) -> str:
+def _people(values: list[str], addresses: dict[str, str] | None = None) -> str:
     if not values:
         return ""
+    addresses = addresses or {}
+    values = [f"{v} <{addresses[v]}>" if v in addresses else v for v in values]
     shown = ", ".join(values[:3])
     return f"{shown} and {len(values) - 3} more" if len(values) > 3 else shown
+
+
+def _skipped(entry: dict[str, t.Any]) -> str:
+    seen = entry.get("last_seen")
+    when = f" (last seen {seen[:10]})" if seen else ""
+    return f"{entry.get('user')}: {entry.get('why')}{when}"
 
 
 class ScheduleDialog(Viewer):
@@ -508,6 +518,10 @@ class EmailSettingsDialog(Viewer):
             if host
             else None
         )
+        refusal = plaintext_login_refusal(smtp) if smtp else None
+        if refusal:
+            self._message.param.update(object=refusal, visible=True)
+            return False
         settings = DeliverySettings(
             base_url=self._base_url.value.strip() or None, smtp=smtp, webhooks=current.webhooks
         )
@@ -727,7 +741,7 @@ class SchedulesAdmin(Viewer):
     def _delivery_row(self, delivery: dict[str, t.Any]) -> dict[str, t.Any]:
         status = _STATUS.get(delivery.get("status") or "", ("Unknown", "outlined"))
         asset = delivery.get("asset") or {}
-        skipped = [f"{s['user']}: {s['why']}" for s in delivery.get("skipped") or []]
+        skipped = [_skipped(s) for s in delivery.get("skipped") or []]
         error = delivery.get("error")
         reason = _REASONS.get(delivery.get("reason") or "", delivery.get("reason"))
         if delivery.get("alert") and delivery.get("reason") == "schedule":
@@ -741,7 +755,7 @@ class SchedulesAdmin(Viewer):
             },
             "reason": {"text": reason or "", "secondary": delivery.get("by") or ""},
             "status": {"label": status[0], "tone": status[1], "title": error or ""},
-            "sent": _people(delivery.get("sent") or []),
+            "sent": _people(delivery.get("sent") or [], delivery.get("addresses")),
             "skipped": (
                 {"text": error, "tone": "error", "title": error}
                 if error
@@ -771,7 +785,12 @@ class SchedulesAdmin(Viewer):
         if not may_view(model, owner, default_allow=self._app._default_allow()):
             raise PermissionError(f"{schedule.owner} may not open this report.")
         schedule.title = model.title
-        saved = self._store().save(schedule)
+        store = self._store()
+        current = None if new else store.get(schedule.id)
+        if current is not None:
+            # Another admin may have paused or resumed it since this one loaded it.
+            schedule.enabled = current.enabled
+        saved = store.save(schedule)
         self._app._audit(
             "schedule",
             action="added" if new else "changed",
@@ -786,7 +805,7 @@ class SchedulesAdmin(Viewer):
 
     def set_enabled(self, schedule_id: str, enabled: bool) -> Schedule | None:
         """Pause or resume the schedule *schedule_id*."""
-        schedule = self._find(schedule_id)
+        schedule = self._store().get(schedule_id)
         if schedule is None or not self.editable or not self._allowed():
             self._table.reset_edits()
             return None
@@ -811,7 +830,7 @@ class SchedulesAdmin(Viewer):
 
     async def send_now(self, schedule_id: str) -> dict[str, t.Any] | None:
         """Send the schedule *schedule_id* now, whatever its alert says."""
-        schedule = self._find(schedule_id)
+        schedule = self._store().get(schedule_id)
         if schedule is None or schedule_id in self._sending:
             return None
         if not self.editable or not self._allowed():

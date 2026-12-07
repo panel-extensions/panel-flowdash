@@ -1,7 +1,9 @@
 """Admin, Schedules: adding, editing, pausing, sending and deleting schedules, and the email settings."""
 
+import datetime as dt
 import pathlib
 
+import panel as pn
 import pytest
 
 from panel_flowdash import MemoryAssetStore, ai, app as app_module, audit
@@ -181,6 +183,11 @@ def test_the_email_settings_dialog_writes_the_smtp_section(tmp_path, monkeypatch
     dialog._password.value = "${SMTP_PASSWORD}"
     dialog._sender.value = "Reports <reports@example.com>"
     dialog._base_url.value = "https://dash.example.com"
+    # Signing in without encryption would send the password in the clear.
+    assert not dialog.save()
+    assert "unencrypted" in dialog._message.object
+    assert not (tmp_path / "flowdash.yaml").exists()
+    dialog._security.value = "starttls"
     assert dialog.save()
 
     settings = delivery_settings(app._settings_project())
@@ -217,3 +224,54 @@ def test_a_typed_password_is_stored_encrypted(tmp_path, monkeypatch):
     stored = delivery_settings(app._settings_project()).smtp.password
     assert set(stored) == {"encrypted", "key_id"}
     assert dialog._password.value == ""
+
+
+def test_pausing_and_resuming_keeps_the_alerts_state(tmp_path):
+    app = _app(tmp_path, [])
+    section = _section(app)
+    alert = {"node": "note", "output": "value", "op": ">", "threshold": 1}
+    schedule = section.save(
+        Schedule(asset_id=app.asset_id, owner=app._identity.user, channel="capture", alert=alert),
+        new=True,
+    )
+    # The scheduler finds the alert crossed after the section loaded the schedule.
+    store = section._store()
+    store.update(schedule.id, alert_state=True, last_status="sent")
+
+    section._on_edit(schedule.id, "enabled", False)
+    section._on_edit(schedule.id, "enabled", True)
+
+    stored = store.get(schedule.id)
+    assert stored.enabled and stored.alert_state is True and stored.last_status == "sent"
+
+
+async def test_a_served_app_runs_due_schedules_before_anyone_opens_it(tmp_path):
+    posts = []
+    app = _app(tmp_path, posts)
+    schedule = _section(app).save(
+        Schedule(asset_id=app.asset_id, owner=app._identity.user, channel="capture"), new=True
+    )
+    _STORES.clear()
+
+    scheduler = app_module.FlowDashApp.start_schedules(
+        project_dir=tmp_path,
+        registry={},
+        store=app.store,
+        deliveries={"capture": posts.append},
+    )
+
+    assert scheduler is not None and scheduler.context is not None
+    pn.state.cancel_task(scheduler.name)
+    (record,) = await scheduler.tick(dt.datetime.fromisoformat(schedule.next_run))
+    assert record["status"] == "sent"
+    (message,) = posts
+    assert message.reason == "schedule" and "Sales are **up**" in message.text
+
+
+def test_starting_schedules_is_off_without_schedule_reports(tmp_path):
+    assert (
+        app_module.FlowDashApp.start_schedules(
+            project_dir=tmp_path, registry={}, store=MemoryAssetStore(), schedule_reports=False
+        )
+        is None
+    )
