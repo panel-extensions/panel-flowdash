@@ -21,6 +21,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import caption
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
+from panel_flowdash.feedback import RATINGS
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
 
@@ -72,6 +73,15 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         return " · ".join(str(p) for p in parts)
     if kind == "data_access":
         return " · ".join(str(p) for p in (entry.get("source"), entry.get("table")) if p)
+    if kind == "feedback":
+        text = str(entry.get("action") or "rated")
+        if entry.get("rating"):
+            text += f" {RATINGS.get(entry['rating'], entry['rating']).lower()}"
+        if entry.get("count") is not None:
+            text += f" {entry['count']} item{'' if entry['count'] == 1 else 's'}"
+        if entry.get("note"):
+            text += f": “{entry['note']}”"
+        return text
     if kind == "source":
         text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
         if entry.get("status") == "failed":
@@ -200,6 +210,9 @@ class AuditAdmin(Viewer):
         trail = self._app._audit_trail()
         if trail.path is not None:
             return f"Kept in {trail.path}."
+        database = getattr(trail, "database", None)
+        if database is not None:
+            return f"Kept in the database {database}."
         if trail.sink is not None:
             return "Sent to the app's audit sink; this lists the entries since the server started."
         return "Kept in memory until the server stops: the app has no project directory."

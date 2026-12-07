@@ -4,6 +4,7 @@ import argparse
 import sys
 
 from panel_flowdash import __version__
+from panel_flowdash.command import project, store
 from panel_flowdash.command.serve import Serve
 
 
@@ -20,6 +21,9 @@ def build_parser() -> argparse.ArgumentParser:
     serve_parser = subs.add_parser(Serve.name, help=Serve.help, description=Serve.help)
     serve_cmd = Serve(parser=serve_parser)
     serve_parser.set_defaults(invoke=serve_cmd.invoke)
+
+    project.add_parser(subs)
+    store.add_parser(subs)
     return parser
 
 

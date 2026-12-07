@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import collections
 import copy
+import functools
 import inspect
 import json
 import logging
@@ -450,6 +452,76 @@ def _decode_revision(value: Any) -> int | None:
     return value
 
 
+#: The store methods that change what is derived from the stored assets, such as their lineage.
+CHANGING_METHODS = ("save_asset", "delete_asset", "rename_asset", "set_owner")
+
+
+#: How many recent changes a store remembers by asset id, so what is derived
+#: from its assets can re-read just those rather than every asset.
+_CHANGES_KEPT = 64
+_changes_lock = threading.Lock()
+
+
+def changed(store: BaseAssetStore, asset_id: str | None = None) -> None:
+    """Note that *store*'s assets changed, so what is derived from them is worked out again.
+
+    With *asset_id*, only that asset changed; without it, any may have.
+    """
+    with _changes_lock:
+        generation = getattr(store, "_lineage_generation", 0) + 1
+        changes = getattr(store, "_lineage_changes", None)
+        if changes is None:
+            changes = store._lineage_changes = collections.deque(maxlen=_CHANGES_KEPT)
+        changes.append((generation, asset_id))
+        store._lineage_generation = generation
+
+
+def recent_changes(store: BaseAssetStore, since: int) -> tuple[int, set[str] | None]:
+    """Return *store*'s generation and the ids of the assets it changed after generation *since*.
+
+    The ids are None when a change named no asset or is too old to be
+    remembered, so every asset has to be read again.
+    """
+    with _changes_lock:
+        generation = getattr(store, "_lineage_generation", 0)
+        changes = [
+            (gen, asset_id)
+            for gen, asset_id in getattr(store, "_lineage_changes", ())
+            if gen > since
+        ]
+    if len(changes) != generation - since or any(asset_id is None for _, asset_id in changes):
+        return generation, None
+    return generation, {asset_id for _, asset_id in changes}
+
+
+def _changed_id(signature: inspect.Signature, args: tuple, kwargs: dict) -> str | None:
+    """Return the id of the asset a changing store method was called on, if it names one."""
+    try:
+        bound = signature.bind(None, *args, **kwargs).arguments
+    except TypeError:
+        return None
+    asset_id = bound.get("asset_id")
+    if asset_id is None:
+        asset_id = getattr(bound.get("dashboard"), "asset_id", None)
+    return asset_id if isinstance(asset_id, str) else None
+
+
+def _noting_changes(method: Callable) -> Callable:
+    if getattr(method, "_flowdash_notes_changes", False):
+        return method
+    signature = inspect.signature(method)
+
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        try:
+            return method(self, *args, **kwargs)
+        finally:
+            changed(self, _changed_id(signature, args, kwargs))
+
+    wrapper._flowdash_notes_changes = True  # type: ignore[attr-defined]
+    return wrapper
+
+
 # Guards the comments the base store keeps in memory, see `BaseAssetStore.load_comments`.
 _memory_comments_lock = threading.RLock()
 
@@ -480,6 +552,9 @@ class BaseAssetStore(ABC):
         """Map a subclass's overrides of the pre-rename method names onto the new ones."""
         super().__init_subclass__(**kwargs)
         add_legacy_methods(cls)
+        for name in CHANGING_METHODS:
+            if name in cls.__dict__:
+                setattr(cls, name, _noting_changes(cls.__dict__[name]))
 
     random_ids: bool = True
     """Whether dashboard ids are random, so only someone given a link knows one.
@@ -588,6 +663,10 @@ class BaseAssetStore(ABC):
         if kept is not records:
             self.replace_history(asset_id, kept)
         return kept
+
+    def get_asset(self, asset_id: str) -> AssetModel | None:
+        """Load an asset by id whoever owns it; no access check is applied, as for `all_assets`."""
+        return self._load_any(asset_id)
 
     # ------------------------------------------------------------------
     # Comments

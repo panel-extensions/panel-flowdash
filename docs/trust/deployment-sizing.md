@@ -62,12 +62,13 @@ process after changing them.
 
 SQLite, the spend ledger and the audit log rely on one machine's file
 locks, so `assets.db`, `.flowdash/usage.json` and `.flowdash/audit.jsonl`
-must not be shared between machines or put on a network share. FlowDash has
-no server-database store yet. Spreading a project over several machines
-means implementing `BaseAssetStore` on a shared database (see
-[Persist Dashboards](../how-to/persist-dashboards.md)), and accepting that
-spend limits and the audit log then count per host, unless the audit log
-goes to one place through `audit_sink`.
+must not be shared between machines or put on a network share. Give every
+host the same database URL instead (`FLOWDASH_DATABASE_URL`, the project
+file's `database` section or `FlowDashApp(database_url=...)`), and the
+assets, the spend ledger and the audit log all live in that database, e.g.
+PostgreSQL or MySQL through SQLAlchemy, so spend limits and the audit log
+count every host's requests (see
+[One host or several](../how-to/deploy-for-many-users.md#one-host-or-several)).
 
 ## A starting point
 
@@ -75,7 +76,7 @@ goes to one place through `audit_sink`.
 |---|---|
 | Up to about 5 | One process |
 | Up to about 30 | One host, 4 to 6 processes behind a sticky-session proxy, a core each |
-| More | A larger host with more processes, or several hosts with a shared-database store you provide |
+| More | A larger host with more processes, or several hosts sharing one database server |
 
 Plus the model provider's own rate limits, which the spend limits do not
 replace, and any MCP `stdio` servers, which run as subprocesses of each

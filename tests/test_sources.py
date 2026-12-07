@@ -314,7 +314,8 @@ class TestAdminSection:
         view = SourcesAdmin(app._settings_project(), app=app)
         view.ask_disconnect("sales")
         assert view._remove_dialog.open
-        assert "Sales overview, Churn" in view._used_by.object
+        assert "Sales overview" in view._used_by.object
+        assert "Churn" in view._used_by.object
         assert asyncio.run(view.disconnect("sales"))
         assert registry.disconnected == [("sales", ME)]
         assert not registry.stored

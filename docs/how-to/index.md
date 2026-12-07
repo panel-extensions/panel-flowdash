@@ -63,6 +63,12 @@ For the [admin path](../paths/admin.md). Background:
   of the admin view
 - [Deploy for Many Users](deploy-for-many-users.md): processes, sticky
   sessions, shared state and load testing
+- [Promote a Project from Dev to Prod](promote-a-project.md): exporting a
+  project to one archive and importing it into another environment
+- [See What Uses a Source, Table or Asset](lineage.md): the Used by
+  column, an asset's info button and the confirmations before deleting
+- [Review Feedback on Answers](answer-feedback.md): rating answers in a
+  chat, and reviewing and exporting the ratings in Admin, Feedback
 
 ## Extend FlowDash
 
