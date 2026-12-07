@@ -1807,6 +1807,26 @@ class FlowDash(Viewer):
         default="local", doc="Principal recorded as the owner of dashboards created here."
     )
 
+    comment_counts = param.Dict(
+        default={},
+        doc="""
+        The open comment threads per anchor of the open asset, keyed as
+        :func:`panel_flowdash.comments.anchor_key` makes them, e.g.
+        ``{"node:sales": 2}``. Tiles and report blocks show their count.""",
+    )
+
+    can_comment = param.Boolean(
+        default=False, doc="Whether tiles offer Comment in their menu, see `on_comments`."
+    )
+
+    on_comments = param.Callable(
+        default=None,
+        doc="""
+        Called with an anchor such as ``{"kind": "node", "id": ...}`` when
+        someone opens the comments of a tile or report block. Tiles show
+        comment counts and offer Comment only while it is set.""",
+    )
+
     def __init__(self, components=None, **params):
         if components is not None:
             params["components"] = components
@@ -3601,6 +3621,9 @@ class FlowDash(Viewer):
             on_show_in_editor=partial(self._on_show_in_editor, instance_id),
             on_how_made=partial(self.show_how_made, instance_id),
             on_node_action=partial(self._on_node_action, instance_id),
+            on_comments=partial(
+                self.open_comments, {"kind": "node", "id": instance_id, "label": name}
+            ),
             compact=self._tile_box(item).kind == "kpi",
             css_classes=["flowdash-tile", f"{TILE_KEY_PREFIX}{next(self._tile_keys)}"],
             **bounds,
@@ -3806,8 +3829,28 @@ class FlowDash(Viewer):
         tile.set_style(framed=self._tile_framed(item), titled=self._tile_titled(item))
         tile.set_stale(self._code_stale(instance_id))
         tile.set_filters(*self._global_filters.notes(instance_id))
+        self._sync_tile_comments(instance_id, tile)
         self._sync_tile(instance_id, tile, spec)
         return tile
+
+    def open_comments(self, anchor: dict | None = None):
+        """Open the comments of the open asset, on *anchor* if given, through `on_comments`."""
+        if self.on_comments is not None:
+            self.on_comments(anchor)
+
+    def _sync_tile_comments(self, instance_id: str, tile: Tile):
+        offered = self.on_comments is not None
+        tile.set_comments(
+            self.comment_counts.get(f"node:{instance_id}", 0) if offered else 0,
+            offer=offered and self.can_comment,
+        )
+
+    @param.depends("comment_counts", "can_comment", "on_comments", watch=True)
+    def _on_comment_counts(self):
+        for instance_id, tile in self._inspect_tiles.items():
+            self._sync_tile_comments(instance_id, tile)
+        if self._report_view is not None:
+            self._report_view.schedule()
 
     def _tile_titled(self, item: dict) -> bool:
         """Whether a tile shows its title: as the dashboard says, except a KPI, which heads itself with its label."""
