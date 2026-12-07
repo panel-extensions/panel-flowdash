@@ -7,6 +7,7 @@ import datetime as dt
 import gc
 import getpass
 import logging
+import time
 import weakref
 
 import param
@@ -77,6 +78,11 @@ def _project(text: str):
 
 
 STALE_AFTER_6H = "freshness:\n  warehouse:\n    stale_after: 6h\n"
+
+
+def test_the_schema_lists_the_keys_the_loader_accepts():
+    assert set(freshness.SCHEMA["additionalProperties"]["properties"]) == set(freshness.KEYS)
+    assert freshness.FRESHNESS.schema is freshness.SCHEMA
 
 
 class TestDurations:
@@ -548,12 +554,39 @@ class TestRefreshing:
             nonlocal registry
             scheduler = freshness.scheduler(registry)
             scheduler.update({"warehouse": FreshnessPolicy(refresh_every=period)})
-            await asyncio.sleep(0.05)
+            deadline = time.monotonic() + 10
+            while not registry.refreshed and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            assert registry.refreshed
             del registry
-            gc.collect()
-            gone = ref() is None
-            await asyncio.sleep(0.1)
-            return gone, scheduler.scheduled
+            # A refresh running in a worker thread holds the registry until it returns.
+            deadline = time.monotonic() + 10
+            while (ref() is not None or scheduler.scheduled) and time.monotonic() < deadline:
+                gc.collect()
+                await asyncio.sleep(0.01)
+            return ref() is None, scheduler.scheduled
 
         gone, scheduled = asyncio.run(run())
-        assert gone and scheduled == {}
+        assert gone
+        assert scheduled == {}
+
+    def test_a_long_schedule_ends_as_soon_as_its_registry_is_gone(self):
+        registry = RefreshingRegistry()
+        record_refresh("warehouse")
+
+        async def run():
+            nonlocal registry
+            scheduler = freshness.scheduler(registry)
+            scheduler.update({"warehouse": FreshnessPolicy(refresh_every=dt.timedelta(hours=1))})
+            await asyncio.sleep(0)
+            ((_, task),) = scheduler._tasks.values()
+            del registry
+            gc.collect()
+            deadline = time.monotonic() + 5
+            while not task.done() and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            return task.cancelled(), scheduler.scheduled
+
+        cancelled, scheduled = asyncio.run(run())
+        assert cancelled
+        assert scheduled == {}

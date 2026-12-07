@@ -62,7 +62,9 @@ SECTION = "freshness"
 STALE_KIND = "stale"
 
 __all__ = [
+    "KEYS",
     "READS_HOOK",
+    "SCHEMA",
     "SECTION",
     "STALE_KIND",
     "Freshness",
@@ -243,6 +245,10 @@ class Freshness:
         return f"{self.name} {when}{limit}."
 
 
+#: The settings each source's entry in the ``freshness:`` section may have.
+KEYS = ("stale_after", "refresh_every")
+
+
 def _load(section: Section) -> dict[str, FreshnessPolicy]:
     value = section.value
     if value is None:
@@ -257,7 +263,7 @@ def _load(section: Section) -> dict[str, FreshnessPolicy]:
                 f"Source {source!r} needs a mapping with stale_after and/or refresh_every.",
                 (source,),
             )
-        unknown = set(spec) - {"stale_after", "refresh_every"}
+        unknown = set(spec) - set(KEYS)
         if unknown:
             raise SectionError(
                 f"Unknown freshness setting {sorted(unknown)[0]!r}; use stale_after or refresh_every.",
@@ -265,7 +271,7 @@ def _load(section: Section) -> dict[str, FreshnessPolicy]:
                 key=True,
             )
         durations = {}
-        for key in ("stale_after", "refresh_every"):
+        for key in KEYS:
             if spec.get(key) is None:
                 continue
             try:
@@ -288,6 +294,32 @@ def _dump(value: Mapping[str, FreshnessPolicy]) -> dict[str, dict[str, str]]:
     return dumped
 
 
+SCHEMA: dict[str, t.Any] = {
+    "type": "object",
+    "description": "Freshness settings per source name, e.g. `warehouse`.",
+    "additionalProperties": {
+        "type": ["object", "null"],
+        "additionalProperties": False,
+        "properties": {
+            "stale_after": {
+                "type": ["string", "number"],
+                "description": (
+                    "How long after its last recorded refresh the source's data counts as "
+                    "stale, e.g. `30m`, `6h`, `1.5d` or a number of seconds; views that read "
+                    'it then show a "Stale data" warning. Off when unset.'
+                ),
+            },
+            "refresh_every": {
+                "type": ["string", "number"],
+                "description": (
+                    "How often FlowDash refreshes the source through the host's source "
+                    "registry, e.g. `1h`, counted from its last refresh. Off when unset."
+                ),
+            },
+        },
+    },
+}
+
 FRESHNESS = ProjectSection(
     SECTION,
     _load,
@@ -296,6 +328,7 @@ FRESHNESS = ProjectSection(
     description="When each source's data counts as stale and how often it is refreshed.",
     dump=_dump,
     group="Data",
+    schema=SCHEMA,
 )
 register_section(FRESHNESS)
 
@@ -421,7 +454,7 @@ class RefreshScheduler:
     """
 
     def __init__(self, registry: SourceRegistry | None = None):
-        self._registry = weakref.ref(registry) if registry is not None else None
+        self._registry = weakref.ref(registry, self._gone) if registry is not None else None
         self._tasks: dict[str, tuple[dt.timedelta, asyncio.Task]] = {}
         self._warned = False
 
@@ -461,6 +494,14 @@ class RefreshScheduler:
             if name not in self._tasks:
                 task = asyncio.get_running_loop().create_task(self._run(name, period))
                 self._tasks[name] = (period, task)
+
+    def _gone(self, _ref: weakref.ref) -> None:
+        # The collector may run this on any thread, so cancel on each task's own loop.
+        for _period, task in list(self._tasks.values()):
+            try:
+                task.get_loop().call_soon_threadsafe(task.cancel)
+            except RuntimeError:
+                pass
 
     def stop(self) -> None:
         """Stop every schedule."""
