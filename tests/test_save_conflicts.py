@@ -40,16 +40,21 @@ def _dashboard_files(folder):
     return [p.name for p in folder.iterdir() if p.name != _LOCK_FILE]
 
 
-@pytest.fixture(params=["memory", "sqlite", "json"])
+@pytest.fixture(params=["memory", "sqlite", "json", "sql"])
 def make_store(request, tmp_path):
     """Return a factory for stores sharing one backend, as separate server processes would."""
     memory = MemoryAssetStore()
+    db = request.getfixturevalue("sql_database") if request.param == "sql" else None
 
     def make():
         if request.param == "memory":
             return memory
         if request.param == "sqlite":
             return AssetStore(tmp_path / "dashboards.db")
+        if db is not None:
+            from panel_flowdash.sql_store import SQLAssetStore
+
+            return SQLAssetStore(db)
         return JSONFolderAssetStore(tmp_path / "dashboards")
 
     return make

@@ -115,6 +115,11 @@ export = [
 pdf = [
     "weasyprint",
 ]
+# The asset store, usage ledger and audit log in a database server (PostgreSQL, MySQL, ...)
+# through SQLAlchemy, for deployments spread over several hosts. Install the database's driver too.
+sql = [
+    "sqlalchemy >=2.0",
+]
 dev = [
     "pre-commit",
     "pytest-asyncio>=0.23",

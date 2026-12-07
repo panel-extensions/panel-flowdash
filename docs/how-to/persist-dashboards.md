@@ -2,12 +2,14 @@
 
 Dashboards, reports and chats are *assets*, one stored model (`AssetModel`)
 told apart by its `kind`, kept in an asset store. This page shows how to pick
-a store, use it from Python and write your own. Three backends are provided:
+a store, use it from Python and write your own. Four backends are provided:
 `AssetStore` (SQLite, the default), `JSONFolderAssetStore` (one JSON file per
-asset) and `MemoryAssetStore` (nothing persisted, for notebooks and tests).
-They all implement `BaseAssetStore`. For what an asset holds and how the
-store fits with the rest of a deployment, see [Assets](../concepts/assets.md)
-and [Storage](../concepts/storage.md).
+asset), `panel_flowdash.sql_store.SQLAssetStore` (a database server through
+SQLAlchemy, see [One host or several](deploy-for-many-users.md#one-host-or-several))
+and `MemoryAssetStore` (nothing persisted, for notebooks and tests). They all
+implement `BaseAssetStore`. For what an asset holds and how the store fits
+with the rest of a deployment, see [Assets](../concepts/assets.md) and
+[Storage](../concepts/storage.md).
 
 ---
 

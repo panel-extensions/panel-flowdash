@@ -14,6 +14,7 @@ keystroke against that copy, never against the registry.
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import hashlib
 import logging
@@ -28,7 +29,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.ai import _redacted_log
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading
+from panel_flowdash.admin.kit import caption, clear_text, heading
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.sources import (
     ConnectedSource,
@@ -44,6 +45,7 @@ from panel_flowdash.sources import (
     validate_values,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,7 @@ SOURCE_COLUMNS = [
     {"key": "tables", "label": "Tables", "width": "2fr"},
     {"key": "checked", "label": "Last checked", "width": "120px", "kind": "date"},
     {"key": "added_by", "label": "Added by", "width": "1fr"},
+    {"key": "used", "label": "Used by", "width": "1fr", "kind": "icons", "sortable": False},
     {"key": "check", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "edit", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "disconnect", "label": "", "width": "40px", "kind": "button", "sortable": False},
@@ -136,6 +139,7 @@ class SourcesAdmin(Viewer):
         self._passed: str | None = None
         self._kinds: list[SourceKind] = []
         self._sources: list[ConnectedSource] = []
+        self._usage: dict[str, list] = {}
         self._widgets: dict[str, t.Any] = {}
         self._fields: list[FormField] = []
         self._removing: str | None = None
@@ -246,7 +250,25 @@ class SourcesAdmin(Viewer):
         if self._registry is not None:
             self._kinds = await self._list(self._registry.kinds, "kinds of source")
             self._sources = await self._list(self._registry.sources, "sources")
+            self._usage = await asyncio.to_thread(self._source_usage)
         self.refresh()
+
+    def _lineage(self):
+        try:
+            return getattr(self._app, "lineage", None)
+        except Exception:
+            logger.exception("Could not read the lineage of the assets")
+            return None
+
+    def _source_usage(self) -> dict[str, list]:
+        lineage = self._lineage()
+        if lineage is None:
+            return {}
+        try:
+            return lineage.source_usage()
+        except Exception:
+            logger.exception("Could not work out what uses each source")
+            return {}
 
     def _source(self, name: str) -> ConnectedSource | None:
         return next((s for s in self._sources if s.name == name), None)
@@ -286,6 +308,7 @@ class SourcesAdmin(Viewer):
                     "tables": _tables(source.tables),
                     "checked": {"value": source.checked_at, "text": _when(source.checked_at)},
                     "added_by": source.added_by or "",
+                    "used": self._used_cell(source.name),
                     "check": (
                         {
                             "icon": "network_check",
@@ -313,6 +336,12 @@ class SourcesAdmin(Viewer):
                 }
             )
         self._table.object = rows
+
+    def _used_cell(self, name: str):
+        uses = self._usage.get(name, [])
+        chats = [u for u in uses if u.kind == "chat"]
+        mine = [u for u in chats if u.owner == self._person()]
+        return used_by_icons([u for u in uses if u.kind != "chat"] + mine, len(chats) - len(mine))
 
     def _on_action(self, name: str, action: str) -> None:
         if action == "check":
@@ -672,7 +701,7 @@ class SourcesAdmin(Viewer):
         self._remove_text = pmui.Typography(
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
         )
-        self._used_by = cell("", visible=False, css_classes=["flowdash-sources-used-by"])
+        self._used_by = what_breaks_pane(css_classes=["flowdash-sources-used-by"])
         cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
         cancel.on_click(lambda _event: setattr(self._remove_dialog, "open", False))
         self._remove_button = pmui.Button(
@@ -709,20 +738,32 @@ class SourcesAdmin(Viewer):
             logger.exception("The source registry could not say what uses %r", name)
             return []
 
+    def dependents(self, name: str):
+        """Return what the stored assets read from source *name*, see `panel_flowdash.lineage`."""
+        lineage = self._lineage()
+        if lineage is None:
+            return None
+        try:
+            return lineage.used_by_source(name)
+        except Exception:
+            logger.exception("Could not work out what uses the source %r", name)
+            return None
+
     def ask_disconnect(self, name: str) -> None:
         """Ask whether to disconnect source *name*, saying what uses it."""
         if not self.editable:
             return
         self._removing = name
-        used = self.used_by(name)
+        dependents = self.dependents(name)
+        uses, hidden = (
+            dependents.visible_to(getattr(self._app, "_identity", None)) if dependents else ([], 0)
+        )
+        titles = {u.title for u in uses}
+        extra = [u for u in self.used_by(name) if u not in titles]
         self._remove_text.object = f"{name} is removed for everyone. Its credentials are deleted; connect it again to bring it back."
-        self._used_by.param.update(
-            object=(
-                f"<b>Used by</b> {', '.join(esc(u) for u in used)}. These will no longer find its tables."
-                if used
-                else ""
-            ),
-            visible=bool(used),
+        show(
+            self._used_by,
+            what_breaks_markup(uses, hidden, "These will no longer find its tables.", extra=extra),
         )
         self._remove_dialog.open = True
 

@@ -8,6 +8,7 @@ changes anything and is written to the admin log with who did it and when.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import datetime as dt
 import io
@@ -36,8 +37,10 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
+from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -598,6 +601,7 @@ class AssetsAdmin(Viewer):
     def _build_dialog(self):
         self._pending: tuple[str, list[str]] | None = None
         self._dialog_text = cell("")
+        self._dialog_breaks = what_breaks_pane(css_classes=["flowdash-admin-what-breaks"])
         self._share_choice = pmui.RadioBoxGroup(options={}, value=None, margin=0, inline=False)
         self._share_groups = pmui.MultiChoice(
             label="Groups and people", options=[], sizing_mode="stretch_width", margin=0
@@ -624,6 +628,7 @@ class AssetsAdmin(Viewer):
             pn.Column(
                 self._dialog_alert,
                 self._dialog_text,
+                self._dialog_breaks,
                 self._share_choice,
                 self._share_groups,
                 self._owner_input,
@@ -729,8 +734,39 @@ class AssetsAdmin(Viewer):
                 widget.visible = shown
             self._dialog_alert.visible = False
             self._dialog_text.object = f'<div class="k"><span>{text}</span></div>'
+            show(self._dialog_breaks, "")
             self._confirm.param.update(label=label, color=color)
             self._dialog.param.update(title=title, open=True)
+        if action == "delete":
+            pn.state.execute(partial(self._show_what_breaks, self._pending, ids))
+
+    async def _show_what_breaks(self, pending: t.Any, asset_ids: t.Sequence[str]) -> None:
+        """Fill the dialog's what-breaks list once it is worked out off the event loop."""
+        markup = await asyncio.to_thread(self._what_breaks, asset_ids)
+        if self._pending is pending:
+            show(self._dialog_breaks, markup)
+
+    def _what_breaks(self, asset_ids: t.Sequence[str]) -> str:
+        """Return the markup listing what uses the assets *asset_ids*, other than one another."""
+        lineage = getattr(self._app, "lineage", None) if self._app is not None else None
+        if lineage is None:
+            return ""
+        deleted = set(asset_ids)
+        uses: dict[str, t.Any] = {}
+        try:
+            for asset_id in asset_ids:
+                for use in lineage.used_by_asset(asset_id).uses:
+                    if use.asset_id not in deleted:
+                        uses.setdefault(use.asset_id, use)
+        except Exception:
+            logger.exception("Could not work out what uses the assets being deleted")
+            return ""
+        shown, hidden = Dependents("asset", None, tuple(uses.values())).visible_to(
+            getattr(self._app, "_identity", None)
+        )
+        return what_breaks_markup(
+            shown, hidden, "They keep what they copied, but lose their link back to it."
+        )
 
     def cancel(self):
         """Close the confirmation without doing anything."""

@@ -134,8 +134,10 @@ The Sources section reads `kinds` and `sources` in a worker thread when it
 opens and after each action, never while the admin types, but keep them
 cheap: report each source's status as last found and leave querying the
 database to `check`. `disconnect`, `used_by` and `check` are optional: without `disconnect` and
-`check` the list does not offer them, and the disconnect confirmation names
-what `used_by` returns. A `ConnectedSource` with `editable=False`, such as
+`check` the list does not offer them, and the disconnect confirmation lists
+the dashboards, reports and chats that read the source (see
+[See What Uses a Source, Table or Asset](lineage.md)) and adds what
+`used_by` returns. A `ConnectedSource` with `editable=False`, such as
 one set up in code, is listed without Edit and Disconnect.
 
 Every field of these classes is in the

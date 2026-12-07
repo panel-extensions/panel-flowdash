@@ -1,5 +1,8 @@
 """Holds fixtures and configuration for the test suite."""
 
+import os
+import uuid
+
 import pytest
 from panel.config import panel_extension
 from panel.io.reload import _local_modules, _modules, _watched_files
@@ -178,3 +181,23 @@ def cache_cleanup():
     state.clear_caches()
     Design._resolve_modifiers_cached.cache_clear()
     Design._cache.clear()
+
+
+#: A database URL to run the SQLAlchemy store's tests on, e.g. a PostgreSQL
+#: server's; without it they run on a SQLite file. See tests/test_sql_store.py.
+TEST_DATABASE_ENV = "FLOWDASH_TEST_DATABASE_URL"
+
+
+def sql_test_url(tmp_path) -> str:
+    """Return the database the SQLAlchemy store's tests use, a SQLite file in *tmp_path* by default."""
+    return os.environ.get(TEST_DATABASE_ENV) or f"sqlite:///{tmp_path / 'flowdash.db'}"
+
+
+@pytest.fixture
+def sql_database(tmp_path):
+    """Return a `Database` of tables of this test's own, dropped once it ends."""
+    sql_store = pytest.importorskip("panel_flowdash.sql_store")
+    db = sql_store.Database(sql_test_url(tmp_path), prefix=f"t{uuid.uuid4().hex[:10]}_")
+    yield db
+    db.metadata.drop_all(db.engine)
+    db.dispose()
