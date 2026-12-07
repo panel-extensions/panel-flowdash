@@ -32,7 +32,7 @@ is sent with the request.
 
 *Aggregates + 20-row sample*, the default, sends a table's shape,
 per-column aggregates and its first 20 rows; *Schema only* sends its
-columns and types; *Nothing* sends none of it. What each level sends for
+row count, columns and types; *Nothing* sends none of it. What each level sends for
 tables, charts, text and other values is listed under
 [Sharing levels](../trust/data-handling.md#sharing-levels).
 

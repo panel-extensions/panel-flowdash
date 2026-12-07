@@ -2,10 +2,15 @@
 
 The how-to guides hold the steps for one task each. They are grouped by the
 four [learning paths](../paths/index.md); each group names the concept pages
-that explain the ideas behind its steps, and exhaustive lists of parameters,
-project-file keys, hooks and CLI options live in the [reference](../reference/panel_flowdash.md).
+that explain the ideas behind its steps. Exhaustive lists of parameters,
+project-file keys, hooks and CLI options live in the reference:
+[FlowDashApp Parameters](../reference/generated/app-parameters.md),
+[`register`](../reference/generated/register.md),
+[Host Hooks](../reference/generated/hooks.md), the
+[Command Line](../reference/generated/cli.md) and the
+[Project File](../reference/project-file.md).
 
-## Use dashboards
+## Use Dashboards
 
 For the [analyst path](../paths/analyst.md). Background:
 [Assets](../concepts/assets.md) and
@@ -20,7 +25,7 @@ For the [analyst path](../paths/analyst.md). Background:
 - [Comment on Dashboards, Reports and Answers](comments.md): threads,
   mentions and resolving
 
-## Build dashboards
+## Build Dashboards
 
 For the [builder path](../paths/builder.md). Background:
 [The node graph and data flow](../concepts/dataflow.md).
@@ -40,7 +45,7 @@ For the [builder path](../paths/builder.md). Background:
 - [Tool Nodes](tool-nodes.md): calling MCP and registered Python tools, with
   approval per run
 
-## Run a project
+## Run a Project
 
 For the [admin path](../paths/admin.md). Background:
 [The agent and its limits](../concepts/agent.md),

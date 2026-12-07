@@ -10,9 +10,9 @@ processes share and how to load-test your own project.
 
 ## How many processes
 
-One process uses about one CPU core, and in a load test of the
-`energy_transition` example it was saturated from about 10 active users on,
-with every latency then growing with each added user. Three processes sharing
+In a load test of the `energy_transition` example, one process averaged
+about 70% of a core at 5 active users and about 90% from 10 users on, with
+every latency then growing with each added user. Three processes sharing
 one project directory and one SQLite store served 25 users with no errors and
 no code changes. The measurements are in
 [Deployment Sizing](../trust/deployment-sizing.md#users-per-process).
@@ -251,7 +251,8 @@ database, or use `JSONFolderAssetStore` on a shared file system with working
 locks, and set it as `store` in the project's `__init__.py` (see
 [Persist Dashboards](persist-dashboards.md)). Spend, usage and the audit log
 stay files in each host's project directory, so spend limits and the log then
-count per host unless the log goes to one place through `audit_sink` (see
+count per host unless the log goes to one place through `audit_sink`, set on
+a `FlowDashApp` you serve yourself (see
 [Several hosts](../concepts/storage.md#several-hosts)).
 
 ### Back up the store

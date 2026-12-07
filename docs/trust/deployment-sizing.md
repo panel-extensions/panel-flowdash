@@ -9,9 +9,6 @@ are in [Deploy for Many Users](../how-to/deploy-for-many-users.md).
 
 ## Users per process
 
-<!-- TODO(LD2, T463): replace the numbers in this section with the rerun of
-the load test against current main. -->
-
 In a load test of the `energy_transition` example, with people opening a
 dashboard, changing filters, opening the report and asking a question
 answered by a scripted model:
