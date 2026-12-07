@@ -307,7 +307,7 @@ def _connect(registry):
 
 
 def _row(view, name="warehouse"):
-    return next(r for r in view._table.rows if r["id"] == name)
+    return next(r for r in view._table.object if r["id"] == name)
 
 
 @pytest.mark.usefixtures("secret_env")
