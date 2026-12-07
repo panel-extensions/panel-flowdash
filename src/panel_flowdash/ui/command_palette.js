@@ -28,16 +28,16 @@ kbd {
   border: 1px solid var(--mui-palette-divider); background: var(--mui-palette-background-paper);
   color: var(--mui-palette-text-secondary); white-space: nowrap;
 }
-@media (max-width: 899.95px) { .fd-cmdk-field { width: 240px; } }
-@media (max-width: 599.95px) {
+/* The field adapts to the top bar it sits in, the fd-bar container, at MUI's breakpoints. */
+@container fd-bar (max-width: 899.95px) { .fd-cmdk-field { width: 240px; } }
+@container fd-bar (max-width: 599.95px) {
   .fd-cmdk-field { width: 40px; padding: 0; justify-content: center; background: none; }
   .fd-cmdk-label, .fd-cmdk-field kbd { display: none; }
 }
-@media (max-width: 1679.95px) {
-  .fd-cmdk-field.compact { width: 40px; padding: 0; justify-content: center; background: none; }
-  .fd-cmdk-field.compact:hover { background: var(--mui-palette-action-hover); }
-  .fd-cmdk-field.compact .fd-cmdk-label, .fd-cmdk-field.compact kbd { display: none; }
-}
+/* Beside a dashboard's actions the field is its icon alone. */
+.fd-cmdk-field.compact { width: 40px; padding: 0; justify-content: center; background: none; }
+.fd-cmdk-field.compact:hover { background: var(--mui-palette-action-hover); }
+.fd-cmdk-field.compact .fd-cmdk-label, .fd-cmdk-field.compact kbd { display: none; }
 `
 
 const DIALOG_CSS = `

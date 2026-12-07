@@ -635,7 +635,7 @@ class TestAppShell:
         assert list(app._shell.dashboard_lead) == [bar.lead]
         assert list(app._shell.dashboard_actions) == [bar.actions]
         assert app._shell.search_slot[0].compact
-        assert "@media (max-width: 1279.95px)" in app._page.sx
+        assert "@media (max-width: 1535.95px)" in app._page.sx
 
     async def test_dashboard_parts_leave_the_top_bar_off_the_dashboard(self, app):
         _open(app)

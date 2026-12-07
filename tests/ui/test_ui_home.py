@@ -24,6 +24,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui.chat_page import READING_WIDTH
+from panel_flowdash.ui.tokens import GUTTER
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
 
@@ -239,8 +240,9 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(composer.get_by_text("turbines · 2 tables")).to_be_visible()
     expect(composer.get_by_text("windfarm · 1 table")).to_be_visible()
     expect(composer.get_by_role("button", name=re.compile("^Model:"))).to_be_visible()
+    # The page's reading column, with a gutter either side.
     ask = page.locator(".flowdash-home-ask").bounding_box()
-    assert abs(ask["width"] - READING_WIDTH) <= 1
+    assert abs(ask["width"] - (READING_WIDTH + 2 * GUTTER["wide"])) <= 1
 
     suggestions = page.locator(".flowdash-home-suggestions")
     card = suggestions.get_by_role("button", name=re.compile("most turbines"))

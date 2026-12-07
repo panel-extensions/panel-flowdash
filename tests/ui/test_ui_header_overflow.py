@@ -91,7 +91,7 @@ def _assert_on_top_and_inside(page, names):
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-@pytest.mark.parametrize("width", [1024, 1280, 1440])
+@pytest.mark.parametrize("width", [1024, 1200, 1440, 1536])
 def test_every_action_stays_on_screen_with_a_long_title(page, width, edit):
     _serve(page, width, edit)
 
@@ -110,7 +110,7 @@ def test_the_title_truncates_and_keeps_the_full_title_in_a_tooltip(page, edit):
     expect(page.get_by_role("tooltip").filter(has_text=LONG_TITLE)).to_be_visible()
 
 
-@pytest.mark.parametrize("width", [1024, 1180, 1280])
+@pytest.mark.parametrize("width", [1024, 1199, 1535])
 def test_settings_shows_its_icon(page, width):
     _serve(page, width, edit=True)
 

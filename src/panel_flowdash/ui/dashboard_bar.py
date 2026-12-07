@@ -19,6 +19,7 @@ from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.output_switch import REPORT_MENU_BREAKPOINT, OutputSwitch
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
+from panel_flowdash.ui.tokens import BAR_CONTAINER, BREAKPOINTS, bar_below
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
 logger = logging.getLogger(__name__)
@@ -39,21 +40,17 @@ li.MuiMenuItem-root:last-of-type {
 }
 """
 
-# Below this width the edit actions show only their icons, so they fit one row.
-_WIDE_BREAKPOINT = 1280
-
-# Below these widths the top bar's labelled actions show only their icons, so
-# the actions, search, assistant and theme toggle fit one row: the view
-# actions below COMPACT_BREAKPOINT and the wider edit actions below
-# EDIT_COMPACT_BREAKPOINT. The labels stay in the DOM, so the buttons keep their
-# accessible names.
-COMPACT_BREAKPOINT = 1024
-EDIT_COMPACT_BREAKPOINT = _WIDE_BREAKPOINT
+# Below these widths of the top bar its labelled actions show only their
+# icons, so the actions, search, assistant and theme toggle fit one row: the
+# view actions below MUI's lg breakpoint and the wider edit actions below xl.
+# The labels stay in the DOM, so the buttons keep their accessible names.
+COMPACT_BREAKPOINT = BREAKPOINTS["lg"]
+EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 
 # Material UI's sm breakpoint. On narrower screens, phones, the top bar only
 # has room for the title, the health chip or save state, Save, the toolbar
 # extras and the overflow menu, so the other actions move into that menu.
-PHONE_BREAKPOINT = 600
+PHONE_BREAKPOINT = BREAKPOINTS["sm"]
 _HIDE_ON_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )
@@ -169,8 +166,10 @@ def tooltip_css(selector: str, content: str, placement: str = "right") -> str:
 def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     """Return a stylesheet showing only the icons of a button or toggle group below *width*.
 
-    The options of a toggle group show their names as tooltips; a button that
-    is disabled, where its own tooltip cannot show, shows *disabled_tooltip*.
+    *width* is the top bar's, the ``fd-bar`` container's: the app's header, or
+    the dashboard bar's own row. The options of a toggle group show their
+    names as tooltips; a button that is disabled, where its own tooltip
+    cannot show, shows *disabled_tooltip*.
     """
     disabled = (
         tooltip_css(":host({state}) .MuiButton-root.Mui-disabled", f'"{disabled_tooltip}"')
@@ -179,7 +178,7 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     )
     return f"""
 {TOOLTIP_KEYFRAMES}
-@media (max-width: {width - 0.05}px) {{
+@container {BAR_CONTAINER} (max-width: {width - 0.05}px) {{
   .MuiButton-root, .MuiToggleButton-root {{ font-size: 0 !important; min-width: 0 !important; }}
   .MuiButton-startIcon {{ margin: 0 !important; }}
   .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {{
@@ -201,15 +200,17 @@ PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
 
 # Done keeps its label longer than the view actions: its eye icon alone does not say
 # it ends editing. Below this width the title and save state need the room.
-DONE_COMPACT_BREAKPOINT = 900
+DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
 
-# Below this width Settings leaves the edit actions for the overflow menu, so the title keeps its room.
-SETTINGS_MENU_BREAKPOINT = 900
+# Below this window width Settings leaves the edit actions for the overflow
+# menu, so the title keeps its room. The menu's entries follow the window
+# (PhoneQuery), so these rules do too.
+SETTINGS_MENU_BREAKPOINT = BREAKPOINTS["md"]
 _SETTINGS_IN_MENU = f"@media (max-width: {SETTINGS_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
-# Below this width Full screen and Comments leave the view actions for the
-# overflow menu, so the title and its info button keep their room.
-VIEW_MENU_BREAKPOINT = 800
+# Below this window width Full screen and Comments leave the view actions for
+# the overflow menu, so the title and its info button keep their room.
+VIEW_MENU_BREAKPOINT = BREAKPOINTS["md"]
 HIDE_BELOW_VIEW_MENU = f"@media (max-width: {VIEW_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
 
@@ -223,26 +224,42 @@ _DONE_ICON_ONLY = icon_only_below(DONE_COMPACT_BREAKPOINT)
 # Icon buttons are as tall as the text buttons beside them.
 _ICON_BUTTON_SX = {"p": f"calc(({LABEL_LINE_HEIGHT} + 12px - 20px) / 2)"}
 _ICON_ONLY_WHEN_NARROW = icon_only_below(EDIT_COMPACT_BREAKPOINT)
+_COMPACT_STYLESHEETS = (ICON_ONLY_WHEN_COMPACT, _ICON_ONLY_WHEN_NARROW)
 
 # The toggle groups are as tall as the outlined buttons beside them.
 _TOGGLE_SX = {
     "& .MuiToggleButton-root": {"textTransform": "none", "px": 1.5, "py": "6px"},
     # Icon-only segments need less padding, which leaves the title room beside the Explore segment.
-    "@media (max-width: 799.95px)": {"& .MuiToggleButton-root": {"px": 0.75}},
+    f"@container {BAR_CONTAINER} (max-width: {BREAKPOINTS['md'] - 0.05}px)": {
+        "& .MuiToggleButton-root": {"px": 0.75}
+    },
 }
 
-# pmui's Toggle renders at MUI's medium size; these are the small toggle groups' metrics beside it.
-_ASK_SX = {
-    "textTransform": "none",
-    "fontSize": "0.8125rem",
-    "lineHeight": 1.75,
-    "px": 1.5,
-    "py": "6px",
-    "gap": "6px",
-    "whiteSpace": "nowrap",
-    # As narrow as a toggle group's icon-only segments once its label is hidden.
-    f"@media (max-width: {EDIT_COMPACT_BREAKPOINT - 0.05}px)": {"gap": 0, "px": 0.75},
-}
+
+def _ask_sx(compact_below: int) -> dict:
+    """Return the Ask toggle's sx, its label dropped below *compact_below*.
+
+    pmui's Toggle renders at MUI's medium size; these are the small toggle
+    groups' metrics beside it.
+    """
+    return {
+        "textTransform": "none",
+        "fontSize": "0.8125rem",
+        "lineHeight": 1.75,
+        "px": 1.5,
+        "py": "6px",
+        "gap": "6px",
+        "whiteSpace": "nowrap",
+        # As narrow as a toggle group's icon-only segments once its label is hidden.
+        f"@container {BAR_CONTAINER} (max-width: {compact_below - 0.05}px)": {
+            "gap": 0,
+            "px": 0.75,
+        },
+    }
+
+
+_ASK_SX = _ask_sx(COMPACT_BREAKPOINT)
+_EDIT_ASK_SX = _ask_sx(EDIT_COMPACT_BREAKPOINT)
 
 _DIRTY_DOT_SX = {
     "display": "inline-flex",
@@ -261,13 +278,12 @@ _DIRTY_DOT_SX = {
 
 # Below this width the save state gives its room in the top bar to the edit
 # actions: only the dot of unsaved changes shows, its text stays for screen readers.
-SAVE_STATE_TEXT_BREAKPOINT = 800
-_SAVE_STATE_DOT_ONLY = f"""
-@media (max-width: {SAVE_STATE_TEXT_BREAKPOINT - 0.05}px) {{
-  .MuiTypography-root {{ font-size: 0 !important; }}
-  .MuiTypography-root::before {{ margin-right: 0 !important; }}
-}}
-"""
+SAVE_STATE_TEXT_BREAKPOINT = BREAKPOINTS["md"]
+_SAVE_STATE_DOT_ONLY = bar_below(
+    "md",
+    ".MuiTypography-root { font-size: 0 !important; } "
+    ".MuiTypography-root::before { margin-right: 0 !important; }",
+)
 
 _PERIODS = [
     ("Off", 0),
@@ -532,7 +548,7 @@ class DashboardBar(Viewer):
             editor,
             margin=(0, 4),
             sx=_TOGGLE_SX,
-            stylesheets=[_ICON_ONLY_WHEN_NARROW, _HIDE_ON_PHONE],
+            stylesheets=[ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
         )
         self.output_toggle = self.output_switch.toggle
         self.ask_button = pmui.Toggle(
@@ -544,7 +560,7 @@ class DashboardBar(Viewer):
             description="Ask about this dashboard",
             css_classes=["fd-ask-toggle"],
             sx=_ASK_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _ICON_ONLY_WHEN_NARROW, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
         )
         self.ask_button.param.watch(self._on_ask_toggled, "value")
         self.edit_button = pmui.Button(
@@ -704,6 +720,8 @@ class DashboardBar(Viewer):
                 "gap": "6px 16px",
                 "background": "var(--mui-palette-background-paper)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
+                # Its own row is the top bar its items adapt to, as the header is otherwise.
+                "container": f"{BAR_CONTAINER} / inline-size",
             },
         )
         self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
@@ -948,11 +966,24 @@ class DashboardBar(Viewer):
     # ------------------------------------------------------------------
 
     @pn.io.hold()
+    def _sync_compact(self, editing: bool):
+        """Drop the labels of the output switch and Ask where the actions of the mode do theirs."""
+        compact = _ICON_ONLY_WHEN_NARROW if editing else ICON_ONLY_WHEN_COMPACT
+        ask_sx = _EDIT_ASK_SX if editing else _ASK_SX
+        if self.ask_button.sx != ask_sx:
+            self.ask_button.sx = ask_sx
+        for widget in (self.output_toggle, self.ask_button):
+            if compact in widget.stylesheets:
+                continue
+            kept = [s for s in widget.stylesheets if s not in _COMPACT_STYLESHEETS]
+            widget.stylesheets = [*kept, compact]
+
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
         editing = editor.editable
         dashboard = editor.dashboard
+        self._sync_compact(editing)
         self.title.object = (
             escape_markdown(dashboard.title) if dashboard is not None else "Untitled dashboard"
         )

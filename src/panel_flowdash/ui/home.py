@@ -37,12 +37,11 @@ from panel_flowdash.home import (
     read_questions,
     resolve,
 )
-from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.chips import MODEL_PILL_CSS, chip as role_chip, style_chip
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
-from panel_flowdash.ui.tokens import px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -141,8 +140,6 @@ _DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "1
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
 
-_MAX_WIDTH = READING_WIDTH
-
 
 def _heading(title: str, line: str | None = None) -> pn.Column:
     """Return the page's heading and its one short line, centred."""
@@ -173,10 +170,11 @@ def _heading(title: str, line: str | None = None) -> pn.Column:
     return pn.Column(*objects, sizing_mode="stretch_width", margin=0)
 
 
-def _centred(layout) -> pn.FlexBox:
-    return pn.FlexBox(
-        layout, justify_content="center", sizing_mode="stretch_width", margin=(0, 16, 32, 16)
-    )
+def _centred(layout):
+    """Make *layout* the page's one centred reading column."""
+    layout.styles = {**page_column("reading"), "padding-bottom": "32px"}
+    layout.css_classes = [*layout.css_classes, PAGE_COLUMN_CLASS]
+    return layout
 
 
 def _section_title(title: str, app: FlowDashApp, all_chats: bool = False) -> pn.Row:
@@ -376,7 +374,6 @@ class AskLanding(Viewer):
             self._suggestion_list,
             self._lower,
             sizing_mode="stretch_width",
-            max_width=_MAX_WIDTH,
             margin=0,
             css_classes=["flowdash-home-ask"],
         )

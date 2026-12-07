@@ -12,17 +12,25 @@ from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.ui.dashboard_bar import PhoneQuery
-from panel_flowdash.ui.tokens import SHADOW, SHADOW_OVERLAY, SURFACE_EDGE, SURFACE_OVERLAY, px
+from panel_flowdash.ui.tokens import (
+    BREAKPOINTS,
+    SHADOW,
+    SHADOW_OVERLAY,
+    SURFACE_EDGE,
+    SURFACE_OVERLAY,
+    px,
+)
 
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
 
-# Below this window width the sidebar starts collapsed and, opened, lies over
-# the grid instead of squeezing it: beside a 320 px panel a phone's grid would
-# keep about 70 px.
-NARROW_BREAKPOINT = 768
+# Below this window width, MUI's md breakpoint where the dashboard bar moves
+# actions into its menu too, the sidebar starts collapsed and, opened, lies
+# over the grid instead of squeezing it: beside a 320 px panel a phone's grid
+# would keep about 70 px.
+NARROW_BREAKPOINT = BREAKPOINTS["md"]
 
 # The rules belong to the row holding the panel. Until the window has been
 # found narrow (the row then carries _NARROW_KNOWN) the panel is not painted

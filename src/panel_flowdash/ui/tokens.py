@@ -67,6 +67,11 @@ GUTTER = MappingProxyType({"wide": SPACE[6], "narrow": SPACE[5]})
 #: MUI's breakpoints; page layout switches only at these.
 BREAKPOINTS = MappingProxyType({"sm": 600, "md": 900, "lg": 1200, "xl": 1536})
 
+#: The container the top bar's items query: the app's header, or the dashboard
+#: bar's own row where it has one. The header spans the window, so its items
+#: switch at the same widths as the page layout.
+BAR_CONTAINER = "fd-bar"
+
 #: In-page stacking; overlays use MUI's z-index scale (appBar 1100 and up).
 Z = MappingProxyType({"raised": 1, "sticky": 2})
 
@@ -161,6 +166,51 @@ SURFACE_CARD = "var(--fd-surface-card, var(--mui-palette-background-paper))"
 SURFACE_OVERLAY = "var(--fd-surface-overlay, var(--mui-palette-background-paper))"
 SURFACE_EDGE = "var(--fd-surface-edge, 1px solid var(--mui-palette-divider))"
 SHADOW_OVERLAY = f"var(--fd-shadow-overlay, var(--mui-shadows-{SHADOW['overlay']}))"
+
+
+def below(breakpoint: str) -> str:
+    """Return the media or container condition for a width under MUI breakpoint *breakpoint*.
+
+    ``below("md") == "(max-width: 899.95px)"``, as MUI's ``down("md")``.
+    """
+    return f"(max-width: {BREAKPOINTS[breakpoint] - 0.05}px)"
+
+
+def at_least(breakpoint: str) -> str:
+    """Return the media or container condition for a width from MUI breakpoint *breakpoint* up."""
+    return f"(min-width: {BREAKPOINTS[breakpoint]}px)"
+
+
+def bar_below(breakpoint: str, rules: str) -> str:
+    """Return CSS applying *rules* while the top bar is narrower than *breakpoint*.
+
+    For the bar's own items: a container query on :data:`BAR_CONTAINER`,
+    which reaches through the shadow roots of the components in the bar.
+    """
+    return f"@container {BAR_CONTAINER} {below(breakpoint)} {{ {rules} }}"
+
+
+def page_column(width: str) -> dict[str, str]:
+    """Return the ``styles`` of a page's one centred column, *width* ``"reading"`` or ``"wide"``.
+
+    The column is the width token plus the gutter on either side, which it
+    keeps as padding, so its content is never wider than the token. Give the
+    width to this column only, never to its children.
+    """
+    if width not in WIDTH:
+        raise ValueError(f"width must be one of {', '.join(WIDTH)}, got {width!r}")
+    return {
+        "width": "100%",
+        "max-width": f"calc(var(--fd-width-{width}) + 2 * var(--fd-gutter))",
+        "margin": "0 auto",
+        "padding-left": "var(--fd-gutter)",
+        "padding-right": "var(--fd-gutter)",
+        "box-sizing": "border-box",
+    }
+
+
+#: The CSS class of a page's centred column, for the tests and for hosts.
+PAGE_COLUMN_CLASS = "fd-page-column"
 
 
 def px(step: int) -> str:

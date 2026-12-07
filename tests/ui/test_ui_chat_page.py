@@ -177,7 +177,7 @@ def test_a_follow_up_stacks_as_a_turn_and_the_outline_lists_the_answers(page):
     assert composer["x"] + composer["width"] <= left
 
 
-@pytest.mark.parametrize("width", [1280, OUTLINE_BREAKPOINT - 1])
+@pytest.mark.parametrize("width", [1100, OUTLINE_BREAKPOINT - 1])
 def test_below_the_outline_breakpoint_the_column_keeps_its_width(page, width):
     explore, apps = _serve_chat(page, _per_question_agent(), width=width)
     _ask(page, explore, apps, "Write me a note")

@@ -32,7 +32,12 @@ function rootSx(theme) {
     "& .mi": {...ICON_FONT, fontSize: 18, display: "inline-block"},
     "& .fd-gallery-main": {
       flex: "1 1 auto", minWidth: 0, minHeight: 0, overflowY: "auto", boxSizing: "border-box",
-      padding: "24px 32px 64px",
+      padding: "24px 0 64px",
+    },
+    // The page's one centred column: the wide width inside the gutters.
+    "& .fd-gallery-column": {
+      boxSizing: "border-box", width: "100%", margin: "0 auto", padding: "0 var(--fd-gutter, 24px)",
+      maxWidth: "calc(var(--fd-width-wide, 1280px) + 2 * var(--fd-gutter, 24px))",
     },
     "& .fd-gallery-grid": {
       display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px",
@@ -83,9 +88,9 @@ function rootSx(theme) {
     "& td .mi": {fontSize: 16, color: p.text.secondary, verticalAlign: "-3px"},
     "& td.name": {fontWeight: 500, whiteSpace: "nowrap"},
     "& .muted": {color: p.text.secondary},
-    "@media (max-width: 600px)": {"& .fd-gallery-main": {padding: "16px 16px 48px"}},
+    "@media (max-width: 599.95px)": {"& .fd-gallery-main": {padding: "16px 0 48px"}},
     // Beside the cards on wide screens, over the whole page on narrow ones.
-    "@media (max-width: 900px)": {
+    "@media (max-width: 899.95px)": {
       "& .flowdash-gallery-detail": {position: "fixed", inset: 0, width: "100vw", height: "100vh", zIndex: 1300},
     },
   }
@@ -339,89 +344,91 @@ export function render({model}) {
   return (
     <Box className="fd-component-gallery" sx={rootSx}>
       <div className="fd-gallery-main flowdash-gallery">
-        <Box sx={{mb: "20px"}}>
-          <Typography variant="h4" sx={{fontWeight: 400}}>Components</Typography>
-          <Typography variant="body1" sx={{color: "text.secondary", mt: "4px"}}>{description}</Typography>
-        </Box>
-        <Box className="flowdash-gallery-toolbar" sx={{display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", mb: "20px"}}>
-          <TextField
-            size="small"
-            placeholder="Search by name, description, tag or port"
-            value={query}
-            onChange={(event) => onQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape" && query) {
-                onQuery("")
-              } else if (event.key === "ArrowDown" && visible.length) {
-                event.preventDefault()
-                focusCard(0)
-              }
-            }}
-            slotProps={{htmlInput: {"aria-label": "Search components"}}}
-            sx={{flex: "1 1 240px", minWidth: 200, maxWidth: 340, "& .MuiOutlinedInput-root": {borderRadius: 2, bgcolor: "action.hover"}}}
-          />
-          {Object.entries(roleLabels).map(([key, label]) => {
-            const on = key === role
-            const count = counts[key] ?? 0
-            if (!(key === "all" || count > 0 || on)) {
-              return null
-            }
-            return (
-              <Chip
-                key={key}
-                className={`role-${key}`}
-                label={`${label} ${count}`}
-                icon={on ? <MIcon>check</MIcon> : undefined}
-                size="small"
-                variant={on ? "filled" : "outlined"}
-                aria-pressed={on}
-                onClick={() => setRole(key)}
-                sx={on ? chipSx.on : chipSx.off}
-              />
-            )
-          })}
-          {types.length ? (
-            <MenuButton
-              className="flowdash-gallery-accepts"
-              label={acceptsType ? `Accepts ${typeLabel}` : "Accepts"}
-              icon="input"
-              variant={acceptsType ? "contained" : "outlined"}
-              color={acceptsType ? "primary" : "inherit"}
-              items={acceptsItems}
-              onPick={(item) => setAccepts(item.key)}
-              sx={{textTransform: "none", borderRadius: 4, ...(acceptsType ? {} : {color: "text.primary", borderColor: "divider"})}}
+        <div className="fd-gallery-column">
+          <Box sx={{mb: "20px"}}>
+            <Typography variant="h4" sx={{fontWeight: 400}}>Components</Typography>
+            <Typography variant="body1" sx={{color: "text.secondary", mt: "4px"}}>{description}</Typography>
+          </Box>
+          <Box className="flowdash-gallery-toolbar" sx={{display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", mb: "20px"}}>
+            <TextField
+              size="small"
+              placeholder="Search by name, description, tag or port"
+              value={query}
+              onChange={(event) => onQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && query) {
+                  onQuery("")
+                } else if (event.key === "ArrowDown" && visible.length) {
+                  event.preventDefault()
+                  focusCard(0)
+                }
+              }}
+              slotProps={{htmlInput: {"aria-label": "Search components"}}}
+              sx={{flex: "1 1 240px", minWidth: 200, maxWidth: 340, "& .MuiOutlinedInput-root": {borderRadius: 2, bgcolor: "action.hover"}}}
             />
-          ) : null}
-        </Box>
-        {visible.length ? (
-          <div className="fd-gallery-grid" role="list" aria-label="Components">
-            {visible.map((entry, index) => (
-              <div
-                key={entry.id}
-                role="listitem"
-                className={`flowdash-gallery-card${entry.id === selected ? " selected" : ""}`}
-              >
+            {Object.entries(roleLabels).map(([key, label]) => {
+              const on = key === role
+              const count = counts[key] ?? 0
+              if (!(key === "all" || count > 0 || on)) {
+                return null
+              }
+              return (
+                <Chip
+                  key={key}
+                  className={`role-${key}`}
+                  label={`${label} ${count}`}
+                  icon={on ? <MIcon>check</MIcon> : undefined}
+                  size="small"
+                  variant={on ? "filled" : "outlined"}
+                  aria-pressed={on}
+                  onClick={() => setRole(key)}
+                  sx={on ? chipSx.on : chipSx.off}
+                />
+              )
+            })}
+            {types.length ? (
+              <MenuButton
+                className="flowdash-gallery-accepts"
+                label={acceptsType ? `Accepts ${typeLabel}` : "Accepts"}
+                icon="input"
+                variant={acceptsType ? "contained" : "outlined"}
+                color={acceptsType ? "primary" : "inherit"}
+                items={acceptsItems}
+                onPick={(item) => setAccepts(item.key)}
+                sx={{textTransform: "none", borderRadius: 4, ...(acceptsType ? {} : {color: "text.primary", borderColor: "divider"})}}
+              />
+            ) : null}
+          </Box>
+          {visible.length ? (
+            <div className="fd-gallery-grid" role="list" aria-label="Components">
+              {visible.map((entry, index) => (
                 <div
-                  ref={(el) => { cards.current[index] = el }}
-                  className="card"
-                  role="button"
-                  tabIndex={index === active ? 0 : -1}
-                  aria-label={`Show ${entry.title}`}
-                  aria-pressed={entry.id === selected}
-                  onClick={() => { setActive(index); setSelected(entry.id) }}
-                  onFocus={() => setActive(index)}
-                  onKeyDown={(event) => onCardKey(event, index, entry)}
+                  key={entry.id}
+                  role="listitem"
+                  className={`flowdash-gallery-card${entry.id === selected ? " selected" : ""}`}
                 >
-                  <Card entry={entry}/>
+                  <div
+                    ref={(el) => { cards.current[index] = el }}
+                    className="card"
+                    role="button"
+                    tabIndex={index === active ? 0 : -1}
+                    aria-label={`Show ${entry.title}`}
+                    aria-pressed={entry.id === selected}
+                    onClick={() => { setActive(index); setSelected(entry.id) }}
+                    onFocus={() => setActive(index)}
+                    onKeyDown={(event) => onCardKey(event, index, entry)}
+                  >
+                    <Card entry={entry}/>
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <Typography variant="body2" sx={{color: "text.secondary", my: 2}}>
-            {entries.length ? "No components match." : "No components available."}
-          </Typography>
-        )}
+              ))}
+            </div>
+          ) : (
+            <Typography variant="body2" sx={{color: "text.secondary", my: 2}}>
+              {entries.length ? "No components match." : "No components available."}
+            </Typography>
+          )}
+        </div>
       </div>
       {detail ? (
         <Detail entry={detail} addItems={addItems} emit={emit} onClose={() => setSelected(null)}/>

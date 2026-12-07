@@ -10,6 +10,7 @@ from panel.viewable import Viewer
 from panel_flowdash.ui.health import FAILED, OK, WAITING, DashboardHealth
 from panel_flowdash.ui.issue_banner import IssueBanner, mark_issue_targets
 from panel_flowdash.ui.pipeline import PipelineStrip, pipeline_stages
+from panel_flowdash.ui.tokens import bar_below
 
 _COLORS = {OK: "success", WAITING: "warning", FAILED: "error"}
 
@@ -31,12 +32,9 @@ def chip_label(health: DashboardHealth) -> str:
 
 # Below this width the top bar has no room for the chip's text, so the chip
 # shows only its coloured dot; the text stays its accessible name.
-_DOT_ONLY_BREAKPOINT = 800
-_DOT_ONLY_WHEN_NARROW = f"""
-@media (max-width: {_DOT_ONLY_BREAKPOINT - 0.05}px) {{
-  .MuiButton-root {{ font-size: 0 !important; gap: 0 !important; }}
-}}
-"""
+_DOT_ONLY_WHEN_NARROW = bar_below(
+    "md", ".MuiButton-root { font-size: 0 !important; gap: 0 !important; }"
+)
 
 
 def _chip_sx(status: str) -> dict:

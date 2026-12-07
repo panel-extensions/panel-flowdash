@@ -68,7 +68,7 @@ from panel_flowdash.ui.report_editing import (
     TextBlockEditor,
 )
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import notice_sx, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, notice_sx, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.node_actions import Provenance
@@ -76,20 +76,20 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-#: The width of the document column, in pixels.
-COLUMN_WIDTH = 780
+#: The width of the document column, in pixels: the reading width.
+COLUMN_WIDTH = WIDTH["reading"]
 
 #: The width of the contents list beside the column, shown on wide windows only.
 CONTENTS_WIDTH = 220
 
 #: Below this window width the contents list is hidden; below the phone width it becomes a chip.
-WIDE_BREAKPOINT = 1280
-PHONE_BREAKPOINT = 600
+WIDE_BREAKPOINT = BREAKPOINTS["xl"]
+PHONE_BREAKPOINT = BREAKPOINTS["sm"]
 
 # The navigation rail beside the report; without Ask beside it, the body is this much narrower than the window.
 RAIL_WIDTH = 80
 
-# The report body's padding on either side of the column and the contents list.
+# The report body's padding above the column and the contents list; the gutter is either side.
 BODY_PADDING = 32
 
 #: The height of a chart, table or data block whose tile gives none.
@@ -115,6 +115,7 @@ _NARROW = f"(max-width: {WIDE_BREAKPOINT - 0.05}px)"
 _HIDE_ON_PHONE = f"@media {_PHONE} {{ :host {{ display: none !important; }} }}"
 _PHONE_ONLY = f"@media not {_PHONE} {{ :host {{ display: none !important; }} }}"
 _HIDE_WHEN_NARROW = f"@media {_NARROW} {{ :host {{ display: none !important; }} }}"
+_HIDE_BELOW_LG = f"@media {below('lg')} {{ :host {{ display: none !important; }} }}"
 
 # A view that stretches makes its frame stretch too, to the height of the section
 # it is in; blocks, sections and frames take the height of their content instead.
@@ -164,7 +165,7 @@ _PHONE_ROW_CSS = f"""
 _BODY_CSS = f"""
 :host {{
   box-sizing: border-box;
-  padding: {BODY_PADDING}px {BODY_PADDING}px 64px;
+  padding: {BODY_PADDING}px var(--fd-gutter) 64px;
   /* The contents list beside the column hides when the body is narrow, e.g. beside Ask. */
   container-type: inline-size;
 }}
@@ -187,7 +188,7 @@ _ARTICLE_CSS = f"""
 _SIDE_CSS = f"""
 :host {{ flex: 0 0 {CONTENTS_WIDTH}px; }}
 {_HIDE_WHEN_NARROW}
-@container (max-width: {WIDE_BREAKPOINT - RAIL_WIDTH - 2 * BODY_PADDING - 0.05}px) {{
+@container (max-width: {WIDE_BREAKPOINT - RAIL_WIDTH - 2 * GUTTER["wide"] - 0.05}px) {{
   :host {{ display: none !important; }}
 }}
 """
@@ -486,7 +487,7 @@ class ReportView(Viewer):
             styles={"margin-left": "auto"},
             # Typography pads the text by 3px, so a 34px line makes it as tall as an input.
             sx={"color": "text.secondary", "lineHeight": "34px", "display": "block"},
-            stylesheets=[_HIDE_WHEN_NARROW],
+            stylesheets=[_HIDE_BELOW_LG],
         )
         from panel_flowdash.ui.global_filters import FilterBar
 

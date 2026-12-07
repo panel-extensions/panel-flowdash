@@ -34,7 +34,8 @@ function rootSx(thumbHeight) {
       color: p.text.primary,
       "& .mi": {...ICON_FONT, fontSize: 18, display: "inline-block"},
       "& .fd-browse-grid": {display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px", alignItems: "start"},
-      "& .fd-browse-list": {display: "flex", flexDirection: "column", gap: "8px"},
+      // The rows drop their secondary columns when the list itself is narrow.
+      "& .fd-browse-list": {display: "flex", flexDirection: "column", gap: "8px", containerType: "inline-size"},
       "& .flowdash-dashboard-card": {
         position: "relative", boxSizing: "border-box", border: `1px solid ${p.divider}`,
         borderRadius: `${theme.shape.borderRadius}px`, background: p.background.paper,
@@ -121,7 +122,7 @@ function rootSx(thumbHeight) {
       "& .card.row .muted, & .card.row .who": {color: p.text.secondary},
       "& .card.row .who": {display: "flex", alignItems: "center", gap: "8px"},
       "& .flowdash-card-menu": {position: "absolute", right: 6},
-      "@media (max-width: 700px)": {
+      "@container (max-width: 599.95px)": {
         "& .card.row": {gridTemplateColumns: "28px minmax(0, 1fr)", paddingRight: "48px"},
         "& .card.row .muted, & .card.row .who": {display: "none"},
       },
