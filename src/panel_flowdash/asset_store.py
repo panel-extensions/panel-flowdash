@@ -664,6 +664,10 @@ class BaseAssetStore(ABC):
             self.replace_history(asset_id, kept)
         return kept
 
+    def get_asset(self, asset_id: str) -> AssetModel | None:
+        """Load an asset by id whoever owns it; no access check is applied, as for `all_assets`."""
+        return self._load_any(asset_id)
+
     # ------------------------------------------------------------------
     # Comments
     # ------------------------------------------------------------------
