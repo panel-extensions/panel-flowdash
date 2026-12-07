@@ -15,6 +15,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 if t.TYPE_CHECKING:
@@ -388,12 +389,12 @@ class StartCard(Viewer):
             margin=0,
             # The canvas's bottom panel; lift the card to about the middle of the canvas.
             stylesheets=[":host { margin-bottom: max(24px, calc(50vh - 300px)) !important; }"],
+            # Dashed, as an empty state, but otherwise a level-1 surface.
             sx={
-                "p": 2.5,
+                "p": px(5),
                 "borderStyle": "dashed",
-                "borderWidth": 2,
-                "borderRadius": "16px",
-                "bgcolor": "background.paper",
+                "borderRadius": 2,
+                "bgcolor": SURFACE_CARD,
             },
             css_classes=["flowdash-start-card"],
         )

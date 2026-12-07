@@ -1,4 +1,4 @@
-import {Box, Button, Icon, IconButton, Link, Paper, TextField, Tooltip, Typography} from "@mui/material"
+import {Box, Button, Icon, IconButton, Link, TextField, Tooltip, Typography} from "@mui/material"
 
 // Spelled out, as the shadow root of a compiled component lacks the
 // stylesheet that defines the material-icons class.
@@ -11,7 +11,12 @@ const ICON_FONT = {
 // As panel-material-ui's description tooltips, so tabbing past a button does not open one.
 const DESCRIPTION_DELAY = 1000
 
-const ROW_SX = {p: "7px 8px 7px 10px", mb: "8px", borderRadius: "6px", boxShadow: "none"}
+// The inputs are a group of controls on the inspector's surface: no box of
+// their own, a divider between rows.
+const ROW_SX = {
+  py: "var(--fd-space-3, 8px)",
+  "& + &": {borderTop: "var(--fd-surface-edge, 1px solid var(--mui-palette-divider))"},
+}
 
 const HEAD_SX = {alignItems: "center", display: "flex", flexWrap: "nowrap", gap: "6px", minWidth: 0}
 
@@ -160,9 +165,8 @@ export function render({model}) {
         </Typography>
       </Box>
       {rows.map((row) => (
-        <Paper
+        <Box
           key={row.name}
-          variant="outlined"
           className={`fd-input-row fd-input-${row.name}`}
           sx={ROW_SX}
         >
@@ -171,7 +175,7 @@ export function render({model}) {
           ) : (
             <FreeRow row={row} editor={row.editor == null ? null : editors[row.editor]} send={send} />
           )}
-        </Paper>
+        </Box>
       ))}
     </div>
   )

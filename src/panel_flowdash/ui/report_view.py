@@ -68,6 +68,7 @@ from panel_flowdash.ui.report_editing import (
     TextBlockEditor,
 )
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import notice_sx, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.node_actions import Provenance
@@ -336,6 +337,12 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
+def _notice_icon(name: str, severity: str) -> pn.pane.HTML:
+    return _icon(
+        name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
+    )
+
+
 def _icon(name: str, color: str) -> pn.pane.HTML:
     return pn.pane.HTML(
         f'<span class="fd-report-icon" aria-hidden="true" style="color: {color}">{name}</span>',
@@ -568,7 +575,7 @@ class ReportView(Viewer):
         )
         self._notice = pmui.Paper(
             pn.FlexBox(
-                _icon("info", "var(--mui-palette-info-main, #0288d1)"),
+                _notice_icon("info", "info"),
                 self._notice_text,
                 self._customize,
                 flex_wrap="nowrap",
@@ -581,11 +588,10 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "bgcolor": "var(--mui-palette-Alert-infoStandardBg, #e5f2fa)",
-                "color": "var(--mui-palette-Alert-infoColor, #01405f)",
-                "py": 0.75,
-                "pl": 2,
-                "pr": 1,
+                **notice_sx("info"),
+                "py": px(2),
+                "pl": px(5),
+                "pr": px(3),
             },
             css_classes=["fd-report-derived"],
         )
@@ -1360,7 +1366,7 @@ class ReportView(Viewer):
         )
         return pmui.Paper(
             pn.FlexBox(
-                _icon("help", "var(--mui-palette-warning-main, #ed6c02)"),
+                _notice_icon("help", "warning"),
                 text,
                 run,
                 flex_wrap="wrap",
@@ -1373,10 +1379,8 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "bgcolor": "var(--mui-palette-Alert-warningStandardBg, #fff4e5)",
-                "color": "var(--mui-palette-Alert-warningColor, #663c00)",
-                "border": "1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.45)",
-                "p": 2,
+                **notice_sx("warning"),
+                "p": px(5),
                 "scrollMarginTop": "80px",
             },
             css_classes=["fd-report-pending", anchor],

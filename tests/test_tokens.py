@@ -8,12 +8,19 @@ from panel_flowdash.ui.tokens import (
     BREAKPOINTS,
     MUI_SPACING_UNIT,
     RADIUS,
+    SHADOW_OVERLAY,
     SPACE,
+    SURFACE_CARD,
+    SURFACE_EDGE,
+    SURFACE_OVERLAY,
+    TINT,
     TOKEN_CSS,
     TYPE,
     SpacingError,
     css_variables,
     m,
+    notice_sx,
+    px,
     space,
 )
 
@@ -162,3 +169,42 @@ class TestPage:
     def test_a_single_raw_css_string_is_kept(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": ":root { --x: 1; }"})
         assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+
+
+class TestPx:
+    def test_a_step_becomes_a_css_length(self):
+        assert px(3) == "8px"
+        assert px(0) == "0px"
+
+    def test_a_value_off_the_scale_is_refused(self):
+        with pytest.raises(SpacingError):
+            px(9)
+
+
+class TestSurfaces:
+    @pytest.mark.parametrize(
+        "value", [SURFACE_CARD, SURFACE_EDGE, SURFACE_OVERLAY, SHADOW_OVERLAY]
+    )
+    def test_each_falls_back_to_mui_outside_the_app(self, value):
+        name = re.match(r"var\((--fd-[a-z-]+), (.+)\)$", value)
+        assert name is not None
+        assert name.group(1) in css_variables()
+        assert "var(--mui-" in name.group(2)
+
+
+class TestNoticeSx:
+    @pytest.mark.parametrize("severity", ["error", "warning", "info", "success"])
+    def test_a_notice_takes_the_alert_colours_of_its_severity(self, severity):
+        sx = notice_sx(severity)
+        assert sx["bgcolor"].startswith(f"var(--mui-palette-Alert-{severity}StandardBg, ")
+        assert f"--mui-palette-{severity}-mainChannel) / {TINT['selected']}" in sx["bgcolor"]
+        assert sx["color"].startswith(f"var(--mui-palette-Alert-{severity}Color, ")
+        assert sx["borderRadius"] == 1
+        assert sx["boxShadow"] == "none"
+
+    def test_no_light_colour_is_hard_coded(self):
+        assert not re.search(r"#[0-9a-f]{3,6}\b", str(notice_sx("info")), re.I)
+
+    def test_an_unknown_severity_is_refused(self):
+        with pytest.raises(ValueError, match="severity"):
+            notice_sx("primary")
