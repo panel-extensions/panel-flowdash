@@ -71,8 +71,9 @@ section. A list on the left switches between its sections:
 - **Refresh**: presets for the refresh period (Off, 1 min, 5 min, 15 min, 1 hour)
   and **Custom** for any number of seconds. Below them the dialog says when the
   next automatic refresh runs and how long the last refresh took, once it knows.
-- **Sharing** and **Delete**, for people who may administer the dashboard in a
-  `FlowDashApp` (see [Manage Permissions](manage-permissions.md#restricting-dashboards)).
+- **Sharing**, for people who may administer the dashboard in a `FlowDashApp`
+  (see [Manage Permissions](manage-permissions.md#restricting-dashboards)). For
+  them a **Delete** button sits below the list of sections.
 
 The dialog edits a copy of the settings. **Cancel** discards the changes and
 **Save settings** applies them to `editor.settings`. When nothing else on the
@@ -154,15 +155,12 @@ by hand. Its menu picks the period (Off, every minute, 5 min, 15 min or hour) fo
 the current session: it restarts the timer without marking the dashboard as
 changed, and is only saved if someone saves the dashboard afterwards.
 
-Next to the dashboard's title an info button shows the `description` setting,
-when set (the full header layout shows the text under the title), and a health
-chip says "5/5 up to date", or gives a count such as
-"1 failed · 1 waiting" in red or amber. A tile has failed while one of its inputs
-holds a failure carried from upstream (see `propagate_failures`), and waits
-while a required input is unset. The chip opens a popover with the pipeline,
-source to transforms to views with a status dot per stage, and, with any such
-tile, how many are affected and a **Show issues** button that scrolls to them
-and outlines them briefly.
+Next to the dashboard's title an info button shows the `description` setting
+and a health chip counts the tiles that are up to date, failed or waiting (see
+[Navigation](serve-project.md#navigation)). A tile has failed while one of its
+inputs holds a failure carried from upstream (see
+[Carry failures downstream](wire-dataflow.md#carry-failures-downstream)), and
+waits while a required input is unset.
 
 ---
 

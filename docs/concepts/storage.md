@@ -13,6 +13,7 @@ back up and how far one project can scale.
 | What | Where |
 |---|---|
 | Dashboards, reports, chats and their edit history | The asset store: `assets.db` (SQLite) by default |
+| Comments | The asset store, beside each asset, never inside it: an `asset_comments` table, or a `.comments` folder with `JSONFolderAssetStore`; see [Comments](../how-to/comments.md#where-comments-are-kept) |
 | Spend and usage | `.flowdash/usage.json` |
 | The audit log | `.flowdash/audit.jsonl` |
 | Settings, permissions, models, MCP servers, admins | `flowdash.yaml`, the project file |

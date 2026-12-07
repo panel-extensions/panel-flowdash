@@ -10,27 +10,27 @@ are in [Deploy for Many Users](../how-to/deploy-for-many-users.md).
 ## Users per process
 
 <!-- TODO(LD2, T463): replace the numbers in this section with the rerun of
-the load test against current main, and keep them in step with
-how-to/deploy-for-many-users.md#how-many-processes. -->
+the load test against current main. -->
 
 In a load test of the `energy_transition` example, with people opening a
 dashboard, changing filters, opening the report and asking a question
 answered by a scripted model:
 
-| Active users | Processes | First render p50 | Filter change p50 / p95 | CPU |
-|---|---|---|---|---|
-| 5 | 1 | 5.2 s | 0.85 s / 1.6 s | 72% of a core |
-| 10 | 1 | 8.5 s | 1.2 s / 6.1 s | 89% |
-| 25 | 1 | 18.9 s | 3.3 s / 17.7 s | 91% |
-| 25 | 3 | 9.1 s | 1.7 s / 4.9 s | 228% |
+| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
+|---|---|---|---|---|---|
+| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
+| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
+| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
+| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
+
+CPU is the mean over the run.
 
 Plan on **one process per 5 to 8 active users**, and at most one process
 per CPU core. "Active" means clicking, filtering or asking at the same time,
 not everyone with a tab open. Components that do heavy work on the event
-loop lower that number, so measure your own project; the full table, the
-method and a harness are in
-[How many processes](../how-to/deploy-for-many-users.md#how-many-processes)
-and [Load-test your project](../how-to/deploy-for-many-users.md#load-test-your-project).
+loop lower that number, so measure your own project; the method and a
+harness are in
+[Load-test your project](../how-to/deploy-for-many-users.md#load-test-your-project).
 
 Model latency is not in these numbers: the Ask turn used a model that held
 2 seconds per request. A real model adds its own time, but waiting for it

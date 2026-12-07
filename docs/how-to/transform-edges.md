@@ -183,7 +183,8 @@ and in an exported dashboard file or a JSON folder store an edge looks like this
 
 An edge without a transform has no `transform` key. Each step stores every
 argument of its operation, defaults included, so you can also write or review
-transforms by hand.
+transforms by hand. The [YAML format](../reference/dashboard-yaml.md#edges) holds
+the same list under the edge's `transform` key.
 
 ---
 

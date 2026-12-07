@@ -71,8 +71,9 @@ change to **Viewers can comment**, is a `"comment"` entry in the
 comment and thread ids, the tile or answer it is on and whom it mentions. The
 log never holds a comment's text.
 
-FlowDash sends no email or chat messages itself. Set `comment_hook` to be told
-of each change and send your own:
+FlowDash sends no email or chat messages itself. Set
+[`comment_hook`](../reference/generated/app-parameters.md#comment_hook) to be
+told of each change and send your own:
 
 ```python
 import threading

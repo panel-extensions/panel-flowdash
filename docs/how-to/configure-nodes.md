@@ -496,6 +496,6 @@ the load.
 
 ## Related
 
-- [Register components](register-components.md) - the full `@register` reference
+- [`register` reference](../reference/generated/register.md) - every `@register` argument
 - [Define ports](define-ports.md) - the runtime side of node state
 - [Layout & sizing](layout-and-sizing.md) - controlling how tiles are placed
