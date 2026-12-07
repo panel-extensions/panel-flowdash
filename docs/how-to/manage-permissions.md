@@ -15,23 +15,28 @@ did before permissions existed. You opt in page by page, dashboard by dashboard.
 
 Every session resolves to a single `Identity` made up of:
 
-- **OAuth user** — `pn.state.user`, populated when an OAuth provider is
-  configured. This is preferred when present.
-- **System user** — the OS account running the server (`getpass.getuser()`),
-  used only when there is no OAuth login. This is what lets a local,
-  auth-less deployment still key rules to a real user. A signed-in OAuth user
-  never also carries the server account's name, so they do not inherit its
-  dashboards or `user_groups` entry.
-- **Groups** — the union of three sources: group claims read from
-  `pn.state.user_info` (by default the `groups` and `roles` claims), the static
-  `user_groups` entry for the resolved user, and an optional dynamic
-  `resolve_groups` callback.
+- **Signed-in user**: `pn.state.user`, set when Panel's OAuth or basic auth
+  is configured. This is preferred when present.
+- **System user**: the OS account running the server (`getpass.getuser()`),
+  used only when nobody is signed in. This is what lets a local, auth-less
+  deployment still key rules to a real user. A signed-in user never also
+  carries the server account's name, so they do not inherit its dashboards
+  or `user_groups` entry.
+- **Groups**: the union of group claims read from `pn.state.user_info` (by
+  default the `groups` and `roles` claims), the static `user_groups` entry
+  for the resolved user, the user's `groups` under `people` in the project
+  file's `permissions` section (which admins edit under Admin, Permissions),
+  and an optional dynamic `resolve_groups` callback.
 
-When no OAuth login and no system user can be determined, the identity falls
-back to the `anonymous` user with no groups.
+When no signed-in user and no system user can be determined, the identity
+falls back to the `anonymous` user with no groups.
 
-A rule that names a user matches the resolved user: the OAuth login when there
-is one, otherwise the system user name. A rule that names a group matches any of the identity's resolved groups.
+A rule that names a user matches the resolved user: the signed-in name when
+there is one, otherwise the system user name. A rule that names a group
+matches any of the identity's resolved groups. Why sign-in matters for
+anything other machines can reach is covered in
+[Permissions and groups](../concepts/permissions.md#identity) and
+[Two ways of working](serve-project.md#two-ways-of-working).
 
 ---
 
@@ -42,9 +47,9 @@ more for editors, see [Sharing edit rights](#sharing-edit-rights)):
 
 | Field | Matches |
 |-------|---------|
-| `allow_users` | OAuth login or system user name |
+| `allow_users` | signed-in or system user name |
 | `allow_groups` | any of the identity's groups |
-| `deny_users` | OAuth login or system user name |
+| `deny_users` | signed-in or system user name |
 | `deny_groups` | any of the identity's groups |
 
 Evaluation order:
@@ -71,7 +76,7 @@ constant such as `allow_groups=ADMINS`, or an `authorize` callable) cannot be
 read without importing the module, so such a page is denied until its module
 has been imported and the decorator supplies the real rules. `flowdash serve`
 imports these modules at startup, and the app imports any still pending in the
-background before showing the launcher and navigation, so listings never block
+background before showing Browse and the navigation, so listings never block
 on an import. A module that fails to import stays denied and is not imported
 again until the server restarts. A literal rule that is not a list of names,
 such as `allow_groups=5`, is logged as an error and the page is denied; the
@@ -93,15 +98,10 @@ def app():
 This page is visible to members of `finance` or `execs`, except for
 `contractor-bob`, who is denied regardless of group membership.
 
-| Parameter | Type | Description |
-|-----------|------|-------------|
-| `allow_users` | `list[str]` | Users granted access. |
-| `allow_groups` | `list[str]` | Groups granted access. |
-| `deny_users` | `list[str]` | Users refused access (deny wins). |
-| `deny_groups` | `list[str]` | Groups refused access (deny wins). |
-| `authorize` | `callable` | Custom check taking the resolved `Identity` and returning a bool. Overrides the rule fields. |
-
-Use `authorize` when a static rule set is not enough:
+The four rule fields and `authorize` are listed with the other arguments in the
+[register reference](../reference/generated/register.md). Use `authorize`, a
+callable taking the resolved `Identity` and returning a bool, in place of the
+rule fields when a static rule set is not enough:
 
 ```python
 @register(page=True, title="Beta Feature", authorize=lambda identity: "beta" in identity.groups)
@@ -112,7 +112,7 @@ def app():
 Restricted pages are enforced at two points. Direct navigation to the page URL
 is checked at the HTTP boundary, so an unauthorized user cannot reach it even by
 typing the address. In-app navigation applies the same check and hides pages the
-identity may not see from the launcher and navigation menu.
+identity may not see from Browse and the navigation menu.
 
 Under `flowdash serve`, a refused request is redirected to `/access-denied`,
 which names the page, says who the user is signed in as and asks them to
@@ -181,8 +181,8 @@ editor = FlowDash(
 
 ## Restricting dashboards
 
-To share a dashboard, click **Share** in the dashboard bar or in its card's menu
-on the launcher, or open **Settings** and pick **Sharing**. All of them open the
+To share a dashboard or report, click **Share** in the dashboard bar or in its
+card's menu on Browse, or open **Settings** and pick **Sharing**. All of them open the
 same **Dashboard settings** dialog. The Sharing section is only offered to people allowed to
 administer that dashboard.
 
@@ -225,7 +225,7 @@ changed. **Delete**, below the sections, asks you to type the dashboard's name
 before deleting it.
 
 Sharing changes the read model from "my dashboards" to "dashboards I own plus
-dashboards shared with me": the launcher and navigation menu list every
+dashboards shared with me": Browse and the navigation menu list every
 dashboard the current identity is authorized to open.
 
 Opening the link to a dashboard you may not see explains that it is not shared
@@ -332,6 +332,13 @@ def resolve_groups(identity):
 
 A single string where a list is expected (`admin_groups = "admins"`) is read as
 one name.
+
+Admins can set `default_allow`, `admin_groups` and each person's groups in the
+browser too, under Admin, Permissions, which writes the project file's
+`permissions` section. `default_allow` and `admin_groups` from the file apply
+when `__init__.py` does not set them (a value set in code shows locked in the
+admin view), and a person's groups there are added to the others. See the
+[Project File reference](../reference/project-file.md#built-in-sections).
 
 ---
 

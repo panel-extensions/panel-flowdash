@@ -49,7 +49,8 @@ value. A kind with `missing` set is listed as not available, with that reason.
 
 `test` and `connect` receive a `SourceRequest`: the `kind`, the `name` the
 admin gave, the form's `values` (typed per the schema, secrets as typed), the
-`person` and, when an existing source is edited, `replaces`, its name. A
+`person`, whether they are `signed_in` and, when an existing source is edited,
+`replaces`, its name. A
 secret left empty while editing is missing from `values`: keep the stored
 one. `request_values` gives `test` the values to try, with `${VARIABLE}`
 references read from the environment and the stored secrets of the source
@@ -138,6 +139,9 @@ the dashboards, reports and chats that read the source (see
 [See What Uses a Source, Table or Asset](lineage.md)) and adds what
 `used_by` returns. A `ConnectedSource` with `editable=False`, such as
 one set up in code, is listed without Edit and Disconnect.
+
+Every field of these classes is in the
+[Host Hooks reference](../reference/generated/hooks.md#data-sources).
 
 Only admins see the Sources section, and every test, connect, edit, check
 and disconnect checks again on the server that the person is still an admin.

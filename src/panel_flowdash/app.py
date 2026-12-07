@@ -107,6 +107,7 @@ from panel_flowdash.ui.comments import CommentsPanel
 from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
+    HIDE_BELOW_VIEW_MENU,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
     PASSIVE_TOOLTIP_CSS,
@@ -4342,6 +4343,8 @@ class FlowDashApp(Viewer):
             offset=(4, 6),
             visible=False,
             css_classes=["fd-comments-badge"],
+            # Below this width Comments is in the overflow menu.
+            stylesheets=[HIDE_BELOW_VIEW_MENU],
         )
 
     def _on_comment_hook(self, event):

@@ -36,6 +36,10 @@ nav = [
     {"Upgrade Policy" = "trust/upgrade-policy.md"}
   ]},
   {"How-to" = [
+    {"Overview" = "how-to/index.md"},
+    {"Use Dashboards" = [
+      {"Comments" = "how-to/comments.md"}
+    ]},
     {"Build Dashboards" = [
       {"Wire the Dataflow" = "how-to/wire-dataflow.md"},
       {"Transform Edges" = "how-to/transform-edges.md"},
@@ -50,9 +54,8 @@ nav = [
       {"Serve a Project" = "how-to/serve-project.md"},
       {"Enable the AI Agent" = "how-to/enable-the-agent.md"},
       {"Manage Permissions" = "how-to/manage-permissions.md"},
-      {"Comments" = "how-to/comments.md"},
-      {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
       {"Let Admins Connect Data Sources" = "how-to/connect-sources.md"},
+      {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
       {"See What Uses a Source, Table or Asset" = "how-to/lineage.md"}
     ]},
     {"Extend FlowDash" = [

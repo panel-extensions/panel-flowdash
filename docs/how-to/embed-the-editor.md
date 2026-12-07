@@ -1,6 +1,6 @@
 # Embed the Editor
 
-`FlowDashApp` is the full application: routing, navigation, pages, a launcher,
+`FlowDashApp` is the full application: routing, navigation, pages, Browse,
 authorization. Sometimes you want only the interesting part, the wiring canvas
 and the layout editor, dropped into an app you are already building. That is
 `FlowDash`.
@@ -151,8 +151,12 @@ other_editor.load_model(model)
 ```
 
 `to_model` returns a detached `AssetModel`, so later edits to the canvas do
-not mutate it. Components a model references but the editor does not offer are
-skipped with a warning rather than aborting the load.
+not mutate it. Items whose component the editor does not offer, and edges that
+no longer fit, do not abort the load: they are kept as placeholders and saved
+back unchanged, see
+[Items that cannot be restored](persist-dashboards.md#items-that-cannot-be-restored).
+On a live server prefer `await editor.load_model_async(model)`, which imports
+the model's components off the event loop.
 
 Watch `dirty` to prompt before discarding work, and `saved` to react to a
 successful save:
@@ -166,11 +170,12 @@ editor.param.watch(lambda e: print("saved"), "saved")
 
 ## Editing, viewing and previewing
 
-Three params control what the user sees:
+Four params control what the user sees:
 
 | Param | Default | Effect |
 |-------|---------|--------|
-| `mode` | `"wiring"` | `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid. |
+| `surface` | `"workspace"` | `"workspace"` shows the canvas or tile grid, `"explore"` the Explore view of the dashboard's turns, `"report"` the Report view. |
+| `mode` | `"wiring"` | In the workspace while editing, `"wiring"` shows the ReactFlow canvas, `"dashboard"` the tile grid and `"split"` both side by side. |
 | `editable` | `True` | When `False` the side panel is hidden and the grid is locked, giving a pure dashboard view. |
 | `preview` | `False` | Locks the grid without leaving edit mode, to see the dashboard as an end user does. |
 
@@ -188,10 +193,11 @@ status dot, its ports labelled with their types (required inputs are marked
 with `*`) and a one-line summary of its current value, such as the rows and
 columns of a DataFrame or a widget's selection. The component itself is only
 rendered in the tile grid. Selecting a card opens it in the inspector on the
-right, the sidecar shared by the *Dataflow*, *Split* and *Layout* tabs: its
-settings (the config form, or your `config_editor`) and the inputs wired to it,
-the data it currently outputs, how its tile is shown on the dashboard and, for a
-node the assistant made, its history, plus *Remove from dashboard*. Each kind of
+right, the sidecar shared by the *Dataflow*, *Split* and *Layout* tabs. Its
+*Settings*, *Spec*, *Data*, *Tile* and *History* tabs hold the config form (or
+your `config_editor`) and the inputs wired to it, the code panel, the data it
+currently outputs, how its tile is shown on the dashboard and, for a node the
+assistant made, its history; its menu has *Remove from dashboard*. Each kind of
 component (source, transform, view, widget) opens on the tab you last used for
 that kind. With nothing selected the inspector summarizes
 the dashboard and lists its issues. The status bar under the canvas counts the
@@ -261,7 +267,7 @@ The hook is called once per output port while the sheet is built, on the live co
 
 ## Fitting it into your own layout
 
-The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, when it was last refreshed, a *Refresh* button, a full screen button, a *View*/*Edit* control (unless the editor is `read_only`) and a menu with *Download* and *Download as YAML*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
+The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
 
 ```python
 import panel_material_ui as pmui
