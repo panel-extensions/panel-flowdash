@@ -336,8 +336,8 @@ class TestRun:
 
     async def test_listing_and_adding_ask_the_hook_once_per_context(self, app, presets):
         _open(app, edit=True)
-        app._editor.context = {"companies": ["ACME"]}
         presets.clear()
+        app._editor.context = {"companies": ["ACME"]}
         for _ in range(3):
             app._command_palette.items()
         app._command_palette.run(self._preset_ids(app)["ACME selector"])

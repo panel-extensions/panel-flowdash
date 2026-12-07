@@ -5,7 +5,7 @@ of the admin view. ``general``, ``theme``, ``ai`` and ``permissions`` are built 
 wizard (``/admin/setup``) walks a first admin through them.
 """
 
-from panel_flowdash.admin.access import admin_path, admin_token, is_admin
+from panel_flowdash.admin.access import admin_path, admin_token, is_admin, show_admin_link
 from panel_flowdash.admin.ai import AI, AISettings
 from panel_flowdash.admin.form import (
     Group,
@@ -14,7 +14,9 @@ from panel_flowdash.admin.form import (
     current_app,
     settings_loader,
     settings_schema,
+    using_app,
 )
+from panel_flowdash.admin.kit import caption, cell, chip, heading
 from panel_flowdash.admin.mcp import MCP, MCPSettings
 from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage, admin_sections
 from panel_flowdash.admin.permission_editor import (
@@ -25,7 +27,7 @@ from panel_flowdash.admin.permission_editor import (
     parse_name_list,
 )
 from panel_flowdash.admin.permissions import PERMISSIONS, PermissionsForm
-from panel_flowdash.admin.sections import GENERAL, THEME, project_overrides
+from panel_flowdash.admin.sections import GENERAL, THEME, project_admins, project_overrides
 from panel_flowdash.admin.wizard import SetupWizard, WizardStep
 
 __all__ = [
@@ -49,12 +51,19 @@ __all__ = [
     "admin_path",
     "admin_sections",
     "admin_token",
+    "caption",
+    "cell",
+    "chip",
     "current_app",
     "format_name_list",
+    "heading",
     "is_admin",
     "known_principals",
     "parse_name_list",
+    "project_admins",
     "project_overrides",
     "settings_loader",
     "settings_schema",
+    "show_admin_link",
+    "using_app",
 ]

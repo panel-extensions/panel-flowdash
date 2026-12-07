@@ -17,6 +17,7 @@ import re
 import time
 import typing as t
 import unicodedata
+from dataclasses import dataclass
 
 import panel as pn
 import param
@@ -190,6 +191,24 @@ def _incoming(edges: t.Any, name: str) -> list[str]:
         for edge in edges
         if isinstance(edge, dict) and str(edge.get("to", "")).split(".", 1)[0] == name
     )
+
+
+@dataclass(frozen=True)
+class TilePlacement:
+    """Where a node's tile is on the dashboard, as `DashboardOps.tile` reads it.
+
+    ``area`` is ``"grid"``, ``"top"`` (the controls row above the grid) or
+    ``"sidebar"``. ``width`` is in percent of a grid row and ``height`` in
+    pixels, each None when the tile has none of its own; ``shown_height`` is
+    the height it is shown at, its own or the one it fills, None when its
+    content sizes it.
+    """
+
+    area: str
+    visible: bool
+    width: float | None = None
+    height: float | None = None
+    shown_height: float | None = None
 
 
 class NothingChanged(Exception):
@@ -495,6 +514,39 @@ class DashboardOps:
     def tile_item(self, instance_id: str) -> dict:
         """Return the editor's tile item of the node *instance_id*, e.g. for `ui.tile_layout.area_of`."""
         return self._item(instance_id)
+
+    def tile(self, name: str) -> TilePlacement | None:
+        """Return where the tile of the node called *name* is, None if it is placed nowhere yet.
+
+        A hidden tile, e.g. a data source's, keeps its area with ``visible`` False.
+        """
+        instance_id = self._instance(name)
+        item = next((i for i in self.editor._tile_items if i["instance_id"] == instance_id), None)
+        area = None if item is None else tile_layout.area_of(self.editor, item)
+        if area is None:
+            return None
+        entry = tile_layout.tile_entry(self.editor, instance_id)
+        height = entry.get("height")
+        return TilePlacement(
+            area=area,
+            visible=entry.get("visible") is not False,
+            width=entry.get("width"),
+            height=height,
+            shown_height=height if height is not None else self._shown_height(instance_id),
+        )
+
+    def area_nodes(self, area: str) -> list[str]:
+        """Return the names of the nodes shown in *area* (``"grid"``, ``"top"`` or ``"sidebar"``) in their order.
+
+        Hidden tiles are included; `tile` says whether each is visible.
+        """
+        if area not in tile_layout.AREAS:
+            raise OperationError(f"No area '{area}': it is one of {', '.join(tile_layout.AREAS)}.")
+        names = self._names()
+        return [
+            names.get(item["instance_id"], item["instance_id"])
+            for item in tile_layout.area_items(self.editor, area)
+        ]
 
     def _changeable(self, name: str) -> tuple[str, dict]:
         """Return the instance id and item of a node whose component the user may use."""

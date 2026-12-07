@@ -1506,6 +1506,11 @@ def preview_off_loop() -> bool:
     return _OFF_LOOP.get()
 
 
+def preview_kinds() -> frozenset[str]:
+    """Return the kinds a ``__flowdash_preview__`` dict may name under `PREVIEW_KIND_KEY` to pick its preview."""
+    return frozenset(HEIGHTS)
+
+
 @contextmanager
 def _asked_by(caller: PreviewCaller | None):
     token = _PREVIEW_CALLER.set(caller)
