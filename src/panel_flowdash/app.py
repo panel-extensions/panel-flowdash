@@ -68,6 +68,7 @@ from panel_flowdash.component_settings import (
 from panel_flowdash.database import database_config, stores
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
+from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
 from panel_flowdash.home import (
     SCOPE_SETTING,
     DataAction,
@@ -468,6 +469,21 @@ class FlowDashApp(Viewer):
         so a slow hook never holds up the page, and the card appears once it
         answers. None, a hook returning None or a hook that fails leaves the
         card out. The card is left out at phone width.""",
+    )
+
+    feedback_context = param.Callable(
+        default=None,
+        doc="""
+        Adds the host's own context to a rating of a chat's answer, as it
+        is given: called with the rating (its ``rating``, ``note``,
+        ``question``, ``title``, ``summary``, ``sql``, ``asset_id``,
+        ``run`` and ``node``), it returns a JSON-serializable mapping
+        stored with it, or None. Its ``inputs`` and ``expected`` mappings
+        are merged into the eval case the rating is exported as from
+        Admin > Feedback, e.g. ``{"inputs": {"fixture": "orders"}}``.
+        It runs on the session's thread as the rating is stored, so keep it
+        quick; one that fails is logged and the rating is kept without it.
+        None adds nothing.""",
     )
 
     agent_authorize = param.Callable(
@@ -1058,6 +1074,9 @@ class FlowDashApp(Viewer):
         self._editor = self._build_editor()
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)
+        self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
+            user=self._user_id, audit=self._audit, context=self.feedback_context
+        )
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
         bar.on_standalone_report = self._make_standalone_report

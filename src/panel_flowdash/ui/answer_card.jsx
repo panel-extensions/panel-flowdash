@@ -147,6 +147,7 @@ export function render({model, view}) {
   const object = model.get_child("object")
   const menu = model.get_child("menu")
   const scroller = model.get_child("scroller")
+  const feedback = model.get_child("feedback_view")
   const clipRef = useRef(null)
 
   useEffect(() => {
@@ -373,6 +374,7 @@ export function render({model, view}) {
           />
         )}
         <Box sx={{flex: "1 1 auto"}} />
+        {feedback}
         {refine && (
           compact ? (
             <Tip title="Refine">

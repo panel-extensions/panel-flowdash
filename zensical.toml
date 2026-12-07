@@ -56,7 +56,8 @@ nav = [
       {"Manage Permissions" = "how-to/manage-permissions.md"},
       {"Let Admins Connect Data Sources" = "how-to/connect-sources.md"},
       {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
-      {"See What Uses a Source, Table or Asset" = "how-to/lineage.md"}
+      {"See What Uses a Source, Table or Asset" = "how-to/lineage.md"},
+      {"Review Feedback on Answers" = "how-to/answer-feedback.md"}
     ]},
     {"Extend FlowDash" = [
       {"Register Components" = "how-to/register-components.md"},
