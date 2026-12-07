@@ -29,6 +29,7 @@ from panel_flowdash.transforms import (
 )
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import SURFACE_CARD, notice_sx, px
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
 
@@ -525,10 +526,11 @@ class TransformEditor(Viewer):
         return pmui.Paper(
             *lines,
             revert,
-            variant="outlined",
+            elevation=0,
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
-            sx={"p": 1, "borderColor": "error.main"},
+            sx={**notice_sx("error"), "p": px(3)},
+            css_classes=["fd-transform-consequence"],
         )
 
     def _badge(self, index: int, error: bool) -> pn.pane.HTML:
@@ -613,11 +615,14 @@ class TransformEditor(Viewer):
             sizing_mode="stretch_width",
             margin=(2, 0),
             sx={
-                "px": 1,
-                "py": 0.5,
+                "px": px(3),
+                "py": px(2),
+                "bgcolor": SURFACE_CARD,
+                "borderRadius": 2,
                 "borderColor": "error.main" if check.error else "divider",
                 "borderWidth": 2 if check.error else 1,
             },
+            css_classes=["fd-transform-step"],
         )
 
     def _argument_widget(self, index: int, step: Transform, name: str, value):
@@ -703,12 +708,19 @@ class TransformEditor(Viewer):
                     sx={"color": "text.disabled" if reason else "text.secondary"},
                 ),
             ]
+        # In the flow of the inspector, so outlined rather than raised.
         return pmui.Paper(
             *items,
-            elevation=3,
+            variant="outlined",
             sizing_mode="stretch_width",
             margin=(4, 0, 0, 0),
-            sx={"py": 0.5, "px": 1},
+            sx={
+                "py": px(2),
+                "px": px(3),
+                "bgcolor": SURFACE_CARD,
+                "borderRadius": 2,
+            },
+            css_classes=["fd-transform-operations"],
         )
 
     # ------------------------------------------------------------------

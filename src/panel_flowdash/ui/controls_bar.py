@@ -12,6 +12,7 @@ from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.ui.dashboard_bar import PhoneQuery
+from panel_flowdash.ui.tokens import SHADOW_OVERLAY, SURFACE_EDGE, SURFACE_OVERLAY, px
 
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.
@@ -39,7 +40,8 @@ _NARROW_CSS = f"""
     left: 0;
     z-index: 5;
     max-width: 85vw;
-    box-shadow: var(--mui-shadows-8, 0 4px 16px rgba(0, 0, 0, 0.24));
+    background: {SURFACE_OVERLAY};
+    box-shadow: {SHADOW_OVERLAY};
   }}
 }}
 """
@@ -385,14 +387,15 @@ class ControlsBar(Viewer):
         self._narrow_query.param.watch(
             lambda event: event.new or setattr(self, "collapsed", True), "open"
         )
+        # A group of controls has no surface of its own: no fill, only an edge
+        # towards the grid. On a phone the narrow rules make it an overlay.
         panel_sx = {
             "borderRadius": 0,
-            "borderRight": 1,
-            "borderColor": "divider",
-            "bgcolor": "background.paper",
-            "px": 1,
-            "py": 1,
-            "gap": 1.5,
+            "borderRight": SURFACE_EDGE,
+            "bgcolor": "transparent",
+            "px": px(3),
+            "py": px(3),
+            "gap": px(4),
             "overflowY": "auto",
             "flexShrink": 0,
         }

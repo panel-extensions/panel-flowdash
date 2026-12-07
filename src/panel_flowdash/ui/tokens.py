@@ -155,6 +155,40 @@ def m(
     return (top, right, bottom, left)
 
 
+# The surface tokens for component styles, with MUI fallbacks for an editor
+# served outside FlowDashApp, whose Page is what adds the token stylesheet.
+SURFACE_CARD = "var(--fd-surface-card, var(--mui-palette-background-paper))"
+SURFACE_OVERLAY = "var(--fd-surface-overlay, var(--mui-palette-background-paper))"
+SURFACE_EDGE = "var(--fd-surface-edge, 1px solid var(--mui-palette-divider))"
+SHADOW_OVERLAY = f"var(--fd-shadow-overlay, var(--mui-shadows-{SHADOW['overlay']}))"
+
+
+def px(step: int) -> str:
+    """Return a spacing step as a CSS length, e.g. ``px(3) == "8px"``."""
+    return f"{space(step)}px"
+
+
+def notice_sx(severity: str) -> dict[str, str | int]:
+    """Return the ``sx`` of a note inside a surface: an inline MUI standard Alert of *severity*.
+
+    For notes that hold widgets, which panel-material-ui's Alert cannot. MUI
+    defines the Alert colours for both schemes; the fallbacks are tints of
+    the severity's own colour, so they hold in dark mode too.
+    """
+    if severity not in ("error", "warning", "info", "success"):
+        raise ValueError(f"severity must be error, warning, info or success, got {severity!r}")
+    return {
+        "bgcolor": (
+            f"var(--mui-palette-Alert-{severity}StandardBg, "
+            f"rgba(var(--mui-palette-{severity}-mainChannel) / {TINT['selected']}))"
+        ),
+        "color": f"var(--mui-palette-Alert-{severity}Color, var(--mui-palette-text-primary))",
+        # Numeric: MUI multiplies the theme's shape, as --fd-radius-sm does.
+        "borderRadius": 1,
+        "boxShadow": "none",
+    }
+
+
 def css_variables() -> dict[str, str]:
     """Every token as a CSS custom property, name to value."""
     props = {f"--fd-space-{i}": f"{px}px" for i, px in enumerate(SPACE)}
