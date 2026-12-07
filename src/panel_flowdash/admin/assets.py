@@ -39,6 +39,7 @@ from panel_flowdash.component_settings import TURNED_OFF, placement_refusal
 from panel_flowdash.history import _size, compact
 from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
+from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
 from panel_flowdash.value_text import error_text
@@ -67,8 +68,6 @@ KIND_FILTERS = {
 STALE_DAYS = 90
 
 PAGE_SIZE = 25
-
-_CHIP_SX = {"fontSize": "0.875rem"}
 
 ASSET_COLUMNS = [
     {"key": "asset", "label": "Asset", "width": "2.4fr"},
@@ -180,9 +179,7 @@ class AssetsAdmin(Viewer):
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
         self._chips = {
-            key: pmui.Chip(
-                label=label, size="medium", margin=0, sx=_CHIP_SX, css_classes=[f"filter-{key}"]
-            )
+            key: role_chip(label, "filter", css_classes=[f"filter-{key}"])
             for key, label in FILTERS.items()
         }
         for key, widget in self._chips.items():
@@ -392,11 +389,11 @@ class AssetsAdmin(Viewer):
         with pn.io.hold():
             for key, widget in self._chips.items():
                 active = key == self.filter
-                widget.param.update(
+                style_chip(
+                    widget,
+                    "filter",
+                    selected=active,
                     label=f"{FILTERS[key]} {counts[key]}",
-                    icon="check" if active else None,
-                    variant="filled" if active else "outlined",
-                    color="primary" if active else "default",
                 )
             self._store_note.object = self._store_text()
             self._table.param.update(

@@ -381,7 +381,9 @@ class TestLanding:
             ["duckdb:turbines"],
             [],
         ]
-        assert landing._chip_widgets["csv:prices"].variant == "outlined"
+        # Everything is in scope again, so every chip is tonal and none has a check.
+        assert landing._chip_widgets["csv:prices"].variant == "filled"
+        assert landing._chip_widgets["csv:prices"].icon == "table_chart"
 
     async def test_an_async_suggestion_hook_is_awaited(self, store, monkeypatch, location):
         async def suggest(chips):
@@ -644,7 +646,7 @@ class TestSourceChips:
         assert landing.selected == [c.id for c in [*LUAD, *ATLAS]]
         assert landing.scope == [] and not landing.narrowed
         luad = landing.sources["luad"]
-        assert luad.chip.variant == "outlined" and luad.chip.icon == "storage"
+        assert luad.chip.variant == "filled" and luad.chip.icon == "storage"
         cells = _source_item(luad, "cells")
         assert (cells["secondary"], cells["tooltip"], cells["icon"]) == (
             "1 rows",
@@ -701,7 +703,7 @@ class TestSourceChips:
         assert landing.scope == [] and not landing.narrowed
         atlas = landing.sources["atlas"]
         assert atlas.chip.label == "atlas · 3 tables"
-        assert atlas.chip.variant == "outlined"
+        assert atlas.chip.variant == "filled"
         hint = atlas.menu.items[0]
         assert hint["label"] == "None picked: asking about all of the data" and hint["disabled"]
         atlas._on_item(_source_item(atlas, "b"))

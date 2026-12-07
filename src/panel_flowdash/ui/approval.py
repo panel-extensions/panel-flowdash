@@ -22,6 +22,7 @@ from panel_agents.components.approval import ApprovalCard
 
 from panel_flowdash.mcp import parse_mcp_tool_name
 from panel_flowdash.ui.answer_card import MENTION_PATTERN
+from panel_flowdash.ui.chips import chip as role_chip
 
 _CSS = """
 .fd-approval-args { display: grid; grid-template-columns: minmax(80px, max-content) 1fr;
@@ -95,10 +96,10 @@ class ChatApprovalCard(ApprovalCard):
             styles={"color": "var(--mui-palette-text-secondary)", "font-size": "0.8125rem"},
             css_classes=["fd-approval-tool"],
         )
-        self._waiting_chip = pmui.Chip(
-            label="Needs your OK",
-            color="warning",
-            size="small",
+        self._waiting_chip = role_chip(
+            "Needs your OK",
+            "status",
+            tone="warning",
             margin=(0, 4),
             css_classes=["fd-approval-status"],
         )

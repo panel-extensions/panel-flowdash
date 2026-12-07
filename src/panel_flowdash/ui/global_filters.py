@@ -52,6 +52,7 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.selection import Predicate
+from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.controls_bar import _INLINE, compact_inputs
 
 logger = logging.getLogger(__name__)
@@ -759,12 +760,10 @@ class FilterBar(Viewer):
         for iid, title in shared:
             chip = self._chips.get((iid, title))
             if chip is None:
-                chip = self._chips[(iid, title)] = pmui.Chip(
-                    label=f"{title} · all views",
+                chip = self._chips[(iid, title)] = role_chip(
+                    f"{title} · all views",
+                    "value",
                     icon="filter_alt",
-                    color="default",
-                    size="small",
-                    variant="outlined",
                     description=f"Every view is filtered by {title}",
                     margin=(10, 10),
                     align="center",
