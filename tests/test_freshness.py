@@ -413,7 +413,13 @@ class TestRefreshing:
         assert freshness.last_refreshed("warehouse") is not None
 
     def test_the_schedule_refreshes_each_source_with_a_refresh_every(self):
-        registry = RefreshingRegistry()
+        class Async(RefreshingRegistry):
+            # Async, so cancelling the schedule also cancels a refresh in flight;
+            # a sync refresh in a worker thread would still finish after the stop.
+            async def refresh(self, name, person=None):
+                self.refreshed.append((name, person))
+
+        registry = Async()
 
         async def run():
             scheduler = freshness.RefreshScheduler(registry)
@@ -425,11 +431,13 @@ class TestRefreshing:
                 }
             )
             assert scheduler.scheduled == {"warehouse": period}
-            await asyncio.sleep(0.18)
+            deadline = time.monotonic() + 10
+            while len(registry.refreshed) < 2 and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
             scheduler.update({})
             assert scheduler.scheduled == {}
             count = len(registry.refreshed)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.15)
             return count
 
         count = asyncio.run(run())
@@ -531,18 +539,23 @@ class TestRefreshing:
     def test_a_failed_scheduled_refresh_waits_a_full_period_before_retrying(self, caplog):
         registry = RefreshingRegistry()
         registry.fail = True
-        period = dt.timedelta(seconds=0.1)
+        period = dt.timedelta(seconds=0.2)
+
+        def failures():
+            return [r for r in caplog.records if "scheduled refresh" in r.getMessage()]
 
         async def run():
             scheduler = freshness.RefreshScheduler(registry)
             scheduler.update({"warehouse": FreshnessPolicy(refresh_every=period)})
-            await asyncio.sleep(0.25)
+            deadline = time.monotonic() + 10
+            while not failures() and time.monotonic() < deadline:
+                await asyncio.sleep(0.01)
+            await asyncio.sleep(period.total_seconds() / 2)
             scheduler.stop()
 
         with caplog.at_level(logging.ERROR, logger="panel_flowdash.freshness"):
             asyncio.run(run())
-        failures = [r for r in caplog.records if "scheduled refresh" in r.getMessage()]
-        assert len(failures) == 1
+        assert len(failures()) == 1
         assert freshness.last_refreshed("warehouse") is None
 
     def test_the_schedules_end_once_their_registry_is_gone(self):
