@@ -151,7 +151,11 @@ def test_add_to_opens_a_menu_upwards_then_adds_and_undoes_from_the_snackbar(page
     snackbar = page.locator(".fd-snackbar")
     expect(snackbar).to_contain_text("Added “New capacity by year online” to Fleet Overview")
     _shot(page, "added")
-    expect(card.locator(".answer-card-placed")).to_contain_text("On Fleet Overview")
+    placed = card.locator(".answer-card-placed")
+    expect(placed).to_contain_text("On Fleet Overview")
+    # A status chip: 22 px, tonal, no outline.
+    assert placed.bounding_box()["height"] == 22
+    expect(placed).to_have_css("border-top-color", "rgba(0, 0, 0, 0)")
     expect(card.get_by_role("button", name="Add to Fleet Overview")).to_be_visible()
     assert "capacity_chart" in [i.instance_id for i in store._load_any(fleet.asset_id).items]
     _shot(page, "added")

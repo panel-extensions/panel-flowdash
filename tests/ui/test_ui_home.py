@@ -376,6 +376,33 @@ def test_the_send_button_sits_on_the_footer_row(page, ledger, scheme):
     )
 
 
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_the_composer_footer_is_scope_chips_and_the_model_pill(page, ledger, scheme):
+    page.emulate_media(color_scheme=scheme)
+    _sources(page, agent_models=["test", "openai:b"])
+    page.set_viewport_size({"width": 1440, "height": 900})
+
+    composer = page.locator(".flowdash-home-composer")
+    source = composer.locator(".flowdash-home-source .MuiChip-root").first
+    table = composer.locator(".flowdash-home-chip .MuiChip-root").first
+    add = composer.locator(".flowdash-home-add-data .MuiChip-root").first
+    picker = composer.get_by_role("button", name=re.compile("^Model:"))
+    expect(picker).to_be_visible()
+
+    def look(locator):
+        return locator.evaluate(
+            "el => { const s = getComputedStyle(el); const r = el.getBoundingClientRect();"
+            " return [r.height, s.backgroundColor, parseFloat(s.borderTopLeftRadius)] }"
+        )
+
+    # The data chips and the model pill share one tonal neutral background.
+    wait_until(lambda: len({look(chip)[1] for chip in (source, table, picker)}) == 1, page)
+    for height, _, radius in [look(chip) for chip in (source, table, picker, add)]:
+        assert abs(height - 28) <= 1
+        assert radius >= 14
+    assert look(add)[1] in ("rgba(0, 0, 0, 0)", "transparent")
+
+
 def test_on_a_phone_the_source_chips_wrap_above_the_send_button(page, ledger):
     _sources(page, agent_models=["test", "openai:b"])
     page.set_viewport_size({"width": 390, "height": 844})

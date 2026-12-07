@@ -22,17 +22,6 @@ function Glyph({children, className = ""}) {
   return <span className={`mi ${className}`} aria-hidden="true">{children}</span>
 }
 
-// Filter chips: every chip has the check, and only the selected one shows
-// it. Every chip reserves the check's room as label padding, so selecting
-// one changes no chip's width and the row never shifts: 6px + 18px - 4px of
-// icon plus 12px of padding on each side is 44px in all, which an outlined
-// chip, inside its 1px border, splits as 21px either side.
-const SELECTED_CHIP_SX = {
-  "& .MuiChip-icon": {fontSize: "18px !important", lineHeight: 1, ml: "6px", mr: "-4px"},
-  "& .MuiChip-label": {px: "12px"},
-}
-const CHIP_SX = {"& .MuiChip-icon": {display: "none"}, "& .MuiChip-label": {px: "21px"}}
-
 const LIST_COLUMNS = "28px minmax(0, 3fr) minmax(0, 1fr) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr)"
 
 function rootSx(thumbHeight) {
@@ -311,6 +300,7 @@ export function render({model}) {
   const [kinds] = model.useState("kinds")
   const [showKinds] = model.useState("show_kinds")
   const [kind, setKind] = model.useState("kind")
+  const [chipSx] = model.useState("chip_sx")
   const [owner, setOwner] = model.useState("owner")
   const [ownerLabels] = model.useState("owner_labels")
   const [search, setSearch] = model.useState("search")
@@ -410,12 +400,12 @@ export function render({model}) {
               key={chip.key}
               className={`flowdash-browse-kind flowdash-browse-kind-${chip.key}`}
               label={`${chip.label} ${chip.count}`}
-              icon={<MIcon>check</MIcon>}
-              color={selected ? "primary" : "default"}
+              icon={<MIcon sx={{fontSize: 18}}>check</MIcon>}
+              size="small"
               variant={selected ? "filled" : "outlined"}
               aria-pressed={selected}
               onClick={() => setKind(chip.key)}
-              sx={selected ? SELECTED_CHIP_SX : CHIP_SX}
+              sx={selected ? chipSx.on : chipSx.off}
             />
           )
         })}

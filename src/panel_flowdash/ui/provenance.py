@@ -13,6 +13,7 @@ from panel_agents import RunState, SpanView
 
 from panel_flowdash.node_actions import Provenance
 from panel_flowdash.turns import AssetTurn
+from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.text import text_alert, text_typography
 
 NOT_RECORDED = "The model and tool calls of this request are only kept while the session that made it is open."
@@ -155,12 +156,10 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     icon = provenance.icon or ("functions" if provenance.kind == "metric" else "calculate")
     params.setdefault("margin", 0)
     classes = provenance_classes(provenance)
-    return pmui.Chip(
-        label=provenance.label,
+    return role_chip(
+        provenance.label,
+        "value",
         icon=icon,
-        color="default",
-        size="small",
-        variant="outlined",
         description=provenance.detail or None,
         css_classes=classes,
         **params,

@@ -16,6 +16,7 @@ import panel_material_ui as pmui
 import param
 from panel.widgets.base import CompositeWidget
 
+from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.number_widgets import _label
 
 #: The inputs an argument can be wired to, as the select names them.
@@ -126,11 +127,9 @@ class ToolArguments(CompositeWidget):
         )
         typed = self._typed(name, prop, None if wired else current)
         typed.visible = wired is None
-        chip = pmui.Chip(
-            label=f"Wired: {(wired or '').strip('{} ')}",
-            size="small",
-            color="primary",
-            variant="outlined",
+        chip = role_chip(
+            f"Wired: {(wired or '').strip('{} ')}",
+            "value",
             margin=(4, 0),
             visible=wired is not None,
             css_classes=["fd-tool-arg-wired"],

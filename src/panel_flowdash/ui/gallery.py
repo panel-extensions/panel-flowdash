@@ -16,6 +16,7 @@ from panel.viewable import Viewer
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.ui.chips import chip_sx as role_chip_sx
 from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
@@ -265,6 +266,14 @@ class GalleryBrowser(CompiledComponent):
     entries = param.List(default=[], doc="The components, in display order.")
 
     role_labels = param.Dict(default=ROLE_FILTERS, doc="The role chips' labels by role, in order.")
+
+    chip_sx = param.Dict(
+        default={
+            "on": role_chip_sx("filter", selected=True),
+            "off": role_chip_sx("filter", selected=False),
+        },
+        doc="Internal: the role chips' ``sx`` when selected (``on``) and not (``off``).",
+    )
 
     input_types = param.List(
         default=[], doc="The Accepts menu's types, ``{'key', 'label'}`` each; none hides it."

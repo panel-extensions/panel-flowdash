@@ -28,9 +28,11 @@ from panel.custom import Child
 from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
+from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import TINT
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import safe_frame, safe_str
 
@@ -428,6 +430,16 @@ class Snackbar(Viewer):
 # ----------------------------------------------------------------------
 
 
+# Placed is a status chip that also takes you to where the answer is.
+_PLACED_SX = {
+    **chip_sx("status", tone="success"),
+    "cursor": "pointer",
+    "&.MuiChip-clickable:hover, &.Mui-focusVisible": {
+        "bgcolor": f"rgba(var(--mui-palette-success-mainChannel) / {TINT['selected'] + TINT['hover']})"
+    },
+}
+
+
 class AnswerCard(CompiledComponent):
     """One answer as a card: title, caption, tabs, and its actions.
 
@@ -503,6 +515,10 @@ class AnswerCard(CompiledComponent):
     adding = param.Boolean(default=False, doc="Whether an add is under way.")
 
     placed = param.String(default="", doc="Where the answer is, or empty.")
+
+    placed_sx = param.Dict(
+        default=_PLACED_SX, doc="Internal: the Placed chip's ``sx``, a success status chip."
+    )
 
     more_items = param.List(
         default=[], doc="The items of ⋮: label, icon and what they do; None divides."

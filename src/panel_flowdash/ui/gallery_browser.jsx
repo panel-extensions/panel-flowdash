@@ -266,6 +266,7 @@ function Detail({entry, addItems, emit, onClose}) {
 export function render({model}) {
   const [entries] = model.useState("entries")
   const [roleLabels] = model.useState("role_labels")
+  const [chipSx] = model.useState("chip_sx")
   const [types] = model.useState("input_types")
   const [addItems] = model.useState("add_items")
   const [description] = model.useState("description")
@@ -370,12 +371,12 @@ export function render({model}) {
                 key={key}
                 className={`role-${key}`}
                 label={`${label} ${count}`}
-                icon={on ? <MIcon sx={{fontSize: "18px !important"}}>check</MIcon> : undefined}
-                color={on ? "primary" : "default"}
+                icon={on ? <MIcon>check</MIcon> : undefined}
+                size="small"
                 variant={on ? "filled" : "outlined"}
                 aria-pressed={on}
                 onClick={() => setRole(key)}
-                sx={{fontSize: "0.875rem"}}
+                sx={on ? chipSx.on : chipSx.off}
               />
             )
           })}

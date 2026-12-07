@@ -142,6 +142,7 @@ export function render({model, view}) {
   const [addMenu] = model.useState("add_menu")
   const [adding] = model.useState("adding")
   const [placed] = model.useState("placed")
+  const [placedSx] = model.useState("placed_sx")
   const [more] = model.useState("more_items")
   const [slot] = model.useState("slot")
   const object = model.get_child("object")
@@ -365,12 +366,10 @@ export function render({model, view}) {
           <Chip
             className="answer-card-placed"
             label={placed}
-            icon={<MIcon sx={{fontSize: 18}}>check</MIcon>}
+            icon={<MIcon>check</MIcon>}
             size="small"
-            color="success"
-            variant="outlined"
             onClick={() => send({type: "placed"})}
-            sx={{ml: 1}}
+            sx={{...placedSx, ml: 1}}
           />
         )}
         <Box sx={{flex: "1 1 auto"}} />

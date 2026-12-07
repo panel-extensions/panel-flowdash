@@ -39,8 +39,10 @@ from panel_flowdash.home import (
 )
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.chats import own_chats
+from panel_flowdash.ui.chips import MODEL_PILL_CSS, chip as role_chip, style_chip
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
+from panel_flowdash.ui.tokens import px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -271,7 +273,7 @@ class AskLanding(Viewer):
         self._runner = feed.runner
         models, model_id, remember = feed.model_options()
         self._chip_row = pn.FlexBox(
-            gap="6px",
+            gap=px(3),
             align_items="center",
             margin=0,
             # As wide as the chips, so the picker shares their row while it fits.
@@ -293,6 +295,7 @@ class AskLanding(Viewer):
             view = self.picker.__panel__()
             view.margin = 0
             view.styles = {**(view.styles or {}), "margin-left": "auto"}
+            view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
             if self.picker.choices:
                 footer.append(view)
         self.composer = pmui.ChatAreaInput(
@@ -549,25 +552,26 @@ class AskLanding(Viewer):
     def _chip(self, chip: DataChip) -> pmui.Chip:
         label = f"{chip.label} · {chip.detail}" if chip.detail else chip.label
         about = " · ".join(part for part in (chip.group, chip.description) if part)
-        widget = pmui.Chip(
-            label=label,
+        widget = role_chip(
+            label,
+            "scope",
+            selected=True,
             icon="table_chart",
-            size="small",
             description=about or None,
             css_classes=["flowdash-home-chip"],
-            margin=0,
         )
         widget.param.watch(lambda _event, cid=chip.id: self.toggle(cid), "clicks")
         return widget
 
     def _action_chip(self, action: DataAction) -> pmui.Chip:
-        widget = pmui.Chip(
-            label=action.label,
+        # An action, not data left out; the outlined scope look sets it apart
+        # from the data chips beside it.
+        widget = role_chip(
+            action.label,
+            "scope",
+            selected=False,
             icon=action.icon,
-            size="small",
-            variant="outlined",
             css_classes=["flowdash-home-add-data"],
-            margin=0,
         )
         widget.param.watch(lambda _event: self._run_action(action), "clicks")
         return widget
@@ -608,14 +612,16 @@ class AskLanding(Viewer):
         self._suggest()
 
     def _sync_chips(self):
-        # Chips are marked as picked only while narrowed: with everything picked, none stand out.
+        # With everything picked every chip is in scope and none stand out; once narrowed
+        # the chips picked get a check and the ones left out an outline.
         narrowed = self.narrowed
         selected = set(self.selected)
         for cid, widget in self._chip_widgets.items():
             lit = narrowed and cid in selected
-            widget.param.update(
-                variant="filled" if lit else "outlined",
-                color="primary" if lit else "default",
+            style_chip(
+                widget,
+                "scope",
+                selected=lit or not narrowed,
                 icon="check" if lit else "table_chart",
             )
         for source in self._sources.values():
