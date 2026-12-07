@@ -63,6 +63,8 @@ For the [admin path](../paths/admin.md). Background:
   of the admin view
 - [Deploy for Many Users](deploy-for-many-users.md): processes, sticky
   sessions, shared state and load testing
+- [See What Uses a Source, Table or Asset](lineage.md): the Used by
+  column, an asset's info button and the confirmations before deleting
 
 ## Extend FlowDash
 

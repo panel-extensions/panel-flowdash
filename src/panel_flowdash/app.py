@@ -76,6 +76,7 @@ from panel_flowdash.home import (
     read_chips,
     set_chat_scope,
 )
+from panel_flowdash.lineage import LineageIndex, lineage_index
 from panel_flowdash.model_node import CONTEXT_KEY as MODELS_CONTEXT_KEY, app_service
 from panel_flowdash.permissions import (
     PermissionsUnavailable,
@@ -123,6 +124,12 @@ from panel_flowdash.ui.launcher import (
     parse_dashboard_file,
     send_download,
     unique_title,
+)
+from panel_flowdash.ui.lineage import (
+    asset_lineage_markup,
+    show as show_breaks,
+    what_breaks_markup,
+    what_breaks_pane,
 )
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
@@ -533,6 +540,20 @@ class FlowDashApp(Viewer):
         kinds of source, each with a form, a test and a connect, and the
         sources it connected. With one, Admin lists a Sources section;
         None hides it, as panel-flowdash ships no database drivers.""",
+    )
+
+    lineage_reads = param.Callable(
+        default=None,
+        doc="""
+        Says what each stored dashboard, report and chat reads, for the
+        lineage shown as "Used by" in Admin > Sources, in an asset's info
+        and before deleting or renaming something others use (see
+        `panel_flowdash.lineage`): called with an `AssetModel`, it returns
+        `panel_flowdash.lineage.DataRead` objects, ``(source, table, node)``
+        tuples or source names. None reads the ``source`` and ``table``
+        strings of each node's config. Read it through :attr:`lineage`.
+        Sessions given the same function share one index; one made per
+        session is held weakly and its index goes with the session.""",
     )
 
     decision_provider = param.Callable(
@@ -1024,6 +1045,7 @@ class FlowDashApp(Viewer):
         bar.on_standalone_report = self._make_standalone_report
         bar.may_make_standalone_report = self._can_copy_dashboard
         bar.report_source = self._report_source_title
+        bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
@@ -1578,6 +1600,23 @@ class FlowDashApp(Viewer):
     def agent_session(self) -> AgentSession | None:
         """The session's assistant: its runners, drawer and approval policy; None without an agent."""
         return getattr(self, "_agent_session", None)
+
+    @property
+    def lineage(self) -> LineageIndex | None:
+        """What every stored asset reads and what uses each source, table, component and asset.
+
+        Shared by every session with the same `lineage_reads` hook and
+        rebuilt after the store changes; None without a store. A host's
+        catalog reads its "Used by" from it, e.g.
+        ``app.lineage.used_by_table("sales", "orders")``.
+        """
+        if self.store is None:
+            return None
+        entries = self._component_entries if self.editor is not None else {}
+        aliases = {
+            alias: cid for cid, entry in entries.items() for alias in entry.metadata.aliases
+        }
+        return lineage_index(self.store, self.lineage_reads, aliases)
 
     @property
     def default_allow(self) -> bool:
@@ -3008,6 +3047,20 @@ class FlowDashApp(Viewer):
         self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         return model
 
+    def _asset_lineage(self, model: AssetModel) -> str:
+        """Return the markup of what *model* reads and what uses it, for its info popup."""
+        lineage = self.lineage
+        if lineage is None:
+            return ""
+        titles = {cid: entry.title for cid, entry in self._component_entries.items()}
+        return asset_lineage_markup(
+            lineage,
+            model.asset_id,
+            self._identity,
+            default_allow=self._default_allow(),
+            component_titles=titles,
+        )
+
     def _report_source_title(self, report: AssetModel) -> str | None:
         """Return the title of the dashboard *report* was made from, if the current identity may open it."""
         if report.source is None:
@@ -3851,6 +3904,7 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("rename", asset_id, kind), title)
         self._dialog.title = f"Rename {kind}"
+        self._show_what_breaks(asset_id, "They link to it by id, so they follow the new name.")
         self._nav_drawer.open = False
         self._dialog.open = True
 
@@ -3859,9 +3913,37 @@ class FlowDashApp(Viewer):
         kind = self._kind_of(asset_id)
         self._reset_dialog(self._dialog_target("delete", asset_id, kind), title)
         self._dialog_message.object = self._delete_consequence(asset_id)
+        self._show_what_breaks(
+            asset_id, "They keep what they copied from it, but lose their link back to it."
+        )
         self._dialog.title = f"Delete {title}?"
         self._nav_drawer.open = False
         self._dialog.open = True
+
+    def _show_what_breaks(self, asset_id: str, effect: str) -> None:
+        """Fill the dialog's what-breaks list for *asset_id* once it is worked out off the event loop."""
+        context = self._dialog_context
+
+        async def fill():
+            markup = await asyncio.to_thread(self._what_breaks, asset_id, effect)
+            if self._dialog_context is context:
+                show_breaks(self._dialog_breaks, markup)
+
+        pn.state.execute(fill)
+
+    def _what_breaks(self, asset_id: str, effect: str) -> str:
+        """Return the markup listing the assets made from or adding to *asset_id*, as this person may see them."""
+        try:
+            lineage = self.lineage
+            if lineage is None:
+                return ""
+            uses, hidden = lineage.used_by_asset(asset_id).visible_to(
+                self._identity, default_allow=self._default_allow(), store=self.store
+            )
+        except Exception:
+            logger.exception("Could not work out what uses the asset %s", asset_id)
+            return ""
+        return what_breaks_markup(uses, hidden, effect)
 
     def _delete_consequence(self, asset_id: str) -> str:
         """Describe what deleting the dashboard removes, with counts when it loads."""
@@ -4054,6 +4136,7 @@ class FlowDashApp(Viewer):
         self._dialog_delete_input.param.update(value="", placeholder=subject, visible=deleting)
         self._dialog_name_input.param.update(error_state=False, helper_text="")
         self._dialog_message.param.update(object="", visible=deleting)
+        show_breaks(self._dialog_breaks, "")
         if action != "create":
             self._template_picker.visible = False
         self._dialog_back_button.visible = False
@@ -4153,6 +4236,7 @@ class FlowDashApp(Viewer):
         self._dialog_message = pmui.Typography(
             variant="body2", sx={"color": "text.secondary"}, visible=False
         )
+        self._dialog_breaks = what_breaks_pane(css_classes=["fd-asset-what-breaks"])
         self._dialog_delete_input = pmui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
@@ -4176,6 +4260,7 @@ class FlowDashApp(Viewer):
             objects=[
                 pn.Column(
                     self._dialog_message,
+                    self._dialog_breaks,
                     self._dialog_name_input,
                     self._template_picker,
                     self._dialog_delete_input,

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import logging
 import threading
 import time
 
@@ -14,9 +16,12 @@ from panel.viewable import Viewer
 
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
+from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.output_switch import REPORT_MENU_BREAKPOINT, OutputSwitch
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.util import close_dialog, confirm, open_dialog
+
+logger = logging.getLogger(__name__)
 
 # Overflow menus show only an icon: MenuButton always renders a dropdown arrow.
 _OVERFLOW_SX = {
@@ -378,6 +383,16 @@ class DashboardBar(Viewer):
         link back to the dashboard it was made from.""",
     )
 
+    lineage = param.Callable(
+        default=None,
+        doc="""
+        Called with the open dashboard or report; returns the escaped HTML
+        of what it reads and what uses it (see
+        `panel_flowdash.ui.lineage.asset_lineage_markup`), shown in the info
+        popup under its description, or "" for none. The info button is
+        offered on every stored asset when this is set.""",
+    )
+
     layout = param.Selector(
         default="compact",
         objects=["compact", "full"],
@@ -428,14 +443,13 @@ class DashboardBar(Viewer):
             css_classes=["fd-description"],
             sx={"color": "text.secondary"},
         )
-        self.info_button.on_click(
-            lambda _event: self.info_popup.param.update(open=not self.info_popup.open)
-        )
+        self.info_button.on_click(self._on_info_click)
         self._about = pmui.Typography(
             variant="body2", margin=0, sx={"color": "text.secondary", "whiteSpace": "pre-wrap"}
         )
+        self._lineage = lineage_pane(margin=(8, 0, 0, 0))
         self.info_popup = pmui.Popup(
-            self._about,
+            pn.Column(self._about, self._lineage, margin=0, sizing_mode="stretch_width"),
             anchor_origin={"horizontal": "left", "vertical": "bottom"},
             transform_origin={"horizontal": "left", "vertical": "top"},
             modal=False,
@@ -732,13 +746,44 @@ class DashboardBar(Viewer):
         if self.editor._has_code_drafts() and not self.editor.read_only:
             # Held while viewing, until the code panel runs or discards them.
             items.append(self.save_state)
-        if self._about.object:
-            items.append(self.description if full else self.info)
+        if full and self._about.object:
+            items.append(self.description)
+        if (self._about.object and not full) or self._offers_lineage():
+            items.append(self.info)
         if self.health.tiles:
             items.append(self.health_popover.__panel__())
         if full and self.refresh_label.object:
             items.append(self.refresh_label)
         return items
+
+    def _offers_lineage(self) -> bool:
+        return self.lineage is not None and self.editor.dashboard is not None
+
+    async def _on_info_click(self, _event) -> None:
+        await self.toggle_info()
+
+    async def toggle_info(self) -> None:
+        """Open the info popup, with the asset's lineage worked out again, or close it.
+
+        The lineage is worked out off the event loop, since it may read
+        every stored asset.
+        """
+        if self.info_popup.open:
+            self.info_popup.open = False
+            return
+        markup = ""
+        dashboard = self.editor.dashboard
+        if self._offers_lineage():
+            try:
+                markup = await asyncio.to_thread(self.lineage, dashboard) or ""
+            except Exception:
+                logger.exception("Could not show the lineage of the dashboard")
+        if getattr(self.editor.dashboard, "asset_id", None) != getattr(
+            dashboard, "asset_id", None
+        ):
+            return
+        show_lineage(self._lineage, markup)
+        self.info_popup.open = True
 
     def _view_actions(self) -> list:
         """Actions on the right in view mode: the output switch, Ask and Edit first.
@@ -1014,7 +1059,7 @@ class DashboardBar(Viewer):
         self.refresh_button.description = f"Refresh now. {text}." if text else "Refresh now"
         description = settings.description.strip()
         self.description.object = self._about.object = escape_markdown(description)
-        if not description:
+        if not description and not self._offers_lineage():
             self.info_popup.open = False
         label = format_period(period) if period else "Off"
         self.refresh_period.param.update(
