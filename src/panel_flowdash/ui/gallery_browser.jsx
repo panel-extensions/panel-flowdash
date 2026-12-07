@@ -34,7 +34,8 @@ function rootSx(theme) {
       flex: "1 1 auto", minWidth: 0, minHeight: 0, overflowY: "auto", boxSizing: "border-box",
       padding: "24px 0 64px",
     },
-    // The page's one centred column: the wide width inside the gutters.
+    // The page's one centred column: the wide width inside the gutters, as
+    // tokens.page_column("wide"); the fallbacks are WIDTH["wide"] and GUTTER["wide"].
     "& .fd-gallery-column": {
       boxSizing: "border-box", width: "100%", margin: "0 auto", padding: "0 var(--fd-gutter, 24px)",
       maxWidth: "calc(var(--fd-width-wide, 1280px) + 2 * var(--fd-gutter, 24px))",

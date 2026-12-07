@@ -170,9 +170,9 @@ def _heading(title: str, line: str | None = None) -> pn.Column:
     return pn.Column(*objects, sizing_mode="stretch_width", margin=0)
 
 
-def _centred(layout):
+def _reading_column(layout):
     """Make *layout* the page's one centred reading column."""
-    layout.styles = {**page_column("reading"), "padding-bottom": "32px"}
+    layout.styles = {**layout.styles, **page_column("reading"), "padding-bottom": "32px"}
     layout.css_classes = [*layout.css_classes, PAGE_COLUMN_CLASS]
     return layout
 
@@ -377,7 +377,7 @@ class AskLanding(Viewer):
             margin=0,
             css_classes=["flowdash-home-ask"],
         )
-        self._centred = _centred(self._layout)
+        self._centred = _reading_column(self._layout)
         self.load_chips()
         self.load_overview()
         self.refresh_chats()

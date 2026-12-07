@@ -23,8 +23,10 @@ if TYPE_CHECKING:
     )
     from panel_flowdash.ui.text import escape_markdown
     from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
+    from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE
 
 _NAMES = {
+    "BAR_CONTAINER_STYLE": "tokens",
     "DataTable": "data_table",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
     "PREVIEW_KIND_KEY": "node_preview",
@@ -55,6 +57,7 @@ def __dir__() -> list[str]:
 
 
 __all__ = [
+    "BAR_CONTAINER_STYLE",
     "ICON_ONLY_WHEN_COMPACT",
     "PREVIEW_KIND_KEY",
     "VIEW_HEADING_CLASS",

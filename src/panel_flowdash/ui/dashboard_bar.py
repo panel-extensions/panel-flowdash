@@ -19,7 +19,7 @@ from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
 from panel_flowdash.ui.output_switch import REPORT_MENU_BREAKPOINT, OutputSwitch
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
-from panel_flowdash.ui.tokens import BAR_CONTAINER, BREAKPOINTS, bar_below
+from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS, bar_below
 from panel_flowdash.util import close_dialog, confirm, open_dialog
 
 logger = logging.getLogger(__name__)
@@ -167,7 +167,10 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
     """Return a stylesheet showing only the icons of a button or toggle group below *width*.
 
     *width* is the top bar's, the ``fd-bar`` container's: the app's header, or
-    the dashboard bar's own row. The options of a toggle group show their
+    the dashboard bar's own row. A host header that shows such a control must
+    declare the container, e.g. with ``styles=dict(BAR_CONTAINER_STYLE)`` (see
+    :mod:`panel_flowdash.ui`); without it the control never drops its label.
+    The options of a toggle group show their
     names as tooltips; a button that is disabled, where its own tooltip
     cannot show, shows *disabled_tooltip*.
     """
@@ -216,7 +219,7 @@ HIDE_BELOW_VIEW_MENU = f"@media (max-width: {VIEW_MENU_BREAKPOINT - 0.05}px) {{ 
 
 def _icon_only(tooltip: str) -> str:
     """Return a stylesheet showing only a button's icon at any width, its label as the tooltip when disabled."""
-    return icon_only_below(100_000, disabled_tooltip=tooltip)
+    return _follow_window(icon_only_below(100_000, disabled_tooltip=tooltip), True)
 
 
 _DONE_ICON_ONLY = icon_only_below(DONE_COMPACT_BREAKPOINT)
@@ -284,6 +287,23 @@ _SAVE_STATE_DOT_ONLY = bar_below(
     ".MuiTypography-root { font-size: 0 !important; } "
     ".MuiTypography-root::before { margin-right: 0 !important; }",
 )
+
+_BAR_QUERY = f"@container {BAR_CONTAINER} "
+
+
+def _follow_window(style, window: bool):
+    """Return a stylesheet or sx whose top bar container queries follow the window when *window*."""
+    if not window:
+        return style
+    if isinstance(style, str):
+        return style.replace(_BAR_QUERY, "@media ")
+    return {
+        key.replace(_BAR_QUERY, "@media "): _follow_window(value, window)
+        if isinstance(value, dict)
+        else value
+        for key, value in style.items()
+    }
+
 
 _PERIODS = [
     ("Off", 0),
@@ -423,7 +443,9 @@ class DashboardBar(Viewer):
         doc="""
         Whether a host offers its header for the bar ("header"), which then
         takes :attr:`lead` and :attr:`actions` and shows the dashboard's title
-        while the layout is "compact", or not ("row").""",
+        while the layout is "compact", or not ("row"). The header must declare
+        the top bar container (`panel_flowdash.ui.BAR_CONTAINER_STYLE`), whose
+        width the actions drop their labels at.""",
     )
 
     visible = param.Boolean(default=True, doc="Whether the bar is shown.")
@@ -721,9 +743,24 @@ class DashboardBar(Viewer):
                 "background": "var(--mui-palette-background-paper)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
                 # Its own row is the top bar its items adapt to, as the header is otherwise.
-                "container": f"{BAR_CONTAINER} / inline-size",
+                **BAR_CONTAINER_STYLE,
             },
         )
+        # The bar's items with top bar queries, with the stylesheets and sx (None:
+        # set elsewhere) they have in a host header.
+        self._bar_queries = {
+            widget: (list(widget.stylesheets), sx)
+            for widget, sx in [
+                (self.save_state, None),
+                (self.health_chip, None),
+                (self.refresh_button, None),
+                (self.output_toggle, _TOGGLE_SX),
+                (self.ask_button, _ASK_SX),
+                (self.edit_button, None),
+                (self.mode_tabs, _TOGGLE_SX),
+                (self.done_button, None),
+            ]
+        }
         self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
         # In a host header the lead and actions hide with the bar, e.g. in full screen.
         self.param.watch(lambda _event: self._sync_lead(), "visible")
@@ -965,25 +1002,36 @@ class DashboardBar(Viewer):
     # State
     # ------------------------------------------------------------------
 
-    @pn.io.hold()
-    def _sync_compact(self, editing: bool):
-        """Drop the labels of the output switch and Ask where the actions of the mode do theirs."""
-        compact = _ICON_ONLY_WHEN_NARROW if editing else ICON_ONLY_WHEN_COMPACT
-        ask_sx = _EDIT_ASK_SX if editing else _ASK_SX
-        if self.ask_button.sx != ask_sx:
-            self.ask_button.sx = ask_sx
-        for widget in (self.output_toggle, self.ask_button):
-            if compact in widget.stylesheets:
-                continue
-            kept = [s for s in widget.stylesheets if s not in _COMPACT_STYLESHEETS]
-            widget.stylesheets = [*kept, compact]
+    def _sync_queries(self, editing: bool):
+        """Drop the labels of the output switch and Ask where the actions of the mode do theirs.
 
+        In a host header the bar's items follow the header, the ``fd-bar``
+        container. In the bar's own row they follow the window, as the
+        overflow menu and the controls bar do: the row is narrower than the
+        window by the rail beside it, and would switch later than they do.
+        """
+        compact = _ICON_ONLY_WHEN_NARROW if editing else ICON_ONLY_WHEN_COMPACT
+        window = not self.in_header
+        for widget, (stylesheets, sx) in self._bar_queries.items():
+            if widget in (self.output_toggle, self.ask_button):
+                stylesheets = [*(s for s in stylesheets if s not in _COMPACT_STYLESHEETS), compact]
+            if widget is self.ask_button:
+                sx = _EDIT_ASK_SX if editing else _ASK_SX
+            stylesheets = [_follow_window(s, window) for s in stylesheets]
+            if widget.stylesheets != stylesheets:
+                widget.stylesheets = stylesheets
+            if sx is not None:
+                sx = _follow_window(sx, window)
+                if widget.sx != sx:
+                    widget.sx = sx
+
+    @pn.io.hold()
     def sync(self):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
         editing = editor.editable
         dashboard = editor.dashboard
-        self._sync_compact(editing)
+        self._sync_queries(editing)
         self.title.object = (
             escape_markdown(dashboard.title) if dashboard is not None else "Untitled dashboard"
         )

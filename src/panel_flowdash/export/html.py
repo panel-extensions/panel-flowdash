@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import html
+from string import Template
 
 from panel_flowdash.export.document import (
     KPI,
@@ -21,7 +22,7 @@ from panel_flowdash.export.document import (
 from panel_flowdash.ui.tokens import GUTTER, WIDTH
 
 # The document is a reading column: the reading width with a gutter either side.
-STYLESHEET = """
+STYLESHEET = Template("""
 :root {
   color-scheme: light;
   --fd-text: #1f2328;
@@ -37,9 +38,9 @@ body {
   font: 15px/1.6 Roboto, "Helvetica Neue", Arial, sans-serif;
 }
 main {
-  max-width: MAIN_WIDTH;
+  max-width: ${main_width}px;
   margin: 0 auto;
-  padding: 48px GUTTER 64px;
+  padding: 48px ${gutter}px 64px;
 }
 h1, h2, h3, h4 { font-weight: 500; line-height: 1.25; margin: 1.6em 0 0.5em; }
 h1.fd-title { font-size: 2rem; font-weight: 400; margin-top: 0; }
@@ -94,9 +95,7 @@ pre { background: var(--fd-panel); padding: 12px; border-radius: 6px; overflow-x
   .fd-table { overflow: visible; }
   h2, h3, h4 { break-after: avoid; }
 }
-""".replace("MAIN_WIDTH", f"{WIDTH['reading'] + 2 * GUTTER['wide']}px").replace(
-    "GUTTER", f"{GUTTER['wide']}px"
-)
+""").substitute(main_width=WIDTH["reading"] + 2 * GUTTER["wide"], gutter=GUTTER["wide"])
 
 
 def safe_url(url: str | None) -> str | None:

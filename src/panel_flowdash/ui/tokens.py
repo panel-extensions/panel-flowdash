@@ -72,6 +72,12 @@ BREAKPOINTS = MappingProxyType({"sm": 600, "md": 900, "lg": 1200, "xl": 1536})
 #: switch at the same widths as the page layout.
 BAR_CONTAINER = "fd-bar"
 
+#: The style declaring the top bar container, for a host header that shows the
+#: bar's lead and actions (``DashboardBar.placement="header"``) or controls
+#: styled with ``icon_only_below``: in Panel ``styles`` or an sx rule. Copy it
+#: rather than change it.
+BAR_CONTAINER_STYLE = {"container": f"{BAR_CONTAINER} / inline-size"}
+
 #: In-page stacking; overlays use MUI's z-index scale (appBar 1100 and up).
 Z = MappingProxyType({"raised": 1, "sticky": 2})
 

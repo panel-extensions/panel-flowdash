@@ -23,7 +23,7 @@ from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
 from panel_flowdash.ui.text import escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, WIDTH, at_least, px
 
 #: The width of the chat page's reading column, in pixels.
 READING_WIDTH = WIDTH["reading"]
@@ -33,9 +33,7 @@ READING_WIDTH = WIDTH["reading"]
 #: outline with its margins (264), and its full width from about 1350.
 OUTLINE_BREAKPOINT = BREAKPOINTS["lg"]
 
-_ON_PHONE_ONLY = (
-    f"@media (min-width: {PHONE_BREAKPOINT}px) {{ :host {{ display: none !important; }} }}"
-)
+_ON_PHONE_ONLY = f"@media {at_least('sm')} {{ :host {{ display: none !important; }} }}"
 _OFF_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )

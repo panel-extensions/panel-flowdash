@@ -14,6 +14,7 @@ from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
@@ -43,7 +44,9 @@ def _store():
         AssetItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
     ]
     model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
+    model.report = {"title": "Fleet review", "blocks": [{"text": "The fleet ran steadily."}]}
     store.save_asset(model)
+    store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
     return store, model.asset_id
 
 
@@ -58,6 +61,7 @@ def _serve(page, tmp_path, width, suffix="", **params):
         home="explore",
         agent=Agent(_model(), deps_type=FlowDashDeps),
         explore_agent=create_explore_agent(_model()),
+        chats=True,
         **params,
     )
     page.set_viewport_size({"width": width, "height": 900})
@@ -118,6 +122,51 @@ def test_each_page_column_has_its_width_at_1440(page, tmp_path):
         assert abs(box["offCentre"]) <= 1, (path, box)
 
 
+# How far an element's centre is from its nearest boxed ancestor's, and its width.
+_CENTRE = """(el) => {
+  const box = el.getBoundingClientRect()
+  let node = el, parent
+  do {
+    node = node.parentElement || node.getRootNode().host
+    parent = node.getBoundingClientRect()
+  } while (parent.width === 0)
+  return {
+    maxWidth: getComputedStyle(el).maxWidth,
+    width: box.width,
+    parent: parent.width,
+    offCentre: (box.left + box.width / 2) - (parent.left + parent.width / 2),
+  }
+}"""
+
+
+def test_chat_report_and_dashboard_have_their_widths_at_1440(page, tmp_path):
+    base, dash = _serve(page, tmp_path, 1440)
+
+    # A chat is a reading column: its composer is no wider than the reading width.
+    _goto(page, base, "/chats")
+    page.get_by_text("Notes", exact=True).first.click()
+    composer = page.locator(".flowdash-explore textarea").first
+    expect(composer).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    assert composer.bounding_box()["width"] <= WIDTH["reading"] + 1
+
+    # A dashboard is full width: its grid spans the window beside the rail.
+    _goto(page, base, f"/asset/{dash}")
+    expect(page.locator(".flowdash-tile").filter(visible=True).first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    grid = page.locator('[class*="fd-grid-"]').filter(visible=True).first
+    assert grid.bounding_box()["width"] > WIDTH["wide"], grid.bounding_box()
+
+    # Its report is a reading column, centred in the body.
+    page.get_by_role("button", name="Report", exact=True).click()
+    article = page.locator(".fd-report-article")
+    expect(article).to_be_visible()
+    box = article.evaluate(_CENTRE)
+    assert box["maxWidth"] == f"{WIDTH['reading']}px", box
+    assert box["width"] == pytest.approx(WIDTH["reading"], abs=1), box
+    assert abs(box["offCentre"]) <= 1, box
+
+
 def _sidebar_overlays(page) -> bool:
     """Whether the controls bar is in its narrow layout: its sidebar starts closed, and opens over the grid."""
     show = page.get_by_role("button", name="Show sidebar")
@@ -129,12 +178,23 @@ def _sidebar_overlays(page) -> bool:
     return panel.evaluate("el => getComputedStyle(el).position") == "absolute"
 
 
-@pytest.mark.parametrize("width", [BREAKPOINTS["md"] - 1, BREAKPOINTS["md"]])
+# The full layout's bar is a row beside the rail, narrower than the window by the rail.
+@pytest.mark.parametrize("layout", ["compact", "full"])
+@pytest.mark.parametrize(
+    "width", [BREAKPOINTS["md"] - 1, BREAKPOINTS["md"], BREAKPOINTS["md"] + 80]
+)
 def test_header_dashboard_bar_and_controls_bar_switch_at_the_same_breakpoint(
-    page, tmp_path, width
+    page, tmp_path, width, layout
 ):
     narrow = width < BREAKPOINTS["md"]
-    base, _ = _serve(page, tmp_path, width, suffix="/asset/{dash}", controls_position="left")
+    base, _ = _serve(
+        page,
+        tmp_path,
+        width,
+        suffix="/asset/{dash}",
+        controls_position="left",
+        header_layout=layout,
+    )
     expect(page.locator(".flowdash-tile").filter(visible=True).first).to_be_visible(
         timeout=DASHBOARD_LOAD_TIMEOUT
     )
@@ -142,7 +202,8 @@ def test_header_dashboard_bar_and_controls_bar_switch_at_the_same_breakpoint(
     # The dashboard bar moves Full screen into its menu and the health chip keeps its dot.
     full_screen = page.get_by_role("button", name="Full screen").filter(visible=True)
     expect(full_screen).to_have_count(0 if narrow else 1)
-    chip = page.locator(".MuiAppBar-root .MuiButton-root", has_text="up to date").first
+    bar = ".MuiAppBar-root" if layout == "compact" else ".fd-dashboard-bar"
+    chip = page.locator(f"{bar} .MuiButton-root", has_text="up to date").first
     assert (chip.evaluate("el => getComputedStyle(el).fontSize") == "0px") is narrow
 
     # The controls bar's sidebar starts closed and lies over the grid.
