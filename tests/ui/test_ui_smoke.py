@@ -44,6 +44,8 @@ def test_launcher_view_edit_and_back(page):
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
 
+    # Wide enough for the crumbs before the dashboard's switcher, which give way below xl.
+    page.set_viewport_size({"width": 1600, "height": 900})
     serve_component(page, {"/": factory, "/components": factory, "/asset/[^/]+": factory})
 
     card = page.locator(".flowdash-dashboard-card")
