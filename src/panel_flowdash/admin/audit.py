@@ -82,6 +82,21 @@ def describe(entry: t.Mapping[str, t.Any]) -> str:
         if entry.get("note"):
             text += f": “{entry['note']}”"
         return text
+    if kind == "schedule":
+        return " · ".join(
+            str(p) for p in (entry.get("action") or "changed", entry.get("when")) if p
+        )
+    if kind == "delivery":
+        count = entry.get("recipients") or 0
+        text = f"{entry.get('status') or 'sent'} via {entry.get('channel') or 'a channel'}"
+        text += f" to {count} recipient{'' if count == 1 else 's'}"
+        if entry.get("skipped"):
+            text += f", {entry['skipped']} skipped"
+        if entry.get("action") == "manual":
+            text += " · sent now"
+        if entry.get("error"):
+            text += f": {entry['error']}"
+        return text
     if kind == "source":
         text = f"{entry.get('action') or 'changed'} {entry.get('source') or ''}".strip()
         if entry.get("status") == "failed":

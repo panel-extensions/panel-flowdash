@@ -66,6 +66,7 @@ from panel_flowdash.component_settings import (
     project_components,
 )
 from panel_flowdash.database import database_config, stores
+from panel_flowdash.delivery import DeliveryHook, channels as delivery_channels, delivery_settings
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
@@ -93,6 +94,13 @@ from panel_flowdash.project import (
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
+from panel_flowdash.schedules import (
+    ReportScheduler,
+    ScheduleContext,
+    ScheduleStore,
+    scheduler_for,
+    schedules_for,
+)
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
@@ -484,6 +492,26 @@ class FlowDashApp(Viewer):
         It runs on the session's thread as the rating is stored, so keep it
         quick; one that fails is logged and the rating is kept without it.
         None adds nothing.""",
+    )
+
+    deliveries = param.Dict(
+        default={},
+        doc="""
+        More channels scheduled reports and alerts can be sent through, by
+        name, beside email and the webhooks of the project file's
+        ``delivery`` section: each is a callable taking a
+        ``panel_flowdash.delivery.DeliveryMessage``, sync or async, that
+        raises to report a failure, e.g. a Slack or Teams poster. It runs
+        outside any session, once per delivery, with the report rendered as
+        the schedule's owner.""",
+    )
+
+    schedule_reports = param.Boolean(
+        default=True,
+        doc="""
+        Whether this process runs the scheduled reports and alerts of Admin,
+        Schedules. Every process of one host may run them, as each run is
+        claimed once; with several hosts, turn it on for one host only.""",
     )
 
     agent_authorize = param.Callable(
@@ -1077,6 +1105,7 @@ class FlowDashApp(Viewer):
         self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
             user=self._user_id, audit=self._audit, context=self.feedback_context
         )
+        self._start_scheduler()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
         bar.on_standalone_report = self._make_standalone_report
@@ -1511,6 +1540,77 @@ class FlowDashApp(Viewer):
         return self._audit_trail().record(
             kind, person=self._identity.user, asset=self._audit_asset(), **fields
         )
+
+    def _schedule_store(self) -> ScheduleStore:
+        """Return the store of the scheduled reports, beside the usage ledger."""
+        if (
+            self.project_dir is None
+            and not isinstance(self.project, Project)
+            and not self._settings_file_path().is_file()
+        ):
+            return schedules_for(None)
+        project = self._settings_project()
+        return schedules_for(project.directory if project.path else self.project_dir)
+
+    def _delivery_channels(self) -> dict[str, DeliveryHook]:
+        """Return the channels a schedule can send through, as the project file configures them now."""
+        return delivery_channels(delivery_settings(self._settings_project()), self.deliveries)
+
+    def _schedule_context(self) -> ScheduleContext:
+        """Return what the scheduler needs from this app, holding no reference to the session."""
+        editor_class = self.editor_class
+        options = {
+            "include_builtin_components": self.include_builtin_components,
+            "settings_class": self.settings_class,
+            **self._project_editor_options,
+        }
+        registry = self._registry
+        store = self.store
+        default_allow = self._default_allow()
+        project = self._settings_project()
+        trail = self._audit_trail()
+        ledger = self._usage_ledger()
+        hooks = dict(self.deliveries)
+
+        def make_editor(identity):
+            return editor_class(
+                components=registry,
+                store=store,
+                user=identity.user,
+                authorize_component=lambda entry: entry_authorized(
+                    entry, identity, default_allow=True, load=False
+                ),
+                authorize_dashboard=lambda model, access: (
+                    access == "view" and may_view(model, identity, default_allow=default_allow)
+                ),
+                include_page_dialog=False,
+                notifications=False,
+                read_only=True,
+                **options,
+            )
+
+        return ScheduleContext(
+            assets=store,
+            schedules=self._schedule_store(),
+            make_editor=make_editor,
+            channels=lambda: delivery_channels(delivery_settings(project), hooks),
+            people=ledger.people,
+            audit=trail.record,
+            default_allow=default_allow,
+            base_url=lambda: delivery_settings(project).base_url,
+        )
+
+    def _start_scheduler(self) -> ReportScheduler | None:
+        """Run the scheduled reports in this process, once the app is served."""
+        if not self.schedule_reports or self.store is None:
+            return None
+        if pn.state.curdoc is None or pn.state.curdoc.session_context is None:
+            return None
+        try:
+            return scheduler_for(self._schedule_context())
+        except Exception:
+            logger.exception("Could not start the scheduled reports")
+            return None
 
     def _first_visit(self) -> bool:
         """Whether this session's user has not opened the app before."""

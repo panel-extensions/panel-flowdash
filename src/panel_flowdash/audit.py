@@ -16,7 +16,10 @@ are a project exported or imported (see :mod:`panel_flowdash.project_archive`).
 reopened (see :mod:`panel_flowdash.comments`): the action, the comment and
 whom it mentions, never its text. ``"feedback"`` entries are a person rating a
 chat's answer, and an admin reviewing or exporting ratings (see
-:mod:`panel_flowdash.feedback`).
+:mod:`panel_flowdash.feedback`). ``"schedule"`` entries are an admin adding,
+changing, pausing or deleting a scheduled report or alert, and
+``"delivery"`` entries each time one is sent, with how many people got it
+(see :mod:`panel_flowdash.schedules`).
 
 Arguments are copied with their credentials masked, as FlowDash masks them in
 specs and errors, and long values are cut short, so no secret and no full
@@ -67,6 +70,8 @@ KINDS = {
     "source": "Source",
     "project": "Project",
     "feedback": "Feedback",
+    "schedule": "Schedule",
+    "delivery": "Delivery",
     "comment": "Comment",
 }
 

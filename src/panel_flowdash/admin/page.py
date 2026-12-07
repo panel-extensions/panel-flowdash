@@ -21,6 +21,7 @@ from panel_flowdash.admin.assets import ASSETS, OLD_SECTION_NAMES
 from panel_flowdash.admin.audit import AUDIT
 from panel_flowdash.admin.feedback import FEEDBACK
 from panel_flowdash.admin.form import SettingsForm, using_app
+from panel_flowdash.admin.schedules import SCHEDULES
 from panel_flowdash.admin.sections import BUILTIN_SECTIONS
 from panel_flowdash.admin.sources import SOURCES
 from panel_flowdash.admin.transfer import TRANSFER
@@ -92,12 +93,13 @@ _SAVED_ICON = (
 def admin_sections() -> list[ProjectSection]:
     """Return the sections with a settings view: the built-in ones first, then by group and title.
 
-    Assets, Audit, Feedback, Sources and Export and import, which work on the
-    asset store, the audit log, the app's source registry and the whole
-    project rather than the project file, are listed with them.
+    Assets, Audit, Feedback, Schedules, Sources and Export and import, which
+    work on the asset store, the audit log, the schedules, the app's source
+    registry and the whole project rather than the project file, are listed
+    with them.
     """
     registered = [s for s in sections().values() if s.settings_view is not None]
-    registered.extend([ASSETS, AUDIT, FEEDBACK, SOURCES, TRANSFER])
+    registered.extend([ASSETS, AUDIT, FEEDBACK, SCHEDULES, SOURCES, TRANSFER])
     builtin = [s for name in BUILTIN_SECTIONS for s in registered if s.name == name]
     others = sorted(
         (s for s in registered if s.name not in BUILTIN_SECTIONS),

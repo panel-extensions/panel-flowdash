@@ -1,0 +1,68 @@
+"""UI tests of Admin, Schedules: adding a schedule in the dialog, sending it now and its history."""
+
+import pytest
+from panel.tests.util import wait_until
+
+from panel_flowdash import MemoryAssetStore
+from panel_flowdash.schedules import schedules_for
+
+from .test_ui_admin import _serve
+from .test_ui_answer_card import _shot
+from .util import DASHBOARD_LOAD_TIMEOUT
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+def test_admin_adds_a_schedule_sends_it_now_and_sees_the_delivery(page, tmp_path):
+    store = MemoryAssetStore()
+    store.create_asset("someone", "Weekly sales")
+    sent = []
+    page.set_viewport_size({"width": 1440, "height": 900})
+    _serve(
+        page, tmp_path, suffix="/admin/schedules", store=store,
+        deliveries={"capture": sent.append},
+    )  # fmt: skip
+    section = page.locator(".flowdash-admin-schedules-section")
+    expect(section).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(section).to_contain_text("No schedules yet")
+    expect(section).to_contain_text("Channels: Capture")
+
+    page.get_by_role("button", name="New schedule").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("New schedule")
+    dialog.get_by_label("Send to").fill("alice@example.com, group:sales")
+    dialog.locator(".flowdash-schedule-time input").fill("07:45")
+    page.wait_for_timeout(400)
+    _shot(page, "schedules-dialog")
+    dialog.get_by_role("button", name="Save").click()
+    expect(dialog).to_have_count(0)
+
+    rows = page.locator(".flowdash-admin-schedules .flowdash-admin-row")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("Weekly sales")
+    expect(rows.first).to_contain_text("Mondays at 07:45 UTC")
+    expect(rows.first).to_contain_text("alice@example.com, group:sales")
+    (schedule,) = schedules_for(tmp_path).all()
+    assert schedule.subscribers == ["alice@example.com", "group:sales"]
+
+    rows.first.get_by_role("button", name="Send now").click()
+    wait_until(lambda: len(sent) == 1, page)
+    history = page.locator(".flowdash-admin-deliveries .flowdash-admin-row")
+    expect(history).to_have_count(1)
+    expect(history.first).to_contain_text("Sent now")
+    expect(history.first).to_contain_text("Sent")
+    assert sent[0].subject == "Weekly sales" and sent[0].reason == "manual"
+    _shot(page, "schedules-admin")
+
+    rows.first.get_by_role("switch").click()
+    expect(rows.first).to_contain_text("Paused")
+    wait_until(lambda: schedules_for(tmp_path).all()[0].enabled is False, page)
+
+
+def test_schedules_are_not_offered_to_someone_not_an_admin(page, tmp_path):
+    _serve(page, tmp_path, suffix="/admin/schedules", admin=False)
+    page.wait_for_timeout(2000)
+    expect(page.locator(".flowdash-admin-schedules-section")).to_have_count(0)

@@ -287,6 +287,7 @@ class TestSections:
             "components",
             "transfer",
             "feedback",
+            "schedules",
             "sources",
             "limits",
         ]

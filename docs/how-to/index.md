@@ -69,6 +69,8 @@ For the [admin path](../paths/admin.md). Background:
   column, an asset's info button and the confirmations before deleting
 - [Review Feedback on Answers](answer-feedback.md): rating answers in a
   chat, and reviewing and exporting the ratings in Admin, Feedback
+- [Schedule Reports and Alerts](schedule-reports.md): email and webhook
+  deliveries on a schedule, KPI alerts and the delivery history
 
 ## Extend FlowDash
 
