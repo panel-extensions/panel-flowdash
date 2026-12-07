@@ -111,6 +111,10 @@ _TILE_CSS = """
      e.g. two to a row on a phone, still keeps the tile inside its cell. */
   min-width: 0 !important;
 }
+/* Panel repeats min_width inline on the root it renders the tile into. */
+.tile {
+  min-width: 0 !important;
+}
 :host(.flowdash-tile-framed) {
   background-color: var(--mui-palette-background-paper, var(--panel-surface-color, #fff));
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
