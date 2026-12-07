@@ -1,0 +1,164 @@
+import re
+
+import pytest
+
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.ui.tokens import (
+    BREAKPOINTS,
+    MUI_SPACING_UNIT,
+    RADIUS,
+    SPACE,
+    TOKEN_CSS,
+    TYPE,
+    SpacingError,
+    css_variables,
+    m,
+    space,
+)
+
+
+class TestScales:
+    def test_the_spacing_scale_is_the_designed_one(self):
+        assert SPACE == (0, 2, 4, 8, 12, 16, 24, 32, 48)
+
+    def test_every_step_from_4_px_up_is_a_multiple_of_4(self):
+        assert all(px % 4 == 0 for px in SPACE if px >= 4)
+
+    def test_spacing_step_5_is_mui_spacing_2(self):
+        assert space(5) == 2 * MUI_SPACING_UNIT == 16
+
+    def test_there_are_four_radii(self):
+        assert dict(RADIUS) == {"sm": 4, "md": 8, "lg": 12, "full": 999}
+
+    def test_type_sizes_are_rem_and_weights_400_or_500(self):
+        for step in TYPE.values():
+            assert re.fullmatch(r"\d+(\.\d+)?rem", step.size)
+            assert step.weight in (400, 500)
+
+    def test_body_text_stays_at_13_px(self):
+        assert TYPE["text-md"].size == "0.8125rem"
+        assert TYPE["text-md"].variant == "body2"
+
+    def test_breakpoints_are_muis(self):
+        assert dict(BREAKPOINTS) == {"sm": 600, "md": 900, "lg": 1200, "xl": 1536}
+
+    def test_the_scales_are_read_only(self):
+        with pytest.raises(TypeError):
+            RADIUS["sm"] = 3
+
+
+class TestMargin:
+    def test_no_steps_is_no_margin(self):
+        assert m() == (0, 0, 0, 0)
+
+    def test_one_side(self):
+        assert m(b=3) == (0, 0, 8, 0)
+
+    @pytest.mark.parametrize(
+        ("steps", "margin"),
+        [
+            ((5,), (16, 16, 16, 16)),
+            ((4, 5), (12, 16, 12, 16)),
+            ((3, 5, 6), (8, 16, 24, 16)),
+            ((1, 2, 3, 4), (2, 4, 8, 12)),
+        ],
+    )
+    def test_positional_steps_follow_the_css_shorthand(self, steps, margin):
+        assert m(*steps) == margin
+
+    def test_pairs(self):
+        assert m(x=5, y=3) == (8, 16, 8, 16)
+
+    def test_a_side_wins_over_its_pair_and_the_shorthand(self):
+        assert m(5, x=3, l=0) == (16, 8, 16, 0)
+        assert m(5, b=0) == (16, 16, 0, 16)
+
+    def test_the_result_is_a_panel_margin(self):
+        assert isinstance(m(3), tuple)
+        assert len(m(3)) == 4
+
+    @pytest.mark.parametrize("bad", [9, -1, 1.5, "8px", True, None])
+    def test_values_off_the_scale_are_refused(self, bad):
+        with pytest.raises(SpacingError):
+            m(bad)
+
+    def test_px_values_are_refused_even_when_on_the_scale(self):
+        with pytest.raises(SpacingError, match="from 0 to 8"):
+            m(16)
+
+    def test_more_than_four_steps_is_an_error(self):
+        with pytest.raises(TypeError):
+            m(1, 2, 3, 4, 5)
+
+    def test_space_refuses_steps_off_the_scale(self):
+        with pytest.raises(SpacingError):
+            space(len(SPACE))
+
+
+class TestStylesheet:
+    def test_every_scale_has_custom_properties(self):
+        props = css_variables()
+        assert props["--fd-space-5"] == "16px"
+        assert props["--fd-text-xs-tracking"] == "0.5px"
+        assert props["--fd-text-md"] == "0.8125rem"
+        assert props["--fd-text-md-line"] == "20px"
+        assert props["--fd-title-md-weight"] == "500"
+        assert props["--fd-width-reading"] == "960px"
+        assert props["--fd-shadow-overlay"] == "var(--mui-shadows-8)"
+        assert props["--fd-z-sticky"] == "2"
+        assert len([p for p in props if p.startswith("--fd-space-")]) == len(SPACE)
+
+    def test_radii_follow_the_theme_corner_radius(self):
+        props = css_variables()
+        assert props["--fd-radius-sm"] == "var(--mui-shape-borderRadius, 4px)"
+        assert props["--fd-radius-md"] == "calc(2 * var(--fd-radius-sm))"
+        assert props["--fd-radius-lg"] == "calc(3 * var(--fd-radius-sm))"
+        assert props["--fd-radius-full"] == "999px"
+
+    def test_surfaces_come_from_the_mui_palette(self):
+        props = css_variables()
+        assert props["--fd-surface-page"] == "var(--mui-palette-background-default)"
+        assert props["--fd-surface-card"] == "var(--mui-palette-background-paper)"
+        assert props["--fd-surface-edge"] == "1px solid var(--mui-palette-divider)"
+
+    def test_existing_colour_aliases_keep_their_values(self):
+        props = css_variables()
+        assert props["--fd-muted"].startswith("var(--mui-palette-text-secondary,")
+        assert props["--fd-divider"].startswith("var(--mui-palette-divider,")
+        assert props["--fd-rule"] == "var(--fd-divider)"
+
+    def test_the_stylesheet_declares_every_token_on_root(self):
+        root = TOKEN_CSS.split("}", 1)[0]
+        assert root.startswith(":root {")
+        for name, value in css_variables().items():
+            assert f"  {name}: {value};" in root
+
+    def test_the_gutter_widens_at_the_md_breakpoint(self):
+        assert "--fd-gutter: 16px;" in TOKEN_CSS
+        assert "@media (min-width: 900px) {\n  :root { --fd-gutter: 24px; }" in TOKEN_CSS
+
+    def test_in_dark_mode_cards_take_the_page_colour(self):
+        dark = TOKEN_CSS.split(".dark {", 1)[1]
+        assert "--fd-surface-card: var(--mui-palette-background-default);" in dark
+
+
+class TestPage:
+    def _app(self, tmp_path, **params):
+        return FlowDashApp(registry={}, project_dir=tmp_path, store=MemoryAssetStore(), **params)
+
+    def test_the_page_carries_the_token_stylesheet(self, tmp_path):
+        app = self._app(tmp_path)
+        assert app._page.config.raw_css[0] == TOKEN_CSS
+
+    def test_page_options_raw_css_comes_after_the_tokens(self, tmp_path):
+        app = self._app(tmp_path, page_options={"raw_css": [":root { --x: 1; }"]})
+        assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+
+    def test_raw_css_none_is_no_extra_css(self, tmp_path):
+        app = self._app(tmp_path, page_options={"raw_css": None})
+        assert app._page.config.raw_css == [TOKEN_CSS]
+
+    def test_a_single_raw_css_string_is_kept(self, tmp_path):
+        app = self._app(tmp_path, page_options={"raw_css": ":root { --x: 1; }"})
+        assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
