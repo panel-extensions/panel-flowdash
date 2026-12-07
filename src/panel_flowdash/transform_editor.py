@@ -530,7 +530,6 @@ class TransformEditor(Viewer):
             sizing_mode="stretch_width",
             margin=(8, 0, 0, 0),
             sx={**notice_sx("error"), "p": px(3)},
-            css_classes=["fd-transform-consequence"],
         )
 
     def _badge(self, index: int, error: bool) -> pn.pane.HTML:

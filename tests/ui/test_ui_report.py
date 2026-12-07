@@ -166,6 +166,18 @@ def test_done_and_pending_turns(page):
     expect(pending).to_contain_text("Which month was the best?")
     expect(pending).to_contain_text("Not answered yet.")
     expect(pending.get_by_role("button", name="Run")).to_be_disabled()
+    notice = pending.locator(".MuiPaper-root").first.evaluate(
+        """el => {
+          const probe = document.createElement("div")
+          probe.style.backgroundColor = "var(--mui-palette-Alert-warningStandardBg)"
+          document.body.appendChild(probe)
+          const alert = getComputedStyle(probe).backgroundColor
+          probe.remove()
+          const style = getComputedStyle(el)
+          return [style.backgroundColor, alert, style.boxShadow]
+        }"""
+    )
+    assert notice[0] == notice[1] and notice[2] == "none"
     item = report.locator(".fd-contents-list .fd-contents-item", has_text="Which month")
     expect(item.first).to_contain_text("Not run")
 

@@ -8,6 +8,7 @@ from panel_flowdash.ui.tokens import (
     BREAKPOINTS,
     MUI_SPACING_UNIT,
     RADIUS,
+    SHADOW_OVERLAY,
     SPACE,
     SURFACE_CARD,
     SURFACE_EDGE,
@@ -181,12 +182,14 @@ class TestPx:
 
 
 class TestSurfaces:
-    @pytest.mark.parametrize("value", [SURFACE_CARD, SURFACE_EDGE, SURFACE_OVERLAY])
+    @pytest.mark.parametrize(
+        "value", [SURFACE_CARD, SURFACE_EDGE, SURFACE_OVERLAY, SHADOW_OVERLAY]
+    )
     def test_each_falls_back_to_mui_outside_the_app(self, value):
         name = re.match(r"var\((--fd-[a-z-]+), (.+)\)$", value)
         assert name is not None
         assert name.group(1) in css_variables()
-        assert "--mui-palette-" in name.group(2)
+        assert "var(--mui-" in name.group(2)
 
 
 class TestNoticeSx:

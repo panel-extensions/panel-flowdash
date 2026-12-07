@@ -12,7 +12,7 @@ from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.ui.dashboard_bar import PhoneQuery
-from panel_flowdash.ui.tokens import SHADOW_OVERLAY, SURFACE_EDGE, SURFACE_OVERLAY, px
+from panel_flowdash.ui.tokens import SHADOW, SHADOW_OVERLAY, SURFACE_EDGE, SURFACE_OVERLAY, px
 
 # Controls in the row are about this wide. The panel leaves its controls the
 # width of the sidebar they were laid out for before there was a controls row.
@@ -41,6 +41,7 @@ _NARROW_CSS = f"""
     z-index: 5;
     max-width: 85vw;
     background: {SURFACE_OVERLAY};
+    background-image: var(--mui-overlays-{SHADOW["overlay"]}, none);
     box-shadow: {SHADOW_OVERLAY};
   }}
 }}

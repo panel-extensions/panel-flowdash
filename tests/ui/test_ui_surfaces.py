@@ -146,6 +146,19 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
     assert notice["radius"] == notice["radiusSm"]
 
 
+def test_the_phone_sidebar_is_a_raised_surface_in_dark_mode(page, serve_dark):
+    page.set_viewport_size({"width": 390, "height": 844})
+    serve_dark("clean-electricity")
+
+    page.get_by_role("button", name="Show sidebar").filter(visible=True).first.click()
+    panel = page.locator(".fd-controls-panel").first
+    expect(panel).to_be_visible(timeout=LOAD_TIMEOUT)
+    # In dark mode MUI raises a surface with a lighter overlay, not with
+    # background.paper, which is the page's colour.
+    image = panel.evaluate("el => getComputedStyle(el).backgroundImage")
+    assert image.startswith("linear-gradient")
+
+
 def test_the_inspector_rows_and_the_transform_editor_in_dark_mode(page, serve_dark):
     serve_dark("energy-overview")
     _edit(page)
@@ -163,6 +176,11 @@ def test_the_inspector_rows_and_the_transform_editor_in_dark_mode(page, serve_da
     assert operations["card"] == operations["page"]
     assert operations["own"] == operations["card"]
     assert operations["shadow"] == "none"
+
+    page.locator(".fd-transform-operations button:not([disabled])").first.click()
+    step = _surface(page.locator(".fd-transform-step .MuiPaper-root").first)
+    assert step["own"] == step["card"]
+    assert step["shadow"] == "none"
 
 
 def test_the_start_card_in_dark_mode(page, serve_dark):
