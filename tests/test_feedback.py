@@ -393,7 +393,7 @@ def test_admin_feedback_lists_filters_and_fills_every_column():
     with using_app(app):
         section = FeedbackAdmin(Project(None))
     assert [i.rating for i in section.filtered()] == ["down", "wrong", "up"]
-    keys = set().union(*section._table.rows)
+    keys = set().union(*section._table.object)
     assert [c["key"] for c in section._table.columns if c["key"] not in keys] == []
     section.rating = "wrong"
     assert [i.note for i in section.filtered()] == ["Wrong units"]
@@ -449,13 +449,13 @@ def test_admin_feedback_opens_only_the_admins_own_chats():
     app = _admin(store)
     with using_app(app):
         section = FeedbackAdmin(Project(None))
-    by_owner = {row["chat"]["secondary"]: row["open"] for row in section._table.rows}
+    by_owner = {row["chat"]["secondary"]: row["open"] for row in section._table.object}
     assert all(button is None for button in by_owner.values())
     mine = _chat_with_feedback(
         store, app._identity.user, "Mine", {("r3", "n"): _entry("up", "2026-12-04")}
     )
     section.refresh()
-    row = next(r for r in section._table.rows if r["chat"]["text"] == "Mine")
+    row = next(r for r in section._table.object if r["chat"]["text"] == "Mine")
     assert row["open"]["action"] == "open"
     navigated = []
     monkey = navigated.append
