@@ -81,6 +81,12 @@ class Setting:
     ``validate(value, section)`` returns why a value the loader reads is
     not acceptable, beyond what ``kind`` checks. ``normalize(name, app)``
     rewrites a name typed into a ``"names"`` setting before it is added.
+
+    A ``"names"`` setting with ``options`` is a choice among them instead,
+    with no field to type a name: its value keeps the options' order, so
+    picking the same names in another order is not a change, and names
+    the value holds that are not options stay offered. ``placeholder`` is
+    shown while nothing is picked.
     """
 
     key: str
@@ -100,6 +106,7 @@ class Setting:
     parts: tuple[Setting, ...] = ()
     swatches: tuple[str, ...] = ()
     normalize: Callable[[str, t.Any], str] | None = None
+    placeholder: str = ""
 
     def __post_init__(self):  # noqa: D105
         if self.kind not in KINDS:
@@ -299,6 +306,22 @@ _CHOICE_SX = {
 _STACKED = ("numbers", "color", "names")
 
 
+def _name_options(options: Mapping[str, t.Any], value: Sequence[str]) -> dict[str, t.Any]:
+    """Return the choices *options* of a ``"names"`` setting, the names *value* holds besides them included."""
+    options = dict(options)
+    known = set(options.values())
+    options.update({str(name): name for name in value if name not in known})
+    return options
+
+
+def _in_option_order(options: Mapping[str, t.Any] | None, value: t.Any) -> t.Any:
+    """Return the list *value* of a ``"names"`` setting in the order of its *options*, other names last."""
+    if options is None or not isinstance(value, list):
+        return value
+    order = {option: i for i, option in enumerate(options.values())}
+    return sorted(value, key=lambda name: order.get(name, len(order)))
+
+
 def _code_spans(text: str) -> str:
     """Return escaped *text* with its `backticked` spans as code."""
     return re.sub(r"`([^`]+)`", r"<code>\1</code>", text)
@@ -348,6 +371,13 @@ class SettingsForm(Viewer):
         self._from_form = from_form or (lambda value: value)
         self._settings = {s.key: s for group in self.groups for s in group.settings}
         self._leaves = _leaves(self.groups)
+        # Options are resolved once, while the app is current: a callable may read
+        # current_app(), which is unset in the widget callbacks that run later.
+        self._options = {
+            key: leaf.resolved_options()
+            for key, leaf in self._leaves.items()
+            if leaf.kind == "names" and leaf.options is not None
+        }
         self._widgets: dict[str, t.Any] = {}
         self._texts: dict[str, pn.pane.HTML] = {}
         self._row_errors: dict[str, str] = {}
@@ -374,8 +404,9 @@ class SettingsForm(Viewer):
 
     def _effective(self, key: str) -> t.Any:
         if key in self._locked_values:
-            return self._locked_values[key]
-        return self._initial.get(key, self._leaves[key].default)
+            return _in_option_order(self._options.get(key), self._locked_values[key])
+        leaf = self._leaves[key]
+        return _in_option_order(self._options.get(key), self._initial.get(key, leaf.default))
 
     @property
     def initial(self) -> dict[str, t.Any]:
@@ -429,14 +460,17 @@ class SettingsForm(Viewer):
             value = int(value)
         if leaf.kind in ("text", "select") and leaf.allow_none and value == "":
             value = None
-        return value
+        return _in_option_order(self._options.get(key), value)
 
     def _set_widget(self, key: str, value: t.Any):
         leaf = self._leaves[key]
         widget = self._widgets[key]
         if leaf.kind in ("text", "select") and value is None:
             value = ""
-        if leaf.kind == "names":
+        if leaf.kind == "names" and leaf.options is not None:
+            value = list(value or [])
+            widget.options = _name_options(self._options[key], value)
+        elif leaf.kind == "names":
             value = list(value or [])
             widget.options = list(dict.fromkeys([*value, *widget.value]))
         widget.value = value
@@ -755,6 +789,15 @@ class SettingsForm(Viewer):
 
     def _names(self, setting: Setting, value: list[str] | None):
         names = list(value or [])
+        if setting.options is not None:
+            return pmui.MultiChoice(
+                options=_name_options(self._options[setting.key], names),
+                value=names,
+                max_width=360,
+                sizing_mode="stretch_width",
+                margin=0,
+                placeholder=setting.placeholder,
+            )
         chosen = pmui.MultiChoice(
             options=names,
             value=names,

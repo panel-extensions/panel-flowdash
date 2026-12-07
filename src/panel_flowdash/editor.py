@@ -1384,7 +1384,9 @@ class FlowDash(Viewer):
         so editors built from one dict, and previews built from an editor,
         can replace or add entries without affecting each other; other values
         are shared objects. Add to the dict rather than reassigning it, since
-        views components already hold do not follow a new dict.""",
+        views components already hold do not follow a new dict, then call
+        `editor.param.trigger("context")` so the palette offers the presets
+        that depend on what changed.""",
     )
 
     controls_bar = param.Boolean(
@@ -4477,6 +4479,8 @@ class FlowDash(Viewer):
         # Specs registered after a lazy import replace the node types, and give
         # the palette real ports in place of the ones declared on `@register`.
         self._flow.param.watch(lambda _event: self._palette_panel.refresh(), "node_types")
+        # Presets can depend on the context, e.g. one per data source a host binds.
+        self.param.watch(lambda _event: self._palette_panel.refresh(), "context")
         self._palette_drawer = PaletteDrawer(
             self._palette_panel, width=_SIDE_PANEL_WIDTH, fold_button=self._palette_fold_button
         )

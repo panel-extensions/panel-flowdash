@@ -42,11 +42,13 @@ from panel_flowdash.project import expand_env
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "INSTALL_HINT",
     "KEY_ENV",
     "KEY_FILE_ENV",
     "SIGN_IN_HINT",
     "SecretError",
     "SecretInfo",
+    "check_secret",
     "describe_secret",
     "encrypt_secret",
     "encryption_available",

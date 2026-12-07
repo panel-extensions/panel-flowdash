@@ -8,12 +8,16 @@ FlowDash always installs. The agent itself (`create_agent`, `FlowDashDeps`,
 ``panel-flowdash[agent]`` extra; all of these are imported on first use.
 """
 
+from typing import TYPE_CHECKING
+
+from panel_flowdash.agent.models import parse_models
 from panel_flowdash.agent.ops import (
     DashboardOps,
     NotApplied,
     NotFound,
     OperationError,
     OutputUnavailable,
+    TilePlacement,
     read_revision,
 )
 from panel_flowdash.agent.schema import SCHEMA_ID, component_schema, dashboard_schema
@@ -26,13 +30,39 @@ from panel_flowdash.agent.step_text import (
     register_notice_action,
     register_step_text,
 )
+from panel_flowdash.agent.steps import REFUSAL_PREFIXES, same_target
 from panel_flowdash.agent.validation import Issue, validate_dashboard
 from panel_flowdash.agent.yaml_format import (
     FORMAT_VERSION,
     DashboardYAMLError,
     dashboard_from_yaml,
     dashboard_to_yaml,
+    own_name,
+    parse_yaml,
 )
+
+if TYPE_CHECKING:
+    from panel_flowdash.agent.actions import palette_actions
+    from panel_flowdash.agent.assistant import create_agent, create_explore_agent
+    from panel_flowdash.agent.chrome import TOOL_LABELS, register_tool_labels
+    from panel_flowdash.agent.exploration import ExplorationOps
+    from panel_flowdash.agent.mcp import (
+        MCPApprovalRule,
+        ResilientMCPToolset,
+        ToolAuthorizeCapability,
+        build_mcp_toolset,
+        build_mcp_toolsets,
+        mcp_approval_rules,
+    )
+    from panel_flowdash.agent.tools import (
+        LAYOUT_TOOLS,
+        REPORT_TOOLS,
+        TOOLS,
+        FlowDashDeps,
+        approval_policy,
+        dashboard_toolset,
+        open_model,
+    )
 
 # The names that need the agent extra, by the module that defines them.
 _AGENT_NAMES = {
@@ -42,6 +72,7 @@ _AGENT_NAMES = {
     "MCPApprovalRule": "mcp",
     "REPORT_TOOLS": "tools",
     "ResilientMCPToolset": "mcp",
+    "TOOLS": "tools",
     "TOOL_LABELS": "chrome",
     "ToolAuthorizeCapability": "mcp",
     "approval_policy": "tools",
@@ -51,6 +82,7 @@ _AGENT_NAMES = {
     "create_explore_agent": "assistant",
     "dashboard_toolset": "tools",
     "mcp_approval_rules": "mcp",
+    "open_model": "tools",
     "register_tool_labels": "chrome",
 }
 
@@ -75,8 +107,10 @@ def __getattr__(name):
 __all__ = [
     "FORMAT_VERSION",
     "LAYOUT_TOOLS",
+    "REFUSAL_PREFIXES",
     "REPORT_TOOLS",
     "SCHEMA_ID",
+    "TOOLS",
     "TOOL_LABELS",
     "ChatNotice",
     "DashboardOps",
@@ -93,6 +127,7 @@ __all__ = [
     "ResilientMCPToolset",
     "StarterContext",
     "StepText",
+    "TilePlacement",
     "ToolAuthorizeCapability",
     "approval_policy",
     "build_mcp_toolset",
@@ -106,11 +141,16 @@ __all__ = [
     "dashboard_toolset",
     "default_starter_questions",
     "mcp_approval_rules",
+    "open_model",
+    "own_name",
     "palette_actions",
+    "parse_models",
+    "parse_yaml",
     "read_revision",
     "register_chat_notice",
     "register_notice_action",
     "register_step_text",
     "register_tool_labels",
+    "same_target",
     "validate_dashboard",
 ]
