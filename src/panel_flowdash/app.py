@@ -171,6 +171,7 @@ from panel_flowdash.ui.text import (
     escape_markdown,
     markdown_pane,
 )
+from panel_flowdash.ui.tokens import TOKEN_CSS
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -1243,6 +1244,8 @@ class FlowDashApp(Viewer):
         theme_config = _merged(page_kwargs["theme_config"], self.page_options.get("theme_config"))
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
+        raw_css = self.page_options.get("raw_css", [])
+        page_kwargs["raw_css"] = [TOKEN_CSS, *([raw_css] if isinstance(raw_css, str) else raw_css)]
         icons = page_icons(
             page_kwargs.pop("favicon", None),
             page_kwargs.pop("apple_touch_icon", None),
