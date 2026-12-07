@@ -31,6 +31,7 @@ from panel_flowdash.value_text import error_text
 from .actions import palette_actions
 from .assistant import create_agent, create_explore_agent
 from .chrome import OVERLAY_BELOW, SessionChrome
+from .code_mode import ScriptApprovals, uses_code_mode
 from .exploration import ExplorationOps
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
@@ -914,6 +915,10 @@ class _SessionRunner(AgentRunner):
             self.agent = agent
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
+        if uses_code_mode(self.agent):
+            # A script's calls wait for their approval inside its run_code call.
+            caps = kwargs.get("capabilities", self.run_kwargs.get("capabilities")) or ()
+            kwargs = {**kwargs, "capabilities": [*caps, ScriptApprovals(self)]}
         self._session.ops.editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)

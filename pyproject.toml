@@ -95,6 +95,13 @@ Source = "https://github.com/panel-extensions/panel-flowdash"
 agent = [
     "panel-agents[pydantic-ai]>=0.1.3",
 ]
+# Experimental code mode: the agent writes scripts that call the dashboard tools, run in
+# Pydantic's Monty sandbox. pydantic-ai-harness pins an exact pydantic-ai-slim, so it is held
+# to one minor release until code mode leaves its experiment.
+agent-code = [
+    "panel-agents[pydantic-ai]>=0.1.3",
+    "pydantic-ai-harness[code-mode] >=0.79,<0.80",
+]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
     "panel-agents[pydantic-ai]>=0.1.3",

@@ -277,6 +277,7 @@ def create_agent(
     catalogue: t.Literal["full", "compact", "none"] = "full",
     tool_retries: int = TOOL_RETRIES,
     local_filter: t.Callable[..., t.Any] | str | None = None,
+    code_mode: bool | dict[str, t.Any] = False,
     **kwargs: t.Any,
 ) -> Agent[FlowDashDeps, str]:
     """Create the default FlowDash agent.
@@ -334,6 +335,13 @@ def create_agent(
         How the agent's ``add_filter(scope="local")`` is answered, e.g. by
         the name of a tool of a data library that builds a filter for some
         views; see :func:`dashboard_toolset`.
+    code_mode
+        Experimental. Whether the model builds dashboards by writing Python
+        scripts that call the dashboard tools as functions, in one
+        ``run_code`` call, instead of calling them one by one; see
+        :mod:`panel_flowdash.agent.code_mode`. A dict is passed on to
+        pydantic-ai-harness's ``CodeMode``, e.g. ``{"resource_limits":
+        {"max_duration_seconds": 10}}``. Needs the ``agent-code`` extra.
     **kwargs
         Passed on to ``pydantic_ai.Agent``.
     """
@@ -354,15 +362,24 @@ def create_agent(
             text += _FILTERS
         if tools is None or any(name in tools for name in _REPORT_WRITERS):
             text += _REPORT
+    toolset = dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter)
+    if code_mode is not False:
+        from . import code_mode as script
+
+        names = [n for n in script.CODE_MODE_TOOLS if tools is None or n in tools]
+        toolset = script.ScriptResults(toolset, names=names)
+        options = code_mode if isinstance(code_mode, dict) else {}
+        kwargs["capabilities"] = [
+            *kwargs.get("capabilities", []),
+            script.code_mode(names, **options),
+        ]
+        text = f"{text}\n\n{script.INSTRUCTIONS}" if text else script.INSTRUCTIONS
     agent = Agent(
         model,
         deps_type=FlowDashDeps,
         name=kwargs.pop("name", "FlowDash"),
         instructions=text or None,
-        toolsets=[
-            dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
-            *kwargs.pop("toolsets", []),
-        ],
+        toolsets=[toolset, *kwargs.pop("toolsets", [])],
         model_settings=model_settings,
         **kwargs,
     )
