@@ -1,7 +1,6 @@
-import hashlib
-import pathlib
 import re
 
+import panel_material_ui as pmui
 import pytest
 
 from panel_flowdash.admin.ai import MODEL_COLUMNS
@@ -11,12 +10,10 @@ from panel_flowdash.admin.components import COMPONENT_COLUMNS
 from panel_flowdash.admin.permissions import PEOPLE_COLUMNS, RULE_COLUMNS, SENSITIVE_COLUMNS
 from panel_flowdash.ui.data_table import KINDS, DataTable
 
-SOURCE = pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "data_table.jsx"
-
 
 @pytest.fixture
 def table():
-    table = DataTable(rows=[{"id": "a", "name": "A"}], columns=[{"key": "name", "label": "Name"}])
+    table = DataTable([{"id": "a", "name": "A"}], columns=[{"key": "name", "label": "Name"}])
     events = []
     table.on_action(lambda row, action: events.append(("action", row, action)))
     table.on_click(lambda row: events.append(("click", row)))
@@ -76,18 +73,8 @@ def test_the_admin_tables_use_known_kinds_and_widths(columns):
         assert re.fullmatch(r"\d+(\.\d+)?(px|fr)", column["width"])
 
 
-def test_the_bundle_was_compiled_from_the_current_source():
-    first = DataTable._bundle.read_text(encoding="utf-8").partition("\n")[0]
-    source = SOURCE.read_bytes().replace(b"\r\n", b"\n")
+def test_it_is_panel_material_uis_table_with_fd_class_names():
+    table = DataTable()
 
-    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
-
-
-def test_the_bundle_leaves_react_and_material_ui_out():
-    bundle = DataTable._bundle.read_text(encoding="utf-8")
-
-    assert len(bundle) < 40_000
-    assert "useSyncExternalStore" not in bundle
-    assert 'from"react"' in bundle.replace(" ", "")
+    assert isinstance(table, pmui.Table)
+    assert table.get_root().data.esm_constants["class_prefix"] == "fd"

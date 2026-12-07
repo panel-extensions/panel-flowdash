@@ -383,7 +383,7 @@ class ProjectTransfer(Viewer):
         plan = self.plan
         self._policy.visible = self._policy_help.visible = plan is not None
         self._include_access.visible = plan is not None
-        self._table.rows = [] if plan is None else [self._row(r) for r in plan.rows]
+        self._table.object = [] if plan is None else [self._row(r) for r in plan.rows]
         self._import_button.disabled = not (self.editable and plan is not None and plan.changes)
         if plan is None:
             self._summary.visible = False
