@@ -340,6 +340,34 @@ class TestOps:
         assert ops.node_config("q") == {"sql": "SELECT 2"}
         assert ops.set_config("q", {"rows": 3}) == {"sql": "SELECT 2", "rows": 3}
 
+    @pytest.mark.parametrize("use_async", [False, True])
+    async def test_set_config_without_the_check_applies_a_config_it_would_refuse(
+        self, ops, use_async
+    ):
+        ops.add_node(QUERY, {"sql": "SELECT 2"}, name="q")
+        CALLS.clear()
+        if use_async:
+            config = await ops.set_config_async("q", {"sql": "DROP t"}, check=False)
+        else:
+            config = ops.set_config("q", {"sql": "DROP t"}, check=False)
+        assert config == {"sql": "DROP t"}
+        assert CALLS == []
+        assert ops.last_check == []
+        assert ops.editor.node_component(ops.instance_id("q")).sql == "DROP t"
+        with pytest.raises(OperationError, match="has no config field 'nope'"):
+            ops.set_config("q", {"nope": 1}, check=False)
+
+    async def test_set_config_without_the_check_sets_inputs_in_one_undoable_edit(self, ops):
+        ops.add_node(QUERY, {"sql": "SELECT 2"}, name="q")
+        instance_id = ops.instance_id("q")
+        before = len(ops.editor.edit_history.versions)
+        ops.set_config("q", {"sql": "DROP t"}, {"limit": 3}, check=False)
+        assert len(ops.editor.edit_history.versions) == before + 1
+        assert ops.editor.input_values(instance_id) == {"limit": 3}
+        assert ops.editor.undo(whole_runs=False)
+        assert ops.node_config("q") == {"sql": "SELECT 2"}
+        assert ops.editor.input_values(instance_id) == {}
+
     @pytest.mark.parametrize("component", [QUERY, ASYNC])
     async def test_set_config_async_checks_with_the_live_inputs(self, ops, component):
         ops.add_node(component, name="q")
