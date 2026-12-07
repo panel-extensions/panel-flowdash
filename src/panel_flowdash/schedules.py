@@ -29,6 +29,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import datetime as dt
+import inspect
 import json
 import logging
 import math
@@ -37,7 +38,7 @@ import tempfile
 import threading
 import typing as t
 import uuid
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import asdict, dataclass, field, fields, replace
 from email.utils import parseaddr
 from pathlib import Path
@@ -97,6 +98,9 @@ RENDER_TIMEOUT = 60.0
 
 #: How late a run may start before it counts as missed and is not sent.
 MISSED_AFTER = dt.timedelta(hours=1)
+
+#: The same for an hourly schedule.
+MISSED_AFTER_HOURLY = dt.timedelta(minutes=30)
 
 #: Without a host's group lookup, people last seen longer ago get nothing.
 STALE_AFTER = dt.timedelta(days=30)
@@ -411,8 +415,8 @@ class ScheduleStore:
         """Return the enabled schedules due by *now*, moving each one's next run on first.
 
         Under the file's lock, so of several processes only one gets each run.
-        A run more than :data:`MISSED_AFTER` late (half an hour for an hourly
-        schedule), e.g. because no server was running, is not sent: it is
+        A run more than :data:`MISSED_AFTER` late (:data:`MISSED_AFTER_HOURLY`
+        for an hourly schedule), e.g. because no server was running, is not sent: it is
         recorded as missed and the schedule waits for its next run.
         """
         now = now or now_utc()
@@ -430,10 +434,7 @@ class ScheduleStore:
                 except ScheduleError:
                     stored["next_run"] = None
                 changed = True
-                grace = (
-                    dt.timedelta(minutes=30) if schedule.frequency == "hourly" else MISSED_AFTER
-                )
-                if now - due > grace:
+                if now - due > _grace(schedule):
                     stored["last_status"] = "missed"
                     self._append(data, _missed(schedule, due, now))
                     continue
@@ -468,6 +469,15 @@ class ScheduleStore:
         return found[::-1]
 
 
+def _grace(schedule: Schedule) -> dt.timedelta:
+    return MISSED_AFTER_HOURLY if schedule.frequency == "hourly" else MISSED_AFTER
+
+
+def _late_text(schedule: Schedule) -> str:
+    minutes = int(_grace(schedule).total_seconds() // 60)
+    return "an hour" if minutes == 60 else f"{minutes} minutes"
+
+
 def _missed(schedule: Schedule, due: dt.datetime, now: dt.datetime) -> dict[str, t.Any]:
     return {
         "id": uuid.uuid4().hex[:12],
@@ -479,7 +489,8 @@ def _missed(schedule: Schedule, due: dt.datetime, now: dt.datetime) -> dict[str,
         "sent": [],
         "skipped": [],
         "status": "missed",
-        "error": f"Not sent: it was due at {_iso(due)}, when no server was running it.",
+        "error": f"Not sent: due at {_iso(due)}, checked at {_iso(now)}, more than "
+        f"{_late_text(schedule)} late.",
         "asset": {"id": schedule.asset_id, "title": schedule.title, "kind": None},
     }
 
@@ -507,13 +518,20 @@ def recipients_of(
     """
     found: dict[str, Recipient] = {}
 
+    named: set[str] = set()
+
     def add(user: str, email: str | None = None, group: str | None = None):
         if not user:
             return
+        if group is None:
+            named.add(user)
         if user not in found:
-            found[user] = Recipient(user, email or (user if "@" in user else None), group)
-        elif group is None:
-            found[user] = replace(found[user], group=None)
+            groups = frozenset() if group is None else frozenset([group])
+            found[user] = Recipient(user, email or (user if "@" in user else None), groups)
+        elif user in named:
+            found[user] = replace(found[user], groups=frozenset())
+        else:
+            found[user] = replace(found[user], groups=found[user].groups | {group})
 
     for entry in subscribers:
         entry = str(entry).strip()
@@ -545,7 +563,7 @@ def last_seen(user: str, people: Mapping[str, Mapping[str, t.Any]]) -> str | Non
     return person.get("last_seen") if isinstance(person, Mapping) else None
 
 
-def current_identity(
+async def current_identity(
     context: ScheduleContext,
     user: str,
     people: Mapping[str, Mapping[str, t.Any]],
@@ -563,6 +581,8 @@ def current_identity(
     if context.groups_of is not None:
         try:
             groups = context.groups_of(user)
+            if inspect.isawaitable(groups):
+                groups = await groups
         except Exception:
             logger.exception("Could not look up the groups of %s", user)
             return None, "their groups could not be looked up"
@@ -610,8 +630,10 @@ class ScheduleContext:
     default_allow: bool | Callable[[], bool] = True
     base_url: Callable[[], str | None] = lambda: None
     render_timeout: float = RENDER_TIMEOUT
-    #: The host's lookup of a user's current groups (None for someone unknown).
-    groups_of: Callable[[str], Iterable[str] | None] | None = None
+    #: The host's lookup of a user's current groups (None for someone unknown), sync or async.
+    groups_of: Callable[[str], Iterable[str] | None | Awaitable[Iterable[str] | None]] | None = (
+        None
+    )
     #: Without *groups_of*, how long ago someone may have been seen to get a report.
     stale_after: dt.timedelta | None = STALE_AFTER
     #: Called before each run, e.g. to read the project file's settings again.
@@ -769,7 +791,7 @@ async def _deliver(
     if model is None or model.kind == CHAT_KIND:
         raise DeliveryError("The report is gone.")
     people = context.people()
-    owner, why = current_identity(context, schedule.owner, people, now)
+    owner, why = await current_identity(context, schedule.owner, people, now)
     if owner is None:
         raise DeliveryError(f"Not sent as {schedule.owner}: {why}.")
     if not may_view(model, owner, default_allow=context.allow_by_default()):
@@ -828,12 +850,12 @@ async def _deliver(
         if not recipient.email:
             record["skipped"].append({"user": recipient.user, "why": "no email address"})
             continue
-        identity, caveat = current_identity(context, recipient.user, people, now)
+        identity, caveat = await current_identity(context, recipient.user, people, now)
         why = caveat
         if identity is None:
             pass
-        elif recipient.group and recipient.group not in identity.groups:
-            identity, why = None, caveat or f"no longer in {recipient.group}"
+        elif recipient.groups and not recipient.groups & identity.groups:
+            identity, why = None, caveat or f"no longer in {', '.join(sorted(recipient.groups))}"
         elif not may_view(model, identity, default_allow=allow):
             identity, why = None, caveat or "may not open the report"
         if identity is None:

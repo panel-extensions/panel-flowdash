@@ -330,11 +330,11 @@ def test_subscribers_name_people_addresses_and_groups_once_each():
     found = recipients_of(
         ["group:sales", "carol@example.com", "Erin <erin@example.com>", "group:nobody"], PEOPLE
     )
-    assert [(r.user, r.email) for r in found] == [
-        ("alice@example.com", "alice@example.com"),
-        ("carol@example.com", "carol@example.com"),
-        ("dave", None),
-        ("Erin", "erin@example.com"),
+    assert [(r.user, r.email, r.groups) for r in found] == [
+        ("alice@example.com", "alice@example.com", {"sales"}),
+        ("carol@example.com", "carol@example.com", frozenset()),
+        ("dave", None, {"sales"}),
+        ("Erin", "erin@example.com", frozenset()),
     ]
 
 
@@ -565,7 +565,11 @@ def test_a_run_more_than_an_hour_late_is_recorded_as_missed_and_not_sent(assets)
     wednesday = dt.datetime(2026, 12, 16, 17, tzinfo=UTC)
     assert store.claim_due(wednesday) == []
     (missed,) = store.history(schedule.id)
-    assert missed["status"] == "missed" and "2026-12-14T08:00:00" in missed["error"]
+    assert missed["status"] == "missed"
+    assert missed["error"] == (
+        "Not sent: due at 2026-12-14T08:00:00+00:00, checked at 2026-12-16T17:00:00+00:00, "
+        "more than an hour late."
+    )
     stored = store.get(schedule.id)
     assert stored.last_status == "missed" and stored.next_run == "2026-12-21T08:00:00+00:00"
 
@@ -634,6 +638,33 @@ async def test_the_hosts_group_lookup_decides_who_is_in_a_group_now(assets, smtp
         ("dave", "no email address"),
         ("bob@example.com", "unknown to the sign-in provider"),
     }
+
+
+async def test_someone_subscribed_through_two_groups_still_gets_it_after_leaving_one(assets, smtp):
+    assets.set_permission(
+        assets.asset_id, Permission.from_spec(allow_groups=["sales", "marketing"])
+    )
+    people = {"erin@example.com": {"groups": ["sales", "marketing"]}}
+    current = {"alice@example.com": ["sales"], "erin@example.com": ["marketing"]}
+
+    async def groups_of(user):
+        return current.get(user)
+
+    context = _context(assets, smtp=smtp, people=people, groups_of=groups_of)
+    schedule = context.schedules.save(
+        _schedule(assets, subscribers=["group:sales", "group:marketing"])
+    )
+    (recipient,) = recipients_of(schedule.subscribers, people)
+    assert recipient.groups == {"sales", "marketing"}
+
+    record = await run_schedule(context, schedule, now=dt.datetime(2026, 12, 7, 7, tzinfo=UTC))
+    assert record["sent"] == ["erin@example.com"] and record["skipped"] == []
+
+    current["erin@example.com"] = ["ops"]
+    record = await run_schedule(context, schedule, now=dt.datetime(2026, 12, 7, 7, tzinfo=UTC))
+    assert record["skipped"] == [
+        {"user": "erin@example.com", "why": "no longer in marketing, sales"}
+    ]
 
 
 async def test_a_named_address_is_recorded_in_the_history_and_audit(assets, smtp):

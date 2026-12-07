@@ -519,9 +519,12 @@ class FlowDashApp(Viewer):
         doc="""
         Returns the groups a user is in now, e.g. from the sign-in provider,
         or None for someone it does not know: called with the user name when
-        a scheduled report or alert is sent, so access revoked there applies
-        at once. Without it, a recipient's groups are those they had when
-        last seen, and someone not seen for 30 days gets nothing.""",
+        a scheduled report or alert is sent, for each recipient and the
+        schedule's owner, so access revoked there applies at once. It may be
+        async; a sync one runs on the server's event loop, so make a slow
+        lookup async. Without it, a person's groups are those they had when
+        last seen, and the groups of someone not seen for 30 days don't
+        count: they get only what is open to them by name or to everyone.""",
     )
 
     agent_authorize = param.Callable(
@@ -1286,7 +1289,12 @@ class FlowDashApp(Viewer):
     def _without_session(
         cls, registry: dict[str, RegistryEntry] | None = None, **params
     ) -> FlowDashApp:
-        """Return an app holding only the configuration, built outside any session."""
+        """Return an app holding only the configuration, built outside any session.
+
+        ``__init__`` is skipped: only the state ``_configure`` sets exists, so
+        a subclass that sets attributes in ``__init__`` must not read them
+        from ``_configure``, ``_audit_trail`` or ``_settings_project``.
+        """
         app = cls.__new__(cls)
         app._settings_path = None
         Viewer.__init__(app, **params)

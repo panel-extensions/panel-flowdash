@@ -83,15 +83,25 @@ computed afresh, never from someone's open session.
 If the owner may no longer open the report, the run fails and nothing is
 sent.
 
-A recipient's rights come from their groups. By default these are the
-groups they had when they last opened the app, so someone removed from a
-group at the sign-in provider keeps its reports until they sign in again.
-To bound that, the groups of someone not seen for 30 days don't count: they
-get only what is open to them by name or to everyone, and `group:` leaves
-them out, with their last-seen date in the history. A host that can ask its
-sign-in provider sets `FlowDashApp(user_groups_of=...)`, a callable taking
-a user name and returning their groups now, or None for someone it doesn't
-know (who then gets nothing); every delivery then uses the current groups.
+A person's rights come from their groups, for recipients and the owner
+alike. By default these are the groups they had when they last opened the
+app, so someone removed from a group at the sign-in provider keeps its
+reports until they sign in again. To bound that, the groups of someone not
+seen for 30 days don't count: they get only what is open to them by name or
+to everyone, and `group:` leaves them out, with their last-seen date in the
+history. Someone subscribed through several groups gets the report while
+they are in any of them. This applies to the owner too: a schedule whose
+owner hasn't opened the app for 30 days fails if the report is shared with
+them only through a group.
+
+A host that can ask its sign-in provider sets `user_groups_of`, a callable
+taking a user name and returning their groups now, or None for someone it
+doesn't know (who then gets nothing); every delivery then uses the current
+groups. It may be async; a sync one runs on the server's event loop once
+per person, so make a lookup that goes over the network async. Under
+`flowdash serve`, define it in the project's `__init__.py`, like
+`deliveries` and `schedule_reports` below; a host that builds the app in
+code passes `FlowDashApp(user_groups_of=...)`.
 
 Many email clients, Gmail and Outlook among them, block the images the
 report page embeds, so a chart may not show in the message itself. Attach
@@ -143,6 +153,9 @@ def slack(message):
 FlowDashApp(project_dir="my-project", deliveries={"slack": slack})
 ```
 
+Under `flowdash serve`, define the mapping in the project's `__init__.py`
+instead: `deliveries = {"slack": slack}`.
+
 A Teams poster is the same with an Adaptive Card payload. The message also
 has `html` (the report page), `text`, `attachment` (an `ExportFile`, if the
 schedule attaches one), `recipients`, `reason` and `alert`.
@@ -159,12 +172,14 @@ only start with the first session.
 
 A run is claimed under the file's lock before it starts, so several
 processes on one host send it once. On several hosts, each with its own
-file, run the schedules on one host only: set
-`FlowDashApp(schedule_reports=False)` on the others.
+file, run the schedules on one host only: on the others set
+`schedule_reports = False` in the project's `__init__.py` under
+`flowdash serve`, or `FlowDashApp(schedule_reports=False)` in code.
 
 A run more than an hour late (half an hour for an hourly schedule), e.g.
 because no server was running when it was due, is not sent late: it shows
-as Missed in the history, and the schedule waits for its next time.
+as Missed in the history, and the schedule waits for its next time. Missed
+runs are not in the audit log.
 If `schedules.json` can't be read, it is moved aside as
 `schedules.json.corrupt-<time>` and the app starts with no schedules, so
 nothing overwrites it.

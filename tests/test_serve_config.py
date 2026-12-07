@@ -4,6 +4,7 @@ import argparse
 import re
 import sys
 import textwrap
+from types import SimpleNamespace
 
 import panel as pn
 import pytest
@@ -12,6 +13,7 @@ from panel.command.serve import Serve as PanelServe
 import panel_flowdash.command.serve as serve_module
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.command.serve import PROJECT_OPTIONS, Serve
+from panel_flowdash.schedules import schedules_for
 
 PROJECT_INIT = """
 import param
@@ -89,6 +91,7 @@ def _serve(project_dir, monkeypatch, *cli_args):
     parser = argparse.ArgumentParser()
     serve = Serve(parser)
     serve.invoke(parser.parse_args([str(project_dir), *cli_args]))
+    calls["serve"] = serve
     return calls
 
 
@@ -334,3 +337,49 @@ def test_serve_refuses_invalid_models_at_startup(
     with pytest.raises(SystemExit):
         _serve(project, monkeypatch, *cli)
     assert re.search(message, capsys.readouterr().err)
+
+
+SCHEDULE_INIT = """
+from panel_flowdash import MemoryAssetStore
+
+store = MemoryAssetStore()
+
+
+def slack(message):
+    pass
+
+
+def user_groups_of(user):
+    return ["sales"]
+
+
+deliveries = {"slack": slack}
+"""
+
+
+def test_serve_starts_the_schedules_with_the_projects_options(project, monkeypatch):
+    _write_init(project, SCHEDULE_INIT)
+
+    calls = _serve(project, monkeypatch)
+    kwargs = calls["routes"]
+    assert kwargs["user_groups_of"].__name__ == "user_groups_of"
+    assert set(kwargs["deliveries"]) == {"slack"}
+
+    calls["serve"].customize_server(SimpleNamespace(address=None, port=5006))
+    scheduler = schedules_for(project)._scheduler
+    try:
+        context = scheduler.context
+        assert context.groups_of is kwargs["user_groups_of"]
+        assert context.channels()["slack"] is kwargs["deliveries"]["slack"]
+    finally:
+        pn.state.cancel_task(scheduler.name)
+
+
+def test_a_project_can_turn_its_schedules_off(project, monkeypatch):
+    _write_init(project, SCHEDULE_INIT + "schedule_reports = False\n")
+
+    calls = _serve(project, monkeypatch)
+    assert calls["routes"]["schedule_reports"] is False
+
+    calls["serve"].customize_server(SimpleNamespace(address=None, port=5006))
+    assert getattr(schedules_for(project), "_scheduler", None) is None

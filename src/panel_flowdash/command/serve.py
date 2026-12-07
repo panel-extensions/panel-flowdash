@@ -63,6 +63,7 @@ PROJECT_OPTIONS = (
     "controls_position",
     "data_chips",
     "database_url",
+    "deliveries",
     "editor_class",
     "editor_options",
     "header_layout",
@@ -77,12 +78,14 @@ PROJECT_OPTIONS = (
     "notifications",
     "page_options",
     "propagate_failures",
+    "schedule_reports",
     "sections",
     "settings_class",
     "suggest_questions",
     "title",
     "tool_authorize",
     "trusted_proxies",
+    "user_groups_of",
 )
 
 # Options that also have a CLI flag; an explicit flag takes precedence.

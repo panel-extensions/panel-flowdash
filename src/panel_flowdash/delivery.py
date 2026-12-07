@@ -78,13 +78,13 @@ class DeliveryError(RuntimeError):
 class Recipient:
     """A person a message goes to: their user name and the address it is sent to.
 
-    *group* is the subscribed group they were found in, None when they are
-    subscribed by name.
+    *groups* are the subscribed groups they were found in, empty when they
+    are also subscribed by name.
     """
 
     user: str
     email: str | None = None
-    group: str | None = None
+    groups: frozenset[str] = frozenset()
 
 
 @dataclass
