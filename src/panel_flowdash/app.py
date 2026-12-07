@@ -1244,7 +1244,7 @@ class FlowDashApp(Viewer):
         theme_config = _merged(page_kwargs["theme_config"], self.page_options.get("theme_config"))
         page_kwargs.update(self.page_options)
         page_kwargs["theme_config"] = theme_config
-        raw_css = self.page_options.get("raw_css", [])
+        raw_css = self.page_options.get("raw_css") or []
         page_kwargs["raw_css"] = [TOKEN_CSS, *([raw_css] if isinstance(raw_css, str) else raw_css)]
         icons = page_icons(
             page_kwargs.pop("favicon", None),

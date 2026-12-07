@@ -20,7 +20,7 @@ def panel(config):
     return "panel tile"
 
 
-def _serve(page):
+def _serve(page, **params):
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Plant")
     model.items = [AssetItem(instance_id="panel", component_id="Test/panel")]
@@ -31,6 +31,7 @@ def _serve(page):
             registry=normalize_components({"Test/panel": panel}),
             store=store,
             notifications=False,
+            **params,
         )
 
     serve_component(
@@ -49,14 +50,35 @@ def _root(page, *names):
     )
 
 
+def _radius(page, name):
+    return page.evaluate(
+        """name => {
+            const el = document.createElement('div');
+            el.style.borderRadius = `var(${name})`;
+            document.body.appendChild(el);
+            const value = getComputedStyle(el).borderTopLeftRadius;
+            el.remove();
+            return value;
+        }""",
+        name,
+    )
+
+
 def test_the_tokens_reach_components_inside_shadow_roots(page):
     page.emulate_media(color_scheme="light")
     toggle = _serve(page)
-    assert _root(page, "--fd-space-5", "--fd-radius-md") == ["16px", "8px"]
+    assert _root(page, "--fd-space-5") == ["16px"]
+    assert _radius(page, "--fd-radius-md") == "8px"
     inside = toggle.evaluate(
         "el => ['--fd-space-5', '--fd-text-md'].map(n => getComputedStyle(el).getPropertyValue(n).trim())"
     )
     assert inside == ["16px", "0.8125rem"]
+
+
+def test_radii_follow_the_corner_radius_setting(page):
+    _serve(page, page_options={"theme_config": {"shape": {"borderRadius": 8}}})
+    radii = [_radius(page, f"--fd-radius-{k}") for k in ("sm", "md", "lg")]
+    assert radii == ["8px", "16px", "24px"]
 
 
 def test_colour_tokens_follow_the_scheme(page):

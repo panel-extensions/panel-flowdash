@@ -22,7 +22,7 @@ class TestScales:
     def test_the_spacing_scale_is_the_designed_one(self):
         assert SPACE == (0, 2, 4, 8, 12, 16, 24, 32, 48)
 
-    def test_every_step_from_8_px_up_is_a_multiple_of_4(self):
+    def test_every_step_from_4_px_up_is_a_multiple_of_4(self):
         assert all(px % 4 == 0 for px in SPACE if px >= 4)
 
     def test_spacing_step_5_is_mui_spacing_2(self):
@@ -100,7 +100,7 @@ class TestStylesheet:
     def test_every_scale_has_custom_properties(self):
         props = css_variables()
         assert props["--fd-space-5"] == "16px"
-        assert props["--fd-radius-md"] == "8px"
+        assert props["--fd-text-xs-tracking"] == "0.5px"
         assert props["--fd-text-md"] == "0.8125rem"
         assert props["--fd-text-md-line"] == "20px"
         assert props["--fd-title-md-weight"] == "500"
@@ -108,6 +108,13 @@ class TestStylesheet:
         assert props["--fd-shadow-overlay"] == "var(--mui-shadows-8)"
         assert props["--fd-z-sticky"] == "2"
         assert len([p for p in props if p.startswith("--fd-space-")]) == len(SPACE)
+
+    def test_radii_follow_the_theme_corner_radius(self):
+        props = css_variables()
+        assert props["--fd-radius-sm"] == "var(--mui-shape-borderRadius, 4px)"
+        assert props["--fd-radius-md"] == "calc(2 * var(--fd-radius-sm))"
+        assert props["--fd-radius-lg"] == "calc(3 * var(--fd-radius-sm))"
+        assert props["--fd-radius-full"] == "999px"
 
     def test_surfaces_come_from_the_mui_palette(self):
         props = css_variables()
@@ -147,6 +154,10 @@ class TestPage:
     def test_page_options_raw_css_comes_after_the_tokens(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": [":root { --x: 1; }"]})
         assert app._page.config.raw_css == [TOKEN_CSS, ":root { --x: 1; }"]
+
+    def test_raw_css_none_is_no_extra_css(self, tmp_path):
+        app = self._app(tmp_path, page_options={"raw_css": None})
+        assert app._page.config.raw_css == [TOKEN_CSS]
 
     def test_a_single_raw_css_string_is_kept(self, tmp_path):
         app = self._app(tmp_path, page_options={"raw_css": ":root { --x: 1; }"})
