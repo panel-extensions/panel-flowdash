@@ -660,6 +660,39 @@ class TestCommand:
         assert sorted(m.title for m in prod_store.all_assets(None)) == ["Sales", "Sales (2)"]
         assert load_project(prod / PROJECT_FILE).raw("theme") == {"title": "Prod"}
 
+    def test_a_configured_database_holds_the_assets_and_the_audit_log(
+        self, sections, tmp_path, monkeypatch, capsys
+    ):
+        pytest.importorskip("sqlalchemy")
+        from panel_flowdash.database import DATABASE_ENV, database_config, stores
+
+        dev = tmp_path / "dev"
+        _project(dev)
+        monkeypatch.setenv(DATABASE_ENV, f"sqlite:///{tmp_path / 'dev.db'}")
+        db_store, _, db_audit = stores(database_config())
+        _asset(db_store, "ana", "Sales", source="dev_db")
+        out = tmp_path / "dev.zip"
+        main(["project", "export", str(dev), "-o", str(out)])
+        capsys.readouterr()
+        assert "Sales" in {a["title"] for a in read_archive(out).manifest["assets"]}
+        assert not (dev / "assets.db").exists()
+        assert not (dev / ".flowdash" / "audit.jsonl").exists()
+
+        prod = tmp_path / "prod"
+        prod.mkdir()
+        monkeypatch.setenv(DATABASE_ENV, f"sqlite:///{tmp_path / 'prod.db'}")
+        main(["project", "import", str(out), str(prod)])
+        capsys.readouterr()
+        prod_store, _, prod_audit = stores(database_config())
+        assert [m.title for m in prod_store.all_assets(None)] == ["Sales"]
+        assert not (prod / "assets.db").exists()
+        assert [e.get("action") for e in prod_audit.entries() if e["kind"] == "project"] == [
+            "import"
+        ]
+        assert [e.get("action") for e in db_audit.entries() if e["kind"] == "project"] == [
+            "export"
+        ]
+
     def test_a_damaged_archive_is_an_error_not_a_traceback(self, sections, tmp_path, capsys):
         dev = tmp_path / "dev"
         _project(dev, "theme:\n  title: Dev\n")

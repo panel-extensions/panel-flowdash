@@ -36,8 +36,16 @@ def _pairs(values: list[str] | None, what: str) -> dict[str, str]:
 
 
 def _open(directory: str, project_file: str | None, db_path: str | None, create: bool = True):
-    from panel_flowdash.asset_store import DEFAULT_DB_NAME, MemoryAssetStore
+    """Return the project's directory, project, asset store, source registry and audit log.
+
+    A database configured by ``$FLOWDASH_DATABASE_URL`` or the project file's
+    ``database`` section holds the assets and the audit log, as under
+    ``flowdash serve``; otherwise they are the project folder's files.
+    """
+    from panel_flowdash.asset_store import DEFAULT_DB_NAME, AssetStoreError, MemoryAssetStore
+    from panel_flowdash.audit import trail_for
     from panel_flowdash.command.serve import _load_project_init, _resolve_store
+    from panel_flowdash.database import database_config, stores
 
     project_dir = Path(directory).resolve()
     if not project_dir.is_dir():
@@ -51,20 +59,29 @@ def _open(directory: str, project_file: str | None, db_path: str | None, create:
             project = Project(
                 str(path or project_dir / PROJECT_FILE), context={"project_dir": project_dir}
             )
-    except ProjectError as exc:
+        database = database_config(None, project)
+    except (ProjectError, ValueError) as exc:
         _fail(str(exc))
     sys.path.insert(0, str(project_dir))
     init_mod = _load_project_init(project_dir, None)
-    if not create and getattr(init_mod, "store", None) is None:
-        if not Path(db_path or project_dir / DEFAULT_DB_NAME).exists():
-            return (
-                project_dir,
-                project,
-                MemoryAssetStore(),
-                getattr(init_mod, "source_registry", None),
-            )
-    store, _ = _resolve_store(init_mod, project_dir, db_path)
-    return project_dir, project, store, getattr(init_mod, "source_registry", None)
+    registry = getattr(init_mod, "source_registry", None)
+    try:
+        audit = (
+            stores(database)[2]
+            if database is not None
+            else trail_for(project.directory if project.path else project_dir)
+        )
+        if (
+            not create
+            and database is None
+            and getattr(init_mod, "store", None) is None
+            and not Path(db_path or project_dir / DEFAULT_DB_NAME).exists()
+        ):
+            return project_dir, project, MemoryAssetStore(), registry, audit
+        store, _ = _resolve_store(init_mod, project_dir, db_path, database)
+    except (ImportError, AssetStoreError) as exc:
+        _fail(str(exc))
+    return project_dir, project, store, registry, audit
 
 
 def _person() -> str:
@@ -76,9 +93,9 @@ def _person() -> str:
 
 def export_command(args: argparse.Namespace) -> None:
     """Run ``flowdash project export``."""
-    from panel_flowdash.audit import trail_for
-
-    project_dir, project, store, registry = _open(args.directory, args.project, args.db_path)
+    project_dir, project, store, registry, audit = _open(
+        args.directory, args.project, args.db_path
+    )
     kinds = list(DEFAULT_KINDS) + (["chat"] if args.chats else [])
     data = export_project(
         project,
@@ -87,7 +104,7 @@ def export_command(args: argparse.Namespace) -> None:
         history=args.history,
         source_registry=registry,
         exported_by=_person(),
-        audit=trail_for(project.directory if project.path else project_dir),
+        audit=audit,
     )
     output = Path(args.output or f"{project_dir.name}-project.zip")
     output.write_bytes(data)
@@ -101,9 +118,7 @@ def export_command(args: argparse.Namespace) -> None:
 
 def import_command(args: argparse.Namespace) -> None:
     """Run ``flowdash project import``."""
-    from panel_flowdash.audit import trail_for
-
-    project_dir, project, store, registry = _open(
+    _, project, store, registry, audit = _open(
         args.directory, args.project, args.db_path, create=not args.dry_run
     )
     try:
@@ -135,7 +150,7 @@ def import_command(args: argparse.Namespace) -> None:
         project,
         store,
         imported_by=_person(),
-        audit=trail_for(project.directory if project.path else project_dir),
+        audit=audit,
     )
     print(f"Imported {len(result.written)} items.")  # noqa: T201
     for row, reason in result.failed:

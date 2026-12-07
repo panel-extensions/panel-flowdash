@@ -27,6 +27,12 @@ The archive holds:
 | Every dashboard and report, with its owner, sharing and history of turns | `assets/<id>.json` |
 | What it holds, the FlowDash version, stored model version and project file version that wrote it, the secrets left out and the data sources the dashboards use | `manifest.json` |
 
+The command reads the assets from wherever `flowdash serve` keeps them: the
+database named by `$FLOWDASH_DATABASE_URL` or the project file's `database`
+section, else `assets.db` in the project directory (see
+[Storage](../concepts/storage.md)). An import writes to the target's the
+same way.
+
 Chats are private to the person who had them, so they are only exported
 with `--chats`. Each asset's edit history comes with `--history`.
 
@@ -154,7 +160,7 @@ load; restart them for the sections read once per process, such as the
 models and the theme (see [Storage](../concepts/storage.md#one-host)).
 
 Both export and import are written to the audit log (`.flowdash/audit.jsonl`,
-kind `project`) with who did it, the policy and the maps used, and, from the
+or the database when the project uses one, kind `project`) with who did it, the policy and the maps used, and, from the
 admin view, to the admin log too.
 
 ## Versions
