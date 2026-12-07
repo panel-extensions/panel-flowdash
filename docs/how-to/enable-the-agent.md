@@ -36,6 +36,9 @@ export OPENROUTER_API_KEY=...
 export FLOWDASH_AGENT_MODEL=openrouter:anthropic/<model>
 ```
 
+An admin can also add providers, keys and models in the browser, under Admin, AI
+(or the setup wizard's AI step), which writes them to the project file's `ai`
+section, see [Project File](../reference/project-file.md#built-in-sections).
 Without a model configured, the app runs without an agent. If the extra is missing,
 the server logs what to install instead of starting the agent. When a request to the
 model fails, for example because the key is wrong or the account is out of credit,
@@ -95,25 +98,23 @@ answer and its Details show it.
 
 ## Configure it in the project
 
-A project's `__init__.py` can set the same options as `FlowDashApp`:
+A project's `__init__.py` can set the agent's options by name:
 
 ```python
 # my_project/__init__.py
 agent_model = "anthropic:<model>"
 ```
 
-| Option | Meaning |
-| --- | --- |
-| `agent_model` | The model of the default agent. Defaults to `FLOWDASH_AGENT_MODEL`. |
-| `agent_models` | Models people may pick from, see [Let people pick the model](#let-people-pick-the-model). Defaults to `FLOWDASH_AGENT_MODELS`. |
-| `agent_model_settings` | pydantic-ai model settings for every request, merged over the agent's own, e.g. `{"temperature": 0}`. |
-| `agent` | `None` (default): the default agent when a model is configured. `True`: the default agent, and an error saying how to configure a model when none is. A string: the default agent with that model. `False`: no agent, even if a model is configured. A `pydantic_ai.Agent`: your own agent. |
-| `agent_authorize` | Called with the signed-in user's `Identity`; only sessions for which it returns True get the agent. |
-| `agent_sensitive_components` | Component ids or glob patterns (`"Sources/*"`) of components whose config can reach outside the dashboard, see [Untrusted text](#untrusted-text). |
-| `agent_placeholder_hint` | Called with a node's component id and instance for a `PlaceholderHint` pointing report placeholders at the data a node shows, see [Report](#report). |
-| `agent_report_context` | Called with the session's `DashboardOps` for text `get_report` adds after the report, e.g. a data catalogue. |
-| `agent_approval_rules` | More calls that need the user's approval: tool names such as `"remove_node"`, or `panel_agents.ApprovalRule("run_command", when=lambda args: ...)` for calls with particular arguments. Saving, deleting and sharing always need it. |
-| `agent_starters` | The starter questions a new dashboard opens with, see [Start a new dashboard](#start-a-new-dashboard): a callable taking a read-only `StarterContext` and returning a list of questions, None for the defaults, or an awaitable of either. |
+`flowdash serve` reads `agent`, `agent_model`, `agent_models`,
+`agent_model_settings`, `agent_authorize`, `agent_sensitive_components`,
+`agent_approval_rules`, `agent_starters` and `tool_authorize` from it. The
+others, such as `agent_factory`, `explore_agent`, `agent_palette`,
+`agent_placeholder_hint`, `agent_report_context` and `audit_sink`, are not read
+from it: pass them to `FlowDashApp` in an app you serve yourself (the project file's
+`general` section turns `agent_palette` and asking in Explore on or off). Each is described
+in [FlowDashApp Parameters](../reference/generated/app-parameters.md#agent); the
+project file's `permissions` section adds to the approval rules and sensitive
+components, see [Project File](../reference/project-file.md#built-in-sections).
 
 To give the default agent knowledge about your project, build it yourself and pass
 extra instructions:
@@ -548,17 +549,14 @@ checks as the app:
 ## Audit log
 
 Every approval decision, every tool call and model call of the agents, and every query
-a component reports running on a source go to one append-only log, each entry with the
-person, the asset they had open, its kind and the time. Arguments are kept with their
-credentials masked and long values cut short; tool results and rows are never logged.
-With a project directory the log is `.flowdash/audit.jsonl` in it. Like the usage ledger,
-an app without one whose admin settings were saved to a `flowdash.yaml` in the working
-directory keeps the log in `.flowdash/audit.jsonl` beside that file. Without a project
-directory or a project file it is kept in memory until the server stops, and nothing is
-written to the working directory.
-Pass `audit_sink` (a path, or a callable receiving each entry as a dict, defined once at
-module level so every session shares one log) to send it elsewhere. Admins read it in Admin's **Audit** section, filtered by person, asset, kind,
-tool and time, and export what the filters keep as CSV.
+a component reports running on a source go to one append-only log, which admins read
+in Admin's **Audit** section. With a project directory it is `.flowdash/audit.jsonl`
+in it; [Audit Log](../trust/audit-log.md) lists every kind of entry, what is never
+logged and where the log is kept without a project directory.
+
+To send it elsewhere, pass `audit_sink` to `FlowDashApp`: a path, or a callable
+receiving each entry as a dict, defined once at module level so every session shares
+one log.
 
 A component that queries a source logs it with
 `panel_flowdash.audit.record_data_access(source, table, node=...)`; pass names, never

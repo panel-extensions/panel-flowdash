@@ -300,7 +300,10 @@ register_port_type("Ticker", subtype_of=["str"])
 A `Customer` output now feeds a `Person` input, and a `Ticker` output feeds any
 string input. Subtyping is transitive. Registering a name again adds to its
 aliases and supertypes, and an alias that already names a different type
-raises a `ValueError`. `normalize_port_type(name)` and
+raises a `ValueError`. `columns` lets a tabular type that is not a DataFrame
+list its columns for config choices, and `color` sets its handle color on the
+canvas; see [`register_port_type`](../reference/generated/hooks.md#register_port_type).
+`normalize_port_type(name)` and
 `port_types_compatible(source, target)` expose the same rules, e.g. for tests.
 
 ---

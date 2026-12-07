@@ -12,6 +12,8 @@ from panel_flowdash import register
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.placeholders import Placeholder
+from panel_flowdash.ui.input_rows import IssueList
+from panel_flowdash.ui.inspector import _MAX_ISSUES
 from panel_flowdash.ui.node_card import (
     CARD_WIDTH,
     NodeCard,
@@ -260,8 +262,25 @@ class TestInspector:
         texts = _texts(editor._inspector._body)
         assert "Untitled dashboard" in texts
         assert "1 component, 0 connections" in texts
-        assert "Issues (1)" in texts
-        assert "Table: Needs Rows" in texts
+        (issues,) = pn.Column(*editor._inspector._body).select(IssueList)
+        assert issues.issues == [
+            {"label": "Table: Needs Rows", "severity": "warning", "target": True}
+        ]
+        assert issues.more == 0
+
+    async def test_issues_past_the_limit_are_counted_and_each_opens_its_own(self, editor):
+        for _ in range(_MAX_ISSUES + 2):
+            editor.add_component(TABLE)
+        (view,) = pn.Column(*editor._inspector._body).select(IssueList)
+        assert len(view.issues) == _MAX_ISSUES
+        assert view.more == 2
+
+        view._handle_msg({"type": "issue", "index": 5})
+
+        assert editor._flow.selection == {
+            "nodes": [canvas_issues(editor)[5].instance_id],
+            "edges": [],
+        }
 
     async def test_selecting_a_node_shows_its_config(self, editor):
         table = editor.add_component(TABLE)
@@ -317,13 +336,13 @@ class TestInspector:
         src, table = editor.add_component(ROWS), editor.add_component(TABLE)
         editor.connect(src, "rows", table, "rows", [{"op": "head", "n": 2}])
         select_on_canvas(editor._flow, node_id=table)
-        texts = _texts(editor._inspector._inputs_column)
-        assert "1 of 1 connected" in texts
-        assert any(t.startswith("from Rows, rows, with transform") for t in texts)
-        assert any(
-            "2 rows \u00d7 2" in t and "<code>a</code>" in t and "<code>b</code>" in t
-            for t in texts
-        )
+        inputs = editor._inspector._inputs
+        assert inputs.connected == "1 of 1 connected"
+        (row,) = inputs.rows
+        assert row["wired"] and row["origin"].startswith("from Rows, rows, with transform")
+        summary = row["summary"]
+        assert "2 rows \u00d7 2" in summary
+        assert "<code>a</code>" in summary and "<code>b</code>" in summary
 
     async def test_remove_from_dashboard(self, editor):
         table = editor.add_component(TABLE)
@@ -461,10 +480,10 @@ class TestInspector:
         table = editor.add_component(TABLE)
         editor.connect(src, "rows", table, "rows")
         select_on_canvas(editor._flow, node_id=table)
-        pane = editor._inspector._value_panes["rows"]
-        assert "3 rows" in pane.object
+        inputs = editor._inspector._inputs
+        assert "3 rows" in inputs.rows[0]["summary"]
         editor._component_instances[src].size = 5
-        assert "5 rows \u00d7 2" in editor._inspector._value_panes["rows"].object
+        assert "5 rows \u00d7 2" in inputs.rows[0]["summary"]
 
     async def test_tile_settings_change_the_saved_layout(self, editor):
         table = editor.add_component(TABLE)

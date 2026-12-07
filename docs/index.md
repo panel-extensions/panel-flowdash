@@ -56,33 +56,9 @@ upgrade policy.
 
 ## How-to guides
 
-Build dashboards:
-
-- [Wire the Dataflow](how-to/wire-dataflow.md) - connecting components with validation
-- [Transform Edges](how-to/transform-edges.md) - reshaping values along a connection, and adding your own steps
-- [Filter Dashboards](how-to/filter-dashboards.md) - global filters and filter nodes
-- [Link Selections](how-to/link-selections.md) - a selection on one chart driving the others
-- [Layout & Sizing](how-to/layout-and-sizing.md) - dashboard mode, sidebar components, and responsive tiles
-- [Dashboard Settings and Refresh](how-to/dashboard-settings.md) - dashboard-wide settings and the shared refresh signal
-- [Model Nodes](how-to/model-nodes.md) - summaries, decisions and gates
-- [Tool Nodes](how-to/tool-nodes.md) - calling MCP and registered Python tools, with approval per run
-
-Run a project:
-
-- [Serve a Project](how-to/serve-project.md) - the `flowdash serve` CLI, the Ask home page and the admin view
-- [Enable the AI Agent](how-to/enable-the-agent.md) - models, the assistant, Explore and the audit log
-- [Manage Permissions](how-to/manage-permissions.md) - authentication, sharing and who may administer a dashboard
-- [Deploy for Many Users](how-to/deploy-for-many-users.md) - processes per user, sticky-session proxies, shared state and load testing
-
-Extend FlowDash:
-
-- [Register Components](how-to/register-components.md) - the `@register` decorator and Viewer classes
-- [Define Ports](how-to/define-ports.md) - typed inputs and outputs for dataflow wiring
-- [Configure Nodes](how-to/configure-nodes.md) - design-time configuration and custom editors
-- [Node Actions and Provenance](how-to/node-actions.md) - node menu entries and provenance labels
-- [Add a Project File Section](how-to/project-sections.md) - your own section of `flowdash.yaml`
-- [Persist Dashboards](how-to/persist-dashboards.md) - SQLite, JSON folder and in-memory stores for layouts and edges
-- [Embed the Editor](how-to/embed-the-editor.md) - using `FlowDash` programmatically, without the routing
+The [how-to guides](how-to/index.md) hold the steps for one task each,
+grouped like the paths: using dashboards, building them, running a project
+and extending FlowDash in Python.
 
 ## Examples
 

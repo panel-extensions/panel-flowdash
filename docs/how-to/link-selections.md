@@ -52,7 +52,8 @@ The built-in **Filter by selection** node (`Data/FilterBySelection`) takes a
 DataFrame on `data` and a selection on `selection`, and outputs the matching
 rows on `filtered`. Until a selection arrives, and whenever it is empty, every
 row passes. Its tile says how many rows the selection keeps, such as
-`412 of 1,000 rows: category in [A, B]`.
+`412 of 1,000 rows: category in [A, B]`. In code, with
+[`DashboardOps`](enable-the-agent.md#use-the-tools-in-your-own-agent):
 
 ```python
 ops.add_node("Data/FilterBySelection", {}, name="brushed")
