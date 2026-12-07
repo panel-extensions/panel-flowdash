@@ -51,8 +51,8 @@ The inspector's Settings tab has:
 - **What the model sees**: how much of the inputs is sent (see
   [What is shared](#what-is-shared)).
 - **Refresh**: what happens when the inputs change (see below).
-- **Cost cap per run ($)**: a run estimated to cost more is refused. Empty
-  removes the cap.
+- **Cost cap per run ($)**: a run estimated to cost more is refused (default
+  0.05). Empty removes the cap.
 
 Requests run at temperature 0, with the model's own settings from the
 project file's `ai.models` entry.
@@ -98,14 +98,14 @@ next depends on its **Refresh** policy:
 
 ## What is shared
 
-The **What the model sees** setting applies to every input:
-
-| Input | Aggregates + 20-row sample | Schema only | Nothing |
-|---|---|---|---|
-| Table | row count, columns and types, aggregates per column, first 20 rows | row count, columns and types | nothing |
-| Chart | its spec without data, and its data as a table | its spec without data, and its data's schema | what kind of chart it is |
-| Text | in full | in full | nothing |
-| Any other value | in full | nothing | nothing |
+The **What the model sees** setting applies to every input. *Aggregates +
+20-row sample* (the default) sends a table's shape, per-column aggregates and
+its first 20 rows; *Schema only* sends only its row count, columns and types
+and keeps back values of other kinds; *Nothing* sends only what kind of chart
+a chart is. Text is sent in full at every level but *Nothing*. The full table
+per input is in [Sharing levels](../trust/data-handling.md#sharing-levels), and
+[Scope and sharing](../concepts/scope-and-sharing.md#sharing-levels-how-much-a-model-sees)
+compares them with what the assistant reads.
 
 A chart's spec is sent without its data: Vega-Lite `datasets` and inline
 `values`, Plotly's arrays of values and any other list of plain values are
@@ -258,11 +258,10 @@ such setting: its split keeps its last value until the decision is made again.
 ## Spend and who may run a node
 
 Model nodes ask the models configured in the project file's `ai` section (see
-[Enable the AI Agent](enable-the-agent.md)), and their requests count like the
-assistant's: against the model's `monthly_limit` and the person's
-`person_limit` in the same usage ledger, falling back to the model's `fallback`
-at a limit, or refused with the same message when every model is over its
-limits. A model with `groups` is only offered to their members.
+[Enable the AI Agent](enable-the-agent.md)), and their requests count against
+the same limits as the assistant's, in the same usage ledger (see
+[Limits](../concepts/spend-and-audit.md#limits)). A model with `groups` is only
+offered to their members.
 
 Only people who may edit the dashboard run a node. Viewers see the stored
 answer, marked stale when the data changed, with a note that an editor can

@@ -11,22 +11,11 @@ processes share and how to load-test your own project.
 ## How many processes
 
 In a load test of the `energy_transition` example, one process averaged
-about 70% of a core at 5 concurrently active users and about 90% from 10
-users on; beyond that every latency grew roughly linearly with the number of
-users:
-
-| Active users | Processes | First render p50 / p95 | Filter change p50 / p95 | Ask turn p50 | CPU (one core = 100%) |
-|---|---|---|---|---|---|
-| 5 | 1 | 5.2 s / 6.3 s | 0.85 s / 1.6 s | 5.1 s | 72% |
-| 10 | 1 | 8.5 s / 12.7 s | 1.2 s / 6.1 s | 9.3 s | 89% |
-| 25 | 1 | 18.9 s / 27.4 s | 3.3 s / 17.7 s | 32.3 s | 91% |
-| 25 | 3 | 9.1 s / 13.2 s | 1.7 s / 4.9 s | 10.3 s | 228% |
-
-CPU is the mean over the run. The Ask turn used a scripted model holding 2 s
-of model time and answering in text, so the rest is time spent waiting for
-the loop. Three processes sharing one project
-directory and one SQLite store served 25 users with no errors and no code
-changes.
+about 70% of a core at 5 active users and about 90% from 10 users on, with
+every latency then growing with each added user. Three processes sharing
+one project directory and one SQLite store served 25 users with no errors and
+no code changes. The measurements are in
+[Deployment Sizing](../trust/deployment-sizing.md#users-per-process).
 
 Plan on **one process per 5 to 8 active users**, and at most one process per
 CPU core. "Active" means people clicking, filtering or asking at the same
@@ -206,11 +195,9 @@ and the theme, are read once per process: a change saved in the admin view
 applies to the process that saved it, and the others pick it up when they
 restart. Restart the processes after changing models, limits or the look.
 
-**Secrets.** Give every process the same `FLOWDASH_SECRET_KEY` (several
-comma-separated keys while you rotate: the first encrypts, all decrypt). With
-sign-in, FlowDash refuses to store new secrets without it, because the OS
-keyring and the `~/.config/flowdash/secret.key` fallback belong to the
-server's account on one machine. Environment variables a secret references
+**Secrets.** Give every process the same `FLOWDASH_SECRET_KEY`; with sign-in,
+FlowDash refuses to store new secrets without it (see
+[Secrets](../reference/project-file.md#secrets)). Environment variables a secret references
 (`${OPENROUTER_API_KEY}`) and the MCP allowlists (`FLOWDASH_MCP_STDIO_COMMANDS`,
 `FLOWDASH_MCP_STDIO_ENV`, `FLOWDASH_MCP_SECRET_ENV_VARS`) must be set for every
 process.
@@ -354,12 +341,11 @@ copying either file at any time gives a consistent copy.
 
 ## Memory
 
-Memory is rarely the limit for FlowDash itself: in the load test a process
-started at about 0.5 GB and grew by about 40 MB per session, reaching 1.5 GB
-with 25 sessions. Your components' data adds to that per process, and data a
-component copies per session adds per session: a project that loads a large
-dataset into memory holds it once in every process, so it may run out of
-memory before it runs out of cores.
+Memory is rarely the limit for FlowDash itself, but your components' data is
+held once in every process, and a copy made per session once per session, so a
+project that loads a large dataset into memory may run out of memory before it
+runs out of cores. The numbers are in
+[Deployment Sizing](../trust/deployment-sizing.md#memory).
 
 A session stays in memory after its tab closes until Bokeh discards it, and a
 session whose websocket has not connected within the unused-session lifetime
@@ -434,7 +420,7 @@ import time
 
 from playwright.async_api import async_playwright
 
-URL = "http://localhost:5101/dash/<dashboard-id>"
+URL = "http://localhost:5101/asset/<dashboard-id>"
 
 async def user(browser, results):
     context = await browser.new_context(viewport={"width": 1400, "height": 900})
