@@ -318,7 +318,7 @@ class TestFlowDashApp:
 
         assert app._editor.value_repr is value_repr
         assert app._editor.breakpoints == [600]
-        assert app._editor.toolbar_extra == [app._share_button, extra]
+        assert app._editor.toolbar_extra == [app._comments_badge, app._share_button, extra]
 
     @pytest.mark.parametrize("key", ["components", "include_page_dialog", "store", "user"])
     async def test_editor_options_reject_app_owned_keys(self, tmp_path, key):

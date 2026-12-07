@@ -69,15 +69,17 @@ def _as_text(value: t.Any) -> str:
 
 
 class LiteralEditor(Viewer):
-    """A typed field editing the literal value of one input, and a button removing it.
+    """A typed field editing the literal value of one input.
 
-    The button is laid out by the caller, beside the input's name. The field
-    follows the input's Parameter, or its port type, and offers the choices
-    the component computes for the input, like a config field. Each edit calls
-    *on_change* with the new value; *on_change* raises ValueError to refuse
-    it, and the reason is shown under the field. Emptying the field keeps the
-    value; the button removes it, calling *on_change* with None.
+    The field follows the input's Parameter, or its port type, and offers the
+    choices the component computes for the input, like a config field. Each
+    edit calls *on_change* with the new value; *on_change* raises ValueError
+    to refuse it, and the reason is shown under the field. Emptying the field
+    keeps the value; :meth:`clear` removes it, calling *on_change* with None.
+    ``is_set`` says whether a value is set, for the caller to offer removing it.
     """
+
+    is_set = param.Boolean(default=False, doc="Whether a value is set on the input.")
 
     def __init__(
         self,
@@ -88,7 +90,7 @@ class LiteralEditor(Viewer):
         choices: Choices | None = None,
         style: t.Callable[[pn.viewable.Viewable], None] | None = None,
     ):
-        super().__init__()
+        super().__init__(is_set=is_set)
         self.port = port
         self._on_change = on_change
         self._style = style
@@ -125,15 +127,6 @@ class LiteralEditor(Viewer):
             margin=(2, 10, 0, 10),
             css_classes=["fd-literal-error"],
         )
-        self.clear_button = pmui.IconButton(
-            icon="backspace",
-            description="Remove the value set here",
-            size="small",
-            margin=0,
-            visible=is_set,
-            css_classes=["fd-literal-clear"],
-        )
-        self.clear_button.on_click(self._clear)
         self._holder.param.watch(self._edited, "value")
         self._layout = pn.Column(
             self._form,
@@ -181,7 +174,7 @@ class LiteralEditor(Viewer):
 
     def sync(self, value: t.Any, is_set: bool):
         """Show *value*, set elsewhere, e.g. by undo or the agent, without calling *on_change*."""
-        self.clear_button.visible = is_set
+        self.is_set = is_set
         self._current = port_literal(self.port, value) if is_set else None
         shown = self._current if is_set else _initial(self.port, self._parameter)
         self._show(shown)
@@ -237,7 +230,7 @@ class LiteralEditor(Viewer):
             return
         if event.new is None:
             # An emptied field, or text a number field cannot read, keeps the value;
-            # the button beside the input's name removes it.
+            # clear() removes it.
             self._show(self._current if self._current is not None else event.old)
             self._error.visible = False
             return
@@ -248,11 +241,12 @@ class LiteralEditor(Viewer):
             return
         self._current = event.new
         self._error.visible = False
-        self.clear_button.visible = True
+        self.is_set = True
         if self._text is not None:
             self._show(event.new)
 
-    def _clear(self, _event):
+    def clear(self):
+        """Remove the value set on the input and show the default again."""
         self._on_change(None)
         self.sync(None, False)
 

@@ -349,6 +349,7 @@ class Tile(CompiledComponent):
         on_show_in_editor: Callable[[], None] | None = None,
         on_how_made: Callable[[], None] | None = None,
         on_node_action: Callable[[str], None] | None = None,
+        on_comments: Callable[[], None] | None = None,
         compact: bool = False,
         **params,
     ):
@@ -364,6 +365,9 @@ class Tile(CompiledComponent):
         self.on_show_in_editor = on_show_in_editor
         self.on_how_made = on_how_made
         self.on_node_action = on_node_action
+        self.on_comments = on_comments
+        self._comments = 0
+        self._commentable = False
         self._show_in_editor = False
         self._how_made = False
         self._node_actions: tuple[tuple[str, str, str | None], ...] = ()
@@ -477,6 +481,19 @@ class Tile(CompiledComponent):
         self.inspectable = inspect
         self._sync_menu()
 
+    def set_comments(self, count: int, *, offer: bool):
+        """Show *count* open comment threads on the tile, and offer Comment in its menu if *offer*.
+
+        The count is a note that opens the tile's comments; both call ``on_comments``.
+        """
+        changed = count != self._comments
+        self._comments = count
+        if offer != self._commentable:
+            self._commentable = offer
+            self._sync_menu()
+        if changed:
+            self._render_notes()
+
     def set_status(self, status: str | None, detail: str | None = None):
         """Show the 'failed', 'waiting', 'pending' or 'skipped' chip, or none.
 
@@ -577,6 +594,19 @@ class Tile(CompiledComponent):
                     "classes": ["flowdash-tile-filter-chip"],
                 }
             )
+        if self._comments and self.on_comments is not None:
+            label = f"{self._comments} open comment{'s' if self._comments != 1 else ''}"
+            notes.append(
+                {
+                    "kind": "comments",
+                    "label": label,
+                    "icon": "chat_bubble_outline",
+                    "count": self._comments,
+                    "description": label,
+                    "action": "comments",
+                    "classes": ["flowdash-tile-comments"],
+                }
+            )
         if hint:
             notes.append(
                 {
@@ -637,6 +667,8 @@ class Tile(CompiledComponent):
             items.append(
                 {"label": "How was this made?", "icon": "manage_search", "action": "how_made"}
             )
+        if self._commentable and self.on_comments is not None:
+            items.append({"label": "Comment", "icon": "add_comment", "action": "comment"})
         items.extend(
             {"label": label, "icon": icon, "action": f"node:{key}"}
             for key, label, icon in self._node_actions
@@ -650,6 +682,8 @@ class Tile(CompiledComponent):
             self.on_show_in_editor()
         elif action == "how_made" and self.on_how_made is not None:
             self.on_how_made()
+        elif action == "comment" and self.on_comments is not None:
+            self.on_comments()
         elif (
             isinstance(action, str)
             and action.startswith("node:")
@@ -668,6 +702,11 @@ class Tile(CompiledComponent):
             self._on_inspect()
         elif kind == "expand":
             self.expand()
+        elif kind == "note":
+            action = msg.get("action")
+            if action == "comments" and any(n.get("action") == action for n in self.notes):
+                if self.on_comments is not None:
+                    self.on_comments()
         elif kind == "menu":
             action = msg.get("action")
             if action in {item["action"] for item in self.menu}:
