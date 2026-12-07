@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import getpass
 import logging
 
 import pytest
 from panel.tests.util import wait_until
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import MemoryAssetStore, freshness
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.freshness import record_refresh
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.secret_store import KEY_ENV, fernet_key, is_secret
+from panel_flowdash.sources import SourceRequest
 
 from ..fake_sources import PASSWORD, FakeRegistry
 from .util import serve_component
@@ -30,8 +33,9 @@ def registry(monkeypatch):
     return FakeRegistry(used=["Sales overview"])
 
 
-def _serve(page, tmp_path, registry, suffix="/admin/data_sources"):
-    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+def _serve(page, tmp_path, registry, suffix="/admin/data_sources", write_project=True):
+    if write_project:
+        (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
     store = MemoryAssetStore()
 
     def factory():
@@ -118,3 +122,38 @@ def test_without_a_registry_there_is_no_sources_section(page, tmp_path):
     nav = page.locator(".flowdash-admin-nav")
     expect(nav).to_be_visible()
     expect(nav.get_by_role("button", name="Sources")).to_have_count(0)
+
+
+class RefreshingRegistry(FakeRegistry):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.refreshed = []
+
+    def refresh(self, name, person=None):
+        self.refreshed.append((name, person))
+
+
+def test_admin_sees_how_fresh_a_source_is_and_refreshes_it_now(page, tmp_path, monkeypatch):
+    monkeypatch.setenv(KEY_ENV, fernet_key())
+    monkeypatch.setattr("panel_flowdash.secret_store._keyring", lambda: (None, ()))
+    registry = RefreshingRegistry()
+    registry.connect(SourceRequest("warehouse", "sales", {"host": "db", "password": PASSWORD}))
+    freshness.clear_refreshes()
+    record_refresh("sales", at=dt.datetime.now(dt.UTC) - dt.timedelta(days=2))
+    try:
+        (tmp_path / PROJECT_FILE).write_text(
+            f"general:\n  admins: [{getpass.getuser()}]\n"
+            "freshness:\n  sales:\n    stale_after: 6h\n"
+        )
+        _serve(page, tmp_path, registry, write_project=False)
+        row = page.locator(".flowdash-admin-row-sales")
+        expect(row).to_contain_text("2 days ago")
+        expect(row).to_contain_text("Stale")
+        row.locator(".fd-table-button-refresh").click()
+        expect(row).to_contain_text("just now")
+        expect(row).not_to_contain_text("Stale")
+        wait_until(lambda: registry.refreshed == [("sales", getpass.getuser())], page)
+        audit = (tmp_path / ".flowdash" / "audit.jsonl").read_text()
+        assert '"action": "refreshed"' in audit
+    finally:
+        freshness.clear_refreshes()

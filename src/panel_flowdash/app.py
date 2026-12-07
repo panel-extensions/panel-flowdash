@@ -19,6 +19,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Children, Viewer
 
+from panel_flowdash import freshness
 from panel_flowdash._deprecated import warn_deprecated
 from panel_flowdash.admin.access import (
     AdminTokenExchange,
@@ -556,7 +557,20 @@ class FlowDashApp(Viewer):
         `panel_flowdash.sources.SourceRegistry` the host app provides: its
         kinds of source, each with a form, a test and a connect, and the
         sources it connected. With one, Admin lists a Sources section;
-        None hides it, as panel-flowdash ships no database drivers.""",
+        None hides it, as panel-flowdash ships no database drivers. Its
+        ``refresh`` serves "Refresh now" and the ``refresh_every`` schedules
+        of the project file's ``freshness:`` section, see
+        `panel_flowdash.freshness`.""",
+    )
+
+    refresh_schedules = param.Boolean(
+        default=True,
+        doc="""
+        Whether this process refreshes sources on the ``refresh_every``
+        schedules of the project file's ``freshness:`` section, see
+        `panel_flowdash.freshness`. The schedules start with the first
+        session. With several processes or hosts serving one project, turn
+        it off on all but one, so each source is refreshed once per period.""",
     )
 
     lineage_reads = param.Callable(
@@ -1015,6 +1029,7 @@ class FlowDashApp(Viewer):
         self._database = self._database_stores()
         if self._database is not None and self.store is None:
             self.store = self._database[0]
+        self._schedule_refreshes()
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         # Session state is built from AST metadata — no imports needed.
         session_state_class = build_session_state_class(registry)
@@ -2468,6 +2483,23 @@ class FlowDashApp(Viewer):
         except Exception as e:
             logger.exception("Error rendering page '%s'", "/".join(key))
             return self._render_error_pane(e)
+
+    def _schedule_refreshes(self) -> None:
+        """Start, change or stop the source registry's refresh schedules to match the project file.
+
+        Each session does this, on the server's event loop, so a schedule
+        changed in the project file takes effect with the next session.
+        """
+        if self.source_registry is None or not self.refresh_schedules:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        project = self._settings_project()
+        policies = freshness.read_policies(project)
+        if policies is not None:
+            freshness.scheduler(self.source_registry, project.path).update(policies)
 
     def _build_editor(self) -> FlowDash:
         """Construct the embedded editor and wire it into the app shell."""
