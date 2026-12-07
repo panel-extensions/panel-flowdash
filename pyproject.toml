@@ -60,9 +60,8 @@ dependencies = [
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
     # and sections, which the rail is built on, and the floating label's reserved room arrived
-    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; Table,
-    # which fd's tables subclass, arrives in the release after 0.18.0rc2 (panel-material-ui#873).
-    # TODO: set the floor to the release with panel-material-ui#873 once it is out.
+    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
+    # has Table, which fd's tables subclass, and the native Tabulator theme.
     "panel-material-ui >=0.18.0rc3",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
