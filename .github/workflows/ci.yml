@@ -94,10 +94,14 @@ jobs:
           # Each xdist worker runs a Panel server and a Chromium, so on the
           # 4-vCPU Windows runners four workers starve each other and steps
           # time out. Windows runs two workers over four shards instead.
+          # The UI tests saturate a runner's CPUs, so only more shards make a
+          # job shorter. Linux, the slowest UI job of a draft, gets a third;
+          # macOS keeps two because few macOS runners run at once.
           UI_MATRIX=$(jq -nc --argjson os "$UI_OS" '{
               "include": [
                   $os[] as $os
                   | (if $os == "windows-latest" then {shards: 4, workers: "2"}
+                     elif $os == "ubuntu-latest" then {shards: 3, workers: "logical"}
                      else {shards: 2, workers: "logical"} end) as $split
                   | range(1; $split.shards + 1)
                   | {environment: "test-ui", os: $os, shard: ., shards: $split.shards, workers: $split.workers}

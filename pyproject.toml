@@ -196,6 +196,11 @@ filterwarnings = ["error"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 
+[tool.coverage.run]
+# sys.monitoring traces far less than the default C tracer on Python 3.12 and 3.13,
+# which made --cov add over half to the test time there.
+core = "sysmon"
+
 [tool.mypy]
 python_version = '3.12'
 no_implicit_optional = true
