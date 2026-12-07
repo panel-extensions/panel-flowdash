@@ -16,10 +16,13 @@ from panel.viewable import Viewer
 
 from panel_flowdash import (
     FlowDash,
+    current_dashboard,
+    dashboard_context,
     preview_context,
     preview_off_loop,
     project as project_module,
     register,
+    using_dashboard,
 )
 from panel_flowdash.agent.ops import DashboardOps, OperationError
 from panel_flowdash.project import (
@@ -245,6 +248,24 @@ def test_node_inputs_lists_the_edges_into_a_node(editor):
     assert editor.node_inputs(base) == []
     inputs[0]["source"] = "changed"
     assert editor.node_inputs(counter, "value")[0]["source"] == base
+
+
+def test_using_dashboard_makes_the_editor_current_inside_the_block(editor):
+    assert current_dashboard() is None
+    other = FlowDash(components=COMPONENTS, include_builtin_components=False, notifications=False)
+    try:
+        editor.context["host.key"] = 1
+        with using_dashboard(editor) as current:
+            assert current is editor
+            assert current_dashboard() is editor
+            assert dashboard_context()["host.key"] == 1
+            with using_dashboard(other):
+                assert current_dashboard() is other
+            assert current_dashboard() is editor
+        assert current_dashboard() is None
+        assert dict(dashboard_context()) == {}
+    finally:
+        other.dispose()
 
 
 def test_keep_tile_placement_takes_a_tile_out_of_the_deferred_layout(editor):
@@ -799,6 +820,7 @@ def test_each_package_says_what_it_exports(package):
         (
             "panel_flowdash.ui",
             [
+                "DataTable",
                 "ICON_ONLY_WHEN_COMPACT",
                 "PREVIEW_KIND_KEY",
                 "escape_markdown",

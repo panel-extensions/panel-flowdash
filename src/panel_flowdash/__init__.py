@@ -43,6 +43,7 @@ from panel_flowdash.editor import (
     current_node_id,
     dashboard_context,
     placement_context,
+    using_dashboard,
 )
 from panel_flowdash.global_filters import FilterTarget, request_filters
 from panel_flowdash.home import DataAction, DataChip, Suggestion
@@ -202,4 +203,5 @@ __all__: list[str] = [
     "request_filters",
     "resolve_identity",
     "unregister_node_action",
+    "using_dashboard",
 ]

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from panel_flowdash.ui.code_field import register_formatter
     from panel_flowdash.ui.dashboard_bar import ICON_ONLY_WHEN_COMPACT, icon_only_below
+    from panel_flowdash.ui.data_table import DataTable
     from panel_flowdash.ui.lineage import used_by_icons, what_breaks_markup, what_breaks_pane
     from panel_flowdash.ui.node_preview import (
         PREVIEW_KIND_KEY,
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 
 _NAMES = {
+    "DataTable": "data_table",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
     "PREVIEW_KIND_KEY": "node_preview",
     "VIEW_HEADING_CLASS": "tile",
@@ -57,6 +59,7 @@ __all__ = [
     "PREVIEW_KIND_KEY",
     "VIEW_HEADING_CLASS",
     "VIEW_HEADING_STYLESHEET",
+    "DataTable",
     "PreviewCaller",
     "escape_markdown",
     "icon_only_below",
