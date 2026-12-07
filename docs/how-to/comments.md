@@ -11,7 +11,8 @@ resolved and reopened.
 In view mode the dashboard bar has a **Comments** button with the
 number of open threads. It opens a side drawer listing them, newest first, with
 what each is on ("On Revenue by month"). The composer at the bottom posts a
-comment on the dashboard.
+comment on the dashboard. In a window narrower than 800 px, **Comments** is in
+the bar's **More actions** menu instead.
 
 To comment on a tile, choose **Comment** in the tile's ⋮ menu. The drawer then
 lists only that tile's threads and new comments go there; **Show all** lists

@@ -202,6 +202,11 @@ DONE_COMPACT_BREAKPOINT = 900
 SETTINGS_MENU_BREAKPOINT = 900
 _SETTINGS_IN_MENU = f"@media (max-width: {SETTINGS_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
+# Below this width Full screen and Comments leave the view actions for the
+# overflow menu, so the title and its info button keep their room.
+VIEW_MENU_BREAKPOINT = 800
+HIDE_BELOW_VIEW_MENU = f"@media (max-width: {VIEW_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+
 
 def _icon_only(tooltip: str) -> str:
     """Return a stylesheet showing only a button's icon at any width, its label as the tooltip when disabled."""
@@ -506,7 +511,7 @@ class DashboardBar(Viewer):
             align="center",
             css_classes=[pmui.Fullscreen.TOGGLE_CLASS],
             sx=_ICON_BUTTON_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_BELOW_VIEW_MENU],
         )
         self._syncing = False
         self.output_switch = OutputSwitch(
@@ -636,6 +641,10 @@ class DashboardBar(Viewer):
             breakpoint=SETTINGS_MENU_BREAKPOINT, width=0, height=0, margin=0
         )
         self._settings_query.param.watch(lambda _event: self.sync(), "phone")
+        self._view_menu_query = PhoneQuery(
+            breakpoint=VIEW_MENU_BREAKPOINT, width=0, height=0, margin=0
+        )
+        self._view_menu_query.param.watch(lambda _event: self.sync(), "phone")
 
         self._lead = pn.FlexBox(
             align_items="center",
@@ -688,6 +697,8 @@ class DashboardBar(Viewer):
         self.param.watch(lambda _event: self._sync_lead(), "visible")
         editor.param.watch(self._on_dashboard_changed, "dashboard")
         editor.param.watch(self._on_saved, "saved")
+        # The overflow menu offers Comments while the host does.
+        editor.param.watch(lambda _event: self.sync(), "on_comments")
         editor.settings.param.watch(self._sync_view_meta, ["description", "refresh_period"])
         self.health.param.watch(self._sync_view_meta, ["tiles"])
 
@@ -782,6 +793,8 @@ class DashboardBar(Viewer):
             phone += self.output_switch.menu_items(self._narrow_query.phone)
             if self._settings_query.phone and self.editor.editable and not self.editor.read_only:
                 phone.append(_SETTINGS)
+            if self._view_menu_query.phone and not self.editor.editable:
+                phone += [*self._comments_items(), _PHONE_FULLSCREEN]
         items = self._menu_items()
         return [*phone, None, *items] if phone and items else phone or items
 
@@ -812,7 +825,11 @@ class DashboardBar(Viewer):
             and not (mode == "edit" and editor.read_only)
             and not (mode == "view" and editor.is_report)
         ]
-        return [*items, _PHONE_REFRESH, _PHONE_FULLSCREEN]
+        return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN]
+
+    def _comments_items(self) -> list[dict]:
+        """Return the Comments entry when the host offers comments on the open asset."""
+        return [_COMMENTS] if self.editor.on_comments is not None else []
 
     def _menu_items(self) -> list[dict]:
         """Entries of the overflow menu on every screen."""
@@ -860,6 +877,8 @@ class DashboardBar(Viewer):
             self.editor.trigger_refresh()
         elif action == "fullscreen":
             self.editor.fullscreen = True
+        elif action == "comments":
+            self.editor.open_comments()
         elif action == "discard":
             self._confirm_discard()
         elif action == "done":
@@ -912,6 +931,7 @@ class DashboardBar(Viewer):
             self._phone_query,
             self._narrow_query,
             self._settings_query,
+            self._view_menu_query,
         ]
         if list(self._actions) != actions:
             self._actions[:] = actions
@@ -1237,6 +1257,7 @@ _PHONE_TABS = [
 ]
 _PHONE_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
 _PHONE_FULLSCREEN = {"label": "Full screen", "icon": "fullscreen", "action": "fullscreen"}
+_COMMENTS = {"label": "Comments", "icon": "chat_bubble_outline", "action": "comments"}
 _PHONE_ASSISTANT = {"label": "Assistant", "icon": "smart_toy", "action": "assistant:open"}
 _PHONE_CLOSE_ASSISTANT = {
     "label": "Close assistant",

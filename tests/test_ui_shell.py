@@ -49,13 +49,14 @@ class TestDashboardBarSections:
         assert bar._actions.objects[:3] == [bar.output_toggle, bar.mode_tabs, bar.ask_button]
         for item in (bar.settings_button, bar.overflow, bar.discard_button, bar.done_button):
             assert item in bar._actions.objects
-        assert bar._actions.objects[-6:] == [
+        assert bar._actions.objects[-7:] == [
             editor._save_button,
             bar.done_button,
             bar.download_button,
             bar._phone_query,
             bar._narrow_query,
             bar._settings_query,
+            bar._view_menu_query,
         ]
         assert bar.lead.objects == [bar.title, bar.save_state]
 
@@ -74,6 +75,7 @@ class TestDashboardBarSections:
             bar._phone_query,
             bar._narrow_query,
             bar._settings_query,
+            bar._view_menu_query,
         ]
         assert bar.lead.objects == [bar.title]
 
@@ -101,6 +103,7 @@ class TestDashboardBarSections:
             bar._phone_query,
             bar._narrow_query,
             bar._settings_query,
+            bar._view_menu_query,
         ]
 
     async def test_a_phone_finds_the_view_actions_in_the_overflow_menu(self, editor):
@@ -125,6 +128,32 @@ class TestDashboardBarSections:
             "download_yaml",
             "settings",
         ]
+
+    async def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(
+        self, editor
+    ):
+        editor.editable = False
+        bar = editor._dashboard_bar
+        opened = []
+        editor.on_comments = opened.append
+        bar._view_menu_query.phone = True
+        actions = [item["action"] if item else None for item in bar.overflow.items]
+        assert actions[:3] == ["comments", "fullscreen", None]
+        bar._on_overflow(bar.overflow.items[0])
+        assert opened == [None]
+        editor.on_comments = None
+        actions = [item["action"] if item else None for item in bar.overflow.items]
+        assert actions[:2] == ["fullscreen", None]
+        # Edit mode has neither.
+        editor.editable = True
+        assert "fullscreen" not in [(item or {}).get("action") for item in bar.overflow.items]
+
+    async def test_a_phone_finds_comments_in_the_overflow_menu(self, editor):
+        editor.param.update(editable=False, on_comments=lambda anchor: None)
+        bar = editor._dashboard_bar
+        bar._phone_query.phone = True
+        actions = [item["action"] if item else None for item in bar.overflow.items]
+        assert actions[3:6] == ["refresh", "comments", "fullscreen"]
 
     async def test_a_narrow_window_finds_report_in_the_overflow_menu(self, editor):
         bar = editor._dashboard_bar
