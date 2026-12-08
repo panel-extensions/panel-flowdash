@@ -102,6 +102,15 @@ def wait_for_page(page):
     """Wait until a freshly loaded or reloaded page has rendered and takes input."""
     page.wait_for_function(_DOCUMENTS_IDLE, timeout=30000)
     page.locator("#loader").wait_for(state="hidden", timeout=30000)
+    wait_for_stylesheets(page)
+
+
+def wait_for_stylesheets(page):
+    """Wait until every stylesheet linked into a shadow root has loaded.
+
+    Views rendered after the page loaded link their own stylesheets, so a test
+    reading their computed styles waits for these too.
+    """
     page.wait_for_function(_STYLESHEETS_SETTLED, timeout=15000)
 
 
