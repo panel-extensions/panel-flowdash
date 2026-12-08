@@ -37,11 +37,6 @@ FONT_SIZE = {
         "font-size: 0.9375rem": 2,
         "fontSize: 1.625rem": 1,
     },
-    "editor.py": {
-        "font-size: 11.5px": 1,
-        "font-size: 12px": 2,
-        "font-size: 13px": 1,
-    },
     "export/html.py": {
         "font-size: 0.85rem": 6,
         "font-size: 1.05rem": 1,
@@ -59,9 +54,6 @@ FONT_SIZE = {
         "font-size: 1.4em": 1,
         "font-size: 1.75em": 1,
         "font-size: 14px": 2,
-    },
-    "transform_editor.py": {
-        "font-size: 12px": 1,
     },
     "ui/add_to_picker.jsx": {
         "fontSize: 14": 1,
@@ -164,24 +156,8 @@ FONT_SIZE = {
     "ui/lineage.py": {
         "font-size: 18px": 1,
     },
-    "ui/node_card.py": {
-        "font-size: 10.5px": 2,
-        "font-size: 11.5px": 1,
-        "font-size: 11px": 2,
-        "font-size: 12.5px": 1,
-        "font-size: 12px": 2,
-        "font-size: 14px": 1,
-        "font-size: 15px": 3,
-        "font-size: 16px": 1,
-        "font-size: 18px": 1,
-    },
     "ui/node_preview.py": {
-        "font-size: 10.5px": 4,
-        "font-size: 11px": 5,
-        "font-size: 12px": 1,
-        "font-size: 13px": 2,
-        "font-size: 14px": 1,
-        "font-size: 24px": 1,
+        # The chart thumbnail's axis labels, sized to fit its tick spacing in 112 px.
         "font-size: 9.5px": 1,
     },
     "ui/palette.py": {
@@ -276,15 +252,7 @@ RADIUS = {
     "app.py": {
         "border-radius: 6px": 1,
     },
-    "editor.py": {
-        # The canvas cards and their group frames share one radius; moving both onto a
-        # token changes every card, which belongs in the spacing/radius sweep.
-        "border-radius: 10px": 2,
-    },
     "export/html.py": {
-        "border-radius: 6px": 1,
-    },
-    "model_node.py": {
         "border-radius: 6px": 1,
     },
     "text_components.py": {
@@ -335,14 +303,6 @@ RADIUS = {
     "ui/launcher.py": {
         "border-radius: 10px": 1,
         "border-radius: 6px": 1,
-    },
-    "ui/node_card.py": {
-        "border-radius: 10px": 1,
-        "border-radius: 6px": 1,
-    },
-    "ui/node_preview.py": {
-        "border-radius: 10px": 1,
-        "border-radius: 6px": 2,
     },
     "ui/palette.py": {
         "borderRadius: 0.5": 1,
@@ -455,10 +415,6 @@ SPACING = {
         "margin=(5, 2)": 2,
         "padding: 6px": 1,
     },
-    "editor.py": {
-        "margin=(0, 0, 6, 0)": 3,
-        "margin=(6, 0, 0, 0)": 1,
-    },
     "explore.py": {
         "margin=(24, 10)": 1,
         "margin=(4, 10)": 2,
@@ -474,21 +430,12 @@ SPACING = {
         "gap: 6px": 2,
         "margin=(6, 0, 0, 0)": 1,
     },
-    "model_node.py": {
-        "padding: 6px 10px": 1,
-    },
     "selection.py": {
         "margin=(5, 10)": 1,
     },
     "tool_node.py": {
         "padding: 1px 0": 1,
         "padding: 6px 10px": 1,
-    },
-    "transform_editor.py": {
-        "margin=(0, 0, 4, 34)": 1,
-        "margin=(5, 8, 0, 0)": 1,
-        "margin=(6, 0, 2, 0)": 1,
-        "margin=(6, 4, 0, 0)": 1,
     },
     "ui/answer_card.jsx": {
         "ml: -6px": 1,
@@ -603,11 +550,6 @@ SPACING = {
         "px: 1.75": 1,
         "py: 1.25": 1,
     },
-    "ui/input_editor.py": {
-        "margin=(2, 10, 0, 10)": 1,
-        "margin=(5, 10)": 1,
-        "margin=(6, 0, 0, 0)": 1,
-    },
     "ui/input_rows.jsx": {
         "gap: 6px": 1,
         "marginTop: 3px": 1,
@@ -669,26 +611,6 @@ SPACING = {
     "ui/lineage.py": {
         "margin-top: 10px": 1,
         "margin-top: 6px": 1,
-    },
-    "ui/node_card.py": {
-        "gap: 6px": 1,
-        "margin: 6px 8px": 1,
-        "padding: 0 10px": 1,
-        "padding: 0 8px 0 10px": 1,
-        "padding: 1px 8px": 1,
-    },
-    "ui/node_preview.py": {
-        "gap: 3px": 1,
-        "gap: 5px": 1,
-        "gap: 6px": 3,
-        "margin: 4px 8px 6px": 1,
-        "padding: 0 5px": 1,
-        "padding: 0 6px": 3,
-        "padding: 0 7px": 1,
-        "padding: 3px": 1,
-        "padding: 5px 8px": 3,
-        "padding: 6px 8px 8px": 1,
-        "padding: 8px 10px": 1,
     },
     "ui/number_widgets.py": {
         "margin=(0, 36, 8, 128)": 1,

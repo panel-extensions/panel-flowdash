@@ -13,6 +13,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.input_literals import explain, literal_parameter, port_literal
 from panel_flowdash.ui.choice_widgets import form_widgets, widgets_key
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -20,6 +21,9 @@ if t.TYPE_CHECKING:
     from panel_flowdash.config_choices import Choices
 
 VALUE_LABEL = "Value"
+
+# Every kind of field, typed or chosen, sits at the same inset, with the error under it.
+_FIELD_MARGIN = m(2, 3)
 
 _EXAMPLES = (
     (param.Range, "(2010, 2020)"),
@@ -110,7 +114,7 @@ class LiteralEditor(Viewer):
                 label=VALUE_LABEL,
                 value=_as_text(self._holder.value),
                 sizing_mode="stretch_width",
-                margin=(5, 10),
+                margin=_FIELD_MARGIN,
                 css_classes=["fd-literal-text"],
             )
             self._text.param.watch(self._typed, "value")
@@ -124,14 +128,14 @@ class LiteralEditor(Viewer):
             variant="caption",
             color="error",
             visible=False,
-            margin=(2, 10, 0, 10),
+            margin=m(t=1, x=3),
             css_classes=["fd-literal-error"],
         )
         self._holder.param.watch(self._edited, "value")
         self._layout = pn.Column(
             self._form,
             self._error,
-            margin=(6, 0, 0, 0),
+            margin=m(t=3),
             sizing_mode="stretch_width",
             css_classes=["fd-literal-editor"],
         )
@@ -166,9 +170,10 @@ class LiteralEditor(Viewer):
             sizing_mode="stretch_width",
             margin=0,
         )
-        if self._style is not None:
-            for name, widget in form._widgets.items():
-                if name != "_title":
+        for name, widget in form._widgets.items():
+            if name != "_title":
+                widget.margin = _FIELD_MARGIN
+                if self._style is not None:
                     self._style(widget)
         self._form[:] = [form]
 

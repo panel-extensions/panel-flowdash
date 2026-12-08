@@ -29,7 +29,7 @@ from panel_flowdash.transforms import (
 )
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, notice_sx, px
+from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import error_text
 
@@ -75,7 +75,7 @@ _CHOOSE = "Choose a column"
 
 _BADGE_CSS = """
 .fd-step-badge { display: flex; align-items: center; justify-content: center;
-  width: 22px; height: 22px; border-radius: 50%; font-size: 12px; font-weight: 600;
+  width: 22px; height: 22px; border-radius: 50%; font-size: var(--fd-text-sm, 0.75rem); font-weight: 600;
   background: var(--mui-palette-action-selected, rgba(127, 127, 127, 0.2));
   color: var(--mui-palette-text-primary, inherit); }
 .fd-step-badge.fd-error { background: var(--mui-palette-error-main, #d32f2f);
@@ -538,7 +538,7 @@ class TransformEditor(Viewer):
             f'<div class="{css}">{index + 1}</div>',
             width=22,
             height=22,
-            margin=(5, 8, 0, 0),
+            margin=m(t=2, r=3),
             stylesheets=[_BADGE_CSS],
         )
 
@@ -549,7 +549,7 @@ class TransformEditor(Viewer):
             f"**{escape_markdown(step.label)}** {escape_markdown(detail)}".rstrip(),
             disable_math=True,
             variant="body2",
-            margin=(6, 4, 0, 0),
+            margin=m(t=2, r=2),
             sizing_mode="stretch_width",
             sx={"overflowWrap": "anywhere"},
         )
@@ -601,7 +601,7 @@ class TransformEditor(Viewer):
                     variant="outlined",
                     size="small",
                     color="error",
-                    margin=(6, 0, 2, 0),
+                    margin=m(t=3, b=1),
                     sx={"textTransform": "none"},
                 )
                 use.on_click(lambda _event: self._set_argument(index, "column", check.suggestion))
@@ -703,7 +703,7 @@ class TransformEditor(Viewer):
                 option,
                 _caption(
                     reason or description,
-                    margin=(0, 0, 4, 34),
+                    margin=m(b=2, l=7),
                     sx={"color": "text.disabled" if reason else "text.secondary"},
                 ),
             ]
