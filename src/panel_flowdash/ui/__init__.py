@@ -10,8 +10,13 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from panel_flowdash.ui.chips import chip, style_chip
     from panel_flowdash.ui.code_field import register_formatter
-    from panel_flowdash.ui.dashboard_bar import ICON_ONLY_WHEN_COMPACT, icon_only_below
+    from panel_flowdash.ui.dashboard_bar import (
+        EDIT_COMPACT_BREAKPOINT,
+        ICON_ONLY_WHEN_COMPACT,
+        icon_only_below,
+    )
     from panel_flowdash.ui.data_table import DataTable
     from panel_flowdash.ui.lineage import used_by_icons, what_breaks_markup, what_breaks_pane
     from panel_flowdash.ui.node_preview import (
@@ -23,22 +28,28 @@ if TYPE_CHECKING:
     )
     from panel_flowdash.ui.text import escape_markdown
     from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
-    from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE
+    from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE, BREAKPOINTS, WIDTH, page_column
 
 _NAMES = {
     "BAR_CONTAINER_STYLE": "tokens",
+    "BREAKPOINTS": "tokens",
     "DataTable": "data_table",
+    "EDIT_COMPACT_BREAKPOINT": "dashboard_bar",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
     "PREVIEW_KIND_KEY": "node_preview",
     "VIEW_HEADING_CLASS": "tile",
     "VIEW_HEADING_STYLESHEET": "tile",
+    "WIDTH": "tokens",
     "PreviewCaller": "node_preview",
+    "chip": "chips",
     "escape_markdown": "text",
     "icon_only_below": "dashboard_bar",
+    "page_column": "tokens",
     "preview_context": "node_preview",
     "preview_kinds": "node_preview",
     "preview_off_loop": "node_preview",
     "register_formatter": "code_field",
+    "style_chip": "chips",
     "used_by_icons": "lineage",
     "what_breaks_markup": "lineage",
     "what_breaks_pane": "lineage",
@@ -58,18 +69,24 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "BAR_CONTAINER_STYLE",
+    "BREAKPOINTS",
+    "EDIT_COMPACT_BREAKPOINT",
     "ICON_ONLY_WHEN_COMPACT",
     "PREVIEW_KIND_KEY",
     "VIEW_HEADING_CLASS",
     "VIEW_HEADING_STYLESHEET",
+    "WIDTH",
     "DataTable",
     "PreviewCaller",
+    "chip",
     "escape_markdown",
     "icon_only_below",
+    "page_column",
     "preview_context",
     "preview_kinds",
     "preview_off_loop",
     "register_formatter",
+    "style_chip",
     "used_by_icons",
     "what_breaks_markup",
     "what_breaks_pane",
