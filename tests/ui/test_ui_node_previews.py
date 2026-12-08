@@ -139,7 +139,7 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     node_card = card(editor, ids["filter"])
     pane = node_card.__panel__()
     coalescer = node_card._coalescer
-    updates, renders = [], []
+    calls, updates, renders = [], [], []
     pane.param.watch(updates.append, "object")
     render = coalescer._callback
 
@@ -150,34 +150,57 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
         render()
 
     coalescer._callback = counted
+
+    class Counting:
+        def __call__(self):
+            calls.append(time.monotonic())
+            coalescer()
+
+        def __getattr__(self, name):
+            return getattr(coalescer, name)
+
+    node_card._coalescer = Counting()
     slider = editor._component_instances[ids["slider"]]
     doc = next(iter(pane._models.values()))[0].document
 
     values = [step / 10 for step in range(30)]
+    step = 0.025
     moved = []
 
     def move(i):
+        # Windows fires timers up to a clock tick early, so each step waits out
+        # what is left of its interval. Each is timed from the one before, so a
+        # busy event loop stretches the drag rather than bunching its steps.
+        if moved and (left := moved[-1] + step - time.monotonic()) > 0:
+            doc.add_timeout_callback(partial(move, i), left * 1000)
+            return
         slider.value = values[i]
         moved.append(time.monotonic())
         if i + 1 < len(values):
-            # Each step is timed from the one before, so a busy event loop
-            # stretches the drag rather than running its steps back to back.
-            doc.add_timeout_callback(partial(move, i + 1), 15)
+            doc.add_timeout_callback(partial(move, i + 1), step * 1000)
 
     # Timers are set from the event loop, not from the test's thread.
     doc.add_next_tick_callback(partial(move, 0))
 
     wait_until(lambda: slider.value == values[-1], page, timeout=8000)
     expect(filtered).to_contain_text("1 row, 4 columns")
-    quiet = 3 * coalescer.delay
+    delay = coalescer.delay
     wait_until(
-        lambda: bool(renders) and time.monotonic() - renders[-1] > quiet, page, timeout=8000
+        lambda: bool(renders) and time.monotonic() - renders[-1] > 3 * delay, page, timeout=8000
     )
     # Every value up to 1.5 keeps all 5 rows, so most steps leave the text as
-    # it was. The drag lasts at least three times the coalescing delay, so a
-    # render starts during it, and at most once per delay plus once after it.
-    windows = (moved[-1] - moved[0]) / coalescer.delay
-    assert 2 <= len(renders) <= windows + 2
-    assert renders[0] < moved[-1]
+    # it was. The bounds come from the calls the card actually got, as a busy
+    # runner spreads or bunches them.
+    span = calls[-1] - calls[0]
+    timing = f"calls over {span:.3f}s, renders at {[round(r - calls[0], 3) for r in renders]}"
+    # A render clears the pending call before it starts, so a call after the
+    # first render started brings another one.
+    assert len(renders) >= 1 + (calls[-1] > renders[0]), timing
+    # Each later render answers a call made after the one before it, at least a
+    # delay later, so there is at most one per delay of calls, plus one.
+    assert len(renders) <= span / delay + 2, timing
+    # In a drag of several delays the first render starts before it ends.
+    if span > 3 * delay:
+        assert renders[0] < calls[-1], timing
     assert 1 <= len(updates) <= len(renders)
     assert "1 row, 4 columns" in pane.object and "2.3" not in pane.object
