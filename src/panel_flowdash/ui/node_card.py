@@ -26,6 +26,7 @@ from panel.viewable import Viewer
 from panel_flowdash.port_types import port_type_color, port_types_compatible
 from panel_flowdash.ui.node_preview import (
     CHART_COLOR,
+    HEIGHTS,
     PREVIEW_CSS,
     PREVIEW_HOOK,
     Coalescer,
@@ -115,7 +116,7 @@ _CARD_CSS = (
   display: flex;
   flex-direction: column;
   color: var(--fd-text);
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 16px;
 }
 .fd-card-action {
@@ -140,7 +141,7 @@ _CARD_CSS = (
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px 0 10px;
+  padding: 0 var(--fd-space-3, 8px) 0 var(--fd-space-4, 12px);
   border-bottom: 1px solid var(--fd-divider);
 }
 .fd-card.fd-collapsed .fd-head {
@@ -148,11 +149,11 @@ _CARD_CSS = (
 }
 .fd-icon {
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   overflow: hidden;
   font-family: "Material Icons";
-  font-size: 18px;
+  font-size: 1.25rem;
   line-height: 1;
   color: var(--fd-primary);
   font-feature-settings: "liga";
@@ -167,7 +168,7 @@ _CARD_CSS = (
 }
 .fd-title {
   font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12.5px;
+  font-size: var(--fd-text-sm, 0.75rem);
   font-weight: 500;
   line-height: 16px;
   white-space: nowrap;
@@ -176,7 +177,7 @@ _CARD_CSS = (
 }
 .fd-subtitle {
   color: var(--fd-muted);
-  font-size: 11px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   line-height: 14px;
   white-space: nowrap;
   overflow: hidden;
@@ -199,7 +200,7 @@ _CARD_CSS = (
 .fd-stale-mark {
   flex: none;
   font-family: "Material Icons";
-  font-size: 15px;
+  font-size: 1rem;
   line-height: 1;
   font-feature-settings: "liga";
   -webkit-font-smoothing: antialiased;
@@ -214,7 +215,7 @@ _CARD_CSS = (
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--fd-radius-sm, 4px);
   background: transparent;
   color: var(--fd-muted);
   display: inline-flex;
@@ -228,11 +229,11 @@ _CARD_CSS = (
   color: var(--fd-text);
   opacity: 1;
 }
-.fd-collapse-btn .fd-ms { font-size: 16px; }
+.fd-collapse-btn .fd-ms { font-size: 1rem; }
 .fd-edit-btn {
   opacity: 0;
 }
-.fd-edit-btn .fd-ms { font-size: 15px; }
+.fd-edit-btn .fd-ms { font-size: 1rem; }
 .fd-card:hover .fd-edit-btn,
 .fd-edit-btn:focus-visible,
 :host-context(.react-flow__node.selected) .fd-edit-btn {
@@ -241,7 +242,7 @@ _CARD_CSS = (
 .fd-card .fd-edit-btn:hover { opacity: 1; }
 .fd-ports {
   flex: none;
-  padding: 4px 0;
+  padding: var(--fd-space-2, 4px) 0;
   border-bottom: 1px solid var(--fd-divider);
   box-sizing: border-box;
 }
@@ -250,9 +251,9 @@ _CARD_CSS = (
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  font-size: 12px;
+  gap: var(--fd-space-2, 4px);
+  padding: 0 var(--fd-space-4, 12px);
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 22px;
   white-space: nowrap;
   overflow: hidden;
@@ -269,7 +270,7 @@ _CARD_CSS = (
   font-weight: 500;
 }
 .fd-eye {
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--fd-primary);
   flex: none;
 }
@@ -280,29 +281,29 @@ _CARD_CSS = (
 }
 .fd-popt {
   color: var(--fd-muted);
-  font-size: 10.5px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   font-style: italic;
   flex: none;
 }
 .fd-port-more {
   color: var(--fd-muted);
-  font-size: 11.5px;
-  gap: 4px;
-  padding: 0 10px;
+  font-size: var(--fd-text-xs, 0.6875rem);
+  gap: var(--fd-space-2, 4px);
+  padding: 0 var(--fd-space-4, 12px);
 }
 .fd-port-more .fd-ms {
-  font-size: 15px;
+  font-size: 1rem;
   flex: none;
 }
 .fd-summary {
-  margin: 6px 8px;
+  margin: var(--fd-space-2, 4px) var(--fd-space-3, 8px) var(--fd-space-3, 8px);
   height: 22px;
   line-height: 22px;
-  padding: 0 8px;
-  border-radius: 6px;
+  padding: 0 var(--fd-space-3, 8px);
+  border-radius: var(--fd-radius-sm, 4px);
   background: var(--fd-surface);
   color: var(--fd-muted);
-  font-size: 11px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -320,13 +321,13 @@ _CARD_CSS = (
 .fd-skipped .fd-title-block, .fd-skipped .fd-icon, .fd-skipped .fd-preview,
 .fd-skipped .fd-summary { opacity: 0.55; }
 .fd-skip-badge {
-  margin: 0 8px 4px;
-  padding: 1px 8px;
-  border-radius: 10px;
+  margin: var(--fd-space-2, 4px) var(--fd-space-3, 8px);
+  padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px);
+  border-radius: var(--fd-radius-full, 999px);
   align-self: flex-start;
   max-width: calc(100% - 16px);
   box-sizing: border-box;
-  font-size: 10.5px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   line-height: 16px;
   color: var(--fd-text);
   background: color-mix(in srgb, var(--fd-muted) 18%, transparent);
@@ -604,7 +605,8 @@ class NodeCard(Viewer):
             return self.base_height
         rows = self._visible_row_count()
         ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
-        extra = 10 if self._preview.kind == "value" else 0
+        # The value row keeps the summary line's margins, so the card stays as tall.
+        extra = _SUMMARY_HEIGHT - HEIGHTS["value"] if self._preview.kind == "value" else 0
         return CARD_HEADER_HEIGHT + ports_h + self._preview.height + extra
 
     @property

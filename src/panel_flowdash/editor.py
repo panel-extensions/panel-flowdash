@@ -242,7 +242,7 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
 from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
 from panel_flowdash.ui.tile_drag import TileDrag
-from panel_flowdash.ui.tokens import space
+from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import (
@@ -622,12 +622,12 @@ _FLOW_STYLESHEET = """\
 }
 .react-flow__node {
   padding: 0;
-  border-radius: 10px;
+  border-radius: var(--fd-radius-md, 8px);
   border: 1px solid var(--mui-palette-divider, var(--panel-border-color));
   background-color: var(--mui-palette-background-paper, var(--panel-background-color));
   box-shadow: 0 1px 2px var(--panel-shadow-color);
   color: var(--mui-palette-text-primary, var(--panel-on-background-color));
-  font-size: 13px;
+  font-size: var(--fd-text-md, 0.8125rem);
   min-width: 140px;
 }
 /* Selection is an offset dashed ring, so it reads apart from the solid agent and failure
@@ -706,7 +706,7 @@ _FLOW_STYLESHEET = """\
 }
 .react-flow__edge-text {
   fill: var(--mui-palette-text-primary, var(--panel-on-background-color, #222));
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   font-weight: 500;
 }
 /* A failed edge's transform chip is filled in the error colour, so it reads as an issue. */
@@ -736,7 +736,7 @@ _FLOW_STYLESHEET = """\
 }
 .rf-group {
   border-color: var(--mui-palette-divider, var(--panel-border-color));
-  border-radius: 10px;
+  border-radius: var(--fd-radius-md, 8px);
 }
 .rf-group--expanded {
   box-sizing: content-box;
@@ -780,7 +780,7 @@ _FLOW_STYLESHEET = """\
   background: none;
   padding: 0;
   color: var(--mui-palette-text-secondary, var(--panel-on-background-color));
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -812,7 +812,7 @@ pre {
   margin: 0;
   max-height: 320px;
   overflow: auto;
-  font-size: 11.5px;
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -3199,7 +3199,7 @@ class FlowDash(Viewer):
                 return pn.Column(
                     markdown_pane(
                         f"DataFrame · {value.shape[0]} rows x {value.shape[1]} cols",
-                        margin=(0, 0, 6, 0),
+                        margin=m(b=3),
                     ),
                     pn.pane.DataFrame(safe_frame(value.head(10)), sizing_mode="stretch_width"),
                     sizing_mode="stretch_width",
@@ -3242,7 +3242,7 @@ class FlowDash(Viewer):
         if subtitle:
             header += f"  \n*{escape_markdown(subtitle)}*"
         return pn.Column(
-            markdown_pane(header, margin=(0, 0, 6, 0)),
+            markdown_pane(header, margin=m(b=3)),
             self._value_preview(value),
             sizing_mode="stretch_width",
         )
@@ -3260,7 +3260,7 @@ class FlowDash(Viewer):
             return text_alert(
                 f"Could not describe this output: {error_text(exc)}",
                 severity="error",
-                margin=(6, 0, 0, 0),
+                margin=m(t=3),
             )
 
     def _instance_title(self, instance_id: str) -> str:
@@ -3337,7 +3337,7 @@ class FlowDash(Viewer):
         missing = missing_inputs(self._dataflow_graph.get_state(instance_id), spec.inputs)
         if missing:
             notice = f"Waiting for {', '.join(missing)}; the outputs may not be computed yet."
-            objects.append(text_alert(notice, severity="info", margin=(0, 0, 6, 0)))
+            objects.append(text_alert(notice, severity="info", margin=m(b=3)))
         objects.append(
             pmui.Tabs(
                 *self._inspection_sections(instance_id, spec),

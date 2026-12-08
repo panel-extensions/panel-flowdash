@@ -313,6 +313,19 @@ class TestCardBehavior:
             in sql_card.__panel__().object
         )
 
+    async def test_a_value_preview_keeps_the_height_of_the_summary_line(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        src = editor.add_component("Demo/src", instance_id="turbines")
+        sql = editor.add_component("Demo/sql", instance_id="turbines_by_year")
+        editor.connect(src, "table", sql, "source")
+        sql_card = _card(editor, sql)
+        summary_height = sql_card.height
+
+        editor.node_previews = True
+        _click(editor, sql, "select_output", "pipeline")
+        assert sql_card.preview.kind == "value"
+        assert sql_card.height == summary_height
+
     async def test_unconnected_optional_inputs_fold_and_connected_stay_visible(self):
         editor = FlowDash(COMPONENTS, notifications=False)
         src = editor.add_component("Demo/src", instance_id="src")
