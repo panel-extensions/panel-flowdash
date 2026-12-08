@@ -959,7 +959,7 @@ _KPI_CSS = """
 .fd-kpi {
   box-sizing: border-box;
   height: 100%;
-  padding: 8px 14px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -969,8 +969,8 @@ _KPI_CSS = """
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-kpi-label {
-  /* Clear of the notes an untitled tile floats in its top-right corner. */
-  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 8px));
+  /* Clear of the notes an untitled tile floats in its top-right corner, past the tile's own padding. */
+  margin-right: max(0px, calc(var(--fd-tile-corner-width, 0px) - 12px));
   font-size: 0.75rem;
   font-weight: 500;
   letter-spacing: 0.08em;
@@ -984,9 +984,6 @@ _KPI_CSS = """
   text-overflow: ellipsis;
 }
 @container (max-width: 200px) {
-  .fd-kpi {
-    padding: 8px 10px;
-  }
   .fd-kpi-label {
     white-space: normal;
     display: -webkit-box;
@@ -1073,7 +1070,7 @@ def check_kpi(config, inputs):
         {"key": "reference", "type": "Number", "required": False},
     ],
     default_size={"width": 280, "height": 130},
-    min_size={"width": 160, "height": 90},
+    min_size={"width": 150, "height": 90},
 )
 class KPI(Viewer):
     """A headline number, with its change from a reference value."""

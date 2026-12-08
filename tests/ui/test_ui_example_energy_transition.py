@@ -2,6 +2,7 @@
 
 import importlib.util
 import sys
+from itertools import pairwise
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
+from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
 from .util import past_right_edge, serve_component
 
@@ -128,9 +130,16 @@ def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example, width):
 
     # The grid animates tiles into place after the sidebar settles.
     wait_until(first_two_share_a_row, page)
-    boxes = [tiles.nth(i).bounding_box() for i in range(4)]
-    for box in boxes:
-        assert box["x"] + box["width"] <= width - 8
+
+    def kpis_inside_the_window():
+        boxes = [tiles.nth(i).bounding_box() for i in range(4)]
+        return all(box["x"] + box["width"] <= width - 8 for box in boxes)
+
+    # Under load the grid can still be moving the tiles when they first share a row.
+    wait_until(kpis_inside_the_window, page)
+    for i in range(4):
+        # A band too narrow for a KPI's 150 px min_size wraps the row rather than squeeze it.
+        assert tiles.nth(i).bounding_box()["width"] >= 150
     assert [k["text"] for k in page.evaluate(_KPI_TILES) if k["clipped"]] == []
 
 
@@ -282,3 +291,94 @@ def test_controls_follow_the_dashboard_switcher(page, serve_example):
         )
         current = target
     assert errors == []
+
+
+# The boxes of the shown tiles and of the grid they sit in.
+_GRID_TILES = """() => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const grid = roots.flatMap((r) => [...r.querySelectorAll(".muuri-grid")])
+    .find((g) => g.getBoundingClientRect().width > 0)
+  const box = (el) => {
+    const b = el.getBoundingClientRect()
+    return {x: b.x, y: b.y, right: b.right, bottom: b.bottom}
+  }
+  const tiles = [...grid.querySelectorAll(":scope > .muuri-grid-item")]
+    .filter((item) => item.getBoundingClientRect().width > 0)
+    .map((item) => box(item.querySelector(".flowdash-tile")))
+  return {grid: box(grid.getRootNode().host), tiles}
+}"""
+
+
+def _gutters(layout):
+    """Return the gaps between neighbouring tiles, and between the tiles and the grid's sides."""
+    rows: dict[int, list] = {}
+    for tile in layout["tiles"]:
+        rows.setdefault(round(tile["y"]), []).append(tile)
+    between, edges = [], []
+    tops = sorted(rows)
+    for _, row in sorted(rows.items()):
+        row.sort(key=lambda t: t["x"])
+        between += [b["x"] - a["right"] for a, b in pairwise(row)]
+        edges += [row[0]["x"] - layout["grid"]["x"], layout["grid"]["right"] - row[-1]["right"]]
+    between += [
+        min(t["y"] for t in rows[b]) - max(t["bottom"] for t in rows[a]) for a, b in pairwise(tops)
+    ]
+    edges.append(min(t["y"] for t in layout["tiles"]) - layout["grid"]["y"])
+    return between, edges
+
+
+@pytest.mark.parametrize("width", [390, 1024, 1440, 1920])
+def test_overview_tiles_keep_one_gutter_at_every_width(page, serve_example, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
+
+    def one_gutter():
+        between, edges = _gutters(page.evaluate(_GRID_TILES))
+        return between and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
+
+    # The grid animates tiles into place after the sidebar settles.
+    wait_until(one_gutter, page)
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+# The elements inside a tile, bigger than a chip, that paint a background other than the tile's.
+_OPAQUE_IN_TILES = """() => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const tiles = roots.flatMap((r) => [...r.querySelectorAll(".flowdash-tile")])
+    .filter((tile) => tile.getBoundingClientRect().width > 0)
+  const opaque = []
+  for (const tile of tiles) {
+    const surface = getComputedStyle(tile).backgroundColor
+    const stack = [...tile.children, ...(tile.shadowRoot ? tile.shadowRoot.children : [])]
+    while (stack.length) {
+      const el = stack.pop()
+      const bg = getComputedStyle(el).backgroundColor
+      const box = el.getBoundingClientRect()
+      if (bg !== "rgba(0, 0, 0, 0)" && bg !== surface && box.width > 60 && box.height > 30) {
+        opaque.push(`${el.tagName}.${el.className}`)
+      }
+      stack.push(...el.children, ...(el.shadowRoot ? el.shadowRoot.children : []))
+    }
+  }
+  return opaque
+}"""
+
+
+def test_overview_views_sit_on_the_tile_surface_in_dark_mode(page, serve_example):
+    page.set_viewport_size({"width": 1440, "height": 1600})
+    serve_example("energy-overview", dark=True)
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    expect(page.locator(".vega-embed").filter(visible=True).first).to_be_visible(timeout=15000)
+    assert page.evaluate(_OPAQUE_IN_TILES) == []

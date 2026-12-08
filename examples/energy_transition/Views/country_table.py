@@ -60,7 +60,7 @@ class app(pn.viewable.Viewer):
             page_size=12,
             sizing_mode="stretch_both",
             min_height=160,
-            margin=(0, 10, 10, 10),
+            margin=(8, 0, 0, 0),
             layout="fit_data_stretch",
             visible=pn.bind(lambda df: not is_empty(df), self.param.rows),
         )

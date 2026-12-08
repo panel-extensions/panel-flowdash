@@ -493,6 +493,9 @@ PACKED = {"control": "top", "kpi": "top", "data": "data"}
 TILE_WIDTH = {"control": 360, "kpi": 280, "data": 360}
 #: The narrowest a tile of each kind is laid out, in pixels, unless its min_size asks for more.
 TILE_MIN_WIDTH = {"control": 240, "kpi": 200, "chart": 420, "data": 280}
+#: The room between two tiles and between the tiles and the grid's edge, in px. A
+#: tile's share of a row includes it, so it is added to a component's width bounds.
+TILE_GUTTER = 12
 #: The fewest columns a leading heading takes when it shares the first row of packed tiles.
 HEADING_MIN_COLUMNS = 4
 #: The fewest columns a chart or table takes in the room a row of packed tiles leaves.
@@ -573,9 +576,20 @@ def _bounded_height(tile: TileBox, height: float | None) -> float | None:
     return height
 
 
-def _column_bounds(tile: TileBox, width: float) -> tuple[int, int]:
-    low = max(TILE_MIN_WIDTH.get(tile.kind, 0), tile.min_size.get("width") or 0)
+def _pixel_bounds(tile: TileBox) -> tuple[float, float | None]:
+    """Return the narrowest and widest a tile's share of a row may be, in pixels.
+
+    A component's own bounds count the gutter beside the tile, as the bounds
+    TileGrid gets do, so the editor and the grid agree on where a row wraps.
+    """
+    low = tile.min_size.get("width")
     high = tile.max_size.get("width")
+    low = max(TILE_MIN_WIDTH.get(tile.kind, 0), 0 if low is None else low + TILE_GUTTER)
+    return low, None if high is None else high + TILE_GUTTER
+
+
+def _column_bounds(tile: TileBox, width: float) -> tuple[int, int]:
+    low, high = _pixel_bounds(tile)
     least = max(1, min(GRID_COLUMNS, math.ceil(low * GRID_COLUMNS / width - 1e-9)))
     most = GRID_COLUMNS if high is None else int(high * GRID_COLUMNS // width)
     return least, max(1, min(GRID_COLUMNS, most))
@@ -849,8 +863,7 @@ def arrange_tiles(
 
 def width_bounds(tile: TileBox, width: float) -> tuple[float, float]:
     """Return the narrowest and widest a tile is laid out, in percent of a row *width* pixels wide."""
-    low = max(TILE_MIN_WIDTH.get(tile.kind, 0), tile.min_size.get("width") or 0)
-    high = tile.max_size.get("width")
+    low, high = _pixel_bounds(tile)
     least = min(100.0, round(low * 100 / width, 2))
     return least, max(least, 100.0 if high is None else min(100.0, round(high * 100 / width, 2)))
 

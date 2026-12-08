@@ -10,6 +10,7 @@ from panel_flowdash import register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FILL_HEIGHT, FlowDash, _fills_tile
+from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
 
 @register(
@@ -160,7 +161,7 @@ class TestBounds:
         editor.mode = "dashboard"
 
         sized, plain_view = editor._tile_grid.objects
-        assert (sized.min_width, sized.max_width) == (240, 960)
+        assert (sized.min_width, sized.max_width) == (240 + TILE_GUTTER, 960 + TILE_GUTTER)
         assert not sized.inspectable
         assert isinstance(plain_view.view, pn.pane.Markdown)
         assert plain_view.min_width is None
@@ -172,7 +173,7 @@ class TestBounds:
         editor.mode = "dashboard"
 
         (tile,) = editor._tile_grid.objects
-        assert (tile.min_width, tile.max_width) == (240, 960)
+        assert (tile.min_width, tile.max_width) == (240 + TILE_GUTTER, 960 + TILE_GUTTER)
         assert tile.inspectable
 
 

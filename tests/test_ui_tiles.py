@@ -35,6 +35,7 @@ from panel_flowdash.ui.inspect_sheet import (
 from panel_flowdash.ui.inspector import value_preview
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, Tile
+from panel_flowdash.ui.tile_layout import TILE_GUTTER
 from panel_flowdash.ui.waiting import WaitingPlaceholder, join_labels
 from panel_flowdash.value_text import RESTRICTED_ERROR_TEXT
 
@@ -199,7 +200,7 @@ class TestTileFrame:
         assert "flowdash-tile-framed" not in tile.css_classes
         assert "flowdash-tile-floating" in tile.css_classes
         assert tile.chrome and tile.inspectable
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         editor.settings.tile_titles = True
         assert not tile.titled
@@ -307,44 +308,44 @@ class TestTileFrame:
 
     def test_floating_notes_keep_room_above_the_view(self):
         tile = Tile(pn.pane.Markdown("rows"), title="Rows", label="Rows")
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body_margin == [0, 8, 8, 8]
+        assert tile.body_margin == [0, 12, 12, 12]
 
         tile.set_style(framed=True, titled=False)
         tile.set_chrome(False)
-        assert tile.body_margin == [50, 8, 8, 8]
+        assert tile.body_margin == [50, 12, 12, 12]
 
         tile.set_filters()
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_floating_notes_sit_beside_the_views_own_heading(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(heading, pn.pane.Markdown("chart")), title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_chrome(False)
-        assert tile.body_margin == [26, 8, 8, 8]
+        assert tile.body_margin == [30, 12, 12, 12]
 
         tile.set_style(framed=True, titled=True)
-        assert tile.body_margin == [0, 8, 8, 8]
+        assert tile.body_margin == [0, 12, 12, 12]
 
     def test_a_view_without_a_heading_at_its_top_keeps_room_above_it(self):
         heading = pmui.Typography("Mix", css_classes=[VIEW_HEADING_CLASS])
         tile = Tile(pn.Column(pn.pane.Markdown("rows"), heading), title="Rows", label="Rows")
         tile.set_filters(hint="Not filtered by State")
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
         tile.set_view(pmui.Column(pn.Column(heading), pn.pane.Markdown("rows")))
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
         tile.set_view(pn.pane.Markdown("rows"))
-        assert tile.body_margin == [32, 8, 8, 8]
+        assert tile.body_margin == [32, 12, 12, 12]
 
     def test_a_gated_view_is_headed_by_the_heading_of_the_view_it_waits_to_show(self):
         heading = pn.Column(pn.pane.Markdown("Mix"), css_classes=[VIEW_HEADING_CLASS])
@@ -352,13 +353,13 @@ class TestTileFrame:
         gated = pn.Column(WaitingPlaceholder(), pn.Column(view, visible=False))
         tile = Tile(gated, title="Mix", label="Mix")
         tile.set_filters(chips=[("f", "Country")])
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_a_compact_tile_lets_its_notes_float_over_it(self):
         tile = Tile(pn.pane.Markdown("12"), title="KPI", label="KPI", compact=True)
         tile.set_filters(hint="Not filtered by State")
         assert bool(tile.notes)
-        assert tile.body_margin == [8, 8, 8, 8]
+        assert tile.body_margin == [12, 12, 12, 12]
 
     def test_actions_have_accessible_names(self, editor):
         editor.add_component("Test/source")
@@ -451,7 +452,7 @@ class TestTileFrame:
         editor.add_component("Test/bounded")
         (tile,) = _view_tiles(editor).values()
 
-        assert (tile.min_width, tile.max_width) == (240, 800)
+        assert (tile.min_width, tile.max_width) == (240 + TILE_GUTTER, 800 + TILE_GUTTER)
 
 
 class TestShowInEditor:

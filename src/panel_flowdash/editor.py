@@ -3866,18 +3866,15 @@ class FlowDash(Viewer):
     def _grid_view(self, item: dict, view: Viewable) -> Viewable:
         """Return the tile's view in a frame with a title bar and its actions.
 
-        A tile with width bounds carries them on the frame, since TileGrid reads
-        a tile's ``min_width`` and ``max_width`` to bound resizing and
-        responsive widths. A placeholder has neither, even if its component is
-        offered.
+        A tile with width bounds carries them on the frame, gutter included, since
+        TileGrid reads a tile's ``min_width`` and ``max_width`` to bound resizing
+        and responsive widths (see
+        :func:`~panel_flowdash.ui.tile_layout.grid_width_bounds`). A placeholder
+        has neither, even if its component is offered.
         """
         instance_id = item["instance_id"]
         spec = self._tile_spec(item)
-        bounds = {
-            f"{key}_width": size["width"]
-            for key, size in (("min", spec and spec.min_size), ("max", spec and spec.max_size))
-            if size and "width" in size
-        }
+        bounds = tile_layout.grid_width_bounds(spec and spec.min_size, spec and spec.max_size)
         tile = self._inspect_tiles.get(instance_id)
         if (
             tile is not None
@@ -5109,7 +5106,7 @@ class FlowDash(Viewer):
                 min_height=320,
                 show_breakpoint_toolbar=False,
                 sizing_mode="stretch_both",
-                stylesheets=[GRID_EDIT_CSS, GRID_DRAG_CSS],
+                stylesheets=[tile_layout.GRID_GUTTER_CSS, GRID_EDIT_CSS, GRID_DRAG_CSS],
                 css_classes=[self._grid_class],
             )
             self._tile__grid.param.watch(self._on_tile_layout, "layout")
