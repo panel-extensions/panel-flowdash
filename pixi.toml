@@ -134,6 +134,17 @@ _install-ui = 'playwright install chromium'
 cmd = 'pytest tests/ui --ui --browser chromium -n logical --dist loadgroup --reruns 2 --reruns-delay 2 -rR --durations=30'
 depends-on = ["_install-ui"]
 
+# Screenshots of the main pages against the Linux baselines in tests/ui/visual/.
+[feature.test-ui.tasks.test-visual]
+cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --browser chromium -n 4'
+depends-on = ["_install-ui"]
+description = "Compare the main pages with their screenshot baselines (Linux only)"
+
+[feature.test-ui.tasks.update-visual]
+cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --update-visual --browser chromium -n 4'
+depends-on = ["_install-ui"]
+description = "Write the main pages' screenshot baselines (run on Linux)"
+
 [feature.docs.dependencies]
 zensical = "*"
 mkdocstrings-python = "*"

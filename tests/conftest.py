@@ -15,6 +15,11 @@ optional_markers = {
         "marker-descr": "UI test marker",
         "skip-reason": "Test only runs with the --ui option.",
     },
+    "visual": {
+        "help": "Runs the screenshot tests of the main pages (tests/ui/test_ui_visual.py)",
+        "marker-descr": "Screenshot test marker",
+        "skip-reason": "Test only runs with the --visual option.",
+    },
 }
 
 
@@ -54,6 +59,12 @@ def pytest_addoption(parser):
     """Add extra command line options."""
     for marker, info in optional_markers.items():
         parser.addoption(f"--{marker}", action="store_true", default=False, help=info["help"])
+    parser.addoption(
+        "--update-visual",
+        action="store_true",
+        default=False,
+        help="Write the screenshot tests' baselines instead of comparing with them.",
+    )
     parser.addoption("--repeat", action="store", help="Number of times to repeat each test")
     parser.addoption(
         "--shard",
