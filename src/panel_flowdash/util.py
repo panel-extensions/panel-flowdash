@@ -397,15 +397,15 @@ class _SteppedParamMethod(pn.pane.ParamMethod):
         run: Callable[[], Callable[[], AbstractContextManager]] | None = None,
         **params,
     ):
-        self._run = run
+        self._step_factory = run
         super().__init__(object, **params)
 
     def clone(self, object=None, **params):
-        return super().clone(object, run=self._run, **params)
+        return super().clone(object, run=self._step_factory, **params)
 
     def eval(self, ref):
         result = super().eval(ref)
-        return result if self._run is None else _stepped_result(result, self._run())
+        return result if self._step_factory is None else _stepped_result(result, self._step_factory())
 
 
 def panel_viewer(
