@@ -19,59 +19,6 @@ from panel_flowdash.ui.tile import resolve_framed
 
 GRID_COLUMNS = 12
 
-# TileGrid keeps a fixed 10 px margin around every tile (its widths are
-# `calc(X% - 20px)`), which puts 20 px between tiles and 10 px at the edge.
-# Each tile reaches half the difference past its item, so the gutter must be
-# even and at most 20 px until panel-tiles has a gap of its own.
-_GRID_MARGIN = 10
-assert TILE_GUTTER % 2 == 0 and TILE_GUTTER <= 2 * _GRID_MARGIN
-_REACH = (2 * _GRID_MARGIN - TILE_GUTTER) // 2
-
-# Applied to the tile grid: each tile reaches into TileGrid's margin so neighbours
-# are TILE_GUTTER apart, and the grid's transparent border, which TileGrid lays
-# its tiles out inside, makes up the same gutter at its edge.
-GRID_GUTTER_CSS = f"""
-:host {{
-  /* How far a tile reaches past its grid item on each side. */
-  --fd-tile-reach: {_REACH}px;
-}}
-.muuri-grid {{
-  border: {TILE_GUTTER - _GRID_MARGIN + _REACH}px solid transparent;
-  box-sizing: border-box;
-}}
-.muuri-grid-item {{
-  overflow: visible;
-}}
-/* While the tiles are arranged TileGrid draws a card on each grid item; it is
-   drawn as far as the tile reaches instead, so the tile sits inside it. */
-.muuri-grid:not(.muuri-no-card) .muuri-grid-item {{
-  background: none;
-  box-shadow: none;
-}}
-.muuri-grid:not(.muuri-no-card) .muuri-grid-item::before {{
-  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, white));
-  background-image: var(--tile-overlay, none);
-  border-radius: inherit;
-  box-shadow: var(
-    --tile-shadow,
-    color-mix(in srgb, var(--panel-shadow-color, black) 30%, transparent) 0px 1px 2px 0px,
-    color-mix(in srgb, var(--panel-shadow-color, black) 15%, transparent) 0px 1px 3px 1px
-  );
-  content: "";
-  inset: -{_REACH}px;
-  pointer-events: none;
-  position: absolute;
-  z-index: -1;
-}}
-.muuri-grid-item > div:not(.muuri-handle) > * {{
-  height: calc(100% + {2 * _REACH}px) !important;
-  margin: -{_REACH}px !important;
-  max-height: none !important;
-  max-width: none !important;
-  width: calc(100% + {2 * _REACH}px) !important;
-}}
-"""
-
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.
 _ROLE_NAMES = {"source": "data source", "transform": "transform"}
@@ -227,14 +174,18 @@ def row_layout(editor) -> list[list[dict]]:
     """Return the entries of the tiles shown on the grid, by the rows the grid packs them in.
 
     A tile stacked below a shorter tile of its row, beside a taller one, has
-    the instance id of that tile under ``"under"``.
+    the instance id of that tile under ``"under"``. A tile the grid sizes to
+    its content has no height (see ``FlowDash._follows_content``).
     """
     entries = _entries(editor)
-    shown = [
-        entries.get(item["instance_id"], {"instance_id": item["instance_id"]})
-        for item in area_items(editor, GRID, entries)
-        if entries.get(item["instance_id"], {}).get("visible") is not False
-    ]
+    shown = []
+    for item in area_items(editor, GRID, entries):
+        entry = entries.get(item["instance_id"], {"instance_id": item["instance_id"]})
+        if entry.get("visible") is False:
+            continue
+        if entry.get("height") is not None and editor._follows_content(item["instance_id"]):
+            entry = {k: v for k, v in entry.items() if k != "height"}
+        shown.append(entry)
     return [
         [
             {**entry, "under": shown[under]["instance_id"]} if under is not None else dict(entry)

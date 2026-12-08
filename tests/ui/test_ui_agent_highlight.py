@@ -133,19 +133,11 @@ _RING_AND_EDGE = """
 (el) => {
   const item = el.closest('.muuri-grid-item');
   const ring = getComputedStyle(item, '::after');
-  // While arranging, the card is drawn by the item's ::before, as far as the tile reaches.
-  const before = getComputedStyle(item, '::before');
-  const card = before.content !== 'none' && before.boxShadow !== 'none';
+  const card = getComputedStyle(item).boxShadow !== 'none';
+  const edge = card ? item : el;
   const b = item.getBoundingClientRect();
+  const e = edge.getBoundingClientRect();
   const px = (v) => parseFloat(v);
-  const e = card
-    ? {
-        x: b.x + px(before.left),
-        y: b.y + px(before.top),
-        width: b.width - px(before.left) - px(before.right),
-        height: b.height - px(before.top) - px(before.bottom),
-      }
-    : el.getBoundingClientRect();
   return {
     framed: el.classList.contains('flowdash-tile-framed'),
     card,
@@ -158,7 +150,7 @@ _RING_AND_EDGE = """
     ringRadius: ring.borderTopLeftRadius,
     ringWidth: ring.borderTopWidth,
     edge: [e.x, e.y, e.width, e.height],
-    edgeRadius: (card ? before : getComputedStyle(el)).borderTopLeftRadius,
+    edgeRadius: getComputedStyle(edge).borderTopLeftRadius,
   };
 }
 """

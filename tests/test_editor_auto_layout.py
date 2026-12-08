@@ -3,6 +3,7 @@
 import itertools
 import os
 
+import panel as pn
 import pytest
 import yaml
 
@@ -32,6 +33,11 @@ def pick(config):
     return "pick"
 
 
+def _stretched(text):
+    """A view that takes its height from its tile, as charts and tables do."""
+    return pn.widgets.TextAreaInput(value=text, sizing_mode="stretch_both", min_height=100)
+
+
 @register(
     page=False,
     component=True,
@@ -52,7 +58,7 @@ def headline(config):
     default_size={"width": 560, "height": 320},
 )
 def chart(config):
-    return "chart"
+    return _stretched("chart")
 
 
 @register(
@@ -64,7 +70,7 @@ def chart(config):
     default_size={"width": 560, "height": 360},
 )
 def table(config):
-    return "table"
+    return _stretched("table")
 
 
 @register(

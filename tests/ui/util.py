@@ -169,7 +169,10 @@ _DRAWN_SIZES = """() => {
 
 
 def tile_sizes_match(page, editor):
-    """Whether every tile is drawn at the width and height its layout entry gives it."""
+    """Whether every tile is drawn at the width and height its layout entry gives it.
+
+    A tile the grid sizes to its content (its height is None) is only checked for its width.
+    """
     keys = {
         next(c for c in tile.css_classes if c.startswith("flowdash-tile-key-")): iid
         for iid, tile in editor._inspect_tiles.items()
@@ -190,7 +193,10 @@ def tile_sizes_match(page, editor):
         return False
     return all(
         abs(drawn[k][0] - entries[keys[k]]["width"]) < 0.01
-        and abs(drawn[k][1] - entries[keys[k]]["height"]) < 0.5
+        and (
+            entries[keys[k]]["height"] is None
+            or abs(drawn[k][1] - entries[keys[k]]["height"]) < 0.5
+        )
         for k in shown
     )
 

@@ -25,18 +25,18 @@ from panel_flowdash.ui.tile_layout import (
     page=False, component=True, title="Map", min_size={"height": 200}, max_size={"height": 600}
 )
 class MapView(Viewer):
-    """A view with height bounds."""
+    """A view with height bounds that fills its tile."""
 
     def __panel__(self):
-        return pn.pane.Markdown("map")
+        return pn.pane.Markdown("map", sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, title="Chart")
 class ChartView(Viewer):
-    """A plain view."""
+    """A plain view that fills its tile, as a chart does."""
 
     def __panel__(self):
-        return pn.pane.Markdown("chart")
+        return pn.pane.Markdown("chart", sizing_mode="stretch_both")
 
 
 @register(page=False, component=True, sidebar=True, title="State Filter")

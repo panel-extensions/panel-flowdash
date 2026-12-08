@@ -24,7 +24,7 @@ pytestmark = pytest.mark.ui
     max_size={"width": 960, "height": 400},
 )
 def sized_tile(config):
-    return pn.pane.Markdown("sized tile")
+    return pn.pane.Markdown("sized tile", sizing_mode="stretch_both")
 
 
 def _tile_sizes(page):

@@ -527,12 +527,18 @@ class DashboardOps:
             return None
         entry = tile_layout.tile_entry(self.editor, instance_id)
         height = entry.get("height")
+        if self.editor._follows_content(instance_id):
+            shown = None
+        elif height is not None:
+            shown = height
+        else:
+            shown = self._shown_height(instance_id)
         return TilePlacement(
             area=area,
             visible=entry.get("visible") is not False,
             width=entry.get("width"),
             height=height,
-            shown_height=height if height is not None else self._shown_height(instance_id),
+            shown_height=shown,
         )
 
     def area_nodes(self, area: str) -> list[str]:

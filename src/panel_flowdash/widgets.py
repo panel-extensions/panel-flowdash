@@ -1110,8 +1110,9 @@ class KPI(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
+        # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
         self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_both", margin=0
+            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_width", margin=0
         )
 
     def _color(self, value) -> str | None:
@@ -1160,6 +1161,9 @@ class KPI(Viewer):
         caption = html.escape(self.caption)
         if delta or caption:
             delta = f'<div class="fd-kpi-delta">{delta}{" " if delta and caption else ""}{caption}</div>'
+        else:
+            # Its tile is sized to the KPI, so an empty line keeps it level with KPIs that compare.
+            delta = '<div class="fd-kpi-delta" aria-hidden="true">&nbsp;</div>'
         return f'<div class="fd-kpi">{label}{number}{delta}</div>'
 
     @param.depends(

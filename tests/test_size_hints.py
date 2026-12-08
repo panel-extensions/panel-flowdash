@@ -29,7 +29,8 @@ class Sized(Viewer):
         return self.value * 2
 
     def __panel__(self):
-        return pn.pane.Markdown("sized")
+        # Stretches to its tile, so the grid shows the tile at its stored or default height.
+        return pn.widgets.TextAreaInput(value="sized", sizing_mode="stretch_both", min_height=100)
 
 
 @register(page=False, component=True, title="Plain")
@@ -128,9 +129,10 @@ class TestBounds:
             reference_width=1200,
         )
 
+        # The plain text tile follows its content whatever height it is given.
         assert editor._tile_grid.layout == [
             {"index": 0, "width": 20.0, "height": 500, "visible": True},
-            {"index": 1, "width": 10, "height": 1000, "visible": True},
+            {"index": 1, "width": 10, "height": None, "visible": True},
         ]
 
     def test_stored_layout_is_kept_within_bounds_on_load(self):

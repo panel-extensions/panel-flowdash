@@ -382,3 +382,80 @@ def test_overview_views_sit_on_the_tile_surface_in_dark_mode(page, serve_example
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
     expect(page.locator(".vega-embed").filter(visible=True).first).to_be_visible(timeout=15000)
     assert page.evaluate(_OPAQUE_IN_TILES) == []
+
+
+# The KPI tiles: each tile's box and the bottom of the KPI it shows.
+_KPI_HEIGHTS = """() => {
+  const roots = [document]
+  for (let i = 0; i < roots.length; i++) {
+    for (const el of roots[i].querySelectorAll("*")) {
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
+  const inside = (root) => {
+    const found = []
+    const walk = (node) => {
+      for (const el of node.querySelectorAll("*")) {
+        found.push(el)
+        if (el.shadowRoot) walk(el.shadowRoot)
+      }
+    }
+    walk(root.shadowRoot || root)
+    return found
+  }
+  return roots.flatMap((r) => [...r.querySelectorAll(".flowdash-tile")])
+    .filter((tile) => tile.getBoundingClientRect().width > 0)
+    .map((tile) => [tile, inside(tile).find((el) => el.classList.contains("fd-kpi"))])
+    .filter(([, kpi]) => kpi)
+    .map(([tile, kpi]) => {
+      const box = tile.getBoundingClientRect()
+      return {top: box.top, height: box.height, content: kpi.getBoundingClientRect().bottom - box.top}
+    })
+}"""
+
+
+_MEASURE_SLACK = 20
+
+
+def _settled_kpis(page):
+    def four_level():
+        kpis = page.evaluate(_KPI_HEIGHTS)
+        return len(kpis) == 4 and all(k["content"] > 40 for k in kpis)
+
+    wait_until(four_level, page)
+    return page.evaluate(_KPI_HEIGHTS)
+
+
+@pytest.mark.parametrize("width", [390, 1024, 1440, 1920])
+def test_overview_kpis_are_sized_to_their_content_and_line_up(page, serve_example, width):
+    page.set_viewport_size({"width": width, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    kpis = _settled_kpis(page)
+
+    # The stored 130 px (120 px in the 768 px band) no longer sets their height.
+    rows: dict[int, set] = {}
+    for kpi in kpis:
+        rows.setdefault(round(kpi["top"]), set()).add(round(kpi["height"]))
+    assert all(len(heights) == 1 for heights in rows.values()), rows
+    # The tile's padding and frame below the KPI, and the room panel-tiles 0.7.0 adds to a
+    # measured height (see the xfail below).
+    assert all(k["height"] <= k["content"] + TILE_GUTTER + 1 + _MEASURE_SLACK + 1 for k in kpis)
+    assert page.evaluate("document.documentElement.scrollWidth") <= width
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="panel-tiles 0.7.0 adds 20 px to every measured content height, whatever the gap",
+)
+@pytest.mark.parametrize("width", [390, 1440])
+def test_overview_kpi_tiles_are_no_taller_than_their_content_and_padding(
+    page, serve_example, width
+):
+    page.set_viewport_size({"width": width, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    kpis = _settled_kpis(page)
+
+    # The tile's padding below the KPI and its 1 px frame.
+    assert all(k["height"] <= k["content"] + TILE_GUTTER + 1 + 1 for k in kpis), kpis
