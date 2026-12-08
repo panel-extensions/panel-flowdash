@@ -167,12 +167,15 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     step = 0.025
     moved = []
 
+    resolution = time.get_clock_info("monotonic").resolution
+
     def move(i):
         # Windows fires timers up to a clock tick early, so each step waits out
-        # what is left of its interval. Each is timed from the one before, so a
-        # busy event loop stretches the drag rather than bunching its steps.
+        # what is left of its interval, padded by a tick so a wait shorter than
+        # one is not due at once and spins. Each is timed from the one before,
+        # so a busy event loop stretches the drag rather than bunching its steps.
         if moved and (left := moved[-1] + step - time.monotonic()) > 0:
-            doc.add_timeout_callback(partial(move, i), left * 1000)
+            doc.add_timeout_callback(partial(move, i), (left + resolution) * 1000)
             return
         slider.value = values[i]
         moved.append(time.monotonic())
@@ -197,10 +200,11 @@ def test_a_burst_of_changes_sends_few_card_updates(page):
     # first render started brings another one.
     assert len(renders) >= 1 + (calls[-1] > renders[0]), timing
     # Each later render answers a call made after the one before it, at least a
-    # delay later, so there is at most one per delay of calls, plus one.
+    # delay later, so there is at most one per delay of calls, plus one, and one
+    # more for timers firing a clock tick early on Windows.
     assert len(renders) <= span / delay + 2, timing
-    # In a drag of several delays the first render starts before it ends.
-    if span > 3 * delay:
-        assert renders[0] < calls[-1], timing
+    # The paced drag spans several delays, so the first render starts before it ends.
+    assert span > 3 * delay, timing
+    assert renders[0] < calls[-1], timing
     assert 1 <= len(updates) <= len(renders)
     assert "1 row, 4 columns" in pane.object and "2.3" not in pane.object

@@ -383,7 +383,7 @@ def test_overview_views_sit_on_the_tile_surface_in_dark_mode(page, serve_example
     serve_example("energy-overview", dark=True)
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
     expect(page.locator(".vega-embed").filter(visible=True).first).to_be_visible(timeout=15000)
-    expect(page.locator(".pnx-tabulator").filter(visible=True).first).to_be_visible()
+    expect(page.locator(".pnx-tabulator").filter(visible=True).first).to_be_visible(timeout=15000)
     # Until the table's own theme stylesheet loads, Tabulator's base one paints it opaque.
     wait_for_stylesheets(page)
     assert page.evaluate(_OPAQUE_IN_TILES) == []
