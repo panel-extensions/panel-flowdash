@@ -405,7 +405,9 @@ class _SteppedParamMethod(pn.pane.ParamMethod):
 
     def eval(self, ref):
         result = super().eval(ref)
-        return result if self._step_factory is None else _stepped_result(result, self._step_factory())
+        return (
+            result if self._step_factory is None else _stepped_result(result, self._step_factory())
+        )
 
 
 def panel_viewer(
