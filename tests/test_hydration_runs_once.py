@@ -1,5 +1,8 @@
 """Loading a dashboard runs each component once with all of its inputs, not once per edge."""
 
+import asyncio
+import threading
+
 import panel as pn
 import param
 
@@ -47,11 +50,13 @@ class Show(pn.viewable.Viewer):
 
     def __init__(self, **params):
         self.runs = []
+        self.threads = []
         super().__init__(**params)
 
     @param.depends("x", watch=True)
     def _run(self):
         self.runs.append(self.x)
+        self.threads.append(threading.get_ident())
 
     def __panel__(self):
         return pn.pane.Markdown(pn.bind(str, self.param.x))
@@ -169,4 +174,35 @@ def test_a_saved_edge_is_checked_against_its_source_with_the_inputs_wired_before
 
     assert editor._unresolved_edges == []
     assert editor._component_instances["show"].runs == [3]
+    editor.dispose()
+
+
+def test_a_held_load_runs_each_component_once_off_the_event_loop():
+    editor = _editor()
+    with editor.holding_inputs():
+        editor.load_model(_model())
+    show = editor._component_instances["show"]
+    assert editor._component_instances["sum"].runs == [] and show.runs == []
+
+    asyncio.run(editor.settle_held_inputs())
+
+    assert editor._component_instances["sum"].runs == [(1, 1)]
+    assert show.runs == [2]
+    assert show.threads and threading.get_ident() not in show.threads
+    # Inputs set afterwards reach the components at once again.
+    editor._component_instances["x"].value = 5
+    assert show.runs[-1] == 6
+    editor.dispose()
+
+
+def test_dropping_held_inputs_runs_nothing_more():
+    editor = _editor()
+    with editor.holding_inputs():
+        editor.load_model(_model())
+    editor.drop_held_inputs()
+
+    assert editor._component_instances["show"].runs == []
+    # Only what changes afterwards reaches them: the sum never received its other input.
+    editor._component_instances["x"].value = 5
+    assert editor._component_instances["show"].runs == [5]
     editor.dispose()

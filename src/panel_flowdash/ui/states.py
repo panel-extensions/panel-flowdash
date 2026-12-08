@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import difflib
 import html
+import logging
 import threading
 import typing as t
 from collections import deque
@@ -18,6 +19,8 @@ from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
+
+logger = logging.getLogger(__name__)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -494,6 +497,30 @@ def is_view_loading(view: Viewable) -> bool:
     return VIEW_LOADING_CLASS in getattr(view, "css_classes", ())
 
 
+#: The CSS class of what a tile or report block shows when its view failed to render.
+VIEW_FAILED_CLASS = "fd-view-failed"
+
+
+def view_failed() -> Viewable:
+    """Return what a tile or report block shows in place of a view that failed to render."""
+    return text_typography(
+        "This view could not be shown.",
+        variant="body2",
+        margin=m(4),
+        sx={"color": "text.secondary"},
+        css_classes=[VIEW_FAILED_CLASS],
+    )
+
+
+def swap_in(place: t.Callable[[Viewable], None], view: Viewable, what: str):
+    """Place *view* with *place*, or a failure note when rendering it raises."""
+    try:
+        place(view)
+    except Exception:
+        logger.exception("Failed to render the view of %s", what)
+        place(view_failed())
+
+
 def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
     """Run *swaps*, which replace placeholders with their views, one per tick of the session.
 
@@ -501,18 +528,26 @@ def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
     soon as it is rendered, rather than all of them once the slowest is, and
     a click in between is handled in between. A swap returns whether it
     rendered anything; one that did not, as its placeholder was replaced
-    meanwhile, takes no tick of its own. Outside a served session they all
-    run at once.
+    meanwhile, takes no tick of its own. One that raises is logged and the
+    rest still run. Outside a served session they all run at once.
     """
     pending = deque(swaps)
     doc = pn.state.curdoc
+
+    def run(swap) -> bool:
+        try:
+            return swap()
+        except Exception:
+            logger.exception("Failed to replace a loading placeholder")
+            return True
+
     if doc is None or doc.session_context is None:
         for swap in pending:
-            swap()
+            run(swap)
         return
 
     def run_next():
-        while pending and not pending.popleft()():
+        while pending and not run(pending.popleft()):
             pass
         if pending:
             doc.add_next_tick_callback(run_next)

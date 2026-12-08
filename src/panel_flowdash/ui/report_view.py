@@ -67,7 +67,7 @@ from panel_flowdash.ui.report_editing import (
     InsertBar,
     TextBlockEditor,
 )
-from panel_flowdash.ui.states import render_in_turn, view_loading
+from panel_flowdash.ui.states import render_in_turn, swap_in, view_loading
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, notice_sx, px
 
@@ -1232,10 +1232,13 @@ class ReportView(Viewer):
         view, placeholder = column.objects[0], view_loading()
         column.objects = [placeholder]
 
+        def place(shown: Viewable):
+            column.objects = [shown]
+
         def swap() -> bool:
             if not column.objects or column.objects[0] is not placeholder:
                 return False
-            column.objects = [view]
+            swap_in(place, view, "a report block")
             return True
 
         self._swaps.append(swap)
