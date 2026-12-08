@@ -236,7 +236,9 @@ jobs:
     # The screenshot baselines are Linux Chromium screenshots, so this runs on Linux only.
     name: ui:visual
     needs: [pre_commit, setup, pixi_lock]
-    runs-on: ubuntu-latest
+    # Pinned: a new runner image renders fonts differently, so moving it means
+    # regenerating the baselines in tests/ui/visual/.
+    runs-on: ubuntu-24.04
     if: needs.setup.outputs.code_change == 'true'
     timeout-minutes: 20
     steps:

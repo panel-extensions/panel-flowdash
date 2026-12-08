@@ -85,6 +85,7 @@ def _found(text, path="ui/example.py"):
         "ICON = \"url(data:image/svg+xml;utf8,<svg style='font-size: 10px'></svg>)\"",
         '_UNITS = {"s": 1, "m": 60, "h": 3600}',
         'sx = {"p": px(3)}',
+        'CSS = ":host { font-size: var(--fd-text-sm, 0.8125rem); padding: var(--fd-space-3, 12px); }"',
     ],
 )
 def test_values_on_the_scales_and_outside_code_pass(text):
@@ -108,6 +109,14 @@ def test_values_on_the_scales_and_outside_code_pass(text):
         ("NARROW_BREAKPOINT = 1024", ("breakpoint", "NARROW_BREAKPOINT = 1024")),
         ('styles = {"max-width": "820px"}', ("page-width", "max-width: 820px")),
         ("pn.Column(max_width=800)", ("page-width", "max_width=800")),
+        (
+            'CSS = ":host { font-size: var(--fd-text-sm, 13px); }"',
+            ("font-size", "font-size: var(--fd-text-sm, 13px)"),
+        ),
+        (
+            'CSS = ":host { padding: var(--fd-space-3, 12px) var(--fd-space-2, 7px); }"',
+            ("spacing", "padding: var(--fd-space-3, 12px) var(--fd-space-2, 7px)"),
+        ),
     ],
 )
 def test_values_off_the_scales_are_found(text, finding):
@@ -117,3 +126,21 @@ def test_values_off_the_scales_are_found(text, finding):
 def test_javascript_comments_are_skipped():
     text = "/* padding: 7px */\nconst a = 1 // gap: 6px\nconst url = 'https://x/y'; const s = {gap: 5}"
     assert _found(text, "ui/example.jsx") == [("spacing", "gap: 5")]
+
+
+def test_bare_numbers_in_a_react_style_are_px():
+    text = (
+        "const a = <div style={{gap: 6, padding: 3, borderRadius: 2}} />\n"
+        "const b = <div style={{gap: 8, padding: 4, borderRadius: 4}} />\n"
+        "const c = <Box sx={{gap: 1.5, p: 2, borderRadius: 1}} />"
+    )
+    assert sorted(_found(text, "ui/example.jsx")) == [
+        ("radius", "borderRadius: 2"),
+        ("spacing", "gap: 6"),
+        ("spacing", "padding: 3"),
+    ]
+
+
+def test_a_finding_names_its_category_once():
+    (finding,) = scan_text('CSS = ":host { font-size: 18px; }"', "ui/example.py")
+    assert str(finding) == "ui/example.py:1: [font-size] font-size: 18px"

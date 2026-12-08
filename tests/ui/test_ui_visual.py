@@ -17,7 +17,6 @@ import io
 import os
 import re
 import sys
-import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlparse
@@ -33,12 +32,11 @@ yaml = pytest.importorskip("yaml")
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import MemoryAssetStore, auth
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND
-from panel_flowdash.auth import resolve_identity
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui import home, launcher
@@ -52,6 +50,10 @@ SECTIONS = {"_energy", "Sources", "Controls", "Transforms", "Views", "Explore"}
 BASELINES = Path(__file__).parent / "visual"
 OUTPUT = Path("ui_screenshots") / "visual"
 LOAD_TIMEOUT = 45000
+#: The pages show the user's name and the project file's path, so every run uses
+#: the ones the baselines were taken with: a CI runner's account and /tmp.
+USER = "runner"
+PROJECT_DIR = Path("/tmp/flowdash-visual")
 
 #: Window sizes: a laptop, and a phone in portrait.
 SIZES = {1440: {"width": 1440, "height": 900}, 390: {"width": 390, "height": 844}}
@@ -88,17 +90,17 @@ def _write(path, text):
 
 
 def _project_dir():
-    """The example's project file without its model settings and assistant groups, with the test's user as admin.
+    """The example's project file without its model settings and assistant groups, with USER as admin.
 
     Admin shows the file's path, so it sits at the same path in every run:
     every test writes the same files there.
     """
-    directory = Path(tempfile.gettempdir()) / "flowdash-visual"
+    directory = PROJECT_DIR
     directory.mkdir(exist_ok=True)
     config = yaml.safe_load((EXAMPLE / PROJECT_FILE).read_text())
     config.pop("ai", None)
     config.pop("permissions", None)
-    config.setdefault("general", {})["admins"] = [resolve_identity().user]
+    config.setdefault("general", {})["admins"] = [USER]
     _write(directory / PROJECT_FILE, yaml.safe_dump(config))
     _write(directory / "logo.svg", (EXAMPLE / "logo.svg").read_text())
     return directory
@@ -109,6 +111,7 @@ def serve(page, tmp_path, monkeypatch):
     """Serve the example's app at a window *width* in a colour *scheme*; return its base URL."""
     monkeypatch.setenv("ENERGY_DB", str(tmp_path / "dashboards.db"))
     monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
+    monkeypatch.setattr(auth, "_system_user", lambda: USER)
     # "2 hours ago" whenever the page is shown, instead of "just now" turning into "1 minute ago".
     still = lambda when, now=None: None if when is None else "2 hours ago"
     monkeypatch.setattr(launcher, "relative_time", still)
@@ -119,10 +122,9 @@ def serve(page, tmp_path, monkeypatch):
     project = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(project)
     project.store.close()
-    user = resolve_identity().user
     store = MemoryAssetStore()
-    project.seed_dashboards(store, user)
-    store.create_asset(user, "Renewables share", kind=CHAT_KIND)
+    project.seed_dashboards(store, USER)
+    store.create_asset(USER, "Renewables share", kind=CHAT_KIND)
 
     def serve(width, scheme):
         routes = FlowDashApp.build_routes(
@@ -210,16 +212,17 @@ PAGES = {
 }
 
 
-def _screenshot(page, width, mask) -> "Image.Image":
-    """Return the window's screenshot once it stops changing, scaled for the baseline."""
+def _screenshot(page, width, mask) -> tuple["Image.Image", bool]:
+    """Return the window's screenshot, scaled for the baseline, and whether it stopped changing."""
     page.evaluate("document.fonts.ready.then(() => true)")
-    previous, shot = None, None
+    previous, shot, settled = None, None, False
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
         shot = page.screenshot(
             animations="disabled", caret="hide", scale="css", mask=mask, mask_color="#808080"
         )
         if shot == previous:
+            settled = True
             break
         previous = shot
         page.wait_for_timeout(300)
@@ -227,7 +230,7 @@ def _screenshot(page, width, mask) -> "Image.Image":
     if SCALE[width] != 1:
         size = (round(image.width * SCALE[width]), round(image.height * SCALE[width]))
         image = image.resize(size, Image.Resampling.LANCZOS)
-    return image
+    return image, settled
 
 
 def _difference(actual, baseline):
@@ -275,10 +278,10 @@ def test_main_pages_look_as_before(page, serve, request, width, scheme):
     for page_name, show in PAGES.items():
         show(page, base)
         name = f"{page_name}-{scheme}-{width}"
-        image = _screenshot(page, width, _masks(page, page_name))
+        image, settled = _screenshot(page, width, _masks(page, page_name))
         if on_linux:
             if failure := _check(request, name, image):
-                failures.append(failure)
+                failures.append(failure + ("" if settled else " (page never settled)"))
         else:
             _save(image, OUTPUT / f"{name}.png")
     if not on_linux:

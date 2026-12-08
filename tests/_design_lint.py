@@ -29,7 +29,7 @@ _SKIP_FILES = {"ui/tokens.py"}
 
 SPACE_PX = set(SPACE)
 # Bare numbers in MUI ``sx`` are theme spacing units; in a React ``style`` they
-# are px. A line can be either, so a bare number passes if it fits one of them.
+# are px. Outside a JSX ``style={{...}}`` line a bare number passes if it fits either.
 SPACE_NUMBERS = SPACE_PX | {px / MUI_SPACING_UNIT for px in SPACE}
 RADIUS_PX = set(RADIUS.values()) | {0}
 # Numeric ``sx`` radii multiply the theme's shape: sm, md and lg.
@@ -82,6 +82,9 @@ _LENGTH = re.compile(r"(?<![\w#.-])(-?\d*\.?\d+)(px|rem|em|%)?(?![\w.%-])")
 # A data URI runs to the end of its url() or string; inline SVG has spaces and quotes.
 _DATA_URI = re.compile(r"data:[\w/+.-]+[;,][^)\"`\n]*")
 _VAR_NAME = re.compile(r"--[\w-]+")
+_VAR_FALLBACK = re.compile(r"var\(\s*--[\w-]+\s*,\s*(?P<fallback>[^()]+?)\s*\)")
+# A CSS value from where it starts to the end of its declaration.
+_CSS_VALUE = re.compile(r"[^;\"'`\n{}]*")
 _JS_BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.S)
 _JS_LINE_COMMENT = re.compile(r"(?:^|(?<=\s))//.*$", re.M)
 
@@ -96,7 +99,7 @@ class Finding:
     declaration: str
 
     def __str__(self) -> str:
-        return f"{self.path}:{self.line}: {self.category}: {self.declaration}"
+        return f"{self.path}:{self.line}: [{self.category}] {self.declaration}"
 
 
 def _blank(text: str, start: int, end: int) -> str:
@@ -150,7 +153,12 @@ def _lengths(value: str):
         yield float(number), unit
 
 
-def _on_scale(category: str, value: str, bare: bool) -> bool:
+def _on_scale(category: str, value: str, bare: bool, px_only: bool = False) -> bool:
+    """Whether every length in *value* is on *category*'s scale.
+
+    *bare* says *value* is a single unquoted number, which MUI reads as theme
+    units; with *px_only* such a number is px, as in a React ``style``.
+    """
     value = value.strip()
     if category == "font-size":
         for number, unit in _lengths(value):
@@ -170,7 +178,9 @@ def _on_scale(category: str, value: str, bare: bool) -> bool:
                 continue
             if unit == "px" and number in RADIUS_PX:
                 continue
-            if not unit and number in (RADIUS_NUMBERS if bare else {0}):
+            if not unit and number in (
+                (RADIUS_PX if px_only else RADIUS_NUMBERS) if bare else {0}
+            ):
                 continue
             return False
         return True
@@ -184,7 +194,7 @@ def _on_scale(category: str, value: str, bare: bool) -> bool:
                 continue
             if unit == "rem" and number * 16 in SPACE_PX:
                 continue
-            if not unit and number in (SPACE_NUMBERS if bare else {0}):
+            if not unit and number in ((SPACE_PX if px_only else SPACE_NUMBERS) if bare else {0}):
                 continue
             return False
         return True
@@ -208,6 +218,7 @@ def scan_text(text: str, path: str) -> list[Finding]:
     code = _DATA_URI.sub(lambda m: " " * len(m.group()), code)
     findings = []
     for lineno, line in enumerate(code.splitlines(), 1):
+        px_only = not python and "style={{" in line and "sx=" not in line
         for category, pattern in _DECLARATIONS.items():
             for match in pattern.finditer(line):
                 value = match.group("quoted") if match.group("vq") else match.group("bare")
@@ -221,10 +232,19 @@ def scan_text(text: str, path: str) -> list[Finding]:
                     # string or a number of theme units; ``{"m": 60}`` is something else.
                     if not match.group("vq") and not (bare and abs(float(value)) <= 8):
                         continue
+                if not match.group("vq") and value.lstrip().startswith("var("):
+                    # The bare value stops at the comma; check the var() fallbacks.
+                    rest = _CSS_VALUE.match(line, match.start("bare")).group().strip()
+                    if any(
+                        not _on_scale(category, fallback, False)
+                        for fallback in _VAR_FALLBACK.findall(rest)
+                    ):
+                        findings.append(Finding(path, lineno, category, f"{prop}: {rest}"))
+                    continue
                 # A bare value with a call in it is code, e.g. ``px(3)``.
                 if not value or "{" in value or (not match.group("vq") and "(" in value):
                     continue
-                if not _on_scale(category, value, bare):
+                if not _on_scale(category, value, bare, px_only):
                     findings.append(Finding(path, lineno, category, f"{prop}: {value.strip()}"))
         if "@container" not in line:
             for match in _MEDIA.finditer(line):

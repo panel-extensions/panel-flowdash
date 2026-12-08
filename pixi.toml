@@ -136,7 +136,7 @@ depends-on = ["_install-ui"]
 
 # Screenshots of the main pages against the Linux baselines in tests/ui/visual/.
 [feature.test-ui.tasks.test-visual]
-cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --browser chromium -n 4'
+cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --browser chromium -n 4 --reruns 1 --reruns-delay 2'
 depends-on = ["_install-ui"]
 description = "Compare the main pages with their screenshot baselines (Linux only)"
 

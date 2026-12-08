@@ -789,7 +789,11 @@ SPACING = {
     },
 }
 
+# Viewport breakpoints off BREAKPOINTS: none left.
+BREAKPOINT = {}
+
 ALLOWED = {
+    "breakpoint": BREAKPOINT,
     "font-size": FONT_SIZE,
     "page-width": PAGE_WIDTH,
     "radius": RADIUS,
