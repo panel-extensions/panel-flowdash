@@ -23,7 +23,7 @@ def panel(config):
     return "panel tile"
 
 
-def serve_long_report(page, sections=30, width=1440, height=900, scheme="light"):
+def serve_long_report(page, sections=30, width=1600, height=900, scheme="light"):
     """Serve a dashboard with a control and a report of *sections* headed sections in the app shell."""
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": height})

@@ -8,6 +8,7 @@ from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.ui.tokens import BREAKPOINTS
 
 from .test_ui_view_header import COMPONENTS
 from .util import serve_component, stable_box
@@ -85,7 +86,7 @@ def test_separator_and_switcher_arrow_are_centred_on_the_text(
 
     text = _text_middle(switcher)
     assert abs(_box_middle(arrow, page) - text) <= 1
-    if header_layout == "compact" and width < 1280:
+    if header_layout == "compact" and width < BREAKPOINTS["xl"]:
         # Beside the dashboard's actions the crumbs before the switcher give way.
         expect(crumb).to_have_count(0)
         expect(separator).to_have_count(0)

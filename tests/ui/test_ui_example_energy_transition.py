@@ -113,7 +113,7 @@ _KPI_TILES = """() => {
 }"""
 
 
-@pytest.mark.parametrize("width", [390, 768])
+@pytest.mark.parametrize("width", [390, 700, 767, 768, 800, 850, 899, 900])
 def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example, width):
     page.set_viewport_size({"width": width, "height": 844})
     serve_example("energy-overview")
@@ -121,8 +121,14 @@ def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example, width):
     tiles = page.locator(".flowdash-tile").filter(visible=True)
     # Two KPIs to a row in the narrow band, each inside the window with the grid's gutter.
     wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
+
+    def first_two_share_a_row():
+        a, b = tiles.nth(0).bounding_box(), tiles.nth(1).bounding_box()
+        return a["y"] == b["y"] and b["x"] > a["x"]
+
+    # The grid animates tiles into place after the sidebar settles.
+    wait_until(first_two_share_a_row, page)
     boxes = [tiles.nth(i).bounding_box() for i in range(4)]
-    assert boxes[0]["y"] == boxes[1]["y"] and boxes[1]["x"] > boxes[0]["x"]
     for box in boxes:
         assert box["x"] + box["width"] <= width - 8
     assert [k["text"] for k in page.evaluate(_KPI_TILES) if k["clipped"]] == []

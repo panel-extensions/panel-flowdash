@@ -549,22 +549,22 @@ class TestBlockSize:
     @pytest.mark.parametrize(
         ("format", "width", "dpi", "page"),
         [
-            ("html", 796, 144, None),
-            (None, 796, 144, None),
-            ("md", 796, 144, None),
-            ("ipynb", 796, 144, None),
+            ("html", 960, 144, None),
+            (None, 960, 144, None),
+            ("md", 960, 144, None),
+            ("ipynb", 960, 144, None),
             ("pdf", 673, 200, 986),
             ("docx", 576, 200, 864),
         ],
     )
     def test_a_hook_is_told_its_blocks_size_and_resolution(self, sized, format, width, dpi, page):
         seen = self._seen(sized, format)
-        # The report column is 780 px wide: a block keeps its shape at the format's width.
-        assert seen["wide"] == (width, round(195 * width / 780), dpi)
-        assert seen["tiled"] == (width, round(390 * width / 780), dpi)
-        assert seen["plain"] == (width, round(BLOCK_HEIGHT * width / 780), dpi)
-        assert seen["hinted"] == (width, round(260 * width / 780), dpi)
-        tall = round(3000 * width / 780)
+        # The report column is 960 px wide: a block keeps its shape at the format's width.
+        assert seen["wide"] == (width, round(195 * width / 960), dpi)
+        assert seen["tiled"] == (width, round(390 * width / 960), dpi)
+        assert seen["plain"] == (width, round(BLOCK_HEIGHT * width / 960), dpi)
+        assert seen["hinted"] == (width, round(260 * width / 960), dpi)
+        tall = round(3000 * width / 960)
         assert seen["tall"] == (width, min(tall, page) if page else tall, dpi)
 
     def test_word_pictures_are_drawn_at_the_width_hooks_are_told(self):
@@ -575,7 +575,8 @@ class TestBlockSize:
     def test_the_html_column_and_pdf_margins_are_the_pages_geometry(self):
         from panel_flowdash.export.html import STYLESHEET as CSS
 
-        assert "max-width: 860px" in CSS and "padding: 48px 32px 64px" in CSS
+        # The reading width inside a 24 px gutter either side.
+        assert "max-width: 1008px" in CSS and "padding: 48px 24px 64px" in CSS
         assert "@page { size: A4; margin: 18mm 16mm; }" in CSS
         assert "main { max-width: none; padding: 0; }" in CSS
 

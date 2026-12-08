@@ -18,6 +18,7 @@ from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.sidebar import SidebarAction, SidebarContext, SidebarItem, SidebarSection
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID
+from panel_flowdash.ui.tokens import BAR_CONTAINER_STYLE, BREAKPOINTS, below
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -109,7 +110,7 @@ RAIL_TOGGLE = "rail_open" in pmui.Page.param
 
 # Material UI's sm breakpoint, below which the page moves its rail into the
 # sidebar drawer: the rail buttons show above it, the navigation list below it.
-NARROW_BREAKPOINT = 600
+NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 
 class ViewportObserver(JSComponent):
@@ -147,6 +148,8 @@ _HIDE_WHEN_WIDE = (
 )
 
 HEADER_SX = {
+    # The items in the top bar adapt to its width, which is the window's.
+    "& .header": dict(BAR_CONTAINER_STYLE),
     # The top bar is one 56px row; the page's spacers below it follow suit.
     "& .MuiToolbar-root": {"minHeight": "56px"},
     # Its height with the busy indicator under the row and its bottom border, for
@@ -162,17 +165,14 @@ HEADER_SX = {
 }
 
 # On a dashboard the top bar also holds the dashboard's actions, so the brand
-# gives way to them on screens narrower than this. The edit actions are wider.
-_BRAND_BREAKPOINT = 1280
-_EDIT_BRAND_BREAKPOINT = 1600
+# gives way to them on screens narrower than this, in view and edit mode alike:
+# the view actions keep their labels from lg, the edit actions from xl.
+_BRAND_BREAKPOINT = "xl"
 
-
-def _hide_brand_below(width: int) -> dict:
-    return {f"@media (max-width: {width - 0.05}px)": {"& .header .title": {"display": "none"}}}
-
-
-DASHBOARD_HEADER_SX = _hide_brand_below(_BRAND_BREAKPOINT)
-DASHBOARD_EDIT_HEADER_SX = _hide_brand_below(_EDIT_BRAND_BREAKPOINT)
+DASHBOARD_HEADER_SX = {
+    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .title": {"display": "none"}}
+}
+DASHBOARD_EDIT_HEADER_SX = DASHBOARD_HEADER_SX
 
 # The breadcrumb is the one part of the top bar that gives way when space
 # runs out: its current crumb truncates with an ellipsis.
@@ -184,7 +184,7 @@ _SHRINK_SWITCHER = ":host { flex: 0 1 auto !important; min-width: 64px !importan
 # switcher give way where the brand does, before the title has to truncate; the
 # rail leads to them as well.
 _HIDE_WHEN_COMPACT = (
-    f"@media (max-width: {_BRAND_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
+    f"@media {below(_BRAND_BREAKPOINT)} {{ :host {{ display: none !important; }} }}"
 )
 
 _CRUMB_SX = {

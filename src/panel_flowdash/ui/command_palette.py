@@ -76,8 +76,8 @@ class CommandPalette(JSComponent):
     compact = param.Boolean(
         default=False,
         doc="""
-        Whether the search field shrinks to an icon button unless the window
-        is very wide, leaving the top bar to a dashboard's actions.""",
+        Whether the search field is an icon button, leaving the top bar to
+        a dashboard's actions.""",
     )
 
     placeholder = param.String(default=PLACEHOLDER, doc="Text in the search field.")

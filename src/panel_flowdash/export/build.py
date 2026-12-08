@@ -46,6 +46,7 @@ from panel_flowdash.export.document import (
     Table,
     Text,
 )
+from panel_flowdash.ui.tokens import WIDTH
 from panel_flowdash.value_text import is_plain, object_label, redact_secrets, safe_str
 
 if t.TYPE_CHECKING:
@@ -111,13 +112,13 @@ class Page:
 
 _MM = 1 / 25.4
 
-#: The column each format lays blocks out in: HTML's ``main``, 860 px less 32 px of padding
-#: either side; a PDF's A4 page less the 16 mm and 18 mm margins of the HTML's ``@page`` rule;
+#: The column each format lays blocks out in: HTML's ``main``, the reading width inside its
+#: gutters; a PDF's A4 page less the 16 mm and 18 mm margins of the HTML's ``@page`` rule;
 #: a Word file's Letter page less python-docx's 1.25 in and 1 in margins, the width
 #: :data:`panel_flowdash.export.docx.CHART_WIDTH` pictures are drawn at. Markdown and
 #: notebooks are read on screen, as the HTML is.
 PAGES = {
-    "html": Page((860 - 2 * 32) / PX_PER_INCH, None, 144),
+    "html": Page(WIDTH["reading"] / PX_PER_INCH, None, 144),
     "pdf": Page((210 - 2 * 16) * _MM, (297 - 2 * 18) * _MM, 200),
     "docx": Page(8.5 - 2 * 1.25, 11 - 2 * 1, 200),
 }

@@ -29,6 +29,7 @@ from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.settings_dialog import entries_from_permission
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, page_column
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -115,13 +116,13 @@ _CARD_CSS = (
 """
 )
 
-_LAYOUT_CSS = """
-:host { box-sizing: border-box; padding: 24px 32px 64px; }
+_LAYOUT_CSS = f"""
+:host {{ padding-top: 24px; padding-bottom: 64px; }}
 /* Auto margins on a stretched flex item shrink it to its content. */
-:host { width: 100% !important; }
-@media (max-width: 600px) {
-  :host { padding: 16px 16px 48px; }
-}
+:host {{ width: 100% !important; }}
+@media {below("sm")} {{
+  :host {{ padding-top: 16px; padding-bottom: 48px; }}
+}}
 """
 
 _PAPER_CSS = """
@@ -754,9 +755,12 @@ class Launcher(Viewer):
         self._layout = pn.Column(
             sizing_mode="stretch_width",
             margin=0,
-            styles={"max-width": "1240px", "margin": "0 auto"},
+            # The Chats page lists one person's chats, a reading column; Browse is wide.
+            styles=page_column(
+                "reading" if self.fixed_kind and self.kind == CHAT_KIND else "wide"
+            ),
             stylesheets=[_LAYOUT_CSS],
-            css_classes=["flowdash-launcher"],
+            css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
         )
         self.refresh()
 

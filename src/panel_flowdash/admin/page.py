@@ -28,6 +28,7 @@ from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
 from panel_flowdash.ui.text import alert_pane, escape_markdown
+from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, page_column
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -38,7 +39,7 @@ logger = logging.getLogger(__name__)
 ADMIN_ROUTE = "/admin"
 
 # Below this width the section list gives way to a select above the section.
-NARROW_WIDTH = 1100
+NARROW_WIDTH = BREAKPOINTS["lg"]
 
 _HIDE_WHEN_NARROW = (
     f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
@@ -48,7 +49,7 @@ _HIDE_WHEN_WIDE = (
 )
 
 # On a phone the section gets narrower margins.
-PHONE_WIDTH = 600
+PHONE_WIDTH = BREAKPOINTS["sm"]
 _CONTENT_CSS = (
     f"@media (max-width: {PHONE_WIDTH - 0.05}px) "
     "{ :host { padding: 16px 16px 32px 16px !important; } }"
@@ -220,9 +221,9 @@ class AdminPage(Viewer):
             self._body,
             sizing_mode="stretch_width",
             margin=0,
-            styles={"padding": "24px 32px 48px 32px", "min-width": "0", "flex": "1 1 auto"},
+            styles=self._content_styles("reading"),
             stylesheets=[_CONTENT_CSS],
-            css_classes=["flowdash-admin-content"],
+            css_classes=["flowdash-admin-content", PAGE_COLUMN_CLASS],
         )
         self._menus: dict[str, pmui.MenuList] = {}
         self._nav = self._build_nav()
@@ -389,6 +390,10 @@ class AdminPage(Viewer):
             self._description.object = section.description
             self._description.visible = bool(section.description)
             self._body[:] = [view]
+            # Forms read as a column; tables and the other views get the wide one.
+            self._content.styles = self._content_styles(
+                "reading" if isinstance(view, SettingsForm) else "wide"
+            )
             # Setup can be run again from General, e.g. after skipping it.
             self._wizard_button.visible = name == "general" and self._on_select is not None
             for menu in self._menus.values():
@@ -401,6 +406,16 @@ class AdminPage(Viewer):
             if self._narrow_select.value != name:
                 self._narrow_select.value = name
             self._sync_actions()
+
+    @staticmethod
+    def _content_styles(width: str) -> dict[str, str]:
+        return {
+            **page_column(width),
+            "padding-top": "24px",
+            "padding-bottom": "48px",
+            "min-width": "0",
+            "flex": "1 1 auto",
+        }
 
     def _form(self) -> SettingsForm | None:
         view = self._views.get(self.section) if self.section else None

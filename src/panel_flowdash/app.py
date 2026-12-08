@@ -171,7 +171,7 @@ from panel_flowdash.ui.text import (
     escape_markdown,
     markdown_pane,
 )
-from panel_flowdash.ui.tokens import TOKEN_CSS
+from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -261,8 +261,8 @@ _TOGGLE_ICON_ONLY = f"""
 """
 _TOGGLE_ICON_ONLY_WHEN_COMPACT = f"""
 {TOOLTIP_KEYFRAMES}
-@media (max-width: {COMPACT_BREAKPOINT - 0.05}px) {{ {_TOGGLE_ICON_ONLY} }}
-@media (max-width: {EDIT_COMPACT_BREAKPOINT - 0.05}px) {{
+@container {BAR_CONTAINER} (max-width: {COMPACT_BREAKPOINT - 0.05}px) {{ {_TOGGLE_ICON_ONLY} }}
+@container {BAR_CONTAINER} (max-width: {EDIT_COMPACT_BREAKPOINT - 0.05}px) {{
   :host(.{_EDIT_HEADER_CLASS}) {{ {_TOGGLE_ICON_ONLY} }}
 }}
 """

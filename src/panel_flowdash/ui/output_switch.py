@@ -12,6 +12,8 @@ import typing as t
 import panel_material_ui as pmui
 import param
 
+from panel_flowdash.ui.tokens import BREAKPOINTS
+
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
 
@@ -23,7 +25,7 @@ _OUTPUT_OPTIONS = {
 # Below this width the Report segment, second in the switch, leaves it for the
 # overflow menu, so the dashboard title keeps its room. While Report is shown
 # it stays, so the switch still says where the reader is.
-REPORT_MENU_BREAKPOINT = 1100
+REPORT_MENU_BREAKPOINT = BREAKPOINTS["lg"]
 _REPORT_IN_MENU = f"""
 @media (max-width: {REPORT_MENU_BREAKPOINT - 0.05}px) {{
   .MuiToggleButton-root:nth-child(2):not(.Mui-selected) {{ display: none !important; }}

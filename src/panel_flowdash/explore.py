@@ -75,6 +75,7 @@ from panel_flowdash.ui.chat_page import (
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import BREAKPOINTS
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact
@@ -123,7 +124,7 @@ RESTRICTED_TITLE = "Restricted output"
 # The width of the shell's navigation rail, and the window width below which the
 # shell hides it (``panel_flowdash.ui.shell.NARROW_BREAKPOINT``, which imports the app).
 RAIL_WIDTH = 80
-NARROW_BREAKPOINT = 600
+NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 #: How many entries around the visible ones the chat feed renders; more than the pages shown hold.
 FEED_LOAD_BUFFER = 100_000
@@ -166,7 +167,7 @@ def _narrow_css() -> str:
     """
     return f"""
 @media (max-width: {NARROW_BREAKPOINT - 0.05}px) {{ :host {{ max-width: 100vw; }} }}
-@media (min-width: {NARROW_BREAKPOINT}px) and (max-width: 799.95px) {{
+@media (min-width: {NARROW_BREAKPOINT}px) and (max-width: {BREAKPOINTS["md"] - 0.05}px) {{
   :host {{ max-width: calc(100vw - {RAIL_WIDTH}px); }}
 }}
 """

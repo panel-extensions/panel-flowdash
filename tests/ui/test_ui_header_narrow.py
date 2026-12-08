@@ -15,7 +15,11 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.dashboard_bar import SETTINGS_MENU_BREAKPOINT, VIEW_MENU_BREAKPOINT
+from panel_flowdash.ui.dashboard_bar import (
+    SAVE_STATE_TEXT_BREAKPOINT,
+    SETTINGS_MENU_BREAKPOINT,
+    VIEW_MENU_BREAKPOINT,
+)
 
 from ..test_agent_tools import scripted
 from .test_ui_header_layout import EDIT_ACTIONS, TOP_BAR, VIEW_ACTIONS
@@ -104,18 +108,18 @@ def _serve(page, width, edit):
     for name in names:
         expect(_button(page, name)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
         stable_box(_button(page, name), page)
-    if edit and width >= 800:
+    if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
         expect(page.get_by_text("All changes saved")).to_be_visible()
     return names
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-@pytest.mark.parametrize("width", [640, 800, 900, 1023, 1024])
+@pytest.mark.parametrize("width", [640, 899, 900, 1199, 1200, 1535, 1536])
 def test_top_bar_items_never_overlap(page, width, edit):
     names = _serve(page, width, edit)
 
     items = sorted(page.evaluate(_TOP_BAR_ITEMS), key=lambda item: item["left"])
-    if edit and width >= 800:
+    if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
         assert "All changes saved" in [item["name"] for item in items]
     assert items[0]["left"] >= 0
     assert items[-1]["right"] <= width
@@ -125,7 +129,7 @@ def test_top_bar_items_never_overlap(page, width, edit):
         assert _button(page, name).evaluate(_HITS_ITSELF), f"{name} is covered"
 
 
-@pytest.mark.parametrize("width", [640, 799])
+@pytest.mark.parametrize("width", [640, 899])
 def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(page, width):
     _serve(page, width, False)
 
@@ -139,7 +143,7 @@ def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(pag
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-@pytest.mark.parametrize("width", [800, 1440])
+@pytest.mark.parametrize("width", [900, 1440])
 def test_top_bar_buttons_keep_their_height_without_labels(page, width, edit):
     _serve(page, width, edit)
 
@@ -198,7 +202,7 @@ def test_icon_only_controls_show_their_name_on_hover(page, edit, names):
         wait_until(lambda b=button, n=name: b.evaluate(_TOOLTIP) == f'"{n}"', page)
 
 
-@pytest.mark.parametrize("width", [1024, 1100])
+@pytest.mark.parametrize("width", [1200, 1535])
 def test_crumbs_give_way_before_the_title_truncates(page, width):
     store, dash = _store(title="Fleet Overview")
     page.set_viewport_size({"width": width, "height": 900})

@@ -5,6 +5,7 @@ import pytest
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui.tokens import (
+    BAR_CONTAINER,
     BREAKPOINTS,
     MUI_SPACING_UNIT,
     RADIUS,
@@ -17,9 +18,13 @@ from panel_flowdash.ui.tokens import (
     TOKEN_CSS,
     TYPE,
     SpacingError,
+    at_least,
+    bar_below,
+    below,
     css_variables,
     m,
     notice_sx,
+    page_column,
     px,
     space,
 )
@@ -179,6 +184,35 @@ class TestPx:
     def test_a_value_off_the_scale_is_refused(self):
         with pytest.raises(SpacingError):
             px(9)
+
+
+class TestBreakpoints:
+    def test_conditions_follow_mui_up_and_down(self):
+        assert below("md") == "(max-width: 899.95px)"
+        assert at_least("md") == "(min-width: 900px)"
+        with pytest.raises(KeyError):
+            below("tablet")
+
+    def test_bar_rules_query_the_top_bar_container(self):
+        css = bar_below("lg", ":host { display: none; }")
+        assert (
+            css
+            == f"@container {BAR_CONTAINER} (max-width: 1199.95px) {{ :host {{ display: none; }} }}"
+        )
+
+
+class TestPageColumn:
+    @pytest.mark.parametrize("width", ["reading", "wide"])
+    def test_the_width_sits_inside_the_gutters_and_is_centred(self, width):
+        styles = page_column(width)
+        assert styles["max-width"] == f"calc(var(--fd-width-{width}) + 2 * var(--fd-gutter))"
+        assert styles["padding-left"] == styles["padding-right"] == "var(--fd-gutter)"
+        assert styles["margin"] == "0 auto"
+        assert styles["box-sizing"] == "border-box"
+
+    def test_a_width_off_the_scale_is_refused(self):
+        with pytest.raises(ValueError, match="reading, wide"):
+            page_column("full")
 
 
 class TestSurfaces:
