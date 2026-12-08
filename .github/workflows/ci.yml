@@ -231,3 +231,37 @@ jobs:
           name: ui_screenshots_${{ runner.os }}_${{ matrix.shard }}
           path: ./ui_screenshots
           if-no-files-found: ignore
+
+  ui_visual:
+    # The screenshot baselines are Linux Chromium screenshots, so this runs on Linux only.
+    name: ui:visual
+    needs: [pre_commit, setup, pixi_lock]
+    # Pinned: a new runner image renders fonts differently, so moving it means
+    # regenerating the baselines in tests/ui/visual/.
+    runs-on: ubuntu-24.04
+    if: needs.setup.outputs.code_change == 'true'
+    timeout-minutes: 20
+    steps:
+      - name: Checkout branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@f00437f565399d418b0acc85936d12c1fb668347 # v0.10.1
+        with:
+          environments: test-ui
+
+      - name: Compare the main pages with their screenshots
+        run: pixi run -e test-ui test-visual
+
+      # What each failing page looked like, and its .diff.png marking the
+      # changed pixels; a changed baseline is the PNG copied to tests/ui/visual/.
+      - name: Upload the screenshots that differ
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: ui_visual
+          path: ./ui_screenshots/visual
+          if-no-files-found: ignore
