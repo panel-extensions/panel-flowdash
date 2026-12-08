@@ -112,6 +112,8 @@ class ComponentSpec:
     min_size: dict[str, Any] | None = None
     # Whether the component's tile is framed: None follows the dashboard setting.
     framed: bool | None = None
+    # Whether the grid sizes the component's tile to its content in every band.
+    fit_content: bool = False
     config: list[ConfigField] = field(default_factory=list)
     config_state_class: type[param.Parameterized] | None = None
     config_editor: Callable | None = None
@@ -803,6 +805,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         max_size=_size_hint(entry.app_id, "max_size", metadata.max_size),
         min_size=_size_hint(entry.app_id, "min_size", metadata.min_size),
         framed=metadata.framed,
+        fit_content=metadata.fit_content,
         config=config,
         config_state_class=config_state_class,
         config_editor=metadata.config_editor,

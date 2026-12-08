@@ -527,12 +527,18 @@ class DashboardOps:
             return None
         entry = tile_layout.tile_entry(self.editor, instance_id)
         height = entry.get("height")
+        if self.editor._follows_content(instance_id):
+            shown = None
+        elif height is not None:
+            shown = height
+        else:
+            shown = self._shown_height(instance_id)
         return TilePlacement(
             area=area,
             visible=entry.get("visible") is not False,
             width=entry.get("width"),
             height=height,
-            shown_height=height if height is not None else self._shown_height(instance_id),
+            shown_height=shown,
         )
 
     def area_nodes(self, area: str) -> list[str]:
@@ -1992,7 +1998,9 @@ class DashboardOps:
         width
             Percent of the row, greater than 0 and at most 100.
         height
-            Height in pixels.
+            Height in pixels. A tile that fits its content, e.g. a KPI or a
+            heading, stores it but is shown at its content's height, which
+            is noted in :attr:`layout_notes`.
         visible
             False hides the tile; the component keeps running in the dataflow.
         index
@@ -2090,9 +2098,17 @@ class DashboardOps:
             elif index is not None:
                 tile_layout.move_tile(editor, instance_id, index, record=False)
             if patch:
-                if width is not None or height is not None:
+                follows = height is not None and editor._follows_content(instance_id)
+                if follows:
+                    # Only stored, so arrange_tiles still sizes it and its row with the rest.
+                    height_held = None
+                else:
+                    height_held = height
+                if width is not None or height_held is not None:
                     size = self.sized_tiles.setdefault(instance_id, {})
-                    size.update({k: v for k, v in (("width", width), ("height", height)) if v})
+                    size.update(
+                        {k: v for k, v in (("width", width), ("height", height_held)) if v}
+                    )
                 tile_layout.update_tile(
                     editor,
                     instance_id,
@@ -2101,6 +2117,12 @@ class DashboardOps:
                     record=False,
                     **patch,
                 )
+                if follows:
+                    self.layout_notes.append(
+                        f"Height {height:g} stored but not shown: '{name}' fits its content, "
+                        "so the grid sizes its tile to it in every band and the other tiles "
+                        "of its row keep their heights."
+                    )
                 held = tile_layout.tile_entry(editor, instance_id).get("width")
                 if width is not None and held is not None and abs(held - width) > 0.01:
                     self.sized_tiles[instance_id]["width"] = held

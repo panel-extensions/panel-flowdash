@@ -506,6 +506,7 @@ _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Sectio
     ),
     summary="A heading with an optional subtitle; {{ value }} or {{ table.column }} read its inputs.",
     config=["text", "subtitle", "size", "alignment"],
+    fit_content=True,
     requires=[
         {"key": "value", "label": "Value", "required": False, "blocking": False},
         {
@@ -605,6 +606,7 @@ class Heading(_FilledText):
     config=["label"],
     default_size={"height": 56},
     framed=False,
+    fit_content=True,
 )
 class Divider(Viewer):
     """A horizontal rule with an optional label."""

@@ -107,8 +107,9 @@ class TestSizesStick:
         widths = _widths(ops)
         assert [widths[k] for k in ("k1", "k2", "k3", "k4")] == [25, 25, 25, 25]
         assert _shown(ops)[:5] == ["title", "k1", "k2", "k3", "k4"]
+        # The grid sizes the heading's tile to its content.
         assert ops.describe_layout().splitlines() == [
-            "Row 1: title 100% 96px",
+            "Row 1: title 100% auto (content)",
             "Row 2: k1 25% 130px | k2 25% 130px | k3 25% 130px | k4 25% 130px",
             "Row 3: a 50% 320px | b 50% 320px",
         ]

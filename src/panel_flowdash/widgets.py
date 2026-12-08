@@ -958,11 +958,9 @@ _KPI_CSS = """
 }
 .fd-kpi {
   box-sizing: border-box;
-  height: 100%;
   padding: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 2px;
   min-width: 0;
   font-family: var(--mui-font-family, inherit);
@@ -1071,6 +1069,7 @@ def check_kpi(config, inputs):
     ],
     default_size={"width": 280, "height": 130},
     min_size={"width": 150, "height": 90},
+    fit_content=True,
 )
 class KPI(Viewer):
     """A headline number, with its change from a reference value."""
@@ -1110,8 +1109,9 @@ class KPI(Viewer):
 
     def __init__(self, **params):
         super().__init__(**params)
+        # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
         self._pane = pn.pane.HTML(
-            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_both", margin=0
+            self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_width", margin=0
         )
 
     def _color(self, value) -> str | None:
@@ -1160,6 +1160,9 @@ class KPI(Viewer):
         caption = html.escape(self.caption)
         if delta or caption:
             delta = f'<div class="fd-kpi-delta">{delta}{" " if delta and caption else ""}{caption}</div>'
+        else:
+            # Its tile is sized to the KPI, so an empty line keeps it level with KPIs that compare.
+            delta = '<div class="fd-kpi-delta" aria-hidden="true">&nbsp;</div>'
         return f'<div class="fd-kpi">{label}{number}{delta}</div>'
 
     @param.depends(

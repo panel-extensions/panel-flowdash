@@ -55,7 +55,13 @@ away. With nothing selected it shows the dashboard:
 The **Tile** tab sets the tile's **Width** in columns of the 12-column grid
 (*Half (6/12)*, *Quarter (3/12)* and so on) and its **Height** in pixels, or
 *Automatic* to size it to its content; the heights offered stay within the
-component's `min_size` and `max_size`. **Frame** draws the tile as a card in
+component's `min_size` and `max_size`. A KPI, a heading, a divider, any
+component registered with `fit_content=True` and any view with a fixed pixel
+`height` always fit their content in every band, so their **Height** reads
+*Fits its content*: the grid measures the tile again whenever the content
+changes, e.g. when a label wraps on a narrower screen, its stored height is
+kept in the saved layout, and dragging its edge changes only its width. Every
+other tile, e.g. a chart or a table, takes the height you give it. **Frame** draws the tile as a card in
 view mode or not, or leaves it to the default, which names what it resolves to
 (see [Tile frames](#tile-frames)). **Show on dashboard** takes the tile off the
 dashboard without removing the component from the dataflow, or puts it back.

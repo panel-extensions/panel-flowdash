@@ -288,17 +288,23 @@ class TileOptions:
         columns = to_columns(width) if isinstance(width, (int, float)) else AUTO
         if self.width_select.value != columns:
             self.width_select.value = columns
-        height = entry.get("height", ((spec and spec.default_size) or {}).get("height"))
-        low = ((spec and spec.min_size) or {}).get("height", 0)
-        high = ((spec and spec.max_size) or {}).get("height", float("inf"))
-        choices = {h for h in HEIGHTS if low <= h <= high}
-        if isinstance(height, (int, float)):
-            height = round(height)
-            choices.add(height)
+        if editor._follows_content(self.instance_id):
+            # The grid sizes the tile to its view, whatever height it is given.
+            _update_select(self.height_select, {"Fits its content": AUTO}, AUTO)
+            self.height_select.disabled = True
         else:
-            height = AUTO
-        heights = {"Automatic": AUTO, **{f"{h} px": h for h in sorted(choices)}}
-        _update_select(self.height_select, heights, height)
+            height = entry.get("height", ((spec and spec.default_size) or {}).get("height"))
+            low = ((spec and spec.min_size) or {}).get("height", 0)
+            high = ((spec and spec.max_size) or {}).get("height", float("inf"))
+            choices = {h for h in HEIGHTS if low <= h <= high}
+            if isinstance(height, (int, float)):
+                height = round(height)
+                choices.add(height)
+            else:
+                height = AUTO
+            heights = {"Automatic": AUTO, **{f"{h} px": h for h in sorted(choices)}}
+            _update_select(self.height_select, heights, height)
+            self.height_select.disabled = False
         frames = frame_choices(editor, self.instance_id)
         if _update_select(self.frame_select, frames, frame_value(entry)):
             # The browser shows the label of the value, which changing only the options does not resend.
