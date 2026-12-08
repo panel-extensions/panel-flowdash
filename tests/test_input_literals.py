@@ -30,7 +30,7 @@ from panel_flowdash.input_literals import (
     takes_literal,
 )
 from panel_flowdash.ui.choice_widgets import ChoiceSelect
-from panel_flowdash.ui.input_editor import LiteralEditor
+from panel_flowdash.ui.input_editor import _FIELD_MARGIN, LiteralEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 from .test_config_choices import _settle
@@ -659,3 +659,20 @@ class TestInspector:
         literal = _literal_editor(inspector, "state")
         widgets = list(literal._form.select(ChoiceSelect))
         assert widgets and set(widgets[0].options.values()) >= {"TX", "CA"}
+
+
+class TestLiteralEditorLayout:
+    @pytest.mark.parametrize(
+        "port, choices",
+        [
+            (InputPort(name="count", type="Number"), None),
+            (InputPort(name="name", type="str"), None),
+            (InputPort(name="name", type="str"), Choices(["a", "b"])),
+        ],
+    )
+    def test_every_kind_of_field_sits_at_the_inset_of_its_error(self, port, choices):
+        editor = LiteralEditor(port, None, False, lambda value: None, choices=choices)
+        (form,) = editor._form.objects
+        fields = [w for n, w in getattr(form, "_widgets", {}).items() if n != "_title"] or [form]
+        assert {w.margin[3] for w in fields} == {editor._error.margin[3]}
+        assert {w.margin for w in fields} == {_FIELD_MARGIN}

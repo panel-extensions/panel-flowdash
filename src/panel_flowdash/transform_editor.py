@@ -489,7 +489,7 @@ class TransformEditor(Viewer):
             rows.append(
                 _caption(
                     f"Add a step to reshape the value before it reaches {self._target_title()}.",
-                    margin=(4, 0, 8, 0),
+                    margin=m(t=2, b=3),
                 )
             )
         if self.issue:
@@ -500,7 +500,7 @@ class TransformEditor(Viewer):
 
     @staticmethod
     def _shape_line(text: str) -> pmui.Typography:
-        return text_typography(text, variant="caption", sx=_SHAPE_SX, margin=(0, 0, 0, 0))
+        return text_typography(text, variant="caption", sx=_SHAPE_SX, margin=0)
 
     def _consequence(self, rejected: bool) -> pmui.Paper:
         revert = pmui.Button(
@@ -508,7 +508,7 @@ class TransformEditor(Viewer):
             variant="text",
             size="small",
             color="error",
-            margin=(4, 0, 0, 0),
+            margin=m(t=2),
             sx={"textTransform": "none", "px": 0},
         )
         revert.on_click(lambda _event: self.reset())
@@ -519,7 +519,7 @@ class TransformEditor(Viewer):
             _caption(
                 f"Not applied yet. {self._target_title()} keeps its last value until this "
                 "is fixed.",
-                margin=(2, 0, 0, 0),
+                margin=m(t=1),
                 sx={"color": "error.main"},
             )
         )
@@ -528,7 +528,7 @@ class TransformEditor(Viewer):
             revert,
             elevation=0,
             sizing_mode="stretch_width",
-            margin=(8, 0, 0, 0),
+            margin=m(t=3),
             sx={**notice_sx("error"), "p": px(3)},
         )
 
@@ -591,7 +591,7 @@ class TransformEditor(Viewer):
                     check.error
                     + (f" Did you mean {check.suggestion}?" if check.suggestion else ""),
                     variant="body2",
-                    margin=(4, 0, 0, 0),
+                    margin=m(t=2),
                     sx={"color": "error.main"},
                 )
             )
@@ -607,12 +607,12 @@ class TransformEditor(Viewer):
                 use.on_click(lambda _event: self._set_argument(index, "column", check.suggestion))
                 content.append(use)
         elif check.missing:
-            content.append(_caption(check.missing, margin=(4, 0, 0, 0)))
+            content.append(_caption(check.missing, margin=m(t=2)))
         return pmui.Paper(
             *content,
             variant="outlined",
             sizing_mode="stretch_width",
-            margin=(2, 0),
+            margin=m(y=1),
             sx={
                 "px": px(3),
                 "py": px(2),
@@ -654,7 +654,7 @@ class TransformEditor(Viewer):
         elif isinstance(parameter, param.Selector):
             widget = pmui.Select(options=list(parameter.objects), value=current, **common)
         elif isinstance(parameter, param.Boolean):
-            widget = pmui.Switch(value=current, label=label, margin=(4, 0))
+            widget = pmui.Switch(value=current, label=label, margin=m(y=2))
         elif isinstance(parameter, param.Integer):
             start = (parameter.bounds or (None, None))[0]
             widget = pmui.IntInput(value=current, start=start, **common)
@@ -671,13 +671,13 @@ class TransformEditor(Viewer):
             variant="outlined",
             size="small",
             disabled=blocked,
-            margin=(12, 0, 0, 0),
+            margin=m(t=4),
             sx={"textTransform": "none"},
         )
         add.on_click(lambda _event: self._toggle_adding())
         objects: list[t.Any] = [add]
         if blocked:
-            objects.append(_caption("Fix the flagged step to add more.", margin=(4, 0, 0, 0)))
+            objects.append(_caption("Fix the flagged step to add more.", margin=m(t=2)))
         elif self._adding:
             objects.append(self._operations(value))
         return objects
@@ -695,7 +695,7 @@ class TransformEditor(Viewer):
                 size="small",
                 disabled=reason is not None,
                 sizing_mode="stretch_width",
-                margin=(4, 0, 0, 0),
+                margin=m(t=2),
                 sx={"justifyContent": "flex-start", "textTransform": "none"},
             )
             option.on_click(lambda _event, op=cls.op: self._add(op))
@@ -703,7 +703,7 @@ class TransformEditor(Viewer):
                 option,
                 _caption(
                     reason or description,
-                    margin=m(b=2, l=7),
+                    margin=m(b=2, l=6),
                     sx={"color": "text.disabled" if reason else "text.secondary"},
                 ),
             ]
@@ -712,7 +712,7 @@ class TransformEditor(Viewer):
             *items,
             variant="outlined",
             sizing_mode="stretch_width",
-            margin=(4, 0, 0, 0),
+            margin=m(t=2),
             sx={
                 "py": px(2),
                 "px": px(3),

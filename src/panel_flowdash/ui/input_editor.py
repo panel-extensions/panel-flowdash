@@ -22,7 +22,9 @@ if t.TYPE_CHECKING:
 
 VALUE_LABEL = "Value"
 
-# Every kind of field, typed or chosen, sits at the same inset, with the error under it.
+# Every kind of field, typed or chosen, sits at the inset of the error under it. The
+# fields pn.Param generates would otherwise keep Panel's default margin, so they get it
+# explicitly.
 _FIELD_MARGIN = m(2, 3)
 
 _EXAMPLES = (
