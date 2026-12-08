@@ -120,7 +120,7 @@ def test_a_view_shows_a_warning_provenance_in_view_mode(page):
     expect(note).to_have_accessible_description("Installed capacity")
     # On a narrow tile only the icon is left.
     tile = page.locator(".flowdash-tile").filter(has=note)
-    tile.first.evaluate("el => { el.style.width = '200px' }")
+    tile.first.evaluate("el => { el.style.setProperty('width', '200px', 'important') }")
     expect(label).to_be_hidden()
     assert note.bounding_box()["width"] >= 24
 

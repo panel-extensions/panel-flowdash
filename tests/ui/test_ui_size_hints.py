@@ -6,6 +6,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.tile_layout import TILE_GUTTER
 
 from .util import center, serve_component, stable_box
 
@@ -45,7 +46,9 @@ def test_new_tile_starts_at_default_size_and_resizing_stays_in_bounds(page):
     editor.mode = "dashboard"
     serve_component(page, editor)
 
-    wait_until(lambda: _tile_sizes(page) == [[50, "300px", "240"]], page=page, timeout=8000)
+    # TileGrid's minimum counts the gutter beside the tile.
+    min_width = str(240 + TILE_GUTTER)
+    wait_until(lambda: _tile_sizes(page) == [[50, "300px", min_width]], page=page, timeout=8000)
 
     handle = page.locator(".muuri-grid-item .muuri-handle.resize")
     x, y = center(stable_box(handle, page))

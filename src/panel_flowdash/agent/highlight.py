@@ -45,7 +45,7 @@ GRID_CSS = """
   border-radius: inherit;
   box-sizing: border-box;
   content: "";
-  inset: 0;
+  inset: calc(-1 * var(--fd-tile-reach, 0px));
   pointer-events: none;
   position: absolute;
   z-index: 30;

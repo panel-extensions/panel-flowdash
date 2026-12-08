@@ -52,7 +52,7 @@ GRID_EDIT_CSS = """
 }
 .muuri-grid:not(.muuri-no-handles) .muuri-grid-item {
   outline: 1px dashed var(--mui-palette-divider, rgba(127, 127, 127, 0.5));
-  outline-offset: 2px;
+  outline-offset: calc(2px + var(--fd-tile-reach, 0px));
 }
 .muuri-grid:not(.muuri-no-handles) .muuri-grid-item:hover {
   outline: 2px solid var(--mui-palette-primary-main, #0072b5);
@@ -83,7 +83,7 @@ GRID_EDIT_CSS = """
 }
 .muuri-grid:not(.muuri-no-handles) .muuri-grid-item.muuri-selected {
   outline: 2px solid var(--mui-palette-primary-main, #0072b5);
-  outline-offset: 5px;
+  outline-offset: calc(5px + var(--fd-tile-reach, 0px));
 }
 :host(.fd-unframed-band) .muuri-grid.muuri-constrained { box-shadow: none; }
 :host(.fd-split-preview) .muuri-handle { display: none !important; }

@@ -106,7 +106,8 @@ def test_split_tab_reflows_for_the_pane_width(page):
         assert box["x"] + box["width"] <= grid["x"] + grid["width"] + 0.5
         assert box["width"] > grid["width"] * 0.9
         # Nothing in the tile is cut off at its edge.
-        assert tile.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+        frame = tile.locator(".flowdash-tile")
+        assert frame.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
     assert tile_entry(editor, heading_id)["width"] == 75.0
     assert tile_entry(editor, kpi_id)["width"] == 25.0
     assert editor._tile_grid.responsive_layouts == {}

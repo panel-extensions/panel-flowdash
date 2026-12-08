@@ -53,16 +53,18 @@ def _open_layout(page, editor):
 
 
 def _tiles(page):
-    """The left edge and width of each tile, as fractions of the grid's width."""
+    """The left edge and width of each tile, as fractions of the width inside the grid's border."""
     return page.locator(".muuri-grid").evaluate(
         """grid => {
           const g = grid.getBoundingClientRect()
+          const left = g.left + grid.clientLeft
+          const width = grid.clientWidth
           return [...grid.querySelectorAll(':scope > .muuri-grid-item')].map(el => {
-            const r = el.getBoundingClientRect()
             const tile = el.querySelector('[class*="flowdash-tile-key-"]')
+            const r = (tile || el).getBoundingClientRect()
             const key = [...(tile?.classList || [])].find(c => c.startsWith('flowdash-tile-key-'))
-            return {key, left: (r.left - g.left) / g.width,
-                    width: r.width / g.width, visible: r.width > 0 && el.style.display !== 'none'}
+            return {key, left: (r.left - left) / width,
+                    width: r.width / width, visible: r.width > 0 && el.style.display !== 'none'}
           })
         }"""
     )

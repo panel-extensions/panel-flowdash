@@ -129,8 +129,8 @@ def test_untitled_tile_gives_content_the_top_and_reveals_actions_on_hover_and_fo
     wait_until(lambda: _opacity(expand) == "0", page=page)
     tile = page.locator(".flowdash-tile")
     assert ("flowdash-tile-framed" in tile.get_attribute("class")) is cards
-    # No title bar row: only the card padding and the pane margins sit above the content.
-    assert content.bounding_box()["y"] - tile.bounding_box()["y"] < 32
+    # No title bar row: only the tile's 12 px padding and the pane margins sit above the content.
+    assert content.bounding_box()["y"] - tile.bounding_box()["y"] < 36
 
     page.get_by_text("turbines tile").hover()
     wait_until(lambda: _opacity(expand) == "1", page=page)

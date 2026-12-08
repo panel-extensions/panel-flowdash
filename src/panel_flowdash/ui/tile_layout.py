@@ -15,8 +15,61 @@ import panel_material_ui as pmui
 
 from panel_flowdash import auto_layout
 from panel_flowdash.ui.tile import resolve_framed
+from panel_flowdash.ui.tokens import SPACE
 
 GRID_COLUMNS = 12
+
+#: The room between two tiles and between the tiles and the grid's edge, in px.
+TILE_GUTTER = SPACE[4]
+# TileGrid keeps a fixed 10 px margin around every tile (its widths are
+# `calc(X% - 20px)`), which puts 20 px between tiles and 10 px at the edge.
+_GRID_MARGIN = 10
+_REACH = (2 * _GRID_MARGIN - TILE_GUTTER) // 2
+
+# Applied to the tile grid: each tile reaches into TileGrid's margin so neighbours
+# are TILE_GUTTER apart, and the grid's transparent border, which TileGrid lays
+# its tiles out inside, makes up the same gutter at its edge.
+GRID_GUTTER_CSS = f"""
+:host {{
+  /* How far a tile reaches past its grid item on each side. */
+  --fd-tile-reach: {_REACH}px;
+}}
+.muuri-grid {{
+  border: {TILE_GUTTER - _GRID_MARGIN + _REACH}px solid transparent;
+  box-sizing: border-box;
+}}
+.muuri-grid-item {{
+  overflow: visible;
+}}
+/* While the tiles are arranged TileGrid draws a card on each grid item; it is
+   drawn as far as the tile reaches instead, so the tile sits inside it. */
+.muuri-grid:not(.muuri-no-card) .muuri-grid-item {{
+  background: none;
+  box-shadow: none;
+}}
+.muuri-grid:not(.muuri-no-card) .muuri-grid-item::before {{
+  background-color: var(--mui-palette-background-paper, var(--panel-surface-color, white));
+  background-image: var(--tile-overlay, none);
+  border-radius: inherit;
+  box-shadow: var(
+    --tile-shadow,
+    color-mix(in srgb, var(--panel-shadow-color, black) 30%, transparent) 0px 1px 2px 0px,
+    color-mix(in srgb, var(--panel-shadow-color, black) 15%, transparent) 0px 1px 3px 1px
+  );
+  content: "";
+  inset: -{_REACH}px;
+  pointer-events: none;
+  position: absolute;
+  z-index: -1;
+}}
+.muuri-grid-item > div:not(.muuri-handle) > * {{
+  height: calc(100% + {2 * _REACH}px) !important;
+  margin: -{_REACH}px !important;
+  max-height: none !important;
+  max-width: none !important;
+  width: calc(100% + {2 * _REACH}px) !important;
+}}
+"""
 
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.
@@ -36,6 +89,21 @@ AREA_ICONS = {GRID: "dashboard", TOP: "vertical_align_top", SIDEBAR: "view_sideb
 # bar or the sidebar's column. Charts, tables and data previews need the room of
 # a tile, so they stay on the grid.
 COMPACT_KINDS = frozenset({"control", "kpi", "text"})
+
+
+def grid_width_bounds(min_size: dict | None, max_size: dict | None) -> dict[str, float]:
+    """Return the ``min_width`` and ``max_width`` a tile's frame carries for TileGrid.
+
+    TileGrid compares these with a tile's share of the row, which includes the
+    gutter beside it, so a tile placed at exactly its minimum would draw
+    :data:`TILE_GUTTER` narrower than it. Counting the gutter in makes a band
+    wrap the row before any tile is squeezed below the width its view needs.
+    """
+    return {
+        f"{key}_width": size["width"] + TILE_GUTTER
+        for key, size in (("min", min_size), ("max", max_size))
+        if size and size.get("width") is not None
+    }
 
 
 def _layout(editor) -> list[dict]:

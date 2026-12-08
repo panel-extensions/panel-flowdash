@@ -138,6 +138,6 @@ def test_unframed_tiles_line_up_with_framed_ones(page):
     assert abs(left - arranging) <= 1
     card = tiles.nth(1).bounding_box()
     rule = tiles.nth(2).locator(".MuiDivider-root").bounding_box()
-    # The rule spans the cards' content box: inside their border and 8 px inset.
-    assert abs(rule["x"] - (card["x"] + 9)) <= 1
-    assert abs(rule["x"] + rule["width"] - (card["x"] + card["width"] - 9)) <= 1
+    # The rule spans the cards' content box: inside their border and 12 px inset.
+    assert abs(rule["x"] - (card["x"] + 13)) <= 1
+    assert abs(rule["x"] + rule["width"] - (card["x"] + card["width"] - 13)) <= 1

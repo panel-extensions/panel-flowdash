@@ -10,6 +10,7 @@ import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
+from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
@@ -111,7 +112,9 @@ _TILE_CSS = """
      e.g. two to a row on a phone, still keeps the tile inside its cell. */
   min-width: 0 !important;
 }
-/* Panel repeats min_width inline on the root it renders the tile into. */
+/* Panel repeats min_width inline on the root it renders the tile into. That bound
+   is for TileGrid's row shares and includes the gutter (see grid_width_bounds),
+   so it must not widen the tile past its cell. */
 .tile {
   min-width: 0 !important;
 }
@@ -203,7 +206,9 @@ _STATUS = {
 #: What the marker of a tile whose result does not match its spec says, by state.
 _STALE = {"draft": "Not run", "running": "Running…"}
 
-_HEADER_MARGIN = [10, 8, 6, 16]
+# The room inside a tile around its title bar and its view, the same for every kind of tile.
+_PAD = SPACE[4]
+_HEADER_MARGIN = [_PAD, _PAD, SPACE[2], _PAD]
 
 _HERE = pathlib.Path(__file__).parent
 
@@ -334,7 +339,7 @@ class Tile(CompiledComponent):
 
     notes_margin = param.List(default=[0, 0, 0, 0], doc="The notes' margin in px.")
 
-    body_margin = param.List(default=[8, 8, 8, 8], doc="The room around the view in px.")
+    body_margin = param.List(default=[_PAD] * 4, doc="The room around the view in px.")
 
     expanded = param.Boolean(default=False, doc="Whether the view is shown in the dialog.")
 
@@ -454,15 +459,16 @@ class Tile(CompiledComponent):
         below = _HANDLE_ROOM if self._arranging else 0
         notes = [0, 4, 0, 8] if titled else [below, 0, 0, 0]
         if titled:
-            body = [0, 8, 8, 8]
+            top = 0
         elif noted and self._headed:
             # The notes sit beside the heading, which keeps their corner free, wherever the handle puts them.
-            body = [8 + below, 8, 8, 8]
+            top = _PAD + below
         elif noted and not self.compact:
             # Floating notes would cover the top of the view, e.g. a table's header.
-            body = [_NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP, 8, 8, 8]
+            top = _NOTES_TOP + below + _NOTES_HEIGHT + _NOTE_GAP
         else:
-            body = [8, 8, 8, 8]
+            top = _PAD
+        body = [top, _PAD, _PAD, _PAD]
         return {"notes_margin": notes, "body_margin": body}
 
     def set_actions(
