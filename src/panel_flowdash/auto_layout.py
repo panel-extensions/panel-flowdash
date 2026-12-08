@@ -48,6 +48,15 @@ from dataclasses import dataclass, field
 COLUMN_GAP = 120
 #: Vertical gap between cards stacked in one column.
 ROW_GAP = 40
+#: The gap left below a card that another card overlapped, when one grows or a stored
+#: layout is loaded (see ``separate_nodes``).
+NODE_GAP = 16
+#: The size of an edge's label as the canvas draws it, in flow units: its width per
+#: character plus its padding, and its height. Labels closer than the gap are merged.
+EDGE_LABEL_CHAR_WIDTH = 6.5
+EDGE_LABEL_PADDING = 12
+EDGE_LABEL_HEIGHT = 20
+EDGE_LABEL_GAP = 2
 #: Gap between a newly laid out group of nodes and the nodes already on the canvas.
 BLOCK_GAP = 120
 #: How much wider than tall the shelves of unconnected groups of nodes are packed.
@@ -361,6 +370,148 @@ def _free_below(x: float, y: float, box: NodeBox, placed: list[tuple]) -> float:
         if not hits:
             return y
         y = max(py + ph for _, py, _, ph in hits) + ROW_GAP
+
+
+def _pairs_by_rows(
+    boxes: Sequence[tuple[str, float, float, float, float]], reach: float, near
+) -> set[frozenset]:
+    """Return the pairs of *boxes* starting less than *reach* apart vertically for which *near* holds."""
+    boxes = sorted(boxes, key=lambda b: b[2])
+    pairs = set()
+    for i, a in enumerate(boxes):
+        for b in boxes[i + 1 :]:
+            if b[2] - a[2] >= reach:
+                break
+            if near(a, b):
+                pairs.add(frozenset((a[0], b[0])))
+    return pairs
+
+
+def _overlap(a: tuple, b: tuple) -> bool:
+    _, ax, ay, aw, ah = a
+    _, bx, by, bw, bh = b
+    return ax < bx + bw and bx < ax + aw and ay < by + bh and by < ay + ah
+
+
+def overlapping_pairs(nodes: Sequence[NodeBox], positions: Mapping[str, Point]) -> set[frozenset]:
+    """Return the pairs of node ids whose boxes at *positions* overlap."""
+    boxes = [(n.id, *positions[n.id], n.width, n.height) for n in nodes if n.id in positions]
+    return _pairs_by_rows(boxes, max((b[4] for b in boxes), default=0), _overlap)
+
+
+def separate_nodes(
+    nodes: Sequence[NodeBox],
+    positions: Mapping[str, Point],
+    gap: float = NODE_GAP,
+    keep: Collection[frozenset] = (),
+    stacked: float = 0,
+) -> dict[str, Point]:
+    """Return new positions for the nodes that overlap another, each moved straight down.
+
+    Nodes are taken top to bottom, and each one that overlaps a node above
+    it moves down to *gap* below it, so a node it pushes into is moved on in
+    turn. Nodes that overlap none keep their place, so a layout made by hand
+    changes only where cards have grown into each other. Nodes that start
+    less than *stacked* below another were put on it on purpose, e.g.
+    cascaded or not placed at all, and the pairs of node ids in *keep*,
+    e.g. the ones that overlapped before a card grew, may go on overlapping.
+    """
+    boxes = {n.id: n for n in nodes if n.id in positions}
+    order = sorted(boxes, key=lambda n: (positions[n][1], positions[n][0]))
+    keep = set(keep) | _pairs_by_rows(
+        [(n, *positions[n], boxes[n].width, 0) for n in order],
+        stacked,
+        lambda a, b: a[1] < b[1] + b[3] and b[1] < a[1] + a[3],
+    )
+    # The nodes settled so far that reach below the top of the node taken next:
+    # no node taken later starts above it, so the others cannot be hit again.
+    settled: list[tuple[str, float, float, float, float]] = []
+    moved: dict[str, Point] = {}
+    for node in order:
+        box = boxes[node]
+        x, y = positions[node]
+        settled = [s for s in settled if s[2] + s[4] > y]
+        top = y
+        while hits := [
+            (sy, sh)
+            for other, sx, sy, sw, sh in settled
+            if x < sx + sw
+            and sx < x + box.width
+            and top < sy + sh
+            and sy < top + box.height
+            and frozenset((node, other)) not in keep
+        ]:
+            top = max(sy + sh for sy, sh in hits) + gap
+        settled.append((node, x, top, box.width, box.height))
+        if top != y:
+            moved[node] = (x, top)
+    return moved
+
+
+@dataclass(frozen=True)
+class EdgeLabel:
+    """The label of an edge and where the canvas centres it, in flow units.
+
+    A *failed* edge's label is never hidden behind another's.
+    """
+
+    id: str
+    text: str
+    x: float
+    y: float
+    failed: bool = False
+
+
+def _label_box(text: str, x: float, y: float) -> tuple[float, float, float, float]:
+    width = EDGE_LABEL_CHAR_WIDTH * len(text) + EDGE_LABEL_PADDING
+    return (x - width / 2, y - EDGE_LABEL_HEIGHT / 2, width, EDGE_LABEL_HEIGHT)
+
+
+def _boxes_touch(a: tuple[float, float, float, float], b: tuple[float, float, float, float]):
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    gap = EDGE_LABEL_GAP
+    return ax < bx + bw + gap and bx < ax + aw + gap and ay < by + bh + gap and by < ay + ah + gap
+
+
+def merge_edge_labels(labels: Sequence[EdgeLabel]) -> dict[str, str | None]:
+    """Return the text each edge's label shows, so that no two labels cover each other.
+
+    Labels are taken top to bottom, the failed edges' first. One that would
+    cover a label already shown is hidden and counted on that label instead:
+    as a multiple of it when they say the same, e.g. two "fx 2 steps" labels
+    show as one with a times sign and 2, else as "+1" after it, e.g.
+    "fx first 500 +1".
+    """
+    # The labels shown, by the band of the canvas their centre is in: labels can
+    # only touch when their centres are less than a band apart vertically.
+    band = EDGE_LABEL_HEIGHT + EDGE_LABEL_GAP
+    shown: dict[int, list[tuple[EdgeLabel, list[EdgeLabel]]]] = defaultdict(list)
+    order: list[tuple[EdgeLabel, list[EdgeLabel]]] = []
+    for label in sorted(labels, key=lambda lb: (not lb.failed, lb.y, lb.x, lb.id)):
+        box = _label_box(label.text, label.x, label.y)
+        row = math.floor(label.y / band)
+        for kept, merged in (*shown[row - 1], *shown[row], *shown[row + 1]):
+            if _boxes_touch(box, _label_box(_merged_text(kept, merged), kept.x, kept.y)):
+                merged.append(label)
+                break
+        else:
+            entry = (label, [])
+            shown[math.floor(label.y / band)].append(entry)
+            order.append(entry)
+    texts: dict[str, str | None] = {}
+    for kept, merged in order:
+        texts[kept.id] = _merged_text(kept, merged)
+        texts.update(dict.fromkeys((m.id for m in merged), None))
+    return texts
+
+
+def _merged_text(kept: EdgeLabel, merged: Sequence[EdgeLabel]) -> str:
+    if not merged:
+        return kept.text
+    if all(m.text == kept.text for m in merged):
+        return f"{kept.text} \N{MULTIPLICATION SIGN}{len(merged) + 1}"
+    return f"{kept.text} +{len(merged)}"
 
 
 def _components(ids: Sequence[str], preds, succs) -> list[list[str]]:
