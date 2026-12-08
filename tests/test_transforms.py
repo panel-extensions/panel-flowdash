@@ -376,8 +376,13 @@ def test_labels_of_crossing_transformed_edges_merge_into_one_with_a_count():
     assert {labels[kpis[1]], labels[kpis[2]]} == {"fx 2 steps ×2", None}  # noqa: RUF001
 
     # Moved apart, each edge shows its own label again.
+    before = editor.to_model()
     editor._move_nodes({b: (0, 600)})
     assert {e.get("label") for e in editor._flow.edges} == {"fx 2 steps"}
+
+    # Restoring the earlier positions, as undo does, merges them again.
+    assert editor._patch_canvas(before)
+    assert {e["target"]: e.get("label") for e in editor._flow.edges} == labels
 
 
 def _texts(view):

@@ -29,7 +29,6 @@ from panel_flowdash.groups import (
     unique_group_id,
 )
 from panel_flowdash.json_store import JSONFolderAssetStore
-from panel_flowdash.ui.node_card import CARD_WIDTH
 
 
 class TableConfig(param.Parameterized):
@@ -581,9 +580,8 @@ edges:
 
 
 def _card_boxes(editor):
-    cards = editor._node_cards()
     return {
-        node_id: (p["x"], p["y"], CARD_WIDTH, cards[node_id].height + 2)
+        node_id: (p["x"], p["y"], *editor._node_size(node_id))
         for node_id, p in editor._absolute_positions().items()
     }
 

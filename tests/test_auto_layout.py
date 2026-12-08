@@ -612,7 +612,8 @@ def test_separate_nodes_leaves_cards_stacked_on_purpose():
     boxes = [NodeBox(n, WIDTH, 100) for n in ("a", "cascaded", "unplaced", "other")]
     # Cascaded a header's height or less below a card, or both at the origin.
     positions = {"a": (0, 0), "cascaded": (40, 40), "unplaced": (0, 0), "other": (2, 2)}
-    assert separate_nodes(boxes, positions) == {}
+    assert separate_nodes(boxes, positions, stacked=44) == {}
+    assert separate_nodes(boxes, positions, stacked=40) == {"cascaded": (40, 116)}
 
 
 def test_merge_edge_labels_counts_the_labels_one_would_cover():
@@ -637,3 +638,11 @@ def test_merge_edge_labels_counts_the_labels_one_would_cover():
 def test_merge_edge_labels_keeps_labels_side_by_side():
     labels = [EdgeLabel("a", "fx 2 steps", 0, 0), EdgeLabel("b", "fx 2 steps", 200, 0)]
     assert merge_edge_labels(labels) == {"a": "fx 2 steps", "b": "fx 2 steps"}
+
+
+def test_merge_edge_labels_never_hides_a_failed_edges_label():
+    labels = [
+        EdgeLabel("healthy", "fx 2 steps", 950, -120),
+        EdgeLabel("failed", "fx not applied", 952, -110, failed=True),
+    ]
+    assert merge_edge_labels(labels) == {"failed": "fx not applied +1", "healthy": None}

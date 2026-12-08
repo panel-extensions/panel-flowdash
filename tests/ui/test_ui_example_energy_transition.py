@@ -499,6 +499,8 @@ _HEADLINE_CANVAS = """() => {
   return {
     node: box(node),
     frames: frames.map(box),
+    header: frames.length ? box(frames[0].querySelector(".rf-group-header")) : null,
+    zoom: new DOMMatrix(getComputedStyle(node.closest(".react-flow__viewport")).transform).a,
     border: style.borderTopStyle,
     outline: style.outlineStyle,
     frameBorder: frames.length ? getComputedStyle(frames[0]).borderTopStyle : null,
@@ -543,11 +545,18 @@ def test_the_headline_group_has_one_frame_and_its_cards_and_labels_stay_apart(pa
     assert len(canvas["frames"]) == 1
     (inner,) = canvas["frames"]
     assert all(abs(a - b) <= 1 for a, b in zip(canvas["node"], inner, strict=True))
-    # Every card sits inside the frame with room to spare on each side.
+    # The cards sit _GROUP_PADDING (24 px on the canvas) inside the frame on every side, the
+    # top one below its header.
     fx, fy, fw, fh = inner
-    for card in canvas["cards"].values():
-        x, y, w, h = card
-        assert fx + 4 < x and x + w < fx + fw - 4 and fy + 4 < y and y + h < fy + fh - 4
+    cards = canvas["cards"].values()
+    _, hy, _, hh = canvas["header"]
+    gaps = {
+        "left": min(x for x, _, _, _ in cards) - fx,
+        "top": min(y for _, y, _, _ in cards) - (hy + hh),
+        "right": fx + fw - max(x + w for x, _, w, _ in cards),
+        "bottom": fy + fh - max(y + h for _, y, _, h in cards),
+    }
+    assert all(abs(gap / canvas["zoom"] - 24) <= 1.5 for gap in gaps.values()), gaps
     assert len(canvas["labels"]) >= 2
     assert _covering(canvas["labels"]) == []
     assert any("×" in text for text in canvas["texts"]), canvas["texts"]  # noqa: RUF001
