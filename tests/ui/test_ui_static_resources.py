@@ -2,7 +2,9 @@
 
 from urllib.parse import urlparse
 
+import panel
 import pytest
+from packaging.version import Version
 from panel.tests.util import wait_until
 
 pytest.importorskip("playwright")
@@ -60,6 +62,7 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
 
 
 @pytest.mark.xfail(
+    Version(panel.__version__) < Version("1.12.0a0"),
     strict=True,
     raises=AssertionError,
     reason=(
