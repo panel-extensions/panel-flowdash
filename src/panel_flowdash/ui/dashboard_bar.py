@@ -45,6 +45,8 @@ li.MuiMenuItem-root:last-of-type {
 # view actions below MUI's lg breakpoint and the wider edit actions below xl.
 # The labels stay in the DOM, so the buttons keep their accessible names.
 COMPACT_BREAKPOINT = BREAKPOINTS["lg"]
+#: The width in px below which the dashboard bar shows its edit actions as icons,
+#: for a host button beside them: ``icon_only_below(EDIT_COMPACT_BREAKPOINT)``.
 EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 
 # Material UI's sm breakpoint. On narrower screens, phones, the top bar only

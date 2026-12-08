@@ -24,6 +24,7 @@ import panel_material_ui as pmui
 from panel_flowdash.ui.tokens import TINT, TYPE, px
 
 Role = t.Literal["filter", "scope", "status", "value"]
+Tone = t.Literal["neutral", "success", "warning", "error", "info"]
 
 ROLES: tuple[str, ...] = ("filter", "scope", "status", "value")
 
@@ -34,7 +35,7 @@ SIZES = {"md": 28, "sm": 22}
 ROLE_SIZE = {"filter": "md", "scope": "md", "status": "sm", "value": "sm"}
 
 #: The tones a status chip takes.
-TONES: tuple[str, ...] = ("neutral", "success", "warning", "error", "info")
+TONES: tuple[str, ...] = t.get_args(Tone)
 
 # warning.main is too light for text on a light page.
 _TONE_TEXT = {
@@ -68,7 +69,7 @@ def _tint(palette: str, alpha: float) -> str:
 
 
 def chip_sx(
-    role: Role = "filter", *, selected: bool = True, tone: str = "neutral"
+    role: Role = "filter", *, selected: bool = True, tone: Tone = "neutral"
 ) -> dict[str, t.Any]:
     """Return the ``sx`` of a chip in *role*.
 
@@ -138,7 +139,7 @@ def _variant(role: str, selected: bool) -> str:
 
 
 def chip_look(
-    role: Role = "filter", *, selected: bool = True, tone: str = "neutral"
+    role: Role = "filter", *, selected: bool = True, tone: Tone = "neutral"
 ) -> dict[str, t.Any]:
     """Return the parameters that give a panel-material-ui Chip the look of *role*."""
     return {
@@ -154,7 +155,7 @@ def chip(
     role: Role = "filter",
     *,
     selected: bool | None = None,
-    tone: str = "neutral",
+    tone: Tone = "neutral",
     **params: t.Any,
 ) -> pmui.Chip:
     """Return a panel-material-ui Chip in *role*.
@@ -164,7 +165,8 @@ def chip(
     given; *params* win over the role's look, and an ``sx`` replaces the
     role's whole ``sx``, so build on :func:`chip_sx` to add to it. ``css_classes``
     get ``fd-chip`` and ``fd-chip-<role>`` added, so tests and stylesheets can
-    find the role.
+    find the role. For a chip in the HTML of an admin table cell, see
+    :func:`panel_flowdash.admin.chip`.
     """
     selected = role == "scope" if selected is None else selected
     params.setdefault("margin", 0)
@@ -180,7 +182,7 @@ def style_chip(
     role: Role = "filter",
     *,
     selected: bool | None = None,
-    tone: str = "neutral",
+    tone: Tone = "neutral",
     **params: t.Any,
 ) -> None:
     """Give *widget* the look of *role*, e.g. when a filter chip is switched on or off.
