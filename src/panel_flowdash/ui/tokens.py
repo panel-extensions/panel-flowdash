@@ -201,16 +201,19 @@ def page_column(width: str) -> dict[str, str]:
 
     The column is the width token plus the gutter on either side, which it
     keeps as padding, so its content is never wider than the token. Give the
-    width to this column only, never to its children.
+    width to this column only, never to its children. The width and gutter
+    come from the token stylesheet FlowDashApp adds to every page; outside
+    it they fall back to the token's px value and the narrow gutter.
     """
     if width not in WIDTH:
         raise ValueError(f"width must be one of {', '.join(WIDTH)}, got {width!r}")
+    gutter = f"var(--fd-gutter, {GUTTER['narrow']}px)"
     return {
         "width": "100%",
-        "max-width": f"calc(var(--fd-width-{width}) + 2 * var(--fd-gutter))",
+        "max-width": f"calc(var(--fd-width-{width}, {WIDTH[width]}px) + 2 * {gutter})",
         "margin": "0 auto",
-        "padding-left": "var(--fd-gutter)",
-        "padding-right": "var(--fd-gutter)",
+        "padding-left": gutter,
+        "padding-right": gutter,
         "box-sizing": "border-box",
     }
 

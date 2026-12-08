@@ -7,6 +7,7 @@ from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.ui.tokens import (
     BAR_CONTAINER,
     BREAKPOINTS,
+    GUTTER,
     MUI_SPACING_UNIT,
     RADIUS,
     SHADOW_OVERLAY,
@@ -17,6 +18,7 @@ from panel_flowdash.ui.tokens import (
     TINT,
     TOKEN_CSS,
     TYPE,
+    WIDTH,
     SpacingError,
     at_least,
     bar_below,
@@ -205,8 +207,14 @@ class TestPageColumn:
     @pytest.mark.parametrize("width", ["reading", "wide"])
     def test_the_width_sits_inside_the_gutters_and_is_centred(self, width):
         styles = page_column(width)
-        assert styles["max-width"] == f"calc(var(--fd-width-{width}) + 2 * var(--fd-gutter))"
-        assert styles["padding-left"] == styles["padding-right"] == "var(--fd-gutter)"
+        assert styles["max-width"] == (
+            f"calc(var(--fd-width-{width}, {WIDTH[width]}px) + 2 * var(--fd-gutter, {GUTTER['narrow']}px))"
+        )
+        assert (
+            styles["padding-left"]
+            == styles["padding-right"]
+            == (f"var(--fd-gutter, {GUTTER['narrow']}px)")
+        )
         assert styles["margin"] == "0 auto"
         assert styles["box-sizing"] == "border-box"
 
