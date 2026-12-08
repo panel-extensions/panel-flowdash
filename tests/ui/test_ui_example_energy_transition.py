@@ -130,9 +130,16 @@ def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example, width):
 
     # The grid animates tiles into place after the sidebar settles.
     wait_until(first_two_share_a_row, page)
-    boxes = [tiles.nth(i).bounding_box() for i in range(4)]
-    for box in boxes:
-        assert box["x"] + box["width"] <= width - 8
+
+    def kpis_inside_the_window():
+        boxes = [tiles.nth(i).bounding_box() for i in range(4)]
+        return all(box["x"] + box["width"] <= width - 8 for box in boxes)
+
+    # Under load the grid can still be moving the tiles when they first share a row.
+    wait_until(kpis_inside_the_window, page)
+    for i in range(4):
+        # A band too narrow for a KPI's 150 px min_size wraps the row rather than squeeze it.
+        assert tiles.nth(i).bounding_box()["width"] >= 150
     assert [k["text"] for k in page.evaluate(_KPI_TILES) if k["clipped"]] == []
 
 

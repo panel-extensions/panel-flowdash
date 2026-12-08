@@ -14,16 +14,17 @@ from dataclasses import dataclass
 import panel_material_ui as pmui
 
 from panel_flowdash import auto_layout
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.tile import resolve_framed
-from panel_flowdash.ui.tokens import SPACE
 
 GRID_COLUMNS = 12
 
-#: The room between two tiles and between the tiles and the grid's edge, in px.
-TILE_GUTTER = SPACE[4]
 # TileGrid keeps a fixed 10 px margin around every tile (its widths are
 # `calc(X% - 20px)`), which puts 20 px between tiles and 10 px at the edge.
+# Each tile reaches half the difference past its item, so the gutter must be
+# even and at most 20 px until panel-tiles has a gap of its own.
 _GRID_MARGIN = 10
+assert TILE_GUTTER % 2 == 0 and TILE_GUTTER <= 2 * _GRID_MARGIN
 _REACH = (2 * _GRID_MARGIN - TILE_GUTTER) // 2
 
 # Applied to the tile grid: each tile reaches into TileGrid's margin so neighbours

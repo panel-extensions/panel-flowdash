@@ -18,7 +18,9 @@ from panel_flowdash.auto_layout import (
     place_nodes,
     stack_tiles,
     tile_kind,
+    width_bounds,
 )
+from panel_flowdash.ui.tile_layout import grid_width_bounds
 
 WIDTH = 240
 
@@ -391,12 +393,12 @@ class TestArrangeTiles:
     def test_size_hints_are_respected(self):
         tiles = [
             TileBox("a", "kpi", {"width": 200, "height": 100}, max_size={"height": 90}),
-            TileBox("b", "kpi", {"width": 200, "height": 140}, min_size={"width": 700}),
+            TileBox("b", "kpi", {"width": 200, "height": 140}, min_size={"width": 680}),
         ]
         entries = {e["instance_id"]: e for e in arrange_tiles(tiles, 1200)}
         assert entries["a"]["height"] == 90
         assert entries["a"]["width"] == round(100 * 2 / 12, 2)
-        # A minimum width of 700 px rounds up to 7 of 12 columns.
+        # A minimum width of 680 px and the 12 px gutter round up to 7 of 12 columns.
         assert entries["b"]["width"] == round(100 * 7 / 12, 2)
         (chart,) = arrange_tiles(
             [TileBox("c", "chart", {"height": 300}, max_size={"width": 300})], 1200
@@ -544,3 +546,13 @@ def test_unconnected_groups_go_side_by_side():
     assert width > height
     for source, target in edges:
         assert positions[target][0] > positions[source][0]
+
+
+@pytest.mark.parametrize("width", [390, 768, 1200])
+def test_width_bounds_agree_with_the_bounds_the_grid_gets(width):
+    # A control's 240 px floor is below its component's 260 px plus the gutter.
+    tile = TileBox("picker", "control", {"width": 360}, {"width": 260}, {"width": 800})
+    grid = grid_width_bounds(tile.min_size, tile.max_size)
+    low, high = width_bounds(tile, width)
+    assert low == min(100.0, round(grid["min_width"] * 100 / width, 2))
+    assert high == min(100.0, round(grid["max_width"] * 100 / width, 2))

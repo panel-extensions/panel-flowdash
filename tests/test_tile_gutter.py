@@ -40,10 +40,12 @@ def test_width_bounds_leave_out_what_the_component_does_not_bound():
 
 
 def test_two_kpis_share_a_phone_row():
-    # The grid on a 390 px phone is 330 px wide: two KPIs to a row must fit it.
+    # On a 390 px phone the grid is 342 px wide and TileGrid lays its tiles out
+    # inside the grid's transparent border: two KPIs to a row must fit that.
+    border = _px(".muuri-grid", "border")
     spec = FlowDash(notifications=False)._component_specs["Widgets/KPI"]
     min_width = grid_width_bounds(spec.min_size, None)["min_width"]
-    assert 2 * min_width <= 330
+    assert 2 * min_width <= 342 - 2 * border
 
 
 def test_every_tile_kind_has_the_same_padding():

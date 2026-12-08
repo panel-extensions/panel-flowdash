@@ -3868,8 +3868,9 @@ class FlowDash(Viewer):
 
         A tile with width bounds carries them on the frame, gutter included, since
         TileGrid reads a tile's ``min_width`` and ``max_width`` to bound resizing
-        and responsive widths (see :func:`~panel_flowdash.ui.tile_layout.grid_width_bounds`). A placeholder has neither, even if its component is
-        offered.
+        and responsive widths (see
+        :func:`~panel_flowdash.ui.tile_layout.grid_width_bounds`). A placeholder
+        has neither, even if its component is offered.
         """
         instance_id = item["instance_id"]
         spec = self._tile_spec(item)
