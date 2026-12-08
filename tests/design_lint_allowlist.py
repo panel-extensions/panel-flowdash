@@ -277,7 +277,9 @@ RADIUS = {
         "border-radius: 6px": 1,
     },
     "editor.py": {
-        "border-radius: 10px": 1,
+        # The canvas cards and their group frames share one radius; moving both onto a
+        # token changes every card, which belongs in the spacing/radius sweep.
+        "border-radius: 10px": 2,
     },
     "export/html.py": {
         "border-radius: 6px": 1,
