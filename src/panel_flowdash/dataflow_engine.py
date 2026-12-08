@@ -684,6 +684,20 @@ class DataflowGraph:
             return None
         return next(iter(holder.skipped.values()))
 
+    def upstream_of(self, node_id: str) -> set[str]:
+        """Return every node *node_id* depends on, directly or through others."""
+        sources: dict[str, set[str]] = {}
+        for source, _, target, _ in self._edges:
+            sources.setdefault(target, set()).add(source)
+        seen: set[str] = set()
+        queue = deque(sources.get(node_id, ()))
+        while queue:
+            node = queue.popleft()
+            if node not in seen:
+                seen.add(node)
+                queue.extend(sources.get(node, ()))
+        return seen
+
     def _downstream_of(self, nodes) -> set[str]:
         """Return every node strictly downstream of any of *nodes*."""
         seen: set[str] = set()

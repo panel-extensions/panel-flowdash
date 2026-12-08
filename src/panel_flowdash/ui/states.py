@@ -6,16 +6,17 @@ import difflib
 import html
 import threading
 import typing as t
+from collections import deque
 
 import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
-from panel.viewable import Viewer
+from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.auth import ANONYMOUS_USER
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import SURFACE_CARD, px
+from panel_flowdash.ui.tokens import RADIUS, SURFACE_CARD, WIDTH, m, px
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
 if t.TYPE_CHECKING:
@@ -325,6 +326,199 @@ class LoadingSkeleton(Viewer):
     def __panel__(self):
         """Render the placeholder."""
         return self._layout
+
+
+def _bar(height: int, width: int | None = None, **params) -> Viewable:
+    return pmui.Skeleton(
+        pn.Spacer(height=height),
+        variant="rounded",
+        animation="wave",
+        height=height,
+        width=width,
+        sizing_mode="stretch_width" if width is None else "fixed",
+        **params,
+    )
+
+
+#: The width (percent) and height (px) of a tile whose saved layout does not say.
+_TILE_SIZE = (50, 320)
+
+#: The blocks of a report that saves none, or a chat's answers.
+_BLOCKS = ({"text": ""}, {"node": ""}, {"text": ""})
+
+#: The height of a node block of a report whose saved block does not say.
+_BLOCK_HEIGHT = 320
+
+
+def _tile_skeleton(width: float, height: int) -> Viewable:
+    return pn.Column(
+        _bar(14, 160, margin=m(4, 4, 3)),
+        pmui.Skeleton(
+            pn.Spacer(sizing_mode="stretch_both"),
+            variant="rounded",
+            animation="wave",
+            sizing_mode="stretch_both",
+            margin=m(0, 4, 4),
+        ),
+        height=height,
+        sizing_mode="stretch_width",
+        margin=0,
+        styles={
+            "flex": f"1 1 calc({width:g}% - {px(5)})",
+            "min-width": "280px",
+            "border": "1px solid var(--mui-palette-divider)",
+            "border-radius": f"{RADIUS['lg']}px",
+        },
+    )
+
+
+def _dashboard_skeleton(model: AssetModel) -> list[Viewable]:
+    """Return the tiles where the dashboard's saved layout puts them, at its saved sizes."""
+    shown = [entry for entry in model.tile_layout if entry.get("visible") is not False]
+    shown.sort(key=lambda entry: entry.get("index", 0))
+    top = [entry for entry in shown if entry.get("area") == "top"]
+    grid = [entry for entry in shown if entry.get("area") in (None, "grid")]
+    if not model.tile_layout:
+        grid = [{}] * min(len(model.items) or 4, 4)
+    objects = []
+    if top:
+        objects.append(
+            pn.Row(
+                *(_bar(36, 200, margin=0) for _ in top),
+                styles={"gap": px(5), "flex-wrap": "wrap"},
+                sizing_mode="stretch_width",
+                margin=m(b=5),
+            )
+        )
+    objects.append(
+        pn.FlexBox(
+            *(
+                _tile_skeleton(
+                    entry.get("width") or _TILE_SIZE[0], int(entry.get("height") or _TILE_SIZE[1])
+                )
+                for entry in grid
+            ),
+            gap=px(5),
+            margin=0,
+            sizing_mode="stretch_width",
+        )
+    )
+    return objects
+
+
+def _report_skeleton(model: AssetModel, title: Viewable) -> list[Viewable]:
+    """Return the report's title and blocks as lines and boxes, in its reading column."""
+    blocks = (model.kind == "report" and (model.report or {}).get("blocks")) or _BLOCKS
+    objects = []
+    for block in blocks:
+        if "heading" in block:
+            objects.append(_bar(22, 240, margin=m(t=5)))
+        elif "text" in block:
+            objects.append(
+                pn.Column(
+                    _bar(14, margin=0),
+                    _bar(14, margin=0),
+                    _bar(14, 280, margin=0),
+                    styles={"gap": px(3)},
+                    sizing_mode="stretch_width",
+                    margin=0,
+                )
+            )
+        else:
+            objects.append(_bar(int(block.get("height") or _BLOCK_HEIGHT), margin=0))
+    return [
+        pn.Column(
+            title,
+            *objects,
+            styles={
+                "gap": px(5),
+                "width": "100%",
+                "max-width": f"{WIDTH['reading']}px",
+                "margin-inline": "auto",
+            },
+            sizing_mode="stretch_width",
+            margin=0,
+        )
+    ]
+
+
+def asset_skeleton(model: AssetModel) -> Viewable:
+    """Return the placeholder of a dashboard, report or chat while it loads, shaped like it.
+
+    Built from the saved model alone, before any of its components run: the
+    title, then a dashboard's tiles at the sizes its layout saved, a
+    report's blocks or a chat's answers.
+    """
+    title = text_typography(model.title or "", variant="h5", margin=m(b=5))
+    if model.kind in ("report", "chat"):
+        body = _report_skeleton(model, title)
+    else:
+        body = [title, *_dashboard_skeleton(model)]
+    return pn.Column(
+        *body,
+        margin=m(5),
+        sizing_mode="stretch_width",
+        css_classes=["flowdash-loading", ASSET_LOADING_CLASS],
+    )
+
+
+#: The CSS class of the placeholder of a dashboard or report while it loads, see `asset_skeleton`.
+ASSET_LOADING_CLASS = "fd-asset-loading"
+
+#: The CSS class of the placeholder a tile or report block shows until its view is rendered.
+VIEW_LOADING_CLASS = "fd-view-loading"
+
+#: The least height of that placeholder, for a tile or block whose height follows its content.
+VIEW_LOADING_MIN_HEIGHT = 120
+
+
+def view_loading() -> Viewable:
+    """Return the placeholder a tile or report block shows until its view is rendered.
+
+    It fills the space its tile or block gives it, so the page keeps its
+    layout as the views replace their placeholders.
+    """
+    return pmui.Skeleton(
+        pn.Spacer(sizing_mode="stretch_both"),
+        variant="rounded",
+        animation="wave",
+        sizing_mode="stretch_both",
+        min_height=VIEW_LOADING_MIN_HEIGHT,
+        margin=0,
+        css_classes=[VIEW_LOADING_CLASS],
+    )
+
+
+def is_view_loading(view: Viewable) -> bool:
+    """Whether *view* is the placeholder of a view that renders later, see `view_loading`."""
+    return VIEW_LOADING_CLASS in getattr(view, "css_classes", ())
+
+
+def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
+    """Run *swaps*, which replace placeholders with their views, one per tick of the session.
+
+    Each runs in a callback of its own, so the browser receives each view as
+    soon as it is rendered, rather than all of them once the slowest is, and
+    a click in between is handled in between. A swap returns whether it
+    rendered anything; one that did not, as its placeholder was replaced
+    meanwhile, takes no tick of its own. Outside a served session they all
+    run at once.
+    """
+    pending = deque(swaps)
+    doc = pn.state.curdoc
+    if doc is None or doc.session_context is None:
+        for swap in pending:
+            swap()
+        return
+
+    def run_next():
+        while pending and not pending.popleft()():
+            pass
+        if pending:
+            doc.add_next_tick_callback(run_next)
+
+    if pending:
+        doc.add_next_tick_callback(run_next)
 
 
 def _is_source(entry: RegistryEntry, editor: FlowDash) -> bool | None:

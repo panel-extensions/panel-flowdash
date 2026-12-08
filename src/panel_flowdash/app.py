@@ -158,6 +158,7 @@ from panel_flowdash.ui.states import (
     UnsavedChangesDialog,
     access_denied,
     admin_needs_this_machine,
+    asset_skeleton,
     dashboard_not_found,
     describe_changes,
     page_not_found,
@@ -3138,6 +3139,7 @@ class FlowDashApp(Viewer):
             self._identity, asset_id, default_allow=self._default_allow()
         )
         if dashboard is not None:
+            await self._show_asset_loading(dashboard)
             # Only the components this dashboard places, imported off the event
             # loop. The editor palette needs no imports (it is built from the
             # scanned metadata) and `add_component` imports on demand, so even
@@ -3150,6 +3152,28 @@ class FlowDashApp(Viewer):
             return
         with pn.io.hold():
             self._load_dashboard_sync(asset_id, edit=edit, dashboard=dashboard)
+
+    async def _show_asset_loading(self, model: AssetModel):
+        """Show a placeholder shaped like *model* in the browser before its components run.
+
+        Navigation holds the Document lock until the page has loaded, and Bokeh
+        sends the changes made under the lock only once it is released, so the
+        placeholder is sent right away, outside of it. It is only ever replaced
+        by changes made under the lock, which reach the browser after it.
+        """
+        doc = pn.state.curdoc
+        if doc is None or doc.session_context is None:
+            return
+        with pn.io.unlocked():
+            self._page.main = [
+                self._nav_content(asset_skeleton(model)),
+                self._dialog,
+                self._unsaved_dialog,
+                *self._page_dialogs,
+                self._overlay,
+            ]
+        # The write goes out before loading the dashboard takes the event loop.
+        await asyncio.sleep(0)
 
     def _load_dashboard_sync(
         self,
@@ -3664,10 +3688,10 @@ class FlowDashApp(Viewer):
             is None
         ):
             return False
-        async with self._loading_screen():
-            await self._run_navigation_task(
-                self._load_dashboard(model.asset_id, edit=False, generation=generation)
-            )
+        # Loading shows a placeholder of its own, see `_show_asset_loading`.
+        await self._run_navigation_task(
+            self._load_dashboard(model.asset_id, edit=False, generation=generation)
+        )
         return True
 
     # Navigation swaps the page while it awaits, so it holds the Document lock
@@ -3802,10 +3826,9 @@ class FlowDashApp(Viewer):
             if asset_id:
                 search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
-                async with self._loading_screen():
-                    await self._run_navigation_task(
-                        self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
-                    )
+                await self._run_navigation_task(
+                    self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
+                )
                 return
 
         self._leave_dashboard()
