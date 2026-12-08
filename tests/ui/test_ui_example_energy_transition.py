@@ -1,6 +1,8 @@
 """UI tests for the energy transition example: the overview opens, follows its controls and reads as a report."""
 
 import importlib.util
+import itertools
+import re
 import sys
 from itertools import pairwise
 from pathlib import Path
@@ -472,3 +474,99 @@ def test_overview_kpi_tiles_are_no_taller_than_their_content_and_padding(
 
     # The tile's padding below the KPI and its 1 px frame.
     assert all(k["height"] <= k["content"] + TILE_GUTTER + 1 + 1 for k in kpis), kpis
+
+
+# The headline group's frame and the node around it, its cards and the edge labels on the
+# canvas, as page boxes (x, y, width, height). Shadow roots are searched too.
+_HEADLINE_CANVAS = """() => {
+  const all = []
+  const walk = (root) => {
+    for (const el of root.querySelectorAll("*")) {
+      all.push(el)
+      if (el.shadowRoot) walk(el.shadowRoot)
+    }
+  }
+  walk(document)
+  const box = (el) => {
+    const r = el.getBoundingClientRect()
+    return [r.x, r.y, r.width, r.height]
+  }
+  const node = all.find((el) => el.matches?.(".react-flow__node[data-id='group:headline']"))
+  if (!node) return null
+  const frames = [...node.querySelectorAll(".rf-group")]
+  const style = getComputedStyle(node)
+  const members = ["totals_now", "totals_prev", "kpi_co2", "kpi_per_capita", "kpi_low_carbon", "kpi_countries"]
+  return {
+    node: box(node),
+    frames: frames.map(box),
+    header: frames.length ? box(frames[0].querySelector(".rf-group-header")) : null,
+    zoom: new DOMMatrix(getComputedStyle(node.closest(".react-flow__viewport")).transform).a,
+    border: style.borderTopStyle,
+    outline: style.outlineStyle,
+    frameBorder: frames.length ? getComputedStyle(frames[0]).borderTopStyle : null,
+    cards: Object.fromEntries(members.map((id) => {
+      const card = all.find((el) => el.matches?.(`.react-flow__node[data-id='${id}']`))
+      return [id, card ? box(card) : null]
+    })),
+    labels: all.filter((el) => el.matches?.(".react-flow__edge-textbg")).map(box),
+    texts: all.filter((el) => el.matches?.(".react-flow__edge-text")).map((el) => el.textContent),
+  }
+}"""
+
+
+def _covering(boxes):
+    return [
+        (i, j)
+        for (i, (ax, ay, aw, ah)), (j, (bx, by, bw, bh)) in itertools.combinations(
+            enumerate(boxes), 2
+        )
+        if ax < bx + bw - 0.5 and bx < ax + aw - 0.5 and ay < by + bh - 0.5 and by < ay + ah - 0.5
+    ]
+
+
+def test_the_headline_group_has_one_frame_and_its_cards_and_labels_stay_apart(page, serve_example):
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    serve_example("energy-overview")
+    page.locator(".flowdash-tile").filter(visible=True).first.wait_for(timeout=LOAD_TIMEOUT)
+    page.get_by_role("button", name="Edit").first.click()
+    page.get_by_role("button", name="Dataflow").first.click()
+    frame = page.locator(".react-flow__node[data-id='group:headline']")
+    expect(frame).to_be_visible(timeout=LOAD_TIMEOUT)
+    # The KPIs' cards grow once their values arrive, which moves the cards below them.
+    expect(page.get_by_text(re.compile(r"Showing Value"))).to_have_count(4, timeout=LOAD_TIMEOUT)
+
+    def settled():
+        canvas = page.evaluate(_HEADLINE_CANVAS)
+        return canvas is not None and not _covering(list(canvas["cards"].values())) and canvas
+
+    wait_until(lambda: bool(settled()), page, timeout=LOAD_TIMEOUT)
+    canvas = settled()
+    assert canvas["border"] == "none" and canvas["outline"] == "none"
+    assert len(canvas["frames"]) == 1
+    (inner,) = canvas["frames"]
+    assert all(abs(a - b) <= 1 for a, b in zip(canvas["node"], inner, strict=True))
+    # The cards sit _GROUP_PADDING (24 px on the canvas) inside the frame on every side, the
+    # top one below its header.
+    fx, fy, fw, fh = inner
+    cards = canvas["cards"].values()
+    _, hy, _, hh = canvas["header"]
+    gaps = {
+        "left": min(x for x, _, _, _ in cards) - fx,
+        "top": min(y for _, y, _, _ in cards) - (hy + hh),
+        "right": fx + fw - max(x + w for x, _, w, _ in cards),
+        "bottom": fy + fh - max(y + h for _, y, _, h in cards),
+    }
+    assert all(abs(gap / canvas["zoom"] - 24) <= 1.5 for gap in gaps.values()), gaps
+    assert len(canvas["labels"]) >= 2
+    assert _covering(canvas["labels"]) == []
+    assert any("×" in text for text in canvas["texts"]), canvas["texts"]  # noqa: RUF001
+
+    # Selected, the frame alone shows it: still one outline, around the same box.
+    frame.locator(".rf-group-header").click()
+    expect(frame).to_have_class(re.compile(r"\bselected\b"))
+    selected = page.evaluate(_HEADLINE_CANVAS)
+    assert selected["outline"] == "none" and selected["border"] == "none"
+    assert selected["frameBorder"] == "solid"
+    assert all(
+        abs(a - b) <= 1 for a, b in zip(selected["node"], selected["frames"][0], strict=True)
+    )

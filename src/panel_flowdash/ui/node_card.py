@@ -49,6 +49,7 @@ if t.TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 __all__ = [
+    "CARD_HEADER_HEIGHT",
     "CARD_WIDTH",
     "NodeCard",
     "card_height",
@@ -59,7 +60,8 @@ __all__ = [
 ]
 
 CARD_WIDTH = 260
-_HEADER_HEIGHT = 44
+#: The height of a card's header, which a collapsed card is all of.
+CARD_HEADER_HEIGHT = 44
 _PORTS_PAD = 4
 _PORT_ROW_HEIGHT = 22
 _SUMMARY_HEIGHT = 34
@@ -341,7 +343,7 @@ def card_height(n_inputs: int, n_outputs: int, *, extra_rows: int = 0) -> int:
     """Return the height of an expanded card without a preview."""
     rows = n_inputs + extra_rows + n_outputs
     ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
-    return _HEADER_HEIGHT + ports_h + _SUMMARY_HEIGHT
+    return CARD_HEADER_HEIGHT + ports_h + _SUMMARY_HEIGHT
 
 
 def port_offsets(count: int) -> list[float]:
@@ -353,7 +355,7 @@ def port_tops(
     n_inputs: int, n_outputs: int, *, extra_rows: int = 0
 ) -> tuple[list[float], list[float]]:
     """Return the vertical centres of stacked input and output rows, in px from the card top."""
-    start = _HEADER_HEIGHT + _PORTS_PAD
+    start = CARD_HEADER_HEIGHT + _PORTS_PAD
     tops_in = [start + (i + 0.5) * _PORT_ROW_HEIGHT for i in range(n_inputs)]
     out_offset = n_inputs + extra_rows
     tops_out = [start + (out_offset + j + 0.5) * _PORT_ROW_HEIGHT for j in range(n_outputs)]
@@ -365,9 +367,9 @@ def _collapsed_top(index: int, count: int) -> float:
 
     Handles closer than a handle's size would overlap, so past that they share one point.
     """
-    spacing = _HEADER_HEIGHT / (count + 1)
+    spacing = CARD_HEADER_HEIGHT / (count + 1)
     if spacing < _COLLAPSED_HANDLE_SPACING:
-        return _HEADER_HEIGHT / 2
+        return CARD_HEADER_HEIGHT / 2
     return spacing * (index + 1)
 
 
@@ -542,8 +544,8 @@ class NodeCard(Viewer):
     title = param.String(default="")
 
     def __init__(self, *, on_layout: t.Callable[[], None] | None = None, **params):
-        # Called when the handles move or change style. It is not a parameter,
-        # so the card's repr never shows what it calls.
+        # Called when the handles move or change style, or the card's height changes.
+        # It is not a parameter, so the card's repr never shows what it calls.
         self._on_layout = on_layout
         super().__init__(**params)
         self._preview: Preview | None = None
@@ -589,7 +591,7 @@ class NodeCard(Viewer):
     def base_height(self) -> int:
         """The card's height without a preview, set by its collapsed state and visible ports."""
         if self.collapsed:
-            return _HEADER_HEIGHT
+            return CARD_HEADER_HEIGHT
         visible_in, _, has_fold_row = self._partition_inputs()
         return card_height(len(visible_in), len(self.outputs), extra_rows=1 if has_fold_row else 0)
 
@@ -597,18 +599,25 @@ class NodeCard(Viewer):
     def height(self) -> int:
         """The card's current height, including the preview shown."""
         if self.collapsed:
-            return _HEADER_HEIGHT
+            return CARD_HEADER_HEIGHT
         if self._preview is None:
             return self.base_height
         rows = self._visible_row_count()
         ports_h = (2 * _PORTS_PAD + rows * _PORT_ROW_HEIGHT) if rows else 0
         extra = 10 if self._preview.kind == "value" else 0
-        return _HEADER_HEIGHT + ports_h + self._preview.height + extra
+        return CARD_HEADER_HEIGHT + ports_h + self._preview.height + extra
 
     @property
     def preview(self) -> Preview | None:
         """The preview the card shows, if any."""
         return self._preview
+
+    def handle_top(self, handle: str) -> float | None:
+        """Return how far below the card's top *handle* is, as the card was last drawn."""
+        handles = getattr(self, "_last_handles", None)
+        if handles is None:
+            handles = self.handle_layout()[0]
+        return (handles.get(handle) or {}).get("top")
 
     def handle_layout(self) -> tuple[dict[str, dict[str, t.Any]], dict[str, str]]:
         """Return handle metadata (for JS sync) and CSS variable overrides (for ``node['style']``)."""
@@ -649,7 +658,7 @@ class NodeCard(Viewer):
 
         visible_in, folded_in, has_fold_row = self._partition_inputs()
         folded_names = {p["name"] for p in folded_in}
-        start = _HEADER_HEIGHT + _PORTS_PAD
+        start = CARD_HEADER_HEIGHT + _PORTS_PAD
         row_index: dict[str, int] = {}
         k = 0
         for port in visible_in:
@@ -903,7 +912,7 @@ class NodeCard(Viewer):
         changes = {k: v for k, v in changes.items() if getattr(self._pane, k) != v}
         if changes:
             self._pane.param.update(**changes)
-        if handles != getattr(self, "_last_handles", None):
+        if handles != getattr(self, "_last_handles", None) or "height" in changes:
             self._last_handles = handles
             if self._on_layout is not None:
                 self._on_layout()

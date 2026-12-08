@@ -81,7 +81,10 @@ def esc(value: t.Any) -> str:
 
 
 def chip(text: str, tone: str = "") -> str:
-    """Return a small chip; *tone* is ``success``, ``error``, ``warning``, ``primary`` or ``outlined``."""
+    """Return a small chip's HTML; *tone* is ``success``, ``error``, ``warning``, ``primary`` or ``outlined``.
+
+    For a chip widget in one of FlowDash's roles, see :func:`panel_flowdash.ui.chip`.
+    """
     return f'<span class="chip {tone}">{esc(text)}</span>'
 
 
