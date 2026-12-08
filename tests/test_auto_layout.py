@@ -6,7 +6,9 @@ import pytest
 
 from panel_flowdash.auto_layout import (
     COLUMN_GAP,
+    NODE_GAP,
     ROW_GAP,
+    EdgeLabel,
     NodeBox,
     TileBox,
     arrange_graph,
@@ -14,8 +16,11 @@ from panel_flowdash.auto_layout import (
     assign_columns,
     band_widths,
     insert_tiles,
+    merge_edge_labels,
     order_rows,
+    overlapping_pairs,
     place_nodes,
+    separate_nodes,
     stack_tiles,
     tile_kind,
     width_bounds,
@@ -556,3 +561,79 @@ def test_width_bounds_agree_with_the_bounds_the_grid_gets(width):
     low, high = width_bounds(tile, width)
     assert low == min(100.0, round(grid["min_width"] * 100 / width, 2))
     assert high == min(100.0, round(grid["max_width"] * 100 / width, 2))
+
+
+def test_separate_nodes_moves_only_the_nodes_that_overlap():
+    boxes = [
+        NodeBox("a", WIDTH, 130),
+        NodeBox("b", WIDTH, 130),
+        NodeBox("c", WIDTH, 130),
+        NodeBox("d", WIDTH, 130),
+        NodeBox("beside", WIDTH, 130),
+    ]
+    # A column at a pitch shorter than its cards, a card below it with room
+    # to spare, and a card in the next column.
+    positions = {"a": (0, 0), "b": (0, 128), "c": (0, 256), "d": (0, 600), "beside": (300, 20)}
+    moved = separate_nodes(boxes, positions)
+    assert moved == {"b": (0, 130 + NODE_GAP), "c": (0, 2 * (130 + NODE_GAP))}
+    assert _overlapping(_boxes(boxes, {**positions, **moved})) == []
+
+
+def test_separate_nodes_pushes_a_node_on_into_the_ones_below_it():
+    boxes = [NodeBox("grown", WIDTH, 300), NodeBox("below", WIDTH, 100), NodeBox("last", 100, 50)]
+    positions = {"grown": (0, 0), "below": (0, 200), "last": (100, 310)}
+    moved = separate_nodes(boxes, positions)
+    assert moved["below"] == (0, 300 + NODE_GAP)
+    assert moved["last"] == (100, 300 + NODE_GAP + 100 + NODE_GAP)
+    assert _overlapping(_boxes(boxes, {**positions, **moved})) == []
+
+
+def test_separate_nodes_leaves_cards_that_only_touch():
+    boxes = [NodeBox("a", WIDTH, 100), NodeBox("b", WIDTH, 100), NodeBox("c", WIDTH, 100)]
+    assert separate_nodes(boxes, {"a": (0, 0), "b": (0, 100), "c": (WIDTH, 0)}) == {}
+
+
+def test_separate_nodes_leaves_the_overlaps_there_were_before_a_card_grew():
+    before = [
+        NodeBox("a", WIDTH, 100),
+        NodeBox("cascaded", WIDTH, 100),
+        NodeBox("below", WIDTH, 50),
+    ]
+    positions = {"a": (0, 0), "cascaded": (40, 40), "below": (0, 160)}
+    keep = overlapping_pairs(before, positions)
+    assert keep == {frozenset(("a", "cascaded"))}
+    grown = [NodeBox("a", WIDTH, 180), *before[1:]]
+    # "a" grew into "below", which moves; "cascaded" overlapped "a" already and stays.
+    moved = separate_nodes(grown, positions, keep=keep)
+    assert moved == {"below": (0, 180 + NODE_GAP)}
+
+
+def test_separate_nodes_leaves_cards_stacked_on_purpose():
+    boxes = [NodeBox(n, WIDTH, 100) for n in ("a", "cascaded", "unplaced", "other")]
+    # Cascaded a header's height or less below a card, or both at the origin.
+    positions = {"a": (0, 0), "cascaded": (40, 40), "unplaced": (0, 0), "other": (2, 2)}
+    assert separate_nodes(boxes, positions) == {}
+
+
+def test_merge_edge_labels_counts_the_labels_one_would_cover():
+    labels = [
+        EdgeLabel("e1", "fx 2 steps", 950, -250),
+        EdgeLabel("e2", "fx 2 steps", 950, -185),
+        EdgeLabel("e3", "fx 2 steps", 950, -169),
+        EdgeLabel("e4", "fx 2 steps", 950, -120),
+        EdgeLabel("e5", "fx first 500", 952, -104),
+        EdgeLabel("e6", "fx 2 steps", 950, -39),
+    ]
+    assert merge_edge_labels(labels) == {
+        "e1": "fx 2 steps",
+        "e2": "fx 2 steps ×2",  # noqa: RUF001
+        "e3": None,
+        "e4": "fx 2 steps +1",
+        "e5": None,
+        "e6": "fx 2 steps",
+    }
+
+
+def test_merge_edge_labels_keeps_labels_side_by_side():
+    labels = [EdgeLabel("a", "fx 2 steps", 0, 0), EdgeLabel("b", "fx 2 steps", 200, 0)]
+    assert merge_edge_labels(labels) == {"a": "fx 2 steps", "b": "fx 2 steps"}

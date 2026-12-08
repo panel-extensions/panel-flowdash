@@ -542,8 +542,8 @@ class NodeCard(Viewer):
     title = param.String(default="")
 
     def __init__(self, *, on_layout: t.Callable[[], None] | None = None, **params):
-        # Called when the handles move or change style. It is not a parameter,
-        # so the card's repr never shows what it calls.
+        # Called when the handles move or change style, or the card's height changes.
+        # It is not a parameter, so the card's repr never shows what it calls.
         self._on_layout = on_layout
         super().__init__(**params)
         self._preview: Preview | None = None
@@ -903,7 +903,7 @@ class NodeCard(Viewer):
         changes = {k: v for k, v in changes.items() if getattr(self._pane, k) != v}
         if changes:
             self._pane.param.update(**changes)
-        if handles != getattr(self, "_last_handles", None):
+        if handles != getattr(self, "_last_handles", None) or "height" in changes:
             self._last_handles = handles
             if self._on_layout is not None:
                 self._on_layout()

@@ -363,6 +363,23 @@ def _editor_with_edge(transform=TOTAL_MW, target=("Demo/kpi", "total")):
     return editor, (src, "plants", dst, target[1]), edge_id, view
 
 
+def test_labels_of_crossing_transformed_edges_merge_into_one_with_a_count():
+    editor = FlowDash(DEMO, notifications=False)
+    a = editor.add_component("Demo/plants", position=(0, 0))
+    b = editor.add_component("Demo/plants", position=(0, 150))
+    kpis = [editor.add_component("Demo/kpi", position=(400, y)) for y in (-150, 0, 150, 300)]
+    # a's edge to the third KPI and b's to the second cross half way, where both labels go.
+    for source, kpi in ((a, kpis[0]), (a, kpis[2]), (b, kpis[1]), (b, kpis[3])):
+        assert editor.connect(source, "plants", kpi, "total", TOTAL_MW) is True
+    labels = {e["target"]: e.get("label") for e in editor._flow.edges}
+    assert labels[kpis[0]] == labels[kpis[3]] == "fx 2 steps"
+    assert {labels[kpis[1]], labels[kpis[2]]} == {"fx 2 steps ×2", None}  # noqa: RUF001
+
+    # Moved apart, each edge shows its own label again.
+    editor._move_nodes({b: (0, 600)})
+    assert {e.get("label") for e in editor._flow.edges} == {"fx 2 steps"}
+
+
 def _texts(view):
     return [t.object for t in view._body.select(pmui.Typography)]
 

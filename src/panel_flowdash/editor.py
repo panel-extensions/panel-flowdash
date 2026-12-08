@@ -241,6 +241,7 @@ from panel_flowdash.ui.text import (
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
 from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
 from panel_flowdash.ui.tile_drag import TileDrag
+from panel_flowdash.ui.tokens import space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.util import (
@@ -714,7 +715,49 @@ _FLOW_STYLESHEET = """\
 }
 .react-flow__edge:has(.react-flow__edge-path[style*="danger"]) .react-flow__edge-text {
   fill: var(--mui-palette-error-contrastText, #fff);
-}/* A collapsed group shows each port's label and type beside its handle, as
+}
+/* A group is drawn by its frame alone: the node around it gets none of a card's border,
+   surface or selection ring, and sizes to the frame rather than to what React Flow
+   measured its children to need, which leaves out the frame's padding. */
+.react-flow__node.react-flow__node-group,
+.react-flow__node.react-flow__node-group.selected,
+.react-flow__node.react-flow__node-group.selectable.selected:is(:focus, :focus-visible),
+.react-flow__node.react-flow__node-group.selectable:focus-visible:not(.selected) {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
+  min-width: 0;
+}
+.react-flow__node.react-flow__node-group {
+  width: auto !important;
+  height: auto !important;
+}
+.rf-group {
+  border-color: var(--mui-palette-divider, var(--panel-border-color));
+  border-radius: 10px;
+}
+.rf-group--expanded {
+  box-sizing: content-box;
+  width: auto;
+  height: auto;
+}
+.react-flow__node-group.selectable:hover > .rf-group,
+.react-flow__node-group.selectable:focus-visible > .rf-group {
+  border-style: solid;
+  border-color: var(--mui-palette-text-secondary, currentColor);
+}
+.react-flow__node-group.selected > .rf-group,
+.react-flow__node-group.selected.selectable:hover > .rf-group {
+  border-style: solid;
+  border-color: var(--mui-palette-primary-main, var(--panel-primary-color));
+  box-shadow: 0 0 0 1px var(--mui-palette-primary-main, var(--panel-primary-color));
+}
+.react-flow.dark .react-flow__node-group.selected > .rf-group {
+  border-color: var(--mui-palette-primary-light, var(--mui-palette-primary-main));
+  box-shadow: 0 0 0 1px var(--mui-palette-primary-light, var(--mui-palette-primary-main));
+}
+/* A collapsed group shows each port's label and type beside its handle, as
    node cards do, rather than only in the handle's tooltip. */
 .rf-group--collapsed {
   min-width: 260px;
@@ -808,7 +851,16 @@ RESTRICTED_COMPONENT_ID = "flowdash:restricted"
 SURFACES = ("workspace", "explore", "report")
 
 # Space between a group's nodes and its frame, in px.
-_GROUP_PADDING = 24
+_GROUP_PADDING = space(6)
+# panel-reactflow sizes an expanded frame to reach this far past its furthest node, inside
+# its 1 px border; the rest of the padding is the frame's own, so it is the same on every side.
+_REACTFLOW_GROUP_PADDING = 20
+_GROUP_FRAME_PAD = _GROUP_PADDING - _REACTFLOW_GROUP_PADDING - 2
+_GROUP_FRAME_CSS = (
+    f".rf-group--expanded {{ padding: 0 {_GROUP_FRAME_PAD}px {_GROUP_FRAME_PAD}px 0; }}"
+)
+# The width of a node card's border on the canvas, top and bottom together.
+_CARD_BORDER = 2
 # The width of a collapsed group's card, as the canvas stylesheet sets it.
 _COLLAPSED_GROUP_WIDTH = 260
 
@@ -1999,6 +2051,9 @@ class FlowDash(Viewer):
         self._parameter_components: dict[str, str] = {}
         # Nodes framed together on the canvas, by group id.
         self._groups: dict[str, DashboardGroup] = {}
+        # The height each card had when it last changed, so a card that grows can push
+        # aside the cards it grows into.
+        self._card_heights: dict[str, int] = {}
         # The dashboard read as a document, nodes by instance id, or None for
         # the report derived from the layout; see panel_flowdash.report.
         self._report: dict[str, t.Any] | None = None
@@ -2542,7 +2597,7 @@ class FlowDash(Viewer):
             sizing_mode="stretch_both",
             min_height=_CANVAS_MIN_HEIGHT,
             css_classes=[f"fd-canvas-{id(self)}"],
-            stylesheets=[_FLOW_STYLESHEET, _FLOW_PHONE_CSS],
+            stylesheets=[_FLOW_STYLESHEET, _GROUP_FRAME_CSS, _FLOW_PHONE_CSS],
             popup_trigger=self.popup_trigger,
             popup_hover_delay=self.popup_hover_delay,
             drop_types=[_PALETTE_DRAG_TYPE, _FILES_DROP_TYPE],
@@ -2587,6 +2642,7 @@ class FlowDash(Viewer):
                     self._edge_id_map[edge_id] = mapping
                     if self._edge_failed(mapping):
                         flow.patch_edge_props(edge_id, self._edge_chip(mapping))
+                        self._place_edge_labels()
                 self._sync_card_connections(tgt_id)
                 self._record_edit(
                     self._connect_label("Connected", src_id, src_handle, tgt_id, tgt_handle),
@@ -2662,6 +2718,7 @@ class FlowDash(Viewer):
         flow.on("group_toggled", self._on_group_toggled)
         flow.on("nodes_ungrouped", self._on_nodes_ungrouped)
         flow.param.watch(self._sync_group_ports, "edges")
+        flow.param.watch(self._place_edge_labels, "edges")
         flow.on("handle_clicked", self._on_handle_clicked)
         flow.on("edge_clicked", self._on_edge_clicked)
         flow.on("handle_hovered", self._on_handle_hovered)
@@ -2813,6 +2870,7 @@ class FlowDash(Viewer):
         self._node_outlines.pop(node_id, None)
         self._forget_layout(node_id)
         self._drop_from_groups(node_id)
+        self._card_heights.pop(node_id, None)
         self._report = without_nodes(self._report, {node_id})
         self._global_filters.forget(node_id)
         if any(node_id in f.get("exclude", ()) for f in self._global_filters.filters):
@@ -2894,6 +2952,7 @@ class FlowDash(Viewer):
         for edge_id, mapping in self._edge_id_map.items():
             if mapping[2] == instance_id:
                 self._patch_canvas_props("edge", edge_id, self._edge_chip(mapping))
+        self._place_edge_labels()
 
     def _canvas_node(self, instance_id: str) -> dict | None:
         """Return a node of the canvas, also while it is still waiting in a batched update."""
@@ -2983,9 +3042,16 @@ class FlowDash(Viewer):
         self._sync_node_style(instance_id)
 
     def _on_card_layout(self, instance_id: str):
-        """Follow a card whose handles moved or changed style."""
+        """Follow a card whose handles moved or changed style, or whose height changed."""
         self._sync_node_style(instance_id)
         self._sync_card_bridge()
+        card = self._node_cards().get(instance_id)
+        if card is not None:
+            before = self._card_heights.get(instance_id, card.height)
+            self._card_heights[instance_id] = card.height
+            if card.height > before:
+                self._separate_nodes({instance_id: before})
+        self._place_edge_labels()
 
     def _on_card_bridge_action(self, data: dict):
         """Act on a click on one of the actions drawn inside a card."""
@@ -5029,6 +5095,7 @@ class FlowDash(Viewer):
             self._floating_nodes.clear()
         else:
             self._floating_nodes.discard(node_id)
+        self._place_edge_labels()
         self._mark_rearranged("Moved nodes on the canvas", "move_nodes")
 
     def _on_tile_layout_edited(self, event):
@@ -6856,6 +6923,7 @@ class FlowDash(Viewer):
             self._pull_back(group.id)
         else:
             self._push_aside(group)
+        self._place_edge_labels()
         self._record_edit(
             f"{'Collapsed' if collapsed else 'Expanded'} {group.title}",
             op="collapse_group",
@@ -8309,6 +8377,7 @@ class FlowDash(Viewer):
         if css_vars:
             node_dict["style"] = css_vars
         self._add_canvas_node(node_dict)
+        self._card_heights[instance_id] = card.height
         self._sync_card_bridge()
 
         self._tile_items.append(
@@ -8483,6 +8552,73 @@ class FlowDash(Viewer):
                 if (node.get("position") or {}) != position:
                     self._flow.patch_node_props(node["id"], {"position": position})
                     self._fit_pending = True
+        self._place_edge_labels()
+
+    def _separate_nodes(self, grown: t.Mapping[str, float] | None = None):
+        """Move cards and groups down just enough that none overlaps another.
+
+        The cards of each expanded group are separated first, then the groups,
+        as one box each, and the cards outside any group. Members of a
+        collapsed group are left where they are, since they are not shown.
+        Cards stacked on purpose stay stacked (see ``auto_layout.separate_nodes``).
+        With *grown*, the heights cards had before they grew, only the
+        overlaps their growth made are undone.
+        """
+        if self._hydrating or self._canvas_batch is not None:
+            return
+        cards = self._node_cards()
+
+        def height(node_id: str, before: bool = False) -> float:
+            if before and grown and node_id in grown:
+                return grown[node_id] + _CARD_BORDER
+            card = cards.get(node_id)
+            return (
+                card.height if isinstance(card, NodeCard) else card_height(1, 1)
+            ) + _CARD_BORDER
+
+        def apart(now: list[auto_layout.NodeBox], before: list[auto_layout.NodeBox], where):
+            keep = () if grown is None else auto_layout.overlapping_pairs(before, where)
+            return auto_layout.separate_nodes(now, where, keep=keep)
+
+        def placed() -> dict[str, tuple[float, float]]:
+            return {k: (v["x"], v["y"]) for k, v in self._absolute_positions().items()}
+
+        positions = placed()
+        moved: dict[str, tuple[float, float]] = {}
+        for group in self._groups.values():
+            members = [n for n in group.nodes if n in positions and not group.collapsed]
+            if members:
+                moved |= apart(
+                    [auto_layout.NodeBox(n, CARD_WIDTH, height(n)) for n in members],
+                    [auto_layout.NodeBox(n, CARD_WIDTH, height(n, True)) for n in members],
+                    positions,
+                )
+        if moved:
+            self._move_nodes(moved)
+            positions = placed()
+        boxes, _, where, offsets = self._layout()
+        now, before = [], []
+        for box in boxes:
+            if box.id not in offsets:
+                now.append(auto_layout.NodeBox(box.id, box.width, height(box.id)))
+                before.append(auto_layout.NodeBox(box.id, box.width, height(box.id, True)))
+                continue
+            now.append(box)
+            group = self._groups[group_id_of(box.id)]
+            # An expanded frame was as much shorter as its lowest card was.
+            bottoms = [
+                (positions[n][1] + height(n), positions[n][1] + height(n, True))
+                for n in group.nodes
+                if n in positions
+            ]
+            shrink = (
+                0
+                if group.collapsed or not bottoms
+                else (max(b for b, _ in bottoms) - max(b for _, b in bottoms))
+            )
+            before.append(auto_layout.NodeBox(box.id, box.width, box.height - shrink))
+        if moved := apart(now, before, where):
+            self._move_nodes(self._unfold(moved, offsets))
 
     def _settle_nodes(self):
         """Lay the nodes the editor placed out again, around the nodes placed by hand or a file."""
@@ -8939,6 +9075,7 @@ class FlowDash(Viewer):
         for edge_id, existing in self._edge_id_map.items():
             if existing == mapping:
                 self._flow.patch_edge_props(edge_id, chip)
+        self._place_edge_labels()
         return True
 
     def _edge_chip(self, mapping) -> dict[str, t.Any]:
@@ -8965,6 +9102,49 @@ class FlowDash(Viewer):
             style = {**(style or {}), **_FAILED_EDGE_STYLE}
         return {"label": label, "style": style}
 
+    def _place_edge_labels(self, *_events):
+        """Show each edge's label, merging labels the canvas would draw over each other.
+
+        The canvas centres a label between the handles its edge joins, so
+        where several transformed edges cross, one label stands for those
+        it would cover, with their count (see ``auto_layout.merge_edge_labels``).
+        """
+        if self._hydrating or self._canvas_batch is not None:
+            return
+        hidden = {n for g in self._groups.values() if g.collapsed for n in g.nodes}
+        positions = self._absolute_positions()
+        cards = self._node_cards()
+        handles: dict[str, dict] = {}
+
+        def handle_point(node_id: str, handle: str, x: float) -> tuple[float, float] | None:
+            card = cards.get(node_id)
+            if card is None or node_id in hidden or node_id not in positions:
+                return None
+            if node_id not in handles:
+                handles[node_id] = card.handle_layout()[0]
+            top = (handles[node_id].get(handle) or {}).get("top")
+            position = positions[node_id]
+            return None if top is None else (position["x"] + x, position["y"] + top)
+
+        texts: dict[str, str | None] = {}
+        labels = []
+        for edge in self._flow.edges:
+            mapping = self._edge_id_map.get(edge["id"])
+            text = self._edge_chip(mapping)["label"] if mapping is not None else None
+            if not text:
+                continue
+            texts[edge["id"]] = text
+            source, source_port, target, target_port = mapping
+            start = handle_point(source, f"out:{source_port}", CARD_WIDTH)
+            end = handle_point(target, f"in:{target_port}", 0)
+            if start is not None and end is not None:
+                x, y = (start[0] + end[0]) / 2, (start[1] + end[1]) / 2
+                labels.append(auto_layout.EdgeLabel(edge["id"], text, x, y))
+        texts.update(auto_layout.merge_edge_labels(labels))
+        for edge in self._flow.edges:
+            if edge["id"] in texts and edge.get("label") != texts[edge["id"]]:
+                self._flow.patch_edge_props(edge["id"], {"label": texts[edge["id"]]})
+
     def _edge_failed(self, mapping) -> bool:
         """Whether the failure held by the edge's target input arrived over this edge."""
         failures = self._dataflow_graph.get_failures(mapping[2])
@@ -8989,6 +9169,7 @@ class FlowDash(Viewer):
         if mapping is None:
             return
         self._patch_canvas_props("edge", edge_id, self._edge_chip(mapping))
+        self._place_edge_labels()
         self._status_bar.sync()
         self._inspector.refresh_summary()
 
@@ -9245,6 +9426,8 @@ class FlowDash(Viewer):
                 self._hydrate(model, keep_open_turns)
         finally:
             self._hydrating = False
+        self._separate_nodes()
+        self._place_edge_labels()
         self._note_parameter_nodes()
         if not self._history_quiet:
             self._fitted_nodes = self._canvas_node_ids()
