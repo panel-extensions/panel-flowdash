@@ -958,11 +958,9 @@ _KPI_CSS = """
 }
 .fd-kpi {
   box-sizing: border-box;
-  height: 100%;
   padding: 0;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   gap: 2px;
   min-width: 0;
   font-family: var(--mui-font-family, inherit);
@@ -1071,6 +1069,7 @@ def check_kpi(config, inputs):
     ],
     default_size={"width": 280, "height": 130},
     min_size={"width": 150, "height": 90},
+    fit_content=True,
 )
 class KPI(Viewer):
     """A headline number, with its change from a reference value."""

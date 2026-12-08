@@ -1472,9 +1472,7 @@ class TestModelRoundTrip:
             )
         )
         editor.mode = "dashboard"
-        # The selector's tile follows its content, and keeps its stored height for saving.
-        assert editor._tile_grid.responsive_layouts == {"xs": [_shown(xs[0])]}
-        assert editor.to_model().responsive_layouts == {"xs": [{**xs[0], "instance_id": "n1"}]}
+        assert editor._tile_grid.responsive_layouts == {"xs": xs}
         assert editor._tile_grid.breakpoints == [600]
 
         editor.load_model(AssetModel(asset_id="d2", user_id="alice", title="B", items=items))
@@ -1485,11 +1483,6 @@ class TestModelRoundTrip:
 
 def _spec(index, width, visible=True):
     return {"index": index, "width": width, "height": 200, "visible": visible}
-
-
-def _shown(spec):
-    """Return a layout entry as the grid shows a tile it sizes to its content, e.g. a Shouter's."""
-    return {**spec, "height": None}
 
 
 def _layout_model(items, tile_layout, **kwargs):
@@ -1518,10 +1511,7 @@ class TestTileLayoutKeys:
         editor.remove_component(ids[0])
         editor.mode = "dashboard"
 
-        assert editor._tile_grid.layout == [
-            _shown(_spec(0, 50)),
-            _shown(_spec(1, 50, visible=False)),
-        ]
+        assert editor._tile_grid.layout == [_spec(0, 50), _spec(1, 50, visible=False)]
 
     async def test_removing_a_tile_in_dashboard_mode_keeps_the_others_layout(self, editor):
         ids = self._three_tiles(editor)
@@ -1529,10 +1519,7 @@ class TestTileLayoutKeys:
         editor.mode = "wiring"
         editor.mode = "dashboard"
 
-        assert editor._tile_grid.layout == [
-            _shown(_spec(0, 50)),
-            _shown(_spec(1, 50, visible=False)),
-        ]
+        assert editor._tile_grid.layout == [_spec(0, 50), _spec(1, 50, visible=False)]
 
     async def test_saved_layout_is_keyed_and_drops_removed_tiles(self, editor):
         ids = self._three_tiles(editor)
@@ -1556,11 +1543,11 @@ class TestTileLayoutKeys:
         editor.load_model(model)
         editor.mode = "dashboard"
 
-        # The missing component keeps its slot as a placeholder tile, at its height.
+        # The missing component keeps its slot as a placeholder tile.
         assert editor._tile_grid.layout == [
             _spec(0, 100),
-            _shown(_spec(1, 50)),
-            _shown(_spec(2, 30, visible=False)),
+            _spec(1, 50),
+            _spec(2, 30, visible=False),
         ]
 
     async def test_untagged_legacy_layout_maps_by_saved_position(self, editor):
@@ -1579,8 +1566,8 @@ class TestTileLayoutKeys:
         editor.mode = "dashboard"
         assert editor._tile_grid.layout == [
             _spec(0, 100),
-            _shown(_spec(1, 50)),
-            _shown(_spec(2, 30, visible=False)),
+            _spec(1, 50),
+            _spec(2, 30, visible=False),
         ]
 
     async def test_tiles_without_an_entry_get_an_empty_one(self, editor):
@@ -1593,7 +1580,7 @@ class TestTileLayoutKeys:
 
         # The grid holds its tiles in display order, so the tile without an entry comes last.
         assert editor._grid_ids == ["k1", "k3", "k2"]
-        assert editor._tile_grid.layout == [_shown(_spec(0, 40)), _shown(_spec(1, 60))]
+        assert editor._tile_grid.layout == [_spec(0, 40), _spec(1, 60)]
 
     async def test_responsive_layouts_follow_the_tiles(self, editor):
         ids = [editor.add_component(SHOUTER) for _ in range(2)]
@@ -1603,7 +1590,7 @@ class TestTileLayoutKeys:
         editor.remove_component(ids[0])
         editor.mode = "dashboard"
 
-        assert editor._tile_grid.responsive_layouts == {"xs": [_shown(_spec(0, 80))]}
+        assert editor._tile_grid.responsive_layouts == {"xs": [_spec(0, 80)]}
         assert editor.to_model().responsive_layouts == {
             "xs": [{**_spec(0, 80), "instance_id": ids[1]}]
         }

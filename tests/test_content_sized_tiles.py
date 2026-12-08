@@ -1,7 +1,9 @@
-"""Tiles whose view has a height of its own follow their content in every band, and keep their stored heights."""
+"""Tiles that fit their content follow it in every band, and keep their stored heights."""
 
+import pandas as pd
 import panel as pn
 import param
+import pytest
 from panel.viewable import Viewer
 
 from panel_flowdash import register
@@ -20,7 +22,7 @@ CONTAINER = {
 }
 
 
-@register(page=False, component=True, title="Note")
+@register(page=False, component=True, title="Note", fit_content=True)
 def note(config):
     return pn.pane.Markdown("A note")
 
@@ -30,7 +32,7 @@ def chart(config):
     return pn.pane.Vega(CONTAINER, sizing_mode="stretch_both", min_height=160)
 
 
-@register(page=False, component=True, title="Later")
+@register(page=False, component=True, title="Later", fit_content=True)
 class Later(Viewer):
     """Shows text until it is told to show a chart that fills its tile."""
 
@@ -44,11 +46,37 @@ class Later(Viewer):
         return pn.panel(self._render)
 
 
+FRAME = pd.DataFrame({"a": range(500)})
+LONG_TEXT = "\n\n".join(f"Paragraph {i}" for i in range(100))
+# Views without a stretching height that are not registered to fit their content.
+UNSIZED = {
+    "tabulator": lambda: pn.widgets.Tabulator(FRAME),
+    "stretched tabulator": lambda: pn.widgets.Tabulator(FRAME, sizing_mode="stretch_width"),
+    "dataframe": lambda: pn.pane.DataFrame(FRAME, sizing_mode="stretch_width"),
+    "long text": lambda: pn.pane.Markdown(LONG_TEXT),
+    "chart as wide as its container": lambda: pn.pane.Vega({**CONTAINER, "height": 300}),
+}
+UNSIZED_VIEW = {"view": None}
+
+
+@register(page=False, component=True, title="Plain")
+def plain(config):
+    return UNSIZED_VIEW["view"]()
+
+
+@register(page=False, component=True, title="Fixed")
+def fixed(config):
+    return pn.pane.Vega({**CONTAINER, "height": 300}, height=340)
+
+
 NOTE, CHART, LATER = "Test/note", "Test/chart", "Test/later"
+PLAIN, FIXED = "Test/plain", "Test/fixed"
 
 
 def _editor():
-    return FlowDash({NOTE: note, CHART: chart, LATER: Later}, notifications=False)
+    return FlowDash(
+        {NOTE: note, CHART: chart, LATER: Later, PLAIN: plain, FIXED: fixed}, notifications=False
+    )
 
 
 def _entry(instance_id, index, width, height):
@@ -123,19 +151,35 @@ def test_a_tile_without_a_stored_height_is_saved_without_one():
     assert editor.to_model().tile_layout == [{"index": 0, "width": 50, "instance_id": "n"}]
 
 
-def test_a_height_dragged_onto_it_is_saved_while_it_still_follows_its_content():
+def test_a_drag_on_its_edge_only_changes_its_width():
     editor = _loaded({"sm": BAND})
 
-    dragged = [{**_positional(LAYOUT)[0], "height": 320}, _positional(LAYOUT)[1]]
+    # A drag in a split row gives the row the dragged height; only the widths are kept.
+    note_entry, chart_entry = _positional(LAYOUT)
+    dragged = [
+        {**note_entry, "width": 50, "height": 320},
+        {**chart_entry, "width": 50, "height": 320},
+    ]
     editor._tile_grid._process_events({"layout": dragged})
-    band = [{**_positional(BAND)[0], "height": 220}, _positional(BAND)[1]]
+    note_band, chart_band = _positional(BAND)
+    band = [{**note_band, "height": 220}, {**chart_band, "height": 220}]
     editor._tile_grid._process_events({"responsive_layouts": {"sm": band}})
 
-    assert editor._tile_grid.layout[0]["height"] is None
-    assert editor._tile_grid.responsive_layouts["sm"][0]["height"] is None
+    assert [(e["width"], e["height"]) for e in editor._tile_grid.layout] == [(50, None), (50, 400)]
+    assert [e["height"] for e in editor._tile_grid.responsive_layouts["sm"]] == [None, 300]
     model = editor.to_model()
-    assert model.tile_layout[0]["height"] == 320
-    assert model.responsive_layouts["sm"][0]["height"] == 220
+    assert [e["height"] for e in model.tile_layout] == [250, 400]
+    assert model.responsive_layouts == {"sm": BAND}
+
+
+def test_a_drag_on_another_tile_still_resizes_it():
+    editor = _loaded()
+
+    note_entry, chart_entry = editor._tile_grid.layout
+    editor._tile_grid._process_events({"layout": [note_entry, {**chart_entry, "height": 480}]})
+
+    assert [e["height"] for e in editor._tile_grid.layout] == [None, 480]
+    assert [e["height"] for e in editor.to_model().tile_layout] == [250, 480]
 
 
 def test_a_view_that_turns_out_to_fill_its_tile_gets_its_stored_height_back():
@@ -165,6 +209,64 @@ def test_a_placeholder_keeps_its_height():
     editor.mode = "dashboard"
 
     assert [e["height"] for e in editor._tile_grid.layout] == [260, None]
+
+
+@pytest.mark.parametrize("view", list(UNSIZED))
+def test_a_view_not_registered_to_fit_its_content_keeps_its_stored_height(view):
+    UNSIZED_VIEW["view"] = UNSIZED[view]
+    editor = _editor()
+    editor.load_model(
+        _model([("p", PLAIN)], [_entry("p", 0, 100, 400)], {"sm": [_entry("p", 0, 100, 300)]})
+    )
+    editor.mode = "dashboard"
+
+    assert not editor._follows_content("p")
+    assert editor._tile_grid.layout[0]["height"] == 400
+    assert editor._tile_grid.responsive_layouts["sm"][0]["height"] == 300
+    select_on_canvas(editor._flow, node_id="p")
+    height = editor._inspector.tile_options.height_select
+    assert not height.disabled and height.value == 400
+
+
+def test_a_view_with_a_fixed_pixel_height_follows_its_content():
+    editor = _editor()
+    editor.load_model(_model([("f", FIXED)], [_entry("f", 0, 100, 500)]))
+    editor.mode = "dashboard"
+
+    assert editor._follows_content("f")
+    assert editor._tile_grid.layout[0]["height"] is None
+    assert editor.to_model().tile_layout[0]["height"] == 500
+
+
+def test_the_agent_stores_a_height_it_gives_such_a_tile_and_says_it_is_not_shown():
+    editor = _loaded()
+    ops = DashboardOps(editor)
+
+    assert ops.place_tile("n", height=600)["height"] == 600
+
+    assert len(ops.layout_notes) == 1 and "'n' fits its content" in ops.layout_notes[0]
+    # Its row partner keeps its height.
+    assert [e["height"] for e in editor._tile_grid.layout] == [None, 400]
+    assert [e["height"] for e in editor.to_model().tile_layout] == [600, 400]
+
+
+def test_the_agent_still_resizes_the_row_of_a_tile_that_does_not():
+    editor = _loaded()
+    ops = DashboardOps(editor)
+
+    ops.place_tile("c", height=600)
+
+    assert ops.layout_notes == []
+    assert editor._tile_grid.layout[1]["height"] == 600
+
+
+def test_a_removed_tile_takes_its_stored_heights_with_it():
+    editor = _loaded({"sm": BAND})
+    assert {key[1] for key in editor._content_heights} == {"n"}
+
+    editor.remove_component("n")
+
+    assert editor._content_heights == {}
 
 
 def test_the_agent_reads_a_tile_that_follows_its_content_as_auto():

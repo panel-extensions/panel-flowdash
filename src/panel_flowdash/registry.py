@@ -73,6 +73,7 @@ class PanelAppMetadata:
     min_size: dict[str, Any] | None = None
     max_size: dict[str, Any] | None = None
     framed: bool | None = None
+    fit_content: bool = False
     singleton: bool = False
     provides: list[str] = field(default_factory=list)
     requires: list[Any] = field(default_factory=list)
@@ -160,6 +161,7 @@ def register(
     min_size: dict[str, Any] | None = None,
     max_size: dict[str, Any] | None = None,
     framed: bool | None = None,
+    fit_content: bool = False,
     singleton: bool = False,
     provides: list[str] | None = None,
     requires: list[Any] | None = None,
@@ -232,6 +234,15 @@ def register(
         and ``None`` (the default) to follow the dashboard's "Frame tiles"
         setting. A tile's own frame option, set in the Layout tab, takes
         precedence over it.
+    fit_content : bool
+        Size the component's dashboard tile to its content in every band,
+        whatever height it was given, e.g. for a KPI or a heading whose
+        content is short and changes height with the width it gets. The
+        grid measures the tile again whenever its content changes size, and
+        the stored height is kept in the saved layout. It does not apply
+        while the view stretches its height to the tile. Without it a tile
+        takes its stored height, or follows its content when it has none,
+        unless its view has a fixed pixel ``height`` of its own.
     singleton : bool
         Allow only one instance of the component on a dashboard.
     provides : list, optional
@@ -365,6 +376,7 @@ def register(
             min_size=min_size,
             max_size=max_size,
             framed=_framed(framed),
+            fit_content=bool(fit_content),
             singleton=singleton,
             provides=list(provides or []),
             requires=list(requires or []),
@@ -617,6 +629,7 @@ _LITERAL_KEYS = {
     "min_size",
     "max_size",
     "framed",
+    "fit_content",
     "allow_users",
     "allow_groups",
     "deny_users",
@@ -809,6 +822,7 @@ def build_registry(project_dir: Path, *, package: str | None = None) -> dict[str
                 min_size=kwargs.get("min_size"),
                 max_size=kwargs.get("max_size"),
                 framed=_scanned(_framed, kwargs.get("framed"), module_path, "framed"),
+                fit_content=bool(kwargs.get("fit_content", False)),
                 singleton=bool(kwargs.get("singleton", False)),
                 provides=list(kwargs.get("provides") or []),
                 requires=list(kwargs.get("requires") or []),

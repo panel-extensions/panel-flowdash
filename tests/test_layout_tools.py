@@ -22,7 +22,7 @@ from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.ui import tile_layout
 
 from .test_agent_ops import COMPONENTS
-from .test_editor_auto_layout import EXTRA, _stretched, _tiles
+from .test_editor_auto_layout import EXTRA, _tiles
 
 os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
 
@@ -37,7 +37,7 @@ os.environ.setdefault("PYDANTIC_AI_NO_BANNER", "1")
     max_size={"height": 500},
 )
 def short_chart(config):
-    return _stretched("short chart")
+    return "short chart"
 
 
 @pytest.fixture
@@ -107,11 +107,10 @@ class TestSizesStick:
         widths = _widths(ops)
         assert [widths[k] for k in ("k1", "k2", "k3", "k4")] == [25, 25, 25, 25]
         assert _shown(ops)[:5] == ["title", "k1", "k2", "k3", "k4"]
-        # The heading and the headlines are text, which the grid sizes to its content.
-        auto = "25% auto (content)"
+        # The grid sizes the heading's tile to its content.
         assert ops.describe_layout().splitlines() == [
             "Row 1: title 100% auto (content)",
-            f"Row 2: k1 {auto} | k2 {auto} | k3 {auto} | k4 {auto}",
+            "Row 2: k1 25% 130px | k2 25% 130px | k3 25% 130px | k4 25% 130px",
             "Row 3: a 50% 320px | b 50% 320px",
         ]
 

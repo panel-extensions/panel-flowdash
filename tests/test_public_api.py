@@ -569,8 +569,7 @@ def test_tile_reads_where_a_node_is_shown():
     assert ops.tile(first) == TilePlacement(area="grid", visible=False)
     ops.place_tile(second, visible=True, width=50, height=300)
     ops.place_tile(first, visible=True, after=second)
-    # Its view is text, which the grid sizes to its content whatever height is stored.
-    assert ops.tile(second) == TilePlacement("grid", True, 50, 300, None)
+    assert ops.tile(second) == TilePlacement("grid", True, 50, 300, 300)
     assert ops.tile(first).visible
     assert ops.area_nodes("grid") == [second, first]
     assert ops.area_nodes("top") == ops.area_nodes("sidebar") == []

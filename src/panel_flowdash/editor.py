@@ -443,9 +443,9 @@ def _fills_tile(view: t.Any, lazy: list | None = None, *, with_min_height: bool 
     plot that leaves ``responsive`` unset. Text and spacers have a height of
     their own.
 
-    A view with a ``min_height`` does not collapse, so it only counts *with_min_height*,
-    which asks whether the view stretches to its tile at all rather than whether it
-    needs a height to show anything, and so also counts text stretched to its tile.
+    With *with_min_height*, a view with a ``min_height`` counts too, as does
+    text stretched to its tile: the question is then whether the view
+    stretches at all, not whether it would collapse without a height.
     """
     if not isinstance(view, Layoutable) or view.height is not None:
         return False
@@ -480,6 +480,18 @@ def _fills_tile(view: t.Any, lazy: list | None = None, *, with_min_height: bool 
         spec = view.object
         height = spec.get("height") if isinstance(spec, dict) else getattr(spec, "height", None)
         return height == "container"
+    return False
+
+
+def _has_own_height(view: t.Any) -> bool:
+    """Whether *view* has a fixed pixel height, or everything a pane rendered for it has one."""
+    if not isinstance(view, Layoutable):
+        return False
+    if view.height is not None:
+        return True
+    if isinstance(view, ReplacementPane):
+        children = list(view._inner_layout)
+        return bool(children) and all(_has_own_height(child) for child in children)
     return False
 
 
@@ -2838,6 +2850,9 @@ class FlowDash(Viewer):
         self._grid_ids = [None if i == node_id else i for i in self._grid_ids]
         self._area_entries.pop(node_id, None)
         self._grid_areas.pop(node_id, None)
+        self._content_heights = {
+            key: height for key, height in self._content_heights.items() if key[1] != node_id
+        }
         self._pending_tile_layout = [
             spec for spec in self._pending_tile_layout if spec.get("instance_id") != node_id
         ]
@@ -5125,7 +5140,7 @@ class FlowDash(Viewer):
                 min_height=320,
                 show_breakpoint_toolbar=False,
                 sizing_mode="stretch_both",
-                stylesheets=[GRID_EDIT_CSS, GRID_DRAG_CSS],
+                stylesheets=[tile_layout.GRID_CONTENT_CSS, GRID_EDIT_CSS, GRID_DRAG_CSS],
                 css_classes=[self._grid_class],
             )
             self._tile__grid.param.watch(self._on_tile_layout, "layout")
@@ -5392,7 +5407,7 @@ class FlowDash(Viewer):
         for instance_id in self._grid_ids:
             tile = self._inspect_tiles.get(instance_id)
             fills.append(tile is not None and _fills_tile(tile.view, lazy))
-        content = self._content_sized(lazy)
+        content = self._content_sized_flags(items, lazy)
         for pane in lazy:
             if pane not in self._fill_watched:
                 self._fill_watched.add(pane)
@@ -5402,37 +5417,53 @@ class FlowDash(Viewer):
                     pane.param.watch(self._refill_tiles_later, "sizing_mode")
         grid = self._tile_grid
         width = reference_width(grid.reference_width, grid.breakpoints)
-        layout = self._follow_content(layout, content)
+        layout = self._without_content_heights(layout, content)
         hinted = _size_layout(layout, specs, width)
         sized = _size_layout(layout, specs, width, fills)
         # Heights given only for display, so a layout without them is saved without them.
         for i, (instance_id, entry) in enumerate(zip(self._grid_ids, sized, strict=False)):
             if "height" in entry and (i >= len(hinted) or "height" not in hinted[i]):
                 self._fill_heights[instance_id] = entry["height"]
-        return self._follow_content(sized, content)
+        return self._without_content_heights(sized, content)
 
-    def _follows_content(self, instance_id: str, lazy: list | None = None) -> bool:
-        """Whether the grid sizes the tile of *instance_id* to its content, see :meth:`_content_sized`."""
-        tile = self._inspect_tiles.get(instance_id)
-        if tile is None or any(
-            item["instance_id"] == instance_id and "placeholder" in item
-            for item in self._tile_items
-        ):
-            return False
-        return not _fills_tile(tile.view, lazy, with_min_height=True)
+    def _follows_content(
+        self, instance_id: str, item: dict | None = None, lazy: list | None = None
+    ) -> bool:
+        """Whether the grid sizes the tile of *instance_id* to its content, whatever its height.
 
-    def _content_sized(self, lazy: list | None = None) -> list[bool]:
-        """Return, for each tile on the grid, whether the grid sizes it to its content.
-
-        A tile whose view has a height of its own, e.g. a KPI, text or a chart
-        of a fixed height, would only show empty room below it at a stored
-        height, or be cut off in a band that makes its content taller, so the
-        grid measures it instead, in every band. A placeholder for a component
-        that does not load keeps the height its tile was given.
+        That is a tile whose component is registered with ``fit_content``, e.g.
+        a KPI or a heading, or whose view has a fixed pixel height: at a stored
+        height it would only show empty room below its content, or be cut off
+        in a band that makes its content taller, so the grid measures it
+        instead, in every band. A view that stretches its height to the tile
+        keeps the tile's height, and so does a placeholder for a component
+        that does not load.
         """
-        return [self._follows_content(instance_id, lazy) for instance_id in self._grid_ids]
+        tile = self._inspect_tiles.get(instance_id)
+        if item is None:
+            item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if tile is None or item is None or "placeholder" in item:
+            return False
+        if isinstance(tile.view, UnshownView):
+            # A hidden tile shows nothing to measure, so it keeps the height it was given.
+            return False
+        if _fills_tile(tile.view, lazy, with_min_height=True):
+            return False
+        spec = self._tile_spec(item)
+        return (spec is not None and spec.fit_content) or _has_own_height(tile.view)
 
-    def _follow_content(
+    def _content_sized_flags(
+        self, items: dict[str, dict] | None = None, lazy: list | None = None
+    ) -> list[bool]:
+        """Return, for each tile on the grid, whether it follows its content (see :meth:`_follows_content`)."""
+        if items is None:
+            items = {item["instance_id"]: item for item in self._tile_items}
+        return [
+            instance_id in items and self._follows_content(instance_id, items[instance_id], lazy)
+            for instance_id in self._grid_ids
+        ]
+
+    def _without_content_heights(
         self, layout: list[dict], content: t.Sequence[bool], band: str | None = None
     ) -> list[dict]:
         """Show the tiles of a positional *layout* that follow their *content* without a height.
@@ -5462,11 +5493,11 @@ class FlowDash(Viewer):
         return shown
 
     def _show_bands_by_content(self):
-        """Apply :meth:`_follow_content` to the layout of every band of the grid."""
+        """Apply :meth:`_without_content_heights` to the layout of every band of the grid."""
         grid = self._tile_grid
-        content = self._content_sized()
+        content = self._content_sized_flags()
         shown = {
-            band: self._follow_content(layout, content, band)
+            band: self._without_content_heights(layout, content, band)
             for band, layout in grid.responsive_layouts.items()
         }
         if shown != grid.responsive_layouts:
@@ -5497,7 +5528,7 @@ class FlowDash(Viewer):
 
         Drops the heights the editor gave tiles that fill them and nobody
         resized, and puts back the stored height of a tile the grid sizes to
-        its content (see :meth:`_follow_content`).
+        its content (see :meth:`_without_content_heights`).
         """
         stored = []
         for entry in keyed:
@@ -5513,15 +5544,50 @@ class FlowDash(Viewer):
             stored.append(entry)
         return stored
 
+    def _without_dragged_heights(
+        self, old: list[dict], new: list[dict], content: t.Sequence[bool]
+    ) -> list[dict]:
+        """Return the positional layout *new* without the heights of a drag on a tile that follows its content.
+
+        The grid sizes such a tile to its content, so a drag on its edge only
+        changes its width: its height, and the heights the drag gave the other
+        tiles of its row, stay those of *old*.
+        """
+        dragged = any(
+            content[i] and new[i].get("height") is not None and old[i].get("height") is None
+            for i in range(min(len(old), len(new), len(content)))
+        )
+        if not dragged:
+            return new
+        kept = []
+        for i, entry in enumerate(new):
+            if i < len(old):
+                entry = {k: v for k, v in entry.items() if k != "height"}
+                if "height" in old[i]:
+                    entry["height"] = old[i]["height"]
+            kept.append(entry)
+        return kept
+
     def _on_tile_layout(self, event):
         # Resizing in the browser bounds only a tile's width, so heights are kept in bounds here.
-        sized = self._sized_layout(event.new)
+        layout = self._without_dragged_heights(
+            event.old or [], event.new, self._content_sized_flags()
+        )
+        sized = self._sized_layout(layout)
         if sized != event.new:
             self._tile_grid.layout = sized
 
-    def _on_tile_bands(self, _event):
-        # A height dragged onto a tile that follows its content in a band is kept for saving only.
-        self._show_bands_by_content()
+    def _on_tile_bands(self, event):
+        content = self._content_sized_flags()
+        old = event.old or {}
+        bands = {
+            band: self._without_dragged_heights(old.get(band, []), layout, content)
+            for band, layout in event.new.items()
+        }
+        if bands != event.new:
+            self._tile_grid.responsive_layouts = bands
+        else:
+            self._show_bands_by_content()
 
     def _grid_config(self) -> dict:
         """Return the responsive settings to persist, whether or not the grid is on screen."""
@@ -5546,11 +5612,13 @@ class FlowDash(Viewer):
         return config
 
     def _apply_grid_config(self, config: dict):
-        content = self._content_sized()
+        content = self._content_sized_flags()
         self._tile_grid.param.update(
             breakpoints=list(config["breakpoints"] or self.breakpoints),
             responsive_layouts={
-                band: self._follow_content(_align_layout(layout, self._grid_ids), content, band)
+                band: self._without_content_heights(
+                    _align_layout(layout, self._grid_ids), content, band
+                )
                 for band, layout in config["responsive_layouts"].items()
             },
             reference_width=config["reference_width"],

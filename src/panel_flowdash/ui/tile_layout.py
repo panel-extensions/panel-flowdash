@@ -19,6 +19,17 @@ from panel_flowdash.ui.tile import resolve_framed
 
 GRID_COLUMNS = 12
 
+# TileGrid measures a tile without a height from its content and measures it
+# again when the tile's view changes size. The view is as tall as its tile,
+# so content that renders after the first measure would overflow a tile that
+# never grows; a view as tall as its content, and at least its tile, resizes.
+GRID_CONTENT_CSS = """
+.muuri-grid-item[data-content-height] > div:not(.muuri-handle) > * {
+  height: auto !important;
+  min-height: 100% !important;
+}
+"""
+
 HIDDEN = "hidden"
 # The roles named in the reason a tile is hidden, as the editor hides theirs itself.
 _ROLE_NAMES = {"source": "data source", "transform": "transform"}
@@ -78,15 +89,20 @@ def update_tile(
     the updated layout, which is what is saved. With *rebalance*, a new width
     or height also resizes the other tiles of the tile's row, except those
     of *rebalance*, as dragging the tile's edge does (see
-    :func:`~panel_flowdash.auto_layout.resize_in_row`); with *hold_heights*
-    too, the tiles of *rebalance* keep only their width and those of
+    :func:`~panel_flowdash.auto_layout.resize_in_row`), except for the height
+    of a tile that follows its content, which is only stored; with
+    *hold_heights* too, the tiles of *rebalance* keep only their width and those of
     *hold_heights* their height. Without *record* the change is not recorded
     as an edit, for a caller that records the edit it is part of.
     """
     editor._settle_deferred_tiles()
     layout = [dict(e) for e in _layout(editor)]
-    if rebalance is not None and {"width", "height"} & set(patch):
-        layout, held = _rebalanced(editor, layout, instance_id, patch, rebalance, hold_heights)
+    resized = dict(patch)
+    if "height" in resized and editor._follows_content(instance_id):
+        # The grid shows the tile at its content's height, so its row keeps its heights.
+        del resized["height"]
+    if rebalance is not None and {"width", "height"} & set(resized):
+        layout, held = _rebalanced(editor, layout, instance_id, resized, rebalance, hold_heights)
         if held is not None and "width" in patch:
             # Its row may hold the tile narrower than asked.
             patch["width"] = held
