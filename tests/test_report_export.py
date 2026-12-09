@@ -580,6 +580,17 @@ class TestBlockSize:
         assert "@page { size: A4; margin: 18mm 16mm; }" in CSS
         assert "main { max-width: none; padding: 0; }" in CSS
 
+    def test_the_html_type_sizes_are_steps_of_the_type_scale(self):
+        from panel_flowdash.export.html import STYLESHEET as CSS
+        from panel_flowdash.ui.tokens import TYPE
+
+        sizes = set(re.findall(r"font-size: ([\d.]+rem)", CSS))
+        assert sizes == {
+            TYPE[step].size for step in ("title-lg", "title-md", "title-sm", "text-md")
+        }
+        assert f"h1.fd-title {{ font-size: {TYPE['title-lg'].size};" in CSS
+        assert "$" not in CSS
+
     def test_a_hook_written_before_the_size_still_exports(self, sized):
         for format in ("html", "pdf", "docx"):
             old = next(b for b in build_document(sized, format).walk() if b.node == "old")

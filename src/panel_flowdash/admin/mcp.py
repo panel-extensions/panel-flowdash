@@ -93,6 +93,7 @@ from panel_flowdash.secret_store import (
     env_reference,
     storage_blocked,
 )
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -102,18 +103,18 @@ NOT_ADMIN = "You are no longer an admin of this project, so this was not done."
 _CARD_CSS = """
 .k .card-head { display: flex; align-items: flex-start; gap: 12px; }
 .k .avatar { width: 36px; height: 36px; border-radius: 8px; color: #fff; font-weight: 500;
-  display: flex; align-items: center; justify-content: center; font-size: 0.9rem; flex: 0 0 auto; }
+  display: flex; align-items: center; justify-content: center; font-size: var(--fd-text-lg, 0.875rem); flex: 0 0 auto; }
 .k .who { flex: 1 1 auto; min-width: 0; }
 .k .who b { font-weight: 500; font-size: 1rem; display: block; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap; }
-.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 2px; }
+.k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
+  row-gap: var(--fd-space-1, 2px); margin-top: var(--fd-space-1, 2px); }
 .k .who .chip { margin: 0; }
 .k .desc { margin-top: 8px; color: var(--mui-palette-text-secondary); font-size: 0.8125rem; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 10px; color: var(--mui-palette-text-secondary); min-width: 0; font-size: 0.8125rem; }
+.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
+  row-gap: var(--fd-space-1, 2px); margin-top: var(--fd-space-4, 12px); color: var(--mui-palette-text-secondary); min-width: 0; font-size: 0.8125rem; }
 .k .detail code { overflow-wrap: anywhere; color: var(--mui-palette-text-primary); }
-.k .tools { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.k .tools { margin-top: var(--fd-space-4, 12px); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .k .tools-label { width: 100%; font-size: 0.75rem; color: var(--mui-palette-text-secondary);
   margin-bottom: 2px; }
 """
@@ -847,7 +848,7 @@ class MCPSettings(Viewer):
             self._token_env,
             self._token_secret,
             self._token_hint,
-            caption("Additional secret headers (optional)", margin=(6, 0, 0, 0)),
+            caption("Additional secret headers (optional)", margin=m(t=3)),
             self._headers_list,
             pn.Row(
                 self._header_name,
@@ -866,7 +867,7 @@ class MCPSettings(Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "10px"},
+            styles={"gap": "12px"},
         )
 
         # Stdio fields
@@ -928,7 +929,7 @@ class MCPSettings(Viewer):
             self._command,
             self._args,
             self._cwd,
-            caption("Secret environment variables (optional)", margin=(6, 0, 0, 0)),
+            caption("Secret environment variables (optional)", margin=m(t=3)),
             self._env_list,
             pn.Row(
                 self._env_name,
@@ -947,7 +948,7 @@ class MCPSettings(Viewer):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "10px"},
+            styles={"gap": "12px"},
         )
 
         # Timeouts
@@ -1055,7 +1056,7 @@ class MCPSettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "align-items": "flex-start",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -1108,7 +1109,7 @@ class MCPSettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "gap": "12px",
-                "padding": "4px 20px 20px 20px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -1125,7 +1126,7 @@ class MCPSettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -1210,7 +1211,7 @@ class MCPSettings(Viewer):
                     remove,
                     margin=0,
                     sizing_mode="stretch_width",
-                    styles={"align-items": "center", "gap": "6px"},
+                    styles={"align-items": "center", "gap": "8px"},
                 )
             )
         container[:] = rows

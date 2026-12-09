@@ -171,7 +171,7 @@ from panel_flowdash.ui.text import (
     escape_markdown,
     markdown_pane,
 )
-from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS
+from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -270,7 +270,7 @@ _TOGGLE_ICON_ONLY_WHEN_COMPACT = f"""
 _COMPONENT_PALETTE_CARD_CSS = """
 :host {
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
   transition: background-color 0.15s;
 }
 :host(:hover) {
@@ -5114,7 +5114,7 @@ class FlowDashApp(Viewer):
             items=self._build_menu_bar_items(),
             on_click=self._on_menu_bar_click,
             color="default",
-            margin=(0, 0, 0, 30),
+            margin=m(l=7),
             variant="outlined",
             sx={"border": "none", "boxShadow": "none"},
         )

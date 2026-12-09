@@ -325,7 +325,7 @@ _MARKDOWN_CSS = """
 :host {
   overflow: auto;
   font-family: var(--mui-typography-fontFamily, inherit);
-  font-size: 14px;
+  font-size: var(--fd-text-lg, 0.875rem);
   line-height: 1.5;
   color: var(--mui-palette-text-primary, var(--panel-on-background-color));
 }
@@ -341,9 +341,9 @@ h1, h2, h3, h4, h5, h6 {
   line-height: 1.25;
   margin: 0.8em 0 0.4em;
 }
-h1 { font-size: 1.75em; }
-h2 { font-size: 1.4em; }
-h3 { font-size: 1.2em; }
+h1 { font-size: var(--fd-title-lg, 1.75rem); }
+h2 { font-size: var(--fd-title-md, 1.25rem); }
+h3 { font-size: var(--fd-title-sm, 1rem); }
 h4, h5, h6 { font-size: 1em; }
 a {
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, var(--panel-primary-color)));
@@ -366,7 +366,7 @@ img {
 }
 .fd-text-missing {
   color: var(--mui-palette-text-secondary, inherit);
-  font-size: 0.9em;
+  font-size: var(--fd-text-md, 0.8125rem);
   font-style: italic;
   opacity: 0.85;
 }
@@ -930,7 +930,7 @@ _NOTES_CSS = """
 .ql-container.ql-snow {
   border: none;
   font-family: var(--mui-typography-fontFamily, inherit);
-  font-size: 14px;
+  font-size: var(--fd-text-lg, 0.875rem);
   color: var(--fd-notes-text);
 }
 .ql-editor {
@@ -958,7 +958,7 @@ _NOTES_CSS = """
 }
 .ql-bubble .ql-tooltip {
   z-index: 10;
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
   background: var(--mui-palette-grey-900, #212121);
   box-shadow: var(--mui-shadows-4, 0 2px 8px rgba(0, 0, 0, 0.3));
 }
@@ -969,7 +969,7 @@ _NOTES_CSS = """
   border-top-color: var(--mui-palette-grey-900, #212121);
 }
 :host(.fd-notes-editing) .ql-container:focus-within {
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
   outline: 1px solid var(--fd-notes-primary);
   outline-offset: -2px;
 }

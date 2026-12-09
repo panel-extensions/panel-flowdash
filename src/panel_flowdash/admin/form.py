@@ -284,7 +284,7 @@ _HEADING_SX = {
 
 _ROW_STYLES = {
     "border-bottom": "1px solid var(--mui-palette-divider)",
-    "padding": "10px 0",
+    "padding": "12px 0",
     "gap": "16px",
     "align-items": "center",
     "width": "100%",
@@ -296,7 +296,7 @@ _NARROW_ROW_CSS = "@media (max-width: 600px) { :host { flex-wrap: wrap; } }"
 _CHOICE_SX = {
     "& .MuiToggleButton-root": {
         "px": 1.5,
-        "py": 0.75,
+        "py": 1,
         "fontSize": "0.8125rem",
         "whiteSpace": "nowrap",
     },

@@ -536,33 +536,37 @@ class FontLoader(JSComponent):
 
 _BARS = (18, 30, 24, 38, 48, 42, 70, 60, 44, 30, 54, 66)
 
+# A miniature of the app: its 8 and 9 px labels and 2 px icon corners are below
+# the type and radius scales on purpose, so they stay in the lint allowlist.
 _PREVIEW_CSS = """
 :host { width: 100%; }
 .previews { display: flex; flex-direction: column; gap: 16px; }
 .app { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden;
   background: var(--bg); color: var(--text); font-family: var(--font); }
 .top { display: flex; align-items: center; gap: 8px; padding: 8px 12px;
-  border-bottom: 1px solid var(--line); font-size: 13px; }
+  border-bottom: 1px solid var(--line); font-size: var(--fd-text-md, 0.8125rem); }
 .top b { font-weight: 600; white-space: nowrap; }
 .top .crumb { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.top .search { margin-left: auto; width: 120px; height: 18px; border-radius: 9px; background: var(--fill); }
+.top .search { margin-left: auto; width: 120px; height: 18px; border-radius: var(--fd-radius-full, 999px);
+  background: var(--fill); }
 .body { display: flex; }
 .rail { width: 44px; display: flex; flex-direction: column; align-items: center; gap: 12px;
   padding: 12px 0; border-right: 1px solid var(--line); }
 .rail i { display: block; width: 10px; height: 10px; border-radius: 2px; background: var(--muted); opacity: .7; }
-.rail .on { width: 26px; height: 14px; border-radius: 7px; background: var(--tint);
+.rail .on { width: 26px; height: 14px; border-radius: var(--fd-radius-full, 999px); background: var(--tint);
   display: flex; align-items: center; justify-content: center; }
 .rail .on i { background: var(--primary); opacity: 1; }
-.main { flex: 1; padding: 10px; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.main { flex: 1; padding: var(--fd-space-3, 8px); display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.card { border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 8px; background: var(--paper); }
+.card { border: 1px solid var(--line); border-radius: var(--radius);
+  padding: var(--fd-space-2, 4px) var(--fd-space-3, 8px); background: var(--paper); }
 .kpi small { display: block; font-size: 8px; letter-spacing: .6px; color: var(--muted); text-transform: uppercase; }
-.kpi span { font-size: 15px; }
-.actions { display: flex; gap: 6px; margin-bottom: 8px; }
-.btn { font-size: 9px; padding: 3px 7px; border-radius: var(--radius); border: 1px solid var(--primary);
+.kpi span { font-size: var(--fd-title-sm, 1rem); }
+.actions { display: flex; gap: var(--fd-space-2, 4px); margin-bottom: var(--fd-space-3, 8px); }
+.btn { font-size: 9px; padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px); border-radius: var(--radius); border: 1px solid var(--primary);
   color: var(--link); white-space: nowrap; }
 .btn.fill { background: var(--primary); color: #fff; }
-.chart { display: flex; align-items: flex-end; gap: 6px; height: 72px; }
+.chart { display: flex; align-items: flex-end; gap: var(--fd-space-2, 4px); height: 72px; }
 .chart b { flex: 1; background: var(--primary); border-radius: min(var(--radius), 3px) min(var(--radius), 3px) 0 0; }
 """
 
@@ -815,7 +819,7 @@ class FaviconTools(Viewer):
         )
         self._preview.object = (
             '<div style="display:flex;align-items:center;gap:12px;min-height:32px">'
-            f'{image}<span style="font-size:13px;opacity:.7">{html.escape(where)}</span></div>'
+            f'{image}<span style="font-size:var(--fd-text-md, 0.8125rem);opacity:.7">{html.escape(where)}</span></div>'
         )
         locked = not self._form.editable or "favicon" in self._form.locks
         self._upload.disabled = locked or self._directory is None

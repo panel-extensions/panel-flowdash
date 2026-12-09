@@ -61,13 +61,13 @@ COMPONENT_COLUMNS = [
 ]
 
 _ICON_CSS = """
-.k .comp .mi { font-family: 'Material Icons'; font-size: 20px; line-height: 1; flex: 0 0 auto;
+.k .comp .mi { font-family: 'Material Icons'; font-size: 1.25rem; line-height: 1; flex: 0 0 auto;
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); font-style: normal; font-weight: normal;
   -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
 """
 
 _DETAILS_CSS = """
-.k dl { display: grid; grid-template-columns: 120px 1fr; gap: 10px 16px; margin: 0; }
+.k dl { display: grid; grid-template-columns: 120px 1fr; gap: var(--fd-space-4, 12px) var(--fd-space-5, 16px); margin: 0; }
 .k dt { color: var(--mui-palette-text-secondary); font-size: 0.8125rem; letter-spacing: 0.25px; }
 .k dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .k .preset { display: flex; flex-direction: column; padding: 8px 12px;
@@ -186,7 +186,7 @@ class ComponentsSettings(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={
-                "padding": "10px 12px",
+                "padding": "8px 12px",
                 "align-items": "center",
                 "gap": "8px",
                 "flex-wrap": "wrap",
@@ -557,7 +557,7 @@ class ComponentsSettings(Viewer):
             styles={
                 "align-items": "flex-start",
                 "gap": "8px",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -576,7 +576,7 @@ class ComponentsSettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "gap": "12px",
-                "padding": "4px 20px 20px 20px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -592,7 +592,7 @@ class ComponentsSettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },

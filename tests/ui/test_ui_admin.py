@@ -579,3 +579,20 @@ def test_switching_sections_swaps_the_section_without_remounting_the_page(
     page.wait_for_timeout(1200)
     assert page.evaluate("window.navLostFrames") == 0
     assert nav.evaluate("el => el === window.adminNav")
+
+
+def test_the_selected_section_keeps_its_label_in_line_with_the_others(page, tmp_path):
+    _serve(page, tmp_path, suffix="/admin/general")
+    nav = page.locator(".flowdash-admin-nav")
+    selected = nav.locator(".MuiListItemButton-root.Mui-selected").first
+    other = nav.get_by_role("button", name="Theme", exact=True)
+    expect(selected).to_contain_text("General")
+
+    def label_x(item):
+        return item.locator(".MuiListItemIcon-root").bounding_box()["x"]
+
+    assert label_x(selected) == label_x(other)
+    # The selected item's bar is an inset shadow on its left edge, in the primary colour.
+    shadow = selected.evaluate("el => getComputedStyle(el).boxShadow")
+    assert "inset" in shadow and "3px 0px 0px" in shadow
+    assert other.evaluate("el => getComputedStyle(el).boxShadow").startswith("rgba(0, 0, 0, 0)")
