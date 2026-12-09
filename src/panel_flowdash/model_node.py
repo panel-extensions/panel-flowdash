@@ -786,7 +786,7 @@ _CSS = """
 :host(.fd-model-node) { border-left: 3px solid var(--fd-model); padding-left: 12px; }
 .fd-model-stale {
   align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 10px; border-radius: 6px;
+  padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
   background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
   color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
 }
