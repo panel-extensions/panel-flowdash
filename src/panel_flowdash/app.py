@@ -1155,6 +1155,7 @@ class FlowDashApp(Viewer):
             )
         )
         self._admin_page: AdminPage | None = None
+        self._content_wrapper: pmui.Column | None = None
         self._wizard: SetupWizard | None = None
         # An admin (by group or by name) opening a project with no settings yet
         # for the first time is walked through setup, like one claiming the link.
@@ -2443,6 +2444,18 @@ class FlowDashApp(Viewer):
             yield
         finally:
             task.cancel()
+
+    def _page_wrapper(self, content):
+        """Return the column a section's or page's *content* is shown in.
+
+        Content shown again keeps its column: a new column around the same
+        content would remount it in the browser, e.g. when a section's view
+        updates one page in place for each of its paths, as Admin does.
+        """
+        wrapper = self._content_wrapper
+        if wrapper is None or len(wrapper.objects) != 1 or wrapper.objects[0] is not content:
+            wrapper = self._content_wrapper = pmui.Column(content, sizing_mode="stretch_width")
+        return wrapper
 
     def _nav_content(self, content):
         """Wrap page content with the navigation rail or docked nav drawer.
@@ -4082,9 +4095,8 @@ class FlowDashApp(Viewer):
             if not self._is_current_navigation(generation):
                 return
             self._apply_layout_config(content, pathname)
-            wrapper = pmui.Column(content, sizing_mode="stretch_width")
             self._page.main = [
-                self._nav_content(wrapper),
+                self._nav_content(self._page_wrapper(content)),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
