@@ -67,15 +67,15 @@ function settled(cls, timeout) {
 
 // The copy the picture is drawn from is a fraction of a pixel narrower than
 // the page, so a line of text that just fits would wrap there. Text on one
-// line is kept on one line while the picture is taken.
-function pinLines(root, pinned) {
+// line is kept on one line while the picture is taken. All elements are
+// measured before any is changed, so the page is laid out once.
+function singleLines(root, found, range) {
   if (root.shadowRoot) {
-    pinLines(root.shadowRoot, pinned)
+    singleLines(root.shadowRoot, found, range)
   }
-  const range = document.createRange()
   for (const el of root.querySelectorAll("*")) {
     if (el.shadowRoot) {
-      pinLines(el.shadowRoot, pinned)
+      singleLines(el.shadowRoot, found, range)
     }
     const text = [...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent.trim())
     if (!text || getComputedStyle(el).whiteSpace === "nowrap") {
@@ -84,11 +84,17 @@ function pinLines(root, pinned) {
     range.selectNodeContents(el)
     const tops = new Set([...range.getClientRects()].map((r) => Math.round(r.top)))
     if (tops.size === 1) {
-      pinned.push([el, el.style.whiteSpace])
-      el.style.whiteSpace = "nowrap"
+      found.push(el)
     }
   }
-  return pinned
+  return found
+}
+
+function pinLines(root, pinned) {
+  for (const el of singleLines(root, [], document.createRange())) {
+    pinned.push([el, el.style.whiteSpace])
+    el.style.whiteSpace = "nowrap"
+  }
 }
 
 async function capture(msg) {
@@ -108,8 +114,9 @@ async function capture(msg) {
   const full = Math.max(el.scrollHeight, 1)
   const scale = Math.min(1, msg.max_width / width)
   const height = Math.min(full, Math.ceil(msg.max_height / scale))
-  const pinned = pinLines(el, [])
+  const pinned = []
   try {
+    pinLines(el, pinned)
     const background = getComputedStyle(document.body).backgroundColor
     const data = await library.domToPng(el, {
       scale,

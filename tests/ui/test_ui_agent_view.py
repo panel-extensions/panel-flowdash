@@ -101,8 +101,7 @@ def test_the_agent_gets_a_picture_of_the_dashboard_and_the_user_keeps_their_view
     page.get_by_role("button", name=re.compile(r"^\d+ steps?\b.*expand$")).click()
     card = page.locator(".tool-call-card", has_text="view_dashboard").first
     expect(card).to_be_visible(timeout=AGENT_RUN_TIMEOUT)
-    box = card.bounding_box()
-    page.mouse.click(box["x"] + box["width"] - 20, box["y"] + 20)
+    card.get_by_role("button", name="show more").click()
     expect(page.locator("img[src^='data:image/png']").first).to_be_visible(timeout=20000)
 
 

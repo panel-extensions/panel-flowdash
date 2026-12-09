@@ -1,4 +1,5 @@
 pixi.lock linguist-language=YAML linguist-generated=true
 src/panel_flowdash/ui/*.bundle.js linguist-generated=true
+src/panel_flowdash/agent/*.bundle.js linguist-generated=true
 *.jsx text eol=lf
 *.bundle.js -text

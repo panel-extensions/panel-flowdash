@@ -749,7 +749,8 @@ async def view_dashboard(
         view: "dashboard" for the tiles, "report" for the report or "canvas"
             for the wiring; by default the one the user has on screen.
         node: Picture only this node's tile, e.g. to check one chart.
-        part: Which part of a tall view, from 1 at the top.
+        part: Which part of a tall view, from 1 at the top. Part 1 takes a
+            new picture; the later parts are cut from it.
     """
     try:
         shot, caption = await look(ctx.deps.ops, view, node, part)

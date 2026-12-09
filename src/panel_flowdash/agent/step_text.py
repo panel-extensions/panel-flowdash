@@ -95,6 +95,13 @@ def _add_node(args: dict, _result: t.Any) -> StepText:
     return StepText(f"Added {_component(args)}", detail, f"added {_component(args)}")
 
 
+def _viewed(args: dict) -> str:
+    """Return what view_dashboard pictured, as its chrome label names it."""
+    if args.get("node"):
+        return f"tile {args['node']}"
+    return f"the {args.get('view') or 'dashboard'}"
+
+
 #: FlowDash's tools in plain words, by tool name.
 STEP_TEXT: dict[str, Describer] = {
     "list_components": StepText("Looked up the components", running="Looking up components"),
@@ -104,10 +111,10 @@ STEP_TEXT: dict[str, Describer] = {
         "Looked at the data", summary="looked at the data", running="Looking at the data"
     ),
     "validate_dashboard": StepText("Checked the answer", running="Checking the answer"),
-    "view_dashboard": StepText(
-        "Looked at the dashboard",
+    "view_dashboard": lambda a, _r: StepText(
+        f"Looked at {_viewed(a)}",
         summary="looked at the dashboard",
-        running="Looking at the dashboard",
+        running=f"Looking at {_viewed(a)}",
     ),
     "add_node": _add_node,
     "set_config": lambda a, _r: StepText(

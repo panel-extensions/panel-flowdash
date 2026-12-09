@@ -2,8 +2,10 @@
 
 import asyncio
 import base64
+import hashlib
 import io
 import os
+import pathlib
 import types
 
 import pytest
@@ -26,6 +28,7 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.camera import (
     MAX_EDGE,
+    MAX_PARTS,
     CaptureUnavailable,
     DashboardCamera,
     Snapshot,
@@ -33,7 +36,7 @@ from panel_flowdash.agent.camera import (
     picture,
 )
 from panel_flowdash.agent.tools import FlowDashDeps, _is_picture, dashboard_toolset, render_picture
-from panel_flowdash.asset_store import AssetItem
+from panel_flowdash.asset_store import REPORT_KIND, AssetItem
 
 from .test_agent_ops import _editor
 
@@ -58,6 +61,7 @@ class FakeCamera:
         self.connected = connected
         self.error = error
         self.calls = []
+        self.last = None
 
     async def capture(self, target, *, scroll=False, **kwargs):
         self.calls.append((target, scroll))
@@ -148,6 +152,42 @@ def test_another_view_is_shown_while_pictured_then_the_users_view_is_back(ops):
     assert "The user had the dashboard on screen; it is shown again." in caption
 
 
+def test_the_canvas_of_a_report_is_shown_while_pictured():
+    # A report's editor shows the report whenever it shows the workspace
+    # outside the canvas, so the canvas is shown in one step.
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
+    editor = _editor(store, inspect_outputs=True)
+    ops = DashboardOps(editor)
+    ops.open_dashboard(model.asset_id)
+    editor.param.update(editable=True, mode="dashboard")
+    assert editor.surface == "report"
+    seen = []
+
+    async def capture(target, **kwargs):
+        seen.append((target, editor.surface, editor.mode))
+        return Snapshot(_png(10, 10), 10, 10, 10)
+
+    ops.camera = FakeCamera()
+    ops.camera.capture = capture
+    asyncio.run(look(ops, "canvas"))
+    assert seen == [(editor._flow, "workspace", "wiring")]
+    assert editor.surface == "report"
+    editor.dispose()
+
+
+def test_a_user_who_goes_elsewhere_while_pictured_stays_there(ops):
+    editor = ops.editor
+
+    async def capture(target, **kwargs):
+        editor.surface = "explore"
+        return Snapshot(_png(10, 10), 10, 10, 10)
+
+    ops.camera.capture = capture
+    asyncio.run(look(ops, "report"))
+    assert editor.surface == "explore"
+
+
 def test_a_tile_is_pictured_on_its_own(ops):
     tile = ops.editor._inspect_tiles["n1"]
     _, caption = asyncio.run(look(ops, node="n1"))
@@ -163,6 +203,17 @@ def test_a_tall_view_says_which_part_it_is_and_how_to_get_the_next(ops):
     assert "It is part 2 of 2" in caption and "Pass part" not in caption
     with pytest.raises(OperationError, match="no part 3"):
         asyncio.run(look(ops, part=3))
+
+
+def test_later_parts_are_cut_from_the_picture_of_part_one(ops):
+    ops.camera.png = _png(1000, MAX_EDGE * 2)
+    asyncio.run(look(ops, part=1))
+    _, caption = asyncio.run(look(ops, part=2))
+    assert len(ops.camera.calls) == 1
+    assert "cut from the picture taken for part 1" in caption
+    asyncio.run(look(ops, part=1))
+    asyncio.run(look(ops, "canvas", part=2))
+    assert len(ops.camera.calls) == 3
 
 
 @pytest.mark.parametrize(
@@ -342,3 +393,57 @@ def test_a_camera_no_browser_shows_takes_no_picture():
     assert not camera.connected
     with pytest.raises(CaptureUnavailable, match="No browser"):
         asyncio.run(camera.capture(types.SimpleNamespace(css_classes=[])))
+
+
+def _data_url(data, kind="png"):
+    return f"data:image/{kind};base64," + base64.b64encode(data).decode()
+
+
+def _eps():
+    out = io.BytesIO()
+    Image.new("RGB", (10, 10)).save(out, format="EPS")
+    return out.getvalue()
+
+
+def _png_header(width, height):
+    """A PNG that declares *width* by *height* pixels but holds no pixels, like a decompression bomb."""
+    import struct
+    import zlib
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IEND", b"")
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        _data_url(_eps()),
+        _data_url(_png_header(MAX_EDGE, MAX_EDGE * MAX_PARTS * 13)),
+        _data_url(_png_header(MAX_EDGE * 2, 100)),
+        "data:image/png;base64,not base64!",
+    ],
+    ids=["eps-as-png", "too-tall", "too-wide", "not-base64"],
+)
+def test_the_camera_decodes_only_a_png_of_the_size_it_asked_for(data):
+    camera = _camera({"data": data, "width": 300, "height": 900, "shown_height": 900})
+    with pytest.raises(CaptureUnavailable):
+        asyncio.run(camera.capture(types.SimpleNamespace(css_classes=[])))
+
+
+def test_a_picture_that_is_not_a_png_is_not_cut():
+    with pytest.raises(Exception, match="cannot identify"):
+        picture(_eps())
+
+
+def test_the_camera_bundle_was_compiled_from_the_current_source_and_holds_its_library():
+    source = pathlib.Path(DashboardCamera._module_path) / DashboardCamera._esm
+    bundle = DashboardCamera._bundle.read_text(encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+    assert bundle.partition("\n")[0] == f"// source {digest}", (
+        "Recompile with `python scripts/compile_components.py`"
+    )
+    assert "domToPng" in bundle and "esm.sh" not in bundle
