@@ -49,7 +49,7 @@ _SCOPE_SX = {
     "px": px(4),
     "minWidth": 0,
     "& .MuiButton-startIcon": {"color": "text.secondary", "mr": px(2), "ml": f"-{px(2)}"},
-    "& .MuiButton-startIcon > *": {"fontSize": "18px"},
+    "& .MuiButton-startIcon > *": {"fontSize": "1.25rem"},
     "&:hover, &.Mui-focusVisible": _SCOPE_CHIP_SX["&.MuiChip-clickable:hover, &.Mui-focusVisible"],
 }
 
@@ -121,7 +121,7 @@ class ChatBar(Viewer):
             margin=0,
             sx={
                 "fontWeight": 500,
-                "fontSize": "1.05rem",
+                "fontSize": "var(--fd-title-sm, 1rem)",
                 "whiteSpace": "nowrap",
                 "overflow": "hidden",
                 "textOverflow": "ellipsis",
@@ -138,7 +138,7 @@ class ChatBar(Viewer):
             margin=(0, 4),
             sx={
                 "color": "text.secondary",
-                "& .MuiSvgIcon-root, & .material-icons": {"fontSize": 16},
+                "& .MuiSvgIcon-root, & .material-icons": {"fontSize": "1rem"},
             },
             stylesheets=[_OFF_PHONE],
             css_classes=["fd-chat-rename"],
@@ -188,7 +188,7 @@ class ChatBar(Viewer):
             margin=0,
             align="center",
             min_width=0,
-            styles={"padding": "10px 16px 10px 28px", "align-items": "center"},
+            styles={"padding": f"{px(4)} {px(5)} {px(4)} {px(6)}", "align-items": "center"},
             sizing_mode="stretch_width",
             css_classes=["fd-chat-bar"],
             stylesheets=[_BAR_CSS],

@@ -75,7 +75,7 @@ from panel_flowdash.ui.chat_page import (
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS
+from panel_flowdash.ui.tokens import BREAKPOINTS, m
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact
@@ -198,7 +198,8 @@ def _message(run_id: str, key: str, role: str, text: str, at: float) -> list[ev.
 _SLOT_CSS = """
 .explore-drop-slot {
   margin: 8px 16px;
-  border: 2px dashed var(--mui-palette-primary-main); border-radius: 12px; padding: 14px 18px;
+  border: 2px dashed var(--mui-palette-primary-main); border-radius: var(--fd-radius-lg, 12px);
+  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
   color: var(--mui-palette-text-secondary); font-size: 0.8125rem;
 }
 .explore-drop-slot .what { color: var(--mui-palette-primary-main); font-weight: 500; font-size: 0.875rem; }
@@ -387,14 +388,14 @@ class ExploreFeed(Viewer):
             "",
             variant="body2",
             visible=False,
-            margin=(4, 10),
+            margin=m(2, 4),
             sx={"color": "text.secondary", "textAlign": "center"},
             css_classes=["explore-waiting"],
         )
         self._empty = pmui.Typography(
             "Ask a question about this dashboard to start. Each answer and the outputs it adds show here.",
             variant="body2",
-            margin=(24, 10),
+            margin=m(6, 4),
             sx={"color": "text.secondary", "textAlign": "center"},
             css_classes=["explore-empty"],
         )
@@ -413,7 +414,7 @@ class ExploreFeed(Viewer):
             variant="text",
             size="small",
             visible=False,
-            margin=(4, 10),
+            margin=m(2, 4),
             sx={"textTransform": "none", "alignSelf": "center"},
             css_classes=["explore-earlier-requests"],
         )

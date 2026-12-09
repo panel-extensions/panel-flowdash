@@ -28,7 +28,7 @@ from panel_flowdash.admin.transfer import TRANSFER
 from panel_flowdash.admin.wizard import SETUP_SECTION
 from panel_flowdash.project import Project, ProjectSection, sections
 from panel_flowdash.ui.text import alert_pane, escape_markdown
-from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, page_column
+from panel_flowdash.ui.tokens import BREAKPOINTS, PAGE_COLUMN_CLASS, m, page_column
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -58,15 +58,15 @@ _CONTENT_CSS = (
 _NAV_SX = {
     "py": 0,
     "& .MuiListItemButton-root": {
-        "pl": "21px",
+        "pl": 3,
         "pr": 2,
-        "py": 0.75,
-        "borderLeft": "3px solid transparent",
+        "py": 1,
     },
     "& .MuiListItemIcon-root": {"minWidth": "34px"},
-    "& .MuiListItemText-primary": {"fontSize": "0.9375rem", "letterSpacing": "0.15px"},
+    "& .MuiListItemText-primary": {"fontSize": "0.875rem", "letterSpacing": "0.15px"},
+    # An inset shadow marks the selected item, so its text keeps the 24 px inset.
     "& .MuiListItemButton-root.Mui-selected": {
-        "borderLeftColor": "primary.main",
+        "boxShadow": "inset 3px 0 0 var(--mui-palette-primary-main)",
         "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.12)",
     },
     "& .MuiListItemButton-root.Mui-selected .MuiListItemText-primary": {"fontWeight": 500},
@@ -79,7 +79,7 @@ _GROUP_SX = {"color": "text.secondary", "fontSize": "0.8125rem", "letterSpacing"
 
 _STATUS_CSS = """
 :host { align-self: flex-start; }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;
+.status { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.8125rem;
   letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--mui-palette-warning-main, #ed6c02); }
 .status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
@@ -147,16 +147,21 @@ class AdminPage(Viewer):
             "",
             variant="h5",
             margin=0,
-            sx={"fontWeight": 400, "fontSize": "1.625rem", "lineHeight": 1.3, "letterSpacing": 0},
+            sx={
+                "fontWeight": 400,
+                "fontSize": "var(--fd-title-lg, 1.75rem)",
+                "lineHeight": "var(--fd-title-lg-line, 36px)",
+                "letterSpacing": 0,
+            },
         )
         self._description = pmui.Typography(
             "",
             variant="body2",
-            margin=(6, 0, 0, 0),
-            sx={"color": "text.secondary", "maxWidth": "720px", "letterSpacing": "0.25px"},
+            margin=m(t=3),
+            sx={"color": "text.secondary", "letterSpacing": "0.25px"},
         )
         self._status = pn.pane.HTML(
-            "", margin=(10, 8, 0, 0), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
+            "", margin=m(t=4, r=3), stylesheets=[_STATUS_CSS], styles={"flex": "0 0 auto"}
         )
         self._discard_button = pmui.Button(
             label="Discard",
@@ -264,7 +269,7 @@ class AdminPage(Viewer):
         order = {"App": 0, "Extensions": 2}
         groups = dict(sorted(groups.items(), key=lambda item: (order.get(item[0], 1), item[0])))
         items: list = [
-            pmui.Typography("Admin", variant="h6", margin=(20, 24, 0, 24), sx={"fontWeight": 400}),
+            pmui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
             pmui.Typography(
                 self._signed_in(),
                 variant="caption",

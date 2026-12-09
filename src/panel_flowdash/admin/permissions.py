@@ -328,7 +328,7 @@ class PermissionsForm(SettingsForm):
                     "align-items": "center",
                     "flex-wrap": "wrap",
                     "gap": "16px",
-                    "padding": "10px 0",
+                    "padding": "12px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",
                 },
                 css_classes=["flowdash-setting", "flowdash-setting-assistant_groups"],

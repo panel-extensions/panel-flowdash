@@ -10,6 +10,8 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.util import edit_readonly
 
+from panel_flowdash.ui.tokens import m
+
 KIT_CSS = """
 :host { min-width: 0; }
 .k { font-family: inherit; font-size: 0.875rem; line-height: 1.43; letter-spacing: 0.15px;
@@ -20,11 +22,13 @@ KIT_CSS = """
 .k code { font-family: "Roboto Mono", ui-monospace, monospace; font-size: 0.8125rem; }
 .k .muted { color: var(--mui-palette-text-secondary); }
 .k .small { font-size: 0.75rem; letter-spacing: 0.4px; }
-.k .lock { display: inline-flex; align-items: center; gap: 3px; font-size: 0.75rem;
+.k .lock { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.75rem;
   color: var(--mui-palette-text-secondary); letter-spacing: 0.4px; white-space: nowrap; }
 .k svg { width: 14px; height: 14px; fill: currentColor; flex: 0 0 auto; }
-.k .chip { display: inline-block; padding: 1px 7px; margin: 1px 4px 1px 0; border-radius: 10px;
-  font-size: 0.75rem; line-height: 1.5; letter-spacing: 0.3px; white-space: nowrap;
+.k .chip { display: inline-block; padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px);
+  margin: var(--fd-space-1, 2px) var(--fd-space-2, 4px) var(--fd-space-1, 2px) 0;
+  border-radius: var(--fd-radius-full, 999px);
+  font-size: 0.75rem; line-height: var(--fd-text-sm-line, 16px); letter-spacing: 0.3px; white-space: nowrap;
   background: rgba(var(--mui-palette-text-primaryChannel) / 0.08);
   color: var(--mui-palette-text-primary); }
 .k .chip.outlined { background: transparent; border: 1px solid var(--mui-palette-divider); }
@@ -37,7 +41,7 @@ KIT_CSS = """
 .k .chip.primary { background: rgba(var(--mui-palette-primary-mainChannel) / 0.12);
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); }
 .k .spend { display: flex; justify-content: space-between; gap: 8px; font-size: 0.75rem; }
-.k .bar { height: 4px; border-radius: 2px; margin-top: 4px;
+.k .bar { height: 4px; border-radius: var(--fd-radius-full, 999px); margin-top: 4px;
   background: rgba(var(--mui-palette-text-primaryChannel) / 0.12); overflow: hidden; }
 .k .bar i { display: block; height: 100%; background: var(--mui-palette-primary-main); }
 .k .bar i.warning { background: var(--mui-palette-warning-main); }
@@ -226,9 +230,7 @@ class Table(pn.viewable.Viewer):
     def set_rows(self, rows: Sequence[tuple[str, Sequence[t.Any]]]):
         """Show *rows*, each a key (its CSS class suffix) and its cells."""
         if not rows:
-            self._rows[:] = [
-                cell(f'<span class="muted">{esc(self._empty)}</span>', margin=(14, 12))
-            ]
+            self._rows[:] = [cell(f'<span class="muted">{esc(self._empty)}</span>', margin=m(4))]
             return
         self._rows[:] = [
             pn.Row(

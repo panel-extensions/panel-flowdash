@@ -63,6 +63,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.ui.tokens import WIDTH, m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -109,11 +110,11 @@ DATA_SUFFIXES = (
 
 _WIZARD_CSS = """
 .found { border: 1px solid var(--mui-palette-divider); border-radius: 4px; }
-.found .row { display: flex; gap: 14px; padding: 10px 16px; align-items: flex-start; }
+.found .row { display: flex; gap: var(--fd-space-4, 12px); padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); align-items: flex-start; }
 .found .row + .row { border-top: 1px solid var(--mui-palette-divider); }
 .found svg { width: 22px; height: 22px; fill: var(--mui-palette-primary-text, var(--mui-palette-primary-main)); flex: 0 0 auto;
   margin-top: 2px; }
-.found .what { font-size: 0.9375rem; letter-spacing: 0.15px; color: var(--mui-palette-text-primary); }
+.found .what { font-size: var(--fd-text-lg, 0.875rem); letter-spacing: 0.15px; color: var(--mui-palette-text-primary); }
 .found .detail { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); letter-spacing: 0.2px;
   overflow-wrap: anywhere; }
 .files { margin: 0; padding: 0; list-style: none; border: 1px solid var(--mui-palette-divider);
@@ -124,7 +125,7 @@ _WIZARD_CSS = """
 .files code, .k code, .folder { font-family: "Roboto Mono", ui-monospace, monospace;
   font-size: 0.8125rem; }
 .files .size { color: var(--mui-palette-text-secondary); white-space: nowrap; }
-.folder { display: block; padding: 10px 14px; border: 1px dashed var(--mui-palette-divider);
+.folder { display: block; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border: 1px dashed var(--mui-palette-divider);
   border-radius: 4px; color: var(--mui-palette-text-primary); overflow-wrap: anywhere; }
 """
 
@@ -132,8 +133,9 @@ _DIFF_CSS = """
 :host { min-width: 0; }
 .diff { border: 1px solid var(--mui-palette-divider); border-radius: 4px; overflow: hidden;
   background: var(--mui-palette-background-paper); }
-.diff .head { display: flex; align-items: baseline; gap: 10px; padding: 10px 16px;
-  border-bottom: 1px solid var(--mui-palette-divider); font-size: 0.9375rem; }
+.diff .head { display: flex; align-items: baseline; gap: var(--fd-space-3, 8px);
+  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
+  border-bottom: 1px solid var(--mui-palette-divider); font-size: var(--fd-text-lg, 0.875rem); }
 .diff .head b { font-family: "Roboto Mono", ui-monospace, monospace; font-weight: 500; }
 .diff .head span { font-size: 0.75rem; color: var(--mui-palette-text-secondary); }
 .diff pre { margin: 0; padding: 8px 0; font: 0.8125rem/1.55 "Roboto Mono", ui-monospace, monospace;
@@ -520,7 +522,7 @@ class WelcomeStep(WizardStep):
             flex_wrap="wrap",
             sizing_mode="stretch_width",
             margin=0,
-            sx={"columnGap": "40px", "rowGap": "24px", "alignItems": "flex-start"},
+            sx={"columnGap": "32px", "rowGap": "24px", "alignItems": "flex-start"},
         )
 
 
@@ -575,7 +577,6 @@ class DataStep(WizardStep):
             ),
             margin=0,
             sizing_mode="stretch_width",
-            styles={"max-width": "720px"},
         )
 
 
@@ -651,7 +652,7 @@ class AIStep(WizardStep):
         self._key._log = types.MethodType(_redacted_log, self._key)
         self._pending_key: str | None = None
         self._key_note = pn.pane.HTML(
-            "", stylesheets=[KIT_CSS], margin=(6, 0, 0, 0), sizing_mode="stretch_width"
+            "", stylesheets=[KIT_CSS], margin=m(t=3), sizing_mode="stretch_width"
         )
         self._test_button = pmui.Button(
             label="Test key", variant="outlined", margin=(12, 0, 0, 0), icon="network_check"
@@ -867,7 +868,7 @@ class AIStep(WizardStep):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 2.5},
+            sx={"p": 2},
             styles={"flex": "1 1 360px", "min-width": "0", "max-width": "520px"},
             css_classes=["flowdash-wizard-provider"],
         )
@@ -997,7 +998,6 @@ def people_step(project: Project, app: FlowDashApp | None = None) -> FormStep:
         policy,
         sizing_mode="stretch_width",
         margin=0,
-        styles={"max-width": "760px"},
     )
     return PeopleStep(
         project,
@@ -1136,13 +1136,17 @@ class SetupWizard(Viewer):
             "",
             variant="h5",
             margin=0,
-            sx={"fontWeight": 400, "fontSize": "1.625rem", "lineHeight": 1.3},
+            sx={
+                "fontWeight": 400,
+                "fontSize": "var(--fd-title-lg, 1.75rem)",
+                "lineHeight": "var(--fd-title-lg-line, 36px)",
+            },
         )
         self._description = pmui.Typography(
             "",
             variant="body1",
-            margin=(6, 0, 20, 0),
-            sx={"color": "text.secondary", "maxWidth": "760px"},
+            margin=m(t=3, b=6),
+            sx={"color": "text.secondary"},
         )
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width"
@@ -1173,7 +1177,7 @@ class SetupWizard(Viewer):
         self._skip.on_click(lambda _event: self.skip())
         self._next.on_click(lambda _event: self.next())
         inner = {
-            "max-width": "1100px",
+            "max-width": f"var(--fd-width-reading, {WIDTH['reading']}px)",
             "width": "100%",
             "margin-left": "auto",
             "margin-right": "auto",

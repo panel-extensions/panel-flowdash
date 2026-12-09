@@ -22,6 +22,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.kit import caption, cell
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
+from panel_flowdash.ui.tokens import m
 
 _SPLIT = re.compile(r"[,\n]+")
 _UNSET: t.Any = object()
@@ -267,7 +268,7 @@ class PermissionEditor(Viewer):
                     pn.layout.HSpacer(),
                     self._cancel_btn,
                     self._save_btn,
-                    margin=(10, 0, 0, 0),
+                    margin=m(t=4),
                     sizing_mode="stretch_width",
                     styles={"gap": "8px", "align-items": "center"},
                 )
@@ -276,7 +277,7 @@ class PermissionEditor(Viewer):
             *items,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "6px"},
+            styles={"gap": "8px"},
         )
         classes = ["flowdash-permission-editor", *css_classes]
         if framed:
@@ -285,7 +286,7 @@ class PermissionEditor(Viewer):
                 variant="outlined",
                 margin=0,
                 sizing_mode="stretch_width",
-                sx={"p": "14px 16px", "borderRadius": "8px"},
+                sx={"p": "12px 16px", "borderRadius": "8px"},
                 css_classes=classes,
             )
         else:

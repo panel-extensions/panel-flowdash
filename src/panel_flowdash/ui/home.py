@@ -41,7 +41,7 @@ from panel_flowdash.ui.chats import own_chats
 from panel_flowdash.ui.chips import MODEL_PILL_CSS, chip as role_chip, style_chip
 from panel_flowdash.ui.launcher import relative_time
 from panel_flowdash.ui.source_chip import SourceChip
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, page_column, px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, m, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -100,24 +100,26 @@ textarea ~ div { margin-bottom: 0 !important; }
   max-height: none !important;
   /* The send button is taller than the footer's small chips: pull it down so it
      centres on the chip row (checked by the footer alignment UI test). */
-  margin-bottom: -5px !important;
+  margin-bottom: calc(-1 * var(--fd-space-2, 4px)) !important;
 }
-.MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline { border-radius: 20px !important; }
+.MuiOutlinedInput-root, .MuiOutlinedInput-notchedOutline {
+  border-radius: var(--fd-radius-lg, 12px) !important;
+}
 """
 
 # Suggestions as outlined cards, two to a row from tablet width, the columns below each in mono.
 _SUGGESTIONS_SX = {
     "display": "grid",
     "gridTemplateColumns": {"xs": "1fr", "sm": "1fr 1fr"},
-    "gap": "10px",
+    "gap": "12px",
     "p": 0,
     "& .MuiListItemButton-root, & .MuiListItem-root": {
         "border": 1,
         "borderColor": "divider",
-        "borderRadius": "12px",
+        "borderRadius": 3,
         "alignItems": "flex-start",
-        "py": 1.25,
-        "px": 1.75,
+        "py": 1.5,
+        "px": 2,
         "height": "100%",
     },
     "& .MuiListItemButton-root .MuiListItemIcon-root": {"minWidth": "36px", "mt": "2px"},
@@ -135,7 +137,7 @@ _CHATS_SX = {
 }
 
 # A host's "Your data" card, left out on a phone to keep Ask short.
-_DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "12px"}
+_DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": 3}
 
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."
@@ -320,7 +322,7 @@ class AskLanding(Viewer):
         self._suggestions_title = pmui.Typography(
             "Suggested questions",
             variant="subtitle2",
-            margin=(28, 0, 8, 0),
+            margin=m(t=6, b=3),
             visible=False,
         )
         self._suggesting_note = pmui.Typography(
@@ -363,7 +365,7 @@ class AskLanding(Viewer):
             self._data,
             gap="24px",
             align_items="flex-start",
-            margin=(28, 0, 0, 0),
+            margin=m(t=6),
             sizing_mode="stretch_width",
         )
         self._layout = pn.Column(
@@ -800,7 +802,7 @@ def setup_model_card(app: FlowDashApp) -> pmui.Paper:
         ),
         button,
         variant="outlined",
-        sx={"p": 3, "borderRadius": "16px"},
+        sx={"p": 3, "borderRadius": 3},
         max_width=520,
         align="center",
         margin=(16, 0, 24, 0),

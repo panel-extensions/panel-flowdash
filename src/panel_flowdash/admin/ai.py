@@ -98,8 +98,8 @@ _CARD_CSS = """
 .k .who .line { display: flex; align-items: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; }
 .k .who .small { white-space: nowrap; }
 .k .who .chip { margin: 0; }
-.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px;
-  margin-top: 12px; color: var(--mui-palette-text-secondary); min-width: 0; }
+.k .detail { display: flex; align-items: center; flex-wrap: wrap; column-gap: var(--fd-space-3, 8px);
+  row-gap: var(--fd-space-1, 2px); margin-top: 12px; color: var(--mui-palette-text-secondary); min-width: 0; }
 .k .detail code { overflow-wrap: anywhere; }
 .k .detail .ends { white-space: nowrap; }
 .k .detail code { color: var(--mui-palette-text-primary); }
@@ -107,7 +107,7 @@ _CARD_CSS = """
 
 _STATUS_CSS = """
 :host { align-self: flex-end; }
-.status { display: inline-flex; align-items: center; gap: 6px; font-size: 0.8125rem;
+.status { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-size: 0.8125rem;
   letter-spacing: 0.25px; color: var(--mui-palette-text-secondary); white-space: nowrap; }
 .status svg { width: 16px; height: 16px; fill: var(--mui-palette-success-main, #2e7d32); }
 """
@@ -316,7 +316,7 @@ class AISettings(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={
-                "padding": "10px 12px",
+                "padding": "8px 12px",
                 "align-items": "center",
                 "flex-wrap": "wrap",
                 "gap": "12px",
@@ -713,7 +713,7 @@ class AISettings(Viewer):
             sizing_mode="stretch_width",
             styles={
                 "align-items": "flex-start",
-                "padding": "20px 20px 12px 20px",
+                "padding": "24px 24px 12px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
@@ -765,8 +765,8 @@ class AISettings(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={
-                "gap": "14px",
-                "padding": "4px 20px 20px 20px",
+                "gap": "12px",
+                "padding": "4px 24px 24px 24px",
                 "overflow-y": "auto",
                 "flex": "1 1 auto",
                 "min-height": "0",
@@ -783,7 +783,7 @@ class AISettings(Viewer):
             styles={
                 "gap": "8px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "padding": "16px 20px",
+                "padding": "16px 24px",
                 "box-sizing": "border-box",
                 "flex": "0 0 auto",
             },
