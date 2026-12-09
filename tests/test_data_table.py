@@ -13,7 +13,26 @@ from panel_flowdash.ui.data_table import KINDS, DataTable
 
 @pytest.fixture
 def table():
-    table = DataTable([{"id": "a", "name": "A"}], columns=[{"key": "name", "label": "Name"}])
+    table = DataTable(
+        [
+            {
+                "id": "a",
+                "name": "A",
+                "on": True,
+                "menu": [
+                    {"label": "Open", "action": "open"},
+                    {"label": "Delete", "action": "delete", "disabled": True},
+                ],
+            },
+            {"id": 3, "name": "C", "on": {"value": False, "disabled": True}, "menu": []},
+        ],
+        columns=[
+            {"key": "name", "label": "Name"},
+            {"key": "on", "label": "On", "kind": "switch"},
+            {"key": "menu", "label": "", "kind": "actions"},
+        ],
+        clickable=True,
+    )
     events = []
     table.on_action(lambda row, action: events.append(("action", row, action)))
     table.on_click(lambda row: events.append(("click", row)))
@@ -36,6 +55,44 @@ def test_unknown_messages_are_ignored(table):
 
     table._handle_msg({"type": "drag", "row": "a"})
     table._handle_msg("open")
+
+    assert events == []
+
+
+@pytest.mark.parametrize(
+    "msg",
+    [
+        {"type": "action", "row": "3", "action": "open"},
+        {"type": "action", "row": "a", "action": "remove"},
+        {"type": "action", "row": "a", "action": "delete"},
+        {"type": "edit", "row": "3", "key": "on", "value": True},
+        {"type": "edit", "row": "a", "key": "name", "value": "B"},
+        {"type": "edit", "row": "a", "key": "on", "value": "yes"},
+        {"type": "click", "row": "missing"},
+    ],
+    ids=[
+        "action-not-offered",
+        "unknown-action",
+        "disabled-action",
+        "disabled-switch",
+        "not-editable-column",
+        "not-a-bool",
+        "unknown-row",
+    ],
+)
+def test_a_message_for_a_cell_the_row_does_not_offer_is_ignored(table, msg):
+    table, events = table
+
+    table._handle_msg(msg)
+
+    assert events == []
+
+
+def test_a_click_on_a_table_that_is_not_clickable_is_ignored(table):
+    table, events = table
+    table.clickable = False
+
+    table._handle_msg({"type": "click", "row": "a"})
 
     assert events == []
 
