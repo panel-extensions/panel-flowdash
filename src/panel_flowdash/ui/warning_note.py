@@ -39,14 +39,14 @@ class WarningNote(JSComponent):
 .note {{
   align-items: center; background: transparent; border: none; border-radius: 4px;
   box-sizing: border-box; color: var(--mui-palette-text-secondary, rgba(0, 0, 0, 0.6)); cursor: pointer;
-  display: inline-flex; font: inherit; font-size: 13px; gap: 4px; line-height: 1;
-  margin: 0; min-height: 24px; min-width: 24px; padding: 0 3px;
+  display: inline-flex; font: inherit; font-size: var(--fd-text-md, 0.8125rem); gap: 4px; line-height: 1;
+  margin: 0; min-height: 24px; min-width: 24px; padding: 0 var(--fd-space-1, 2px);
 }}
 .note:hover {{ background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)); }}
 .note:focus {{ outline: none; }}
 .note:focus-visible {{ outline: 2px solid var(--mui-palette-warning-main, #ed6c02); outline-offset: 0; }}
 .mi {{
-  color: var(--mui-palette-warning-main, #ed6c02); flex: none; font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 18px;
+  color: var(--mui-palette-warning-main, #ed6c02); flex: none; font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 1.25rem;
   line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;
   -webkit-font-smoothing: antialiased; font-feature-settings: 'liga';
 }}
@@ -60,7 +60,7 @@ class WarningNote(JSComponent):
 .detail {{
   background: rgba(97, 97, 97, 0.94); border: none; border-radius: 4px; color: #fff;
   font-family: var(--mui-typography-fontFamily, Roboto, Helvetica, Arial, sans-serif);
-  font-size: 12px; inset: auto; line-height: 1.4; margin: 0; max-width: 300px;
+  font-size: var(--fd-text-sm, 0.75rem); inset: auto; line-height: 1.4; margin: 0; max-width: 300px;
   padding: 4px 8px; position: fixed;
 }}
 """

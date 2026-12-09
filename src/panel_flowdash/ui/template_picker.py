@@ -37,7 +37,7 @@ _PREVIEW_CSS = (
     _CARD_CSS
     + """
 .thumb { border-radius: 8px; border: 1px solid var(--mui-palette-divider); height: 168px; }
-.caption { margin-top: 8px; font-size: 13px; line-height: 18px; color: var(--mui-palette-text-secondary); }
+.caption { margin-top: 8px; font-size: var(--fd-text-md, 0.8125rem); line-height: 18px; color: var(--mui-palette-text-secondary); }
 """
 )
 

@@ -1,5 +1,7 @@
 """UI tests that the Report view scrolls below its controls, its contents list in view beside it."""
 
+import re
+
 import pytest
 from panel.tests.util import wait_until
 
@@ -112,3 +114,17 @@ def test_scrolling_the_report_keeps_its_contents_in_view(page):
     wait_until(lambda: _in_view(page, heading), page)
     expect(_active(page)).to_have_text("Section 7")
     assert page.evaluate("() => document.scrollingElement.scrollTop") == 0
+
+
+def test_the_marked_contents_item_has_a_bar_and_lines_up_with_the_rest(page):
+    serve_long_report(page)
+    expect(_active(page)).to_have_text("Section 1")
+    items = _contents(page).locator(".fd-contents-item")
+    active = _active(page)
+    other = items.filter(has_text=re.compile(r"^Section 2$"))
+    shadow = active.evaluate("el => getComputedStyle(el).boxShadow")
+    assert "inset" in shadow and "3px 0px 0px" in shadow
+    assert other.evaluate("el => getComputedStyle(el).boxShadow") == "none"
+    # The bar is drawn over the padding, so the marked label doesn't shift right.
+    text_x = "el => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft)"
+    assert active.evaluate(text_x) == other.evaluate(text_x)

@@ -12,6 +12,7 @@ import panel_material_ui as pmui
 
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import is_plain, object_label, safe_frame
 
 if t.TYPE_CHECKING:
@@ -47,7 +48,7 @@ table {
 th, td {
   border: none;
   border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  padding: 6px 10px;
+  padding: var(--fd-space-3, 8px) var(--fd-space-4, 12px);
   text-align: left;
   white-space: nowrap;
 }
@@ -183,7 +184,7 @@ def facts(rows: list[tuple[str, str | None]]) -> pn.Column:
                     label, variant="body2", width=110, margin=0, sx={"color": "text.secondary"}
                 ),
                 text_typography(text, variant="body2", margin=0, sizing_mode="stretch_width"),
-                margin=(0, 0, 6, 0),
+                margin=m(b=3),
                 sizing_mode="stretch_width",
             )
             for label, text in rows
@@ -276,7 +277,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
             f"{escape_markdown(column)} <span style='opacity: 0.7'>"
             f"{escape_markdown(short_dtype(frame[column]))}</span>",
             variant="caption",
-            margin=(0, 6, 6, 0),
+            margin=m(r=2, b=2),
             sx=_CHIP_SX,
         )
         for column in list(frame.columns)[:MAX_COLUMN_CHIPS]
@@ -287,7 +288,7 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
             pmui.Typography(
                 f"+{hidden} more",
                 variant="caption",
-                margin=(0, 6, 6, 0),
+                margin=m(r=2, b=2),
                 sx={**_CHIP_SX, "bgcolor": "transparent"},
             )
         )

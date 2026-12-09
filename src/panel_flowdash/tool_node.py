@@ -945,7 +945,8 @@ _CSS = """
 .fd-tool-caption { color: var(--mui-palette-text-secondary, #666); font-size: 0.75rem; }
 .fd-tool-caption .fd-tool-mark { color: var(--fd-tool); }
 .fd-tool-stale {
-  align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 10px; border-radius: 6px;
+  align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: var(--fd-space-2, 4px) var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px);
   background: color-mix(in srgb, var(--mui-palette-warning-main, #ed6c02) 12%, transparent);
   color: var(--mui-palette-warning-dark, #b45309); font-size: 0.875rem;
 }
@@ -953,7 +954,7 @@ _CSS = """
 .fd-tool-note.fd-tool-error { color: var(--mui-palette-error-main, #d32f2f); }
 .fd-tool-log { margin: 4px 0 0; padding: 0; list-style: none; font-size: 0.75rem;
   color: var(--mui-palette-text-secondary, #666); }
-.fd-tool-log li { padding: 1px 0; }
+.fd-tool-log li { padding: var(--fd-space-1, 2px) 0; }
 .fd-tool-log .fd-denied { color: var(--mui-palette-error-main, #d32f2f); }
 """
 

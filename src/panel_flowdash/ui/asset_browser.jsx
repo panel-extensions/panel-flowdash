@@ -32,7 +32,7 @@ function rootSx(thumbHeight) {
       width: "100%",
       fontFamily: theme.typography.fontFamily,
       color: p.text.primary,
-      "& .mi": {...ICON_FONT, fontSize: 18, display: "inline-block"},
+      "& .mi": {...ICON_FONT, fontSize: "1.25rem", display: "inline-block"},
       "& .fd-browse-grid": {display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(260px, 1fr))", gap: "16px", alignItems: "start"},
       // The rows drop their secondary columns when the list itself is narrow.
       "& .fd-browse-list": {display: "flex", flexDirection: "column", gap: "8px", containerType: "inline-size"},
@@ -49,31 +49,31 @@ function rootSx(thumbHeight) {
         borderBottom: `1px solid ${p.divider}`, background: p.action.hover,
       },
       "& .thumb .inner": {position: "absolute", inset: "38px 10px 10px"},
-      "& .thumb .tile": {position: "absolute", boxSizing: "border-box", padding: "3px"},
+      "& .thumb .tile": {position: "absolute", boxSizing: "border-box", padding: "4px"},
       "& .thumb .tile > div": {
         width: "100%", height: "100%", boxSizing: "border-box", display: "flex", alignItems: "center",
         justifyContent: "center", background: p.background.paper, border: `1px solid ${p.divider}`,
-        borderRadius: "6px", color: p.text.secondary, overflow: "hidden",
+        borderRadius: "var(--fd-radius-sm, 4px)", color: p.text.secondary, overflow: "hidden",
       },
       "& .thumb .tile.control > div": {background: p.action.selected, borderColor: "transparent"},
       "& .thumb.empty": {
         display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-        gap: "6px", fontSize: 12, color: p.text.secondary,
+        gap: "8px", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary,
       },
-      "& .thumb.empty .mi": {fontSize: 28},
+      "& .thumb.empty .mi": {fontSize: "1.75rem"},
       "& .thumb .badge": {
         position: "absolute", top: 8, left: 8, zIndex: 1, display: "inline-flex", alignItems: "center",
-        gap: "4px", height: 22, padding: "0 8px", borderRadius: 11, fontSize: 12,
+        gap: "4px", height: 22, padding: "0 8px", borderRadius: "var(--fd-radius-full, 999px)", fontSize: "var(--fd-text-sm, 0.75rem)",
         background: p.background.paper, border: `1px solid ${p.divider}`, color: p.text.secondary,
       },
-      "& .thumb .badge .mi": {fontSize: 14},
+      "& .thumb .badge .mi": {fontSize: "0.875rem"},
       "& .thumb.page, & .thumb.chat": {display: "flex", justifyContent: "center"},
       "& .thumb.page .sheet": {
-        boxSizing: "border-box", width: "72%", marginTop: "34px", padding: "12px 14px",
+        boxSizing: "border-box", width: "72%", marginTop: "32px", padding: "12px",
         background: p.background.paper, border: `1px solid ${p.divider}`, borderBottom: "none",
-        borderRadius: "4px 4px 0 0", display: "flex", flexDirection: "column", gap: "6px", overflow: "hidden",
+        borderRadius: "4px 4px 0 0", display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden",
       },
-      "& .sheet .ptitle": {fontSize: 11, fontWeight: 500, ...ellipsis},
+      "& .sheet .ptitle": {fontSize: "var(--fd-text-xs, 0.6875rem)", fontWeight: 500, ...ellipsis},
       "& .sheet .ph": {height: 6, width: "45%", borderRadius: 3, background: p.text.secondary, opacity: 0.5},
       "& .sheet .pl": {height: 4, borderRadius: 2, background: p.divider},
       "& .sheet .pl.short": {width: "70%"},
@@ -81,44 +81,44 @@ function rootSx(thumbHeight) {
         flex: "none", height: 34, border: `1px solid ${p.divider}`, borderRadius: "4px",
         display: "grid", placeItems: "center", color: p.primary.main,
       },
-      "& .sheet .pempty": {fontSize: 11, color: p.text.secondary},
-      "& .thumb.chat": {flexDirection: "column", alignItems: "stretch", gap: "8px", padding: "36px 14px 0"},
+      "& .sheet .pempty": {fontSize: "var(--fd-text-xs, 0.6875rem)", color: p.text.secondary},
+      "& .thumb.chat": {flexDirection: "column", alignItems: "stretch", gap: "8px", padding: "32px 12px 0"},
       "& .thumb.chat .bubble": {
-        alignSelf: "flex-end", maxWidth: "85%", padding: "4px 10px", borderRadius: "12px", fontSize: 11,
+        alignSelf: "flex-end", maxWidth: "85%", padding: "4px 8px", borderRadius: "12px", fontSize: "var(--fd-text-xs, 0.6875rem)",
         ...ellipsis, background: p.action.selected, color: p.text.primary,
       },
       "& .thumb.chat .answer": {
-        flex: 1, border: `1px solid ${p.divider}`, borderBottom: "none", borderRadius: "6px 6px 0 0",
+        flex: 1, border: `1px solid ${p.divider}`, borderBottom: "none", borderRadius: "var(--fd-radius-sm, 4px) var(--fd-radius-sm, 4px) 0 0",
         background: p.background.paper, display: "grid", placeItems: "center", alignContent: "center",
-        gap: "4px", padding: "0 10px", color: p.primary.main, fontSize: 11,
+        gap: "4px", padding: "0 8px", color: p.primary.main, fontSize: "var(--fd-text-xs, 0.6875rem)",
       },
-      "& .thumb.chat .answer .mi": {fontSize: 28},
+      "& .thumb.chat .answer .mi": {fontSize: "1.75rem"},
       "& .thumb.chat .answer .snippet": {
         color: p.text.secondary, textAlign: "center", display: "-webkit-box", WebkitLineClamp: 2,
         WebkitBoxOrient: "vertical", overflow: "hidden",
       },
       "& .thumb.chat .answer.none": {color: p.text.secondary},
-      "& .body": {padding: "12px 48px 14px 16px", minWidth: 0},
-      "& .title": {fontSize: 15, fontWeight: 500, lineHeight: "22px", ...ellipsis},
-      "& .meta": {fontSize: 12, lineHeight: "18px", color: p.text.secondary, ...ellipsis},
-      "& .chips": {display: "flex", flexWrap: "wrap", gap: "6px", marginTop: "8px", minHeight: 22},
+      "& .body": {padding: "12px 48px 12px 16px", minWidth: 0},
+      "& .title": {fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ellipsis},
+      "& .meta": {fontSize: "var(--fd-text-sm, 0.75rem)", lineHeight: "18px", color: p.text.secondary, ...ellipsis},
+      "& .chips": {display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "8px", minHeight: 22},
       "& .chip": {
         display: "inline-flex", alignItems: "center", gap: "4px", height: 22, padding: "0 8px",
-        borderRadius: 11, fontSize: 12, background: p.action.selected, color: p.text.primary,
+        borderRadius: "var(--fd-radius-full, 999px)", fontSize: "var(--fd-text-sm, 0.75rem)", background: p.action.selected, color: p.text.primary,
       },
-      "& .chip .mi": {fontSize: 14},
+      "& .chip .mi": {fontSize: "0.875rem"},
       "& .avatar": {
         display: "inline-grid", placeItems: "center", flex: "none", width: 22, height: 22,
-        borderRadius: "50%", fontSize: 10, fontWeight: 600, background: p.action.selected, color: p.text.secondary,
+        borderRadius: "50%", fontSize: "var(--fd-text-xs, 0.6875rem)", fontWeight: 600, background: p.action.selected, color: p.text.secondary,
       },
       "& .card.row": {
         display: "grid", gridTemplateColumns: LIST_COLUMNS, alignItems: "center", gap: "12px",
-        padding: "12px 56px 12px 16px", fontSize: 13,
+        padding: "12px 48px 12px 16px", fontSize: "var(--fd-text-md, 0.8125rem)",
       },
-      "& .card.row.head": {cursor: "default", py: "10px", fontSize: 12, fontWeight: 500, color: p.text.secondary},
+      "& .card.row.head": {cursor: "default", py: 1, fontSize: "var(--fd-text-sm, 0.75rem)", fontWeight: 500, color: p.text.secondary},
       "& .card.row > div": {minWidth: 0, ...ellipsis},
       "& .card.row .kind-icon": {color: p.primary.main, display: "flex"},
-      "& .card.row .name": {fontSize: 14, fontWeight: 500},
+      "& .card.row .name": {fontSize: "var(--fd-text-lg, 0.875rem)", fontWeight: 500},
       "& .card.row .muted, & .card.row .who": {color: p.text.secondary},
       "& .card.row .who": {display: "flex", alignItems: "center", gap: "8px"},
       "& .flowdash-card-menu": {position: "absolute", right: 6},
@@ -401,7 +401,7 @@ export function render({model}) {
               key={chip.key}
               className={`flowdash-browse-kind flowdash-browse-kind-${chip.key}`}
               label={`${chip.label} ${chip.count}`}
-              icon={<MIcon sx={{fontSize: 18}}>check</MIcon>}
+              icon={<MIcon sx={{fontSize: "1rem"}}>check</MIcon>}
               size="small"
               variant={selected ? "filled" : "outlined"}
               aria-pressed={selected}
@@ -481,7 +481,7 @@ export function render({model}) {
                       onClick={(event) => { event.stopPropagation(); setActive(index); setMenu({item, anchor: event.currentTarget}) }}
                       sx={{color: "text.secondary"}}
                     >
-                      <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
+                      <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
                     </IconButton>
                   </span>
                 ) : null}

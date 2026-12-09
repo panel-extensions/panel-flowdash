@@ -21,6 +21,7 @@ import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
     from panel_flowdash.agent.exploration import Answer, ExplorationOps
@@ -86,7 +87,7 @@ class _ChatDialog(Viewer):
             "",
             variant="body2",
             visible=False,
-            margin=(8, 10, 0, 10),
+            margin=m(3, 4, 0, 4),
             css_classes=["fd-chat-status"],
         )
         self.cancel = pmui.Button(label="Cancel", variant="text")
@@ -264,17 +265,17 @@ class MakeDashboardDialog(_ChatDialog):
             options={"Dashboard": DASHBOARD_KIND, "Report": REPORT_KIND},
             value=DASHBOARD_KIND,
             size="small",
-            margin=(0, 10, 8, 10),
+            margin=m(0, 4, 3, 4),
             css_classes=["fd-make-kind"],
         )
         self.picked = pmui.CheckBoxGroup(
-            options={}, value=[], inline=False, margin=(0, 10), css_classes=["fd-make-answers"]
+            options={}, value=[], inline=False, margin=m(0, 4), css_classes=["fd-make-answers"]
         )
         self.empty = pmui.Typography(
             "This chat has no answers to make a dashboard from yet.",
             variant="body2",
             visible=False,
-            margin=(0, 10),
+            margin=m(0, 4),
         )
         self._answers: dict[str, Answer] = {}
         super().__init__(

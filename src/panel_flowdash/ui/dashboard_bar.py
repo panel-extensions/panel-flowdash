@@ -187,7 +187,7 @@ def icon_only_below(width: int, disabled_tooltip: str | None = None) -> str:
   .MuiButton-root, .MuiToggleButton-root {{ font-size: 0 !important; min-width: 0 !important; }}
   .MuiButton-startIcon {{ margin: 0 !important; }}
   .MuiButton-root .material-icons, .MuiToggleButton-root .material-icons {{
-    font-size: 20px !important;
+    font-size: 1.25rem !important;
     height: {LABEL_LINE_HEIGHT} !important;
     line-height: {LABEL_LINE_HEIGHT} !important;
   }}
@@ -236,7 +236,7 @@ _TOGGLE_SX = {
     "& .MuiToggleButton-root": {"textTransform": "none", "px": 1.5, "py": "6px"},
     # Icon-only segments need less padding, which leaves the title room beside the Explore segment.
     f"@container {BAR_CONTAINER} (max-width: {BREAKPOINTS['md'] - 0.05}px)": {
-        "& .MuiToggleButton-root": {"px": 0.75}
+        "& .MuiToggleButton-root": {"px": 1}
     },
 }
 
@@ -253,12 +253,12 @@ def _ask_sx(compact_below: int) -> dict:
         "lineHeight": 1.75,
         "px": 1.5,
         "py": "6px",
-        "gap": "6px",
+        "gap": "8px",
         "whiteSpace": "nowrap",
         # As narrow as a toggle group's icon-only segments once its label is hidden.
         f"@container {BAR_CONTAINER} (max-width: {compact_below - 0.05}px)": {
             "gap": 0,
-            "px": 0.75,
+            "px": 1,
         },
     }
 
@@ -276,7 +276,7 @@ _DIRTY_DOT_SX = {
         "height": "8px",
         "borderRadius": "50%",
         "bgcolor": "warning.main",
-        "mr": "6px",
+        "mr": 1,
     },
 }
 
@@ -740,8 +740,8 @@ class DashboardBar(Viewer):
             ),
             css_classes=["fd-dashboard-bar"],
             styles={
-                "padding": "6px 16px",
-                "gap": "6px 16px",
+                "padding": "8px 16px",
+                "gap": "8px 16px",
                 "background": "var(--mui-palette-background-paper)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
                 # Its own row is the top bar its items adapt to, as the header is otherwise.

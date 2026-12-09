@@ -51,6 +51,7 @@ from panel_flowdash.spec_settings import (
     unrepresented_paths,
 )
 from panel_flowdash.ui.code_field import ACE_THEME_CSS
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -91,7 +92,7 @@ _RADIO_SX = {
     "& .MuiToggleButton-root, & .MuiButton-root": {
         "textTransform": "none",
         "whiteSpace": "nowrap",
-        "px": 0.75,
+        "px": 1,
         "minWidth": 0,
     },
 }
@@ -120,11 +121,13 @@ _EDITOR_CSS = """
 
 _UNSHOWN_CSS = """
 :host { min-width: 0; }
-.fd-spec-path { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px;
-  line-height: 20px; color: var(--mui-palette-text-primary); }
+.fd-spec-path { display: flex; align-items: baseline; gap: 8px; min-width: 0;
+  font-size: var(--fd-text-md, 0.8125rem); line-height: var(--fd-text-md-line, 20px); color: var(--mui-palette-text-primary); }
 .fd-spec-path code { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fd-spec-path span { color: var(--mui-palette-text-secondary); font-size: 12px; white-space: nowrap; }
+  font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-spec-path span {
+  color: var(--mui-palette-text-secondary); font-size: var(--fd-text-sm, 0.75rem); white-space: nowrap;
+}
 """
 
 
@@ -242,7 +245,7 @@ class SpecEditor(CompositeWidget):
         self.mode_toggle.link(self, value="mode", bidirectional=True)
         # The paths the form cannot show, each with a link to its lines in the text.
         self.unshown = pn.Column(
-            margin=(10, 0, 0, 0),
+            margin=m(t=4),
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-spec-unshown"],
@@ -273,7 +276,7 @@ class SpecEditor(CompositeWidget):
         self._notes = pmui.Typography(
             variant="caption",
             sx=_CAPTION_SX,
-            margin=(6, 0, 0, 0),
+            margin=m(t=3),
             visible=False,
             css_classes=["fd-spec-notes"],
         )
@@ -281,7 +284,7 @@ class SpecEditor(CompositeWidget):
             self._label,
             pn.layout.HSpacer(),
             self.mode_toggle,
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             align="center",
         )
@@ -405,7 +408,7 @@ class SpecEditor(CompositeWidget):
             align="center",
             css_classes=["fd-spec-label"],
         )
-        return pn.Row(label, control, margin=(3, 0), sizing_mode="stretch_width", align="center")
+        return pn.Row(label, control, margin=m(2, 0), sizing_mode="stretch_width", align="center")
 
     def _rebuild_form(self, *_events):
         groups: dict[str | None, list] = {}
@@ -424,7 +427,7 @@ class SpecEditor(CompositeWidget):
                         group,
                         variant="caption",
                         sx=_GROUP_SX,
-                        margin=(10 if objects else 2, 0, 2, 0),
+                        margin=m(t=4 if objects else 1, b=1),
                         css_classes=["fd-spec-group"],
                     )
                 )
@@ -654,7 +657,7 @@ class SpecEditor(CompositeWidget):
                 pn.Row(
                     label,
                     link,
-                    margin=(1, 0),
+                    margin=m(1, 0),
                     sizing_mode="stretch_width",
                     align="center",
                     css_classes=["fd-spec-unshown-row"],

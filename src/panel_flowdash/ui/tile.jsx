@@ -31,7 +31,7 @@ const NOTE_SX = {
     position: "absolute", width: "1px", height: "1px", padding: 0, overflow: "hidden",
     clip: "rect(0 0 0 0)", whiteSpace: "nowrap",
   },
-  "& .MuiChip-icon": {fontSize: 18, color: "text.secondary", m: 0},
+  "& .MuiChip-icon": {fontSize: "1.25rem", color: "text.secondary", m: 0},
 }
 
 // As panel-material-ui's description tooltips, so tabbing past an action does not open one.
@@ -61,7 +61,7 @@ function statusSx(color) {
     flex: "none",
     fontSize: "0.75rem",
     fontWeight: 500,
-    gap: "6px",
+    gap: "8px",
     lineHeight: "20px",
     px: 1,
     whiteSpace: "nowrap",
@@ -89,14 +89,14 @@ function fill(view) {
 }
 
 const COUNT_SX = {
-  "& .MuiBadge-badge": {fontSize: 10, height: 14, minWidth: 14, px: "3px", top: 2, right: 2},
+  "& .MuiBadge-badge": {fontSize: "var(--fd-text-xs, 0.6875rem)", height: 14, minWidth: 14, px: "2px", top: 2, right: 2},
 }
 
 function Note({note, warning, send}) {
   if (note.kind === "warning") {
     return warning
   }
-  const icon = <MIcon sx={note.count ? {fontSize: 18} : undefined}>{note.icon}</MIcon>
+  const icon = <MIcon sx={note.count ? {fontSize: "1.25rem"} : undefined}>{note.icon}</MIcon>
   const chip = (
     <Chip
       className={(note.classes || []).join(" ")}
@@ -125,7 +125,7 @@ function MoreMenu({items, label, onAction}) {
           sx={ACTION_SX}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
+          <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
         </IconButton>
       </Tip>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
@@ -134,7 +134,7 @@ function MoreMenu({items, label, onAction}) {
             key={index}
             onClick={() => { setAnchor(null); onAction(item.action) }}
           >
-            {item.icon && <ListItemIcon><MIcon sx={{fontSize: 20}}>{item.icon}</MIcon></ListItemIcon>}
+            {item.icon && <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon>}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         ))}
@@ -211,7 +211,7 @@ export function render({model, view}) {
               sx={ACTION_SX}
               onClick={() => send({type: "inspect"})}
             >
-              <MIcon sx={{fontSize: 20}}>data_object</MIcon>
+              <MIcon sx={{fontSize: "1.25rem"}}>data_object</MIcon>
             </IconButton>
           </Tip>
         )}
@@ -222,7 +222,7 @@ export function render({model, view}) {
             sx={ACTION_SX}
             onClick={() => send({type: "expand"})}
           >
-            <MIcon sx={{fontSize: 20}}>open_in_full</MIcon>
+            <MIcon sx={{fontSize: "1.25rem"}}>open_in_full</MIcon>
           </IconButton>
         </Tip>
         {menu.length > 0 && (

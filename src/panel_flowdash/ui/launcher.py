@@ -29,7 +29,7 @@ from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.settings_dialog import entries_from_permission
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, page_column
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, WIDTH, below, m, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -60,7 +60,7 @@ _ICON_CSS = """
   font-family: 'Material Icons';
   font-weight: normal;
   font-style: normal;
-  font-size: 18px;
+  font-size: 1.25rem;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
@@ -88,7 +88,7 @@ _CARD_CSS = (
   border-radius: 4px 4px 0 0;
 }}
 .thumb .inner {{ position: absolute; inset: 10px; }}
-.thumb .tile {{ position: absolute; box-sizing: border-box; padding: 3px; }}
+.thumb .tile {{ position: absolute; box-sizing: border-box; padding: {px(2)}; }}
 .thumb .tile.control > div {{ background: var(--mui-palette-action-selected); border-color: transparent; }}
 .thumb .tile > div {{
   width: 100%;
@@ -99,7 +99,7 @@ _CARD_CSS = (
   justify-content: center;
   background: var(--mui-palette-background-paper);
   border: 1px solid var(--mui-palette-divider);
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
   color: var(--mui-palette-text-secondary);
   overflow: hidden;
 }}
@@ -108,16 +108,16 @@ _CARD_CSS = (
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: {px(3)};
+  font-size: var(--fd-text-sm, 0.75rem);
   color: var(--mui-palette-text-secondary);
 }}
-.thumb.empty .mi {{ font-size: 28px; }}
+.thumb.empty .mi {{ font-size: 1.75rem; }}
 """
 )
 
 _LAYOUT_CSS = f"""
-:host {{ padding-top: 24px; padding-bottom: 64px; }}
+:host {{ padding-top: {px(6)}; padding-bottom: {px(8)}; }}
 /* Auto margins on a stretched flex item shrink it to its content. */
 :host {{ width: 100% !important; }}
 @media {below("sm")} {{
@@ -149,8 +149,8 @@ _ITEM_CSS = (
 .item {
   display: flex;
   align-items: center;
-  gap: 14px;
-  padding: 14px 16px;
+  gap: var(--fd-space-4, 12px);
+  padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px);
   cursor: pointer;
   color: var(--mui-palette-text-primary);
 }
@@ -158,7 +158,7 @@ _ITEM_CSS = (
   flex: none;
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: var(--fd-radius-md, 8px);
   display: grid;
   place-items: center;
   background: var(--mui-palette-action-selected);
@@ -166,14 +166,14 @@ _ITEM_CSS = (
 }
 .text { min-width: 0; }
 .name {
-  font-size: 14px;
+  font-size: var(--fd-text-lg, 0.875rem);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .caption {
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   color: var(--mui-palette-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -543,8 +543,8 @@ KIND_LABELS = {
 _PAGE_BLOCKS = 4
 
 _TEMPLATE_CSS = """
-.template .caption { margin: 0; padding: 4px 14px 14px; font-size: 12px; line-height: 17px; color: var(--mui-palette-text-secondary); }
-.template .name { padding: 12px 14px 0; font-size: 14px; font-weight: 500; }
+.template .caption { margin: 0; padding: var(--fd-space-2, 4px) var(--fd-space-5, 16px) var(--fd-space-5, 16px); font-size: var(--fd-text-sm, 0.75rem); line-height: 17px; color: var(--mui-palette-text-secondary); }
+.template .name { padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px) 0; font-size: var(--fd-text-lg, 0.875rem); font-weight: 500; }
 """
 
 
@@ -566,10 +566,10 @@ _EMPTY_CARD_CSS = (
     _ICON_CSS
     + """
 :host { display: block; width: 100%; height: 100%; }
-.step { padding: 18px 18px 4px; color: var(--mui-palette-text-primary); }
-.step .mi { font-size: 28px; color: var(--mui-palette-primary-main); }
-.step .name { margin-top: 10px; font-size: 16px; font-weight: 500; }
-.step .text { margin-top: 6px; font-size: 13px; line-height: 19px; color: var(--mui-palette-text-secondary); }
+.step { padding: var(--fd-space-5, 16px) var(--fd-space-5, 16px) var(--fd-space-2, 4px); color: var(--mui-palette-text-primary); }
+.step .mi { font-size: 1.75rem; color: var(--mui-palette-primary-main); }
+.step .name { margin-top: var(--fd-space-3, 8px); font-size: var(--fd-title-sm, 1rem); font-weight: 500; }
+.step .text { margin-top: var(--fd-space-2, 4px); font-size: var(--fd-text-md, 0.8125rem); line-height: 19px; color: var(--mui-palette-text-secondary); }
 """
 )
 
@@ -951,7 +951,7 @@ class Launcher(Viewer):
             pn.HSpacer(),
             aside,
             align="center",
-            margin=(40, 0, 12, 0),
+            margin=m(t=7, b=4),
             sizing_mode="stretch_width",
         )
 
@@ -1050,7 +1050,7 @@ class Launcher(Viewer):
                 label=button,
                 variant="contained" if primary else "outlined",
                 size="small",
-                margin=(8, 18, 18, 18),
+                margin=m(3, 5, 5),
                 on_click=lambda _event: action(),
             ),
             variant="outlined",
@@ -1136,7 +1136,10 @@ class Launcher(Viewer):
             *objects,
             margin=(16, 0, 8, 0),
             sizing_mode="stretch_width",
-            styles={"max-width": "880px", "margin": "0 auto"},
+            styles={
+                "max-width": f"var(--fd-width-reading, {WIDTH['reading']}px)",
+                "margin": "0 auto",
+            },
             # Auto margins on a stretched flex item shrink it to its content.
             stylesheets=[":host { width: 100% !important; }"],
             css_classes=["flowdash-launcher-empty"],

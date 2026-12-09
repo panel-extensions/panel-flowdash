@@ -15,6 +15,7 @@ import param
 
 from panel_flowdash.auth import Permission
 from panel_flowdash.ui.text import escape_markdown, text_typography
+from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -805,7 +806,7 @@ class SettingsDialog(param.Parameterized):
                 variant="body2",
                 sx={"color": "text.secondary"},
                 align="center",
-                margin=(0, 22),
+                margin=m(x=6),
             ),
         )
         self._people[:] = [owner, *(self._person_row(entry) for entry in self._entries)]

@@ -33,7 +33,7 @@ const CARET_SX = {
 }
 const TEXT_SX = {textTransform: "none", color: "text.secondary", whiteSpace: "nowrap"}
 // A text button showing its icon only, as tall as the labelled ones beside it.
-const ICON_ONLY_SX = {minWidth: "34px", px: 0.75, color: "text.secondary"}
+const ICON_ONLY_SX = {minWidth: "34px", px: 0.5, color: "text.secondary"}
 
 // The tabs as a segmented control: the picked one filled on a quiet track.
 const TABS_SX = {
@@ -42,7 +42,7 @@ const TABS_SX = {
   p: "2px",
   flex: "none",
   "& .MuiToggleButton-root": {
-    textTransform: "none", px: 1.5, py: 0.25, border: 0, borderRadius: "6px !important",
+    textTransform: "none", px: 1.5, py: 0.25, border: 0, borderRadius: "var(--fd-radius-sm, 4px) !important",
     color: "text.secondary",
   },
   "& .MuiToggleButton-root.Mui-selected": {bgcolor: "primary.main", color: "primary.contrastText"},
@@ -94,7 +94,7 @@ function MoreMenu({items, onAction}) {
           sx={ICON_ONLY_SX}
           onClick={(event) => setAnchor(event.currentTarget)}
         >
-          <MIcon sx={{fontSize: 20}}>more_vert</MIcon>
+          <MIcon sx={{fontSize: "1.25rem"}}>more_vert</MIcon>
         </Button>
       </Tip>
       <Menu anchorEl={anchor} open={Boolean(anchor)} onClose={() => setAnchor(null)}>
@@ -102,7 +102,7 @@ function MoreMenu({items, onAction}) {
           <Divider key={index} />
         ) : (
           <MenuItem key={index} onClick={() => { setAnchor(null); onAction(index) }}>
-            {item.icon && <ListItemIcon><MIcon sx={{fontSize: 20}}>{item.icon}</MIcon></ListItemIcon>}
+            {item.icon && <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon>}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         )))}
@@ -293,7 +293,7 @@ export function render({model, view}) {
           alt={TABS[kind][0]}
           sx={{bgcolor: "action.hover", color: "primary.main", width: 32, height: 32, mt: "2px", mr: "2px", flex: "none"}}
         >
-          <MIcon sx={{fontSize: 20}}>{TABS[kind][1]}</MIcon>
+          <MIcon sx={{fontSize: "1.25rem"}}>{TABS[kind][1]}</MIcon>
         </Avatar>
         <div className="answer-card-heading">
           <Typography className="answer-card-title" variant="subtitle1" sx={{fontWeight: 500, lineHeight: 1.3}}>
@@ -308,7 +308,7 @@ export function render({model, view}) {
               size="small"
               variant="text"
               startIcon={<MIcon>subdirectory_arrow_right</MIcon>}
-              sx={{textTransform: "none", justifyContent: "flex-start", py: 0, ml: "-6px", mt: "2px", alignSelf: "flex-start"}}
+              sx={{textTransform: "none", justifyContent: "flex-start", py: 0, ml: -0.5, mt: "2px", alignSelf: "flex-start"}}
               onClick={() => send({type: "builds_on"})}
             >
               {`Builds on ${buildsOn}`}
@@ -356,7 +356,7 @@ export function render({model, view}) {
                   sx={CARET_SX}
                   onClick={() => send({type: "menu"})}
                 >
-                  <MIcon sx={{fontSize: 20}}>arrow_drop_down</MIcon>
+                  <MIcon sx={{fontSize: "1.25rem"}}>arrow_drop_down</MIcon>
                 </Button>
               </Tip>
             )}
@@ -378,7 +378,7 @@ export function render({model, view}) {
           compact ? (
             <Tip title="Refine">
               <Button className="answer-card-refine" aria-label="Refine" size="small" variant="text" sx={ICON_ONLY_SX} onClick={() => send({type: "refine"})}>
-                <MIcon sx={{fontSize: 20}}>edit_note</MIcon>
+                <MIcon sx={{fontSize: "1.25rem"}}>edit_note</MIcon>
               </Button>
             </Tip>
           ) : (
@@ -391,12 +391,12 @@ export function render({model, view}) {
           <>
             <Tip title="Copy the data">
               <Button className="answer-card-copy answer-card-desktop" aria-label="Copy the data" size="small" variant="text" sx={ICON_ONLY_SX} onClick={copyData}>
-                <MIcon sx={{fontSize: 20}}>content_copy</MIcon>
+                <MIcon sx={{fontSize: "1.25rem"}}>content_copy</MIcon>
               </Button>
             </Tip>
             <Tip title="Download the data as CSV">
               <Button className="answer-card-download answer-card-desktop" aria-label="Download the data as CSV" size="small" variant="text" sx={ICON_ONLY_SX} onClick={() => send({type: "download"})}>
-                <MIcon sx={{fontSize: 20}}>download</MIcon>
+                <MIcon sx={{fontSize: "1.25rem"}}>download</MIcon>
               </Button>
             </Tip>
           </>

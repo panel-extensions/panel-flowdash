@@ -42,7 +42,7 @@ EMPTY_MESSAGE = "No components match"
 
 _PALETTE_SX = {
     "px": 0.5,
-    "& .MuiListItemButton-root": {"borderRadius": 1, "py": 0.5, "minHeight": 0, "gap": 1.25},
+    "& .MuiListItemButton-root": {"borderRadius": 1, "py": 0.5, "minHeight": 0, "gap": 1.5},
     "& .MuiListItemButton-root:hover .MuiListItemText-primary": {"textDecoration": "none"},
     "& .MuiListItemText-root": {"my": 0, "minWidth": 0},
     "& .MuiListItemText-primary": {"fontSize": "0.8125rem", "fontWeight": 500},
@@ -74,13 +74,13 @@ _PALETTE_SX = {
         "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.12)",
     },
     "& .MuiListItemIcon-root:has(.MuiIcon-colorAction)": {"bgcolor": "action.hover"},
-    "& .MuiListItemIcon-root .MuiIcon-root": {"fontSize": "1.125rem"},
+    "& .MuiListItemIcon-root .MuiIcon-root": {"fontSize": "1.25rem"},
     # The drag handle is drawn in CSS, so the item stays one MenuList entry
     # whose drag payload and click behave exactly as before.
     "& .MuiListItemButton-root[draggable='true']::after": {
         "content": '"drag_indicator"',
         "fontFamily": "'Material Icons'",
-        "fontSize": "1.125rem",
+        "fontSize": "1.25rem",
         "lineHeight": 1,
         "color": "text.disabled",
         "ml": "auto",
@@ -373,7 +373,7 @@ def palette_items(entries: Iterable[PaletteEntry], query: str = "") -> list[dict
 
 
 _SEARCH_SX = {
-    "& .MuiOutlinedInput-root": {"borderRadius": 2, "bgcolor": "action.hover", "pl": 1.25},
+    "& .MuiOutlinedInput-root": {"borderRadius": 2, "bgcolor": "action.hover", "pl": 1.5},
     "& .MuiOutlinedInput-notchedOutline": {"borderColor": "transparent"},
     # Adornments drawn in CSS, as TextInput has none: a search icon and the `/` key.
     "& .MuiOutlinedInput-root::before": {
@@ -385,11 +385,11 @@ _SEARCH_SX = {
     },
     "& .MuiOutlinedInput-root::after": {
         "content": '"/"',
-        "mr": 1.25,
-        "px": 0.75,
+        "mr": 1.5,
+        "px": 0.5,
         "fontSize": "0.75rem",
         "lineHeight": "16px",
-        "borderRadius": 0.5,
+        "borderRadius": 1,
         "border": 1,
         "borderColor": "divider",
         "color": "text.secondary",

@@ -25,8 +25,8 @@ INPUT_DATA_CSS = """
 .fd-inp-data {
   display: flex;
   align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
+  gap: var(--fd-space-2, 4px);
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 16px;
   color: var(--mui-palette-text-secondary, #666);
   white-space: nowrap;
@@ -36,7 +36,7 @@ INPUT_DATA_CSS = """
 .fd-inp-data .fd-mi {
   flex: none;
   font-family: "Material Icons";
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1;
   color: var(--mui-palette-text-disabled, #888);
   font-feature-settings: "liga";
@@ -48,7 +48,7 @@ INPUT_DATA_CSS = """
 }
 .fd-inp-data code {
   font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-inp-chips {
@@ -62,11 +62,11 @@ INPUT_DATA_CSS = """
   display: inline-flex;
   align-items: center;
   height: 20px;
-  padding: 0 7px;
-  border-radius: 10px;
+  padding: 0 var(--fd-space-3, 8px);
+  border-radius: var(--fd-radius-full, 999px);
   background: var(--mui-palette-action-selected, rgba(128, 128, 128, 0.14));
   color: var(--mui-palette-text-primary, inherit);
-  font-size: 11px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   line-height: 18px;
   font-weight: 500;
   white-space: nowrap;

@@ -191,7 +191,7 @@ _CRUMB_SX = {
     "textTransform": "none",
     "minWidth": 0,
     "px": 1,
-    "fontSize": "0.9375rem",
+    "fontSize": "var(--fd-text-lg, 0.875rem)",
     "fontWeight": 400,
     "color": "text.secondary",
     "whiteSpace": "nowrap",
@@ -213,7 +213,7 @@ _CURRENT_CRUMB_SX = {
 # its arrow itself rather than leaving it at the top of that box.
 _SWITCHER_SX = {
     **_CURRENT_CRUMB_SX,
-    "pr": "28px",
+    "pr": 4,
     "& .MuiButton-endIcon": {
         "position": "absolute",
         "right": "4px",

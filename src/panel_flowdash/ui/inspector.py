@@ -85,6 +85,7 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile_layout import tile_entry, update_tile
 from panel_flowdash.ui.tile_options import TileOptions
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import is_failure
 from panel_flowdash.value_text import held_table_names, is_plain, safe_frame, safe_str
 
@@ -139,7 +140,7 @@ _TABLE_CSS = f"""
   max-width: 100%;
   overflow-x: auto;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
 }}
 :host table.panel-df {{
   width: max-content;
@@ -149,12 +150,12 @@ _TABLE_CSS = f"""
   border-radius: 0;
   border-collapse: collapse;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 18px;
 }}
 :host table.panel-df th, :host table.panel-df td {{
   max-width: {_MAX_CELL_WIDTH}px;
-  padding: 3px 10px;
+  padding: var(--fd-space-2, 4px) var(--fd-space-3, 8px);
   overflow: hidden;
   border: none;
   text-align: left;
@@ -163,7 +164,7 @@ _TABLE_CSS = f"""
 }}
 :host table.panel-df thead th {{
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   font-weight: 600;
   letter-spacing: normal;
   text-transform: none;
@@ -190,17 +191,20 @@ _MARKDOWN_RE = re.compile(
 _MARKDOWN = markdown_renderer().enable("table")
 
 _MARKDOWN_CSS = """
-:host { font-size: 12px; line-height: 1.45; color: var(--mui-palette-text-secondary, inherit);
+:host { font-size: var(--fd-text-sm, 0.75rem); line-height: 1.45; color: var(--mui-palette-text-secondary, inherit);
   overflow-wrap: anywhere; }
 p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6 { margin: 0 0 4px; }
 :is(p, ul, ol, pre, table, h1, h2, h3, h4, h5, h6):last-child { margin-bottom: 0; }
-ul, ol { padding-left: 18px; }
-h1, h2, h3, h4, h5, h6 { font-size: 13px; font-weight: 600;
+ul, ol { padding-left: var(--fd-space-5, 16px); }
+h1, h2, h3, h4, h5, h6 { font-size: var(--fd-text-md, 0.8125rem); font-weight: 600;
   color: var(--mui-palette-text-primary, inherit); }
-code, pre { font-size: 11.5px; }
+code, pre { font-size: var(--fd-text-xs, 0.6875rem); }
 pre { white-space: pre-wrap; }
 table { border-collapse: collapse; }
-th, td { padding: 1px 8px 1px 0; text-align: left; }
+th, td {
+  padding: var(--fd-space-1, 2px) var(--fd-space-3, 8px) var(--fd-space-1, 2px) 0;
+  text-align: left;
+}
 """
 
 # A chart thumbnail as the node card draws it, as wide as the tab.
@@ -220,8 +224,8 @@ _CHART_CSS = (
   box-sizing: border-box;
   max-width: 480px;
   border: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
-  border-radius: 6px;
-  padding: 6px;
+  border-radius: var(--fd-radius-sm, 4px);
+  padding: var(--fd-space-3, 8px);
 }
 .fd-data-chart svg { display: block; width: 100%; height: auto; }
 """
@@ -233,7 +237,7 @@ _ICON_CSS = """
   height: 36px; border-radius: 8px;
   background: var(--mui-palette-primary-main, #0072b5);
   color: var(--mui-palette-primary-contrastText, #fff); }
-.fd-avatar span { font-family: "Material Icons"; font-size: 20px; line-height: 1;
+.fd-avatar span { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
   font-feature-settings: "liga"; }
 """
 
@@ -242,13 +246,13 @@ _HEADER_CSS = """
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 22px;
-  height: 22px;
+  width: 24px;
+  height: 24px;
   color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5));
 }
 .fd-insp-icon span {
   font-family: "Material Icons";
-  font-size: 20px;
+  font-size: 1.25rem;
   line-height: 1;
   font-feature-settings: "liga";
 }
@@ -274,9 +278,11 @@ _HEADER_CSS = """
   outline-offset: 2px;
 }
 .fd-status-text {
-  padding: 0 14px 8px 40px;
-  font-size: 12px;
-  line-height: 16px;
+  /* Under the title: the header's inset, the icon and the gap after it. */
+  padding: 0 var(--fd-space-5, 16px) var(--fd-space-3, 8px)
+    calc(var(--fd-space-5, 16px) + 24px + var(--fd-space-2, 4px));
+  font-size: var(--fd-text-sm, 0.75rem);
+  line-height: var(--fd-text-sm-line, 16px);
   color: var(--mui-palette-text-secondary, #666);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -370,10 +376,10 @@ _TABS_SX = {
         "textTransform": "none",
         "minWidth": 0,
         "minHeight": "36px",
-        "py": "6px",
+        "py": 0.5,
         # The text lines up with the content below, the indicator just outside it.
-        "px": "2px",
-        "mr": "14px",
+        "px": 0.5,
+        "mr": 1,
         "fontSize": "0.8125rem",
     },
 }
@@ -551,7 +557,7 @@ def _chart_preview(payload: t.Mapping) -> list[Viewable]:
     )
     if not caption:
         return [chart]
-    return [_caption(caption, margin=(0, 0, 6, 0), css_classes=["fd-data-summary"]), chart]
+    return [_caption(caption, margin=m(b=3), css_classes=["fd-data-summary"]), chart]
 
 
 def _count(count: t.Any, noun: str) -> str:
@@ -624,7 +630,7 @@ def _table_preview(value: t.Any) -> list[Viewable]:
         summary += f", first {len(head):,} shown"
     elif shown:
         summary += f", first {' and '.join(shown)} shown"
-    caption = _caption(summary, margin=(0, 0, 6, 0), css_classes=["fd-data-summary"])
+    caption = _caption(summary, margin=m(b=3), css_classes=["fd-data-summary"])
     if not len(head) and not cols:
         return [caption]
     head = _index_as_columns(_flat_columns(head))
@@ -651,7 +657,7 @@ def _table_preview(value: t.Any) -> list[Viewable]:
     )
     objects: list[Viewable] = [caption, table]
     if not rows:
-        objects.append(_caption("No rows.", margin=(6, 0, 0, 0)))
+        objects.append(_caption("No rows.", margin=m(t=3)))
     return objects
 
 
@@ -1220,7 +1226,7 @@ class Inspector(Viewer):
             margin=0,
             sx={
                 "fontFamily": '"Roboto Mono", ui-monospace, monospace',
-                "fontSize": "0.84375rem",
+                "fontSize": "var(--fd-text-md, 0.8125rem)",
                 "fontWeight": 500,
                 "lineHeight": "18px",
                 "overflow": "hidden",
@@ -1357,7 +1363,7 @@ class Inspector(Viewer):
                 "alignItems": "center",
                 "flexWrap": "nowrap",
                 "minHeight": "54px",
-                "pl": "14px",
+                "pl": 2,
                 "pr": "8px",
                 "gap": "4px",
             },
@@ -1610,7 +1616,7 @@ class Inspector(Viewer):
                 on_menu=partial(self._on_node_menu, instance_id),
             )
             self._set_status("unavailable", STATUS_TEXT["unavailable"])
-            return [header, _caption(placeholder.message, margin=(12, 14, 16, 14))]
+            return [header, _caption(placeholder.message, margin=m(4, 5, 5))]
         spec = editor._component_specs[item["component_id"]]
         graph = editor._dataflow_graph
         state, failures = graph.get_state(instance_id), graph.get_failures(instance_id)
@@ -1639,7 +1645,7 @@ class Inspector(Viewer):
             on_menu=partial(self._on_node_menu, instance_id),
             edit=edit,
         )
-        self._data_column = pn.Column(margin=(12, 14, 16, 14), sizing_mode="stretch_width")
+        self._data_column = pn.Column(margin=m(4, 5, 5), sizing_mode="stretch_width")
         self._inputs = None
         if spec.inputs:
             self._inputs = InputRows()
@@ -1702,7 +1708,7 @@ class Inspector(Viewer):
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
             self._history_column = pn.Column(
-                margin=(12, 14, 16, 14), sizing_mode="stretch_width", css_classes=["fd-history"]
+                margin=m(4, 5, 5), sizing_mode="stretch_width", css_classes=["fd-history"]
             )
             pages.append((HISTORY, self._history_column))
         self._tab_labels = [label for label, _ in pages]
@@ -1751,7 +1757,7 @@ class Inspector(Viewer):
 
         watcher = tabs.param.watch(on_tab, "active")
         self._releases.append(partial(tabs.param.unwatch, watcher))
-        provenance = pn.Row(margin=(0, 14, 8, 14), css_classes=["fd-inspector-provenance"])
+        provenance = pn.Row(margin=m(0, 5, 3), css_classes=["fd-inspector-provenance"])
 
         def show_provenance(*_events):
             if (owner := inspector()) is None or owner._node_tabs is not tabs:
@@ -1863,7 +1869,7 @@ class Inspector(Viewer):
         note = pn.Column(
             _caption(caption, margin=(0, 0, 8, 0)),
             move,
-            margin=(12, 14, 16, 14),
+            margin=m(4, 5, 5),
             sizing_mode="stretch_width",
             css_classes=["fd-spec-elsewhere"],
         )
@@ -1898,7 +1904,7 @@ class Inspector(Viewer):
         return pn.Column(
             self._config_form(instance_id, spec),
             *([self._inputs] if self._inputs is not None else []),
-            margin=(12, 14, 16, 14),
+            margin=m(4, 5, 5),
             sizing_mode="stretch_width",
         )
 
@@ -2450,7 +2456,7 @@ class Inspector(Viewer):
         for index, port in enumerate(ports):
             value = failed.get(port.name, getattr(state, port.name, None))
             objects += [
-                _port_heading(port, margin=(0 if index == 0 else 20, 0, 2, 0)),
+                _port_heading(port, margin=m(t=0 if index == 0 else 6, b=1)),
                 self._port_preview(value, instance, port.name),
             ]
         return objects
@@ -2489,9 +2495,7 @@ class Inspector(Viewer):
     def _tile_tab(self, instance_id: str, item: dict, spec: ComponentSpec) -> Viewable:
         """Return the tile's options, which follow the grid and the component's area."""
         self.tile_options = TileOptions(self.editor, instance_id, item, spec, style=_dense)
-        return pn.Column(
-            self.tile_options.layout, sizing_mode="stretch_width", margin=(12, 14, 16, 14)
-        )
+        return pn.Column(self.tile_options.layout, sizing_mode="stretch_width", margin=m(4, 5, 5))
 
     # ------------------------------------------------------------------
     # A selected connection
@@ -2547,7 +2551,7 @@ class Inspector(Viewer):
         steps = pn.Row(
             _heading("Transform steps"),
             pn.layout.HSpacer(),
-            _caption("Applied in order", margin=(18, 0, 0, 0)),
+            _caption("Applied in order", margin=m(t=5)),
             margin=0,
             sizing_mode="stretch_width",
         )

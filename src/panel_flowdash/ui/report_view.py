@@ -69,7 +69,7 @@ from panel_flowdash.ui.report_editing import (
 )
 from panel_flowdash.ui.states import render_in_turn, swap_in, view_loading
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, notice_sx, px
+from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, m, notice_sx, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.node_actions import Provenance
@@ -171,7 +171,7 @@ _BODY_CSS = f"""
   container-type: inline-size;
 }}
 @media {_PHONE} {{
-  :host {{ padding: 0 0 40px; }}
+  :host {{ padding: 0 0 {px(8)}; }}
 }}
 """
 
@@ -208,7 +208,7 @@ _CONTENTS_SIDE_CSS = f"""
 _PROSE_CSS = f"""
 :host {{
   font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: 16px;
+  font-size: 1rem;
   line-height: 1.7;
   letter-spacing: 0.15px;
   color: var(--mui-palette-text-primary, #212121);
@@ -218,7 +218,7 @@ _PROSE_CSS = f"""
 p {{ margin: 0 0 0.75em; }}
 a {{ color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); }}
 h1, h2, h3, h4, h5, h6 {{ font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }}
-code {{ font-family: "Roboto Mono", monospace; font-size: 0.9em; }}
+code {{ font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875rem); }}
 /* The primary text colour drawn towards the text colour, so the value keeps
    at least 4.5:1 against its tint in both themes. */
 .{VALUE_CLASS} {{
@@ -228,15 +228,15 @@ code {{ font-family: "Roboto Mono", monospace; font-size: 0.9em; }}
     var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)) 70%,
     var(--mui-palette-text-primary, #212121)
   );
-  border-radius: 3px;
-  padding: 1px 5px;
+  border-radius: var(--fd-radius-sm, 4px);
+  padding: 2px 4px;
   font-weight: 500;
   white-space: nowrap;
 }}
 /* A marker for a value the text cannot show: visible, but quieter than a value. */
 .fd-text-missing {{
   color: var(--mui-palette-text-secondary, #666);
-  font-size: 0.9em;
+  font-size: var(--fd-text-lg, 0.875rem);
   font-style: italic;
 }}
 """
@@ -244,12 +244,12 @@ code {{ font-family: "Roboto Mono", monospace; font-size: 0.9em; }}
 _META_CSS = """
 :host {
   font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
-  font-size: 13px;
+  font-size: var(--fd-text-md, 0.8125rem);
   color: var(--mui-palette-text-secondary, #666);
 }
-.fd-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.fd-report-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .fd-report-live {
-  display: inline-flex; align-items: center; gap: 6px; font-weight: 500;
+  display: inline-flex; align-items: center; gap: 8px; font-weight: 500;
   color: var(--mui-palette-success-main, #2e7d32);
 }
 .fd-report-live::before {
@@ -262,7 +262,7 @@ _ICON_CSS = """
 :host { flex: 0 0 auto; }
 .fd-report-icon {
   font-family: "Material Icons";
-  font-size: 22px;
+  font-size: 1.5rem;
   line-height: 24px;
   display: block;
 }
@@ -286,26 +286,27 @@ class ReportContents(JSComponent):
     _stylesheets: t.ClassVar[list[str]] = [
         """
     :host { font-family: var(--mui-typography-fontFamily, Roboto, sans-serif); }
-    .fd-contents-list { display: flex; flex-direction: column; font-size: 14px; }
+    .fd-contents-list { display: flex; flex-direction: column; font-size: var(--fd-text-lg, 0.875rem); }
     .fd-contents-label {
-      display: block; font-size: 12px; padding: 0 16px 8px;
+      display: block; font-size: var(--fd-text-sm, 0.75rem); padding: 0 16px 8px;
       color: var(--mui-palette-text-secondary, #666);
     }
     .fd-contents-item {
       display: flex; align-items: center; gap: 8px;
-      padding: 8px 16px 8px 13px; border-left: 3px solid transparent;
+      padding: 8px 16px;
       color: var(--mui-palette-text-secondary, #424242); text-decoration: none;
       line-height: 1.4;
     }
     .fd-contents-item:hover { background: var(--mui-palette-action-hover, rgba(0, 0, 0, 0.04)); }
     .fd-contents-item:focus-visible { outline: 2px solid var(--mui-palette-primary-main, #0072b5); }
     .fd-contents-list .fd-active {
-      border-left-color: var(--mui-palette-primary-main, #0072b5);
+      box-shadow: inset 3px 0 0 var(--mui-palette-primary-main, #0072b5);
       background: rgba(var(--mui-palette-primary-mainChannel, 0 114 181) / 0.1);
       color: var(--mui-palette-text-primary, #212121); font-weight: 500;
     }
     .fd-contents-badge {
-      font-size: 11px; font-weight: 400; border-radius: 10px; padding: 0 7px; white-space: nowrap;
+      font-size: var(--fd-text-xs, 0.6875rem); font-weight: 400; border-radius: var(--fd-radius-full, 999px);
+      padding: 0 8px; white-space: nowrap;
       color: var(--mui-palette-Alert-warningColor, #663c00);
       background: var(--mui-palette-Alert-warningStandardBg, #fff4e5);
       border: 1px solid rgba(var(--mui-palette-warning-mainChannel, 237 108 2) / 0.4);
@@ -313,14 +314,15 @@ class ReportContents(JSComponent):
     .fd-contents-chip .fd-contents-list {
       position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
       max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
-      background: var(--mui-palette-background-paper, #fff); border-radius: 4px; padding: 4px 0;
+      background: var(--mui-palette-background-paper, #fff); border-radius: var(--fd-radius-sm, 4px);
+      padding: 4px 0;
       box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
     }
-    .fd-contents-chip .fd-contents-item { border-left: 0; padding: 10px 16px; }
+    .fd-contents-chip .fd-contents-item { box-shadow: none; padding: 12px 16px; }
     .fd-contents-chip .fd-contents-list[hidden] { display: none; }
     .fd-contents-chip > button {
-      height: 32px; padding: 0 12px; border-radius: 16px; white-space: nowrap; cursor: pointer;
-      font: 400 13px var(--mui-typography-fontFamily, Roboto, sans-serif);
+      height: 32px; padding: 0 12px; border-radius: var(--fd-radius-full, 999px); white-space: nowrap;
+      cursor: pointer; font: 400 var(--fd-text-md, 0.8125rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
       color: var(--mui-palette-text-primary, #212121); background: transparent;
       border: 1px solid var(--mui-palette-divider, #c4c4c4);
     }
@@ -445,7 +447,8 @@ _IN_PLACE_SX = {
 
 _NAME_CSS = """
 .fd-report-name {
-  font: 12px/20px "Roboto Mono", monospace; padding: 0 6px; border-radius: 4px; white-space: nowrap;
+  font: 12px/20px "Roboto Mono", monospace; padding: 0 8px; border-radius: var(--fd-radius-sm, 4px);
+  white-space: nowrap;
   color: var(--mui-palette-text-primary, #212121);
   background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08));
 }
@@ -508,7 +511,7 @@ class ReportView(Viewer):
             gap=_ROW_GAP,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"padding": "8px 24px 4px 22px"},
+            styles={"padding": "8px 24px 4px"},
             css_classes=["fd-report-controls"],
             stylesheets=[_CONTROLS_CSS],
         )
@@ -518,7 +521,11 @@ class ReportView(Viewer):
             variant="outlined",
             size="small",
             margin=0,
-            sx={"borderRadius": "16px", "textTransform": "none", "whiteSpace": "nowrap"},
+            sx={
+                "borderRadius": "var(--fd-radius-full, 999px)",
+                "textTransform": "none",
+                "whiteSpace": "nowrap",
+            },
             css_classes=["fd-report-filters-chip"],
         )
         self._filters_chip.on_click(self._toggle_filters)
@@ -603,7 +610,7 @@ class ReportView(Viewer):
         self._blocks = pn.Column(
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": "28px"},
+            styles={"gap": "24px"},
             stylesheets=[_FIT_CONTENT],
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
@@ -653,7 +660,7 @@ class ReportView(Viewer):
                 "px": {"xs": 2, "sm": 7},
                 "pt": {"xs": 2.5, "sm": 5.5},
                 "pb": {"xs": 4, "sm": 7},
-                "gap": "28px",
+                "gap": "24px",
                 "borderRadius": {"xs": 0, "sm": 1},
                 "border": {"xs": 0, "sm": 1},
                 "borderColor": {"sm": "divider"},
@@ -998,13 +1005,13 @@ class ReportView(Viewer):
     def _caption(self, text: str) -> Viewable:
         return text_typography(text, variant="body2", margin=0, sx={"color": "text.secondary"})
 
-    def _section(self, *objects: Viewable, gap: int = 14, styles=None, **params) -> pn.Column:
+    def _section(self, *objects: Viewable, step: int = 4, styles=None, **params) -> pn.Column:
         # Sections take the height of their content, not of a view that stretches.
         return pn.Column(
             *objects,
             margin=0,
             sizing_mode="stretch_width",
-            styles={"gap": f"{gap}px", **(styles or {})},
+            styles={"gap": px(step), **(styles or {})},
             stylesheets=[_FIT_CONTENT],
             **params,
         )
@@ -1130,7 +1137,7 @@ class ReportView(Viewer):
                 stylesheets=[_HOST_FITS_CONTENT],
             )
         else:
-            wrapper = self._section(*objects, gap=8, css_classes=classes)
+            wrapper = self._section(*objects, step=3, css_classes=classes)
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
         return wrapper
@@ -1345,10 +1352,10 @@ class ReportView(Viewer):
                 self._section(
                     self._heading(title, 1),
                     pn.FlexBox(*meta, align_items="center", gap="8px", margin=0),
-                    gap=4,
+                    step=2,
                 ),
                 *(nodes or [self._caption("The nodes this request made are no longer here.")]),
-                gap=12,
+                step=4,
                 css_classes=["fd-report-section", "fd-report-turn"],
             )
         ]
@@ -1399,7 +1406,7 @@ class ReportView(Viewer):
                 sx={"fontWeight": 500, "color": "inherit", "lineHeight": 1.4},
             ),
             text_typography(PENDING_NOTE, variant="body2", margin=0, sx={"color": "inherit"}),
-            gap=2,
+            step=1,
             styles={"flex": "1 1 220px", "min-width": "0"},
         )
         return pmui.Paper(
@@ -1705,7 +1712,7 @@ class ReportView(Viewer):
             flex_wrap="nowrap",
             align_items="center",
             gap="8px",
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             css_classes=["fd-report-block-header"],
         )
@@ -1723,7 +1730,7 @@ class ReportView(Viewer):
                     "bgcolor": "background.paper",
                     "width": "28px",
                     "height": "20px",
-                    "borderRadius": "10px",
+                    "borderRadius": "var(--fd-radius-full, 999px)",
                 },
                 css_classes=["fd-report-resize"],
                 stylesheets=[_HANDLE_CSS],

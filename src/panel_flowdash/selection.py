@@ -1023,10 +1023,11 @@ class SelectionFilter(Viewer):
     def __panel__(self):
         """Return a line saying how many rows the selection keeps."""
         from panel_flowdash.ui.text import text_typography
+        from panel_flowdash.ui.tokens import m
 
         summary = param.rx(
             param.bind(
                 lambda data, selection: self._summary(), self.param.data, self.param.selection
             )
         )
-        return text_typography(summary, sizing_mode="stretch_width", margin=(5, 10))
+        return text_typography(summary, sizing_mode="stretch_width", margin=m(2, 4))

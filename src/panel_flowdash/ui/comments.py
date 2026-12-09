@@ -64,7 +64,7 @@ def _button(label: str, icon: str | None = None, **params) -> pmui.Button:
         variant="text",
         size="small",
         margin=0,
-        sx={"minWidth": 0, "px": "6px"},
+        sx={"minWidth": 0, "px": 1},
         **params,
     )
 
@@ -172,7 +172,7 @@ class CommentsPanel(Viewer):
             ),
             sizing_mode="stretch_width",
             margin=0,
-            styles={"gap": "6px"},
+            styles={"gap": "8px"},
         )
         self._layout = pn.Column(
             pn.Row(self._title, pn.layout.HSpacer(), self.close_button, margin=0),
@@ -271,7 +271,7 @@ class CommentsPanel(Viewer):
                 )
             )
         if actions:
-            objects.append(pn.Row(*actions, margin=(0, 0, 0, -6), styles={"gap": "2px"}))
+            objects.append(pn.Row(*actions, margin=(0, 0, 0, -8), styles={"gap": "2px"}))
         classes = ["fd-comment-thread"]
         if thread.resolved:
             classes.append("fd-comment-resolved")
@@ -280,7 +280,7 @@ class CommentsPanel(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "6px", "opacity": 0.75 if thread.resolved else 1},
+            sx={"p": 1.5, "gap": "8px", "opacity": 0.75 if thread.resolved else 1},
             css_classes=classes,
         )
 
@@ -304,7 +304,7 @@ class CommentsPanel(Viewer):
             actions.append(delete)
         objects: list = [text]
         if actions:
-            objects.append(pn.Row(*actions, margin=(0, 0, 0, -6), styles={"gap": "2px"}))
+            objects.append(pn.Row(*actions, margin=(0, 0, 0, -8), styles={"gap": "2px"}))
         indent = 12 if comment.thread else 0
         return pn.Column(*objects, margin=(0, 0, 0, indent), sizing_mode="stretch_width")
 

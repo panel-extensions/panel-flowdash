@@ -20,6 +20,8 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.tokens import m
+
 if t.TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -106,7 +108,7 @@ class BlockDrag(JSComponent):
       const line = document.createElement("div")
       line.className = "fd-report-drop-line"
       Object.assign(line.style, {
-        position: "fixed", height: "3px", borderRadius: "2px", pointerEvents: "none", zIndex: "2000",
+        position: "fixed", height: "3px", borderRadius: "var(--fd-radius-full, 999px)", pointerEvents: "none", zIndex: "2000",
         background: "var(--mui-palette-primary-main, #0072b5)", display: "none",
       })
       document.body.appendChild(line)
@@ -462,7 +464,7 @@ class MarkdownArea(JSComponent):
     .fd-md-empty { color: var(--mui-palette-text-secondary, #666); font-style: italic; }
     .fd-md-area {
       display: block; box-sizing: border-box; width: 100%; resize: none; overflow: hidden;
-      font: 400 15px/1.6 "Roboto Mono", monospace; padding: 10px 12px; border-radius: 4px;
+      font: 400 15px/1.6 "Roboto Mono", monospace; padding: 8px 12px; border-radius: var(--fd-radius-sm, 4px);
       color: var(--mui-palette-text-primary, #212121);
       background: var(--mui-palette-background-paper, #fff);
       border: 1px solid var(--mui-palette-primary-main, #0072b5);
@@ -549,7 +551,7 @@ class TextBlockEditor(Viewer):
             align_items="center",
             flex_wrap="wrap",
             gap="2px",
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             visible=False,
             styles={

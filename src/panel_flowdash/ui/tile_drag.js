@@ -214,8 +214,8 @@ export function render({model}) {
         hint.className = "fd-tile-drag-hint"
         hint.textContent = drag.refusal || model.refusal
         Object.assign(hint.style, {
-          position: "fixed", left: `${x + 14}px`, top: `${y + 14}px`, padding: "4px 10px",
-          borderRadius: "4px", whiteSpace: "nowrap",
+          position: "fixed", left: `${x + 14}px`, top: `${y + 14}px`, padding: "4px 8px",
+          borderRadius: "var(--fd-radius-sm, 4px)", whiteSpace: "nowrap",
           background: "var(--mui-palette-grey-800, #424242)", color: "#fff",
           font: "500 0.8125rem/1.4 var(--mui-typography-fontFamily, Roboto, sans-serif)",
         })
@@ -224,7 +224,7 @@ export function render({model}) {
         const {before, marker} = insertion(zone, x, y)
         target.before = before
         if (marker) {
-          const line = box(marker, {background: primary, borderRadius: "2px"})
+          const line = box(marker, {background: primary, borderRadius: "var(--fd-radius-full, 999px)"})
           line.className = "fd-tile-drag-marker"
           parts.push(line)
         }
@@ -251,7 +251,7 @@ export function render({model}) {
       ghost.className = "fd-tile-drag-ghost"
       ghost.textContent = drag.title || "Component"
       Object.assign(ghost.style, {
-        position: "fixed", padding: "6px 12px", borderRadius: "6px",
+        position: "fixed", padding: "8px 12px", borderRadius: "var(--fd-radius-sm, 4px)",
         background: "var(--mui-palette-background-paper, #fff)",
         color: "var(--mui-palette-text-primary, #222)",
         boxShadow: "0 4px 16px rgba(0, 0, 0, 0.2)",

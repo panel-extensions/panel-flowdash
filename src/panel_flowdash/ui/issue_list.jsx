@@ -13,7 +13,7 @@ const ICONS = {error: "error_outline", warning: "hourglass_empty", info: "info"}
 const CAPTION_SX = {color: "text.secondary", display: "block"}
 
 function MIcon({children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: 18}}>{children}</Icon>
+  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem"}}>{children}</Icon>
 }
 
 export function render({model}) {
@@ -41,12 +41,12 @@ export function render({model}) {
           fullWidth
           startIcon={<MIcon>{ICONS[issue.severity] || "info"}</MIcon>}
           onClick={() => model.send_msg({type: "issue", index})}
-          sx={{justifyContent: "flex-start", textAlign: "left", textTransform: "none", mb: "6px"}}
+          sx={{justifyContent: "flex-start", textAlign: "left", textTransform: "none", mb: 1}}
         >
           {issue.label}
         </Button>
       ) : (
-        <Alert key={index} className="fd-issue" severity={issue.severity} sx={{mb: "6px"}}>
+        <Alert key={index} className="fd-issue" severity={issue.severity} sx={{mb: 1}}>
           {issue.label}
         </Alert>
       ))}

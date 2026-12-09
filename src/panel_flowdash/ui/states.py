@@ -83,8 +83,8 @@ class EmptyState(Viewer):
             sx={
                 "width": 64,
                 "height": 64,
-                "borderRadius": "20px",
-                "fontSize": "32px",
+                "borderRadius": 3,
+                "fontSize": "var(--fd-title-lg, 1.75rem)",
                 **_TONES[self.tone],
             },
         )
@@ -113,11 +113,11 @@ class EmptyState(Viewer):
                 *self.actions,
                 gap="8px",
                 justify_content="center",
-                margin=(20, 0, 0, 0),
+                margin=m(t=6),
                 sizing_mode="stretch_width",
                 visible=bool(self.actions),
             ),
-            margin=(72, 16, 32, 16),
+            margin=m(8, 5, 7, 5),
             sizing_mode="stretch_width",
             styles={"align-items": "center"},
             css_classes=["flowdash-empty-state"],
@@ -203,7 +203,7 @@ def dashboard_not_found(
                 pn.HSpacer(),
                 paper,
                 pn.HSpacer(),
-                margin=(20, 0, 0, 0),
+                margin=m(t=6),
                 sizing_mode="stretch_width",
             )
         )
@@ -306,7 +306,7 @@ class LoadingSkeleton(Viewer):
         )
         tiles = [
             pn.Column(
-                block(14, 160, margin=(12, 12, 10, 12)),
+                block(14, 160, margin=m(4, 4, 3, 4)),
                 block(240, margin=(0, 12, 12, 12)),
                 sizing_mode="stretch_width",
                 styles={
@@ -653,7 +653,7 @@ class StartCard(Viewer):
         else:
             self._title.object = "Start with a data source"
             self._steps.object = (
-                "<ol style='margin:0;padding-left:20px;line-height:1.7;"
+                "<ol style='margin:0;padding-left:24px;line-height:1.7;"
                 "color:var(--mui-palette-text-secondary)'>"
                 f"<li>Drag {name} from the palette onto the canvas</li>"
                 "<li>Drop a view on its output port to connect it</li>"
@@ -854,11 +854,11 @@ class LeavePageGuard(JSComponent):
 
 
 _CHANGES_CSS = """
-.changes { list-style: none; margin: 0; padding: 0; font-size: 14px;
+.changes { list-style: none; margin: 0; padding: 0; font-size: var(--fd-text-lg, 0.875rem);
   color: var(--mui-palette-text-secondary); }
-.changes li { display: flex; gap: 10px; align-items: center; padding: 4px 0; }
-.changes li.more { padding-left: 28px; }
-.changes .material-icons { font-family: 'Material Icons'; font-size: 18px; line-height: 1;
+.changes li { display: flex; gap: 8px; align-items: center; padding: 4px 0; }
+.changes li.more { padding-left: 24px; }
+.changes .material-icons { font-family: 'Material Icons'; font-size: 1rem; line-height: 1;
   font-style: normal; font-weight: normal; letter-spacing: normal; text-transform: none;
   white-space: nowrap; direction: ltr; -webkit-font-smoothing: antialiased;
   font-feature-settings: 'liga'; }

@@ -29,14 +29,14 @@ class ChoiceGroup(JSComponent):
         """
 :host { display: block; width: 100%; }
 .mi {
-  font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 22px;
+  font-family: 'Material Icons'; font-weight: normal; font-style: normal; font-size: 1.25rem;
   line-height: 1; letter-spacing: normal; text-transform: none; white-space: nowrap;
   -webkit-font-smoothing: antialiased; font-feature-settings: 'liga';
 }
 .group { display: flex; flex-direction: column; gap: 2px; }
 .option {
-  display: flex; gap: 14px; align-items: flex-start; padding: 10px 12px; cursor: pointer;
-  border-radius: 6px; border-left: 3px solid transparent;
+  display: flex; gap: var(--fd-space-4, 12px); align-items: flex-start; cursor: pointer;
+  padding: var(--fd-space-4, 12px); border-radius: var(--fd-radius-sm, 4px); border-left: 3px solid transparent;
   color: var(--mui-palette-text-primary);
 }
 .option:hover { background: var(--mui-palette-action-hover); }
@@ -49,10 +49,15 @@ class ChoiceGroup(JSComponent):
   outline: 2px solid var(--mui-palette-primary-main);
   outline-offset: -2px;
 }
-.option .mi { margin-top: 1px; color: var(--mui-palette-text-secondary); }
+.option .mi { margin-top: var(--fd-space-1, 2px); color: var(--mui-palette-text-secondary); }
 .option.checked .mi { color: var(--mui-palette-primary-main); }
 .text { display: flex; flex-direction: column; min-width: 0; }
-.title { font-size: 15px; line-height: 22px; font-weight: 500; }
-.description { font-size: 13px; line-height: 18px; color: var(--mui-palette-text-secondary); }
+.title {
+  font-size: var(--fd-title-sm, 1rem); line-height: var(--fd-title-sm-line, 24px); font-weight: 500;
+}
+.description {
+  font-size: var(--fd-text-md, 0.8125rem); line-height: var(--fd-text-md-line, 20px);
+  color: var(--mui-palette-text-secondary);
+}
 """
     ]
