@@ -39,8 +39,8 @@ panel_flowdash = { path = "." }
 # pins panel-material-ui below 0.18.
 # TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
 panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
-# 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 checks its browser messages
-# against the rows.
+# 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
+# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on.
 panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
 
 [pypi-dependencies]

@@ -378,7 +378,7 @@ def _people(tmp_path):
     return (load_project(tmp_path / PROJECT_FILE).get("permissions") or {}).get("people")
 
 
-def test_a_person_s_groups_assistant_and_removal_are_saved_from_the_people_table(page, tmp_path):
+def test_the_people_table_saves_groups_the_assistant_switch_and_removal(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/permissions")
     page.get_by_placeholder("User name, then Enter").fill("dana")
     page.get_by_placeholder("User name, then Enter").press("Enter")
