@@ -10,7 +10,10 @@ The table may sit in the shadow roots of layouts the component draws, out of
 reach of the frame's stylesheets, and a component may draw a new table
 whenever its data changes. So a Panel preprocessing hook, which runs whenever
 models are rendered, including a view that re-renders inside a frame, sets the
-table's own ``margin`` and ``theme_classes``.
+table's own ``margin`` and ``theme_classes``. This overrides any margin the
+component sets on a table inside a frame, and is one-way: a table later shown
+outside a frame stays flush. Frames are marked whether or not the tile or block
+draws a card, so tables are flush in unframed tiles and blocks too.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ def _is_frame(viewable: Viewable) -> bool:
 def flush_table(table: Tabulator, root: Model | None = None) -> None:
     """Draw *table* without its margin and outline, also in its model under *root*."""
     update: dict[str, t.Any] = {}
-    if table.margin not in (0, (0, 0), (0, 0, 0, 0), [0, 0, 0, 0]):
+    if table.margin != 0:
         update["margin"] = 0
     if BORDERLESS_CLASS not in table.theme_classes:
         update["theme_classes"] = [*table.theme_classes, BORDERLESS_CLASS]

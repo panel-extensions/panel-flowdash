@@ -10,6 +10,7 @@ ROWS = pd.DataFrame({"n": [1, 2, 3]})
 
 
 def _model(table, root):
+    # The Bokeh model Panel rendered for *table* under *root*.
     return table._models[root.ref["id"]][0]
 
 
