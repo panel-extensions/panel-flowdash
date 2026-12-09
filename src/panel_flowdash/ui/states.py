@@ -479,12 +479,17 @@ def view_loading() -> Viewable:
     """Return the placeholder a tile or report block shows until its view is rendered.
 
     It fills the space its tile or block gives it, so the page keeps its
-    layout as the views replace their placeholders.
+    layout as the views replace their placeholders. A tile shows its view
+    inside it, see :meth:`~panel_flowdash.ui.tile.Tile.show_in_place`.
     """
-    return pmui.Skeleton(
-        pn.Spacer(sizing_mode="stretch_both"),
-        variant="rounded",
-        animation="wave",
+    return pn.Column(
+        pmui.Skeleton(
+            pn.Spacer(sizing_mode="stretch_both"),
+            variant="rounded",
+            animation="wave",
+            sizing_mode="stretch_both",
+            margin=0,
+        ),
         sizing_mode="stretch_both",
         min_height=VIEW_LOADING_MIN_HEIGHT,
         margin=0,

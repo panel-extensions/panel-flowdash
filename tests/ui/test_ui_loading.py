@@ -29,6 +29,9 @@ RENDER_DELAY = 1.0
 class SlowPane(pn.pane.Markdown):
     """Markdown that takes a while to render, like a large chart."""
 
+    # Below Markdown, so pn.panel never picks it for other tests' text once it is imported.
+    priority = 0
+
     def _get_model(self, doc, root=None, parent=None, comm=None):
         time.sleep(RENDER_DELAY)
         return super()._get_model(doc, root, parent, comm)

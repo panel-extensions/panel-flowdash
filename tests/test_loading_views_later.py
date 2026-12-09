@@ -47,6 +47,9 @@ class TallChart(pn.viewable.Viewer):
 class _Broken(pn.pane.Markdown):
     """A view whose rendering fails, see `test_a_view_that_fails_to_render_does_not_hold_up_the_others`."""
 
+    # Below Markdown, so pn.panel never picks it for other tests' text once it is imported.
+    priority = 0
+
 
 @register(page=False, component=True, title="Broken", provides=[{"key": "value", "type": "int"}])
 class BrokenChart(pn.viewable.Viewer):
@@ -151,14 +154,14 @@ def test_a_view_that_fails_to_render_does_not_hold_up_the_others(monkeypatch):
     with set_curdoc(doc):
         editor.load_model(_model([("broken", "t/broken"), ("fill", "t/fill")], layout))
         tile = editor._inspect_tiles["broken"]
-        set_view = tile.set_view
+        show_in_place = tile.show_in_place
 
         def render(view):
             if isinstance(view, _Broken):
                 raise RuntimeError("cannot render")
-            set_view(view)
+            show_in_place(view)
 
-        monkeypatch.setattr(tile, "set_view", render)
+        monkeypatch.setattr(tile, "show_in_place", render)
         doc.run_ticks()
     views = _views(editor)
     assert VIEW_FAILED_CLASS in views["broken"].css_classes

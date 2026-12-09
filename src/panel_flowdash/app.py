@@ -3240,6 +3240,9 @@ class FlowDashApp(Viewer):
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
         self._editor.load_model(dashboard)
+        if edit:
+            # Edit mode opens on the canvas, so the grid is not what the page opens in.
+            self._editor.take_views_later("grid")
         return asset_id, dashboard, edit
 
     def _editor_on_page(self) -> bool:

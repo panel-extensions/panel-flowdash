@@ -6453,7 +6453,7 @@ class FlowDash(Viewer):
                 return False
             self._coming_views.pop(instance_id, None)
             self._offer_overlay_actions(instance_id, view)
-            swap_in(tile.set_view, view, f"tile {instance_id!r}")
+            swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
             return True
 
         render_in_turn(
