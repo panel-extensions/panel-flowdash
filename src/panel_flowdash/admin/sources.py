@@ -1,7 +1,8 @@
-"""The Sources section of the admin view: the data sources the host app connected, and connecting more.
+"""The Sources section of the admin view: the data sources the host app reads, and connecting more.
 
 It lists what ``FlowDashApp.source_registry`` (see `panel_flowdash.sources`)
-has connected and opens a dialog that builds each kind's form from its JSON
+has connected, and the sources defined in code or a file as locked rows
+that can be checked or refreshed but not edited or disconnected, and opens a dialog that builds each kind's form from its JSON
 schema, tests the connection and connects it, edits a source or rotates its
 credentials, and disconnects one, saying what uses it. Each action is
 logged in the audit log as a ``"source"`` entry. Typed secrets are cleared
@@ -74,7 +75,7 @@ SOURCE_COLUMNS = [
     {"key": "tables", "label": "Tables", "width": "2fr"},
     {"key": "checked", "label": "Last checked", "width": "120px", "kind": "date"},
     {"key": "refreshed", "label": "Refreshed", "width": "140px", "kind": "text"},
-    {"key": "added_by", "label": "Added by", "width": "1fr"},
+    {"key": "added_by", "label": "Added by", "width": "2fr"},
     {"key": "used", "label": "Used by", "width": "1fr", "kind": "icons", "sortable": False},
     {"key": "refresh", "label": "", "width": "40px", "kind": "button", "sortable": False},
     {"key": "check", "label": "", "width": "40px", "kind": "button", "sortable": False},
@@ -147,6 +148,15 @@ def _refreshed(source: str, policy: freshness.FreshnessPolicy | None) -> dict[st
     return cell
 
 
+def _locked_text(source: ConnectedSource) -> str:
+    return f"Defined in {source.defined_in}" if source.defined_in else "Managed by the app"
+
+
+def _locked_reason(source: ConnectedSource) -> str:
+    where = f"in {source.defined_in}" if source.defined_in else "by the app"
+    return f"{source.name} is defined {where}, so it is changed there and cannot be edited or disconnected here."
+
+
 def _message(exc: BaseException) -> str:
     if isinstance(exc, SourceError):
         return str(exc)
@@ -211,7 +221,7 @@ class SourcesAdmin(Viewer):
         self._build_remove_dialog()
         self._layout = pn.Column(
             self._alert,
-            heading("Connected sources", self._connect_button, margin=(8, 0, 12, 0)),
+            heading("Sources", self._connect_button, margin=(8, 0, 12, 0)),
             self._table,
             self._dialog,
             self._remove_dialog,
@@ -354,6 +364,7 @@ class SourcesAdmin(Viewer):
             )
             return
         labels = {k.name: k.label for k in self.kinds()}
+        self._connect_button.visible = self.editable and any(not k.missing for k in self._kinds)
         can_check = self.editable and self._can_check()
         can_refresh = self.editable and self._can_refresh()
         source_policies = freshness.policies(self.project)
@@ -361,7 +372,7 @@ class SourcesAdmin(Viewer):
         rows = []
         for source in self.sources():
             label, tone = _STATUS.get(source.status, (source.status, "outlined"))
-            editable = self.editable and source.editable
+            editable = self.editable and not source.locked
             rows.append(
                 {
                     "id": source.name,
@@ -383,10 +394,10 @@ class SourcesAdmin(Viewer):
                             "title": f"Refresh {source.name} now",
                             "disabled": source.name in self._refreshing,
                         }
-                        if can_refresh
+                        if can_refresh and source.can_refresh
                         else None
                     ),
-                    "added_by": source.added_by or "",
+                    "added_by": self._added_by_cell(source),
                     "used": self._used_cell(source.name),
                     "check": (
                         {
@@ -394,14 +405,10 @@ class SourcesAdmin(Viewer):
                             "action": "check",
                             "title": f"Check {source.name}",
                         }
-                        if can_check
+                        if can_check and source.can_check
                         else None
                     ),
-                    "edit": (
-                        {"icon": "edit", "action": "edit", "title": f"Edit {source.name}"}
-                        if editable
-                        else None
-                    ),
+                    "edit": self._edit_cell(source, editable),
                     "disconnect": (
                         {
                             "icon": "link_off",
@@ -415,6 +422,30 @@ class SourcesAdmin(Viewer):
                 }
             )
         self._table.object = rows
+
+    @staticmethod
+    def _added_by_cell(source: ConnectedSource):
+        if not source.locked:
+            return source.added_by or ""
+        return {
+            "text": _locked_text(source),
+            "secondary": source.added_by or None,
+            "muted": True,
+            "title": _locked_reason(source),
+            "sort": _locked_text(source),
+        }
+
+    def _edit_cell(self, source: ConnectedSource, editable: bool):
+        if editable:
+            return {"icon": "edit", "action": "edit", "title": f"Edit {source.name}"}
+        if self.editable and source.locked:
+            return {
+                "icon": "lock",
+                "action": "locked",
+                "title": _locked_reason(source),
+                "disabled": True,
+            }
+        return None
 
     def _used_cell(self, name: str):
         uses = self._usage.get(name, [])
@@ -433,14 +464,16 @@ class SourcesAdmin(Viewer):
             self.ask_disconnect(name)
 
     async def check(self, name: str) -> SourceCheck:
-        """Test connected source *name* again and redraw the list."""
+        """Test source *name* again and redraw the list."""
         if not self._still_admin():
             self._notify("error", NOT_ADMIN)
             return SourceCheck(False, NOT_ADMIN)
         source = self._source(name)
         if source is None:
-            self._notify("error", f"There is no connected source called {name}.")
-            return SourceCheck(False, f"There is no connected source called {name}.")
+            self._notify("error", f"There is no source called {name}.")
+            return SourceCheck(False, f"There is no source called {name}.")
+        if not source.can_check:
+            return SourceCheck(False, f"{name} cannot be checked from here.")
         try:
             result = await call(self._registry.check, name)
         except Exception as exc:
@@ -453,13 +486,16 @@ class SourcesAdmin(Viewer):
         return result
 
     async def refresh_now(self, name: str) -> bool:
-        """Reload the data of connected source *name* now, through the registry, and redraw the list."""
+        """Reload the data of source *name* now, through the registry, and redraw the list."""
         if not self._still_admin():
             self._notify("error", NOT_ADMIN)
             return False
         source = self._source(name)
         if source is None:
-            self._notify("error", f"There is no connected source called {name}.")
+            self._notify("error", f"There is no source called {name}.")
+            return False
+        if not source.can_refresh:
+            self._notify("error", f"{name} cannot be refreshed from here.")
             return False
         self._refreshing.add(name)
         self.refresh()
@@ -658,7 +694,7 @@ class SourcesAdmin(Viewer):
         if not name:
             problems.insert(0, "Name is required.")
         elif name != self._editing and any(s.name == name for s in self._sources):
-            problems.insert(0, f"A source named {name!r} is already connected.")
+            problems.insert(0, f"There is already a source named {name!r}.")
         request = SourceRequest(
             kind=kind.name,
             name=name,
@@ -700,6 +736,9 @@ class SourcesAdmin(Viewer):
         if name and source is None:
             self._show_problem(f"There is no source {name!r} any more.")
             pn.state.execute(self.reload)
+            return
+        if source is not None and source.locked:
+            self._show_problem(_locked_reason(source))
             return
         self._editing = name
         available = {k.label: k.name for k in kinds if not k.missing}
@@ -864,6 +903,10 @@ class SourcesAdmin(Viewer):
         """Ask whether to disconnect source *name*, saying what uses it."""
         if not self.editable:
             return
+        source = self._source(name)
+        if source is not None and source.locked:
+            self._show_problem(_locked_reason(source))
+            return
         self._removing = name
         dependents = self.dependents(name)
         uses, hidden = (
@@ -887,6 +930,9 @@ class SourcesAdmin(Viewer):
             self._show_problem(NOT_ADMIN)
             return False
         source = self._source(name)
+        if source is not None and source.locked:
+            self._show_problem(_locked_reason(source))
+            return False
         kind = source.kind if source else None
         try:
             await call(self._registry.disconnect, name, self._person())
@@ -923,8 +969,9 @@ SOURCES = ProjectSection(
     title="Sources",
     icon="storage",
     description=(
-        "The databases, warehouses and files this app reads, connected without YAML or code. "
-        "Credentials are stored encrypted and never shown again."
+        "The databases, warehouses and files this app reads. Connect more here, without YAML or "
+        "code; their credentials are stored encrypted and never shown again. Sources defined in "
+        "code or the project file are listed locked."
     ),
     settings_view=sources_admin,
     group="Data",

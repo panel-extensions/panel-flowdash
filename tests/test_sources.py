@@ -18,7 +18,9 @@ from panel_flowdash.auth import AuthConfig
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.secret_store import KEY_ENV, fernet_key, is_secret
 from panel_flowdash.sources import (
+    ConnectedSource,
     SourceError,
+    SourceRegistry,
     SourceRequest,
     call,
     form_fields,
@@ -275,7 +277,7 @@ class TestAdminSection:
         view.open_dialog()
         _fill(view, name="sales", host="db", password=PASSWORD)
         assert view._test_button.disabled
-        assert "already connected" in asyncio.run(view.test()).message
+        assert "already a source named" in asyncio.run(view.test()).message
 
     def test_edit_keeps_or_rotates_the_secret(self, tmp_path):
         registry = FakeRegistry()
@@ -400,3 +402,100 @@ class TestAdminSection:
         monkeypatch.setattr(app, "_audit", broken)
         assert asyncio.run(view.save()).name == "sales"
         assert not view._dialog.open and "sales" in registry.stored
+
+
+def _defined():
+    return [
+        ConnectedSource(
+            "luad",
+            "file",
+            tables=("genes", "samples"),
+            location="data/luad.parquet",
+            checked_at="2026-12-10T08:00:00+00:00",
+            defined_in="code",
+        ),
+        ConnectedSource(
+            "atlas", "anndata", status="unknown", defined_in="the project file", can_check=False
+        ),
+    ]
+
+
+class TestDefinedSources:
+    def test_a_source_is_locked_when_defined_elsewhere_or_not_editable(self):
+        assert not ConnectedSource("a", "file").locked
+        assert ConnectedSource("a", "file", defined_in="code").locked
+        assert ConnectedSource("a", "file", editable=False).locked
+
+    def test_connected_code_and_project_file_sources_are_all_listed(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        registry.connect(
+            SourceRequest("warehouse", "sales", {"host": "db", "password": PASSWORD}, ME)
+        )
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        rows = {row["id"]: row for row in view._table.object}
+        assert list(rows) == ["sales", "luad", "atlas"]
+
+        sales = rows["sales"]
+        assert sales["added_by"] == ME
+        assert sales["edit"]["action"] == "edit" and not sales["edit"].get("disabled")
+        assert sales["disconnect"]["action"] == "disconnect"
+
+        luad, atlas = rows["luad"], rows["atlas"]
+        assert luad["added_by"]["text"] == "Defined in code"
+        assert atlas["added_by"]["text"] == "Defined in the project file"
+        for row in (luad, atlas):
+            assert row["added_by"]["muted"]
+            assert row["edit"]["icon"] == "lock" and row["edit"]["disabled"]
+            assert "cannot be edited or disconnected here" in row["edit"]["title"]
+            assert row["disconnect"] is None
+        assert luad["tables"]["text"] == "genes, samples"
+        assert luad["kind"] == "file" and luad["status"]["label"] == "Connected"
+        assert luad["check"]["action"] == "check"
+        assert atlas["check"] is None and atlas["status"]["label"] == "Not checked"
+
+    def test_a_locked_source_is_never_edited_or_disconnected(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        view.open_dialog("luad")
+        assert not view._dialog.open
+        assert "luad is defined in code" in view._alert.object
+        view.ask_disconnect("luad")
+        assert not view._remove_dialog.open
+        assert not asyncio.run(view.disconnect("luad"))
+        assert registry.disconnected == []
+        assert not _entries(app)
+
+    def test_a_locked_source_is_checked_when_it_can_be(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert asyncio.run(view.check("luad")).ok
+        assert _entries(app)[-1]["action"] == "checked"
+        assert not asyncio.run(view.check("atlas")).ok
+
+    def test_a_connected_source_cannot_take_a_defined_ones_name(self, tmp_path):
+        registry = FakeRegistry(defined=_defined())
+        app = _app(tmp_path, registry)
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        view.open_dialog()
+        _fill(view, name="luad", host="db", password=PASSWORD)
+        _request, problems = view._request()
+        assert problems[0] == "There is already a source named 'luad'."
+
+    def test_a_registry_without_kinds_only_lists_its_sources(self, tmp_path):
+        class Listed(SourceRegistry):
+            def sources(self):
+                return _defined()
+
+        app = _app(tmp_path, Listed())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert [row["id"] for row in view._table.object] == ["luad", "atlas"]
+        assert not view._connect_button.visible
+        assert all(row["check"] is None and row["refresh"] is None for row in view._table.object)

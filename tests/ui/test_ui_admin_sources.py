@@ -14,7 +14,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.freshness import record_refresh
 from panel_flowdash.project import PROJECT_FILE
 from panel_flowdash.secret_store import KEY_ENV, fernet_key, is_secret
-from panel_flowdash.sources import SourceRequest
+from panel_flowdash.sources import ConnectedSource, SourceRequest
 
 from ..fake_sources import PASSWORD, FakeRegistry
 from .util import serve_component
@@ -157,3 +157,36 @@ def test_admin_sees_how_fresh_a_source_is_and_refreshes_it_now(page, tmp_path, m
         assert '"action": "refreshed"' in audit
     finally:
         freshness.clear_refreshes()
+
+
+def test_a_source_defined_in_code_is_listed_as_a_locked_row(page, tmp_path, registry):
+    registry.defined = [
+        ConnectedSource(
+            "luad",
+            "file",
+            tables=("genes", "samples"),
+            location="data/luad.parquet",
+            defined_in="code",
+        )
+    ]
+    _serve(page, tmp_path, registry)
+    row = page.locator(".flowdash-admin-row-luad")
+    expect(row).to_contain_text("data/luad.parquet")
+    expect(row).to_contain_text("genes, samples")
+    expect(row).to_contain_text("Defined in code")
+    expect(row.locator(".fd-table-button-disconnect")).to_have_count(0)
+    lock = row.locator(".fd-table-button-locked")
+    expect(lock).to_be_disabled()
+    lock.locator("xpath=..").hover()
+    expect(page.get_by_role("tooltip")).to_contain_text(
+        "luad is defined in code, so it is changed there and cannot be edited or disconnected here."
+    )
+    expect(row.locator(".fd-table-button-check")).to_be_enabled()
+
+    header = page.get_by_role("columnheader", name="Added by")
+    expect(header).to_be_visible()
+    clipped = header.evaluate(
+        "el => [...el.querySelectorAll('*')].concat([el])"
+        ".some(e => e.scrollWidth > e.clientWidth + 1)"
+    )
+    assert not clipped

@@ -2,7 +2,7 @@
 
 panel-flowdash ships no database drivers. A host app (Lumen, say) gives
 ``FlowDashApp.source_registry`` a `SourceRegistry`, and the admin view's
-Sources section lists what it has connected and connects more. Each
+Sources section lists every source the app reads and connects more. Each
 `SourceKind` of the registry declares its form as a JSON schema, with the
 secret fields marked ``"writeOnly": true``, and two functions:
 ``test(request)``, which tries the connection and lists its tables, and
@@ -101,6 +101,14 @@ class ConnectedSource:
     checked_at: str | None = None
     values: Mapping[str, t.Any] = field(default_factory=dict)
     editable: bool = True
+    defined_in: str | None = None
+    can_check: bool = True
+    can_refresh: bool = True
+
+    @property
+    def locked(self) -> bool:
+        """Whether the admin view must not edit or disconnect the source."""
+        return not self.editable or self.defined_in is not None
 
 
 @dataclass(frozen=True)
@@ -146,8 +154,12 @@ class SourceKind:
 class SourceRegistry:
     """The sources a host app can connect: subclass it and give it to ``FlowDashApp.source_registry``.
 
-    `kinds` and `sources` are required; `disconnect` should be implemented
-    for the admin view to offer it. `used_by` names what uses a source (its
+    `sources` is required: it lists every source the app reads, those
+    connected from the admin view and, with `ConnectedSource.defined_in`
+    set, those defined in code or a file, so the admin sees them all.
+    `kinds` lists what an admin may connect; without any the admin view
+    only lists the sources. `disconnect` should be implemented for the
+    admin view to offer it. `used_by` names what uses a source (its
     dashboards, say) so disconnecting can warn; `check` tests a connected
     source again with its stored credentials. `refresh` reloads a source's
     data, for "Refresh now" and the ``refresh_every`` schedules of
@@ -165,11 +177,11 @@ class SourceRegistry:
     allowed_env: Sequence[str] = ()
 
     def kinds(self) -> Sequence[SourceKind]:
-        """Return the kinds of source an admin may connect."""
-        raise NotImplementedError
+        """Return the kinds of source an admin may connect; none by default."""
+        return ()
 
     def sources(self) -> Sequence[ConnectedSource]:
-        """Return the connected sources."""
+        """Return the sources the app reads: those connected here and those defined in code or a file."""
         raise NotImplementedError
 
     def disconnect(self, name: str, person: str | None = None) -> t.Any:
