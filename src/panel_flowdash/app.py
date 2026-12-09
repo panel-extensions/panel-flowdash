@@ -767,6 +767,17 @@ class FlowDashApp(Viewer):
         request and the browser remembers it.""",
     )
 
+    agent_code_mode = param.Boolean(
+        default=False,
+        doc="""
+        Experimental. Whether the default assistant builds dashboards by
+        writing a Python script that calls the dashboard tools as functions,
+        run in a sandbox in one step, instead of calling the tools one by
+        one. Saving, deleting, sharing and the report stay tool calls. Needs
+        the ``panel-flowdash[agent-code]`` extra; see
+        :mod:`panel_flowdash.agent.code_mode`.""",
+    )
+
     agent_palette = param.Boolean(
         default=True,
         doc="""
@@ -2862,6 +2873,7 @@ class FlowDashApp(Viewer):
                     target,
                     **checks,
                     **({"instructions": EDITING} if exploring else {}),
+                    **({"code_mode": True} if self.agent_code_mode else {}),
                 )
         except Exception as exc:
             if not ai.get("models"):
