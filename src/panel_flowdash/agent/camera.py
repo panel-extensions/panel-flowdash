@@ -2,9 +2,10 @@
 
 The browser draws the picture: :class:`DashboardCamera` sits hidden on the
 page and, asked for an element, copies it with its styles, charts and
-canvases into an image, with the modern-screenshot library its compiled
-bundle holds. So the picture shows what the user sees, unsaved changes,
-filters and colour scheme included, and nothing the user may not see. Without a browser on the page there is no picture.
+canvases into an image (with the modern-screenshot library, loaded from the
+page's import map on first use). So the picture shows what the user sees,
+unsaved changes, filters and colour scheme included, and nothing the user
+may not see. Without a browser on the page there is no picture.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ import base64
 import binascii
 import io
 import math
-import pathlib
 import typing as t
 import uuid
 from dataclasses import dataclass
@@ -24,11 +24,8 @@ from panel.custom import JSComponent
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
 
-#: The library that draws the picture. The compiled bundle holds it; only a
-#: server run with ``--dev`` loads it from here.
+#: The library that draws the picture, loaded by the browser on the first capture.
 MODERN_SCREENSHOT = "https://esm.sh/modern-screenshot@4.6.0"
-
-_HERE = pathlib.Path(__file__).parent
 
 #: The longest edge of a picture, in pixels; models scale larger images down anyway.
 MAX_EDGE = 1568
@@ -84,8 +81,6 @@ class DashboardCamera(JSComponent):
     It renders nothing, but must be on the page. :meth:`capture` marks a
     Panel object with a CSS class and asks the browser for a picture of it.
     """
-
-    _bundle = _HERE / "DashboardCamera.bundle.js"
 
     _esm = "camera.js"
 

@@ -2,10 +2,8 @@
 
 import asyncio
 import base64
-import hashlib
 import io
 import os
-import pathlib
 import types
 
 import pytest
@@ -437,13 +435,3 @@ def test_the_camera_decodes_only_a_png_of_the_size_it_asked_for(data):
 def test_a_picture_that_is_not_a_png_is_not_cut():
     with pytest.raises(Exception, match="cannot identify"):
         picture(_eps())
-
-
-def test_the_camera_bundle_was_compiled_from_the_current_source_and_holds_its_library():
-    source = pathlib.Path(DashboardCamera._module_path) / DashboardCamera._esm
-    bundle = DashboardCamera._bundle.read_text(encoding="utf-8")
-    digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
-    assert bundle.partition("\n")[0] == f"// source {digest}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
-    assert "domToPng" in bundle and "esm.sh" not in bundle

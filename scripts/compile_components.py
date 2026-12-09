@@ -1,11 +1,9 @@
 """Compile fd's MaterialUIComponents into bundles that hold none of React or Material UI.
 
-Each MaterialUIComponent's bundle imports React and Material UI through the import map from the
+Each bundle imports React and Material UI through the import map from the
 panel-material-ui bundle the rest of the page loads, so it is a few
 kilobytes and follows the page's theme. Until ``panel compile`` honors
-``_esm_externals``, this runs esbuild directly. The plain JSComponents in
-:data:`JS_COMPONENTS` are compiled by ``panel compile``, with the libraries on
-their import map installed from npm. Needs ``esbuild`` and ``npm`` on the PATH
+``_esm_externals``, this runs esbuild directly. Needs ``esbuild`` on the PATH
 and a panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
     python scripts/compile_components.py
@@ -20,9 +18,8 @@ import subprocess
 import sys
 import tempfile
 
-from panel.io.compile import compile_components, generate_index
+from panel.io.compile import generate_index
 
-from panel_flowdash.agent.camera import DashboardCamera
 from panel_flowdash.ui.add_to_menu import AddToPicker
 from panel_flowdash.ui.answer_card import AnswerCard
 from panel_flowdash.ui.asset_browser import AssetBrowser
@@ -41,9 +38,6 @@ COMPONENTS = [
     StepList,
     Tile,
 ]
-
-#: Plain JSComponents, whose bundles hold their libraries.
-JS_COMPONENTS = [DashboardCamera]
 
 
 def source_hash(cls) -> str:
@@ -87,27 +81,12 @@ def compile_component(cls) -> pathlib.Path:
     return out
 
 
-def compile_js_component(cls) -> pathlib.Path:
-    """Compile the JSComponent *cls*, with its import map's libraries, and return the bundle's path."""
-    out = pathlib.Path(cls._bundle)
-    if compile_components([cls], outfile=out, minify=True) != 0:
-        sys.exit(f"Could not compile {cls.__name__}")
-    out.write_text(
-        f"// source {source_hash(cls)}\n{out.read_text(encoding='utf-8')}", encoding="utf-8"
-    )
-    return out
-
-
 def main():
-    """Compile every component in :data:`COMPONENTS` and :data:`JS_COMPONENTS`."""
-    for tool in ("esbuild", "npm"):
-        if shutil.which(tool) is None:
-            sys.exit(f"{tool} is not on the PATH")
+    """Compile every component in :data:`COMPONENTS`."""
+    if shutil.which("esbuild") is None:
+        sys.exit("esbuild is not on the PATH")
     for cls in COMPONENTS:
         out = compile_component(cls)
-        sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")
-    for cls in JS_COMPONENTS:
-        out = compile_js_component(cls)
         sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")
 
 
