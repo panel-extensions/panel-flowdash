@@ -10,6 +10,7 @@ import panel_material_ui as pmui
 import param
 from panel.custom import Child
 
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
 from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
@@ -363,6 +364,8 @@ class Tile(CompiledComponent):
         **params,
     ):
         params.setdefault("css_classes", ["flowdash-tile"])
+        # The tile is the table's only frame.
+        params["css_classes"] = [*params["css_classes"], FLUSH_TABLES_CLASS]
         params.setdefault("sizing_mode", "stretch_both")
         params.setdefault("margin", 0)
         params["stylesheets"] = [_TILE_CSS, *params.get("stylesheets", [])]

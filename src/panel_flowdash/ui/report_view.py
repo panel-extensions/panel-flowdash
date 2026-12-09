@@ -59,6 +59,7 @@ from panel_flowdash.ui.controls_bar import (
     _ROW_GAP,
     _row_width,
 )
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     MIN_BLOCK_HEIGHT,
@@ -1128,7 +1129,7 @@ class ReportView(Viewer):
             objects.append(self._warning(warning))
         if comments:
             objects.append(self._comments_button(instance_id, comments))
-        classes = ["fd-report-node", f"fd-report-{kind}"]
+        classes = ["fd-report-node", f"fd-report-{kind}", FLUSH_TABLES_CLASS]
         if framed:
             wrapper = pmui.Paper(
                 *objects,
