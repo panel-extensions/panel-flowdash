@@ -5,6 +5,7 @@ stopped re-running once a run of it had been superseded.
 """
 
 import asyncio
+import inspect
 import threading
 import time
 from contextlib import contextmanager
@@ -29,6 +30,7 @@ class Hold:
 
     A test that needs a run still going when it acts must not rely on the
     run's delay, which a stalled event loop on a slow CI runner can outlast.
+    A held Slow ignores its delay, so setting delay only makes it rerun.
     """
 
     def __init__(self):
@@ -46,17 +48,17 @@ class Hold:
         self._thread_event.set()
 
 
-HOLD: list[Hold] = []
+_HOLD: Hold | None = None
 
 
 @contextmanager
 def _holding():
-    hold = Hold()
-    HOLD.append(hold)
+    global _HOLD
+    hold = _HOLD = Hold()
     try:
         yield hold
     finally:
-        HOLD.clear()
+        _HOLD = None
         hold.release()
 
 
@@ -82,8 +84,8 @@ class Slow(Viewer):
         n = self.n
         LOG.append(("start", n))
         try:
-            if HOLD:
-                await HOLD[0].wait()
+            if _HOLD:
+                await _HOLD.wait()
             else:
                 await asyncio.sleep(self.delay)
         except asyncio.CancelledError:
@@ -109,7 +111,7 @@ class Query(Viewer):
     @param.depends("n", "factor")
     async def result(self):
         n, factor = self.n, self.factor
-        hold = HOLD[0] if HOLD else None
+        hold = _HOLD
         LOG.append(("query", factor))
 
         def run():
@@ -173,9 +175,14 @@ def _make(**kwargs):
 
 
 async def _until(condition, timeout=5):
-    async with asyncio.timeout(timeout):
-        while not condition():
-            await asyncio.sleep(0.001)
+    try:
+        async with asyncio.timeout(timeout):
+            while not condition():
+                await asyncio.sleep(0.001)
+    except TimeoutError:
+        pytest.fail(
+            f"Timed out after {timeout}s waiting for {inspect.getsource(condition).strip()}"
+        )
 
 
 @pytest.fixture
@@ -256,7 +263,7 @@ class TestPendingStatus:
         ops.add_node("T/slow", name="other")
         assert await ops.settled(2)
         with _holding() as hold:
-            ops.set_inputs("other", {"delay": 0.3})
+            ops.set_inputs("other", {"delay": 0.06})
 
             assert await ops.settled(0.2, names=["src"], downstream=False)
             assert await ops.settled(0.2, names=["src"], downstream=True)
@@ -269,7 +276,7 @@ class TestPendingStatus:
         _editor, ops = chain
         assert await ops.settled(2)
         with _holding() as hold:
-            ops.set_inputs("slow", {"delay": 0.3})
+            ops.set_inputs("slow", {"delay": 0.06})
 
             assert await ops.settled(5, names=["src"])
             assert not await ops.settled(0.05)
@@ -287,9 +294,7 @@ class TestPendingStatus:
 
         assert editor._pending.running() == {}
         assert _health(editor, ops, "sink") == ("ok", None)
-        start = time.monotonic()
-        assert await ops.settled(5)
-        assert time.monotonic() - start < 0.5
+        assert await ops.settled(0)
         assert ops.node_output("sink.echo") == 4
         editor.dispose()
 
@@ -473,7 +478,7 @@ class TestPreviewAndTools:
         assert await ops.settled(2)
         ops.settle_timeout = 0.05
         with _holding() as hold:
-            ops.set_inputs("slow", {"delay": 0.3})
+            ops.set_inputs("slow", {"delay": 0.06})
 
             message = await settle(ops, "Updated.", "slow")
 
@@ -492,7 +497,7 @@ class TestPreviewAndTools:
         assert await ops.settled(2)
         ops.settle_timeout = 5
         with _holding() as hold:
-            ops.set_inputs("slow", {"delay": 1.0})
+            ops.set_inputs("slow", {"delay": 0.06})
 
             assert await settle(ops, "Updated.", "other") == "Updated."
             assert ops.pending() == {
