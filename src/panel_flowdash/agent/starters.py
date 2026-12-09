@@ -15,6 +15,7 @@ import panel_material_ui as pmui
 
 from panel_flowdash._deprecated import warn_renamed
 from panel_flowdash.ui.text import text_typography
+from panel_flowdash.ui.tokens import m, px
 from panel_flowdash.util import call_locked
 
 if t.TYPE_CHECKING:
@@ -190,7 +191,7 @@ class StarterQuestions:
             # The chat's own background: a drawer over the page draws its paper lighter.
             styles={
                 "background": "var(--mui-palette-background-default)",
-                "padding": "10px 12px 2px 12px",
+                "padding": f"{px(3)} {px(4)} {px(1)}",
             },
         )
         editor = session.app._editor
@@ -338,7 +339,7 @@ class StarterQuestions:
             icon="chat_bubble_outline",
             variant="outlined",
             color="default",
-            margin=(0, 0, 6, 0),
+            margin=m(b=3),
             sizing_mode="stretch_width",
             css_classes=[STARTER_CLASS],
             sx={
@@ -351,7 +352,7 @@ class StarterQuestions:
                 "whiteSpace": "normal",
                 "overflowWrap": "anywhere",
                 "lineHeight": 1.4,
-                "py": "5px",
+                "py": 0.5,
                 # The default colour's hover is a grey of its own, which the label would not read on.
                 "&:hover": {
                     "color": "text.primary",

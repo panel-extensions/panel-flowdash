@@ -236,7 +236,7 @@ def status_chip_sx(color: str) -> dict:
         "display": "inline-flex",
         "fontSize": "0.75rem",
         "fontWeight": 500,
-        "gap": "6px",
+        "gap": "8px",
         "lineHeight": "20px",
         "px": 1,
         "whiteSpace": "nowrap",

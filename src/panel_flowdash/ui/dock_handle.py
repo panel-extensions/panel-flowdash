@@ -66,7 +66,7 @@ class DockHandle(JSComponent):
         .fd-dock-handle { height: 7px; display: flex; align-items: center; justify-content: center;
           touch-action: none; outline: none; }
         .fd-dock-handle.vertical { height: 100%; width: 7px; }
-        .fd-dock-handle::after { content: ""; width: 32px; height: 3px; border-radius: 2px;
+        .fd-dock-handle::after { content: ""; width: 32px; height: 3px; border-radius: var(--fd-radius-full, 999px);
           background: var(--mui-palette-divider, rgba(0, 0, 0, 0.2)); }
         .fd-dock-handle.vertical::after { width: 3px; height: 32px; }
         .fd-dock-handle:hover::after, .fd-dock-handle:focus-visible::after, .fd-dock-handle.dragging::after {

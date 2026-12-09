@@ -1,5 +1,7 @@
 """UI tests that the Report view scrolls below its controls, its contents list in view beside it."""
 
+import re
+
 import pytest
 from panel.tests.util import wait_until
 
@@ -112,3 +114,22 @@ def test_scrolling_the_report_keeps_its_contents_in_view(page):
     wait_until(lambda: _in_view(page, heading), page)
     expect(_active(page)).to_have_text("Section 7")
     assert page.evaluate("() => document.scrollingElement.scrollTop") == 0
+
+
+def test_the_marked_contents_item_has_a_bar_and_its_label_stays_in_line(page):
+    serve_long_report(page)
+    expect(_active(page)).to_have_text("Section 1")
+    active = _active(page)
+    other = (
+        _contents(page).locator(".fd-contents-item").filter(has_text=re.compile(r"^Section 2$"))
+    )
+
+    def edge(item):
+        box = item.bounding_box()
+        clip = {"x": box["x"], "y": box["y"] + box["height"] / 2, "width": 2, "height": 1}
+        return page.screenshot(clip=clip)
+
+    assert edge(active) != edge(other)
+    # The label itself, padding and any border left out: a bar that took space would move it.
+    text_x = "el => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().left; }"
+    assert active.evaluate(text_x) == other.evaluate(text_x)

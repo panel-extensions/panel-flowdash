@@ -156,20 +156,20 @@ _YAML_TOKEN = re.compile(
 
 _SNIPPET_CSS = """
 .fd-snip-wrap {
-  padding: 6px 0 6px;
+  padding: var(--fd-space-3, 8px) 0;
   overflow: hidden;
 }
 .fd-snip-label {
   font-family: Roboto, sans-serif;
-  font-size: 11px;
+  font-size: var(--fd-text-xs, 0.6875rem);
   font-weight: 500;
   line-height: 14px;
   color: var(--mui-palette-text-secondary, #666);
-  padding: 0 10px 4px;
+  padding: 0 var(--fd-space-3, 8px) var(--fd-space-2, 4px);
 }
 .fd-snip-lines {
   font-family: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 19px;
   overflow: hidden;
   user-select: text;
@@ -182,7 +182,7 @@ _SNIPPET_CSS = """
   width: 30px;
   flex: none;
   text-align: right;
-  padding-right: 10px;
+  padding-right: var(--fd-space-3, 8px);
   color: var(--mui-palette-text-disabled, #9e9e9e);
   user-select: none;
 }
@@ -192,7 +192,7 @@ _SNIPPET_CSS = """
   text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
-  padding-right: 10px;
+  padding-right: var(--fd-space-3, 8px);
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-snip-empty {
@@ -210,7 +210,7 @@ _FOOTER_CSS = """
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 11.5px;
+  font-size: var(--fd-text-sm, 0.75rem);
   line-height: 16px;
   color: var(--mui-palette-text-secondary, #666);
   white-space: nowrap;
@@ -227,7 +227,7 @@ _FOOTER_CSS = """
 .fd-st-warn { color: var(--mui-palette-warning-main, #ed6c02); }
 .fd-mi {
   font-family: "Material Icons";
-  font-size: 15px;
+  font-size: 1rem;
   line-height: 1;
   font-feature-settings: "liga";
 }
@@ -455,7 +455,7 @@ class AceTools(JSComponent):
 
     _stylesheets: t.ClassVar[list[str]] = [
         """
-        :host { color: var(--mui-palette-text-secondary); font-size: 12px; line-height: 18px;
+        :host { color: var(--mui-palette-text-secondary); font-size: var(--fd-text-sm, 0.75rem); line-height: 18px;
           white-space: nowrap; }
         """
     ]
@@ -576,10 +576,10 @@ class CodeField(CompositeWidget):
                 "alignItems": "center",
                 "borderTop": 1,
                 "borderColor": "divider",
-                "pl": "10px",
-                "pr": "4px",
+                "pl": 1,
+                "pr": 0.5,
                 "minHeight": "32px",
-                "gap": "6px",
+                "gap": 1,
             },
             css_classes=["fd-code-footer"],
         )

@@ -52,6 +52,7 @@ from panel_flowdash.decisions import (
 )
 from panel_flowdash.model_node import CONTEXT_KEY, ModelService
 from panel_flowdash.registry import register
+from panel_flowdash.ui.tokens import m
 from panel_flowdash.util import Skipped, is_failure, is_skipped
 
 logger = logging.getLogger(__name__)
@@ -61,10 +62,10 @@ BRANCHES = 4
 
 _CSS = """
 :host { --fd-decision: #c2185b; }
-.fd-gate { display: flex; flex-direction: column; gap: 6px; font-size: 0.875rem; }
+.fd-gate { display: flex; flex-direction: column; gap: var(--fd-space-3, 8px); font-size: 0.875rem; }
 .fd-gate-q { color: var(--mui-palette-text-secondary, #666); font-size: 0.8125rem; }
-.fd-gate-state { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
-.fd-gate-state .material-icons { font-size: 18px; }
+.fd-gate-state { display: inline-flex; align-items: center; gap: var(--fd-space-2, 4px); font-weight: 600; }
+.fd-gate-state .material-icons { font-size: 1.25rem; }
 .fd-gate-open { color: var(--mui-palette-success-main, #2e7d32); }
 .fd-gate-closed { color: var(--mui-palette-text-secondary, #666); }
 .fd-gate-review { color: var(--mui-palette-warning-dark, #b45309); }
@@ -418,7 +419,7 @@ def _review_card(
     return pn.Column(
         _text(reason, margin=(0, 0, 4, 0)),
         pmui.Typography(note, variant="caption", sx={"color": "text.secondary"}, margin=0),
-        pn.Row(*buttons, margin=(6, 0, 0, 0)),
+        pn.Row(*buttons, margin=m(t=3)),
         css_classes=["fd-review"],
         stylesheets=[_CSS],
         margin=(4, 0),

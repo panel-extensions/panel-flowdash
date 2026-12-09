@@ -32,7 +32,7 @@ from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
 from panel_flowdash.ui.text import text_typography
-from panel_flowdash.ui.tokens import TINT
+from panel_flowdash.ui.tokens import TINT, m
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import safe_frame, safe_str
 
@@ -110,7 +110,7 @@ table.fd-answer-table { border-collapse: collapse; width: 100%; font-size: 0.875
 
 _SQL_CSS = """
 pre.fd-sql {
-  margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--mui-palette-action-hover);
+  margin: 0; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border-radius: 8px; background: var(--mui-palette-action-hover);
   color: var(--mui-palette-text-primary); font-size: 0.8125rem; line-height: 1.6; overflow-x: auto;
 }
 pre.fd-sql .kw { color: var(--mui-palette-secondary-main); font-weight: 500; }
@@ -342,7 +342,7 @@ class Snackbar(Viewer):
     def __init__(self, **params):
         super().__init__(**params)
         self.text = text_typography(
-            "", variant="body2", margin=(6, 8, 6, 0), sx={"color": "inherit"}
+            "", variant="body2", margin=m(2, 3, 2, 0), sx={"color": "inherit"}
         )
         self.open_button = pmui.Button(
             label="Open",

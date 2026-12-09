@@ -17,9 +17,9 @@ _DOT_COLORS = {OK: "success.main", WAITING: "warning.main", FAILED: "error.main"
 _STAGE_SX = {
     "display": "inline-flex",
     "alignItems": "center",
-    "gap": "6px",
+    "gap": 1,
     "height": "28px",
-    "px": "10px",
+    "px": 1.5,
     "border": 1,
     "borderColor": "divider",
     "borderRadius": "8px",

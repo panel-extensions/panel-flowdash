@@ -47,7 +47,7 @@ _CSS = """
 .fd-what-breaks .head { font-weight: 500; margin-bottom: 4px; }
 .fd-what-breaks ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .fd-what-breaks li { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.fd-what-breaks .mi { font-family: 'Material Icons'; font-size: 18px; line-height: 1; align-self: center;
+.fd-what-breaks .mi { font-family: 'Material Icons'; font-size: 1.25rem; line-height: 1; align-self: center;
   color: var(--mui-palette-text-secondary); font-style: normal; font-weight: normal;
   -webkit-font-feature-settings: 'liga'; font-feature-settings: 'liga'; }
 .fd-what-breaks .title { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -55,8 +55,8 @@ _CSS = """
   color: var(--mui-palette-text-secondary); }
 .fd-what-breaks .nodes { font-family: ui-monospace, monospace; font-size: 0.8125rem;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-what-breaks .effect { margin-top: 6px; }
-.fd-asset-lineage .section + .section { margin-top: 10px; }
+.fd-what-breaks .effect { margin-top: var(--fd-space-2, 4px); }
+.fd-asset-lineage .section + .section { margin-top: var(--fd-space-4, 12px); }
 .fd-asset-lineage .head { font-size: 0.75rem; letter-spacing: 0.4px; text-transform: uppercase;
   color: var(--mui-palette-text-secondary); }
 """

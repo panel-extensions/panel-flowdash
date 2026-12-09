@@ -17,11 +17,13 @@ from panel_flowdash.groups import component_nodes
 from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.node_card import NodeCard
 from panel_flowdash.ui.tile_layout import GRID_COLUMNS, layout_summary
+from panel_flowdash.ui.tokens import m
 
 _KEYS_CSS = """
 .fd-keys { display: flex; align-items: center; gap: 12px; white-space: nowrap; line-height: 20px;
-  font-size: 12px; color: var(--mui-palette-text-secondary, inherit); }
-kbd { font: inherit; font-size: 11px; padding: 0 5px; margin-right: 4px; border-radius: 4px;
+  font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary, inherit); }
+kbd { font: inherit; font-size: var(--fd-text-xs, 0.6875rem); padding: 0 4px; margin-right: 4px;
+  border-radius: var(--fd-radius-sm, 4px);
   border: 1px solid var(--mui-palette-divider, rgba(127, 127, 127, 0.4)); }
 """
 
@@ -74,7 +76,7 @@ _VIEW_TOGGLE_SX = {
     "border": "none",
     "borderRadius": "4px",
     "gap": "4px",
-    "px": "6px",
+    "px": 1,
     "py": "2px",
     "color": "text.secondary",
 }
@@ -279,7 +281,7 @@ class StatusBar(Viewer):
         )
         self.zoom = pmui.Typography(
             variant="caption",
-            margin=(0, 4, 0, 6),
+            margin=m(r=2, l=3),
             align="center",
             styles={"flex": "none"},
             sx=_NOWRAP,

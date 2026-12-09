@@ -18,9 +18,9 @@ const ROW_SX = {
   "& + &": {borderTop: "var(--fd-surface-edge, 1px solid var(--mui-palette-divider))"},
 }
 
-const HEAD_SX = {alignItems: "center", display: "flex", flexWrap: "nowrap", gap: "6px", minWidth: 0}
+const HEAD_SX = {alignItems: "center", display: "flex", flexWrap: "nowrap", gap: "var(--fd-space-3, 8px)", minWidth: 0}
 
-const NAME_SX = {flexShrink: 0, fontSize: "0.78125rem", fontWeight: 500}
+const NAME_SX = {flexShrink: 0, fontSize: "var(--fd-text-md, 0.8125rem)", fontWeight: 500}
 
 const CAPTION_SX = {color: "text.secondary", display: "block", fontSize: "0.75rem"}
 
@@ -67,13 +67,13 @@ function WiredRow({row, send}) {
             onClick={() => send("edge", row.name)}
             sx={{p: "2px", color: "text.secondary", flexShrink: 0}}
           >
-            <MIcon sx={{fontSize: 16}}>edit</MIcon>
+            <MIcon sx={{fontSize: "1rem"}}>edit</MIcon>
           </IconButton>
         </Tip>
       </Box>
       <div
         className="fd-input-summary"
-        style={{marginTop: "3px"}}
+        style={{marginTop: "var(--fd-space-2, 4px)"}}
         dangerouslySetInnerHTML={{__html: row.summary}}
       />
       {row.ignored != null && (
@@ -84,7 +84,7 @@ function WiredRow({row, send}) {
             disabled
             fullWidth
             size="small"
-            sx={{mt: "6px", mb: "2px", ...DENSE_SX}}
+            sx={{mt: "var(--fd-space-3, 8px)", mb: "2px", ...DENSE_SX}}
           />
           <Box sx={{...HEAD_SX, justifyContent: "space-between"}}>
             <Typography variant="caption" sx={CAPTION_SX}>Ignored while connected</Typography>
@@ -92,7 +92,7 @@ function WiredRow({row, send}) {
               className="fd-literal-disconnect"
               size="small"
               variant="text"
-              startIcon={<MIcon sx={{fontSize: 18}}>link_off</MIcon>}
+              startIcon={<MIcon sx={{fontSize: "1.25rem"}}>link_off</MIcon>}
               onClick={() => send("disconnect", row.name)}
               sx={{textTransform: "none", flexShrink: 0}}
             >
@@ -120,9 +120,9 @@ function FreeRow({row, editor, send}) {
                 aria-label="Remove the value set here"
                 size="small"
                 onClick={() => send("clear", row.name)}
-                sx={{p: "5px", visibility: row.set ? "visible" : "hidden"}}
+                sx={{p: "4px", visibility: row.set ? "visible" : "hidden"}}
               >
-                <MIcon sx={{fontSize: 20}}>backspace</MIcon>
+                <MIcon sx={{fontSize: "1.25rem"}}>backspace</MIcon>
               </IconButton>
             </Tip>
           </>
@@ -132,7 +132,7 @@ function FreeRow({row, editor, send}) {
       <Typography
         variant="caption"
         className="fd-input-caption"
-        sx={{...CAPTION_SX, ...(editor != null ? {mx: "10px"} : {mt: "3px"})}}
+        sx={{...CAPTION_SX, ...(editor != null ? {mx: "var(--fd-space-4, 12px)"} : {mt: "var(--fd-space-2, 4px)"})}}
       >
         {row.caption}
       </Typography>

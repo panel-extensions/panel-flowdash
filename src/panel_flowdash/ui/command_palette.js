@@ -10,21 +10,21 @@ const LIMIT_QUERY = 20
 const FIELD_CSS = `
 :host { display: flex; align-items: center; }
 .fd-cmdk-field {
-  display: flex; align-items: center; gap: 10px; box-sizing: border-box;
-  width: min(480px, 36vw); height: 40px; padding: 0 8px 0 14px;
-  border: 1px solid transparent; border-radius: 20px; cursor: text;
+  display: flex; align-items: center; gap: var(--fd-space-3, 8px); box-sizing: border-box;
+  width: min(480px, 36vw); height: 40px; padding: 0 var(--fd-space-3, 8px) 0 var(--fd-space-4, 12px);
+  border: 1px solid transparent; border-radius: var(--fd-radius-full, 999px); cursor: text;
   background: var(--mui-palette-action-hover); color: var(--mui-palette-text-secondary);
-  font: inherit; font-size: 0.9375rem; text-align: left;
+  font: inherit; font-size: var(--fd-text-lg, 0.875rem); text-align: left;
 }
 .fd-cmdk-field:hover { border-color: var(--mui-palette-divider); }
 .fd-cmdk-field:focus-visible { outline: 2px solid var(--mui-palette-primary-main); outline-offset: 1px; }
 .fd-cmdk-label { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .fd-cmdk-icon {
-  font-family: "Material Icons Outlined", "Material Icons"; font-size: 20px; line-height: 1;
+  font-family: "Material Icons Outlined", "Material Icons"; font-size: 1.25rem; line-height: 1;
   font-feature-settings: "liga"; -webkit-font-smoothing: antialiased; font-style: normal;
 }
 kbd {
-  font: inherit; font-size: 0.75rem; line-height: 1; padding: 3px 6px; border-radius: 4px;
+  font: inherit; font-size: 0.75rem; line-height: 1; padding: var(--fd-space-1, 2px) var(--fd-space-2, 4px); border-radius: 4px;
   border: 1px solid var(--mui-palette-divider); background: var(--mui-palette-background-paper);
   color: var(--mui-palette-text-secondary); white-space: nowrap;
 }
@@ -44,21 +44,21 @@ const DIALOG_CSS = `
 :host { all: initial; font-family: var(--mui-font-family, Roboto, "Helvetica Neue", Arial, sans-serif); }
 .backdrop {
   position: fixed; inset: 0; z-index: 1400; display: flex; justify-content: center;
-  align-items: flex-start; padding: 72px 16px 16px; box-sizing: border-box;
+  align-items: flex-start; padding: var(--fd-space-8, 48px) var(--fd-space-5, 16px) var(--fd-space-5, 16px); box-sizing: border-box;
   background: rgba(0, 0, 0, 0.4);
 }
 .dialog {
   display: flex; flex-direction: column; width: min(880px, 100%); max-height: min(640px, 100%);
-  border-radius: 16px; overflow: hidden; box-sizing: border-box;
+  border-radius: var(--fd-radius-lg, 12px); overflow: hidden; box-sizing: border-box;
   background: var(--mui-palette-background-paper); color: var(--mui-palette-text-primary);
   /* Material lightens raised surfaces in the dark scheme; the variable is unset in light. */
   background-image: var(--mui-overlays-16, none);
   box-shadow: 0 24px 48px rgba(0, 0, 0, 0.3); border: 1px solid var(--mui-palette-divider);
 }
-.search { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-bottom: 1px solid var(--mui-palette-divider); }
+.search { display: flex; align-items: center; gap: 12px; padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px); border-bottom: 1px solid var(--mui-palette-divider); }
 .search input {
   flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 4px 0;
-  color: inherit; font: inherit; font-size: 1.125rem;
+  color: inherit; font: inherit; font-size: var(--fd-title-sm, 1rem);
 }
 .search input::placeholder { color: var(--mui-palette-text-secondary); opacity: 1; }
 .body { display: flex; flex: 1; min-height: 0; }
@@ -71,36 +71,36 @@ const DIALOG_CSS = `
 .dialog.help { width: min(520px, 100%); }
 .help .side { width: auto; flex: 1; border-left: 0; background: none; }
 .help .results { display: none; }
-.group { font-size: 0.8125rem; font-weight: 500; color: var(--mui-palette-text-secondary); padding: 12px 12px 6px; }
+.group { font-size: 0.8125rem; font-weight: 500; color: var(--mui-palette-text-secondary); padding: 12px 12px var(--fd-space-2, 4px); }
 .group:first-child { padding-top: 4px; }
 .item {
-  display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-radius: 8px;
+  display: flex; align-items: center; gap: var(--fd-space-4, 12px); padding: 8px 12px; border-radius: 8px;
   cursor: pointer; min-height: 40px; box-sizing: border-box;
 }
 .item[aria-selected="true"] { background: rgba(var(--mui-palette-primary-mainChannel) / 0.14); }
 .item .fd-cmdk-icon { color: var(--mui-palette-text-secondary); }
 .text { flex: 1; min-width: 0; }
 .title, .subtitle { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.title { font-size: 0.9375rem; }
+.title { font-size: var(--fd-text-lg, 0.875rem); }
 .subtitle { font-size: 0.8125rem; color: var(--mui-palette-text-secondary); margin-top: 2px; }
 mark { background: none; color: inherit; font-weight: 700; }
 .hint { font-size: 0.875rem; color: var(--mui-palette-text-secondary); }
 .keys { display: flex; gap: 4px; flex-shrink: 0; }
-.empty { padding: 24px 12px; color: var(--mui-palette-text-secondary); font-size: 0.9375rem; }
+.empty { padding: 24px 12px; color: var(--mui-palette-text-secondary); font-size: var(--fd-text-lg, 0.875rem); }
 .side h3 { margin: 0 0 8px; font-size: 0.875rem; font-weight: 500; }
-.side h3:not(:first-child) { margin-top: 20px; }
-.shortcut { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.875rem; padding: 5px 0; }
+.side h3:not(:first-child) { margin-top: var(--fd-space-6, 24px); }
+.shortcut { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 0.875rem; padding: var(--fd-space-2, 4px) 0; }
 .footer {
-  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; padding: 10px 16px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--fd-space-2, 4px) var(--fd-space-5, 16px); padding: var(--fd-space-3, 8px) var(--fd-space-5, 16px);
   border-top: 1px solid var(--mui-palette-divider); font-size: 0.8125rem; color: var(--mui-palette-text-secondary);
 }
 .footer span { display: inline-flex; align-items: center; gap: 4px; }
 .fd-cmdk-icon {
-  font-family: "Material Icons Outlined", "Material Icons"; font-size: 20px; line-height: 1;
+  font-family: "Material Icons Outlined", "Material Icons"; font-size: 1.25rem; line-height: 1;
   font-feature-settings: "liga"; -webkit-font-smoothing: antialiased; font-style: normal;
 }
 kbd {
-  font: inherit; font-size: 0.75rem; line-height: 1; padding: 3px 6px; border-radius: 4px; min-width: 8px;
+  font: inherit; font-size: 0.75rem; line-height: 1; padding: var(--fd-space-1, 2px) var(--fd-space-2, 4px); border-radius: 4px; min-width: 8px;
   text-align: center; border: 1px solid var(--mui-palette-divider);
   background: var(--mui-palette-background-paper); color: var(--mui-palette-text-secondary);
 }
@@ -442,7 +442,7 @@ export function render({model, el: root}) {
       "div", {class: help ? "dialog help" : "dialog", role: "dialog", "aria-modal": "true",
               "aria-label": help ? "Keyboard shortcuts" : "Command palette"},
       el("div", {class: "search"}, icon(help ? "keyboard" : "search"),
-         help ? el("div", {style: "flex: 1; font-size: 1.125rem"}, "Keyboard shortcuts") : input,
+         help ? el("div", {style: "flex: 1; font-size: var(--fd-title-sm, 1rem)"}, "Keyboard shortcuts") : input,
          el("kbd", {}, "Esc")),
       el("div", {class: "body"}, results, shortcutColumn()),
       help ? null : footer,

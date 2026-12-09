@@ -13,7 +13,7 @@ const ICON_FONT = {
 }
 
 function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: 20, ...sx}}>{children}</Icon>
+  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem", ...sx}}>{children}</Icon>
 }
 
 // A plain glyph, for the icons in cards where an Icon component each would cost.
@@ -21,7 +21,7 @@ function Glyph({children}) {
   return <span className="mi" aria-hidden="true">{children}</span>
 }
 
-const ROUNDED = {textTransform: "none", borderRadius: 5}
+const ROUNDED = {textTransform: "none", borderRadius: "var(--fd-radius-full, 999px)"}
 
 function rootSx(theme) {
   const p = theme.palette
@@ -29,10 +29,10 @@ function rootSx(theme) {
   return {
     display: "flex", width: "100%", height: "100%", minWidth: 0, minHeight: 0,
     fontFamily: theme.typography.fontFamily, color: p.text.primary,
-    "& .mi": {...ICON_FONT, fontSize: 18, display: "inline-block"},
+    "& .mi": {...ICON_FONT, fontSize: "1.25rem", display: "inline-block"},
     "& .fd-gallery-main": {
       flex: "1 1 auto", minWidth: 0, minHeight: 0, overflowY: "auto", boxSizing: "border-box",
-      padding: "24px 0 64px",
+      padding: "24px 0 48px",
     },
     // The page's one centred column: the wide width inside the gutters, as
     // tokens.page_column("wide"); the fallbacks are WIDTH["wide"] and GUTTER["wide"].
@@ -56,37 +56,37 @@ function rootSx(theme) {
       height: 96, display: "grid", placeItems: "center", borderBottom: `1px solid ${p.divider}`,
       background: p.action.hover, color: p.text.secondary,
     },
-    "& .preview .mi": {fontSize: 36},
-    "& .body": {padding: "12px 16px 14px", minWidth: 0},
+    "& .preview .mi": {fontSize: "1.75rem"},
+    "& .body": {padding: "12px 16px", minWidth: 0},
     "& .head": {display: "flex", alignItems: "center", gap: "8px", minWidth: 0},
     "& .head .mi": {color: p.primary.main},
-    "& .title": {flex: 1, minWidth: 0, fontSize: 15, fontWeight: 500, lineHeight: "22px", ...ellipsis},
-    "& .role": {flex: "none", fontSize: 12, color: p.text.secondary},
-    "& .description": {margin: "4px 0 8px", fontSize: 13, lineHeight: "20px", color: p.text.secondary, ...ellipsis},
-    "& .badges": {display: "flex", flexWrap: "wrap", gap: "6px"},
+    "& .title": {flex: 1, minWidth: 0, fontSize: "var(--fd-title-sm, 1rem)", fontWeight: 500, lineHeight: "22px", ...ellipsis},
+    "& .role": {flex: "none", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary},
+    "& .description": {margin: "4px 0 8px", fontSize: "var(--fd-text-md, 0.8125rem)", lineHeight: "20px", color: p.text.secondary, ...ellipsis},
+    "& .badges": {display: "flex", flexWrap: "wrap", gap: "4px"},
     "& .badge": {
-      display: "inline-flex", alignItems: "center", height: 20, padding: "0 6px", borderRadius: "4px",
-      fontSize: 12, lineHeight: "20px", whiteSpace: "nowrap", background: p.action.selected, color: p.text.primary,
+      display: "inline-flex", alignItems: "center", height: 20, padding: "0 8px", borderRadius: "4px",
+      fontSize: "var(--fd-text-sm, 0.75rem)", lineHeight: "20px", whiteSpace: "nowrap", background: p.action.selected, color: p.text.primary,
     },
     "& .badge.out": {background: `rgba(${p.primary.mainChannel} / 0.14)`},
-    "& .usage": {marginTop: "10px", fontSize: 12, color: p.text.secondary},
+    "& .usage": {marginTop: "8px", fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary},
     "& .flowdash-gallery-detail": {
       flex: "0 0 400px", width: 400, height: "100%", overflowY: "auto", boxSizing: "border-box",
       borderLeft: `1px solid ${p.divider}`, background: p.background.paper,
     },
-    "& .section": {padding: "16px 20px", borderBottom: `1px solid ${p.divider}`, display: "flex", flexDirection: "column", gap: "8px"},
+    "& .section": {padding: "16px 24px", borderBottom: `1px solid ${p.divider}`, display: "flex", flexDirection: "column", gap: "8px"},
     "& .box": {
-      flex: "none", width: 44, height: 44, borderRadius: "10px", display: "grid", placeItems: "center",
+      flex: "none", width: 44, height: 44, borderRadius: "var(--fd-radius-md, 8px)", display: "grid", placeItems: "center",
       color: p.primary.main, background: `rgba(${p.primary.mainChannel} / 0.12)`,
     },
-    "& .box .mi": {fontSize: 22},
-    "& table": {width: "100%", borderCollapse: "collapse", fontSize: 13},
+    "& .box .mi": {fontSize: "1.25rem"},
+    "& table": {width: "100%", borderCollapse: "collapse", fontSize: "var(--fd-text-md, 0.8125rem)"},
     "& th": {
-      textAlign: "left", fontWeight: 500, fontSize: 12, color: p.text.secondary, padding: "0 8px 6px 0",
+      textAlign: "left", fontWeight: 500, fontSize: "var(--fd-text-sm, 0.75rem)", color: p.text.secondary, padding: "0 8px 8px 0",
       borderBottom: `1px solid ${p.divider}`,
     },
     "& td": {verticalAlign: "top", padding: "8px 8px 8px 0", borderBottom: `1px solid ${p.divider}`},
-    "& td .mi": {fontSize: 16, color: p.text.secondary, verticalAlign: "-3px"},
+    "& td .mi": {fontSize: "1rem", color: p.text.secondary, verticalAlign: "-3px"},
     "& td.name": {fontWeight: 500, whiteSpace: "nowrap"},
     "& .muted": {color: p.text.secondary},
     "@media (max-width: 599.95px)": {"& .fd-gallery-main": {padding: "16px 0 48px"}},
@@ -205,7 +205,7 @@ function Detail({entry, addItems, emit, onClose}) {
   const meta = `${entry.role_name}, ${entry.usage.charAt(0).toLowerCase()}${entry.usage.slice(1)}`
   return (
     <div className="flowdash-gallery-detail" role="complementary" aria-label={`${entry.title} details`}>
-      <div className="section" style={{paddingTop: 20, gap: 12}}>
+      <div className="section" style={{paddingTop: 24, gap: 12}}>
         <Box sx={{display: "flex", gap: 1.5, alignItems: "flex-start"}}>
           <div className="box"><Glyph>{entry.icon}</Glyph></div>
           <Box sx={{flex: 1, minWidth: 0}}>
@@ -346,11 +346,11 @@ export function render({model}) {
     <Box className="fd-component-gallery" sx={rootSx}>
       <div className="fd-gallery-main flowdash-gallery">
         <div className="fd-gallery-column">
-          <Box sx={{mb: "20px"}}>
+          <Box sx={{mb: 3}}>
             <Typography variant="h4" sx={{fontWeight: 400}}>Components</Typography>
             <Typography variant="body1" sx={{color: "text.secondary", mt: "4px"}}>{description}</Typography>
           </Box>
-          <Box className="flowdash-gallery-toolbar" sx={{display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", mb: "20px"}}>
+          <Box className="flowdash-gallery-toolbar" sx={{display: "flex", flexWrap: "wrap", gap: 1, alignItems: "center", mb: 3}}>
             <TextField
               size="small"
               placeholder="Search by name, description, tag or port"

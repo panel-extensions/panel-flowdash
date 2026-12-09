@@ -25,6 +25,7 @@ from panel_flowdash.ui.tile_bands import (
     base_band,
 )
 from panel_flowdash.ui.tile_layout import GRID, move_buttons, off_grid, update_tile
+from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
     from panel.viewable import Viewable
@@ -35,7 +36,7 @@ _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
 
 _ICON_CSS = """
-span { font-family: "Material Icons"; font-size: 18px; line-height: 1;
+span { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
   font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
 """
 
@@ -258,7 +259,7 @@ class LayoutPanel(Viewer):
         icon = pn.pane.HTML(
             f'<span aria-hidden="true">{"visibility_off" if entry.hidden else "tune"}</span>',
             width=20,
-            margin=(2, 10, 0, 0),
+            margin=m(t=1, r=4),
             stylesheets=[_ICON_CSS],
         )
         objects: list[Viewable] = [

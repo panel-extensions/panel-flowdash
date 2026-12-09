@@ -18,6 +18,7 @@ from panel_flowdash.ui.tokens import (
     SHADOW_OVERLAY,
     SURFACE_EDGE,
     SURFACE_OVERLAY,
+    m,
     px,
 )
 
@@ -206,7 +207,7 @@ _HANDLE_CSS = """
 }
 .fd-control-handle {
   font-family: "Material Icons";
-  font-size: 18px;
+  font-size: 1rem;
   line-height: 24px;
   width: 16px;
   height: 24px;
@@ -515,9 +516,7 @@ class ControlsBar(Viewer):
             self._key_count += 1
             key = self.keys[instance_id] = f"{self._uid}-{self._key_count}"
             # Clear of the floating label, which Material UI fits into the input's top margin.
-            note = pn.Row(
-                margin=(0, 0, 6, 10), visible=False, css_classes=["fd-control-provenance"]
-            )
+            note = pn.Row(margin=m(b=2, l=4), visible=False, css_classes=["fd-control-provenance"])
             self._provenance[instance_id] = ((None, None), note)
             wrapper = pn.Column(
                 self._handle(key),

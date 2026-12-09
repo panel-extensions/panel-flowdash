@@ -13,7 +13,7 @@ const ICON_FONT = {
 }
 
 function MIcon({sx, children}) {
-  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: 20, ...sx}}>{children}</Icon>
+  return <Icon baseClassName="fd-icon" sx={{...ICON_FONT, fontSize: "1.25rem", ...sx}}>{children}</Icon>
 }
 
 const TRIGGER = "button, [role=button], a[href]"
@@ -212,7 +212,7 @@ function Body({items, query, setQuery, recentShown, onPick, onClose, autoFocus, 
             "aria-autocomplete": "list",
           }}
           sx={{
-            width: "100%", px: 1.5, py: "2px", fontSize: 14, borderRadius: 1,
+            width: "100%", px: 1.5, py: "2px", fontSize: "var(--fd-text-lg, 0.875rem)", borderRadius: 1,
             border: 1, borderColor: "divider", "&.Mui-focused": {borderColor: "primary.main"},
           }}
         />

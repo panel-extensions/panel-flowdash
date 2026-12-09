@@ -123,11 +123,11 @@ _HEADER_CSS = """
 /* The component's name gives way before the node's. */
 .fd-cp-name { overflow: hidden; text-overflow: ellipsis; flex: 0 0.01 auto; min-width: 48px; }
 .fd-cp-kind { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 18px; line-height: 1;
+.fd-cp-icon { font-family: "Material Icons"; font-size: 1.25rem; line-height: 1;
   font-feature-settings: "liga"; color: var(--mui-palette-text-secondary); }
 .fd-cp-name { font-family: var(--fd-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
-  font-weight: 600; font-size: 14px; color: var(--mui-palette-text-primary); }
-.fd-cp-kind { font-size: 12px; color: var(--mui-palette-text-secondary); }
+  font-weight: 600; font-size: var(--fd-text-lg, 0.875rem); color: var(--mui-palette-text-primary); }
+.fd-cp-kind { font-size: var(--fd-text-sm, 0.75rem); color: var(--mui-palette-text-secondary); }
 .fd-cp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none;
   background: var(--mui-palette-success-main, #2e7d32); }
 .fd-cp-dot.error { background: var(--mui-palette-error-main, #d32f2f); }
@@ -136,8 +136,8 @@ _HEADER_CSS = """
 
 _BAR_CSS = """
 :host { min-width: 0; }
-.fd-cp-bar { display: flex; align-items: center; gap: 10px; height: 100%;
-  font-size: 12px; line-height: 18px; color: var(--mui-palette-text-secondary); white-space: nowrap;
+.fd-cp-bar { display: flex; align-items: center; gap: var(--fd-space-3, 8px); height: 100%;
+  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); white-space: nowrap;
   overflow: hidden; text-overflow: ellipsis; }
 .fd-cp-bar b { font-weight: 600; color: var(--mui-palette-text-primary); }
 .fd-cp-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -145,10 +145,10 @@ _BAR_CSS = """
 .fd-cp-error { color: var(--mui-palette-error-main, #d32f2f); }
 .fd-cp-warn { color: var(--mui-palette-warning-main, #ed6c02); }
 .fd-cp-ok, .fd-cp-error, .fd-cp-warn { display: inline-flex; align-items: center; gap: 4px; }
-.fd-cp-icon { font-family: "Material Icons"; font-size: 16px; line-height: 1; width: 16px;
+.fd-cp-icon { font-family: "Material Icons"; font-size: 1rem; line-height: 1; width: 16px;
   font-feature-settings: "liga"; flex: none; }
-.fd-cp-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px; font-size: 13px;
-  line-height: 20px; color: var(--mui-palette-text-secondary); white-space: normal; }
+.fd-cp-empty { display: flex; flex-direction: column; gap: 4px; padding: 16px;
+  font-size: var(--fd-text-md, 0.8125rem); line-height: 20px; color: var(--mui-palette-text-secondary); white-space: normal; }
 .fd-cp-empty b { font-weight: 600; color: var(--mui-palette-text-primary); }
 """
 
@@ -179,7 +179,8 @@ _STALE_CSS = """
 _TABLE_CSS = """
 :host { overflow: auto; height: 100%; }
 /* Columns as wide as their content, scrolling sideways once they outgrow the pane. */
-:host table.panel-df { border-collapse: collapse; width: max-content; min-width: 0; font-size: 12px; border: none !important;
+:host table.panel-df { border-collapse: collapse; width: max-content; min-width: 0;
+  font-size: var(--fd-text-sm, 0.75rem); border: none !important;
   border-radius: 0 !important;
   font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }
 .panel-df thead th { position: sticky; top: 0; z-index: 1; text-align: right; font-weight: 600;
@@ -494,8 +495,8 @@ class CodePanel(Viewer):
             align="center",
             sx={
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -590,8 +591,8 @@ class CodePanel(Viewer):
             sx={
                 "flexWrap": "nowrap",
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -634,7 +635,7 @@ class CodePanel(Viewer):
             align="center",
             visible=False,
             description=f"Format the code ({FORMAT_SHORTCUT})",
-            sx={"textTransform": "none", "py": "1px", "fontSize": "0.75rem"},
+            sx={"textTransform": "none", "py": "2px", "fontSize": "0.75rem"},
             css_classes=["fd-code-format"],
         )
         self.format_button.on_click(lambda _event: self.format())
@@ -674,8 +675,8 @@ class CodePanel(Viewer):
             # Small enough for the strip, so the summary sits beside it on the same line.
             sx={
                 "& .MuiToggleButton-root": {
-                    "py": "1px",
-                    "px": "10px",
+                    "py": "2px",
+                    "px": 1,
                     "fontSize": "0.75rem",
                     "lineHeight": "20px",
                     "textTransform": "none",
@@ -716,7 +717,7 @@ class CodePanel(Viewer):
             margin=(0, 4, 0, 0),
             align="center",
             description="Run the draft (Ctrl+Enter)",
-            sx={"textTransform": "none", "py": "1px", "fontSize": "0.75rem"},
+            sx={"textTransform": "none", "py": "2px", "fontSize": "0.75rem"},
             css_classes=["fd-code-stale-run"],
         )
         self.stale_run_button.on_click(lambda _event: self.run())

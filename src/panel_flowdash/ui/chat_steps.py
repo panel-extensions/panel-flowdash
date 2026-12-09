@@ -52,7 +52,8 @@ _STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "sto
 # Follow-ups stack as turns, a divider above each.
 _FOLLOW_UP_CSS = """
 .chat-message-meta .MuiTypography-caption.chat-message-hover { opacity: 1 !important; }
-:host(.fd-follow-up) { border-top: 1px solid var(--mui-palette-divider); padding-top: 20px; margin-top: 20px !important; }
+:host(.fd-follow-up) { border-top: 1px solid var(--mui-palette-divider); padding-top: var(--fd-space-6, 24px);
+  margin-top: var(--fd-space-6, 24px) !important; }
 """
 
 

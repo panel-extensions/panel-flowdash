@@ -21,7 +21,7 @@ _CARET_SX = {
     "&::after": {
         "content": '"expand_more"',
         "fontFamily": '"Material Icons"',
-        "fontSize": "16px",
+        "fontSize": "1rem",
         "lineHeight": 1,
         "marginRight": px(3),
         "marginLeft": f"-{px(2)}",
