@@ -104,6 +104,11 @@ STEP_TEXT: dict[str, Describer] = {
         "Looked at the data", summary="looked at the data", running="Looking at the data"
     ),
     "validate_dashboard": StepText("Checked the answer", running="Checking the answer"),
+    "view_dashboard": StepText(
+        "Looked at the dashboard",
+        summary="looked at the dashboard",
+        running="Looking at the dashboard",
+    ),
     "add_node": _add_node,
     "set_config": lambda a, _r: StepText(
         f"Changed {a.get('name') or 'a node'}",
