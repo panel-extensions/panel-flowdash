@@ -589,10 +589,10 @@ def test_the_selected_section_keeps_its_label_in_line_with_the_others(page, tmp_
     expect(selected).to_contain_text("General")
 
     def label_x(item):
-        return item.locator(".MuiListItemIcon-root").bounding_box()["x"]
+        return item.locator(".MuiListItemText-root").bounding_box()["x"]
 
     assert label_x(selected) == label_x(other)
     # The selected item's bar is an inset shadow on its left edge, in the primary colour.
     shadow = selected.evaluate("el => getComputedStyle(el).boxShadow")
     assert "inset" in shadow and "3px 0px 0px" in shadow
-    assert other.evaluate("el => getComputedStyle(el).boxShadow").startswith("rgba(0, 0, 0, 0)")
+    assert other.evaluate("el => getComputedStyle(el).boxShadow") == "none"

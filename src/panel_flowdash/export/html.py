@@ -45,7 +45,8 @@ main {
   padding: 48px ${gutter}px 64px;
 }
 h1, h2, h3, h4 { font-weight: 500; line-height: 1.25; margin: 1.6em 0 0.5em; }
-h1.fd-title { font-size: ${title_lg}; font-weight: 400; margin-top: 0; }
+h1 { font-size: ${title_lg}; }
+h1.fd-title { font-weight: 400; margin-top: 0; }
 h2 { font-size: ${title_md}; }
 h3 { font-size: ${title_sm}; }
 h4 { font-size: 1em; }

@@ -116,7 +116,7 @@ _SUGGESTIONS_SX = {
     "& .MuiListItemButton-root, & .MuiListItem-root": {
         "border": 1,
         "borderColor": "divider",
-        "borderRadius": "12px",
+        "borderRadius": 3,
         "alignItems": "flex-start",
         "py": 1.5,
         "px": 2,
@@ -137,7 +137,7 @@ _CHATS_SX = {
 }
 
 # A host's "Your data" card, left out on a phone to keep Ask short.
-_DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": "12px"}
+_DATA_SX = {"display": {"xs": "none", "sm": "block"}, "p": 2, "borderRadius": 3}
 
 _HEADING = "What do you want to know?"
 _SUBHEADING = "Ask in plain words. Each answer shows the query behind it and is kept as a chat."

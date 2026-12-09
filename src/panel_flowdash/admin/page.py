@@ -61,11 +61,10 @@ _NAV_SX = {
         "pl": 3,
         "pr": 2,
         "py": 1,
-        # An inset shadow marks the selected item, so the text keeps the 24 px inset.
-        "boxShadow": "inset 3px 0 0 transparent",
     },
     "& .MuiListItemIcon-root": {"minWidth": "34px"},
     "& .MuiListItemText-primary": {"fontSize": "0.875rem", "letterSpacing": "0.15px"},
+    # An inset shadow marks the selected item, so its text keeps the 24 px inset.
     "& .MuiListItemButton-root.Mui-selected": {
         "boxShadow": "inset 3px 0 0 var(--mui-palette-primary-main)",
         "bgcolor": "rgba(var(--mui-palette-primary-mainChannel) / 0.12)",

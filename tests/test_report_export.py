@@ -588,7 +588,8 @@ class TestBlockSize:
         assert sizes == {
             TYPE[step].size for step in ("title-lg", "title-md", "title-sm", "text-md")
         }
-        assert f"h1.fd-title {{ font-size: {TYPE['title-lg'].size};" in CSS
+        for tag, step in (("h1", "title-lg"), ("h2", "title-md"), ("h3", "title-sm")):
+            assert f"\n{tag} {{ font-size: {TYPE[step].size}; }}" in CSS
         assert "$" not in CSS
 
     def test_a_hook_written_before_the_size_still_exports(self, sized):
