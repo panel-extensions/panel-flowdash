@@ -514,8 +514,12 @@ def model_entries(
 def default_model_id(
     ai: Mapping[str, t.Any] | None, entries: Sequence[ModelEntry], code_default: str | None
 ) -> str | None:
-    """Return the default model: the one given in code, else the file's, else the first."""
-    ids = [e.id for e in entries]
+    """Return the default model: the one given in code, else the file's, else the first.
+
+    The default is the assistant's model, so a model not offered to the
+    assistant is passed over, for the first that is.
+    """
+    ids = [e.id for e in entries if "assistant" in e.offered_to] or [e.id for e in entries]
     for candidate in (code_default, (ai or {}).get("default")):
         if candidate and candidate in ids:
             return candidate

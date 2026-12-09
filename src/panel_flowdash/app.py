@@ -10,6 +10,7 @@ import os
 import pathlib
 import traceback
 import typing as t
+import weakref
 from contextlib import asynccontextmanager
 from functools import cache, partial
 from urllib.parse import parse_qs, parse_qsl, urlencode
@@ -173,7 +174,7 @@ from panel_flowdash.ui.text import (
     markdown_pane,
 )
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer
+from panel_flowdash.util import call_locked, notify, page_dialog, panel_call, panel_viewer
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -217,6 +218,26 @@ def _merged(base: dict | None, update: dict | None) -> dict:
 
 # The project file each served directory writes when it has none yet, shared by its sessions.
 _SETTINGS_PROJECTS: dict[str, Project] = {}
+
+# The open sessions with an assistant, each with its document, told when the models change.
+_MODEL_SESSIONS: weakref.WeakKeyDictionary[FlowDashApp, t.Any] = weakref.WeakKeyDictionary()
+
+
+def models_changed(project: Project) -> None:
+    """Offer every open session using *project* the models its ``ai`` section lists now."""
+    path = str(pathlib.Path(project.path).resolve()) if project.path else None
+    for app, doc in list(_MODEL_SESSIONS.items()):
+        try:
+            theirs = app._settings_project()
+        except Exception:
+            continue
+        same = theirs is project or (
+            path is not None
+            and theirs.path is not None
+            and str(pathlib.Path(theirs.path).resolve()) == path
+        )
+        if same:
+            call_locked(doc, app._refresh_models)
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -1186,6 +1207,10 @@ class FlowDashApp(Viewer):
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
         self._command_palette = CommandPaletteController.install(self)
         self._agent_session = self._build_agent_session()
+        if self._agent_session is not None and _served():
+            doc = pn.state.curdoc
+            _MODEL_SESSIONS[self] = doc
+            doc.on_session_destroyed(lambda _context: _MODEL_SESSIONS.pop(self, None))
         if self._agent_session is not None and self._shell is not None:
             toggle = self._agent_session.drawer.toggle
             toggle.stylesheets = [*toggle.stylesheets, _TOGGLE_ICON_ONLY_WHEN_COMPACT]
@@ -2831,22 +2856,16 @@ class FlowDashApp(Viewer):
         except ImportError as exc:
             logger.error("%s (%s)", AGENT_EXTRA_MISSING, exc)
             return None
-        from panel_flowdash.ai import model_choice
-
         entries, default = self._model_entries(ai)
-        offered = {
-            surface: [e for e in entries if e.offered(self._identity, surface)]
-            for surface in ("assistant", "explore")
-        }
-        if entries and not offered["assistant"]:
+        if entries and not any(e.offered(self._identity, "assistant") for e in entries):
             return None
-        models = [model_choice(e, ai, default) for e in offered["assistant"]]
-        ids = [m.id for m in models]
-        model = default if default in ids else next(iter(ids), None)
+        models, model, explore_models = self._offered_models(ai, entries, default)
         target = next((m.target for m in models if m.id == model), model)
         # With a choice the picker names every request's model, so an unusable default must not fail here.
         checks = {"defer_model_check": True} if len(models) > 1 else {}
-        exploring = self.explore_agent is not False and (not entries or bool(offered["explore"]))
+        exploring = self.explore_agent is not False and (
+            not entries or any(e.offered(self._identity, "explore") for e in entries)
+        )
         choice = next((m for m in models if m.id == model), None)
         # A model string given as `agent` is the default model, made with the project's provider key.
         try:
@@ -2870,9 +2889,6 @@ class FlowDashApp(Viewer):
         if agent is None:
             return None
         made = self.agent is None or self.agent is True or isinstance(self.agent, str)
-        explore_models = None
-        if entries and [e.id for e in offered["explore"]] != ids:
-            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
         # Explore starts on the first model offered to it, which may not be the assistant's.
         explore_choice = explore_models[0] if explore_models else choice
         explore_target = explore_choice.target if explore_models else target
@@ -2933,6 +2949,54 @@ class FlowDashApp(Viewer):
             agent_factory=self.agent_factory,
             explore_agent_factory=self.explore_agent_factory,
         )
+
+    def _offered_models(
+        self, ai: dict[str, t.Any], entries: t.Sequence, default: str | None
+    ) -> tuple[list, str | None, list | None]:
+        """Return the models offered to this session's person in the assistant, its model and Explore's.
+
+        Explore's models are None when they are the assistant's.
+        """
+        from panel_flowdash.ai import model_choice
+
+        offered = {
+            surface: [e for e in entries if e.offered(self._identity, surface)]
+            for surface in ("assistant", "explore")
+        }
+        models = [model_choice(e, ai, default) for e in offered["assistant"]]
+        ids = [m.id for m in models]
+        model = default if default in ids else next(iter(ids), None)
+        explore_models = None
+        if entries and [e.id for e in offered["explore"]] != ids:
+            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
+        return models, model, explore_models
+
+    def _refresh_models(self):
+        """Offer the models the project file lists now, e.g. after the admin view changed them.
+
+        A session that started without the assistant needs a reload to get it.
+        """
+        session = self._agent_session
+        if session is None:
+            return
+        ai = self._project_section("ai")
+        entries, default = self._model_entries(ai)
+        models, model, explore_models = self._offered_models(ai, entries, default)
+        if not models:
+            return
+        session.set_models(models, model, explore_models, entries)
+        landing = getattr(self._home_page, "ask", None)
+        picker = getattr(landing, "picker", None)
+        if picker is not None:
+            from panel_agents import ModelChoice
+
+            offered, picked, remember = self._editor.explore_feed.model_options()
+            ids = [ModelChoice.coerce(m).id for m in offered]
+            picker.param.update(
+                models=offered,
+                value=picker.value if picker.value in ids else picked,
+                remember=remember,
+            )
 
     def _check_agent_factories(self):
         """Raise a ValueError for an agent factory given together with a ready-made agent.

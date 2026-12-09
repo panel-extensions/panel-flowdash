@@ -212,6 +212,7 @@ class AgentSession:
         # A single model is named in the chat; there is
         # no pick to remember, and a remembered one is kept for when there is a choice again.
         # Every model menu offers the same entries below the models, e.g. an admin's way to the AI settings.
+        self._model_actions = list(model_actions)
         actions = {"model_actions": list(model_actions)} if model_actions else {}
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
@@ -317,6 +318,53 @@ class AgentSession:
             editor.edit_history.on_load = self._on_history_loaded
             self.drawer.param.watch(self._on_drawer_open, "open")
             self._place_notice(self.history_notice)
+
+    def set_models(
+        self,
+        models: list[ModelChoice],
+        model: str | None,
+        explore_models: list[ModelChoice] | None,
+        entries: t.Sequence[ModelEntry],
+    ):
+        """Offer *models* from now on, e.g. after an admin added one, keeping each chat's pick if offered.
+
+        *explore_models* are the Explore view's when they are not the assistant's.
+        """
+        self.entries = {entry.id: entry for entry in entries}
+        new = [*models, *(explore_models or ())]
+        for choice in new:
+            self._choices[choice.id] = choice
+        # The earlier choices stay, to name the model a runner was given before.
+        self._targets = [*new, *self._targets]
+        actions = {"model_actions": list(self._model_actions)} if self._model_actions else {}
+        chat = self.drawer.chat
+        ids = [m.id for m in models]
+        params: dict[str, t.Any] = {
+            "models": list(models),
+            "model_id": chat.model_id if chat.model_id in ids else model,
+            "remember_model": MODEL_KEY if len(models) > 1 else None,
+            **actions,
+        }
+        chat.param.update(params)
+        if self.explore_runner is None:
+            return
+        feed = self.app._editor.explore_feed
+        if explore_models is not None:
+            current = feed.model_options()[1]
+            explore_ids = [m.id for m in explore_models]
+            explore_params = {
+                "models": list(explore_models),
+                "model_id": current if current in explore_ids else next(iter(explore_ids), None),
+                **actions,
+            }
+            if len(explore_models) > 1:
+                explore_params["remember_model"] = f"{MODEL_KEY}-explore"
+            feed.set_chat_params(explore_params)
+        else:
+            feed.set_chat_params(
+                {**params, "model_id": chat.model_id},
+                model_chat=chat if len(models) > 1 else None,
+            )
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""

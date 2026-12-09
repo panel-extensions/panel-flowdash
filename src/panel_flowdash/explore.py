@@ -646,6 +646,22 @@ class ExploreFeed(Viewer):
         """The entries below the models in the composer's model menu, for another composer such as Ask's."""
         return list(self._chat_params.get("model_actions") or [])
 
+    def set_chat_params(self, chat_params: dict, model_chat: AgentChat | None = None):
+        """Offer the composer the models in *chat_params* from now on, e.g. after an admin changed them.
+
+        *model_chat* is another chat whose pick the composer shares, as in `attach`.
+        """
+        self._chat_params = dict(chat_params)
+        self._model_chat = model_chat
+        chat = self._chat
+        if chat is None or not self._chat_key[0]:
+            return
+        names = ("models", "model_id", "remember_model", "model_actions")
+        chat.param.update(
+            {name: chat_params.get(name, chat.param[name].default) for name in names}
+        )
+        self._follow_model(chat)
+
     def _follow_model(self, chat: AgentChat):
         """Keep the composer's picked model and the drawer chat's the same, so both ask the same model."""
         for obj, watcher in self._model_watchers:

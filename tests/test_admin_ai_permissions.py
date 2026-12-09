@@ -298,6 +298,108 @@ class TestModels:
         assert await view.suggest_models() == []
         assert "Set a provider's key" in view._model_id.helper_text
 
+    def test_a_model_added_without_touching_offered_to_is_offered_everywhere(
+        self, sections, tmp_path
+    ):
+        view = _section(_app(tmp_path), "ai")
+        view.open_model(None)
+        assert view._offered.value == ["assistant", "explore"]
+        assert not view._offered_note.visible
+        view._model_id.value = "openai:gpt-6.2-sol"
+        view._label.value = "Sol"
+        assert view.save_model()
+        (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
+        assert model == {"id": "openai:gpt-6.2-sol", "label": "Sol"}
+
+    def test_a_model_offered_to_no_one_says_it_is_hidden(self, sections, tmp_path):
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: []\n"
+        view = _section(_app(tmp_path, text), "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["status"]["label"] == "Hidden: offered to no one"
+        assert rows["openai:b"]["offered"] == "No one"
+        assert rows["openai:a"]["status"]["label"] != "Hidden: offered to no one"
+        view.open_model("openai:b")
+        assert view._offered.value == [] and view._offered_note.visible
+        view._offered.value = ["explore"]
+        assert not view._offered_note.visible
+
+    def test_only_a_model_offered_to_the_assistant_can_be_the_default(self, sections, tmp_path):
+        text = (
+            "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [explore]\n"
+        )
+        app = _app(tmp_path, text)
+        view = _section(app, "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["default"]["disabled"]
+        assert "Offer openai:b to the assistant" in rows["openai:b"]["default"]["title"]
+        assert not rows["openai:a"]["default"]["disabled"]
+        assert not view.set_default("openai:b")
+        assert "Offer openai:b to the assistant" in view._alert.object
+        assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
+        assert view.set_default("openai:a")
+
+    def test_a_default_the_assistant_is_not_offered_is_passed_over(self, sections, tmp_path):
+        text = (
+            "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n"
+            "    - id: openai:b\n      offered_to: []\n"
+        )
+        app = _app(tmp_path, text)
+        assert app._model_entries(app._project_section("ai"))[1] == "openai:a"
+        rows = {row["id"]: row for row in _section(app, "ai")._table.object}
+        assert rows["openai:a"]["default"]["icon"] == "radio_button_checked"
+
+    def test_the_drawer_keeps_the_default_offered_to_the_assistant(self, sections, tmp_path):
+        text = "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model("openai:b")
+        view._offered.value = ["explore"]
+        assert not view.save_model()
+        assert "is the default model" in view._drawer_alert.object
+        assert "offered_to" not in load_project(tmp_path / PROJECT_FILE).get("ai")["models"][1]
+        view.open_model("openai:a")
+        view._offered.value = ["explore"]
+        assert view.save_model()
+
+    def test_open_sessions_offer_a_saved_model_without_a_reload(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        from panel_flowdash import app as app_module
+
+        monkeypatch.setattr(app_module, "_MODEL_SESSIONS", {})
+        # Every model can be picked, without a provider key.
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [assistant]\n"
+        app = _app(tmp_path, text, home="explore")
+        other = _app(tmp_path, text, home="explore")
+        session = app._agent_session
+        app_module._MODEL_SESSIONS.update({app: None, other: None})
+        chat, feed = session.drawer.chat, app._editor.explore_feed
+        assert [c.id for c in chat.model_picker.choices] == ["openai:a", "openai:b"]
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a"]
+        chat.model_id = "openai:b"
+        app._home_content("/")
+        landing = app._home_page.ask
+        assert [c.id for c in landing.picker.choices] == ["openai:a"]
+        view = _section(app, "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        view._label.value = "Sea"
+        assert view.save_model()
+        for picker in (chat.model_picker, other._agent_session.drawer.chat.model_picker):
+            assert [(c.id, c.name) for c in picker.choices] == [
+                ("openai:a", "openai:a"),
+                ("openai:b", "openai:b"),
+                ("openai:c", "Sea"),
+            ]
+        assert chat.model_id == "openai:b"
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a", "openai:c"]
+        assert "openai:c" in session.entries
+        assert [c.id for c in landing.picker.choices] == ["openai:a", "openai:c"]
+        assert session.plan_request("openai:c")[0] == "openai:c"
+
     def test_removing_a_model_drops_the_fallbacks_to_it(self, sections, tmp_path):
         text = "ai:\n  models:\n    - id: openai:a\n      fallback: openai:b\n    - id: openai:b\n"
         view = _section(_app(tmp_path, text), "ai")

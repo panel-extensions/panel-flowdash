@@ -47,6 +47,7 @@ from panel_flowdash.ai import (
     ModelEntry,
     check_key,
     check_model_settings,
+    default_model_id,
     key_status,
     ledger_for,
     list_models,
@@ -172,7 +173,7 @@ def settings_summary(settings: t.Mapping[str, t.Any]) -> str:
 def offered_summary(entry: ModelEntry) -> str:
     """Return who a model is offered to, e.g. ``Assistant, Explore`` or ``Assistant · analysts``."""
     if not entry.offered_to:
-        return "Off"
+        return "No one"
     text = ", ".join(SURFACES[s] for s in entry.offered_to)
     return f"{text} · {', '.join(entry.groups)}" if entry.groups else text
 
@@ -380,10 +381,7 @@ class AISettings(Viewer):
         if self._app is not None:
             return self._app._model_entries(dict(ai))
         entries = model_entries(ai)
-        default = ai.get("default")
-        return entries, default if default in {e.id for e in entries} else (
-            entries[0].id if entries else None
-        )
+        return entries, default_model_id(ai, entries, None)
 
     def _ledger(self):
         if self._app is not None:
@@ -416,6 +414,10 @@ class AISettings(Viewer):
         self._alert.visible = False
         self._status.object = f'<span class="status">{_SAVED_ICON}All changes saved</span>'
         self.refresh()
+        from panel_flowdash.app import models_changed
+
+        # The model pickers of the open sessions, this one's too, offer the models as saved.
+        models_changed(self.project)
         return True
 
     def _show_problems(self, problems: t.Sequence[Problem]):
@@ -500,7 +502,13 @@ class AISettings(Viewer):
         locked = self._default_locked()
         provider = PROVIDERS.get(entry.provider or "")
         status = provider_status(ai, entry.provider) if provider else None
-        if status is None or status.usable:
+        if not entry.offered_to:
+            model_status = {
+                "label": "Hidden: offered to no one",
+                "tone": "warning",
+                "title": "Nobody can pick it: offer it to the assistant or Explore",
+            }
+        elif status is None or status.usable:
             model_status = {"label": "Usable", "tone": "success"}
         elif status.rejected:
             model_status = {"label": status.chip, "tone": "error"}
@@ -520,6 +528,7 @@ class AISettings(Viewer):
         if entry.person_limit is not None:
             spend["secondary"] = f"{_dollars(entry.person_limit)} per person"
         settings = settings_summary(entry.settings)
+        assistant = "assistant" in entry.offered_to
         return {
             "id": entry.id,
             "default": {
@@ -531,9 +540,11 @@ class AISettings(Viewer):
                     else "The default model"
                     if is_default
                     else f"Make {entry.name} the default"
+                    if assistant
+                    else f"Offer {entry.name} to the assistant to make it the default"
                 ),
                 "color": "primary" if is_default else "default",
-                "disabled": bool(locked) or not self.editable,
+                "disabled": bool(locked) or not self.editable or not (is_default or assistant),
                 "sort": 0 if is_default else 1,
             },
             "model": {
@@ -566,6 +577,13 @@ class AISettings(Viewer):
             return False
         with _FILE_LOCK:
             ai = self.ai()
+            entries, _ = self.entries(ai)
+            entry = next((e for e in entries if e.id == model_id), None)
+            if entry is not None and "assistant" not in entry.offered_to:
+                self._show_problems(
+                    [Problem(f"Offer {entry.name} to the assistant to make it the default.")]
+                )
+                return False
             ai["default"] = model_id
             return self.write(ai)
 
@@ -629,6 +647,17 @@ class AISettings(Viewer):
             size="small",
             margin=0,
             color="primary",
+        )
+        self._offered_note = pmui.Typography(
+            "Offered to no one: nobody can pick this model.",
+            variant="caption",
+            sx={"color": "warning.main"},
+            margin=(-4, 0, 0, 0),
+            visible=False,
+            css_classes=["flowdash-admin-offered-note"],
+        )
+        self._offered.param.watch(
+            lambda event: setattr(self._offered_note, "visible", not event.new), "value"
         )
         self._groups = pmui.MultiChoice(
             label="Only for these groups",
@@ -730,6 +759,7 @@ class AISettings(Viewer):
             ),
             section("Offered to"),
             self._offered,
+            self._offered_note,
             self._groups,
             section("Model settings"),
             pn.Row(
@@ -971,8 +1001,19 @@ class AISettings(Viewer):
             return False
         with _FILE_LOCK:
             ai = self.ai()
-            entries, _ = self.entries(ai)
+            entries, default = self.entries(ai)
             locked = {e.id: e for e in entries if e.locked}
+            offered = data.get("offered_to", list(SURFACES))
+            if data["id"] == default and self._editing is not None and "assistant" not in offered:
+                name = next((e.name for e in entries if e.id == default), default)
+                self._drawer_alert.param.update(
+                    object=(
+                        f"{name} is the default model, so it stays offered to the assistant. "
+                        "Make another model the default first."
+                    ),
+                    visible=True,
+                )
+                return False
             models = list(ai.get("models") or [])
             if self._editing is None and data["id"] in {e.id for e in entries}:
                 self._drawer_alert.param.update(
