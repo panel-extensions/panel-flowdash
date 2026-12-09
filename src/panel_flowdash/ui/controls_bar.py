@@ -20,6 +20,7 @@ from panel_flowdash.ui.tokens import (
     SURFACE_OVERLAY,
     m,
     px,
+    space,
 )
 
 # Controls in the row are about this wide. The panel leaves its controls the
@@ -150,6 +151,31 @@ _ON_LINE = """
 _ROW_GAP = "6px 0px"
 
 POSITIONS = ("top", "left")
+
+
+#: The height and the spacing steps of the top and bottom margins of the placeholder of a KPI and of a control, by kind.
+_LOADING_SIZES = {"kpi": (72, 2, 2), None: (40, 4, 1)}
+
+
+def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skeleton:
+    """Return the placeholder of a control or KPI of *kind* while its dashboard loads, about its size.
+
+    A control is an outlined input below the room for its floating label. In a
+    row of controls one takes a select's width, as `_row_width` gives, else the
+    sidebar's.
+    """
+    height, top, bottom = _LOADING_SIZES.get(kind, _LOADING_SIZES[None])
+    # The wrapper of a control in the row is its width, the widget's own margins included.
+    width = _CONTROL_WIDTH - 2 * space(4) if in_row else None
+    return pmui.Skeleton(
+        pn.Spacer(height=height),
+        variant="rounded",
+        animation="wave",
+        height=height,
+        width=width,
+        margin=m(t=top, b=bottom, x=4),
+        sizing_mode="fixed" if width else "stretch_width",
+    )
 
 
 def _row_width(view) -> int:
@@ -557,6 +583,22 @@ class ControlsBar(Viewer):
         for instance_id in self._wrappers:
             if only is None or instance_id in only:
                 self._sync_note(instance_id)
+
+    @pn.io.hold()
+    def show_loading(self, top: list[str | None], side: list[str | None]):
+        """Hold the room of the controls and KPIs in the row and the sidebar while a dashboard loads.
+
+        *top* and *side* hold the kind of each, None while not known. The grid
+        is placed beside a sidebar right away, so it stays where it is once
+        :meth:`sync` shows them in place of these.
+        """
+        self._controls[:] = [_loading_control(kind) for kind in top]
+        self._row.visible = bool(top)
+        body = [] if self.collapsed else [_loading_control(kind, in_row=False) for kind in side]
+        self._panel[1:] = body
+        self._panel.visible = bool(body)
+        self._strip.visible = bool(side) and self.collapsed
+        self._side = bool(side)
 
     @pn.io.hold()
     @param.depends("collapsed", "beside_canvas", "editing", watch=True)

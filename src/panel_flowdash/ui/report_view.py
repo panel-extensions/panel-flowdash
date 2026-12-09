@@ -57,6 +57,7 @@ from panel_flowdash.ui.controls_bar import (
     _ON_LINE,
     _ROW_ALIGN,
     _ROW_GAP,
+    _loading_control,
     _row_width,
 )
 from panel_flowdash.ui.report_editing import (
@@ -67,11 +68,17 @@ from panel_flowdash.ui.report_editing import (
     InsertBar,
     TextBlockEditor,
 )
-from panel_flowdash.ui.states import render_in_turn, swap_in, view_loading
+from panel_flowdash.ui.states import (
+    VIEW_LOADING_MIN_HEIGHT,
+    render_in_turn,
+    swap_in,
+    view_loading,
+)
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, m, notice_sx, px
 
 if t.TYPE_CHECKING:
+    from panel_flowdash.asset_store import AssetModel
     from panel_flowdash.node_actions import Provenance
     from panel_flowdash.turns import AssetTurn
 
@@ -458,6 +465,11 @@ _NAME_CSS = """
 """
 
 
+# The blocks never scroll, and once they are replaced Panel puts the Column's scroll
+# button first among them, where the gap after it would move every block down.
+_NO_SCROLL_BUTTON = ".scroll-button { display: none !important; }"
+
+
 class ReportView(Viewer):
     """The Report view of a :class:`~panel_flowdash.editor.FlowDash` editor."""
 
@@ -474,6 +486,8 @@ class ReportView(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._pending = False
+        # Whether the view shows a report loading, see `show_loading`, which it then does not rebuild.
+        self._loading = False
         # Whether the build in progress shows placeholders for slow views, and the swaps for them.
         self._render_later = False
         self._swaps: list[t.Callable[[], bool]] = []
@@ -614,7 +628,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": "24px"},
-            stylesheets=[_FIT_CONTENT],
+            stylesheets=[_FIT_CONTENT, _NO_SCROLL_BUTTON],
         )
         # Edit mode: the blocks with handles and menus, and the bar inserting a block between them.
         self._edit_items: list[_EditItem] = []
@@ -823,9 +837,112 @@ class ReportView(Viewer):
     # ------------------------------------------------------------------
 
     @pn.io.hold()
+    def show_loading(self, model: AssetModel):
+        """Show the report *model* saves while it loads: its title and text, and its nodes as placeholders.
+
+        Built from the saved blocks alone, at the heights they saved, in the
+        page the report then shows in, so its blocks take their places as it
+        loads. The editor's dashboard is the one before, so the view does not
+        rebuild until `end_loading`.
+        """
+        self._loading = True
+        editor = self.editor
+        report = model.report or {}
+        aliases = editor._component_aliases()
+        items = {
+            item.instance_id: {
+                "instance_id": item.instance_id,
+                "component_id": editor._resolve_component_id(item.component_id, aliases),
+                "config": dict(item.config),
+            }
+            for item in model.items
+        }
+        blocks = report.get("blocks") or ()
+        body = {block["node"] for block in blocks if block_kind(block) == "node"}
+        # The controls that are not blocks are the report's filters, above it.
+        controls = [
+            iid
+            for iid, item in items.items()
+            if iid not in body and editor._loading_kind(item) == "control"
+        ]
+        self._controls[:] = [_loading_control() for _ in controls]
+        self._controls_row.visible = bool(controls)
+        self._contents_items = []
+        self._anchor = 0
+        self._title.object = escape_markdown(report.get("title") or model.title or "")
+        self._title.visible = True
+        self._title_input.visible = False
+        self._notice.visible = False
+        self._meta.object = ""
+        self._clear_editing()
+        objects = []
+        for block in blocks:
+            kind = block_kind(block)
+            if kind == "heading":
+                objects.append(self._heading(block["heading"], block.get("level", 1)))
+            elif kind == "text":
+                objects.append(self._loading_text(block["text"]))
+            elif kind == "node" and block["node"] in items:
+                objects.append(
+                    self._loading_node(block, editor._loading_kind(items[block["node"]]))
+                )
+        self._blocks.objects = objects or [self._caption(EMPTY_TEXT)]
+        if self._article.objects[1] is not self._blocks:
+            self._article.objects = [self._header, self._blocks]
+        self._contents.items = self._contents_items
+        self._contents_chip.items = self._contents_items
+        self._contents.visible = bool(self._contents_items)
+        self._contents_chip.visible = bool(self._contents_items)
+
+    def end_loading(self):
+        """Let the view rebuild again, from the dashboard the editor has loaded."""
+        self._loading = False
+
+    def _loading_text(self, text: str) -> Viewable:
+        """Return a text block of a report loading, its placeholders left empty until its nodes run."""
+        return pn.pane.HTML(
+            render_report_text(None, text, VALUE_CLASS),
+            margin=0,
+            sizing_mode="stretch_width",
+            stylesheets=[_PROSE_CSS],
+            css_classes=["fd-report-text"],
+        )
+
+    def _loading_node(self, block: dict, kind: str | None) -> Viewable:
+        """Return a node block of a report loading, framed at the height it saved.
+
+        Charts, tables and data previews, or what is not imported yet, as
+        `_node_body` sizes them; the rest takes about a KPI's height.
+        """
+        sized = kind in (None, "chart", "table", "data")
+        height = block.get("height") or (BLOCK_HEIGHT if sized else VIEW_LOADING_MIN_HEIGHT)
+        objects: list[Viewable] = [
+            pn.Column(
+                view_loading(),
+                height=int(height),
+                margin=0,
+                sizing_mode="stretch_width",
+                css_classes=[SIZED_CLASS],
+            )
+        ]
+        if caption := block.get("caption"):
+            objects.append(
+                text_typography(caption, variant="body2", margin=0, sx={"color": "text.secondary"})
+            )
+        return pmui.Paper(
+            *objects,
+            variant="outlined",
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+            css_classes=["fd-report-node"],
+            stylesheets=[_HOST_FITS_CONTENT],
+        )
+
+    @pn.io.hold()
     def sync(self):
         """Build the report from the dashboard as it is now."""
-        if not self.shown:
+        if not self.shown or self._loading:
             return
         editor = self.editor
         resolved = report_blocks(editor)
