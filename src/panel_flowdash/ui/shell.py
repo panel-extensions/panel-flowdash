@@ -881,6 +881,7 @@ class AppShell:
 
     def _render_breadcrumb(self):
         crumbs = self.crumbs()
+        self._app._sync_document_title(crumbs)
         dashboard = self._is_dashboard_route()
         beside_actions = dashboard and self._app._editor._dashboard_bar.in_header
         hide_before_last = [_HIDE_WHEN_NARROW, *([_HIDE_WHEN_COMPACT] if beside_actions else [])]

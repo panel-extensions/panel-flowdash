@@ -70,6 +70,14 @@ database:
   prefix: flowdash_          # optional, starts every table's name
 ```
 
+`title` names the app in the top bar and in the browser tab, which shows
+the page open before it: "Cell atlas · Wind Energy Explorer" on an asset,
+"Theme · Admin · Wind Energy Explorer" in the admin view and just the title
+on the home page. The tab follows navigation, renames and a title saved in
+Admin › Theme without a reload. A `title` given in code wins over this one;
+without either, the title the app is served with (for example
+`pn.serve(routes, title=...)`) is used, and then "FlowDash".
+
 Without a `favicon`, the browser tab shows one made from the logo: an SVG
 logo as it is, any other image padded to a 32 px square. The Apple touch
 icon (180 px, on white) is made from the logo too. Both are embedded in the

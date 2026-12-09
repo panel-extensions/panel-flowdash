@@ -68,6 +68,7 @@ from panel_flowdash.component_settings import (
 )
 from panel_flowdash.database import database_config, stores
 from panel_flowdash.delivery import DeliveryHook, channels as delivery_channels, delivery_settings
+from panel_flowdash.document_title import PANEL_DEFAULT_TITLE, DocumentTitle, tab_title
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
@@ -151,6 +152,7 @@ from panel_flowdash.ui.shell import (
     RAIL_PREFERENCE,
     RAIL_TOGGLE,
     AppShell,
+    Crumb,
 )
 from panel_flowdash.ui.states import (
     LeavePageGuard,
@@ -1010,7 +1012,14 @@ class FlowDashApp(Viewer):
         class_=BaseAssetStore, doc="Dashboard store instance for persistence."
     )
 
-    title = param.String(default="FlowDash", doc="Application title shown in the browser tab.")
+    title = param.String(
+        default="FlowDash",
+        doc="""
+        Application title, shown in the top bar and in the browser tab after
+        the page shown (e.g. "Cell atlas · LUAD Targets"). Without one in code
+        or the project file, the title the app is served with (e.g.
+        ``pn.serve(routes, title=...)``) is used.""",
+    )
 
     _launcher: Launcher | None = None
 
@@ -1181,6 +1190,9 @@ class FlowDashApp(Viewer):
         self._home_page: HomePage | None = None
         self._home_question: tuple[str, str, str | None] | None = None
         self._init_sections()
+        self._document_title = DocumentTitle(
+            title=self.title, width=0, height=0, margin=0, visible=False
+        )
         self._shell = AppShell(self) if self.nav_variant == "rail" else None
         self.param.watch(self._on_sections_changed, "sections")
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
@@ -1271,6 +1283,7 @@ class FlowDashApp(Viewer):
             visible=False,
         )
         self._page_dialogs.append(self._icon_loader)
+        self._page_dialogs.append(self._document_title)
         if self._shell is None and self._agent_session is not None:
             page_kwargs["header"] = [
                 *page_kwargs.get("header", []),
@@ -1287,6 +1300,9 @@ class FlowDashApp(Viewer):
             if RAIL_TOGGLE:
                 self._page.param.watch(self._remember_rail_choice, "rail_open")
         self.param.watch(self._sync_page_sidebar, "sidebar")
+        self.param.watch(self._on_title, "title")
+        self._page.server_doc = self._page_server_doc(self._page.server_doc)
+        self._sync_document_title()
         pn.state.onload(self._load_page_layout)
 
     def _configure(self, registry: dict[str, RegistryEntry] | None, params: t.Mapping) -> None:
@@ -3005,6 +3021,8 @@ class FlowDashApp(Viewer):
     def _on_editor_retitled(self, _event):
         if self._shell is not None:
             self._shell.refresh()
+        else:
+            self._sync_document_title()
 
     def _on_editor_saved(self, _event):
         """Follow the editor to a dashboard it saved under a new id ("Save as copy").
@@ -3750,6 +3768,12 @@ class FlowDashApp(Viewer):
     # wait for the navigation to finish meanwhile.
     @pn.io.with_lock
     async def _load_page_layout(self):
+        try:
+            await self._show_route()
+        finally:
+            self._sync_document_title()
+
+    async def _show_route(self):
         if pn.state.location is None:
             return
         pathname = pn.state.location.pathname
@@ -5199,6 +5223,65 @@ class FlowDashApp(Viewer):
     def __panel__(self):
         """Render the app."""
         return self._page
+
+    def _page_server_doc(self, server_doc):
+        """Wrap the page's ``server_doc`` so the served document opens with the tab title.
+
+        However the app is served, Panel hands the page the server's title,
+        "Panel Application" when it was given none. A title the server was
+        given names the app when neither code nor the project file does.
+        """
+
+        def wrapped(doc=None, title=None, location=True):
+            if (
+                title
+                and title != PANEL_DEFAULT_TITLE
+                and "title" not in self._explicit
+                and self.title == self.param.title.default
+            ):
+                self.title = title
+            return server_doc(doc, self._document_title.title, location)
+
+        return wrapped
+
+    def _on_title(self, event):
+        self._page.title = event.new
+        self._sync_document_title()
+
+    def _sync_document_title(self, crumbs: t.Sequence[Crumb] | None = None):
+        """Title the browser tab after the page shown and the app's name.
+
+        *crumbs* is the breadcrumb trail when the rail shell just computed it.
+        """
+        document_title = getattr(self, "_document_title", None)
+        if document_title is None:
+            return
+        document_title.title = tab_title(self.title, self._page_labels(crumbs))
+
+    def _page_labels(self, crumbs: t.Sequence[Crumb] | None = None) -> list[str]:
+        """Return the labels naming the page shown, innermost first; none for the home page."""
+        location = pn.state.location
+        path = "/" + (location.pathname if location is not None else "").strip("/")
+        admin = path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
+        current = self._current_dashboard
+        if path == "/" or (
+            path.startswith(ASSET_ROUTE_PREFIX)
+            and (current is None or path != f"{ASSET_ROUTE_PREFIX}{current.asset_id}")
+        ):
+            # Until an asset has loaded, and been found readable, only the app is named.
+            return []
+        shell = getattr(self, "_shell", None)
+        if crumbs is None and shell is not None:
+            crumbs = shell.crumbs()
+        if crumbs is not None:
+            if not crumbs or crumbs[-1].path == "/":
+                return []
+            if admin:
+                return [crumb.label for crumb in reversed(crumbs)]
+            return [crumbs[-1].label]
+        if current is not None and path == f"{ASSET_ROUTE_PREFIX}{current.asset_id}":
+            return [current.title]
+        return ["Admin"] if admin else []
 
     @staticmethod
     def _project_context(registry, project_dir) -> dict[str, t.Any]:
