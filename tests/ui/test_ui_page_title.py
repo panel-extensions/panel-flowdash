@@ -7,6 +7,7 @@ import pytest
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
@@ -29,9 +30,10 @@ def note(config):
 REGISTRY = normalize_components({"Test/note": note})
 
 
-def _store_with(title):
+def _store_with(title, owner=None, kind=None):
     store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, title)
+    kwargs = {"kind": kind} if kind else {}
+    model = store.create_asset(owner or resolve_identity().user, title, **kwargs)
     model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
     store.save_asset(model)
     return store, model.asset_id
@@ -114,3 +116,40 @@ def test_the_tab_title_follows_navigation_without_the_rail(page, tmp_path):
     )
     serve_component(page, routes, suffix=f"/asset/{asset_id}")
     expect(page).to_have_title("Cell atlas · FlowDash")
+
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Settings").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("Name").fill("Lung atlas")
+    dialog.get_by_role("button", name="Save settings").click()
+    expect(page).to_have_title("Lung atlas · FlowDash")
+
+    page.goto(page.url.split("/asset/")[0] + "/browse")
+    expect(page).to_have_title("Browse · FlowDash", timeout=10000)
+
+
+def test_a_chat_titles_the_tab_after_the_chat(page, tmp_path):
+    store, chat_id = _store_with("Turbine growth", kind=CHAT_KIND)
+    routes = FlowDashApp.build_routes(
+        tmp_path, registry=REGISTRY, store=store, notifications=False, chats=True
+    )
+    serve_component(page, routes, suffix=f"/asset/{chat_id}")
+    expect(page).to_have_title("Turbine growth · FlowDash", timeout=10000)
+
+
+@pytest.mark.parametrize(
+    ("project", "kind"),
+    [("permissions:\n  default_allow: false\n", None), ("", CHAT_KIND)],
+    ids=["unshared-dashboard", "someone-elses-chat"],
+)
+def test_the_tab_never_names_an_asset_the_visitor_cannot_open(page, tmp_path, project, kind):
+    if project:
+        (tmp_path / PROJECT_FILE).write_text(project)
+    store, asset_id = _store_with("Secret plan", owner="ana", kind=kind)
+    routes = FlowDashApp.build_routes(
+        tmp_path, registry=REGISTRY, store=store, notifications=False, chats=True
+    )
+    serve_component(page, routes, suffix=f"/asset/{asset_id}")
+    expect(page.get_by_text("Secret plan")).to_have_count(0)
+    expect(page).to_have_title("FlowDash")
+    assert _served_title(page) == "FlowDash"

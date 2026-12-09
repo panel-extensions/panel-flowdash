@@ -202,6 +202,14 @@ LAUNCHER_ROUTE = "/browse"
 LAUNCHER_ALIASES = ("/dashboards",)
 #: Every route that shows the launcher.
 LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
+#: The tab title's page label for built-in routes when there is no rail
+#: breadcrumb to take it from.
+_ROUTE_LABELS = {
+    **dict.fromkeys(LAUNCHER_ROUTES, "Browse"),
+    f"/{CHATS_ROUTE}": "Chats",
+    f"/{REPORTS_ROUTE}": "Reports",
+    COMPONENTS_ROUTE: "Components",
+}
 #: Opens a dashboard in the full screen layout, e.g. for a wall display.
 KIOSK_QUERY = "kiosk=1"
 
@@ -1493,7 +1501,7 @@ class FlowDashApp(Viewer):
             _merged({"palette": {"primary": {"main": "#0072B5"}}}, self._project_theme_config),
             self.page_options.get("theme_config"),
         )
-        updates = {"theme_config": theme_config, "title": self.title}
+        updates = {"theme_config": theme_config}
         for name in ("logo", "dark_theme"):
             if name in self._project_page_options and name not in self.page_options:
                 updates[name] = self._project_page_options[name]
@@ -5227,9 +5235,12 @@ class FlowDashApp(Viewer):
     def _page_server_doc(self, server_doc):
         """Wrap the page's ``server_doc`` so the served document opens with the tab title.
 
+        The wrapper replaces the bound method on this page instance only.
         However the app is served, Panel hands the page the server's title,
-        "Panel Application" when it was given none. A title the server was
-        given names the app when neither code nor the project file does.
+        "Panel Application" when it was given none, and pmui's ``Page``
+        prefers that over its own title. A title the server was given also
+        becomes the app's title, retitling the header, when neither code nor
+        the project file names the app.
         """
 
         def wrapped(doc=None, title=None, location=True):
@@ -5281,7 +5292,10 @@ class FlowDashApp(Viewer):
             return [crumbs[-1].label]
         if current is not None and path == f"{ASSET_ROUTE_PREFIX}{current.asset_id}":
             return [current.title]
-        return ["Admin"] if admin else []
+        if admin:
+            return ["Admin"]
+        label = _ROUTE_LABELS.get(path)
+        return [label] if label else []
 
     @staticmethod
     def _project_context(registry, project_dir) -> dict[str, t.Any]:
