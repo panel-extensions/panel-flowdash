@@ -464,7 +464,7 @@ class MarkdownArea(JSComponent):
     .fd-md-empty { color: var(--mui-palette-text-secondary, #666); font-style: italic; }
     .fd-md-area {
       display: block; box-sizing: border-box; width: 100%; resize: none; overflow: hidden;
-      font: 400 15px/1.6 "Roboto Mono", monospace; padding: 8px 12px; border-radius: var(--fd-radius-sm, 4px);
+      font: 400 var(--fd-text-lg, 0.875rem)/1.6 "Roboto Mono", monospace; padding: 8px 12px; border-radius: var(--fd-radius-sm, 4px);
       color: var(--mui-palette-text-primary, #212121);
       background: var(--mui-palette-background-paper, #fff);
       border: 1px solid var(--mui-palette-primary-main, #0072b5);

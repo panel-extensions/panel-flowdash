@@ -5,7 +5,7 @@ const STYLE = `
   display: flex; align-items: flex-start; gap: 8px; min-width: 0;
   padding: var(--fd-space-3, 8px) var(--fd-space-4, 12px); border-left: 3px solid var(--mui-palette-error-main, #d32f2f);
   background: rgba(211, 47, 47, 0.08); border-radius: 0 4px 4px 0;
-  font: 12px/1.45 var(--mui-typography-fontFamily, sans-serif); white-space: pre-wrap;
+  font: var(--fd-text-sm, 0.75rem)/1.45 var(--mui-typography-fontFamily, sans-serif); white-space: pre-wrap;
   color: var(--mui-palette-text-primary, inherit);
 }
 .fd-ace-widget span { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -219,6 +219,8 @@ p {{ margin: 0 0 0.75em; }}
 a {{ color: var(--mui-palette-primary-text, var(--mui-palette-primary-main, #0072b5)); }}
 h1, h2, h3, h4, h5, h6 {{ font-weight: 500; line-height: 1.3; margin: 1em 0 0.4em; }}
 code {{ font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.875rem); }}
+/* Fixed steps fit the 16px body; in a heading they take its size instead. */
+:is(h1, h2, h3, h4, h5, h6) :is(code, .fd-text-missing) {{ font-size: 1em; }}
 /* The primary text colour drawn towards the text colour, so the value keeps
    at least 4.5:1 against its tint in both themes. */
 .{VALUE_CLASS} {{
@@ -233,7 +235,8 @@ code {{ font-family: "Roboto Mono", monospace; font-size: var(--fd-text-lg, 0.87
   font-weight: 500;
   white-space: nowrap;
 }}
-/* A marker for a value the text cannot show: visible, but quieter than a value. */
+/* A marker for a value the text cannot show: visible, but quieter than a value.
+   One step below the 16px body, as text_components.py puts it one step below its own. */
 .fd-text-missing {{
   color: var(--mui-palette-text-secondary, #666);
   font-size: var(--fd-text-lg, 0.875rem);
@@ -394,7 +397,7 @@ _MENU_SX = {
 _PAGE_BREAK_CSS = """
 :host { width: 100%; }
 .fd-page-break {
-  display: flex; align-items: center; gap: 8px; font: 500 11px var(--mui-typography-fontFamily, Roboto, sans-serif);
+  display: flex; align-items: center; gap: 8px; font: 500 var(--fd-text-xs, 0.6875rem) var(--mui-typography-fontFamily, Roboto, sans-serif);
   letter-spacing: 0.06em; text-transform: uppercase; color: var(--mui-palette-text-secondary, #666);
 }
 .fd-page-break::before, .fd-page-break::after {
@@ -447,7 +450,7 @@ _IN_PLACE_SX = {
 
 _NAME_CSS = """
 .fd-report-name {
-  font: 12px/20px "Roboto Mono", monospace; padding: 0 8px; border-radius: var(--fd-radius-sm, 4px);
+  font: var(--fd-text-sm, 0.75rem)/20px "Roboto Mono", monospace; padding: 0 8px; border-radius: var(--fd-radius-sm, 4px);
   white-space: nowrap;
   color: var(--mui-palette-text-primary, #212121);
   background: var(--mui-palette-action-selected, rgba(0, 0, 0, 0.08));
