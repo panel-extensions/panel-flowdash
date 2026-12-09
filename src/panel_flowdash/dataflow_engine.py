@@ -333,6 +333,7 @@ class DataflowGraph:
         # Indexes over `_edges`, kept in step by `_store_edge` and `_drop_edge`.
         self._incoming_edges: dict[tuple[str, str], dict[EdgeKey, Edge]] = {}
         self._successors: dict[str, dict[str, int]] = {}
+        self._predecessors: dict[str, dict[str, int]] = {}
         self._on_error = on_error
         self._batch_depth = 0
         self._wiring_depth = 0
@@ -458,6 +459,8 @@ class DataflowGraph:
         if key not in self._edges:
             targets = self._successors.setdefault(key[0], {})
             targets[key[2]] = targets.get(key[2], 0) + 1
+            sources = self._predecessors.setdefault(key[2], {})
+            sources[key[0]] = sources.get(key[0], 0) + 1
         self._edges[key] = edge
         self._incoming_edges.setdefault(key[2:], {})[key] = edge
 
@@ -481,6 +484,12 @@ class DataflowGraph:
             del targets[key[2]]
             if not targets:
                 del self._successors[key[0]]
+        sources = self._predecessors[key[2]]
+        sources[key[0]] -= 1
+        if not sources[key[0]]:
+            del sources[key[0]]
+            if not sources:
+                del self._predecessors[key[2]]
         return edge
 
     def _dispose_edges(self, edges: list[Edge]):
@@ -684,6 +693,21 @@ class DataflowGraph:
             return None
         return next(iter(holder.skipped.values()))
 
+    def upstream_of(self, node_id: str) -> set[str]:
+        """Return every node *node_id* depends on, directly or through others."""
+        seen: set[str] = set()
+        queue = deque(self._predecessors.get(node_id, ()))
+        while queue:
+            node = queue.popleft()
+            if node not in seen:
+                seen.add(node)
+                queue.extend(self._predecessors.get(node, ()))
+        return seen
+
+    def downstream_of(self, nodes) -> set[str]:
+        """Return every node strictly downstream of any of *nodes*."""
+        return self._downstream_of(nodes)
+
     def _downstream_of(self, nodes) -> set[str]:
         """Return every node strictly downstream of any of *nodes*."""
         seen: set[str] = set()
@@ -720,6 +744,14 @@ class DataflowGraph:
                 self._flush_pending_lists()
 
     @_rewires
+    def flush_pending_lists(self, before: str | None = None):
+        """Bind the pending list inputs, or only if node *before* is downstream of one.
+
+        Inside :meth:`batch` list inputs are bound once the batch ends; this
+        binds them early, e.g. to check an edge against its source's outputs.
+        """
+        self._flush_pending_lists(before)
+
     def _flush_pending_lists(self, before: str | None = None):
         """Bind the pending list inputs, or only if node *before* is downstream of one."""
         if not self._pending_lists:

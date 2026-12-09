@@ -67,6 +67,7 @@ from panel_flowdash.ui.report_editing import (
     InsertBar,
     TextBlockEditor,
 )
+from panel_flowdash.ui.states import render_in_turn, swap_in, view_loading
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, notice_sx, px
 
@@ -467,6 +468,9 @@ class ReportView(Viewer):
         super().__init__(**params)
         editor = self.editor
         self._pending = False
+        # Whether the build in progress shows placeholders for slow views, and the swaps for them.
+        self._render_later = False
+        self._swaps: list[t.Callable[[], bool]] = []
         # The wrappers of node views, kept while they show the same view, so a rebuild
         # does not render them again.
         self._wrappers: dict[tuple, Viewable] = {}
@@ -815,6 +819,8 @@ class ReportView(Viewer):
             return
         editor = self.editor
         resolved = report_blocks(editor)
+        self._render_later = editor.take_views_later("report")
+        self._swaps = []
         self._texts = []
         self._editors = []
         self._contents_items: list[dict] = []
@@ -875,6 +881,8 @@ class ReportView(Viewer):
                 self._refs.append((iid, port))
         self._watch_outputs(self._refs)
         self._meta.object = self._meta_html()
+        self._render_later = False
+        render_in_turn(self._swaps)
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False
@@ -1171,8 +1179,14 @@ class ReportView(Viewer):
             else:
                 sized = {"stylesheets": [_FIT_CONTENT]}
             return (
-                pn.Column(
-                    body, margin=0, sizing_mode="stretch_width", css_classes=[SIZED_CLASS], **sized
+                self._shown_later(
+                    pn.Column(
+                        body,
+                        margin=0,
+                        sizing_mode="stretch_width",
+                        css_classes=[SIZED_CLASS],
+                        **sized,
+                    )
                 ),
                 "table",
             )
@@ -1193,7 +1207,7 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
                 css_classes=[SIZED_CLASS],
             )
-            return column, kind
+            return self._shown_later(column), kind
         if block.get("height"):
             return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
         # KPIs and text take the height of their content.
@@ -1206,6 +1220,29 @@ class ReportView(Viewer):
             ),
             kind,
         )
+
+    def _shown_later(self, column: pn.Column) -> pn.Column:
+        """Show a placeholder in *column* until its view is rendered, while the report loads.
+
+        The view takes the placeholder's place in a tick of its own once the
+        report is on screen, see :func:`~panel_flowdash.ui.states.render_in_turn`.
+        """
+        if not self._render_later:
+            return column
+        view, placeholder = column.objects[0], view_loading()
+        column.objects = [placeholder]
+
+        def place(shown: Viewable):
+            column.objects = [shown]
+
+        def swap() -> bool:
+            if not column.objects or column.objects[0] is not placeholder:
+                return False
+            swap_in(place, view, "a report block")
+            return True
+
+        self._swaps.append(swap)
+        return column
 
     def _value(self, instance_id: str, port: str) -> Viewable:
         from panel_agents.components.renderers import render

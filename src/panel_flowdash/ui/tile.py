@@ -658,6 +658,23 @@ class Tile(CompiledComponent):
         self.object = view
         self._sync_style()
 
+    def show_in_place(self, view: Viewable):
+        """Show *view* inside the loading placeholder the tile shows, see `view_loading`.
+
+        The placeholder stays the tile's child: a child replaced right after
+        the page rendered the tile was at times never drawn in the browser.
+        """
+        holder = self.object
+        holder.param.update(
+            objects=[view],
+            css_classes=[],
+            min_height=None,
+            sizing_mode=getattr(view, "sizing_mode", None) or "stretch_width",
+        )
+        self.view = view
+        self._headed = _opens_with_heading(view)
+        self._sync_style()
+
     def _on_dialog_open(self, event):
         if event.new:
             return
