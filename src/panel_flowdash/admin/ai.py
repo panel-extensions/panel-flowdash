@@ -73,6 +73,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.util import models_changed
 from panel_flowdash.value_text import error_text
 
 logger = logging.getLogger(__name__)
@@ -414,8 +415,6 @@ class AISettings(Viewer):
         self._alert.visible = False
         self._status.object = f'<span class="status">{_SAVED_ICON}All changes saved</span>'
         self.refresh()
-        from panel_flowdash.app import models_changed
-
         # The model pickers of the open sessions, this one's too, offer the models as saved.
         models_changed(self.project)
         return True

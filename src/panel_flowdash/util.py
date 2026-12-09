@@ -7,6 +7,7 @@ import contextvars
 import html
 import inspect
 import logging
+import pathlib
 import threading
 import typing as t
 import weakref
@@ -287,6 +288,38 @@ def call_locked(doc: Document | None, callback: Callable[[], t.Any]) -> None:
             callback()
 
     doc.add_next_tick_callback(locked)
+
+
+# The open sessions offered a project file's models, by document: the project they
+# read, its file's resolved path and how they offer the models it lists now.
+_MODEL_SESSIONS: weakref.WeakKeyDictionary[
+    Document, tuple[t.Any, str | None, Callable[[], t.Any]]
+] = weakref.WeakKeyDictionary()
+
+
+def _resolved(path: t.Any) -> str | None:
+    return str(pathlib.Path(path).resolve()) if path else None
+
+
+def watch_models(doc: Document | None, project: t.Any, refresh: Callable[[], t.Any]):
+    """Call *refresh* under *doc*'s lock whenever `models_changed` is called for *project*.
+
+    *project* is a ``Project`` or the path of the project file the session
+    reads its models from.
+    """
+    if doc is None:
+        return
+    path = getattr(project, "path", project)
+    _MODEL_SESSIONS[doc] = (project, _resolved(path), refresh)
+    doc.on_session_destroyed(lambda _context: _MODEL_SESSIONS.pop(doc, None))
+
+
+def models_changed(project: t.Any):
+    """Tell every open session reading *project*'s models that they changed, e.g. after an admin saved them."""
+    path = _resolved(project.path)
+    for doc, (theirs, their_path, refresh) in list(_MODEL_SESSIONS.items()):
+        if theirs is project or (path is not None and their_path == path):
+            call_locked(doc, refresh)
 
 
 async def run_locked(doc: Document | None, awaitable: t.Awaitable) -> t.Any:

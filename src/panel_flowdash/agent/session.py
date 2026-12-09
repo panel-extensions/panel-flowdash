@@ -141,6 +141,8 @@ class AgentSession:
         # Every choice is kept for matching a runner's model, e.g. the Explore agent's own
         # model object named by the same id as the assistant's.
         self._targets: list[ModelChoice] = []
+        # The ids of the models offered since an admin last changed them, None before.
+        self._offered_ids: set[str] | None = None
         for choice in offered:
             if isinstance(choice, ModelChoice):
                 self._choices.setdefault(choice.id, choice)
@@ -329,13 +331,22 @@ class AgentSession:
         """Offer *models* from now on, e.g. after an admin added one, keeping each chat's pick if offered.
 
         *explore_models* are the Explore view's when they are not the assistant's.
+        With no models, every request is refused until the person is offered one.
         """
         self.entries = {entry.id: entry for entry in entries}
         new = [*models, *(explore_models or ())]
         for choice in new:
             self._choices[choice.id] = choice
+        self._offered_ids = {choice.id for choice in new}
         # The earlier choices stay, to name the model a runner was given before.
-        self._targets = [*new, *self._targets]
+        self._targets = [
+            *new,
+            *(
+                old
+                for old in self._targets
+                if not any(c.id == old.id and c.target == old.target for c in new)
+            ),
+        ]
         actions = {"model_actions": list(self._model_actions)} if self._model_actions else {}
         chat = self.drawer.chat
         ids = [m.id for m in models]
@@ -487,6 +498,12 @@ class AgentSession:
         when the request is refused.
         """
         picked = self.model_id(target)
+        offered = self._offered_ids
+        if offered is not None and self.entries and picked not in offered:
+            # The picker drops a model taken away, but nothing is left to pick when all are.
+            if not offered:
+                return None, {}, "No model is offered to you any more."
+            return None, {}, f"The model {picked} is no longer offered to you: pick another one."
         if picked is None or not self.entries:
             return picked, {}, None
         ledger = self.ledger

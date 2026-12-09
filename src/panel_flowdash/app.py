@@ -10,7 +10,6 @@ import os
 import pathlib
 import traceback
 import typing as t
-import weakref
 from contextlib import asynccontextmanager
 from functools import cache, partial
 from urllib.parse import parse_qs, parse_qsl, urlencode
@@ -174,7 +173,7 @@ from panel_flowdash.ui.text import (
     markdown_pane,
 )
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.util import call_locked, notify, page_dialog, panel_call, panel_viewer
+from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -218,26 +217,6 @@ def _merged(base: dict | None, update: dict | None) -> dict:
 
 # The project file each served directory writes when it has none yet, shared by its sessions.
 _SETTINGS_PROJECTS: dict[str, Project] = {}
-
-# The open sessions with an assistant, each with its document, told when the models change.
-_MODEL_SESSIONS: weakref.WeakKeyDictionary[FlowDashApp, t.Any] = weakref.WeakKeyDictionary()
-
-
-def models_changed(project: Project) -> None:
-    """Offer every open session using *project* the models its ``ai`` section lists now."""
-    path = str(pathlib.Path(project.path).resolve()) if project.path else None
-    for app, doc in list(_MODEL_SESSIONS.items()):
-        try:
-            theirs = app._settings_project()
-        except Exception:
-            continue
-        same = theirs is project or (
-            path is not None
-            and theirs.path is not None
-            and str(pathlib.Path(theirs.path).resolve()) == path
-        )
-        if same:
-            call_locked(doc, app._refresh_models)
 
 
 def _working_settings_dir() -> pathlib.Path:
@@ -1208,9 +1187,10 @@ class FlowDashApp(Viewer):
         self._command_palette = CommandPaletteController.install(self)
         self._agent_session = self._build_agent_session()
         if self._agent_session is not None and _served():
-            doc = pn.state.curdoc
-            _MODEL_SESSIONS[self] = doc
-            doc.on_session_destroyed(lambda _context: _MODEL_SESSIONS.pop(self, None))
+            project = self.project if isinstance(self.project, Project) else None
+            watch_models(
+                pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
+            )
         if self._agent_session is not None and self._shell is not None:
             toggle = self._agent_session.drawer.toggle
             toggle.stylesheets = [*toggle.stylesheets, _TOGGLE_ICON_ONLY_WHEN_COMPACT]
@@ -2974,16 +2954,21 @@ class FlowDashApp(Viewer):
     def _refresh_models(self):
         """Offer the models the project file lists now, e.g. after the admin view changed them.
 
-        A session that started without the assistant needs a reload to get it.
+        A session that started without the assistant, or whose project file
+        lists no models any more, needs a reload to follow. One whose person is offered no model any more keeps the assistant
+        with an empty picker, and its requests are refused.
         """
         session = self._agent_session
         if session is None:
             return
         ai = self._project_section("ai")
         entries, default = self._model_entries(ai)
+        if not entries:
+            return
         models, model, explore_models = self._offered_models(ai, entries, default)
         if not models:
-            return
+            # A new session would get no assistant at all, so this one runs nothing either.
+            model, explore_models = None, []
         session.set_models(models, model, explore_models, entries)
         landing = getattr(self._home_page, "ask", None)
         picker = getattr(landing, "picker", None)
