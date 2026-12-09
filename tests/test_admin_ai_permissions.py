@@ -1,5 +1,6 @@
 """Tests for the admin view's AI and Permissions sections and how the app applies them."""
 
+import copy
 import getpass
 import json
 import logging
@@ -12,6 +13,7 @@ from bokeh.document import Document
 from panel_flowdash import ai as ai_module, project as project_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.form import using_app
 from panel_flowdash.ai import (
     KEY_CHECKS,
     ModelEntry,
@@ -592,6 +594,37 @@ class TestPermissions:
             AuthConfig(admin_groups=frozenset({"code"})), {"admin_groups": "x"}, path, tmp_path
         )
         assert locked().admin_groups == frozenset({"code"})
+
+    def test_a_read_only_form_ignores_changes_sent_from_the_browser(self, sections, tmp_path):
+        text = (
+            "permissions:\n"
+            "  people:\n    bo:\n      groups: [ops]\n"
+            "  sensitive_components: [Sources/*]\n"
+            "  approval_rules:\n    - tool: run_sql\n"
+        )
+        app = _app(tmp_path, text)
+        with using_app(app):
+            form = PermissionsForm(load_project(tmp_path / PROJECT_FILE), editable=False)
+        before = copy.deepcopy(form._extra)
+        (rule,) = [row["id"] for row in form._rules.object if row["id"].startswith("file-")]
+
+        form._people._handle_msg({"type": "action", "row": "bo", "action": "remove"})
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
+        form._sensitive._handle_msg({"type": "action", "row": "Sources/*", "action": "remove"})
+        form._rules._handle_msg({"type": "edit", "row": rule, "key": "on", "value": False})
+        form._rules._handle_msg({"type": "action", "row": rule, "action": "remove"})
+
+        assert form._extra == before and not form.dirty
+
+    def test_the_assistant_switch_ignores_the_browser_when_code_decides(self, sections, tmp_path):
+        text = "permissions:\n  people:\n    bo:\n      groups: [ops]\n"
+        form = _section(_app(tmp_path, text, agent_authorize=lambda identity: True), "permissions")
+
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "assistant", "value": False})
+        assert not form.dirty
+        form._people._handle_msg({"type": "edit", "row": "bo", "key": "groups", "value": []})
+        assert form.dirty
 
     def test_a_rule_without_a_tool_is_refused(self, sections, tmp_path):
         form = _section(_app(tmp_path), "permissions")

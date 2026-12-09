@@ -61,8 +61,10 @@ dependencies = [
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
     # and sections, which the rail is built on, and the floating label's reserved room arrived
     # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
-    # has Table, which fd's tables subclass, and the native Tabulator theme.
-    "panel-material-ui >=0.18.0rc3",
+    # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
+    # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
+    # handlers rely on.
+    "panel-material-ui >=0.18.0rc5",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the
