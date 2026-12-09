@@ -363,6 +363,45 @@ def test_change_owner_and_prune_history_from_the_bulk_bar(page, tmp_path):
     wait_until(lambda: len(store.load_history(model.asset_id)) == 2, page)
 
 
+def test_a_row_menu_action_duplicates_the_dashboard(page, tmp_path):
+    store, (fleet,) = _dashboards(("ana", "Fleet"))
+    _serve(page, tmp_path, suffix="/admin/assets", store=store)
+
+    _row(page, fleet).locator(".fd-table-menu").click()
+    page.locator(".fd-table-menu-item-duplicate").click()
+
+    expect(page.locator(".flowdash-admin-assets-section")).to_contain_text("Fleet copy")
+    wait_until(lambda: len(store._all_assets()) == 2, page)
+
+
+def _people(tmp_path):
+    return (load_project(tmp_path / PROJECT_FILE).get("permissions") or {}).get("people")
+
+
+def test_a_person_s_groups_assistant_and_removal_are_saved_from_the_people_table(page, tmp_path):
+    _serve(page, tmp_path, suffix="/admin/permissions")
+    page.get_by_placeholder("User name, then Enter").fill("dana")
+    page.get_by_placeholder("User name, then Enter").press("Enter")
+    row = page.locator(".flowdash-admin-people .flowdash-admin-row-dana")
+    expect(row).to_be_visible()
+
+    row.locator(".fd-cell-groups input").fill("analysts")
+    row.locator(".fd-cell-groups input").press("Enter")
+    row.get_by_label("Assistant for dana").click()
+    expect(row.get_by_label("Assistant for dana")).not_to_be_checked()
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    wait_until(
+        lambda: _people(tmp_path) == {"dana": {"groups": ["analysts"], "assistant": False}}, page
+    )
+
+    row.locator(".fd-table-button-remove").click()
+    expect(row).to_have_count(0)
+    expect(page.get_by_text("Unsaved changes")).to_be_visible()
+    page.get_by_role("button", name="Save").click()
+    wait_until(lambda: _people(tmp_path) is None, page)
+
+
 def test_download_yaml_asks_first_and_is_logged(page, tmp_path):
     store, (model,) = _dashboards(("ana", "Fleet"))
     _serve(page, tmp_path, suffix="/admin/assets", store=store)
