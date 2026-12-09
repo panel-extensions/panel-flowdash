@@ -158,6 +158,7 @@ from panel_flowdash.ui.states import (
     UnsavedChangesDialog,
     access_denied,
     admin_needs_this_machine,
+    asset_skeleton,
     dashboard_not_found,
     describe_changes,
     page_not_found,
@@ -234,6 +235,12 @@ def _unloaded_project(path: pathlib.Path, context: dict) -> Project | None:
     except ProjectError as exc:
         logger.warning("Not reading the project file %s: %s", path, exc)
         return None
+
+
+def _served() -> bool:
+    """Whether this runs in a session served to a browser."""
+    doc = pn.state.curdoc
+    return doc is not None and doc.session_context is not None
 
 
 def _is_kiosk(search: str | None) -> bool:
@@ -3138,6 +3145,7 @@ class FlowDashApp(Viewer):
             self._identity, asset_id, default_allow=self._default_allow()
         )
         if dashboard is not None:
+            await self._show_asset_loading(dashboard)
             # Only the components this dashboard places, imported off the event
             # loop. The editor palette needs no imports (it is built from the
             # scanned metadata) and `add_component` imports on demand, so even
@@ -3148,8 +3156,50 @@ class FlowDashApp(Viewer):
             )
         if not self._is_current_navigation(generation):
             return
+        if not _served():
+            with pn.io.hold():
+                self._load_dashboard_sync(asset_id, edit=edit, dashboard=dashboard)
+            return
+        # Wired first and run off the event loop after, so the placeholder stays
+        # live, then shown with its views built from the components' outputs.
+        with pn.io.hold(), self._editor.holding_inputs():
+            opened = self._open_dashboard(asset_id, edit, dashboard)
+        if opened is None:
+            return
+        try:
+            await self._editor.settle_held_inputs()
+        finally:
+            self._editor.drop_held_inputs()
+        if not self._is_current_navigation(generation):
+            return
         with pn.io.hold():
-            self._load_dashboard_sync(asset_id, edit=edit, dashboard=dashboard)
+            self._show_dashboard(*opened)
+
+    async def _show_asset_loading(self, model: AssetModel):
+        """Show a placeholder shaped like *model* in the browser before its components run.
+
+        Navigation holds the Document lock until the page has loaded, and Bokeh
+        sends the changes made under the lock only once it is released, so the
+        placeholder is sent right away, outside of it. It is only ever replaced
+        by changes made under the lock, which reach the browser after it.
+        """
+        if not _served():
+            return
+        skeleton = asset_skeleton(model)
+        with pn.io.unlocked():
+            if self._editor_on_page():
+                # In place of the open dashboard, so the editor around it is not rendered again.
+                self._editor.show_loading(skeleton)
+            else:
+                self._page.main = [
+                    self._nav_content(skeleton),
+                    self._dialog,
+                    self._unsaved_dialog,
+                    *self._page_dialogs,
+                    self._overlay,
+                ]
+        # The write goes out before loading the dashboard takes the event loop.
+        await asyncio.sleep(0)
 
     def _load_dashboard_sync(
         self,
@@ -3157,6 +3207,17 @@ class FlowDashApp(Viewer):
         edit: bool = False,
         dashboard: AssetModel | None = None,
     ):
+        opened = self._open_dashboard(asset_id, edit, dashboard)
+        if opened is not None:
+            self._show_dashboard(*opened)
+
+    def _open_dashboard(
+        self, asset_id: str, edit: bool, dashboard: AssetModel | None
+    ) -> tuple[str, AssetModel, bool] | None:
+        """Load the dashboard into the editor, returning what `_show_dashboard` shows it with.
+
+        Returns None, having shown why, when it does not exist or may not be opened.
+        """
         if dashboard is None:
             dashboard = self.store.load_for_access(
                 self._identity, asset_id, default_allow=self._default_allow()
@@ -3174,15 +3235,26 @@ class FlowDashApp(Viewer):
                 self._overlay,
                 self._share_dialog,
             ]
-            return
-
-        location = pn.state.location
-        search = location.search if location is not None else ""
-        kiosk = not edit and _is_kiosk(search)
+            return None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
         self._editor.load_model(dashboard)
+        if edit:
+            # Edit mode opens on the canvas, so the grid is not what the page opens in.
+            self._editor.take_views_later("grid")
+        return asset_id, dashboard, edit
+
+    def _editor_on_page(self) -> bool:
+        """Whether the editor is rendered in the page, e.g. showing the dashboard opened before."""
+        return bool(self._editor.__panel__()._models)
+
+    def _show_dashboard(self, asset_id: str, dashboard: AssetModel, edit: bool):
+        """Show the dashboard `_open_dashboard` loaded, in edit mode with *edit*."""
+        self._editor.hide_loading()
+        location = pn.state.location
+        search = location.search if location is not None else ""
+        kiosk = not edit and _is_kiosk(search)
         if edit:
             self._show_edit_mode()
         else:
@@ -3664,10 +3736,10 @@ class FlowDashApp(Viewer):
             is None
         ):
             return False
-        async with self._loading_screen():
-            await self._run_navigation_task(
-                self._load_dashboard(model.asset_id, edit=False, generation=generation)
-            )
+        # Loading shows a placeholder of its own, see `_show_asset_loading`.
+        await self._run_navigation_task(
+            self._load_dashboard(model.asset_id, edit=False, generation=generation)
+        )
         return True
 
     # Navigation swaps the page while it awaits, so it holds the Document lock
@@ -3802,10 +3874,9 @@ class FlowDashApp(Viewer):
             if asset_id:
                 search = pn.state.location.search or ""
                 edit_requested = "edit=true" in search
-                async with self._loading_screen():
-                    await self._run_navigation_task(
-                        self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
-                    )
+                await self._run_navigation_task(
+                    self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
+                )
                 return
 
         self._leave_dashboard()

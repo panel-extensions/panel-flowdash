@@ -231,7 +231,13 @@ from panel_flowdash.ui.sheet import (
 )
 from panel_flowdash.ui.sidecar import SidecarFold
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH, ASK_WIDTH, SplitView
-from panel_flowdash.ui.states import StartCard
+from panel_flowdash.ui.states import (
+    StartCard,
+    is_view_loading,
+    render_in_turn,
+    swap_in,
+    view_loading,
+)
 from panel_flowdash.ui.status_bar import StatusBar, select_on_canvas
 from panel_flowdash.ui.text import (
     escape_markdown,
@@ -413,6 +419,14 @@ _PROVENANCE_DEPTH = 64
 
 # How often a shown dashboard checks whether the data its views read went stale.
 _FRESHNESS_CHECK_MS = 60_000
+
+
+@dataclasses.dataclass
+class _HeldInputs:
+    """The inputs of a component held while a load wires its graph, and how to apply them."""
+
+    apply: t.Callable[[list[str]], None]
+    names: dict[str, None]
 
 
 def _hidden_everywhere(instance_id: str, entries: dict, config: dict | None) -> bool:
@@ -2107,6 +2121,16 @@ class FlowDash(Viewer):
         # Set when deferred tiles were laid out, for the agent session to publish the result.
         self._layout_released = False
         self._hydrating = False
+        # The views ("grid", "report") whose next build shows placeholders for slow views, see `_hydrate_model`.
+        self._views_later: set[str] = set()
+        # The views the grid's placeholders stand in for until they render, see `_render_views_later`.
+        self._coming_views: dict[str, Viewable] = {}
+        # The inputs each component is due while a load wires its graph, see `_inputs_applied_once`.
+        self._deferred_inputs: dict[str, _HeldInputs] | None = None
+        # Whether a load leaves those inputs held for `settle_held_inputs`, see `holding_inputs`.
+        self._hold_loaded_inputs = False
+        # What `show_loading` shows in place of the open surface.
+        self._loading_shown: Viewable | None = None
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
@@ -4408,8 +4432,18 @@ class FlowDash(Viewer):
         ]
 
         def _propagate_inputs(*events):
+            names = [event.name for event in events]
+            if (owner := editor()) is not None and owner._defer_inputs(
+                node_id, names, _apply_current
+            ):
+                return
             # Inputs changed together arrive together, so the component runs once.
-            values = {event.name: event.new for event in events}
+            _apply_inputs({event.name: event.new for event in events}, events[0].name)
+
+        def _apply_current(names):
+            _apply_inputs({name: getattr(node_state, name) for name in names}, names[0])
+
+        def _apply_inputs(values, first):
             if (owner := editor()) is not None:
                 try:
                     values = owner._global_filters.filter_inputs(node_id, values)
@@ -4424,7 +4458,7 @@ class FlowDash(Viewer):
             except Exception as exc:
                 if len(values) == 1:
                     if (owner := editor()) is not None:
-                        owner._report_input_error(node_id, events[0].name, exc)
+                        owner._report_input_error(node_id, first, exc)
                     return
             # A component rejecting a value, or a watcher of its own raising,
             # must not abort the dispatch to the node's other consumers.
@@ -5025,6 +5059,22 @@ class FlowDash(Viewer):
         elif not self._ask_aside:
             self._view_ask = self.ask
 
+    def show_loading(self, placeholder: Viewable):
+        """Show *placeholder* in place of the open surface, while the next dashboard loads.
+
+        The editor stays on the page, so its bar and side panels are not
+        rendered again; `hide_loading` shows the surface again.
+        """
+        self._loading_shown = placeholder
+        self._ask_row[1] = placeholder
+
+    def hide_loading(self):
+        """Show the open surface again in place of the placeholder of `show_loading`."""
+        if self._loading_shown is None:
+            return
+        self._loading_shown = None
+        self._place_output()
+
     @pn.io.hold()
     @param.depends("ask", "editable", "fullscreen", watch=True)
     def _place_output(self):
@@ -5047,7 +5097,7 @@ class FlowDash(Viewer):
                 self._ask_body[:] = [feed]
         elif self._ask_body.objects:
             self._ask_body[:] = []
-        if self._ask_row[1] is not output:
+        if self._ask_row[1] is not output and self._loading_shown is None:
             self._ask_row[1] = output
         self._ask_dock.visible = docked
         # Only a change of where they are shows or hides them. The feed is hidden
@@ -5492,7 +5542,9 @@ class FlowDash(Viewer):
         fills = []
         for instance_id in self._grid_ids:
             tile = self._inspect_tiles.get(instance_id)
-            fills.append(tile is not None and _fills_tile(tile.view, lazy))
+            fills.append(
+                tile is not None and _fills_tile(self._sized_view(instance_id, tile), lazy)
+            )
         content = self._content_sized_flags(items, lazy)
         for pane in lazy:
             if pane not in self._fill_watched:
@@ -5530,13 +5582,18 @@ class FlowDash(Viewer):
             item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
         if tile is None or item is None or "placeholder" in item:
             return False
-        if isinstance(tile.view, UnshownView):
+        view = self._sized_view(instance_id, tile)
+        if isinstance(view, UnshownView):
             # A hidden tile shows nothing to measure, so it keeps the height it was given.
             return False
-        if _fills_tile(tile.view, lazy, with_min_height=True):
+        if _fills_tile(view, lazy, with_min_height=True):
             return False
         spec = self._tile_spec(item)
-        return (spec is not None and spec.fit_content) or _has_own_height(tile.view)
+        return (spec is not None and spec.fit_content) or _has_own_height(view)
+
+    def _sized_view(self, instance_id: str, tile: Tile) -> Viewable:
+        """Return the view the grid sizes *tile* by: the one coming in place of its placeholder."""
+        return self._coming_views.get(instance_id, tile.view)
 
     def _content_sized_flags(
         self, items: dict[str, dict] | None = None, lazy: list | None = None
@@ -6302,6 +6359,9 @@ class FlowDash(Viewer):
             config = self._grid_config()
         grid_views, grid_ids = [], []
         self._grid_areas, self._area_entries = {}, {}
+        deferred = self.take_views_later("grid")
+        swaps: list[tuple[bool, str, Viewable]] = []
+        self._coming_views = {}
         # The grid's objects follow the tiles' display order. TileGrid sorts its
         # tiles by object order when the objects change and only moves them to
         # their layout index afterwards, so other orders leave tiles overlapping.
@@ -6327,6 +6387,11 @@ class FlowDash(Viewer):
                 view = self._unshown_view(instance_id)
             elif view is None:
                 view = markdown_pane(f"*{escape_markdown(tile_layout.tile_title(self, item))}*")
+            elif deferred and self._renders_later(item, view):
+                hidden = _hidden_everywhere(instance_id, entries, config)
+                swaps.append((hidden, instance_id, view))
+                self._coming_views[instance_id] = view
+                view = view_loading()
             grid_views.append(self._grid_view(item, view))
             grid_ids.append(item["instance_id"])
         # TileGrid keeps the selection on its tile while the objects change, but
@@ -6347,6 +6412,55 @@ class FlowDash(Viewer):
         self._set_grid_layout(self._sized_layout(_align_layout(layout, grid_ids)), changed)
         self._pending_tile_layout = []
         self._sync_tile_selection()
+        if swaps:
+            # Hidden tiles last, as nobody waits for them.
+            swaps.sort(key=lambda swap: swap[0])
+            self._render_views_later([(iid, view) for _, iid, view in swaps])
+
+    def take_views_later(self, view: str) -> bool:
+        """Return whether the next build of *view* ("grid" or "report") renders slow views later.
+
+        True once after a dashboard was opened in a served session, so the page
+        reaches the browser with placeholders first, see `_render_views_later`.
+        Only the view it opens in, and only its first build.
+        """
+        later = view in self._views_later
+        if later:
+            self._views_later.clear()
+        return later
+
+    def _renders_later(self, item: dict, view: Viewable) -> bool:
+        """Whether a tile shows a placeholder at first while the page loads, see `take_views_later`.
+
+        Only charts, tables and data previews, whose views take long to render;
+        controls, KPIs and text render at once.
+        """
+        tile = self._inspect_tiles.get(item["instance_id"])
+        return (
+            "placeholder" not in item
+            # A tile on screen keeps its view.
+            and (tile is None or tile.view is not view)
+            and not isinstance(view, (UnshownView, FailureOverlay))
+            and self._tile_box(item).kind in ("chart", "table", "data")
+        )
+
+    def _render_views_later(self, swaps: list[tuple[str, Viewable]]):
+        """Replace the placeholders of the tiles *swaps* names with their views, one tile per tick."""
+
+        def swap(instance_id: str, tile: Tile, view: Viewable) -> bool:
+            # A tile the grid rebuilt since, or one showing another view, is left as it is.
+            if self._inspect_tiles.get(instance_id) is not tile or not is_view_loading(tile.view):
+                return False
+            self._coming_views.pop(instance_id, None)
+            self._offer_overlay_actions(instance_id, view)
+            swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
+            return True
+
+        render_in_turn(
+            partial(swap, instance_id, self._inspect_tiles[instance_id], view)
+            for instance_id, view in swaps
+            if instance_id in self._inspect_tiles
+        )
 
     def _unshown_view(self, instance_id: str) -> Viewable:
         """Return what a hidden data tile holds in place of its view until it is shown.
@@ -9314,6 +9428,8 @@ class FlowDash(Viewer):
 
     def _reset_canvas(self):
         """Tear down all node/edge state, clear the ReactFlow canvas and dispose the components."""
+        if not self._hold_loaded_inputs:
+            self.hide_loading()
         for node_id in list(self._dataflow_graph.node_ids):
             self._dataflow_graph.remove_node(node_id)
         self._floating_nodes = set()
@@ -9499,6 +9615,11 @@ class FlowDash(Viewer):
         # A height the model stores is the model's, even where the editor showed the same one.
         self._fill_heights.clear()
         self._content_heights.clear()
+        # A dashboard opened in a served session reaches the browser before its slow views do.
+        doc = pn.state.curdoc
+        served = not self._history_quiet and doc is not None and doc.session_context is not None
+        report = model.kind == REPORT_KIND or self.surface == "report"
+        self._views_later = ({"report"} if report else {"grid"}) if served else set()
         self._hydrating = True
         try:
             with _placing("load"):
@@ -9529,8 +9650,121 @@ class FlowDash(Viewer):
 
     @pn.io.hold()
     def _hydrate(self, model: AssetModel, keep_open_turns: bool):
-        with self._holding_controls():
+        with self._holding_controls(), self._inputs_applied_once():
             self._hydrate_items(model, keep_open_turns)
+
+    @contextmanager
+    def _inputs_applied_once(self):
+        """Give each component the inputs it receives inside the block once, as the block ends.
+
+        Wiring a loaded graph edge by edge would otherwise run a component
+        once per connected input, each time with only some of them. Components
+        receive their inputs upstream first, so one whose upstream component
+        ran meanwhile receives that output in the same update. Inside
+        `holding_inputs` they are kept for `settle_held_inputs` instead.
+        """
+        if self._deferred_inputs is not None:
+            yield
+            return
+        self._deferred_inputs = {}
+        held = False
+        try:
+            yield
+            held = self._hold_loaded_inputs
+        finally:
+            if not held:
+                try:
+                    self._apply_deferred_inputs()
+                finally:
+                    self._deferred_inputs = None
+
+    @contextmanager
+    def holding_inputs(self):
+        """Load models inside the block without running their components yet.
+
+        The components receive their inputs from `settle_held_inputs`, which
+        the caller must await (or `drop_held_inputs`) after the block, before
+        anything else changes an input.
+        """
+        self._hold_loaded_inputs = True
+        try:
+            yield
+        finally:
+            self._hold_loaded_inputs = False
+
+    async def settle_held_inputs(self):
+        """Run the components a load in `holding_inputs` placed, each once, off the event loop.
+
+        One component at a time, upstream first, in a worker thread, so the
+        event loop serves other sessions and sends what is already on its way
+        to the browser while a slow component runs. The outputs each produces
+        reach the components downstream of it, which run after it.
+        """
+        try:
+            while (held := self._next_held_inputs()) is not None:
+                node_id, inputs = held
+                if node_id not in self._component_instances:
+                    continue
+                run = asyncio.ensure_future(asyncio.to_thread(inputs.apply, list(inputs.names)))
+                try:
+                    await asyncio.shield(run)
+                except asyncio.CancelledError:
+                    # The thread cannot be stopped, so the component finishes before the rest is dropped.
+                    await run
+                    self._deferred_inputs = None
+                    raise
+        finally:
+            if self._deferred_inputs is not None:
+                try:
+                    self._apply_deferred_inputs()
+                finally:
+                    self._deferred_inputs = None
+
+    def drop_held_inputs(self):
+        """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
+        self._deferred_inputs = None
+
+    def _defer_inputs(
+        self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]
+    ) -> bool:
+        """Hold the inputs *names* of a component for `_inputs_applied_once`, returning whether held."""
+        deferred = self._deferred_inputs
+        if deferred is None:
+            return False
+        held = deferred.get(node_id)
+        # The latest applier, in case the component was placed again meanwhile.
+        deferred[node_id] = _HeldInputs(
+            apply, {**(held.names if held else {}), **dict.fromkeys(names)}
+        )
+        return True
+
+    def _next_held_inputs(self, wanted: set[str] | None = None) -> tuple[str, _HeldInputs] | None:
+        """Take the held inputs of a component none of the others (of *wanted*) is upstream of."""
+        deferred = self._deferred_inputs
+        if not deferred:
+            return None
+        pending = [n for n in deferred if wanted is None or n in wanted]
+        if not pending:
+            return None
+        blocked = self._dataflow_graph.downstream_of(pending) if len(pending) > 1 else set()
+        # Each one downstream of another only in a cycle, which then starts anywhere.
+        node_id = next((n for n in pending if n not in blocked), pending[0])
+        return node_id, deferred.pop(node_id)
+
+    def _apply_deferred_inputs(self, before: str | None = None):
+        """Give the components their held inputs, upstream first.
+
+        With *before*, only that component and those upstream of it, so the
+        outputs a saved edge from it is checked against are the ones it would
+        have had with its inputs applied as they were wired.
+        """
+        if not self._deferred_inputs:
+            return
+        wanted = None if before is None else self._dataflow_graph.upstream_of(before) | {before}
+        while (held := self._next_held_inputs(wanted)) is not None:
+            node_id, inputs = held
+            if node_id in self._component_instances:
+                inputs.apply(list(inputs.names))
 
     def _hydrate_items(self, model: AssetModel, keep_open_turns: bool):
         # Every placement path, placeholders included, then sees one item per id,
@@ -9588,6 +9822,9 @@ class FlowDash(Viewer):
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
+                    # The edge is checked against its source's outputs as they are now.
+                    self._dataflow_graph.flush_pending_lists(edge.source)
+                    self._apply_deferred_inputs(before=edge.source)
                     result = self.connect(
                         edge.source,
                         self._resolve_port_name(edge.source, edge.source_port),
