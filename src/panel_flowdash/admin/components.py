@@ -22,7 +22,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import DRAWER_SX, caption, cell, chip, esc, lock
+from panel_flowdash.admin.kit import CENTRED_CSS, DRAWER_SX, caption, cell, chip, esc, lock
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.component_settings import (
     SCHEMA as COMPONENTS_SCHEMA,
@@ -185,6 +185,7 @@ class ComponentsSettings(Viewer):
             *self._chips.values(),
             margin=0,
             sizing_mode="stretch_width",
+            stylesheets=[CENTRED_CSS],
             styles={
                 "padding": "8px 12px",
                 "align-items": "center",

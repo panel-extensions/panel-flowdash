@@ -32,7 +32,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc
+from panel_flowdash.admin.kit import CENTRED_CSS, KEY_SVG, KIT_CSS, esc
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -1228,6 +1228,7 @@ class SetupWizard(Viewer):
             self._next,
             sizing_mode="stretch_width",
             margin=0,
+            stylesheets=[CENTRED_CSS],
             styles={
                 "padding": "12px 24px",
                 "border-top": "1px solid var(--mui-palette-divider)",
@@ -1418,6 +1419,7 @@ class SetupWizard(Viewer):
                 edit,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"align-items": "center"},
             ),
             *[

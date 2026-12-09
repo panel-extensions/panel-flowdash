@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import is_admin
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, heading
+from panel_flowdash.admin.kit import CENTRED_CSS, caption, heading
 from panel_flowdash.permissions import effective_auth_config
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.project_archive import (
@@ -171,6 +171,7 @@ class ProjectTransfer(Viewer):
                 self._export_button,
                 margin=(12, 0, 0, 0),
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
             ),
             heading("Import", margin=(32, 0, 4, 0)),
@@ -181,6 +182,7 @@ class ProjectTransfer(Viewer):
             pn.Row(
                 self._upload,
                 margin=(12, 0, 12, 0),
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
             ),
             self._policy_help,

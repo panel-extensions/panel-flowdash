@@ -32,6 +32,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
+    CENTRED_CSS,
     DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
@@ -641,6 +642,7 @@ class MCPSettings(Viewer):
                     test_btn,
                     margin=(12, 0, 0, 0),
                     sizing_mode="stretch_width",
+                    stylesheets=[CENTRED_CSS],
                     styles={"align-items": "center", "gap": "4px"},
                 )
             )
@@ -855,6 +857,7 @@ class MCPSettings(Viewer):
                 self._header_use_env,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "8px", "align-items": "center"},
             ),
             pn.Row(
@@ -863,6 +866,7 @@ class MCPSettings(Viewer):
                 self._add_header_btn,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "8px", "align-items": "center"},
             ),
             margin=0,
@@ -936,6 +940,7 @@ class MCPSettings(Viewer):
                 self._env_use_ref,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "8px", "align-items": "center"},
             ),
             pn.Row(
@@ -944,6 +949,7 @@ class MCPSettings(Viewer):
                 self._add_env_btn,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "8px", "align-items": "center"},
             ),
             margin=0,
@@ -1072,6 +1078,7 @@ class MCPSettings(Viewer):
                 self._offered,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
             ),
             section_label("Connection"),
@@ -1102,6 +1109,7 @@ class MCPSettings(Viewer):
                 self._add_auto_btn,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"gap": "8px", "align-items": "center"},
             ),
             self._access_box,
@@ -1211,6 +1219,7 @@ class MCPSettings(Viewer):
                     remove,
                     margin=0,
                     sizing_mode="stretch_width",
+                    stylesheets=[CENTRED_CSS],
                     styles={"align-items": "center", "gap": "8px"},
                 )
             )

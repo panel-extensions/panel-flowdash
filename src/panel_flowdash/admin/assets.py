@@ -26,7 +26,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import admin_name
 from panel_flowdash.admin.form import current_app, current_section
-from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading
+from panel_flowdash.admin.kit import caption, cell, clear_text, esc, heading, toolbar
 from panel_flowdash.admin.permissions import _AVATAR_COLORS
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -193,14 +193,13 @@ class AssetsAdmin(Viewer):
             margin=0,
             css_classes=["kind-filter"],
         )
-        chips = pn.Row(
+        chips = toolbar(
             *self._chips.values(),
             self._kind_select,
             pn.layout.HSpacer(),
             self._store_note,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._build_bulk_bar()
         self._table = DataTable(
@@ -539,7 +538,7 @@ class AssetsAdmin(Viewer):
             icon="close", description="Clear selection", size="small", margin=0
         )
         clear.on_click(lambda _event: self.clear_selection())
-        self._bulk = pn.Row(
+        self._bulk = toolbar(
             self._bulk_count,
             button("Share", "share", "share"),
             button("Change owner", "manage_accounts", "owner"),
@@ -548,14 +547,10 @@ class AssetsAdmin(Viewer):
             button("Delete", "delete", "delete", color="error"),
             pn.layout.HSpacer(),
             clear,
-            margin=0,
             visible=False,
-            sizing_mode="stretch_width",
             styles={
                 "padding": "8px 12px",
                 "gap": "12px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
                 "background": "rgba(var(--mui-palette-primary-mainChannel) / 0.08)",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },

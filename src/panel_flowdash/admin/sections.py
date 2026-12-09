@@ -35,6 +35,7 @@ from panel_flowdash.admin.form import (
     settings_loader,
     settings_schema,
 )
+from panel_flowdash.admin.kit import CENTRED_CSS
 from panel_flowdash.favicon import (
     given_icon,
     image_uri,
@@ -705,6 +706,7 @@ class ThemePreview(Viewer):
                 self._schemes,
                 margin=(0, 0, 12, 0),
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"align-items": "center"},
             ),
             self._html,
@@ -784,6 +786,7 @@ class FaviconTools(Viewer):
                 self._generate,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
             ),
             self._message,

@@ -23,6 +23,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -637,7 +638,7 @@ class SettingsForm(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 styles=_ROW_STYLES,
-                stylesheets=[_NARROW_ROW_CSS],
+                stylesheets=[CENTRED_CSS, _NARROW_ROW_CSS],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
         self._render_text(setting)
@@ -691,7 +692,9 @@ class SettingsForm(Viewer):
         value = self._effective(setting.key)
         kind = setting.kind
         if kind == "switch":
-            widget = pmui.Switch(value=bool(value), margin=(0, 4))
+            # Pulled out by its padding so the track ends at the row's edge, like the
+            # choices and selects in the rows beside it.
+            widget = pmui.Switch(value=bool(value), margin=(0, -EDGE_INSET, 0, 0))
         elif kind == "choice":
             widget = pmui.RadioButtonGroup(
                 options=setting.resolved_options(),
@@ -783,6 +786,7 @@ class SettingsForm(Viewer):
             *(button for _, button in swatches),
             hex_input,
             margin=0,
+            stylesheets=[CENTRED_CSS],
             styles={"align-items": "center", "flex-wrap": "wrap"},
         )
         return hex_input
@@ -836,6 +840,7 @@ class SettingsForm(Viewer):
             add,
             margin=0,
             sizing_mode="stretch_width",
+            stylesheets=[CENTRED_CSS],
             styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
         )
         return chosen

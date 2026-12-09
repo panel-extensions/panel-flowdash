@@ -20,6 +20,9 @@ import panel_material_ui as pmui
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
+    CENTRED_CSS,
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
     caption,
     cell,
     clear_text,
@@ -253,7 +256,12 @@ class PermissionsForm(SettingsForm):
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
         add_person = pmui.Button(
-            label="Add person", icon="person_add", variant="text", size="small", margin=0
+            label="Add person",
+            icon="person_add",
+            variant="text",
+            size="small",
+            margin=(0, -EDGE_INSET, 0, 0),
+            sx=EDGE_BUTTON_SX,
         )
         add_person.on_click(lambda _event: self.add_person())
         people_tab = pn.Column(
@@ -324,6 +332,7 @@ class PermissionsForm(SettingsForm):
                 self._assistant_groups,
                 margin=0,
                 sizing_mode="stretch_width",
+                stylesheets=[CENTRED_CSS],
                 styles={
                     "align-items": "center",
                     "flex-wrap": "wrap",

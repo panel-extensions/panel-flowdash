@@ -105,15 +105,34 @@ def cell(markup: str, **params) -> pn.pane.HTML:
     return pn.pane.HTML(f'<div class="k">{markup}</div>', stylesheets=stylesheets, **params)
 
 
+# Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
+# wins over the Row's own ``align-items``; a toolbar centres them on one line.
+CENTRED_CSS = ":host > * { align-self: center; }"
+
+# A text button at a content edge is pulled out by its inline padding, so its label
+# lines up with the text above it. Without a minimum width a short label ("Test",
+# "Set up") would also stay centred in MUI's 64 px box.
+EDGE_INSET = 8
+EDGE_BUTTON_SX = {"minWidth": 0, "px": 1}
+
+
+def toolbar(*objects, **params) -> pn.Row:
+    """Return a row of *objects* centred on one line, wrapping when it runs out of room."""
+    styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
+    params.setdefault("margin", 0)
+    params.setdefault("sizing_mode", "stretch_width")
+    stylesheets = [CENTRED_CSS, *params.pop("stylesheets", [])]
+    return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
+
+
 def heading(text: str, *aside, margin=(24, 0, 8, 0)) -> pn.Row:
     """Return a section heading in overline style, with *aside* on the right."""
-    return pn.Row(
+    return toolbar(
         pmui.Typography(text, variant="overline", sx=HEADING_SX, margin=0),
         pn.layout.HSpacer(),
         *aside,
         margin=margin,
-        sizing_mode="stretch_width",
-        styles={"align-items": "center", "gap": "12px", "flex-wrap": "wrap"},
+        styles={"gap": "12px"},
     )
 
 

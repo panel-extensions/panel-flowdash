@@ -25,7 +25,14 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, clear_text, heading
+from panel_flowdash.admin.kit import (
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
+    caption,
+    clear_text,
+    heading,
+    toolbar,
+)
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, may_view
 from panel_flowdash.delivery import (
     DELIVERY_SECTION,
@@ -579,7 +586,8 @@ class SchedulesAdmin(Viewer):
             label="Refresh",
             icon="refresh",
             variant="text",
-            margin=0,
+            margin=(0, -EDGE_INSET, 0, 0),
+            sx=EDGE_BUTTON_SX,
             on_click=lambda _event: self.refresh(),
         )
         self._channels = caption("", styles={"white-space": "nowrap"})
@@ -601,15 +609,14 @@ class SchedulesAdmin(Viewer):
         self.email_dialog = EmailSettingsDialog(self)
         self._layout = pn.Column(
             self._alert,
-            pn.Row(
+            toolbar(
                 self._new,
                 self._email,
                 pn.layout.HSpacer(),
                 self._channels,
                 refresh,
                 margin=(0, 0, 16, 0),
-                sizing_mode="stretch_width",
-                styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+                styles={"gap": "8px"},
             ),
             self._table,
             heading("Delivery history"),

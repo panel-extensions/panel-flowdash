@@ -19,7 +19,7 @@ import param
 from panel.util import edit_readonly
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import caption, cell
+from panel_flowdash.admin.kit import CENTRED_CSS, caption, cell
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
 from panel_flowdash.ui.tokens import m
@@ -270,6 +270,7 @@ class PermissionEditor(Viewer):
                     self._save_btn,
                     margin=m(t=4),
                     sizing_mode="stretch_width",
+                    stylesheets=[CENTRED_CSS],
                     styles={"gap": "8px", "align-items": "center"},
                 )
             )
