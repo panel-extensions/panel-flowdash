@@ -45,6 +45,44 @@ class TestFormat:
             == "'.3q' is not a number format; try e.g. ',.2f', '.1%' or ',d'."
         )
 
+    def test_a_currency_symbol_points_at_the_prefix(self):
+        assert format_problem("$,.0f") == (
+            "'$,.0f' is not a number format; put the currency symbol in the prefix "
+            "and use ',.0f' as the format."
+        )
+        assert format_problem("€.2f") == (
+            "'€.2f' is not a number format; put the currency symbol in the prefix "
+            "and use '.2f' as the format."
+        )
+        assert format_problem("$") == (
+            "'$' is not a number format; put the currency symbol in the prefix."
+        )
+        assert format_problem("$q") == (
+            "'$q' is not a number format; put the currency symbol in the prefix."
+        )
+        assert format_problem("$>10,.0f") is None, "'$' as a fill character is a valid spec"
+
+    def test_the_kpi_says_it_cannot_apply_its_format(self):
+        kpi = KPI(format="$,.0f", value=1234.5)
+        html = kpi._pane.object
+        assert '<div class="fd-kpi-value">1,234.50</div>' in html
+        assert (
+            '<div class="fd-kpi-problem">&#x27;$,.0f&#x27; is not a number format; put the '
+            "currency symbol in the prefix and use &#x27;,.0f&#x27; as the format.</div>"
+        ) in html
+        assert "fd-kpi-problem" in KPI(format="$,.0f")._pane.object, "shown without a value too"
+        kpi.param.update(prefix="$", format=",.0f")
+        assert "fd-kpi-problem" not in kpi._pane.object
+        assert '<div class="fd-kpi-value">$1,234</div>' in kpi._pane.object
+        assert "fd-kpi-problem" not in KPI(value=1.0)._pane.object
+
+    def test_a_stored_spec_it_cannot_apply_opens_as_custom_with_its_problem(self):
+        field, _ = _widgets(KPI(format="$,.0f"))
+        assert field._preset.value == "custom" and field._custom.value == "$,.0f"
+        assert (
+            field._note.visible and "put the currency symbol in the prefix" in field._note.object
+        )
+
     def test_the_kpi_fields_get_their_editors(self):
         assert plain_widget(KPI.param.format, "") == {"type": FormatInput}
         assert plain_widget(KPI.param.thresholds, []) == {"type": ThresholdsInput}
@@ -181,6 +219,26 @@ class TestCheck:
         assert any("not a number format" in w for w in ops.last_check.warnings)
         saved = editor.to_model().items[0].config
         assert saved["format"] == "garbage" and saved["thresholds"] == [[50, "error"], [2]]
+        editor.dispose()
+        await _settle(0.1)
+
+    async def test_a_loaded_dashboard_warns_about_its_format(self):
+        from panel_flowdash.agent import DashboardOps
+
+        editor = FlowDash(notifications=False)
+        editor.import_dashboard(
+            "flowdash: 1\ntitle: Fraud\nnodes:\n"
+            "  loss: {component: Widgets/KPI, config: {format: '$,.0f'}, position: [0, 0]}\n"
+        )
+        issues = DashboardOps(editor).validate()
+        assert [(i.path, i.message, i.severity) for i in issues] == [
+            (
+                "nodes.loss.config",
+                "'$,.0f' is not a number format; put the currency symbol in the prefix "
+                "and use ',.0f' as the format.",
+                "warning",
+            )
+        ]
         editor.dispose()
         await _settle(0.1)
 

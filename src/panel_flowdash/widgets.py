@@ -1011,8 +1011,13 @@ _KPI_CSS = """
 .fd-kpi-good {
   color: var(--mui-palette-success-main, #2e9d4a);
 }
-.fd-kpi-bad {
+.fd-kpi-bad, .fd-kpi-problem {
   color: var(--mui-palette-error-main, #d84a3a);
+}
+.fd-kpi-problem {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 """
 
@@ -1158,12 +1163,15 @@ class KPI(Viewer):
             number = f'<div class="fd-kpi-value"{style}>{html.escape(text)}</div>'
             delta = self._delta_html(value)
         caption = html.escape(self.caption)
+        # A format it cannot apply is said where the number shows, as a text tile marks a missing column.
+        problem = format_problem(self.format) if self.format else None
+        problem = f'<div class="fd-kpi-problem">{html.escape(problem)}</div>' if problem else ""
         if delta or caption:
             delta = f'<div class="fd-kpi-delta">{delta}{" " if delta and caption else ""}{caption}</div>'
-        else:
+        elif not problem:
             # Its tile is sized to the KPI, so an empty line keeps it level with KPIs that compare.
             delta = '<div class="fd-kpi-delta" aria-hidden="true">&nbsp;</div>'
-        return f'<div class="fd-kpi">{label}{number}{delta}</div>'
+        return f'<div class="fd-kpi">{label}{number}{delta}{problem}</div>'
 
     @param.depends(
         "label",

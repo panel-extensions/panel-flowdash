@@ -1,15 +1,61 @@
 """UI tests for the KPI's format picker and thresholds editor."""
 
+import panel as pn
+import param
 import pytest
 from panel.tests.util import wait_until
+from panel.viewable import Viewer
 
+from panel_flowdash import register
 from panel_flowdash.editor import FlowDash
-from tests.ui.util import serve_component
+from tests.ui.util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+@register(component=True, page=False, provides=[{"key": "total", "type": "Number"}])
+class NWLoss(Viewer):
+    total = param.Number(default=1234567.8, allow_None=True)
+
+    def __panel__(self):
+        return pn.pane.Str("loss")
+
+
+LOSS_DOC = """\
+flowdash: 1
+title: Fraud
+nodes:
+  total: {component: T/Loss, position: [0, 0]}
+  loss: {component: Widgets/KPI, config: {label: Fraud loss, format: "$,.0f"}, position: [400, 0]}
+edges:
+- {from: total.total, to: loss.value}
+layout:
+  tiles:
+  - {node: loss, width: 50}
+  - {node: total, visible: false}
+"""
+
+
+def test_a_kpi_shows_a_format_it_cannot_apply(page):
+    editor = FlowDash({"T/Loss": NWLoss}, notifications=False, editable=False)
+    editor.import_dashboard(LOSS_DOC)
+    serve_component(page, editor)
+
+    tile = page.locator(".flowdash-tile").filter(has_text="Fraud loss").last
+    expect(tile.locator(".fd-kpi-value")).to_have_text(
+        "1,234,567.80", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    problem = tile.locator(".fd-kpi-problem")
+    expect(problem).to_have_text(
+        "'$,.0f' is not a number format; put the currency symbol in the prefix "
+        "and use ',.0f' as the format."
+    )
+    box, inner = tile.bounding_box(), problem.bounding_box()
+    assert inner["y"] + inner["height"] <= box["y"] + box["height"], "the tile fits the message"
+    assert inner["x"] + inner["width"] <= box["x"] + box["width"]
 
 
 def test_a_kpi_is_formatted_and_colored_from_the_inspector(page):

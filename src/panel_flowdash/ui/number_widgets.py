@@ -16,6 +16,7 @@ from __future__ import annotations
 import math
 import re
 import typing as t
+import unicodedata
 
 import panel as pn
 import panel_material_ui as pmui
@@ -80,11 +81,24 @@ def format_problem(spec: t.Any) -> str | None:
     """Return why *spec* is no format for a number, in words, or None if it is one."""
     if not isinstance(spec, str):
         return "A number format is text, e.g. ',.2f' or '.1%'."
+    if _formats(spec):
+        return None
+    # A currency symbol, as in d3's "$,.0f", is text the format cannot hold.
+    plain = "".join(c for c in spec if unicodedata.category(c) != "Sc")
+    if plain != spec:
+        hint = "put the currency symbol in the prefix"
+        if plain.strip() and _formats(plain):
+            hint += f" and use {plain!r} as the format"
+        return f"{spec!r} is not a number format; {hint}."
+    return f"{spec!r} is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+
+
+def _formats(spec: str) -> bool:
     try:
         format(_sample(spec), spec)
     except (TypeError, ValueError):
-        return f"{spec!r} is not a number format; try e.g. ',.2f', '.1%' or ',d'."
-    return None
+        return False
+    return True
 
 
 def color_problem(color: t.Any) -> str | None:
