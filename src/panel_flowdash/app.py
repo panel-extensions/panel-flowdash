@@ -2179,15 +2179,6 @@ class FlowDashApp(Viewer):
             logger.warning("OAuth MCP servers are unavailable: %s", exc)
             return None
 
-    def _oauth_storage_blocked(self) -> str | None:
-        """Return why OAuth token storage is blocked for this session, or None when permitted."""
-        from panel_flowdash.admin.access import has_sign_in, session_is_local
-        from panel_flowdash.oauth import oauth_storage_blocked
-
-        signed_in = has_sign_in(self._identity)
-        is_local = session_is_local(pn.state.curdoc, self.trusted_proxies)
-        return oauth_storage_blocked(signed_in=signed_in, is_local=is_local)
-
     def _agent_tools(self) -> list:
         """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
         from panel_flowdash.agent.extensions import AgentTools, library_agent_tools

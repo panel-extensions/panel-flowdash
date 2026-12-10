@@ -1,4 +1,4 @@
-"""The MCP SDK's OAuth client, applied to FlowDash's stored OAuth connections.
+"""The MCP SDK's OAuth client and panel-agents' token provider, applied to FlowDash's stored connections.
 
 It needs the ``mcp`` extra; :mod:`panel_flowdash.oauth` imports it only where it is used.
 """
@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import logging
 import typing as t
 from urllib.parse import urlencode
 
@@ -31,15 +30,13 @@ from mcp.shared.auth import (
     ProtectedResourceMetadata,
 )
 from mcp.shared.auth_utils import check_resource_allowed, resource_url_from_server_url
+from panel_agents.oauth import ReauthorizationRequired, StoredOAuthProvider
 
 from panel_flowdash.mcp import origin_base_url, url_origin
 from panel_flowdash.oauth import (
-    REFRESH_SKEW_SECONDS,
-    REFRESH_TIMEOUT_SECONDS,
     OAuthError,
     OAuthReauthRequired,
     OAuthTokenManager,
-    OAuthTransientError,
     _is_loopback_host,
     _time,
     allowed_endpoint,
@@ -48,10 +45,11 @@ from panel_flowdash.oauth import (
     single_flight,
 )
 
-logger = logging.getLogger(__name__)
+#: Discovery and code exchange requests give up after this long.
+HTTP_TIMEOUT_SECONDS = 15.0
 
 
-def _client(timeout: float = REFRESH_TIMEOUT_SECONDS) -> httpx2.AsyncClient:
+def _client(timeout: float = HTTP_TIMEOUT_SECONDS) -> httpx2.AsyncClient:
     return httpx2.AsyncClient(timeout=timeout, follow_redirects=False)
 
 
@@ -107,7 +105,6 @@ async def discover(server_url: str) -> tuple[ProtectedResourceMetadata | None, O
         raise OAuthError(f"Authorization server issuer {metadata.issuer} is not {expected}.")
     check(metadata.authorization_endpoint, "authorization endpoint")
     check(metadata.token_endpoint, "token endpoint")
-    check(metadata.revocation_endpoint, "revocation endpoint")
     methods = metadata.code_challenge_methods_supported
     if methods and "S256" not in methods:
         raise OAuthError("The authorization server does not support PKCE S256.")
@@ -194,46 +191,19 @@ async def exchange_code(
     return context.current_tokens, context.client_info.model_dump(mode="json", exclude_none=True)
 
 
-async def whoami(url: str, access_token: str) -> tuple[str | None, str | None]:
-    """Return the ``(principal, display name)`` *url* reports for *access_token*, best effort."""
-    try:
-        async with _client(5.0) as client:
-            response = await client.get(url, headers={"Authorization": f"Bearer {access_token}"})
-        payload = response.json() if response.status_code == 200 else {}
-    except Exception as exc:
-        logger.debug("OAuth whoami lookup at %s failed: %s", url, exc)
-        return None, None
-    account = payload.get("account", payload) if isinstance(payload, dict) else {}
-    if not isinstance(account, dict):
-        return None, None
-
-    def first(*keys: str) -> str | None:
-        values = (account.get(key) for key in keys)
-        return next((v.strip() for v in values if isinstance(v, str) and v.strip()), None)
-
-    principal = first("principal", "email", "username", "sub", "user", "login", "id")
-    return principal, first("display_name", "displayName", "name")
-
-
-async def revoke(endpoint: str, secret: t.Mapping[str, t.Any]) -> None:
-    """Revoke the refresh token in *secret* (or its access token) at *endpoint* (RFC 7009)."""
-    tokens = secret.get("tokens") or {}
-    token = tokens.get("refresh_token") or tokens.get("access_token")
-    if token:
-        data = {"token": token, "client_id": (secret.get("client_info") or {}).get("client_id")}
-        async with _client(5.0) as client:
-            await client.post(endpoint, data={k: v for k, v in data.items() if v})
-
-
-class StoredTokens:
-    """The SDK's ``TokenStorage`` for one stored connection; new tokens count a new generation."""
+class StoredConnection:
+    """panel-agents' ``GrantStorage`` for one user's stored connection to one server."""
 
     def __init__(self, manager: OAuthTokenManager, server: str, user: str):
-        self._store, self._server, self._user = manager.store, server, user
+        self._manager, self._store = manager, manager.store
+        self._server, self._user = server, user
 
     def _secret(self) -> dict[str, t.Any]:
         data = self._store.get("conn", self._server, self._user) or {}
-        return decrypt_json(data["secret"]) if data.get("secret") else {}
+        try:
+            return decrypt_json(data["secret"]) if data.get("secret") else {}
+        except OAuthReauthRequired as exc:
+            raise ReauthorizationRequired(str(exc), reason="revoked") from exc
 
     async def get_tokens(self) -> OAuthToken | None:
         tokens = (await asyncio.to_thread(self._secret)).get("tokens")
@@ -243,17 +213,21 @@ class StoredTokens:
         info = (await asyncio.to_thread(self._secret)).get("client_info")
         return OAuthClientInformationFull.model_validate(info) if info else None
 
+    async def get_token_expiry(self) -> float | None:
+        data = await asyncio.to_thread(self._store.get, "conn", self._server, self._user)
+        expires = _time((data or {}).get("expires_at"))
+        return expires.timestamp() if expires else None
+
     async def _change(self, key: str, value: dict[str, t.Any], **fields: t.Any) -> None:
         def change(data: dict[str, t.Any] | None) -> dict[str, t.Any]:
             if data is None:
-                raise OAuthReauthRequired(f"{self._server} was disconnected; connect it again.")
+                raise ReauthorizationRequired(
+                    f"{self._server} was disconnected; connect it again."
+                )
             secret = decrypt_json(data["secret"]) if data.get("secret") else {}
             secret[key] = value
-            data.update(
-                fields, secret=encrypt_json(secret, signed_in=data.get("signed_in", False))
-            )
-            if key == "tokens":
-                data["generation"] = data.get("generation", 0) + 1
+            signed_in = data.get("signed_in", False)
+            data.update(fields, secret=encrypt_json(secret, signed_in=signed_in))
             return data
 
         await asyncio.to_thread(self._store.update, "conn", self._server, self._user, change)
@@ -264,105 +238,32 @@ class StoredTokens:
     async def set_client_info(self, client_info: OAuthClientInformationFull) -> None:
         await self._change("client_info", client_info.model_dump(mode="json", exclude_none=True))
 
+    async def discard_tokens(self, reason: str) -> None:
+        await asyncio.to_thread(self._manager.set_status, self._server, self._user, reason)
 
-class FlowDashOAuthProvider(OAuthClientProvider):
-    """The SDK's provider for one stored connection: it refreshes once across processes and never authorizes.
+    def refresh_lock(self) -> t.AsyncContextManager[None]:
+        return single_flight(self._store, self._server, self._user)
 
-    The SDK refreshes inside its auth flow with no hook to hold a lock around
-    the refresh, loads stored tokens without their expiry and answers a 401
-    with a new authorization. This flow keeps the SDK's refresh request and
-    response handling, but loads the connection itself, refreshes holding
-    :func:`~panel_flowdash.oauth.single_flight` after reading the connection
-    again, so a refresh token another process spent is never sent twice, and
-    raises :class:`~panel_flowdash.oauth.OAuthReauthRequired` where the SDK
-    would start an authorization.
-    """
 
-    # The flow reads only status codes, so a streamed MCP response is never read in full here.
-    requires_response_body = False
-
-    def __init__(self, manager: OAuthTokenManager, server: str, user: str, server_url: str):
-        super().__init__(
-            server_url,
-            OAuthClientMetadata(redirect_uris=None),
-            StoredTokens(manager, server, user),
-        )
-        self._manager, self._server, self._user = manager, server, user
-        self._generation: int | None = None
-
-    async def _load(self) -> None:
-        data = await asyncio.to_thread(
-            self._manager.usable_record, self._server, self._user, self.context.server_url
-        )
-        secret = decrypt_json(data["secret"]) if data.get("secret") else {}
-        context = self.context
-        tokens, info = secret.get("tokens"), secret.get("client_info")
-        context.current_tokens = OAuthToken.model_validate(tokens) if tokens else None
-        context.client_info = OAuthClientInformationFull.model_validate(info) if info else None
-        context.oauth_metadata = OAuthMetadata.model_validate(data["metadata"])
-        if data.get("prm"):
-            context.protected_resource_metadata = ProtectedResourceMetadata.model_validate(
-                data["prm"]
-            )
-        expires = _time(data.get("expires_at"))
-        context.token_expiry_time = expires.timestamp() - REFRESH_SKEW_SECONDS if expires else None
-        self._generation = data.get("generation", 1)
-
-    async def _refreshed(self, response: httpx2.Response) -> None:
-        if response.status_code in (400, 401):
-            await asyncio.to_thread(self._manager.set_status, self._server, self._user, "revoked")
-            raise OAuthReauthRequired(
-                f"{self._server} authorization was revoked or expired; reconnect to use its tools.",
-                reason="revoked",
-            )
-        if not await self._handle_refresh_response(response):
-            raise OAuthTransientError(
-                f"Refreshing the {self._server} token failed with HTTP {response.status_code}."
-            )
-        self._generation = (self._generation or 0) + 1
-
-    async def _auth_flow(
-        self, request: httpx2.Request
-    ) -> t.AsyncGenerator[httpx2.Request, httpx2.Response]:
-        if url_origin(str(request.url)) != url_origin(self.context.server_url):
-            raise OAuthReauthRequired(f"{self._server} request left its configured origin.")
-        if self._generation is None:
-            await self._load()
-        rejected = False
-        while True:
-            if rejected or not self.context.is_token_valid():
-                seen = self._generation
-                async with single_flight(self._manager.store, self._server, self._user):
-                    await self._load()
-                    if self._generation == seen:
-                        if not self.context.can_refresh_token():
-                            await asyncio.to_thread(
-                                self._manager.set_status, self._server, self._user, "expired"
-                            )
-                            raise OAuthReauthRequired(
-                                f"{self._server} authorization expired; reconnect to use its tools.",
-                                reason="expired",
-                            )
-                        refresh = await self._refresh_token()
-                        refresh.extensions["timeout"] = httpx2.Timeout(
-                            REFRESH_TIMEOUT_SECONDS
-                        ).as_dict()
-                        await self._refreshed((yield refresh))
-            self._add_auth_header(request)
-            response = yield request
-            if response.status_code != 401 or rejected:
-                return
-            rejected = True
+def provider(
+    manager: OAuthTokenManager, server: str, user: str, server_url: str, data: t.Mapping
+) -> StoredOAuthProvider:
+    """Return the ``httpx2.Auth`` for *user*'s connection *data* to *server*."""
+    prm = data.get("prm")
+    return StoredOAuthProvider(
+        server_url,
+        StoredConnection(manager, server, user),
+        oauth_metadata=OAuthMetadata.model_validate(data["metadata"]),
+        protected_resource_metadata=ProtectedResourceMetadata.model_validate(prm) if prm else None,
+    )
 
 
 __all__ = [
-    "FlowDashOAuthProvider",
     "PKCEParameters",
-    "StoredTokens",
+    "StoredConnection",
     "authorization_url",
     "discover",
     "exchange_code",
     "expiry",
-    "revoke",
-    "whoami",
+    "provider",
 ]

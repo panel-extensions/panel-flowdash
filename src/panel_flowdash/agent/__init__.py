@@ -54,7 +54,6 @@ if TYPE_CHECKING:
         build_mcp_toolset,
         build_mcp_toolsets,
         mcp_approval_rules,
-        mcp_instructions,
     )
     from panel_flowdash.agent.tools import (
         LAYOUT_TOOLS,
@@ -84,7 +83,6 @@ _AGENT_NAMES = {
     "create_explore_agent": "assistant",
     "dashboard_toolset": "tools",
     "mcp_approval_rules": "mcp",
-    "mcp_instructions": "mcp",
     "open_model": "tools",
     "register_tool_labels": "chrome",
 }
@@ -145,7 +143,6 @@ __all__ = [
     "dashboard_toolset",
     "default_starter_questions",
     "mcp_approval_rules",
-    "mcp_instructions",
     "open_model",
     "own_name",
     "palette_actions",

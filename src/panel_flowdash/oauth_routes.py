@@ -5,30 +5,31 @@ Registers four endpoints (under an optional ``url_prefix``):
 - ``GET /oauth/client.json``: Client ID Metadata Document (CIMD) when served over HTTPS.
 - ``GET /oauth/start``: starts PKCE S256 authorization for the signed-in user.
 - ``GET /oauth/callback``: validates state, binding cookie, user and ``iss``, exchanges code.
-- ``POST /oauth/disconnect``: revokes tokens best-effort and removes the local connection.
+- ``POST /oauth/disconnect``: forgets the user's connection.
 """
 
 from __future__ import annotations
 
-import getpass
-import html
-import inspect
 import json
 import logging
+import types
 import typing as t
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from panel.io.state import set_curdoc
+from tornado.httputil import HTTPServerRequest
 from tornado.web import RequestHandler
 
+from panel_flowdash._request import parse_ip, request_header, socket_peer
 from panel_flowdash.admin.access import (
     client_address,
+    has_sign_in,
     is_admin as check_is_admin,
     is_loopback,
-    shared_password_sign_in,
 )
-from panel_flowdash.auth import ANONYMOUS_USER, AuthConfig, Identity, _groups_from_claims
+from panel_flowdash.auth import AuthConfig, Identity, resolve_identity
 from panel_flowdash.mcp import (
     MCPServerConfig,
     mcp_server_authorized,
@@ -38,7 +39,6 @@ from panel_flowdash.mcp import (
 from panel_flowdash.oauth import (
     OAUTH_STATE_COOKIE,
     OAUTH_STATE_TTL_SECONDS,
-    SHARED_USER_KEY,
     OAuthError,
     OAuthStorageBlockedError,
     OAuthTokenManager,
@@ -64,10 +64,6 @@ class OAuthRouteContext:
     trusted_proxies: tuple[str, ...] = ()
     url_prefix: str = ""
     client_name: str = "FlowDash"
-    allow_http_client_metadata: bool = False
-    resolve_request_user: (
-        Callable[[RequestHandler], t.Awaitable[tuple[str | None, bool]]] | None
-    ) = None
 
 
 def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()) -> str:
@@ -76,169 +72,58 @@ def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()
     proto = (req.protocol or "http").lower()
     host = req.host or "localhost"
     # Honor X-Forwarded-Proto / X-Forwarded-Host only when the TCP peer is a trusted proxy.
-    from panel_flowdash.admin.access import _header, _ip, socket_peer
-
     peer = socket_peer(req)
-    trusted = {ip for ip in (_ip(p) for p in trusted_proxies) if ip is not None}
-    peer_ip = _ip(peer) if peer else None
-    if peer_ip is not None and peer_ip in trusted:
-        xf_proto = _header(req.headers, "X-Forwarded-Proto")
-        if xf_proto:
-            first_proto = xf_proto.split(",")[0].strip().lower()
-            if first_proto in ("http", "https"):
-                proto = first_proto
-        xf_host = _header(req.headers, "X-Forwarded-Host")
-        if xf_host:
-            first_host = xf_host.split(",")[0].strip()
-            if first_host:
-                host = first_host
+    trusted = {ip for ip in (parse_ip(p) for p in trusted_proxies) if ip is not None}
+    if peer is not None and parse_ip(peer) in trusted:
+        forwarded_proto = (request_header(req.headers, "X-Forwarded-Proto") or "").split(",")[0]
+        if forwarded_proto.strip().lower() in ("http", "https"):
+            proto = forwarded_proto.strip().lower()
+        forwarded_host = (request_header(req.headers, "X-Forwarded-Host") or "").split(",")[0]
+        host = forwarded_host.strip() or host
     return f"{proto}://{host}"
 
 
-async def _panel_auth_user(handler: RequestHandler) -> str | None:
-    """Read the authenticated Panel/Bokeh user from *handler*, or None if not signed in."""
-    auth_provider = getattr(handler.application, "auth_provider", None)
-    if auth_provider is None:
-        return None
-    user: t.Any = None
-    get_user_async = getattr(auth_provider, "get_user_async", None)
-    get_user = getattr(auth_provider, "get_user", None)
-    try:
-        if callable(get_user_async):
-            result = get_user_async(handler)
-            user = await result if inspect.isawaitable(result) else result
-        elif callable(get_user):
-            user = get_user(handler)
-    except Exception as exc:
-        logger.warning("Failed to resolve Panel auth user on OAuth route: %s", error_text(exc))
-        return None
-    if not isinstance(user, str) or not user.strip():
-        return None
-    if user in (ANONYMOUS_USER, "anonymous", "guest", "default_user"):
-        return None
-    return user
+class _RequestDocument:
+    """Stands in for a Bokeh document, so Panel reads the signed-in user from a plain request."""
+
+    def __init__(self, request: HTTPServerRequest):
+        cookies = {name: morsel.value for name, morsel in request.cookies.items()}
+        session_request = types.SimpleNamespace(cookies=cookies, headers=request.headers)
+        self.session_context = types.SimpleNamespace(request=session_request)
 
 
-def _panel_user_info(handler: RequestHandler) -> dict[str, t.Any]:
-    """Decode Panel's signed+encrypted ``id_token`` cookie into OIDC claims, or ``{}``."""
-    try:
-        import panel as pn
-        from panel.auth import decode_token
-        from tornado.web import decode_signed_value
-    except Exception:
-        return {}
-
-    raw_cookie: bytes | None = None
-    max_age = getattr(pn.config, "oauth_expiry", 1)
-    try:
-        if "cookie_secret" in handler.application.settings:
-            raw_cookie = handler.get_secure_cookie("id_token", max_age_days=max_age)
-        else:
-            cookie_val = handler.get_cookie("id_token")
-            secret = getattr(pn.config, "cookie_secret", None)
-            if cookie_val and secret:
-                raw_cookie = decode_signed_value(
-                    secret, "id_token", cookie_val, max_age_days=max_age
-                )
-    except Exception as exc:
-        logger.debug("Failed to verify Panel id_token cookie signature: %s", error_text(exc))
-        return {}
-
-    if not raw_cookie:
-        return {}
-
-    try:
-        id_token = pn.state._decrypt_cookie(raw_cookie)
-        if not id_token:
-            return {}
-        decoded = decode_token(id_token)
-        return dict(decoded) if isinstance(decoded, Mapping) else {}
-    except Exception as exc:
-        logger.debug("Failed to decode Panel id_token cookie: %s", error_text(exc))
-        return {}
-
-
-async def _resolve_request_identity(
+def _resolve_request_identity(
     handler: RequestHandler, ctx: OAuthRouteContext
 ) -> tuple[Identity | None, bool, bool, bool]:
-    """Return ``(identity, signed_in, is_local, is_admin)`` for an OAuth HTTP request."""
+    """Return ``(identity, signed_in, is_local, is_admin)`` for an OAuth HTTP request.
+
+    The identity is FlowDash's usual one (:func:`~panel_flowdash.auth.resolve_identity`),
+    read from the cookies Panel's sign-in set. A request that neither signed in
+    nor comes from this machine has none.
+    """
     is_local = is_loopback(client_address(handler.request, ctx.trusted_proxies))
-    oauth_user: str | None = None
-    signed_in = False
-    if ctx.resolve_request_user is not None:
-        raw_user, raw_signed = await ctx.resolve_request_user(handler)
-        if raw_user and raw_signed:
-            oauth_user = raw_user
-            signed_in = True
-    else:
-        raw_user = await _panel_auth_user(handler)
-        if raw_user and not shared_password_sign_in():
-            oauth_user = raw_user
-            signed_in = True
-
+    auth_config = ctx.get_auth_config()
     try:
-        auth_cfg = ctx.get_auth_config()
-    except Exception:
-        auth_cfg = AuthConfig()
-
-    if signed_in and oauth_user:
-        user_info = _panel_user_info(handler)
-        groups = _groups_from_claims(user_info, auth_cfg.group_claims)
-        groups |= set(auth_cfg.user_groups.get(oauth_user, ()))
-        identity = Identity(
-            user=oauth_user,
-            oauth_user=oauth_user,
-            groups=frozenset(groups),
-            user_info=user_info,
-        )
-    elif is_local:
-        sys_user = getpass.getuser()
-        groups = set(auth_cfg.user_groups.get(sys_user, ()))
-        identity = Identity(user=sys_user, system_user=sys_user, groups=frozenset(groups))
-    else:
+        with set_curdoc(t.cast(t.Any, _RequestDocument(handler.request))):
+            identity = resolve_identity(
+                auth_config, trusted_proxies=ctx.trusted_proxies, request=handler.request
+            )
+            signed_in = has_sign_in(identity)
+    except Exception as exc:
+        # Panel raises on a sign-in cookie whose signature doesn't verify.
+        logger.warning("Could not read the signed-in user of an OAuth request: %s", exc)
         return None, False, False, False
-
-    if auth_cfg.resolve_groups is not None:
-        try:
-            extra = auth_cfg.resolve_groups(identity)
-            if extra:
-                identity = Identity(
-                    user=identity.user,
-                    oauth_user=identity.oauth_user,
-                    system_user=identity.system_user,
-                    groups=identity.groups | frozenset(extra),
-                    user_info=identity.user_info,
-                )
-        except Exception:
-            logger.exception("resolve_groups failed during OAuth request")
-
-    try:
-        admins = list(ctx.get_project_admins())
-    except Exception:
-        admins = []
-    admin_ok = (signed_in or is_local) and check_is_admin(identity, auth_cfg.admin_groups, admins)
-    return identity, signed_in, is_local, admin_ok
+    if not signed_in and not is_local:
+        return None, False, False, False
+    admin = check_is_admin(identity, auth_config.admin_groups, ctx.get_project_admins())
+    return identity, signed_in, is_local, admin
 
 
-def _render_error_page(
-    handler: RequestHandler, status: int, title: str, detail: str, back_url: str
-):
-    handler.set_status(status)
-    handler.set_header("Content-Type", "text/html; charset=utf-8")
+def _fail(handler: RequestHandler, status: int, message: str) -> None:
+    # Tornado's error page shows the reason, which has to fit an HTTP status line.
+    reason = " ".join(message.split()).encode("latin-1", "replace").decode("latin-1")
     handler.set_header("Cache-Control", "no-store")
-    safe_title = html.escape(title)
-    safe_detail = html.escape(detail)
-    safe_back = html.escape(safe_return_to(back_url, "/"))
-    handler.finish(
-        "<!DOCTYPE html><html><head><meta charset='utf-8'>"
-        f"<title>{safe_title}</title>"
-        "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:560px;"
-        "margin:48px auto;padding:0 24px;color:#1f2937;line-height:1.5}"
-        "h1{font-size:1.25rem;margin-bottom:8px}p{color:#4b5563}"
-        "a{color:#0072B5;text-decoration:none;font-weight:500}</style></head>"
-        f"<body><h1>{safe_title}</h1><p>{safe_detail}</p>"
-        f"<p><a href='{safe_back}'>Return to FlowDash</a></p></body></html>"
-    )
+    handler.send_error(status, reason=reason)
 
 
 class _BaseOAuthHandler(RequestHandler):
@@ -274,20 +159,12 @@ class OAuthClientMetadataHandler(_BaseOAuthHandler):
         req_origin, public = self._effective_base_url()
         candidate = public or req_origin
         parsed = url_origin(candidate)
-        if parsed is None or (
-            parsed[0] != "https" and not self.oauth_ctx.allow_http_client_metadata
-        ):
-            self.set_status(404)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(
-                json.dumps(
-                    {
-                        "error": (
-                            "Client ID Metadata Document is served only over HTTPS. "
-                            "Configure `auth.client_id_url` for local development or intranet setups."
-                        )
-                    }
-                )
+        if parsed is None or parsed[0] != "https":
+            _fail(
+                self,
+                404,
+                "The Client ID Metadata Document is served only over HTTPS. Configure "
+                "`auth.client_id_url` for local development or intranet setups.",
             )
             return
         metadata = build_client_metadata(
@@ -304,45 +181,41 @@ class OAuthClientMetadataHandler(_BaseOAuthHandler):
         self.finish(json.dumps(metadata, indent=2))
 
 
-class _PageError(Exception):
-    def __init__(self, status: int, title: str, detail: str) -> None:
-        super().__init__(detail)
-        self.status, self.title, self.detail = status, title, detail
+class _Refused(Exception):
+    def __init__(self, status: int, message: str) -> None:
+        super().__init__(message)
+        self.status = status
 
 
 class _FlowHandler(_BaseOAuthHandler):
-    """Runs ``_flow`` and renders any :class:`_PageError` or unexpected failure as a page."""
-
-    failure_title = "OAuth sign-in failed"
+    """Runs ``_flow`` and answers a refusal or failure with Tornado's error page."""
 
     def _arg(self, name: str) -> str:
         return (self.get_query_argument(name, default="") or "").strip()
 
-    async def _identity(self, unavailable: str) -> tuple[Identity, bool, bool, bool]:
-        identity, signed_in, is_local, is_admin = await _resolve_request_identity(
-            self, self.oauth_ctx
-        )
+    def _identity(self, unavailable: str) -> tuple[Identity, bool, bool, bool]:
+        identity, signed_in, is_local, is_admin = _resolve_request_identity(self, self.oauth_ctx)
         blocked = oauth_storage_blocked(signed_in=signed_in, is_local=is_local)
         if identity is None or blocked is not None:
-            raise _PageError(403, "OAuth connection unavailable", blocked or unavailable)
+            raise _Refused(403, blocked or unavailable)
         return identity, signed_in, is_local, is_admin
 
     async def get(self) -> None:
         self.back = f"{_clean_prefix(self.oauth_ctx.url_prefix)}/admin/mcp"
         try:
             target = await self._flow()
-        except _PageError as exc:
-            _render_error_page(self, exc.status, exc.title, exc.detail, self.back)
+        except _Refused as exc:
+            _fail(self, exc.status, str(exc))
             return
         except OAuthStorageBlockedError as exc:
-            _render_error_page(self, 403, "OAuth storage blocked", str(exc), self.back)
+            _fail(self, 403, str(exc))
             return
         except OAuthError as exc:
-            _render_error_page(self, 400, self.failure_title, str(exc), self.back)
+            _fail(self, 400, str(exc))
             return
         except Exception as exc:
             logger.exception("Unexpected error in %s", type(self).__name__)
-            _render_error_page(self, 502, self.failure_title, error_text(exc), self.back)
+            _fail(self, 502, error_text(exc))
             return
         self.set_header("Cache-Control", "no-store")
         self.redirect(target, status=302)
@@ -354,37 +227,19 @@ class _FlowHandler(_BaseOAuthHandler):
 class OAuthStartHandler(_FlowHandler):
     """Starts an OAuth 2.1 PKCE S256 authorization flow for the current user."""
 
-    failure_title = "Could not start OAuth sign-in"
-
     async def _flow(self) -> str:
         self.back = safe_return_to(self._arg("next") or self.back, self.back)
         server_id = self._arg("server")
         if not server_id:
-            raise _PageError(400, "Missing MCP server", "Specify `?server=<id>` to connect.")
-        identity, signed_in, is_local, is_admin = await self._identity(
+            raise _Refused(400, "Specify `?server=<id>` to connect.")
+        identity, signed_in, is_local, is_admin = self._identity(
             "Sign in to connect an OAuth MCP server."
         )
         config = self.oauth_ctx.get_servers().get(server_id)
         if config is None or not config.enabled or config.auth is None:
-            raise _PageError(
-                404,
-                "OAuth server not found",
-                f"MCP server {server_id!r} is not enabled for OAuth.",
-            )
-        if config.auth.mode == "shared" and not is_admin:
-            raise _PageError(
-                403,
-                "Administrator required",
-                "Only an administrator may connect a shared OAuth MCP server.",
-            )
-        if config.auth.mode != "shared" and not mcp_server_authorized(
-            config, identity, is_admin=is_admin
-        ):
-            raise _PageError(
-                403,
-                "Access denied",
-                f"You do not have permission to connect MCP server {server_id!r}.",
-            )
+            raise _Refused(404, f"MCP server {server_id!r} is not enabled for OAuth.")
+        if not mcp_server_authorized(config, identity, is_admin=is_admin):
+            raise _Refused(403, f"You do not have permission to connect MCP server {server_id!r}.")
         req_origin, public = self._effective_base_url()
         is_https = (url_origin(public or req_origin) or ("http",))[0] == "https"
         authorize_url, cookie_nonce = await self.oauth_ctx.get_manager().start_authorization(
@@ -394,7 +249,6 @@ class OAuthStartHandler(_FlowHandler):
             public_base_url=public or (req_origin if is_https else None),
             url_prefix=self.oauth_ctx.url_prefix,
             return_to=self.back,
-            extra_scopes=self._arg("scope").replace(",", " ").split(),
             signed_in=signed_in,
             is_local=is_local,
         )
@@ -413,19 +267,13 @@ class OAuthStartHandler(_FlowHandler):
 class OAuthCallbackHandler(_FlowHandler):
     """Handles the OAuth 2.1 authorization callback and persists encrypted user tokens."""
 
-    failure_title = "OAuth callback rejected"
-
     async def _flow(self) -> str:
         cookie_nonce = self.get_cookie(OAUTH_STATE_COOKIE)
         self._clear_state_cookie()
         if provider_error := self._arg("error"):
             desc = self._arg("error_description")
-            raise _PageError(
-                400,
-                "Authorization declined",
-                f"{provider_error}: {desc}" if desc else provider_error,
-            )
-        identity, signed_in, is_local, is_admin = await self._identity(
+            raise _Refused(400, f"{provider_error}: {desc}" if desc else provider_error)
+        identity, signed_in, is_local, _admin = self._identity(
             "Sign in before completing OAuth authorization."
         )
         _info, return_to = await self.oauth_ctx.get_manager().finish_authorization(
@@ -436,13 +284,12 @@ class OAuthCallbackHandler(_FlowHandler):
             cookie_nonce=cookie_nonce,
             signed_in=signed_in,
             is_local=is_local,
-            is_admin=is_admin,
         )
         return safe_return_to(return_to, self.back)
 
 
 class OAuthDisconnectHandler(_BaseOAuthHandler):
-    """Revokes and removes the current user's (or shared) OAuth connection."""
+    """Forgets the current user's OAuth connection."""
 
     def check_xsrf_cookie(self) -> None:
         # post() checks Sec-Fetch-Site and the Origin or Referer itself.
@@ -478,23 +325,15 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
         if not server_id:
             self._reply(400, {"ok": False, "error": "Missing `server` parameter."})
             return
-        identity, signed_in, is_local, is_admin = await _resolve_request_identity(
-            self, self.oauth_ctx
-        )
-        if identity is None or (not signed_in and not is_local):
+        identity, _signed_in, _is_local, _admin = _resolve_request_identity(self, self.oauth_ctx)
+        if identity is None:
             self._reply(403, {"ok": False, "error": "Sign in required."})
             return
         config = self.oauth_ctx.get_servers().get(server_id)
         if config is None or not config.is_oauth or config.auth is None:
             self._reply(404, {"ok": False, "error": f"OAuth server {server_id!r} not found."})
             return
-        if config.auth.mode == "shared" and not is_admin:
-            self._reply(
-                403, {"ok": False, "error": "Administrator required for shared disconnect."}
-            )
-            return
-        user_key = SHARED_USER_KEY if config.auth.mode == "shared" else identity.user
-        disconnected = await self.oauth_ctx.get_manager().disconnect(server_id, user_key)
+        disconnected = await self.oauth_ctx.get_manager().disconnect(server_id, identity.user)
         next_path = self.get_body_argument("next", default=None) or self.get_query_argument(
             "next", default=None
         )
@@ -507,25 +346,19 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
 
 def oauth_extra_patterns(
     ctx: OAuthRouteContext,
-    *,
-    include_prefix: bool = False,
 ) -> list[tuple[str, type[RequestHandler], dict[str, t.Any]]]:
-    """Return Tornado ``extra_patterns`` tuples for OAuth 2.1 client metadata, start, callback, disconnect.
+    """Return Tornado ``extra_patterns`` tuples for the four OAuth routes.
 
-    By default ``include_prefix`` is False because Bokeh/Panel's ``BokehTornado``
-    prepends ``server.prefix`` to every entry in ``extra_patterns`` automatically
-    (while ``ctx.url_prefix`` still configures ``client_id``, ``redirect_uri``,
-    the binding cookie path, and default redirect target). Pass
-    ``include_prefix=True`` only when registering these routes directly on a bare
-    Tornado ``Application``.
+    They carry no prefix: Bokeh's ``BokehTornado`` prepends ``server.prefix``
+    to every extra pattern, while ``ctx.url_prefix`` still sets the client id,
+    redirect URI, binding cookie path and default redirect.
     """
-    prefix = _clean_prefix(ctx.url_prefix) if include_prefix else ""
     kwargs = {"oauth_ctx": ctx}
     return [
-        (rf"{prefix}/oauth/client\.json", OAuthClientMetadataHandler, kwargs),
-        (rf"{prefix}/oauth/start", OAuthStartHandler, kwargs),
-        (rf"{prefix}/oauth/callback", OAuthCallbackHandler, kwargs),
-        (rf"{prefix}/oauth/disconnect", OAuthDisconnectHandler, kwargs),
+        (r"/oauth/client\.json", OAuthClientMetadataHandler, kwargs),
+        (r"/oauth/start", OAuthStartHandler, kwargs),
+        (r"/oauth/callback", OAuthCallbackHandler, kwargs),
+        (r"/oauth/disconnect", OAuthDisconnectHandler, kwargs),
     ]
 
 

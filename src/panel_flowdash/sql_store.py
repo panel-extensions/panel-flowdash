@@ -1144,19 +1144,6 @@ class SQLOAuthStore:
         self.update(kind, server, user, change)
         return taken[0]
 
-    def user_documents(self, kind: str, user: str) -> dict[str, dict[str, t.Any]]:
-        """Return the documents of *kind* stored for *user*, by server."""
-        table = self._table
-        rows = self.db.run(
-            lambda conn: conn.execute(
-                sa.select(table.c.server, table.c.data_json).where(
-                    table.c.kind == kind, table.c.user == user
-                )
-            ).all(),
-            write=False,
-        )
-        return {row.server: json.loads(row.data_json) for row in rows}
-
     def try_lease(self, server: str, user: str, owner: str, seconds: float) -> bool:
         """Take the lease on *server* and *user* for *owner*, unless someone else holds it."""
         now, table, key = _now(), self._table, self._key("lease", server, user)

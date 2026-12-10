@@ -877,7 +877,6 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
             directory=directory(),
             identity=getattr(app, "_identity", None),
             oauth_manager=oauth_manager,
-            agent_label="nodes",
         )
 
     def authorize(name: str) -> bool:

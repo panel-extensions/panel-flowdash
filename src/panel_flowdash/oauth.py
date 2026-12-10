@@ -4,9 +4,10 @@ Connecting (the routes in :mod:`panel_flowdash.oauth_routes`) discovers the
 server's authorization server, sends the browser there with PKCE S256 and a
 Client ID Metadata Document as the client id, and exchanges the code it comes
 back with, all through the SDK's helpers (:mod:`panel_flowdash.oauth_client`).
-An agent run then hands the MCP transport the SDK's ``OAuthClientProvider``
-for the stored connection, which refreshes the tokens once across threads and
-processes and never starts an authorization itself.
+An agent run then hands the MCP transport panel-agents'
+:class:`~panel_agents.oauth.StoredOAuthProvider` for the stored connection,
+which refreshes the tokens once across threads and processes (holding
+:func:`single_flight`) and never starts an authorization itself.
 
 Connections live in the ``oauth`` table of FlowDash's database: the configured
 one, or ``.flowdash/oauth.db`` in the project. Tokens are encrypted with
@@ -29,7 +30,7 @@ import time
 import typing as t
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -48,15 +49,9 @@ if t.TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-SHARED_USER_KEY = "__shared__"
 OAUTH_DB_NAME = "oauth.db"
 OAUTH_STATE_COOKIE = "fd_oauth_state"
 OAUTH_STATE_TTL_SECONDS = 600.0
-EXPIRY_WARNING_DAYS = 7.0
-#: Refresh this long before the access token expires.
-REFRESH_SKEW_SECONDS = 60.0
-#: A refresh request gives up after this long, well within the lease.
-REFRESH_TIMEOUT_SECONDS = 15.0
 #: How long a process holds a connection's refresh lease before others may take it.
 LEASE_SECONDS = 60.0
 
@@ -108,12 +103,8 @@ def oauth_storage_blocked(*, signed_in: bool, is_local: bool = False) -> str | N
     return storage_blocked(signed_in=signed_in)
 
 
-def oauth_user_key(config: MCPServerConfig, identity: Identity | None) -> str | None:
-    """Return whose connection *config* uses for *identity*: ``__shared__`` in shared mode."""
-    if config.auth is None:
-        return None
-    if config.auth.mode == "shared":
-        return SHARED_USER_KEY
+def oauth_user_key(identity: Identity | None) -> str | None:
+    """Return the user whose connections *identity* uses, or None without one."""
     return identity.user if identity is not None and identity.user else None
 
 
@@ -220,12 +211,7 @@ class OAuthConnectionInfo:
     user_id: str
     status: t.Literal["active", "revoked", "expired"]
     scopes: tuple[str, ...]
-    remote_principal: str | None
-    remote_display_name: str | None
     authorized_at: dt.datetime
-    grant_expires_at: dt.datetime | None
-    access_expires_at: dt.datetime | None
-    generation: int
     resource: str | None = None
 
     @classmethod
@@ -236,44 +222,9 @@ class OAuthConnectionInfo:
             user_id=user,
             status=data.get("status", "active"),
             scopes=tuple(data.get("scopes") or ()),
-            remote_principal=data.get("principal"),
-            remote_display_name=data.get("display_name"),
             authorized_at=_time(data.get("authorized_at")) or _utc_now(),
-            grant_expires_at=_time(data.get("grant_expires_at")),
-            access_expires_at=_time(data.get("expires_at")),
-            generation=int(data.get("generation", 1)),
             resource=data.get("resource"),
         )
-
-    @property
-    def account_label(self) -> str:
-        """The remote account, as ``Name (principal)`` when both are known."""
-        name, principal = self.remote_display_name, self.remote_principal
-        if name and principal and name != principal:
-            return f"{name} ({principal})"
-        return name or principal or ""
-
-    def days_until_expiry(self, now: dt.datetime | None = None) -> float | None:
-        """Days left until the grant expires, or None when it doesn't."""
-        if self.grant_expires_at is None:
-            return None
-        return (self.grant_expires_at - (now or _utc_now())).total_seconds() / 86400.0
-
-    def is_expired(self, now: dt.datetime | None = None) -> bool:
-        """Whether the grant has expired."""
-        days = self.days_until_expiry(now)
-        return self.status == "expired" or (days is not None and days <= 0)
-
-    def expiring_soon(
-        self, now: dt.datetime | None = None, *, warning_days: float = EXPIRY_WARNING_DAYS
-    ) -> bool:
-        """Whether an active grant expires within *warning_days*."""
-        days = self.days_until_expiry(now)
-        return self.status == "active" and days is not None and 0 < days <= warning_days
-
-    def is_usable(self, now: dt.datetime | None = None) -> bool:
-        """Whether the connection is active and its grant has not expired."""
-        return self.status == "active" and not self.is_expired(now)
 
 
 def _loop_lock(key: tuple) -> asyncio.Lock:
@@ -316,11 +267,6 @@ class OAuthTokenManager:
         data = self.store.get("conn", server_id, user_id)
         return OAuthConnectionInfo.from_record(server_id, user_id, data) if data else None
 
-    def list_connections(self, user_id: str) -> list[OAuthConnectionInfo]:
-        """Return every stored connection of *user_id*."""
-        documents = self.store.user_documents("conn", user_id)
-        return [OAuthConnectionInfo.from_record(s, user_id, d) for s, d in documents.items()]
-
     def set_status(self, server_id: str, user_id: str, status: str) -> None:
         """Mark a connection ``revoked`` or ``expired``, forgetting its tokens."""
 
@@ -345,10 +291,6 @@ class OAuthTokenManager:
                 f"{server_id} server URL changed; reconnect to authorize the new server."
             )
         status = data.get("status")
-        expires = _time(data.get("grant_expires_at"))
-        if status == "active" and expires is not None and expires <= _utc_now():
-            self.set_status(server_id, user_id, "expired")
-            status = "expired"
         if status in ("revoked", "expired"):
             raise OAuthReauthRequired(
                 f"{server_id} authorization {'was revoked' if status == 'revoked' else 'expired'}; "
@@ -359,10 +301,10 @@ class OAuthTokenManager:
 
     def auth_for(self, config: MCPServerConfig, user_id: str) -> t.Any:
         """Return the ``httpx2.Auth`` that authenticates *user_id*'s requests to *config*."""
-        self.usable_record(config.name, user_id, config.url or "")
-        from panel_flowdash.oauth_client import FlowDashOAuthProvider
+        data = self.usable_record(config.name, user_id, config.url or "")
+        from panel_flowdash.oauth_client import provider
 
-        return FlowDashOAuthProvider(self, config.name, user_id, config.url or "")
+        return provider(self, config.name, user_id, config.url or "", data)
 
     @staticmethod
     def resolve_client_id(
@@ -388,7 +330,6 @@ class OAuthTokenManager:
         public_base_url: str | None = None,
         url_prefix: str = "",
         return_to: str = "/admin/mcp",
-        extra_scopes: Sequence[str] = (),
         signed_in: bool = False,
         is_local: bool = False,
     ) -> tuple[str, str]:
@@ -405,17 +346,6 @@ class OAuthTokenManager:
         client_id = self.resolve_client_id(
             config, public_base_url=public_base_url, url_prefix=url_prefix
         )
-        extra = [s.strip() for s in extra_scopes if s.strip()]
-        disallowed = sorted(
-            set(extra) - set(config.auth.scopes) - set(config.auth.extra_scopes_on_demand)
-        )
-        if disallowed:
-            raise OAuthError(
-                f"Requested OAuth scope(s) {', '.join(disallowed)} are not allowed for "
-                f"{config.name!r}."
-            )
-        scopes = list(dict.fromkeys([*config.auth.scopes, *extra]))
-
         from panel_flowdash import oauth_client
 
         prm, metadata = await oauth_client.discover(config.url)
@@ -424,9 +354,8 @@ class OAuthTokenManager:
         pending = {
             "server": config.name,
             "user": user_id,
-            "mode": config.auth.mode,
             "resource": config.url,
-            "scopes": scopes,
+            "scopes": list(config.auth.scopes),
             "client_id": client_id,
             "redirect_uri": redirect_uri,
             "metadata": metadata.model_dump(mode="json", exclude_none=True),
@@ -434,8 +363,6 @@ class OAuthTokenManager:
             "verifier": encrypt_json(pkce.code_verifier, signed_in=signed_in),
             "nonce": hash_token(nonce),
             "return_to": safe_return_to(return_to),
-            "whoami_url": config.auth.whoami_url,
-            "grant_lifetime_days": config.auth.grant_lifetime_days,
             "signed_in": signed_in,
         }
         expires = _utc_now() + dt.timedelta(seconds=OAUTH_STATE_TTL_SECONDS)
@@ -454,7 +381,6 @@ class OAuthTokenManager:
         cookie_nonce: str | None,
         signed_in: bool = False,
         is_local: bool = False,
-        is_admin: bool = False,
     ) -> tuple[OAuthConnectionInfo, str]:
         """Check the callback against its pending authorization, exchange *code* and store the tokens.
 
@@ -474,31 +400,17 @@ class OAuthTokenManager:
             raise OAuthError(
                 "OAuth callback user does not match the session that started sign-in."
             )
-        if pending["mode"] == "shared" and not is_admin:
-            raise OAuthError("Only an administrator may connect a shared OAuth MCP server.")
 
         from panel_flowdash import oauth_client
 
         verifier = decrypt_json(pending["verifier"])
         tokens, client_info = await oauth_client.exchange_code(pending, code, verifier, iss)
-        principal = display_name = None
-        if pending.get("whoami_url"):
-            principal, display_name = await oauth_client.whoami(
-                pending["whoami_url"], tokens.access_token
-            )
-
         server = pending["server"]
-        owner = SHARED_USER_KEY if pending["mode"] == "shared" else user_id
-        now = _utc_now()
-        days = pending.get("grant_lifetime_days")
         record = {
             "resource": pending["resource"],
             "issuer": pending["metadata"]["issuer"],
             "scopes": (tokens.scope or "").split() or pending["scopes"],
-            "principal": principal,
-            "display_name": display_name,
-            "authorized_at": now.isoformat(),
-            "grant_expires_at": (now + dt.timedelta(days=days)).isoformat() if days else None,
+            "authorized_at": _utc_now().isoformat(),
             "expires_at": oauth_client.expiry(tokens),
             "status": "active",
             "signed_in": pending["signed_in"],
@@ -509,34 +421,16 @@ class OAuthTokenManager:
                 signed_in=pending["signed_in"],
             ),
         }
-
-        def replace(old: dict[str, t.Any] | None) -> dict[str, t.Any]:
-            # Strictly increasing, so a request that failed with the old token
-            # can't mistake the new one for the one it sent.
-            record["generation"] = (old or {}).get("generation", 0) + 1
-            return record
-
-        async with single_flight(self.store, server, owner):
-            await asyncio.to_thread(self.store.update, "conn", server, owner, replace)
-        info = OAuthConnectionInfo.from_record(server, owner, record)
+        async with single_flight(self.store, server, user_id):
+            await asyncio.to_thread(self.store.update, "conn", server, user_id, lambda _: record)
+        info = OAuthConnectionInfo.from_record(server, user_id, record)
         return info, pending["return_to"]
 
     async def disconnect(self, server_id: str, user_id: str) -> bool:
-        """Revoke the connection's token at the server, best effort, and forget it."""
+        """Forget *user_id*'s connection to *server_id*; return whether there was one."""
         async with single_flight(self.store, server_id, user_id):
             data = await asyncio.to_thread(self.store.take, "conn", server_id, user_id)
-        if data is None:
-            return False
-        endpoint = (data.get("metadata") or {}).get("revocation_endpoint")
-        if endpoint and data.get("secret"):
-            try:
-                secret = decrypt_json(data["secret"])
-                from panel_flowdash import oauth_client
-
-                await oauth_client.revoke(endpoint, secret)
-            except Exception as exc:
-                logger.debug("Ignoring a failed revocation for %r: %s", server_id, exc)
-        return True
+        return data is not None
 
 
 def oauth_manager_for(
@@ -564,14 +458,10 @@ def oauth_manager_for(
 
 
 __all__ = [
-    "EXPIRY_WARNING_DAYS",
     "LEASE_SECONDS",
     "OAUTH_DB_NAME",
     "OAUTH_STATE_COOKIE",
     "OAUTH_STATE_TTL_SECONDS",
-    "REFRESH_SKEW_SECONDS",
-    "REFRESH_TIMEOUT_SECONDS",
-    "SHARED_USER_KEY",
     "OAuthConnectionInfo",
     "OAuthError",
     "OAuthReauthRequired",
