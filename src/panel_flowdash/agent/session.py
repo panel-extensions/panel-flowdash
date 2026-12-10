@@ -503,6 +503,7 @@ class AgentSession:
 
         from panel_flowdash.agent.mcp import build_mcp_toolsets
         from panel_flowdash.mcp import project_check_key
+        from panel_flowdash.oauth import session_url_prefix
 
         app = self.app
         configs = app._mcp_configs()
@@ -539,6 +540,7 @@ class AgentSession:
             oauth_manager=oauth_manager,
             model_id=model_id,
             agent_label=surface,
+            url_prefix=session_url_prefix(),
         )
         unconnected = [ts for ts in toolsets if getattr(ts, "needs_oauth", False)]
         if unconnected and hasattr(app, "_notify"):

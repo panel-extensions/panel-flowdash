@@ -28,7 +28,7 @@ from panel_flowdash.admin.access import (
     is_loopback,
     shared_password_sign_in,
 )
-from panel_flowdash.auth import ANONYMOUS_USER, AuthConfig, Identity
+from panel_flowdash.auth import ANONYMOUS_USER, AuthConfig, Identity, _groups_from_claims
 from panel_flowdash.mcp import (
     MCPServerConfig,
     mcp_server_authorized,
@@ -123,6 +123,45 @@ async def _panel_auth_user(handler: RequestHandler) -> str | None:
     return user
 
 
+def _panel_user_info(handler: RequestHandler) -> dict[str, t.Any]:
+    """Decode Panel's signed+encrypted ``id_token`` cookie into OIDC claims, or ``{}``."""
+    try:
+        import panel as pn
+        from panel.auth import decode_token
+        from tornado.web import decode_signed_value
+    except Exception:
+        return {}
+
+    raw_cookie: bytes | None = None
+    max_age = getattr(pn.config, "oauth_expiry", 1)
+    try:
+        if "cookie_secret" in handler.application.settings:
+            raw_cookie = handler.get_secure_cookie("id_token", max_age_days=max_age)
+        else:
+            cookie_val = handler.get_cookie("id_token")
+            secret = getattr(pn.config, "cookie_secret", None)
+            if cookie_val and secret:
+                raw_cookie = decode_signed_value(
+                    secret, "id_token", cookie_val, max_age_days=max_age
+                )
+    except Exception as exc:
+        logger.debug("Failed to verify Panel id_token cookie signature: %s", error_text(exc))
+        return {}
+
+    if not raw_cookie:
+        return {}
+
+    try:
+        id_token = pn.state._decrypt_cookie(raw_cookie)
+        if not id_token:
+            return {}
+        decoded = decode_token(id_token)
+        return dict(decoded) if isinstance(decoded, Mapping) else {}
+    except Exception as exc:
+        logger.debug("Failed to decode Panel id_token cookie: %s", error_text(exc))
+        return {}
+
+
 async def _resolve_request_identity(
     handler: RequestHandler, ctx: OAuthRouteContext
 ) -> tuple[Identity | None, bool, bool, bool]:
@@ -147,12 +186,19 @@ async def _resolve_request_identity(
         auth_cfg = AuthConfig()
 
     if signed_in and oauth_user:
-        groups = frozenset(auth_cfg.user_groups.get(oauth_user, ()))
-        identity = Identity(user=oauth_user, oauth_user=oauth_user, groups=groups)
+        user_info = _panel_user_info(handler)
+        groups = _groups_from_claims(user_info, auth_cfg.group_claims)
+        groups |= set(auth_cfg.user_groups.get(oauth_user, ()))
+        identity = Identity(
+            user=oauth_user,
+            oauth_user=oauth_user,
+            groups=frozenset(groups),
+            user_info=user_info,
+        )
     elif is_local:
         sys_user = getpass.getuser()
-        groups = frozenset(auth_cfg.user_groups.get(sys_user, ()))
-        identity = Identity(user=sys_user, system_user=sys_user, groups=groups)
+        groups = set(auth_cfg.user_groups.get(sys_user, ()))
+        identity = Identity(user=sys_user, system_user=sys_user, groups=frozenset(groups))
     else:
         return None, False, False, False
 
@@ -254,7 +300,11 @@ class OAuthClientMetadataHandler(_BaseOAuthHandler):
             prefix=self.oauth_ctx.url_prefix,
         )
         self.set_header("Content-Type", "application/json; charset=utf-8")
-        self.set_header("Cache-Control", "public, max-age=3600")
+        if public:
+            self.set_header("Cache-Control", "public, max-age=3600")
+        else:
+            self.set_header("Cache-Control", "private, no-store")
+            self.set_header("Vary", "Host")
         self.finish(json.dumps(metadata, indent=2))
 
 
@@ -433,21 +483,35 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
     """Revokes and removes the current user's (or shared) OAuth connection."""
 
     def check_xsrf_cookie(self) -> None:
-        # We enforce same-origin via Origin header check for JSON/form POSTs.
+        # Enforce same-origin via Sec-Fetch-Site / Origin / Referer checks in post().
         return
 
     async def post(self) -> None:
         req_origin, public = self._effective_base_url()
-        origin_header = self.request.headers.get("Origin")
+        allowed_origins = {
+            o for o in (url_origin(req_origin), url_origin(public)) if o is not None
+        }
+        sec_fetch_site = (self.request.headers.get("Sec-Fetch-Site") or "").strip().lower()
+        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
+            self.set_status(403)
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.finish(json.dumps({"ok": False, "error": "Cross-site disconnect refused."}))
+            return
+
+        origin_header = (self.request.headers.get("Origin") or "").strip()
+        referer_header = (self.request.headers.get("Referer") or "").strip()
         if origin_header:
-            allowed_origins = {url_origin(req_origin)}
-            if public:
-                allowed_origins.add(url_origin(public))
-            if url_origin(origin_header) not in allowed_origins:
-                self.set_status(403)
-                self.set_header("Content-Type", "application/json; charset=utf-8")
-                self.finish(json.dumps({"ok": False, "error": "Cross-origin disconnect refused."}))
-                return
+            request_source = url_origin(origin_header)
+        elif referer_header:
+            request_source = url_origin(referer_header)
+        else:
+            request_source = None
+
+        if request_source is None or request_source not in allowed_origins:
+            self.set_status(403)
+            self.set_header("Content-Type", "application/json; charset=utf-8")
+            self.finish(json.dumps({"ok": False, "error": "Cross-origin disconnect refused."}))
+            return
 
         server_id = (self.get_body_argument("server", default="") or "").strip()
         if not server_id:
@@ -517,9 +581,19 @@ class OAuthDisconnectHandler(_BaseOAuthHandler):
 
 def oauth_extra_patterns(
     ctx: OAuthRouteContext,
+    *,
+    include_prefix: bool = False,
 ) -> list[tuple[str, type[RequestHandler], dict[str, t.Any]]]:
-    """Return Tornado ``extra_patterns`` tuples for OAuth 2.1 client metadata, start, callback, disconnect."""
-    prefix = _clean_prefix(ctx.url_prefix)
+    """Return Tornado ``extra_patterns`` tuples for OAuth 2.1 client metadata, start, callback, disconnect.
+
+    By default ``include_prefix`` is False because Bokeh/Panel's ``BokehTornado``
+    prepends ``server.prefix`` to every entry in ``extra_patterns`` automatically
+    (while ``ctx.url_prefix`` still configures ``client_id``, ``redirect_uri``,
+    the binding cookie path, and default redirect target). Pass
+    ``include_prefix=True`` only when registering these routes directly on a bare
+    Tornado ``Application``.
+    """
+    prefix = _clean_prefix(ctx.url_prefix) if include_prefix else ""
     kwargs = {"oauth_ctx": ctx}
     return [
         (rf"{prefix}/oauth/client\.json", OAuthClientMetadataHandler, kwargs),

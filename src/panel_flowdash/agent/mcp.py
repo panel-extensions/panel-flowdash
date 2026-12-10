@@ -47,6 +47,7 @@ from panel_flowdash.mcp import (
     resolve_stdio_env,
     resolve_stdio_executable,
     set_mcp_check,
+    url_origin,
 )
 from panel_flowdash.oauth import (
     OAuthReauthRequired,
@@ -156,7 +157,12 @@ class ToolAuthorizeCapability(AbstractCapability[t.Any]):
 
 
 def mcp_instructions(configs: Sequence[MCPServerConfig]) -> str | None:
-    """Return combined audited local instructions for enabled *configs*, or None."""
+    """Return combined audited local instructions for enabled *configs*, or None.
+
+    :class:`ResilientMCPToolset.get_instructions` already supplies each server's
+    instructions dynamically for FlowDash's built-in agent; this helper is for
+    custom host agents that assemble system instructions outside the toolset.
+    """
     blocks = [cfg.instructions.strip() for cfg in configs if cfg.enabled and cfg.instructions]
     return "\n\n".join(blocks) if blocks else None
 
@@ -254,6 +260,11 @@ def _create_raw_toolset(
                     f"Connect {config.name} to use its tools.",
                     reason="not_connected",
                 )
+            if info.resource is None or url_origin(info.resource) != url_origin(config.url):
+                raise OAuthReauthRequired(
+                    f"{config.name} server URL changed; reconnect to authorize the new server.",
+                    reason="not_connected",
+                )
             if info.status == "revoked":
                 raise OAuthReauthRequired(
                     f"{config.name} authorization was revoked; reconnect to use its tools.",
@@ -265,7 +276,9 @@ def _create_raw_toolset(
                     reason="expired",
                 )
             headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
-            auth_adapter = SingleFlightOAuthAuth(oauth_manager, config.name, user_key)
+            auth_adapter = SingleFlightOAuthAuth(
+                oauth_manager, config.name, user_key, expected_url=config.url
+            )
 
         transport_kwargs: dict[str, t.Any] = {"headers": headers or None}
         if auth_adapter is not None:

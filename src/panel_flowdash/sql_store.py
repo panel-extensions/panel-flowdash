@@ -1375,33 +1375,80 @@ class SQLOAuthStore:
 
     @contextlib.asynccontextmanager
     async def refresh_lock(self, conn_key: str) -> AsyncIterator[None]:
-        from panel_flowdash.oauth import _thread_lock_for
+        from panel_flowdash.oauth import (
+            _acquire_thread_lock_async,
+            _async_lock_for,
+            _thread_lock_for,
+        )
 
-        tlock = _thread_lock_for(self._scope, conn_key)
-        owner = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
-        await asyncio.to_thread(tlock.acquire)
-        acquired_db = False
-        try:
-            deadline = time.monotonic() + max(self.lease_seconds * 2.0, 20.0)
-            while True:
-                if await asyncio.to_thread(self._try_acquire_lease, conn_key, owner):
-                    acquired_db = True
-                    break
-                if time.monotonic() >= deadline:
-                    raise TimeoutError(
-                        f"Timed out waiting for OAuth refresh lease on {conn_key!r}."
-                    )
-                await asyncio.sleep(0.05)
-            try:
-                yield
-            finally:
-                if acquired_db:
+        async with _async_lock_for(self._scope, conn_key):
+            tlock = _thread_lock_for(self._scope, conn_key)
+            owner = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
+            async with _acquire_thread_lock_async(tlock):
+                guard = threading.Lock()
+                aborted = False
+                held = False
+
+                def _try_acquire_guarded() -> bool:
+                    nonlocal held
+                    with guard:
+                        if aborted:
+                            return False
+                    ok = self._try_acquire_lease(conn_key, owner)
+                    if not ok:
+                        return False
+                    with guard:
+                        if aborted:
+                            try:
+                                self._release_lease(conn_key, owner)
+                            except Exception:
+                                logger.debug(
+                                    "Ignoring error releasing cancelled OAuth lease for %r",
+                                    conn_key,
+                                )
+                            return False
+                        held = True
+                    return True
+
+                deadline = time.monotonic() + max(self.lease_seconds * 2.0, 20.0)
+                try:
+                    while True:
+                        if await asyncio.to_thread(_try_acquire_guarded):
+                            break
+                        if time.monotonic() >= deadline:
+                            raise TimeoutError(
+                                f"Timed out waiting for OAuth refresh lease on {conn_key!r}."
+                            )
+                        await asyncio.sleep(0.05)
+                except BaseException:
+                    need_release = False
+                    with guard:
+                        aborted = True
+                        if held:
+                            need_release = True
+                            held = False
+                    if need_release:
+                        try:
+                            self._release_lease(conn_key, owner)
+                        except Exception:
+                            logger.debug(
+                                "Ignoring error releasing cancelled OAuth lease for %r", conn_key
+                            )
+                    raise
+                try:
+                    yield
+                finally:
                     try:
-                        await asyncio.to_thread(self._release_lease, conn_key, owner)
+                        await asyncio.shield(
+                            asyncio.to_thread(self._release_lease, conn_key, owner)
+                        )
+                    except asyncio.CancelledError:
+                        try:
+                            self._release_lease(conn_key, owner)
+                        except Exception:
+                            logger.debug("Ignoring error releasing OAuth lease for %r", conn_key)
                     except Exception:
                         logger.debug("Ignoring error releasing OAuth lease for %r", conn_key)
-        finally:
-            tlock.release()
 
 
 def _empty(db: Database, *names: str) -> bool:

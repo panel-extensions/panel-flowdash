@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import hmac
 import importlib
+import ipaddress
 import json
 import logging
 import os
@@ -25,13 +26,15 @@ import sqlite3
 import threading
 import time
 import typing as t
+import weakref
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
 from panel_flowdash.auth import Identity
 from panel_flowdash.mcp import MCPServerConfig, origin_base_url, url_origin
+from panel_flowdash.project import FileLock
 from panel_flowdash.secret_store import (
     SecretError,
     encrypt_secret,
@@ -54,6 +57,9 @@ EXPIRY_WARNING_DAYS = 7.0
 _DISCOVERY_TTL_SECONDS = 300.0
 
 _THREAD_LOCKS: dict[tuple[str, str], threading.Lock] = {}
+_LOOP_LOCKS: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[tuple[str, str], asyncio.Lock]
+] = weakref.WeakKeyDictionary()
 _THREAD_LOCKS_GUARD = threading.Lock()
 
 
@@ -82,6 +88,32 @@ def _thread_lock_for(scope: str, conn_key: str) -> threading.Lock:
             lock = threading.Lock()
             _THREAD_LOCKS[key] = lock
         return lock
+
+
+def _async_lock_for(scope: str, conn_key: str) -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    key = (scope, conn_key)
+    with _THREAD_LOCKS_GUARD:
+        per_loop = _LOOP_LOCKS.get(loop)
+        if per_loop is None:
+            per_loop = {}
+            _LOOP_LOCKS[loop] = per_loop
+        lock = per_loop.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            per_loop[key] = lock
+        return lock
+
+
+@contextlib.asynccontextmanager
+async def _acquire_thread_lock_async(tlock: threading.Lock) -> AsyncIterator[None]:
+    """Acquire *tlock* without blocking worker threads or leaking on task cancellation."""
+    while not tlock.acquire(blocking=False):
+        await asyncio.sleep(0.01)
+    try:
+        yield
+    finally:
+        tlock.release()
 
 
 class OAuthError(RuntimeError):
@@ -187,14 +219,47 @@ def build_client_metadata(
     }
 
 
-def _is_https_or_loopback(url: str | None) -> bool:
+def _normalize_url_prefix(value: str | None) -> str:
+    if not isinstance(value, str):
+        return ""
+    raw = value.strip()
+    if "://" in raw:
+        raw = urlsplit(raw).path
+    stripped = raw.strip("/")
+    return f"/{stripped}" if stripped else ""
+
+
+def session_url_prefix() -> str:
+    """Return the active Panel/Bokeh server URL prefix (e.g. ``'/app'``), or ``''``."""
+    try:
+        import panel as pn
+
+        base = _normalize_url_prefix(getattr(pn.state, "base_url", None))
+        root = _normalize_url_prefix(getattr(pn.state, "_base_url", None))
+        if root and base != root and not base.startswith(f"{root}/"):
+            return f"{root}{base}"
+        return base
+    except Exception:
+        return ""
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_allowed_oauth_endpoint(url: str | None, *, allow_loopback: bool) -> bool:
     origin = url_origin(url)
     if origin is None:
         return False
     scheme, host, _port = origin
-    if scheme == "https":
-        return True
-    return scheme == "http" and host in ("localhost", "127.0.0.1", "::1")
+    if _is_loopback_host(host):
+        return allow_loopback and scheme in ("http", "https")
+    return scheme == "https"
 
 
 def _encode_secret_json(value: str, *, signed_in: bool) -> str:
@@ -240,6 +305,7 @@ class OAuthConnectionInfo:
     grant_expires_at: dt.datetime | None
     access_expires_at: dt.datetime | None
     generation: int
+    resource: str | None = None
 
     @property
     def account_label(self) -> str:
@@ -326,6 +392,7 @@ class StoredOAuthConnection:
             grant_expires_at=self.grant_expires_at,
             access_expires_at=self.access_expires_at,
             generation=self.generation,
+            resource=self.resource,
         )
 
 
@@ -407,56 +474,6 @@ class BaseOAuthStore:
         yield  # pragma: no cover
 
 
-class _CrossProcessFileLock:
-    """An OS-level exclusive lock on a file that can be acquired/released in worker threads."""
-
-    def __init__(self, path: Path):
-        self.path = path
-        self._handle: t.BinaryIO | None = None
-
-    def acquire(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(self.path, "a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                for attempt in range(6):
-                    try:
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                        break
-                    except OSError:
-                        if attempt == 5:
-                            raise
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        except Exception:
-            handle.close()
-            raise
-        self._handle = handle
-
-    def release(self) -> None:
-        handle = self._handle
-        self._handle = None
-        if handle is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            handle.close()
-
-
 class SQLiteOAuthStore(BaseOAuthStore):
     """SQLite WAL + per-connection file lock store for single-host multi-process deployments."""
 
@@ -466,6 +483,15 @@ class SQLiteOAuthStore(BaseOAuthStore):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._scope = str(self.db_path.resolve())
         self._init_db()
+
+    @staticmethod
+    def _restrict_posix_mode(path: Path) -> None:
+        if os.name == "nt":
+            return
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 
     @contextlib.contextmanager
     def _connect(self) -> t.Iterator[sqlite3.Connection]:
@@ -478,6 +504,12 @@ class SQLiteOAuthStore(BaseOAuthStore):
             conn.close()
 
     def _init_db(self) -> None:
+        if os.name != "nt" and not self.db_path.exists():
+            try:
+                fd = os.open(self.db_path, os.O_CREAT | os.O_RDWR, 0o600)
+                os.close(fd)
+            except OSError:
+                pass
         with self._connect() as conn:
             conn.executescript(
                 """
@@ -528,6 +560,7 @@ class SQLiteOAuthStore(BaseOAuthStore):
                 );
                 """
             )
+        self._restrict_posix_mode(self.db_path)
 
     def _lock_path(self, conn_key: str) -> Path:
         digest = hashlib.sha256(conn_key.encode("utf-8")).hexdigest()[:24]
@@ -535,17 +568,46 @@ class SQLiteOAuthStore(BaseOAuthStore):
 
     @contextlib.asynccontextmanager
     async def refresh_lock(self, conn_key: str) -> AsyncIterator[None]:
-        tlock = _thread_lock_for(self._scope, conn_key)
-        flock = _CrossProcessFileLock(self._lock_path(conn_key))
-        await asyncio.to_thread(tlock.acquire)
-        try:
-            await asyncio.to_thread(flock.acquire)
-            try:
-                yield
-            finally:
-                await asyncio.to_thread(flock.release)
-        finally:
-            tlock.release()
+        async with _async_lock_for(self._scope, conn_key):
+            tlock = _thread_lock_for(self._scope, conn_key)
+            flock = FileLock(self._lock_path(conn_key))
+            async with _acquire_thread_lock_async(tlock):
+                guard = threading.Lock()
+                aborted = False
+                held = False
+
+                def _try_acquire_guarded() -> bool:
+                    nonlocal held
+                    with guard:
+                        if aborted:
+                            return False
+                    ok = flock.try_acquire()
+                    if not ok:
+                        return False
+                    with guard:
+                        if aborted:
+                            flock.release()
+                            return False
+                        held = True
+                    return True
+
+                try:
+                    while not await asyncio.to_thread(_try_acquire_guarded):
+                        await asyncio.sleep(0.02)
+                except BaseException:
+                    need_release = False
+                    with guard:
+                        aborted = True
+                        if held:
+                            need_release = True
+                            held = False
+                    if need_release:
+                        flock.release()
+                    raise
+                try:
+                    yield
+                finally:
+                    flock.release()
 
     @staticmethod
     def _row_to_conn(row: tuple) -> StoredOAuthConnection:
@@ -825,7 +887,7 @@ async def _default_http_request(
             http_mod = importlib.import_module(mod_name)
         except ImportError:
             continue
-        async with http_mod.AsyncClient(timeout=timeout) as client:
+        async with http_mod.AsyncClient(timeout=timeout, follow_redirects=False) as client:
             resp = await client.request(method, url, headers=req_headers, data=data)
             return _HTTPResponse(
                 status_code=int(resp.status_code),
@@ -847,6 +909,7 @@ async def _default_http_request(
         body=body_bytes,
         connect_timeout=timeout,
         request_timeout=timeout,
+        follow_redirects=False,
     )
     resp = await client.fetch(req, raise_error=False)
     if resp.code == 599:
@@ -931,9 +994,15 @@ class OAuthTokenManager:
             if cached is not None and (time.monotonic() - cached[0]) < _DISCOVERY_TTL_SECONDS:
                 return cached[1]
 
+        resource_origin = url_origin(resource_url)
         base = origin_base_url(resource_url)
-        if base is None:
+        if resource_origin is None or base is None:
             raise OAuthError(f"Invalid MCP resource URL: {resource_url!r}.")
+        allow_loopback = _is_loopback_host(resource_origin[1])
+        if not _is_allowed_oauth_endpoint(resource_url, allow_loopback=allow_loopback):
+            raise OAuthError(
+                f"MCP resource URL {resource_url!r} must use https:// (or loopback http://)."
+            )
         parsed = urlsplit(resource_url.strip())
         resource_path = parsed.path.rstrip("/")
 
@@ -963,12 +1032,29 @@ class OAuthTokenManager:
             servers = prm.get("authorization_servers")
             if isinstance(servers, list) and servers and isinstance(servers[0], str):
                 auth_server_url = servers[0].strip()
-            if isinstance(prm.get("resource"), str) and prm["resource"].strip():
-                resource_id = prm["resource"].strip()
+            if "resource" in prm and prm["resource"] is not None:
+                if not isinstance(prm["resource"], str) or not prm["resource"].strip():
+                    raise OAuthError(
+                        "Protected-resource metadata `resource` must be a URL string."
+                    )
+                prm_res = prm["resource"].strip()
+                prm_res_origin = url_origin(prm_res)
+                prm_res_path = urlsplit(prm_res).path.rstrip("/")
+                if prm_res_origin != resource_origin or prm_res_path != resource_path:
+                    raise OAuthError(
+                        f"Protected-resource metadata resource {prm_res!r} does not match "
+                        f"{resource_url!r}."
+                    )
+                resource_id = prm_res
             if isinstance(prm.get("scopes_supported"), list):
                 prm_scopes = tuple(str(s) for s in prm["scopes_supported"] if isinstance(s, str))
 
         # 2. RFC 8414 Authorization Server Metadata (with OpenID fallback).
+        if not _is_allowed_oauth_endpoint(auth_server_url, allow_loopback=allow_loopback):
+            raise OAuthError(
+                f"Invalid authorization server URL {auth_server_url!r}: must use https://"
+                + (" (or loopback http://)." if allow_loopback else " on a non-loopback host.")
+            )
         auth_base = origin_base_url(auth_server_url)
         if auth_base is None:
             raise OAuthError(f"Invalid authorization server URL: {auth_server_url!r}.")
@@ -1008,14 +1094,18 @@ class OAuthTokenManager:
 
         auth_endpoint = str(asm.get("authorization_endpoint") or "").strip()
         token_endpoint = str(asm.get("token_endpoint") or "").strip()
-        if not _is_https_or_loopback(auth_endpoint) or not _is_https_or_loopback(token_endpoint):
+        if not _is_allowed_oauth_endpoint(
+            auth_endpoint, allow_loopback=allow_loopback
+        ) or not _is_allowed_oauth_endpoint(token_endpoint, allow_loopback=allow_loopback):
             raise OAuthError(
-                "Authorization server metadata endpoints must be https:// (or loopback http://)."
+                "Authorization server metadata endpoints must use https://"
+                + (" (or loopback http://)." if allow_loopback else " on a non-loopback host.")
             )
         revocation_raw = asm.get("revocation_endpoint")
         revocation_endpoint = (
             str(revocation_raw).strip()
-            if isinstance(revocation_raw, str) and _is_https_or_loopback(revocation_raw)
+            if isinstance(revocation_raw, str)
+            and _is_allowed_oauth_endpoint(revocation_raw, allow_loopback=allow_loopback)
             else None
         )
 
@@ -1105,9 +1195,16 @@ class OAuthTokenManager:
         )
         metadata = await self.discover(config.url)
 
-        scopes = tuple(
-            dict.fromkeys([*config.auth.scopes, *(s.strip() for s in extra_scopes if s.strip())])
-        )
+        requested_extra = [s.strip() for s in extra_scopes if isinstance(s, str) and s.strip()]
+        if requested_extra:
+            allowed_scopes = set(config.auth.scopes) | set(config.auth.extra_scopes_on_demand)
+            disallowed = sorted(set(requested_extra) - allowed_scopes)
+            if disallowed:
+                raise OAuthError(
+                    f"Requested OAuth scope(s) {', '.join(disallowed)} are not allowed for "
+                    f"{config.name!r}."
+                )
+        scopes = tuple(dict.fromkeys([*config.auth.scopes, *requested_extra]))
         verifier = generate_pkce_verifier()
         challenge = pkce_s256_challenge(verifier)
         state = secrets.token_urlsafe(32)
@@ -1310,6 +1407,9 @@ class OAuthTokenManager:
             updated_at=now,
         )
         async with self.store.refresh_lock(conn_key):
+            existing = await asyncio.to_thread(self.store.get_connection, conn_key)
+            next_generation = (existing.generation + 1) if existing is not None else 1
+            conn_record = replace(conn_record, generation=next_generation)
             await asyncio.to_thread(self.store.save_connection, conn_record)
 
         return conn_record.to_info(), record.return_to
@@ -1329,6 +1429,7 @@ class OAuthTokenManager:
         user_id: str,
         *,
         force_after_generation: int | None = None,
+        expected_url: str | None = None,
     ) -> TokenLease:
         """Return a valid access token lease, performing single-flight refresh if needed.
 
@@ -1343,23 +1444,35 @@ class OAuthTokenManager:
             raise OAuthReauthRequired(
                 f"Connect {server_id} to use its tools.", reason="not_connected"
             )
-        self._check_usable(record, now)
+        self._check_origin_match(record, expected_url)
+        if record.status == "revoked":
+            raise OAuthReauthRequired(
+                f"{record.server_id} authorization was revoked; reconnect to continue.",
+                reason="revoked",
+            )
+        if record.status == "expired":
+            raise OAuthReauthRequired(
+                f"{record.server_id} authorization expired; reconnect to continue.",
+                reason="expired",
+            )
 
-        needs_refresh = self._needs_refresh(record, now, force_after_generation)
-        if not needs_refresh and record.access_token_enc is not None:
-            try:
-                token = _decode_secret_json(record.access_token_enc)
-            except SecretError as exc:
-                raise OAuthReauthRequired(
-                    f"Stored token for {server_id} cannot be decrypted: {exc}",
-                    reason="revoked",
-                ) from exc
-            if token:
-                return TokenLease(
-                    access_token=token,
-                    expires_at=record.access_expires_at or (now + dt.timedelta(seconds=60)),
-                    generation=record.generation,
-                )
+        grant_expired = record.grant_expires_at is not None and now >= record.grant_expires_at
+        if not grant_expired:
+            needs_refresh = self._needs_refresh(record, now, force_after_generation)
+            if not needs_refresh and record.access_token_enc is not None:
+                try:
+                    token = _decode_secret_json(record.access_token_enc)
+                except SecretError as exc:
+                    raise OAuthReauthRequired(
+                        f"Stored token for {server_id} cannot be decrypted: {exc}",
+                        reason="revoked",
+                    ) from exc
+                if token:
+                    return TokenLease(
+                        access_token=token,
+                        expires_at=record.access_expires_at or (now + dt.timedelta(seconds=60)),
+                        generation=record.generation,
+                    )
 
         async with self.store.refresh_lock(conn_key):
             now = self._clock()
@@ -1368,7 +1481,8 @@ class OAuthTokenManager:
                 raise OAuthReauthRequired(
                     f"Connect {server_id} to use its tools.", reason="not_connected"
                 )
-            self._check_usable(record, now)
+            self._check_origin_match(record, expected_url)
+            await self._check_usable(record, now)
 
             # Double-check after acquiring lock: another thread or process may have refreshed.
             if (
@@ -1496,7 +1610,19 @@ class OAuthTokenManager:
             )
             return TokenLease(access_token=new_access, expires_at=new_exp, generation=new_gen)
 
-    def _check_usable(self, record: StoredOAuthConnection, now: dt.datetime) -> None:
+    @staticmethod
+    def _check_origin_match(record: StoredOAuthConnection, expected_url: str | None) -> None:
+        if expected_url is None:
+            return
+        expected_origin = url_origin(expected_url)
+        stored_origin = url_origin(record.resource)
+        if expected_origin is None or stored_origin is None or stored_origin != expected_origin:
+            raise OAuthReauthRequired(
+                f"{record.server_id} server URL changed; reconnect to authorize the new server.",
+                reason="not_connected",
+            )
+
+    async def _check_usable(self, record: StoredOAuthConnection, now: dt.datetime) -> None:
         if record.status == "revoked":
             raise OAuthReauthRequired(
                 f"{record.server_id} authorization was revoked; reconnect to continue.",
@@ -1506,8 +1632,12 @@ class OAuthTokenManager:
             record.grant_expires_at is not None and now >= record.grant_expires_at
         ):
             if record.status != "expired":
-                self.store.mark_status(
-                    record.conn_key, "expired", clear_tokens=True, updated_at=now
+                await asyncio.to_thread(
+                    self.store.mark_status,
+                    record.conn_key,
+                    "expired",
+                    clear_tokens=True,
+                    updated_at=now,
                 )
             raise OAuthReauthRequired(
                 f"{record.server_id} authorization expired; reconnect to continue.",
@@ -1576,14 +1706,35 @@ _AuthBase: tuple[type, ...] = tuple(_AUTH_BASES) or (object,)
 class SingleFlightOAuthAuth(*_AuthBase):  # type: ignore[misc]
     """``httpx`` / ``httpx2`` ``Auth`` adapter injecting Bearer tokens and coalescing 401 refreshes."""
 
-    def __init__(self, manager: OAuthTokenManager, server_id: str, user_id: str):
+    def __init__(
+        self,
+        manager: OAuthTokenManager,
+        server_id: str,
+        user_id: str,
+        *,
+        expected_url: str | None = None,
+    ):
         self.manager = manager
         self.server_id = server_id
         self.user_id = user_id
+        self.expected_url = expected_url
+
+    def _target_url(self, request: t.Any) -> str | None:
+        req_url = str(getattr(request, "url", "") or "").strip() or None
+        if self.expected_url is not None and req_url is not None:
+            if url_origin(req_url) != url_origin(self.expected_url):
+                raise OAuthReauthRequired(
+                    f"{self.server_id} request origin does not match configured server URL.",
+                    reason="not_connected",
+                )
+        return req_url or self.expected_url
 
     async def async_auth_flow(self, request: t.Any):
         """Attach a valid Bearer token; on 401 coalesce a single refresh and retry once."""
-        lease = await self.manager.get_access_token(self.server_id, self.user_id)
+        target_url = self._target_url(request)
+        lease = await self.manager.get_access_token(
+            self.server_id, self.user_id, expected_url=target_url
+        )
         request.headers["Authorization"] = f"Bearer {lease.access_token}"
         response = yield request
         if response.status_code == 401:
@@ -1591,6 +1742,7 @@ class SingleFlightOAuthAuth(*_AuthBase):  # type: ignore[misc]
                 self.server_id,
                 self.user_id,
                 force_after_generation=lease.generation,
+                expected_url=target_url,
             )
             request.headers["Authorization"] = f"Bearer {lease2.access_token}"
             yield request
@@ -1607,12 +1759,15 @@ def oauth_manager_for(
 ) -> OAuthTokenManager:
     """Return a process-shared :class:`OAuthTokenManager` for *directory* or *store*."""
     if store is not None:
-        key = f"store:{id(store)}"
         with _MANAGERS_LOCK:
-            mgr = _MANAGERS.get(key)
-            if mgr is None:
-                mgr = OAuthTokenManager(store)
-                _MANAGERS[key] = mgr
+            mgr = getattr(store, "_oauth_manager", None)
+            if isinstance(mgr, OAuthTokenManager):
+                return mgr
+            mgr = OAuthTokenManager(store)
+            try:
+                store._oauth_manager = mgr  # type: ignore[attr-defined]
+            except (AttributeError, TypeError):
+                pass
             return mgr
     if directory is None:
         raise OAuthError(
@@ -1660,4 +1815,5 @@ __all__ = [
     "oauth_user_key",
     "pkce_s256_challenge",
     "safe_return_to",
+    "session_url_prefix",
 ]

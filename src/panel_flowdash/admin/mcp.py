@@ -63,6 +63,7 @@ from panel_flowdash.mcp import (
     MCPServerConfig,
     MCPToolInfo,
     OAuthConfig,
+    _kilo_pages_endpoint_base,
     access_to_dict,
     allowed_secret_env_vars,
     allowed_stdio_commands,
@@ -80,7 +81,6 @@ from panel_flowdash.mcp import (
     mcp_server_authorized,
     mcp_tool_authorized,
     mcp_tool_name,
-    origin_base_url,
     split_command,
     url_origin,
     validate_server_name,
@@ -92,6 +92,7 @@ from panel_flowdash.oauth import (
     oauth_storage_blocked,
     oauth_user_key,
     safe_return_to,
+    session_url_prefix,
 )
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -457,10 +458,12 @@ class MCPSettings(Viewer):
     def _oauth_connect_url(self, server_name: str) -> str:
         if self._connect_url_for is not None:
             return self._connect_url_for(server_name)
+        prefix = session_url_prefix()
         loc = getattr(pn.state, "location", None)
         pathname = getattr(loc, "pathname", None) if loc is not None else None
-        next_path = safe_return_to(pathname, "/admin/mcp")
-        return f"/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
+        default_next = f"{prefix}/admin/mcp"
+        next_path = safe_return_to(pathname, default_next)
+        return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
 
     def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:
         if not server.is_oauth:
@@ -470,10 +473,14 @@ class MCPSettings(Viewer):
         if manager is None or user_key is None:
             return None
         try:
-            return manager.connection_info(server.name, user_key)
+            info = manager.connection_info(server.name, user_key)
         except Exception as exc:
             logger.warning("Could not read OAuth status for %r: %s", server.name, error_text(exc))
             return None
+        if info is not None and server.url:
+            if info.resource is None or url_origin(info.resource) != url_origin(server.url):
+                return None
+        return info
 
     def _is_admin(self) -> bool:
         if self._app is None:
@@ -1544,8 +1551,8 @@ class MCPSettings(Viewer):
         if self._editing_locked:
             return
         raw_origin = _text(self._preset_origin) or DEFAULT_KILO_PAGES_ORIGIN
-        base = origin_base_url(raw_origin)
-        if base is None:
+        endpoint_base = _kilo_pages_endpoint_base(raw_origin)
+        if endpoint_base is None:
             self._drawer_alert.param.update(
                 object="Kilo Pages origin must be an http:// or https:// URL.",
                 visible=True,
@@ -1557,7 +1564,7 @@ class MCPSettings(Viewer):
             if self._editing is None and not _text(self._name_input):
                 self._name_input.value = "pages"
             self._transport.value = "http"
-            self._url.value = f"{base}/mcp"
+            self._url.value = f"{endpoint_base}/mcp"
             if not _text(self._description):
                 self._description.value = "Kilo Pages: read, edit, and comment on shared Pages"
             self._token_mode.value = "oauth"
@@ -1848,7 +1855,7 @@ class MCPSettings(Viewer):
                         client_id_url=client_id_url,
                         extra_scopes_on_demand=prev.extra_scopes_on_demand if prev else (),
                         grant_lifetime_days=prev.grant_lifetime_days if prev else None,
-                        whoami_url=prev.whoami_url if prev else None,
+                        whoami_url=None if origin_changed else (prev.whoami_url if prev else None),
                     )
                 except ValueError as exc:
                     problems.append(str(exc))

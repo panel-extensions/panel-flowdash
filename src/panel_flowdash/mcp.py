@@ -820,8 +820,11 @@ class OAuthConfig:
             )
         if self.grant_lifetime_days is not None and not _positive_number(self.grant_lifetime_days):
             raise ValueError("OAuth grant_lifetime_days must be a positive number.")
-        if self.whoami_url is not None and url_origin(self.whoami_url) is None:
-            raise ValueError(f"OAuth whoami_url must be an http(s) URL, got {self.whoami_url!r}.")
+        if self.whoami_url is not None and not _is_valid_client_id_url(self.whoami_url):
+            raise ValueError(
+                f"OAuth whoami_url must be an https:// URL (or loopback http:// for local dev), "
+                f"got {self.whoami_url!r}."
+            )
 
     @classmethod
     def from_data(cls, value: t.Any) -> OAuthConfig | None:
@@ -1104,6 +1107,17 @@ def resolve_client_headers(
     return headers
 
 
+def _kilo_pages_endpoint_base(url_or_origin: str | None) -> str | None:
+    """Return ``scheme://host[:port][path_prefix]`` with any trailing ``/mcp`` stripped."""
+    base = origin_base_url(url_or_origin)
+    if base is None or not isinstance(url_or_origin, str):
+        return None
+    path_prefix = urlsplit(url_or_origin.strip()).path.rstrip("/")
+    if path_prefix.endswith("/mcp"):
+        path_prefix = path_prefix[:-4]
+    return f"{base}{path_prefix}"
+
+
 def kilo_pages_preset(
     name: str = "pages",
     *,
@@ -1130,12 +1144,9 @@ def kilo_pages_preset(
     name_err = validate_server_name(name)
     if name_err is not None:
         raise ValueError(name_err)
-    base = origin_base_url(origin)
-    if base is None:
+    endpoint_base = _kilo_pages_endpoint_base(origin)
+    if endpoint_base is None:
         raise ValueError(f"Kilo Pages origin must be an http(s) URL, got {origin!r}.")
-    parsed = urlsplit(origin.strip())
-    path_prefix = parsed.path.rstrip("/")
-    endpoint_base = f"{base}{path_prefix}"
     return MCPServerConfig(
         name=name,
         transport="http",
@@ -1320,9 +1331,12 @@ def _check_oauth_config(section: Section, base_path: tuple[str | int, ...], valu
             )
         )
     whoami_url = value.get("whoami_url")
-    if whoami_url is not None and url_origin(whoami_url) is None:
+    if whoami_url is not None and not _is_valid_client_id_url(whoami_url):
         problems.append(
-            section.problem((*base_path, "whoami_url"), "`auth.whoami_url` is an http(s) URL.")
+            section.problem(
+                (*base_path, "whoami_url"),
+                "`auth.whoami_url` must be an https:// URL (or loopback http:// for local dev).",
+            )
         )
     return problems
 
@@ -1540,8 +1554,12 @@ def _apply_preset_defaults(
     preset = data.get("preset")
     if preset != "kilo_pages":
         return auth, auto_approve, data.get("instructions"), dict(data.get("client_headers") or {})
-    base = origin_base_url(data.get("url"))
-    default_whoami = f"{base}/whoami" if base else None
+    endpoint_base = _kilo_pages_endpoint_base(data.get("url"))
+    default_whoami = (
+        f"{endpoint_base}/whoami"
+        if endpoint_base and _is_valid_client_id_url(endpoint_base)
+        else None
+    )
     if auth is None:
         auth = OAuthConfig(
             mode="user",

@@ -14,6 +14,7 @@ import datetime as dt
 import hashlib
 import json
 import multiprocessing
+import os
 import secrets
 import socket
 import sqlite3
@@ -34,6 +35,7 @@ from panel_flowdash.mcp import (
     DEFAULT_KILO_PAGES_ORIGIN,
     KILO_PAGES_DEFAULT_SCOPES,
     KILO_PAGES_READ_ONLY_TOOLS,
+    MCPServerConfig,
     OAuthConfig,
     kilo_pages_preset,
     load_mcp,
@@ -49,7 +51,9 @@ from panel_flowdash.oauth import (
     OAuthTokenManager,
     OAuthTransientError,
     SQLiteOAuthStore,
+    StoredOAuthConnection,
     build_client_metadata,
+    oauth_conn_key,
     oauth_storage_blocked,
     pkce_s256_challenge,
     safe_return_to,
@@ -988,18 +992,24 @@ class TestTornadoOAuthRoutes:
             conn = manager.connection_info("pages", "alice")
             assert conn is not None and conn.status == "active"
 
-            # 6. Cross-origin POST /oauth/disconnect is refused
-            xorig = await client.fetch(
-                HTTPRequest(
-                    f"http://127.0.0.1:{port}/oauth/disconnect",
-                    method="POST",
-                    body=urlencode({"server": "pages"}),
-                    headers={"Origin": "https://evil.example"},
-                ),
-                raise_error=False,
-            )
-            assert xorig.code == 403
-            assert manager.connection_info("pages", "alice") is not None
+            # 6. Cross-origin, null-origin, missing-origin, and cross-site POST /oauth/disconnect are refused
+            for bad_headers in (
+                {"Origin": "https://evil.example"},
+                {"Origin": "null"},
+                {},
+                {"Origin": f"http://127.0.0.1:{port}", "Sec-Fetch-Site": "cross-site"},
+            ):
+                xorig = await client.fetch(
+                    HTTPRequest(
+                        f"http://127.0.0.1:{port}/oauth/disconnect",
+                        method="POST",
+                        body=urlencode({"server": "pages"}),
+                        headers=bad_headers,
+                    ),
+                    raise_error=False,
+                )
+                assert xorig.code == 403, f"expected 403 for headers={bad_headers!r}"
+                assert manager.connection_info("pages", "alice") is not None
 
             # 7. Same-origin POST /oauth/disconnect revokes and removes connection
             disc = await client.fetch(
@@ -1007,7 +1017,11 @@ class TestTornadoOAuthRoutes:
                     f"http://127.0.0.1:{port}/oauth/disconnect",
                     method="POST",
                     body=urlencode({"server": "pages"}),
-                    headers={"Accept": "application/json"},
+                    headers={
+                        "Accept": "application/json",
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Sec-Fetch-Site": "same-origin",
+                    },
                 ),
                 raise_error=False,
             )
@@ -1415,3 +1429,823 @@ class TestSingleFlightRefresh:
             "response_types": ["code"],
             "token_endpoint_auth_method": "none",
         }
+
+
+# ---------------------------------------------------------------------------
+# 6. Security, Concurrency, Prefix & Store Regression Tests
+# ---------------------------------------------------------------------------
+
+
+class TestOAuthReviewRegressions:
+    async def test_refresh_lock_does_not_deadlock_when_coroutines_exceed_thread_pool(
+        self, tmp_path
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+
+        auth_state = FakeOAuthServerState(
+            tmp_path / "auth.db", access_ttl=0.05, grace_window=0.05, refresh_delay=0.05
+        )
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        loop = asyncio.get_running_loop()
+        tiny_pool = ThreadPoolExecutor(max_workers=2)
+        prev_executor = getattr(loop, "_default_executor", None)
+        loop.set_default_executor(tiny_pool)
+        try:
+            store = SQLiteOAuthStore(tmp_path / "oauth.db")
+            manager = OAuthTokenManager(store, skew_seconds=0.01)
+            cfg = kilo_pages_preset(
+                name="pages",
+                origin=fake_auth.origin,
+                client_id_url="https://dash.example.com/oauth/client.json",
+            )
+            url, nonce = await manager.start_authorization(
+                cfg,
+                user_id="alice",
+                redirect_uri="https://dash.example.com/oauth/callback",
+                signed_in=True,
+            )
+            q = parse_qs(urlsplit(url).query)
+            code = auth_state.create_code(
+                client_id=q["client_id"][0],
+                redirect_uri="https://dash.example.com/oauth/callback",
+                code_challenge=q["code_challenge"][0],
+                scope=q["scope"][0],
+                principal="alice@example.com",
+            )
+            await manager.finish_authorization(
+                state=q["state"][0],
+                code=code,
+                iss=fake_auth.origin,
+                user_id="alice",
+                cookie_nonce=nonce,
+                signed_in=True,
+            )
+            await asyncio.sleep(0.08)
+
+            # 6 concurrent coroutines > 2 worker threads: must coalesce without deadlock.
+            leases = await asyncio.wait_for(
+                asyncio.gather(*[manager.get_access_token("pages", "alice") for _ in range(6)]),
+                timeout=10.0,
+            )
+            assert {lease.generation for lease in leases} == {2}
+            assert len({lease.access_token for lease in leases}) == 1
+            assert auth_state.all_grants()[0]["refresh_calls"] == 1
+        finally:
+            if prev_executor is not None:
+                loop.set_default_executor(prev_executor)
+            else:
+                loop._default_executor = None  # type: ignore[attr-defined]
+            tiny_pool.shutdown(wait=True)
+            fake_auth.stop()
+
+    async def test_refresh_lock_cancellation_does_not_leak_lock(self, tmp_path):
+        store = SQLiteOAuthStore(tmp_path / "oauth.db")
+        held = asyncio.Event()
+        release = asyncio.Event()
+
+        async def holder():
+            async with store.refresh_lock("pages:alice"):
+                held.set()
+                await release.wait()
+
+        async def waiter():
+            async with store.refresh_lock("pages:alice"):
+                pass
+
+        t_holder = asyncio.create_task(holder())
+        await held.wait()
+        t_waiter = asyncio.create_task(waiter())
+        await asyncio.sleep(0.05)
+        t_waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await t_waiter
+
+        release.set()
+        await t_holder
+
+        # Must be immediately acquirable after the cancelled waiter and released holder.
+        async def next_acquirer():
+            async with store.refresh_lock("pages:alice"):
+                return True
+
+        assert await asyncio.wait_for(next_acquirer(), timeout=2.0) is True
+
+        # Also verify SQLOAuthStore cancellation does not leak its lock or DB lease.
+        sa = pytest.importorskip("sqlalchemy")
+        del sa
+        from panel_flowdash.sql_store import SQLOAuthStore, database
+
+        db = database(f"sqlite:///{tmp_path / 'cancel.db'}")
+        try:
+            sql_store = SQLOAuthStore(db)
+            held2 = asyncio.Event()
+            release2 = asyncio.Event()
+
+            async def holder2():
+                async with sql_store.refresh_lock("pages:alice"):
+                    held2.set()
+                    await release2.wait()
+
+            async def waiter2():
+                async with sql_store.refresh_lock("pages:alice"):
+                    pass
+
+            th2 = asyncio.create_task(holder2())
+            await held2.wait()
+            tw2 = asyncio.create_task(waiter2())
+            await asyncio.sleep(0.05)
+            tw2.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await tw2
+            release2.set()
+            await th2
+
+            async def next_acquirer2():
+                async with sql_store.refresh_lock("pages:alice"):
+                    return True
+
+            assert await asyncio.wait_for(next_acquirer2(), timeout=2.0) is True
+        finally:
+            db.engine.dispose()
+
+    async def test_bokeh_tornado_prefix_mounts_oauth_routes_once(self, tmp_path):
+        from bokeh.server.tornado import BokehTornado
+
+        manager = OAuthTokenManager(SQLiteOAuthStore(tmp_path / "oauth.db"))
+        ctx = OAuthRouteContext(
+            get_manager=lambda: manager,
+            get_servers=dict,
+            get_public_base_url=lambda: "https://dash.acme.example",
+            url_prefix="/app",
+            client_name="Acme FlowDash",
+        )
+        tornado_app = BokehTornado({}, prefix="/app", extra_patterns=oauth_extra_patterns(ctx))
+        port = LocalFakeOAuthServer._free_port()
+        http_server = HTTPServer(tornado_app)
+        http_server.listen(port, address="127.0.0.1")
+        client = AsyncHTTPClient()
+        try:
+            ok_resp = await client.fetch(
+                f"http://127.0.0.1:{port}/app/oauth/client.json", raise_error=False
+            )
+            assert ok_resp.code == 200
+            cimd = json.loads(ok_resp.body)
+            assert cimd["client_id"] == "https://dash.acme.example/app/oauth/client.json"
+            assert cimd["redirect_uris"] == ["https://dash.acme.example/app/oauth/callback"]
+            assert "public" in ok_resp.headers.get("Cache-Control", "")
+
+            double_resp = await client.fetch(
+                f"http://127.0.0.1:{port}/app/app/oauth/client.json", raise_error=False
+            )
+            assert double_resp.code == 404
+        finally:
+            http_server.stop()
+
+    async def test_cimd_sets_no_store_and_vary_host_without_public_base_url(self, tmp_path):
+        manager = OAuthTokenManager(SQLiteOAuthStore(tmp_path / "oauth.db"))
+        ctx = OAuthRouteContext(
+            get_manager=lambda: manager,
+            get_servers=dict,
+            get_public_base_url=lambda: None,
+            allow_http_client_metadata=True,
+        )
+        app = Application(oauth_extra_patterns(ctx))
+        port = LocalFakeOAuthServer._free_port()
+        http_server = HTTPServer(app)
+        http_server.listen(port, address="127.0.0.1")
+        client = AsyncHTTPClient()
+        try:
+            resp = await client.fetch(
+                f"http://127.0.0.1:{port}/oauth/client.json", raise_error=False
+            )
+            assert resp.code == 200
+            assert "no-store" in resp.headers.get("Cache-Control", "")
+            assert "Host" in resp.headers.get("Vary", "")
+        finally:
+            http_server.stop()
+
+    def test_mcp_settings_oauth_connect_url_includes_session_prefix(self, tmp_path):
+        import panel as pn
+        from panel.util import edit_readonly
+
+        from panel_flowdash.admin.mcp import MCPSettings
+        from panel_flowdash.oauth import session_url_prefix
+
+        project = Project(tmp_path / "flowdash.yaml")
+        settings = MCPSettings(project)
+        prev_base = pn.state._base_url
+        try:
+            with edit_readonly(pn.state):
+                pn.state._base_url = "/app/"
+            assert session_url_prefix() == "/app"
+            url = settings._oauth_connect_url("pages")
+            assert url.startswith("/app/oauth/start?")
+            qs = parse_qs(urlsplit(url).query)
+            assert qs["server"] == ["pages"]
+            assert qs["next"] == ["/app/admin/mcp"]
+        finally:
+            with edit_readonly(pn.state):
+                pn.state._base_url = prev_base
+
+    async def test_origin_change_blocks_stored_bearer_token_and_clears_whoami_url(self, tmp_path):
+        from panel_flowdash.admin.mcp import MCPSettings
+        from panel_flowdash.oauth import SingleFlightOAuthAuth
+
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db", access_ttl=60.0)
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        try:
+            store = SQLiteOAuthStore(tmp_path / "oauth.db")
+            manager = OAuthTokenManager(store)
+            cfg = kilo_pages_preset(
+                name="pages",
+                origin=fake_auth.origin,
+                client_id_url="https://dash.example.com/oauth/client.json",
+            )
+            url, nonce = await manager.start_authorization(
+                cfg,
+                user_id="alice",
+                redirect_uri="https://dash.example.com/oauth/callback",
+                signed_in=True,
+            )
+            q = parse_qs(urlsplit(url).query)
+            code = auth_state.create_code(
+                client_id=q["client_id"][0],
+                redirect_uri="https://dash.example.com/oauth/callback",
+                code_challenge=q["code_challenge"][0],
+                scope=q["scope"][0],
+                principal="alice@example.com",
+            )
+            await manager.finish_authorization(
+                state=q["state"][0],
+                code=code,
+                iss=fake_auth.origin,
+                user_id="alice",
+                cookie_nonce=nonce,
+                signed_in=True,
+            )
+
+            # Same origin succeeds; different origin refuses stored token.
+            lease = await manager.get_access_token("pages", "alice", expected_url=cfg.url)
+            assert lease.access_token
+            with pytest.raises(OAuthReauthRequired) as exc_info:
+                await manager.get_access_token(
+                    "pages", "alice", expected_url="https://other.example/mcp"
+                )
+            assert exc_info.value.reason == "not_connected"
+
+            # SingleFlightOAuthAuth refuses requests whose URL origin differs.
+            auth_flow = SingleFlightOAuthAuth(manager, "pages", "alice", expected_url=cfg.url)
+
+            class _Req:
+                def __init__(self, target):
+                    self.url = target
+                    self.headers: dict[str, str] = {}
+
+            gen = auth_flow.async_auth_flow(_Req("https://other.example/mcp"))
+            with pytest.raises(OAuthReauthRequired):
+                await gen.__anext__()
+
+            # Editing an OAuth server's URL in MCPSettings clears prev.whoami_url on origin change.
+            (tmp_path / "flowdash.yaml").write_text(
+                "mcp:\n"
+                "  servers:\n"
+                "    custom:\n"
+                "      transport: http\n"
+                "      url: https://old.example/mcp\n"
+                "      auth:\n"
+                "        type: oauth\n"
+                "        whoami_url: https://old.example/whoami\n"
+            )
+            from panel_flowdash.project import load_project
+
+            settings = MCPSettings(load_project(tmp_path / "flowdash.yaml"))
+            settings._build_drawer()
+            settings.open_server("custom")
+            settings._url.value = "https://new.example/mcp"
+            _name, payload, problems = settings._drawer_payload()
+            assert problems == []
+            assert payload is not None
+            # OAuthConfig with all defaults serializes as "oauth" (no old whoami_url kept).
+            assert payload["auth"] == "oauth"
+        finally:
+            fake_auth.stop()
+
+    async def test_oauth_routes_enforce_oidc_id_token_claim_groups(self, tmp_path, monkeypatch):
+        import base64
+
+        import panel as pn
+        from tornado.web import create_signed_value
+
+        from panel_flowdash.auth import Permission
+
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db")
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        manager = OAuthTokenManager(SQLiteOAuthStore(tmp_path / "oauth.db"))
+        cookie_secret = "test-oidc-cookie-secret"
+        monkeypatch.setattr(pn.state, "encryption", None)
+
+        def _make_id_token_cookie(claims: dict) -> str:
+            hdr = base64.urlsafe_b64encode(b'{"alg":"none"}').rstrip(b"=").decode("ascii")
+            body = (
+                base64.urlsafe_b64encode(json.dumps(claims).encode("utf-8"))
+                .rstrip(b"=")
+                .decode("ascii")
+            )
+            jwt = f"{hdr}.{body}.sig"
+            return create_signed_value(cookie_secret, "id_token", jwt).decode("utf-8")
+
+        restricted_cfg = MCPServerConfig(
+            name="restricted",
+            transport="http",
+            url=fake_auth.mcp_url,
+            auth=OAuthConfig(
+                mode="user",
+                client_id_url="https://dash.acme.example/oauth/client.json",
+            ),
+            access=Permission(deny_groups=("contractors",)),
+        )
+        shared_cfg = MCPServerConfig(
+            name="shared_pages",
+            transport="http",
+            url=fake_auth.mcp_url,
+            auth=OAuthConfig(
+                mode="shared",
+                client_id_url="https://dash.acme.example/oauth/client.json",
+            ),
+        )
+        seen_user_infos: list[dict] = []
+
+        def resolve_groups(ident):
+            seen_user_infos.append(dict(ident.user_info))
+            return ()
+
+        async def resolve_user(_handler):
+            return "bob", True
+
+        ctx = OAuthRouteContext(
+            get_manager=lambda: manager,
+            get_servers=lambda: {"restricted": restricted_cfg, "shared_pages": shared_cfg},
+            get_auth_config=lambda: AuthConfig(
+                admin_groups=("admins",),
+                group_claims=("groups",),
+                resolve_groups=resolve_groups,
+            ),
+            resolve_request_user=resolve_user,
+        )
+        app = Application(oauth_extra_patterns(ctx), cookie_secret=cookie_secret)
+        port = LocalFakeOAuthServer._free_port()
+        http_server = HTTPServer(app)
+        http_server.listen(port, address="127.0.0.1")
+        client = AsyncHTTPClient()
+        try:
+            # 1. OIDC deny_groups blocks /oauth/start (fail closed, not bypassed).
+            contractor_cookie = _make_id_token_cookie({"sub": "bob", "groups": ["contractors"]})
+            denied = await client.fetch(
+                HTTPRequest(
+                    f"http://127.0.0.1:{port}/oauth/start?server=restricted",
+                    headers={"Cookie": f"id_token={contractor_cookie}"},
+                    follow_redirects=False,
+                ),
+                raise_error=False,
+            )
+            assert denied.code == 403
+            assert seen_user_infos and seen_user_infos[-1].get("groups") == ["contractors"]
+
+            # 2. Non-admin OIDC claims cannot connect mode: shared.
+            non_admin_shared = await client.fetch(
+                HTTPRequest(
+                    f"http://127.0.0.1:{port}/oauth/start?server=shared_pages",
+                    headers={"Cookie": f"id_token={contractor_cookie}"},
+                    follow_redirects=False,
+                ),
+                raise_error=False,
+            )
+            assert non_admin_shared.code == 403
+
+            # 3. OIDC admin_groups claim grants admin access to mode: shared.
+            admin_cookie = _make_id_token_cookie({"sub": "bob", "groups": ["admins"]})
+            admin_shared = await client.fetch(
+                HTTPRequest(
+                    f"http://127.0.0.1:{port}/oauth/start?server=shared_pages",
+                    headers={"Cookie": f"id_token={admin_cookie}"},
+                    follow_redirects=False,
+                ),
+                raise_error=False,
+            )
+            assert admin_shared.code == 302
+        finally:
+            http_server.stop()
+            fake_auth.stop()
+
+    async def test_disconnect_allows_same_origin_referer_when_origin_absent(self, tmp_path):
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db")
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        manager = OAuthTokenManager(SQLiteOAuthStore(tmp_path / "oauth.db"))
+        cfg = kilo_pages_preset(
+            name="pages",
+            origin=fake_auth.origin,
+            client_id_url="https://dash.acme.example/oauth/client.json",
+        )
+
+        async def resolve_user(_handler):
+            return "alice", True
+
+        ctx = OAuthRouteContext(
+            get_manager=lambda: manager,
+            get_servers=lambda: {"pages": cfg},
+            resolve_request_user=resolve_user,
+        )
+        app = Application(oauth_extra_patterns(ctx))
+        port = LocalFakeOAuthServer._free_port()
+        http_server = HTTPServer(app)
+        http_server.listen(port, address="127.0.0.1")
+        client = AsyncHTTPClient()
+        try:
+            resp = await client.fetch(
+                HTTPRequest(
+                    f"http://127.0.0.1:{port}/oauth/disconnect",
+                    method="POST",
+                    body=urlencode({"server": "pages"}),
+                    headers={
+                        "Accept": "application/json",
+                        "Referer": f"http://127.0.0.1:{port}/admin/mcp",
+                    },
+                ),
+                raise_error=False,
+            )
+            assert resp.code == 200
+            assert json.loads(resp.body)["ok"] is True
+        finally:
+            http_server.stop()
+            fake_auth.stop()
+
+    async def test_start_authorization_rejects_disallowed_extra_scopes(self, tmp_path):
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db")
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        manager = OAuthTokenManager(SQLiteOAuthStore(tmp_path / "oauth.db"))
+        cfg = kilo_pages_preset(
+            name="pages",
+            origin=fake_auth.origin,
+            client_id_url="https://dash.acme.example/oauth/client.json",
+        )
+        try:
+            with pytest.raises(OAuthError, match="not allowed"):
+                await manager.start_authorization(
+                    cfg,
+                    user_id="alice",
+                    redirect_uri="https://dash.acme.example/oauth/callback",
+                    extra_scopes=["admin:all"],
+                    signed_in=True,
+                )
+
+            # Allowlisted extra_scopes_on_demand (`pages:share`) succeeds.
+            auth_url, _nonce = await manager.start_authorization(
+                cfg,
+                user_id="alice",
+                redirect_uri="https://dash.acme.example/oauth/callback",
+                extra_scopes=["pages:share"],
+                signed_in=True,
+            )
+            q = parse_qs(urlsplit(auth_url).query)
+            assert "pages:share" in q["scope"][0].split()
+        finally:
+            fake_auth.stop()
+
+    async def test_discovery_blocks_loopback_pivot_and_resource_mismatch(self, tmp_path):
+        from panel_flowdash.oauth import _default_http_request
+
+        class _FakeResp:
+            def __init__(self, status_code: int, payload: dict):
+                self.status_code = status_code
+                self.headers = {"content-type": "application/json"}
+                self.content = json.dumps(payload).encode("utf-8")
+
+        class _LoopbackPivotClient:
+            def __init__(self, prm_payload: dict, asm_payload: dict | None = None):
+                self.prm = prm_payload
+                self.asm = asm_payload or {}
+                self.seen_urls: list[str] = []
+
+            async def request(self, method, url, **_kwargs):
+                self.seen_urls.append(url)
+                if "oauth-protected-resource" in url:
+                    return _FakeResp(200, self.prm)
+                return _FakeResp(200, self.asm)
+
+        store = SQLiteOAuthStore(tmp_path / "oauth.db")
+
+        # 1. Remote HTTPS PRM advertising loopback authorization_server is blocked before ASM fetch.
+        pivot_client = _LoopbackPivotClient(
+            {
+                "resource": "https://remote.example/mcp",
+                "authorization_servers": ["http://127.0.0.1:9999"],
+            }
+        )
+        mgr1 = OAuthTokenManager(store, http_client=pivot_client)
+        with pytest.raises(OAuthError, match="non-loopback"):
+            await mgr1.discover("https://remote.example/mcp")
+        assert all("127.0.0.1" not in u for u in pivot_client.seen_urls)
+
+        # 2. Remote HTTPS PRM returning mismatched resource is rejected.
+        bad_res_client = _LoopbackPivotClient(
+            {
+                "resource": "https://other.example/mcp",
+                "authorization_servers": ["https://remote.example"],
+            }
+        )
+        mgr2 = OAuthTokenManager(store, http_client=bad_res_client)
+        with pytest.raises(OAuthError, match="does not match"):
+            await mgr2.discover("https://remote.example/mcp")
+
+        # 3. Remote HTTPS ASM advertising loopback token_endpoint is rejected.
+        bad_asm_client = _LoopbackPivotClient(
+            {
+                "resource": "https://remote.example/mcp",
+                "authorization_servers": ["https://auth.example"],
+            },
+            {
+                "issuer": "https://auth.example",
+                "authorization_endpoint": "https://auth.example/authorize",
+                "token_endpoint": "http://127.0.0.1:9999/token",
+            },
+        )
+        mgr3 = OAuthTokenManager(store, http_client=bad_asm_client)
+        with pytest.raises(OAuthError, match="non-loopback"):
+            await mgr3.discover("https://remote.example/mcp")
+
+        # 4. _default_http_request does not follow HTTP redirects.
+        target_hit = False
+
+        class _RedirectHandler(RequestHandler):
+            def get(self):
+                self.redirect("/secret", status=302)
+
+        class _SecretHandler(RequestHandler):
+            def get(self):
+                nonlocal target_hit
+                target_hit = True
+                self.finish("leaked")
+
+        app = Application([(r"/redir", _RedirectHandler), (r"/secret", _SecretHandler)])
+        port = LocalFakeOAuthServer._free_port()
+        http_server = HTTPServer(app)
+        http_server.listen(port, address="127.0.0.1")
+        try:
+            resp = await _default_http_request("GET", f"http://127.0.0.1:{port}/redir")
+            assert resp.status_code == 302
+            assert target_hit is False
+        finally:
+            http_server.stop()
+
+    def test_whoami_url_rejects_non_loopback_http(self, tmp_path):
+        with pytest.raises(ValueError, match="https://"):
+            OAuthConfig(whoami_url="http://remote.example/whoami")
+        assert OAuthConfig(whoami_url="https://remote.example/whoami").whoami_url == (
+            "https://remote.example/whoami"
+        )
+        assert OAuthConfig(whoami_url="http://127.0.0.1:8000/whoami").whoami_url == (
+            "http://127.0.0.1:8000/whoami"
+        )
+        project = Project(tmp_path / "flowdash.yaml")
+        raw = {
+            "servers": {
+                "bad": {
+                    "transport": "http",
+                    "url": "https://remote.example/mcp",
+                    "auth": {"type": "oauth", "whoami_url": "http://remote.example/whoami"},
+                }
+            }
+        }
+        with pytest.raises(ProjectError, match="whoami_url"):
+            load_mcp(Section("mcp", raw, project))
+
+    async def test_expired_grant_offloads_mark_status_off_event_loop(self, tmp_path):
+        store = SQLiteOAuthStore(tmp_path / "oauth.db")
+        now = dt.datetime.now(dt.UTC)
+        store.save_connection(
+            StoredOAuthConnection(
+                conn_key=oauth_conn_key("pages", "alice"),
+                server_id="pages",
+                user_id="alice",
+                issuer="https://pages.example",
+                client_id="https://dash.example/oauth/client.json",
+                token_endpoint="https://pages.example/oauth/token",
+                revocation_endpoint=None,
+                resource="https://pages.example/mcp",
+                scopes=("pages:read",),
+                remote_principal="alice@example.com",
+                remote_display_name="Alice",
+                access_token_enc=None,
+                access_expires_at=now - dt.timedelta(minutes=5),
+                refresh_token_enc=None,
+                authorized_at=now - dt.timedelta(days=31),
+                grant_expires_at=now - dt.timedelta(days=1),
+                generation=1,
+                status="active",
+                signed_in=True,
+                updated_at=now - dt.timedelta(days=31),
+            )
+        )
+        loop_thread = threading.get_ident()
+        call_threads: list[int] = []
+        orig_mark = store.mark_status
+
+        def spy_mark(*args, **kwargs):
+            call_threads.append(threading.get_ident())
+            return orig_mark(*args, **kwargs)
+
+        store.mark_status = spy_mark  # type: ignore[method-assign]
+        manager = OAuthTokenManager(store)
+        with pytest.raises(OAuthReauthRequired) as exc_info:
+            await manager.get_access_token("pages", "alice")
+        assert exc_info.value.reason == "expired"
+        assert call_threads and call_threads[0] != loop_thread
+
+    async def test_sqlalchemy_oauth_store_db_lease_contention(self, tmp_path):
+        pytest.importorskip("sqlalchemy")
+        from panel_flowdash.sql_store import SQLOAuthStore, database
+
+        auth_state = FakeOAuthServerState(
+            tmp_path / "auth.db", access_ttl=30.0, grace_window=0.05, refresh_delay=0.12
+        )
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        db1 = db2 = None
+        try:
+            db_url = f"sqlite:///{tmp_path / 'contend.db'}"
+            db1 = database(db_url)
+            db2 = database(db_url)
+            store1 = SQLOAuthStore(db1)
+            store2 = SQLOAuthStore(db2)
+            # Distinct scopes bypass the in-process thread/loop locks so both contend on the DB lease.
+            store1._scope = "host-1"
+            store2._scope = "host-2"
+
+            lease_rejections = 0
+            orig_try = store2._try_acquire_lease
+
+            def spy_try(conn_key: str, owner: str) -> bool:
+                nonlocal lease_rejections
+                ok = orig_try(conn_key, owner)
+                if not ok:
+                    lease_rejections += 1
+                return ok
+
+            store2._try_acquire_lease = spy_try  # type: ignore[method-assign]
+
+            mgr1 = OAuthTokenManager(store1, skew_seconds=1.0)
+            mgr2 = OAuthTokenManager(store2, skew_seconds=1.0)
+            cfg = kilo_pages_preset(
+                name="pages",
+                origin=fake_auth.origin,
+                client_id_url="https://dash.example.com/oauth/client.json",
+            )
+            url, nonce = await mgr1.start_authorization(
+                cfg,
+                user_id="alice",
+                redirect_uri="https://dash.example.com/oauth/callback",
+                signed_in=True,
+            )
+            q = parse_qs(urlsplit(url).query)
+            code = auth_state.create_code(
+                client_id=q["client_id"][0],
+                redirect_uri="https://dash.example.com/oauth/callback",
+                code_challenge=q["code_challenge"][0],
+                scope=q["scope"][0],
+                principal="alice@example.com",
+            )
+            await mgr1.finish_authorization(
+                state=q["state"][0],
+                code=code,
+                iss=fake_auth.origin,
+                user_id="alice",
+                cookie_nonce=nonce,
+                signed_in=True,
+            )
+            # Force access token to appear expired so both hosts attempt refresh, while newly minted
+            # token stays valid for 30s (well beyond polling delay).
+            existing = store1.get_connection(oauth_conn_key("pages", "alice"))
+            assert existing is not None and existing.access_token_enc is not None
+            store1.update_tokens(
+                existing.conn_key,
+                access_token_enc=existing.access_token_enc,
+                access_expires_at=dt.datetime.now(dt.UTC) - dt.timedelta(seconds=5),
+                refresh_token_enc=existing.refresh_token_enc,
+                generation=existing.generation,
+                updated_at=dt.datetime.now(dt.UTC),
+            )
+
+            async def delayed_second():
+                await asyncio.sleep(0.02)
+                return await mgr2.get_access_token("pages", "alice")
+
+            l1, l2 = await asyncio.gather(
+                mgr1.get_access_token("pages", "alice"),
+                delayed_second(),
+            )
+            assert lease_rejections >= 1
+            assert l1.generation == 2 and l2.generation == 2
+            assert l1.access_token == l2.access_token
+            assert auth_state.all_grants()[0]["refresh_calls"] == 1
+            assert auth_state.all_grants()[0]["replay_detected"] == 0
+        finally:
+            if db1 is not None:
+                db1.engine.dispose()
+            if db2 is not None:
+                db2.engine.dispose()
+            fake_auth.stop()
+
+    async def test_reconnect_increments_generation_monotonically(self, tmp_path):
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db", access_ttl=300.0)
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        try:
+            store = SQLiteOAuthStore(tmp_path / "oauth.db")
+            manager = OAuthTokenManager(store)
+            cfg = kilo_pages_preset(
+                name="pages",
+                origin=fake_auth.origin,
+                client_id_url="https://dash.example.com/oauth/client.json",
+            )
+
+            async def connect_once():
+                url, nonce = await manager.start_authorization(
+                    cfg,
+                    user_id="alice",
+                    redirect_uri="https://dash.example.com/oauth/callback",
+                    signed_in=True,
+                )
+                q = parse_qs(urlsplit(url).query)
+                code = auth_state.create_code(
+                    client_id=q["client_id"][0],
+                    redirect_uri="https://dash.example.com/oauth/callback",
+                    code_challenge=q["code_challenge"][0],
+                    scope=q["scope"][0],
+                    principal="alice@example.com",
+                )
+                return await manager.finish_authorization(
+                    state=q["state"][0],
+                    code=code,
+                    iss=fake_auth.origin,
+                    user_id="alice",
+                    cookie_nonce=nonce,
+                    signed_in=True,
+                )
+
+            info1, _ = await connect_once()
+            assert info1.generation == 1
+            # Force two refreshes so generation reaches 3.
+            lease2 = await manager.get_access_token("pages", "alice", force_after_generation=1)
+            lease3 = await manager.get_access_token(
+                "pages", "alice", force_after_generation=lease2.generation
+            )
+            assert lease3.generation == 3
+
+            # Reconnecting advances generation to 4 so an in-flight 401 from gen 3 does not refresh.
+            info2, _ = await connect_once()
+            assert info2.generation == 4
+            grants_before = sum(g["refresh_calls"] for g in auth_state.all_grants())
+            lease4 = await manager.get_access_token("pages", "alice", force_after_generation=3)
+            assert lease4.generation == 4
+            assert sum(g["refresh_calls"] for g in auth_state.all_grants()) == grants_before
+        finally:
+            fake_auth.stop()
+
+    def test_oauth_manager_for_ephemeral_store_is_garbage_collected(self, tmp_path):
+        import gc
+        import weakref
+
+        from panel_flowdash.oauth import oauth_manager_for
+
+        store = SQLiteOAuthStore(tmp_path / "ephemeral.db")
+        if os.name != "nt":
+            assert (store.db_path.stat().st_mode & 0o777) == 0o600
+        mgr1 = oauth_manager_for(None, store=store)
+        mgr2 = oauth_manager_for(None, store=store)
+        assert mgr1 is mgr2
+        ref = weakref.ref(store)
+        del store, mgr1, mgr2
+        gc.collect()
+        assert ref() is None
+
+    def test_kilo_pages_preset_preserves_path_prefix_consistently(self):
+        cfg = kilo_pages_preset(origin="https://pages.acme.example/team")
+        assert cfg.url == "https://pages.acme.example/team/mcp"
+        assert cfg.auth is not None
+        assert cfg.auth.whoami_url == "https://pages.acme.example/team/whoami"
+
+        yaml_cfgs = {
+            c.name: c
+            for c in server_configs(
+                {
+                    "servers": {
+                        "pages": {
+                            "transport": "http",
+                            "preset": "kilo_pages",
+                            "url": "https://pages.acme.example/team/mcp",
+                            "auth": "oauth",
+                        }
+                    }
+                }
+            )
+        }
+        assert yaml_cfgs["pages"].auth is not None
+        assert yaml_cfgs["pages"].auth.whoami_url == "https://pages.acme.example/team/whoami"

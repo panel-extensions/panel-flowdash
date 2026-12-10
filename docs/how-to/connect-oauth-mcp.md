@@ -7,9 +7,10 @@ tokens are stored encrypted through `panel_flowdash.secret_store`, and token
 refresh is single-flight across both threads and worker processes so rotating
 refresh tokens are never replayed.
 
-Lumen deployments running `lumen serve --flowdash` inherit this OAuth client
-and the per-user Connect/Disconnect controls automatically under
-**Data > Integrations**.
+Host servers embedding FlowDash (including `lumen serve --flowdash`) inherit the
+OAuth client and per-user Connect/Disconnect controls under **Data > Integrations**
+once they register `FlowDashApp.oauth_patterns(...)` in Tornado's `extra_patterns`
+so the `/oauth/*` endpoints are served.
 
 ## Prerequisites
 

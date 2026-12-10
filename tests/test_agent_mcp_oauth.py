@@ -291,6 +291,32 @@ class TestOAuthFastMCPIntegration:
             thread.join(timeout=5.0)
             fake_auth.stop()
 
+    async def test_origin_change_degrades_toolset_instead_of_reusing_bearer_token(self, tmp_path):
+        from dataclasses import replace
+
+        auth_state = FakeOAuthServerState(tmp_path / "auth.db", access_ttl=60.0)
+        fake_auth = LocalFakeOAuthServer(auth_state).start()
+        try:
+            store = SQLiteOAuthStore(tmp_path / "oauth.db")
+            manager = OAuthTokenManager(store)
+            cfg = kilo_pages_preset(
+                name="pages",
+                origin=fake_auth.origin,
+                client_id_url="https://dash.acme.example/oauth/client.json",
+            )
+            alice = Identity(user="alice", oauth_user="alice")
+            await _seed_user(manager, auth_state, fake_auth, cfg, "alice", "alice@acme.example")
+
+            same_origin = build_mcp_toolset(cfg, identity=alice, oauth_manager=manager)
+            assert same_origin.needs_oauth is False
+
+            moved_cfg = replace(cfg, url="https://other.example/mcp")
+            moved = build_mcp_toolset(moved_cfg, identity=alice, oauth_manager=manager)
+            assert moved.needs_oauth is True
+            assert moved.oauth_reason == "not_connected"
+        finally:
+            fake_auth.stop()
+
     def test_kilo_preset_approval_rules_gate_every_write_share_delete_tool(self):
         cfg = kilo_pages_preset(origin="https://pages.corp.example")
         policy = ApprovalPolicy(mcp_approval_rules([cfg]))
