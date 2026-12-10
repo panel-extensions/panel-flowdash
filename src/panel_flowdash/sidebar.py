@@ -8,7 +8,9 @@ calling :meth:`~panel_flowdash.app.FlowDashApp.add_section`.
 Every callback on a section (``items``, ``visible``, ``path``, ``view`` and
 :attr:`SidebarAction.action`) receives a :class:`SidebarContext` carrying the
 session's ``app``, ``user`` (:class:`~panel_flowdash.Identity`) and
-``section``. Sections can also serve their own routes by setting both
+``section``. A routed section can name the places inside it in the top
+bar's breadcrumb with ``crumbs``, returning :class:`BreadcrumbSegment`
+objects. Sections can also serve their own routes by setting both
 ``route`` and ``view``: FlowDash then routes ``/<route>`` and
 ``/<route>/...`` to ``view(ctx, path)`` without registering them under Pages.
 Pass routed sections to :meth:`~panel_flowdash.app.FlowDashApp.build_routes`
@@ -33,6 +35,8 @@ if t.TYPE_CHECKING:
 __all__ = [
     "RESERVED_ROUTE_PREFIXES",
     "RESERVED_SECTION_IDS",
+    "BreadcrumbItem",
+    "BreadcrumbSegment",
     "SidebarAction",
     "SidebarContext",
     "SidebarItem",
@@ -171,6 +175,83 @@ class SidebarAction:
 
 
 @dataclass(frozen=True)
+class BreadcrumbItem:
+    """One row of a breadcrumb segment's menu: a sibling of the place the segment names.
+
+    Attributes
+    ----------
+    title
+        The row's label.
+    url
+        The app route the row opens. The row whose ``url`` is the segment's
+        own is marked as the current one.
+    icon
+        Optional Material icon name.
+    meta
+        Optional secondary text at the row's end, such as a count or a time.
+    group
+        Optional heading the row is listed under; consecutive rows with the
+        same group share one heading.
+    """
+
+    title: str
+    url: str
+    icon: str | None = None
+    meta: str | None = None
+    group: str | None = None
+
+    def __post_init__(self):  # noqa: D105
+        if not isinstance(self.title, str) or not self.title.strip():
+            raise ValueError("BreadcrumbItem.title must be a non-empty string.")
+        if not isinstance(self.url, str) or not self.url.strip():
+            raise ValueError("BreadcrumbItem.url must be a non-empty string.")
+
+
+@dataclass(frozen=True)
+class BreadcrumbSegment:
+    """One place in the top bar's breadcrumb, after the section it belongs to.
+
+    The label links to ``url``; a segment with ``items`` also gets a menu of
+    them, its siblings, to switch between in one step. The last segment
+    returned is the current page.
+
+    Attributes
+    ----------
+    label
+        The segment's label; its full text also shows in a tooltip and in the
+        narrow screen's sheet when the bar truncates it.
+    url
+        The app route the label opens, or None for a segment that only names
+        where you are.
+    icon
+        Optional Material icon name, shown in the narrow screen's sheet.
+    items
+        The segment's siblings, listed in its menu in this order. Leave it
+        empty for a segment without a menu.
+    menu_title
+        The menu's heading, e.g. ``"Tables"``; defaults to the label.
+    """
+
+    label: str
+    url: str | None = None
+    icon: str | None = None
+    items: Sequence[BreadcrumbItem] = ()
+    menu_title: str | None = None
+
+    def __post_init__(self):  # noqa: D105
+        if not isinstance(self.label, str) or not self.label.strip():
+            raise ValueError("BreadcrumbSegment.label must be a non-empty string.")
+        items = tuple(self.items or ())
+        for item in items:
+            if not isinstance(item, BreadcrumbItem):
+                raise TypeError(
+                    "BreadcrumbSegment.items must hold BreadcrumbItem objects, "
+                    f"got {type(item).__name__}."
+                )
+        object.__setattr__(self, "items", items)
+
+
+@dataclass(frozen=True)
 class SidebarSection:
     """Specification for a navigation section in the FlowDash rail and drawer.
 
@@ -245,6 +326,14 @@ class SidebarSection:
         in place, stays mounted while the user moves between them, so its own
         navigation does not flicker. No loading placeholder replaces it then,
         so a slow view should show its progress in the page.
+    crumbs
+        Optional callable ``crumbs(ctx: SidebarContext, path: str, query: str)
+        -> Sequence[BreadcrumbSegment]`` naming the places inside a routed
+        section in the top bar's breadcrumb, for ``/<route>`` (``path == ""``)
+        and ``/<route>/<subpath>``, with the URL's query string (without
+        ``?``). Its segments follow the section's own, which links to the
+        section's landing route, and the last one is the current page. Return
+        an empty sequence to end the trail at the section. Requires ``route``.
     """
 
     id: str
@@ -257,6 +346,7 @@ class SidebarSection:
     path: str | Callable[[SidebarContext], str | None] | None = None
     route: str | None = None
     view: Callable[[SidebarContext, str], t.Any] | None = None
+    crumbs: Callable[[SidebarContext, str, str], Sequence[BreadcrumbSegment]] | None = None
 
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.id, str) or not self.id.strip():
@@ -330,3 +420,11 @@ class SidebarSection:
             raise TypeError(
                 f"SidebarSection.view must be callable or None, got {type(self.view).__name__}."
             )
+        if self.crumbs is not None:
+            if not callable(self.crumbs):
+                raise TypeError(
+                    "SidebarSection.crumbs must be callable or None, "
+                    f"got {type(self.crumbs).__name__}."
+                )
+            if self.route is None:
+                raise ValueError("SidebarSection.crumbs needs a route to name places under.")

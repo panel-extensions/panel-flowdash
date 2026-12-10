@@ -42,6 +42,7 @@ COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AnswerCard": "ui/answer_card.jsx",
     "AssetBrowser": "ui/asset_browser.jsx",
+    "Breadcrumb": "ui/breadcrumb.jsx",
     "GalleryBrowser": "ui/gallery_browser.jsx",
     "InputRows": "ui/input_rows.jsx",
     "IssueList": "ui/issue_list.jsx",

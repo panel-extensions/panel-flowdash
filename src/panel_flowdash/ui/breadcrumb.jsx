@@ -1,0 +1,604 @@
+import {Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react"
+import {Box, Drawer, Icon, InputBase, Popover} from "@mui/material"
+
+// Spelled out, as the shadow root of a compiled component lacks the
+// stylesheet that defines the material-icons class.
+const ICON_FONT = {
+  fontFamily: "'Material Icons'", fontWeight: "normal", fontStyle: "normal", lineHeight: 1,
+  letterSpacing: "normal", textTransform: "none", whiteSpace: "nowrap", wordWrap: "normal",
+  direction: "ltr", fontFeatureSettings: "'liga'", WebkitFontSmoothing: "antialiased",
+}
+
+function MIcon({size = 20, sx, className, children}) {
+  return <Icon baseClassName="fd-icon" className={className} aria-hidden="true" sx={{...ICON_FONT, fontSize: size, ...sx}}>{children}</Icon>
+}
+
+// A menu longer than this opens with a search field.
+const SEARCH_ABOVE = 8
+const ROW_HEIGHT = 36
+const VISIBLE_ROWS = 10
+// The ladder's steps as the bar runs out of room: 1 hides the app name,
+// 2 shortens the middle segments, 3 folds them into one, 4 lets the current one shrink.
+const MAX_LEVEL = 4
+const SHORT = 8
+const CURRENT_MIN = 120
+
+function short(label) {
+  return label.length > SHORT + 1 ? `${label.slice(0, SHORT)}…` : label
+}
+
+// Whether a click should be left to the browser: a new tab or window.
+function modified(event) {
+  return event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey
+}
+
+function Highlight({text, query}) {
+  if (!query) {
+    return text
+  }
+  const parts = []
+  const lower = text.toLowerCase()
+  const q = query.toLowerCase()
+  let at = 0
+  let i = lower.indexOf(q)
+  while (i >= 0) {
+    if (i > at) {
+      parts.push(text.slice(at, i))
+    }
+    parts.push(<b key={i}>{text.slice(i, i + q.length)}</b>)
+    at = i + q.length
+    i = lower.indexOf(q, at)
+  }
+  parts.push(text.slice(at))
+  return parts
+}
+
+function rootSx(theme) {
+  const p = theme.palette
+  const ellipsis = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}
+  return {
+    display: "flex", alignItems: "center", minWidth: 0, maxWidth: "100%", overflow: "hidden",
+    height: 40, fontFamily: theme.typography.fontFamily, fontSize: "var(--fd-text-lg, 0.875rem)",
+    "& .sep": {color: p.text.secondary, px: "2px", flex: "0 0 auto", userSelect: "none"},
+    "& .seg": {
+      display: "inline-flex", alignItems: "center", minWidth: 0, height: 32, px: 1, border: 0,
+      borderRadius: `${theme.shape.borderRadius}px`, background: "none", font: "inherit",
+      color: p.text.secondary, textDecoration: "none", cursor: "pointer", flex: "0 0 auto",
+      outline: "none", boxSizing: "border-box",
+    },
+    "& .seg:hover": {background: p.action.hover, color: p.text.primary},
+    "& .seg.static, & .seg.static:hover": {background: "none", color: p.text.secondary, cursor: "default"},
+    "& .seg:focus-visible, & .chev:focus-visible": {boxShadow: `inset 0 0 0 2px ${p.primary.main}`},
+    "& .seg .text": {...ellipsis, display: "block", minWidth: 0},
+    "& .seg .MuiIcon-root": {flexShrink: 0},
+    "& .seg.current": {color: p.text.primary, fontWeight: 500, cursor: "default"},
+    "& .seg.current.menu": {cursor: "pointer", pr: "4px"},
+    "& .seg.current.menu.open, & .chev.open": {background: p.action.selected},
+    "& .seg.current.shrink": {flex: "0 1 auto", minWidth: CURRENT_MIN},
+    "& .seg.up": {px: "4px", color: p.text.secondary},
+    "& .chev": {
+      display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 32,
+      ml: "-4px", border: 0, borderRadius: `${theme.shape.borderRadius}px`, background: "none",
+      color: p.text.secondary, cursor: "pointer", flex: "0 0 auto", outline: "none", p: 0,
+    },
+    "& .chev:hover": {background: p.action.hover, color: p.text.primary},
+    "&.narrow .seg.current.shrink": {minWidth: 72},
+  }
+}
+
+function menuSx(theme) {
+  const p = theme.palette
+  return {
+    fontFamily: theme.typography.fontFamily, color: p.text.primary, outline: "none",
+    "& .head": {
+      px: 1.5, pt: 1.5, pb: 0.5, fontSize: "0.6875rem", fontWeight: 500, letterSpacing: "0.08em",
+      textTransform: "uppercase", color: p.text.secondary,
+    },
+    "& .search": {
+      display: "flex", alignItems: "center", gap: 1, mx: 1, my: 0.5, px: 1, height: 36,
+      border: `1px solid ${p.divider}`, borderRadius: `${theme.shape.borderRadius}px`,
+    },
+    "& .search:focus-within": {borderColor: p.primary.main, boxShadow: `inset 0 0 0 1px ${p.primary.main}`},
+    "& .search .count": {color: p.text.secondary, fontSize: "0.75rem", whiteSpace: "nowrap"},
+    "& .rows": {maxHeight: ROW_HEIGHT * VISIBLE_ROWS, overflowY: "auto", py: 0.5},
+    "& .group": {
+      px: 1.5, pt: 1, pb: 0.5, fontSize: "0.75rem", color: p.text.secondary, letterSpacing: "0.03em",
+    },
+    "& .row": {
+      display: "flex", alignItems: "center", gap: 1.5, height: ROW_HEIGHT, mx: 0.5, px: 1,
+      borderRadius: `${theme.shape.borderRadius}px`, color: p.text.primary, textDecoration: "none",
+      fontSize: "0.875rem", cursor: "pointer", boxSizing: "border-box", outline: "none",
+    },
+    "& .row:hover": {background: p.action.hover},
+    "&.keyboard .row.hi": {boxShadow: `inset 0 0 0 2px ${p.primary.main}`},
+    "& .row.current": {background: `rgba(var(--mui-palette-primary-mainChannel) / 0.12)`, color: p.primary.main},
+    "& .row .icon": {color: p.text.secondary, flex: "0 0 auto"},
+    "& .row.current .icon, & .row .check": {color: p.primary.main},
+    "& .row .label": {flex: "1 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"},
+    "& .row .meta": {flex: "0 0 auto", color: p.text.secondary, fontSize: "0.75rem"},
+    "& .empty": {px: 1.5, py: 1, color: p.text.secondary, fontSize: "0.875rem"},
+    "& .divider": {borderTop: `1px solid ${p.divider}`, my: 0.5},
+  }
+}
+
+// The rows of a segment's menu with its search field and keyboard handling,
+// shared by the menu and the narrow screen's sheet.
+function MenuBody({menu, emit, onClose, onNeighbour, autoFocus = true, keyboard = false}) {
+  const items = menu.items
+  const searchable = items.length > SEARCH_ABOVE
+  const [query, setQuery] = useState("")
+  const shown = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? items.filter((item) => item.label.toLowerCase().includes(q)) : items
+  }, [items, query])
+  const currentIndex = shown.findIndex((item) => item.current)
+  const [hi, setHi] = useState(currentIndex >= 0 ? currentIndex : 0)
+  const bodyRef = useRef(null)
+  const inputRef = useRef(null)
+  const rowRefs = useRef([])
+  const typed = useRef({text: "", at: 0})
+  // The highlighted row is outlined once the keyboard moves it, as a mouse has its own hover.
+  const [usingKeys, setUsingKeys] = useState(keyboard)
+
+  useEffect(() => {
+    if (!autoFocus) {
+      return
+    }
+    const target = searchable ? inputRef.current : bodyRef.current
+    // After the popover's own focus handling.
+    const id = setTimeout(() => target && target.focus(), 0)
+    return () => clearTimeout(id)
+  }, [])
+  useEffect(() => {
+    if (hi >= shown.length) {
+      setHi(Math.max(0, shown.length - 1))
+    }
+  }, [shown.length])
+  useEffect(() => {
+    const row = rowRefs.current[hi]
+    if (row && row.scrollIntoView) {
+      row.scrollIntoView({block: "nearest"})
+    }
+  }, [hi, shown])
+
+  const pick = (item) => {
+    onClose(false)
+    if (!item.current || menu.fold) {
+      emit({type: "navigate", path: item.path})
+    }
+  }
+
+  const onKeyDown = (event) => {
+    const key = event.key
+    if (!usingKeys && key !== "Escape" && key !== "Tab") {
+      setUsingKeys(true)
+    }
+    const inInput = event.target === inputRef.current
+    if (key === "ArrowDown" || key === "ArrowUp") {
+      event.preventDefault()
+      if (shown.length) {
+        setHi((hi + (key === "ArrowDown" ? 1 : shown.length - 1)) % shown.length)
+      }
+    } else if ((key === "Home" || key === "End") && !(inInput && query)) {
+      event.preventDefault()
+      setHi(key === "Home" ? 0 : Math.max(0, shown.length - 1))
+    } else if (key === "Enter") {
+      event.preventDefault()
+      if (shown[hi]) {
+        pick(shown[hi])
+      }
+    } else if (key === "Escape") {
+      event.preventDefault()
+      event.stopPropagation()
+      onClose(true)
+    } else if ((key === "ArrowLeft" || key === "ArrowRight") && !(inInput && query) && onNeighbour) {
+      event.preventDefault()
+      onNeighbour(key === "ArrowLeft" ? -1 : 1)
+    } else if (key === "Tab") {
+      onClose(false)
+    } else if (key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) {
+      if (searchable) {
+        if (!inInput && inputRef.current) {
+          inputRef.current.focus()
+        }
+        return
+      }
+      // Type-ahead in a short menu: jump to the first row starting with what was typed.
+      const now = Date.now()
+      const text = (now - typed.current.at < 700 ? typed.current.text : "") + key.toLowerCase()
+      typed.current = {text, at: now}
+      const index = shown.findIndex((item) => item.label.toLowerCase().startsWith(text))
+      if (index >= 0) {
+        setHi(index)
+      }
+    }
+  }
+
+  rowRefs.current = []
+  let group = null
+  return (
+    <Box ref={bodyRef} tabIndex={-1} sx={menuSx} onKeyDown={onKeyDown} className={`fd-breadcrumb-menu${usingKeys ? " keyboard" : ""}`}>
+      {menu.title ? <div className="head">{menu.title}</div> : null}
+      {searchable ? (
+        <div className="search">
+          <MIcon size={18} sx={{color: "text.secondary"}}>search</MIcon>
+          <InputBase
+            inputRef={inputRef}
+            value={query}
+            placeholder="Search"
+            onChange={(event) => { setQuery(event.target.value); setHi(0) }}
+            inputProps={{"aria-label": `Search ${menu.title || ""}`.trim()}}
+            sx={{flex: 1, fontSize: "0.875rem"}}
+          />
+          {query ? <span className="count">{shown.length} of {items.length}</span> : null}
+        </div>
+      ) : null}
+      <div className="rows" role="menu" aria-label={menu.title || undefined}>
+        {shown.length ? shown.map((item, index) => {
+          const heading = item.group && item.group !== group ? item.group : null
+          group = item.group || null
+          return (
+            <Fragment key={`${item.path}-${index}`}>
+              {heading ? <div className="group" role="presentation">{heading}</div> : null}
+              <a
+                ref={(el) => { rowRefs.current[index] = el }}
+                className={`row${item.current ? " current" : ""}${index === hi ? " hi" : ""}`}
+                role="menuitem"
+                tabIndex={-1}
+                href={item.href || undefined}
+                title={item.label}
+                aria-current={item.current && !menu.fold ? "page" : undefined}
+                onMouseMove={() => index !== hi && setHi(index)}
+                onClick={(event) => {
+                  if (item.href && modified(event)) {
+                    return
+                  }
+                  event.preventDefault()
+                  pick(item)
+                }}
+              >
+                {item.icon ? <MIcon className="icon" sx={{color: item.current ? "primary.main" : "text.secondary"}}>{item.icon}</MIcon> : null}
+                <span className="label"><Highlight text={item.label} query={query.trim()}/></span>
+                {item.meta ? <span className="meta">{item.meta}</span> : null}
+                {item.current && !menu.fold ? <MIcon size={18} sx={{color: "primary.main"}}>check</MIcon> : null}
+              </a>
+            </Fragment>
+          )
+        }) : (
+          <div className="empty">No match</div>
+        )}
+      </div>
+    </Box>
+  )
+}
+
+export function render({model}) {
+  const [segments] = model.useState("segments")
+  const [root] = model.useState("root")
+  const [compact] = model.useState("compact")
+  const [narrowWidth] = model.useState("narrow_width")
+  const emit = (msg) => model.send_msg(msg)
+
+  const navRef = useRef(null)
+  const segRefs = useRef([])
+  const [narrowScreen, setNarrowScreen] = useState(() => window.innerWidth < narrowWidth)
+  const narrow = compact || narrowScreen
+  const [width, setWidth] = useState(0)
+  const [, setMeasure] = useState(0)
+  const key = `${JSON.stringify(segments.map((s) => s.label))}|${narrow}|${width}`
+  const [fit, setFit] = useState({key: "", level: 0})
+  const level = fit.key === key ? fit.level : 0
+  const [open, setOpen] = useState(null)
+  const [focusIndex, setFocusIndex] = useState(-1)
+
+  useEffect(() => {
+    const query = window.matchMedia(`(max-width: ${narrowWidth - 0.05}px)`)
+    const update = () => setNarrowScreen(query.matches)
+    update()
+    query.addEventListener("change", update)
+    return () => query.removeEventListener("change", update)
+  }, [narrowWidth])
+
+  // The bar's width decides how far down the ladder the trail goes.
+  useEffect(() => {
+    const host = navRef.current && navRef.current.getRootNode().host
+    const bar = host && (host.closest(".MuiToolbar-root") || host.parentElement)
+    const update = () => setWidth(bar ? Math.round(bar.getBoundingClientRect().width) : window.innerWidth)
+    update()
+    if (!bar || typeof ResizeObserver === "undefined") {
+      window.addEventListener("resize", update)
+      return () => window.removeEventListener("resize", update)
+    }
+    const observer = new ResizeObserver(update)
+    observer.observe(bar)
+    // The room the bar leaves the trail also changes as the items beside it
+    // come and go, e.g. a dashboard's actions: measure again then.
+    const remeasure = new ResizeObserver(() => setMeasure((n) => n + 1))
+    remeasure.observe(navRef.current)
+    return () => { observer.disconnect(); remeasure.disconnect() }
+  }, [])
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    if (nav && level < MAX_LEVEL && nav.scrollWidth > nav.clientWidth + 1) {
+      setFit({key, level: level + 1})
+    }
+  })
+
+  // Step 1 of the ladder hides the app's name in the top bar; the logo stays as the root.
+  useLayoutEffect(() => {
+    const host = navRef.current && navRef.current.getRootNode().host
+    const bar = host && host.closest(".MuiToolbar-root")
+    const title = bar && bar.querySelector(".title")
+    if (!title) {
+      return
+    }
+    const hide = !narrow && level >= 1 && segments.length > 0
+    title.style.display = hide ? "none" : ""
+  }, [level, narrow, segments.length])
+
+  if (!segments.length) {
+    // The same element as with a trail, so the observers above keep watching it.
+    return <><Box ref={navRef} component="nav" aria-label="Breadcrumb" className="fd-breadcrumb" sx={rootSx}/></>
+  }
+
+  const last = segments.length - 1
+  const current = segments[last]
+
+  // The segments shown, each with the index of the segment it stands for.
+  let shown
+  if (narrow) {
+    const parent = last > 0 ? segments[last - 1] : null
+    shown = [
+      {up: true, label: parent ? parent.label : root.label, path: parent ? parent.path : root.path,
+        href: parent ? parent.href : root.href, hideLabel: !parent || level >= 1, index: last - 1},
+      {...current, index: last},
+    ]
+  } else if (level >= 3 && last > 1) {
+    const middles = segments.slice(0, last)
+    shown = [
+      {label: "…", fold: true, index: -1, menu: {
+        title: "Path", fold: true,
+        items: middles.map((s, i) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false, depth: i})),
+      }},
+      {...current, index: last},
+    ]
+  } else {
+    shown = segments.map((s, i) => ({...s, index: i, short: i < last && level >= 2 ? short(s.label) : null}))
+  }
+
+  // The parent's label drops before the current segment truncates.
+  const shrinkCurrent = narrow ? level >= 2 : level >= 4
+  const focusable = shown.map((s, i) => i === shown.length - 1 || s.fold || Boolean(s.path))
+  const focusAt = focusIndex >= 0 && focusIndex < shown.length ? focusIndex : shown.length - 1
+
+  const focusSegment = (i) => {
+    setFocusIndex(i)
+    const el = segRefs.current[i]
+    if (el) {
+      el.focus()
+    }
+  }
+
+  const openMenu = (i, keyboard = false) => {
+    const seg = shown[i]
+    if (!seg || !seg.menu || !seg.menu.items.length) {
+      return false
+    }
+    const anchor = segRefs.current[i]
+    setFocusIndex(i)
+    setOpen({index: i, anchor, keyboard, sheet: narrowScreen && i === shown.length - 1})
+    return true
+  }
+
+  const closeMenu = (refocus) => {
+    const i = open ? open.index : -1
+    setOpen(null)
+    if (refocus && i >= 0) {
+      setTimeout(() => focusSegment(i), 0)
+    }
+  }
+
+  const neighbour = (step) => {
+    if (!open) {
+      return
+    }
+    let i = open.index + step
+    while (i >= 0 && i < shown.length && !(shown[i].menu && shown[i].menu.items.length)) {
+      i += step
+    }
+    if (i < 0 || i >= shown.length) {
+      return
+    }
+    setOpen(null)
+    setTimeout(() => openMenu(i, true), 0)
+  }
+
+  const onNavKeyDown = (event) => {
+    const i = segRefs.current.indexOf(event.target)
+    if (i < 0) {
+      return
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      event.preventDefault()
+      const step = event.key === "ArrowLeft" ? -1 : 1
+      let j = i + step
+      while (j >= 0 && j < shown.length && !focusable[j]) {
+        j += step
+      }
+      if (j >= 0 && j < shown.length) {
+        focusSegment(j)
+      }
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault()
+      focusSegment(event.key === "Home" ? focusable.indexOf(true) : shown.length - 1)
+    } else if (event.key === "ArrowDown" || (event.key === " " && shown[i].menu)) {
+      if (openMenu(i, true)) {
+        event.preventDefault()
+      }
+    }
+  }
+
+  const follow = (seg) => (event) => {
+    if (seg.href && modified(event)) {
+      return
+    }
+    event.preventDefault()
+    if (seg.path) {
+      emit({type: "navigate", path: seg.path})
+    }
+  }
+
+  const parts = []
+  if (!narrow) {
+    parts.push(<span key="lead" className="sep" aria-hidden="true">/</span>)
+  }
+  shown.forEach((seg, i) => {
+    const isCurrent = i === shown.length - 1
+    const hasMenu = Boolean(seg.menu && seg.menu.items.length)
+    const isOpen = open && open.index === i
+    const tabIndex = i === focusAt ? 0 : -1
+    const ref = (el) => { segRefs.current[i] = el }
+    if (i > 0) {
+      parts.push(<span key={`sep-${i}`} className="sep" aria-hidden="true">/</span>)
+    }
+    if (seg.up) {
+      parts.push(
+        <a
+          key="up"
+          ref={ref}
+          className="seg up"
+          href={seg.href || undefined}
+          tabIndex={tabIndex}
+          title={seg.label}
+          aria-label={`Up to ${seg.label}`}
+          onClick={follow(seg)}
+          onFocus={() => setFocusIndex(i)}
+        >
+          <MIcon size={20}>chevron_left</MIcon>
+          {seg.hideLabel ? null : <span className="text" style={{marginLeft: 2}}>{seg.label}</span>}
+        </a>
+      )
+      return
+    }
+    if (isCurrent || seg.fold) {
+      const className = `seg current${hasMenu ? " menu" : ""}${isOpen ? " open" : ""}${shrinkCurrent ? " shrink" : ""}`
+      if (!hasMenu) {
+        parts.push(
+          <span key={`seg-${i}`} ref={ref} className={className} tabIndex={tabIndex} aria-current="page" title={seg.label} onFocus={() => setFocusIndex(i)}>
+            <span className="text">{seg.label}</span>
+          </span>
+        )
+        return
+      }
+      parts.push(
+        <button
+          key={`seg-${i}`}
+          ref={ref}
+          type="button"
+          className={seg.fold ? `seg menu${isOpen ? " open" : ""}` : className}
+          tabIndex={tabIndex}
+          title={seg.fold ? segments.slice(0, last).map((s) => s.label).join(" / ") : seg.label}
+          aria-current={seg.fold ? undefined : "page"}
+          aria-haspopup={narrowScreen && isCurrent ? "dialog" : "menu"}
+          aria-expanded={Boolean(isOpen)}
+          onClick={(event) => (isOpen ? closeMenu(false) : openMenu(i, event.detail === 0))}
+          onFocus={() => setFocusIndex(i)}
+        >
+          <span className="text">{seg.label}</span>
+          <MIcon size={20} sx={{ml: "2px"}}>expand_more</MIcon>
+        </button>
+      )
+      return
+    }
+    if (!seg.path && !hasMenu) {
+      // A name for where things are grouped, not a place to go, e.g. Pages.
+      parts.push(<span key={`seg-${i}`} className="seg static" title={seg.label}><span className="text">{seg.short || seg.label}</span></span>)
+      return
+    }
+    parts.push(
+      <a
+        key={`seg-${i}`}
+        ref={ref}
+        className="seg"
+        href={seg.href || undefined}
+        tabIndex={tabIndex}
+        title={seg.label}
+        onClick={follow(seg)}
+        onFocus={() => setFocusIndex(i)}
+      >
+        <span className="text">{seg.short || seg.label}</span>
+      </a>
+    )
+    if (hasMenu) {
+      parts.push(
+        <button
+          key={`chev-${i}`}
+          type="button"
+          className={`chev${isOpen ? " open" : ""}`}
+          tabIndex={-1}
+          aria-label={`${seg.menu.title || seg.label} menu`}
+          aria-haspopup="menu"
+          aria-expanded={Boolean(isOpen)}
+          onClick={(event) => (isOpen ? closeMenu(false) : openMenu(i, event.detail === 0))}
+        >
+          <MIcon size={20}>expand_more</MIcon>
+        </button>
+      )
+    }
+  })
+
+  const openSeg = open ? shown[open.index] : null
+  const trail = [root, ...segments.slice(0, last)]
+  return (
+    <>
+      <Box
+        ref={navRef}
+        component="nav"
+        aria-label="Breadcrumb"
+        className={`fd-breadcrumb${narrow ? " narrow" : ""}`}
+        data-level={level}
+        sx={rootSx}
+        onKeyDown={onNavKeyDown}
+      >
+        {parts}
+      </Box>
+      {openSeg && !open.sheet ? (
+        <Popover
+          open
+          anchorEl={open.anchor}
+          onClose={() => closeMenu(true)}
+          anchorOrigin={{vertical: "bottom", horizontal: "left"}}
+          transformOrigin={{vertical: "top", horizontal: "left"}}
+          disableAutoFocus
+          disableRestoreFocus
+          slotProps={{paper: {sx: {minWidth: 280, maxWidth: 360, mt: 0.5, pb: 0.5}, className: "fd-breadcrumb-popover"}}}
+        >
+          <MenuBody menu={openSeg.menu} emit={emit} onClose={closeMenu} onNeighbour={narrow ? null : neighbour} keyboard={open.keyboard}/>
+        </Popover>
+      ) : null}
+      {openSeg && open.sheet ? (
+        <Drawer
+          anchor="bottom"
+          open
+          onClose={() => closeMenu(true)}
+          disableAutoFocus
+          disableRestoreFocus
+          slotProps={{paper: {sx: {borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: "85vh", pb: 1}, className: "fd-breadcrumb-sheet"}}}
+        >
+          <Box role="dialog" aria-label={openSeg.label}>
+            <Box sx={{width: 32, height: 4, borderRadius: 2, bgcolor: "action.disabled", mx: "auto", mt: 1}}/>
+            <MenuBody
+              menu={{title: "Go up", items: trail.map((s) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false})), fold: true}}
+              emit={emit}
+              onClose={closeMenu}
+              autoFocus={false}
+            />
+            <Box sx={{borderTop: 1, borderColor: "divider", my: 0.5}}/>
+            <MenuBody menu={openSeg.menu} emit={emit} onClose={closeMenu}/>
+          </Box>
+        </Drawer>
+      ) : null}
+    </>
+  )
+}

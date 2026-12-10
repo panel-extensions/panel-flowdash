@@ -3,6 +3,7 @@
 import asyncio
 import re
 import sys
+from datetime import UTC, datetime, timedelta
 
 import panel as pn
 import pytest
@@ -490,7 +491,11 @@ class TestAppShell:
         assert app._page.header_color == "paper"
         assert list(app._page.rail) == app._shell.rail_content
         for key, value in HEADER_SX.items():
-            assert app._page.sx[key] == value
+            if isinstance(value, dict):
+                # The trail's rules for phones are merged into the same media query.
+                assert value.items() <= app._page.sx[key].items()
+            else:
+                assert app._page.sx[key] == value
 
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
@@ -619,16 +624,26 @@ class TestAppShell:
         assert app._shell.rail.active is None
 
     async def test_dashboard_crumbs_and_switcher(self, app):
-        _open(app, "Depot")
+        depot = _open(app, "Depot")
         model = _open(app, "Plant")
+        # Most recently edited first, whatever order the store lists them in.
+        depot.updated_at = datetime.now(UTC) - timedelta(days=2)
+        model.updated_at = datetime.now(UTC)
+        app.store.list_accessible = lambda *_args, **_kwargs: [depot, model]
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         shell = app._shell
         assert shell._active() == "dashboards"
         assert shell.crumbs() == [Crumb("Browse", "/"), Crumb("Plant")]
-        assert shell.dashboard_switcher in shell.breadcrumb.objects
-        labels = [i["label"] for i in shell.dashboard_switcher.items if i]
-        assert labels == ["Depot", "Plant", "All dashboards"]
-        assert model.asset_id in shell.dashboard_switcher.items[1]["path"]
-        assert shell.dashboard_switcher.items[-1]["path"] == "/"
+        browse, current = shell.breadcrumb.segments
+        # Section segments are plain links; the dashboard's lists its siblings, newest first.
+        assert browse["menu"] is None
+        assert browse["path"] == "/"
+        menu = current["menu"]
+        assert menu["title"] == "Dashboards"
+        assert [i["label"] for i in menu["items"]] == ["Plant", "Depot"]
+        assert [i["current"] for i in menu["items"]] == [True, False]
+        assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert menu["items"][0]["href"].endswith(menu["items"][0]["path"])
 
     async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
         chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
@@ -649,10 +664,9 @@ class TestAppShell:
         shell = app._shell
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell.crumbs() == [Crumb("Browse", LAUNCHER_ROUTE), Crumb("Plant")]
-        assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
         shell.sync(LAUNCHER_ROUTE)
         assert shell._active() == "dashboards"
-        assert shell.crumbs() == [Crumb("Home", "/"), Crumb("Browse")]
+        assert shell.crumbs() == [Crumb("Browse")]
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")
@@ -662,10 +676,12 @@ class TestAppShell:
     @pytest.mark.parametrize(
         ("path", "crumbs"),
         [
-            ("/", []),
-            (COMPONENTS_ROUTE, [Crumb("Home", "/"), Crumb("Components")]),
-            ("/Analytics/page", [Crumb("Home", "/"), Crumb("Analytics"), Crumb("Overview")]),
-            ("/nowhere", [Crumb("Home", "/")]),
+            # Browse is the home page, so it names it.
+            ("/", [Crumb("Browse")]),
+            (COMPONENTS_ROUTE, [Crumb("Components")]),
+            ("/Analytics/page", [Crumb("Pages"), Crumb("Overview")]),
+            ("/nowhere", [Crumb("Page not found")]),
+            ("/access-denied", [Crumb("No access")]),
         ],
     )
     async def test_route_crumbs(self, app, path, crumbs):
@@ -676,13 +692,13 @@ class TestAppShell:
         _open(app)
         calls = []
         app._request_navigation = lambda path, search="": calls.append(path)
-        app._shell._on_switch({"label": "All dashboards", "path": "/"})
+        app._shell.breadcrumb._handle_msg({"type": "navigate", "path": "/"})
         assert calls == ["/"]
 
     async def test_rename_updates_the_breadcrumb_and_bar(self, app):
         model = _open(app)
         app._rename_dashboard(model.asset_id, "Renamed")
-        assert app._shell.dashboard_switcher.label == "Renamed"
+        assert app._shell.breadcrumb.segments[-1]["label"] == "Renamed"
         assert app._editor._dashboard_bar.title.object == "Renamed"
 
     async def test_page_content_is_not_wrapped(self, app):
@@ -1130,7 +1146,6 @@ class TestSidebarSections:
         assert app._shell._active() == "reports"
         assert app._shell._nav_list.active == (reports_idx, 1)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Q2 report"),
         ]
@@ -1138,7 +1153,6 @@ class TestSidebarSections:
         app._shell.sync("/reports/view", "?id=q1")
         assert app._shell._nav_list.active == (reports_idx, 0)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Q1 report"),
         ]
@@ -1147,7 +1161,6 @@ class TestSidebarSections:
         app._shell.sync("/reports/overview?tab=details")
         assert app._shell._nav_list.active == (reports_idx, 2)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Overview"),
         ]
@@ -1156,7 +1169,7 @@ class TestSidebarSections:
         app._shell.sync("/reports/view?id=unknown")
         assert app._shell._active() == "reports"
         assert app._shell._nav_list.active is None
-        assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Reports")]
+        assert app._shell.crumbs() == [Crumb("Reports")]
 
     async def test_refresh_sections_updates_cache_without_requerying_on_navigation(self, app):
         store_items = [SidebarItem(title="Q1", url="/reports/q1")]
@@ -1249,7 +1262,6 @@ class TestSidebarSections:
         assert app._shell._active() == "sec_b"
         assert app._shell._nav_list.active == (b_idx, 0)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Section B"),
             Crumb("Scoped view"),
         ]
@@ -1257,7 +1269,7 @@ class TestSidebarSections:
         app._shell.sync("/shared/view?scope=other")
         assert app._shell._active() == "sec_a"
         assert app._shell._nav_list.active == (a_idx, 0)
-        assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Section A"), Crumb("All views")]
+        assert app._shell.crumbs() == [Crumb("Section A"), Crumb("All views")]
 
     async def test_ctx_navigate_opens_external_urls_in_browser(self, app):
         internal: list[tuple[str, str]] = []
@@ -1395,7 +1407,6 @@ class TestSidebarSections:
             assert seen[-1] == (app._identity.user, "q4")
             assert app._shell._active() == "reports"
             assert app._shell.crumbs() == [
-                Crumb("Home", "/"),
                 Crumb("Reports", "/reports"),
                 Crumb("Q4 Report"),
             ]
@@ -1403,7 +1414,7 @@ class TestSidebarSections:
             pn.state.location.pathname = "/reports"
             await app._load_page_layout()
             assert seen[-1] == (app._identity.user, "")
-            assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Reports")]
+            assert app._shell.crumbs() == [Crumb("Reports")]
 
             # Hidden section refuses direct route access.
             secret_called = []

@@ -96,7 +96,7 @@ class TestCurrentDashboardWhileEditing:
         if entry == "palette":
             app._command_palette.run(f"dashboard:{model.asset_id}")
         elif entry == "switcher":
-            app._shell._on_switch({"label": "Plant", "path": path})
+            app._shell.breadcrumb._handle_msg({"type": "navigate", "path": path})
         else:
             app._on_nav_click({"path": path})
 

@@ -410,10 +410,11 @@ class TestChatPage:
         app._load_dashboard_sync(chat.asset_id)
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert app._editor.is_chat and not app._editor._dashboard_bar.visible
-        # Chats, then the title, with no dashboard switcher and none of a dashboard's actions.
-        crumbs = [getattr(o, "label", None) for o in app._shell.breadcrumb]
-        assert crumbs == ["Chats", None, "Turbine growth"]
-        assert app._shell.dashboard_switcher not in list(app._shell.breadcrumb)
+        # Chats, then the title, whose menu lists the chats, and none of a dashboard's actions.
+        chats, current = app._shell.breadcrumb.segments
+        assert (chats["label"], chats["path"], chats["menu"]) == ("Chats", "/chats", None)
+        assert current["label"] == "Turbine growth"
+        assert current["menu"]["title"] == "Chats"
         assert list(app._shell.dashboard_actions) == [] and app._dashboard_header == "chat"
         feed = app._editor.explore_feed
         feed.shown = True
@@ -428,7 +429,7 @@ class TestChatPage:
         # A dashboard's Explore keeps its cards' full width.
         feed.sync()
         assert "max_width" not in feed.chat.message_params and feed.chat.column_width is None
-        assert app._shell.dashboard_switcher in list(app._shell.breadcrumb)
+        assert app._shell.breadcrumb.segments[-1]["menu"]["title"] == "Dashboards"
 
     async def test_the_chat_bar_renames_and_the_scope_chip_changes_the_scope(self, chats_app):
         from panel_flowdash.agent.step_text import NoticeAction

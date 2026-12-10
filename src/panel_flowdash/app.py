@@ -157,6 +157,7 @@ from panel_flowdash.ui.shell import (
     HEADER_SX,
     RAIL_PREFERENCE,
     RAIL_TOGGLE,
+    TRAIL_HEADER_SX,
     AppShell,
     Crumb,
 )
@@ -2434,7 +2435,16 @@ class FlowDashApp(Viewer):
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
         inert = _NAVIGATING_SX if self._pending_navigation else {}
-        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+        base = self._page_sx
+        if getattr(self, "_header_trail", False):
+            base = _merged(base, TRAIL_HEADER_SX)
+        return {**base, **header_sx[self._dashboard_header], **inert}
+
+    def _set_header_trail(self, trail: bool):
+        """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
+        if getattr(self, "_header_trail", False) != trail:
+            self._header_trail = trail
+            self._sync_page_sx()
 
     def _sync_page_sx(self):
         if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
@@ -3519,6 +3529,9 @@ class FlowDashApp(Viewer):
             edit = False
         if dashboard is None:
             self._leave_dashboard()
+            self._refused_asset = asset_id
+            if self._shell is not None:
+                self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
                 self._dialog,

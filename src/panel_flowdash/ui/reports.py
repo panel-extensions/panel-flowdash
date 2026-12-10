@@ -12,6 +12,7 @@ import typing as t
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.sidebar import SidebarSection
+from panel_flowdash.ui.chats import not_found_below
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -40,6 +41,7 @@ def reports_section() -> SidebarSection:
         order=REPORTS_ORDER,
         route=REPORTS_ROUTE,
         view=lambda ctx, subpath: ctx.app._reports_page(subpath),
+        crumbs=not_found_below,
     )
 
 

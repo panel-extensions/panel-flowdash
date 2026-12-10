@@ -490,8 +490,9 @@ def test_every_admin_section_fits_a_phone(page, tmp_path, section):
     _serve(page, tmp_path, suffix=f"/admin/{section}", registry=REGISTRY, store=store)
     content = page.locator(".flowdash-admin-content")
     expect(content).to_be_visible()
-    # The section list gives way to a select, and a wide table scrolls inside its box.
-    expect(page.get_by_label("Section")).to_be_visible()
+    # The section list gives way to the breadcrumb's menu, and a wide table scrolls inside its box.
+    trail = page.get_by_role("navigation", name="Breadcrumb")
+    expect(trail.get_by_role("button", name=re.compile(".+"))).to_be_visible()
     _fits(page)
     assert content.evaluate("el => el.scrollWidth <= el.clientWidth")
     if section == "permissions":

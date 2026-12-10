@@ -90,6 +90,8 @@ from panel_flowdash.selection import (
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.sidebar import (
+    BreadcrumbItem,
+    BreadcrumbSegment,
     SidebarAction,
     SidebarContext,
     SidebarItem,
@@ -130,6 +132,8 @@ __all__: list[str] = [
     "AssetTurn",
     "AuthConfig",
     "BaseAssetStore",
+    "BreadcrumbItem",
+    "BreadcrumbSegment",
     "CheckDiagnostic",
     "CheckWarning",
     "Choices",
