@@ -2,8 +2,10 @@
 requires = [
     "hatchling",
     "hatch-vcs",
-    "panel>=1.5.0",
-    # MaterialUIComponent._esm_externals, which the component bundles are compiled against.
+    # hatch_build.py compiles the component bundles against panel-material-ui's
+    # MaterialUIComponent._esm_externals; the Panel pre-release that allows it is named, so
+    # pip picks it.
+    "panel >=1.11.3a0",
     "panel-material-ui >=0.18.0rc5",
     "packaging",
 ]
