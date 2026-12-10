@@ -3,10 +3,18 @@
 Each bundle imports React and Material UI through the import map from the
 panel-material-ui bundle the rest of the page loads, so it is a few
 kilobytes and follows the page's theme. Until ``panel compile`` honors
-``_esm_externals``, this runs esbuild directly. Needs ``esbuild`` on the PATH
-and a panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
+``_esm_externals``, this runs esbuild directly.
 
-    python scripts/compile_components.py
+The bundles are not checked in: the build hook in ``hatch_build.py`` runs
+this for every wheel, sdist and editable install, and only recompiles the
+bundles whose source changed. It renders each component from a stand-in
+class rather than the real one, so a build needs panel-material-ui and
+esbuild but none of fd's other dependencies. Needs ``esbuild`` (or ``npx``)
+on the PATH and a panel-material-ui whose MaterialUIComponent has
+``_esm_externals``.
+
+    python scripts/compile_components.py          # the bundles whose source changed
+    python scripts/compile_components.py --force  # every bundle
 """
 
 from __future__ import annotations
@@ -17,45 +25,100 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import types
 
-from panel.io.compile import generate_index
+PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "panel_flowdash"
 
-from panel_flowdash.ui.add_to_menu import AddToPicker
-from panel_flowdash.ui.answer_card import AnswerCard
-from panel_flowdash.ui.asset_browser import AssetBrowser
-from panel_flowdash.ui.gallery import GalleryBrowser
-from panel_flowdash.ui.input_rows import InputRows, IssueList
-from panel_flowdash.ui.step_list import StepList
-from panel_flowdash.ui.tile import Tile
-
-COMPONENTS = [
-    AddToPicker,
-    AnswerCard,
-    AssetBrowser,
-    GalleryBrowser,
-    InputRows,
-    IssueList,
-    StepList,
-    Tile,
-]
+#: Each compiled component's class name and its source, relative to the package.
+#: The bundle sits next to the source as ``<name>.bundle.js``.
+COMPONENTS = {
+    "AddToPicker": "ui/add_to_picker.jsx",
+    "AnswerCard": "ui/answer_card.jsx",
+    "AssetBrowser": "ui/asset_browser.jsx",
+    "GalleryBrowser": "ui/gallery_browser.jsx",
+    "InputRows": "ui/input_rows.jsx",
+    "IssueList": "ui/issue_list.jsx",
+    "StepList": "ui/step_list.jsx",
+    "Tile": "ui/tile.jsx",
+}
 
 
-def source_hash(cls) -> str:
+def source_path(name: str) -> pathlib.Path:
+    """Return the path of the source *name* is compiled from."""
+    return PACKAGE / COMPONENTS[name]
+
+
+def bundle_path(name: str) -> pathlib.Path:
+    """Return the path of *name*'s bundle."""
+    return source_path(name).parent / f"{name}.bundle.js"
+
+
+def source_hash(path: pathlib.Path) -> str:
     """Return the hash of a component's source file, which its bundle records.
 
     Line endings are normalized first, so a checkout that converts them (git on
-    Windows with ``core.autocrlf``) hashes the same as the committed source.
+    Windows with ``core.autocrlf``) hashes the same as the source in git.
     """
-    path = pathlib.Path(sys.modules[cls.__module__].__file__).parent / cls._esm
     return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
 
 
-def compile_component(cls) -> pathlib.Path:
-    """Compile *cls* next to its module and return the bundle's path."""
-    name = cls.__name__
+def header(name: str) -> str:
+    """Return the first line of *name*'s bundle when it is current."""
+    return f"// source {source_hash(source_path(name))}"
+
+
+def stale() -> list[str]:
+    """Return the components whose bundle is missing or was compiled from another source."""
+    names = []
+    for name in COMPONENTS:
+        bundle = bundle_path(name)
+        if not bundle.is_file():
+            names.append(name)
+            continue
+        with bundle.open(encoding="utf-8") as f:
+            if f.readline().rstrip("\n") != header(name):
+                names.append(name)
+    return names
+
+
+def stand_in(name: str):
+    """Return a MaterialUIComponent that renders *name*'s source as the real class does.
+
+    fd's compiled components only add parameters and Python behavior to
+    MaterialUIComponent, none of which reaches the rendered source, so this
+    class compiles to the same bundle without importing panel_flowdash and
+    all of its dependencies.
+    """
+    from panel_material_ui.base import MaterialUIComponent
+
+    source = source_path(name)
+    module = types.ModuleType(f"_panel_flowdash_build.{name}")
+    module.__file__ = str(source.with_suffix(".py"))
+    sys.modules[module.__name__] = module
+    return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
+
+
+def esbuild() -> list[str]:
+    """Return the command that runs esbuild."""
+    if shutil.which("esbuild"):
+        return ["esbuild"]
+    if npx := shutil.which("npx"):
+        return [npx, "--yes", "esbuild"]
+    sys.exit(
+        "Compiling panel-flowdash's components needs esbuild or npx on the PATH. "
+        "Install esbuild, or set PANEL_FLOWDASH_SKIP_COMPILE=1 when the bundles are already there."
+    )
+
+
+def compile_component(name: str) -> pathlib.Path:
+    """Compile *name* next to its source and return the bundle's path."""
+    from panel.io.compile import generate_index
+
+    cls = stand_in(name)
     externals = [
         f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in cls._esm_externals
     ]
+    command = esbuild()
     with tempfile.TemporaryDirectory() as tmp:
         build = pathlib.Path(tmp)
         (build / f"{name}.jsx").write_text(cls._render_esm("compiling"), encoding="utf-8")
@@ -63,7 +126,7 @@ def compile_component(cls) -> pathlib.Path:
         (build / "index.js").write_text(index, encoding="utf-8")
         subprocess.run(
             [
-                "esbuild",
+                *command,
                 "index.js",
                 "--bundle",
                 "--format=esm",
@@ -76,19 +139,20 @@ def compile_component(cls) -> pathlib.Path:
             check=True,
         )
         bundle = (build / f"{name}.bundle.js").read_text(encoding="utf-8")
-    out = pathlib.Path(cls._bundle)
-    out.write_text(f"// source {source_hash(cls)}\n{bundle}", encoding="utf-8")
+    out = bundle_path(name)
+    out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8")
     return out
 
 
-def main():
-    """Compile every component in :data:`COMPONENTS`."""
-    if shutil.which("esbuild") is None:
-        sys.exit("esbuild is not on the PATH")
-    for cls in COMPONENTS:
-        out = compile_component(cls)
+def main(force: bool = False) -> list[pathlib.Path]:
+    """Compile the components whose bundle is stale, or all of them with *force*."""
+    outs = []
+    for name in COMPONENTS if force else stale():
+        out = compile_component(name)
         sys.stdout.write(f"{out}: {out.stat().st_size:,} bytes\n")
+        outs.append(out)
+    return outs
 
 
 if __name__ == "__main__":
-    main()
+    main(force="--force" in sys.argv[1:])
