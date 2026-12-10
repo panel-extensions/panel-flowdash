@@ -138,7 +138,7 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
     assert sidebar["shown"] == sidebar["page"]
     assert sidebar["right"] == ["1px", sidebar["divider"]]
 
-    page.get_by_role("button", name="Report").filter(visible=True).first.click()
+    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
     notice = _surface(page.locator(".fd-report-derived .MuiPaper-root").first)
     assert notice["own"] == notice["info"]
     assert notice["shadow"] == "none"

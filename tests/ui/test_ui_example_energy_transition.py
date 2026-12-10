@@ -90,7 +90,8 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
 
-    page.get_by_role("button", name="Report").first.click()
+    # The toolbar's, not the navigation's "Reports", which it can reach the page after.
+    page.get_by_role("button", name="Report", exact=True).first.click()
 
     expect(page.get_by_text("The state of the energy transition").first).to_be_visible(
         timeout=15000
