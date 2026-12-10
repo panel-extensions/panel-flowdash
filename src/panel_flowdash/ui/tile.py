@@ -750,7 +750,10 @@ def tile_code_loader() -> Viewable:
     from panel_tiles import TileGrid
 
     return TileGrid(
-        objects=[Tile(pn.Spacer(width=0, height=0), title="", label="")],
+        # Not a "flowdash-tile", which is how the page finds the dashboard's tiles.
+        objects=[
+            Tile(pn.Spacer(width=0, height=0), title="", label="", css_classes=["fd-tile-code"])
+        ],
         width=0,
         height=0,
         margin=0,

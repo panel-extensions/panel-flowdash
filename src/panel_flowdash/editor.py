@@ -3859,6 +3859,8 @@ class FlowDash(Viewer):
             )
             for action, callback in actions.items():
                 setattr(tile, action, callback)
+            # Its menu offers what the callbacks do.
+            tile._sync_menu()
             tile.compact = compact
             tile.set_view(view)
         tile.on_inspect = partial(self._on_inspect_clicked, instance_id, tile)
@@ -5109,15 +5111,12 @@ class FlowDash(Viewer):
     def can_show_loading_view(self, model: AssetModel) -> bool:
         """Whether `show_loading_view` shows *model* loading, once in view mode.
 
-        A report, or a dashboard opened on the Report surface, needs saved
-        blocks, as one read from the grid has nothing to show until loaded; a
-        dashboard otherwise needs the workspace, where its grid is.
+        A report needs saved blocks, as one read from the grid has nothing to
+        show until loaded; a dashboard needs the workspace, where its grid is.
         """
-        if model.kind == CHAT_KIND:
-            return False
-        if model.kind == REPORT_KIND or self.surface == "report":
+        if model.kind == REPORT_KIND:
             return bool((model.report or {}).get("blocks"))
-        return self.surface == "workspace"
+        return model.kind != CHAT_KIND and self.surface == "workspace"
 
     @pn.io.hold()
     def show_loading_view(self, model: AssetModel) -> bool:
@@ -5141,7 +5140,7 @@ class FlowDash(Viewer):
         self._register_specs(
             sorted({item.component_id for item in model.items} & set(self._component_entries))
         )
-        if model.kind == REPORT_KIND or self.surface == "report":
+        if model.kind == REPORT_KIND:
             self._show_loading_report(model)
         else:
             self._show_loading_tiles(model)

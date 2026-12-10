@@ -195,16 +195,13 @@ def test_loading_a_report_builds_it_in_place_of_its_saved_blocks():
     editor.dispose()
 
 
-def test_a_dashboard_opened_on_the_report_surface_shows_its_saved_report_loading():
+def test_a_dashboard_opened_on_the_report_surface_shows_no_view_loading():
     editor, doc = _editor(), _SessionDoc()
     with set_curdoc(doc):
         editor.surface = "report"
-        # Without saved blocks its report is read from the grid it does not have yet.
-        assert not editor.show_loading_view(_model())
-        assert editor.show_loading_view(_model(report=REPORT))
-        assert editor.surface == "report"
-        assert editor.report_view._loading
-        assert not editor._loading_tiles
+        assert not editor.can_show_loading_view(_model(report=REPORT))
+        assert not editor.show_loading_view(_model(report=REPORT))
+        assert not editor._loading_tiles and not editor.report_view._loading
     editor.dispose()
 
 
