@@ -58,7 +58,8 @@ project's `__init__.py`, from `people` in the `permissions` section and from
 an optional callback. `admin_groups` names the groups that administer every
 dashboard; `assistant_groups` names who gets the assistant.
 
-See [Project-level configuration](../how-to/manage-permissions.md#project-level-configuration)
+See [Project-level configuration](../how-to/manage-permissions.md#project-level-configuration),
+[Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md)
 and [Permissions and groups](../concepts/permissions.md).
 
 ## 6. Choose a default and restrict what needs it

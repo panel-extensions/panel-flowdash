@@ -15,7 +15,12 @@ FlowDash does not implement sign-in. It uses Panel's: an OAuth provider
 `Identity`, a user name and a set of groups (`panel_flowdash.auth.resolve_identity`):
 
 - With OAuth, the user is the signed-in name and the groups come from the
-  provider's `groups` and `roles` claims (`group_claims` changes which).
+  provider's `groups` and `roles` claims (`group_claims` changes which),
+  optionally fetched from Microsoft Graph on Entra ID group overage
+  (`entra_graph`) or read from a reverse proxy's `group_header` when the
+  socket peer is listed in `trusted_proxies`, and mapped through `group_map`
+  and `unmapped_groups` (see
+  [Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md)).
 - Groups also come from `user_groups` in the project's `__init__.py`, the
   `people` entries of the project file's `permissions` section and an
   optional `resolve_groups` callback.

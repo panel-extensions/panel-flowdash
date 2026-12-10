@@ -19,17 +19,16 @@ without either prefix, as earlier versions wrote, is a local account.
 from __future__ import annotations
 
 import hmac
-import ipaddress
 import json
 import os
 import secrets
-import socket
 import threading
 import typing as t
 
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
 from panel_flowdash.auth import Identity
 
 TOKEN_ENV = "FLOWDASH_ADMIN_TOKEN"
@@ -226,52 +225,6 @@ def _proxied(headers: t.Mapping[str, t.Any]) -> bool:
     )
 
 
-def _real_request(request: t.Any) -> t.Any:
-    """Return the HTTP request behind Bokeh's request proxy.
-
-    The proxy's headers and cookies come from the session token's payload,
-    which the client can write unless sessions are signed; the request is
-    what the server received.
-    """
-    try:
-        from bokeh.server.contexts import _RequestProxy
-    except ImportError:
-        return request
-    return request._request if isinstance(request, _RequestProxy) else request
-
-
-def _header(headers: t.Mapping[str, t.Any], name: str) -> str | None:
-    for key, value in headers.items():
-        if key.lower() == name.lower():
-            return ",".join(value) if isinstance(value, list) else str(value)
-    return None
-
-
-def _ip(text: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
-    try:
-        address = ipaddress.ip_address(text.strip().strip("[]").split("%")[0])
-    except ValueError:
-        return None
-    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
-        return address.ipv4_mapped
-    return address
-
-
-def socket_peer(request: t.Any) -> str | None:
-    """Return the IP address of the socket that sent *request*, or None if it has none.
-
-    It is the TCP peer as Tornado accepted it, which ``--use-xheaders``
-    does not rewrite; a Unix socket has no IP address.
-    """
-    context = getattr(getattr(request, "connection", None), "context", None)
-    if getattr(context, "address_family", None) not in (socket.AF_INET, socket.AF_INET6):
-        return None
-    address = getattr(context, "address", None)
-    if not address:
-        return None
-    return str(address[0])
-
-
 def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str | None:
     """Return the IP address of the client that sent *request*, or None if unknown.
 
@@ -282,18 +235,18 @@ def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str
     makes its visitors local. Headers are read from the request the server
     received, never from the session token.
     """
-    request = _real_request(request)
+    request = real_request(request)
     peer = socket_peer(request)
     if peer is None:
         return None
-    trusted = {ip for ip in (_ip(p) for p in trusted_proxies) if ip is not None}
+    trusted = {ip for ip in (parse_ip(p) for p in trusted_proxies) if ip is not None}
     headers = getattr(request, "headers", None) or {}
-    peer_ip = _ip(peer)
+    peer_ip = parse_ip(peer)
     if peer_ip is None or peer_ip not in trusted:
         if _proxied(headers):
             return None
         return peer
-    hops = [_ip(hop) for hop in (_header(headers, "X-Forwarded-For") or "").split(",")]
+    hops = [parse_ip(hop) for hop in (request_header(headers, "X-Forwarded-For") or "").split(",")]
     if not hops or any(hop is None for hop in hops):
         return None
     for hop in reversed(hops):
@@ -304,7 +257,7 @@ def client_address(request: t.Any, trusted_proxies: t.Iterable[str] = ()) -> str
 
 def is_loopback(address: str | None) -> bool:
     """Whether *address* is a loopback address, e.g. ``127.0.0.1`` or ``::1``."""
-    ip = _ip(address) if address else None
+    ip = parse_ip(address) if address else None
     return ip is not None and ip.is_loopback
 
 

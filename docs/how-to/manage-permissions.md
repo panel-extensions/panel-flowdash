@@ -23,10 +23,14 @@ Every session resolves to a single `Identity` made up of:
   carries the server account's name, so they do not inherit its dashboards
   or `user_groups` entry.
 - **Groups**: the union of group claims read from `pn.state.user_info` (by
-  default the `groups` and `roles` claims), the static `user_groups` entry
+  default the `groups` and `roles` claims, plus optional Microsoft Graph
+  overage lookups and trusted proxy `group_header` values, translated through
+  `group_map` and `unmapped_groups`), the static `user_groups` entry
   for the resolved user, the user's `groups` under `people` in the project
   file's `permissions` section (which admins edit under Admin, Permissions),
-  and an optional dynamic `resolve_groups` callback.
+  and an optional dynamic `resolve_groups` callback. See
+  [Use Your Identity Provider's Groups](identity-provider-groups.md) for Okta,
+  Microsoft Entra ID and SAML setups.
 
 When no signed-in user and no system user can be determined, the identity
 falls back to the `anonymous` user with no groups.
@@ -325,6 +329,10 @@ def resolve_groups(identity):
 | Name | Type | Default | Description |
 |------|------|---------|-------------|
 | `group_claims` | `list[str]` | `["groups", "roles"]` | `user_info` claim keys to read groups from. Values may be lists or comma/space-separated strings. |
+| `group_map` | `dict[str, str \| list[str]]` | `{}` | Maps IdP group values (such as Entra GUIDs or Okta names) to FlowDash group names. |
+| `unmapped_groups` | `"pass" \| "drop"` | `"pass"` | Whether IdP group values absent from `group_map` are kept as-is or dropped. |
+| `entra_graph` | `EntraGraphConfig \| dict` | `None` | Microsoft Graph credentials (`tenant_id`, `client_id`, `client_secret`) for Entra ID >200-group overage lookups. |
+| `group_header` | `str \| None` | `None` | Reverse-proxy groups header (e.g. `X-Forwarded-Groups`), read only from peers in `trusted_proxies`. |
 | `user_groups` | `dict[str, list[str]]` | `{}` | Static user-to-group mapping. |
 | `admin_groups` | `list[str]` | `[]` | Groups that may administer any dashboard. Empty means only owners administer their dashboards. |
 | `default_allow` | `bool` | `True` | Access policy for resources with no rules. Must be a bool (or the string `"true"`/`"false"`). |

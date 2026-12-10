@@ -60,6 +60,13 @@ def known_principals(app: t.Any = None, project: t.Any = None) -> tuple[list[str
             admin_groups = perms.get("admin_groups")
             if isinstance(admin_groups, list):
                 groups |= {str(g) for g in admin_groups if isinstance(g, str) and g.strip()}
+            group_map = perms.get("group_map")
+            if isinstance(group_map, dict):
+                for target in group_map.values():
+                    if isinstance(target, str) and target.strip():
+                        groups.add(target)
+                    elif isinstance(target, list):
+                        groups |= {str(g) for g in target if isinstance(g, str) and g.strip()}
             people = perms.get("people")
             if isinstance(people, dict):
                 for user, info in people.items():

@@ -59,6 +59,8 @@ For the [admin path](../paths/admin.md). Background:
   rights and the audit log
 - [Manage Permissions](manage-permissions.md): sign-in, groups, sharing and
   who may administer a dashboard
+- [Use Your Identity Provider's Groups](identity-provider-groups.md): mapping
+  Okta and Microsoft Entra ID groups, Entra overage lookups and SAML routes
 - [Let Admins Connect Data Sources](connect-sources.md): the Sources section
   of the admin view
 - [Deploy for Many Users](deploy-for-many-users.md): processes, sticky
