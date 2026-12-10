@@ -42,6 +42,8 @@ class TypeStep:
     tracking: str | None = None
 
 
+#: The type scale, keyed by step from ``"text-xs"`` to ``"title-lg"``: size,
+#: line height, weight and MUI variant per step.
 TYPE = MappingProxyType(
     {
         "text-xs": TypeStep("0.6875rem", 16, 500, "overline", uppercase=True, tracking="0.5px"),
