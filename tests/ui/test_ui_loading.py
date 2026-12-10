@@ -7,6 +7,7 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 import pytest
+from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore, register
@@ -80,7 +81,46 @@ class SlowChart(Viewer):
         return SlowPane(pn.bind(lambda unit: f"slow chart in {unit}", self.param.unit))
 
 
-COMPONENTS = {"Test/picker": Picker, "Test/slow": SlowChart}
+#: How long after its chart a captioned chart's caption arrives.
+CAPTION_DELAY = 1000
+
+
+@register(
+    page=False,
+    component=True,
+    title="Captioned chart",
+    default_size={"width": 480, "height": 320},
+)
+class CaptionedChart(Viewer):
+    """A Vega chart sized by its tile, below a caption of a few lines that arrives after it is drawn."""
+
+    def __panel__(self):
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "data": {"values": [{"plant": p, "output": i + 1} for i, p in enumerate("ABCDEF")]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "output", "type": "quantitative"},
+                "y": {"field": "plant", "type": "nominal"},
+                "color": {"field": "plant", "type": "nominal", "legend": {"orient": "bottom"}},
+            },
+            "width": "container",
+            "height": "container",
+        }
+        caption = pmui.Typography("", variant="caption", margin=0)
+
+        def fill():
+            caption.object = " ".join(["Output in kW."] * 30)
+
+        pn.state.add_periodic_callback(fill, period=CAPTION_DELAY, count=1)
+        return pn.Column(
+            caption,
+            pn.pane.Vega(spec, sizing_mode="stretch_both", min_height=80),
+            sizing_mode="stretch_both",
+        )
+
+
+COMPONENTS = {"Test/picker": Picker, "Test/slow": SlowChart, "Test/captioned": CaptionedChart}
 
 
 def _store(report=False):
@@ -246,3 +286,55 @@ def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, r
     assert all(frame["bar"] for frame in frames[first:])
     # Laid out with the page, its actions stay where they are once the dashboard has loaded.
     assert len({tuple(frame["bar"]) for frame in frames[settled:]}) == 1
+
+
+# The box of each chart drawn in a tile and of the tile it is in.
+CHART_BOXES = """
+() => {
+  const deep = (root, selector, out = []) => {
+    out.push(...root.querySelectorAll(selector));
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) { deep(el.shadowRoot, selector, out); }
+    }
+    return out;
+  };
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  return deep(document, ".flowdash-tile").flatMap((tile) =>
+    deep(tile.shadowRoot || tile, ".vega-embed > svg, .vega-embed > canvas").map((chart) => [box(chart), box(tile)])
+  );
+}
+"""
+
+
+def test_a_chart_fits_its_tile_once_the_dashboard_has_loaded(page):
+    """A chart sized by its tile is drawn again once a caption arriving above it has shrunk its box.
+
+    Bokeh can miss the change of the chart's box: its column updates the boxes
+    of its children before their own resize observers run.
+    """
+    RENDER.set()
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Charts")
+    model.items = [
+        AssetItem(instance_id=f"chart{i}", component_id="Test/captioned", x=0, y=200 * i)
+        for i in range(2)
+    ]
+    store.save_asset(model)
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(COMPONENTS), store=store, notifications=False
+        )
+
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
+    expect(page.get_by_text("Output in kW.").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    def fits():
+        charts = page.evaluate(CHART_BOXES)
+        return len(charts) == 2 and all(
+            chart[2] <= tile[2] + 1 and chart[3] <= tile[3] + 1 for chart, tile in charts
+        )
+
+    wait_until(fits, page, timeout=10000)

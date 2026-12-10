@@ -145,6 +145,7 @@ from panel_flowdash.ui.lineage import (
 )
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
+from panel_flowdash.ui.settled_resize import SettledResize
 from panel_flowdash.ui.shell import (
     DASHBOARD_EDIT_HEADER_SX,
     DASHBOARD_HEADER_SX,
@@ -1301,6 +1302,8 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
+        self._settled_resize = SettledResize(width=0, height=0, margin=0)
+        self._page_dialogs.append(self._settled_resize)
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
@@ -3266,6 +3269,8 @@ class FlowDashApp(Viewer):
     def _leave_dashboard(self):
         """Forget the current dashboard, leaving edit mode, for a route that shows none."""
         self._current_dashboard = None
+        # Nor one still loading, which would keep its bar in the top bar.
+        self._drop_loading_view()
         # A template's new dashboard left before it loaded opens later as any other.
         self._fresh_dashboard = None
         # Editor actions such as the command palette's "Add to this dashboard"
@@ -3315,15 +3320,20 @@ class FlowDashApp(Viewer):
             self._identity, asset_id, default_allow=self._default_allow()
         )
         if dashboard is not None:
-            await self._show_asset_loading(dashboard, edit=edit)
-            # Only the components this dashboard places, imported off the event
-            # loop. The editor palette needs no imports (it is built from the
-            # scanned metadata) and `add_component` imports on demand, so even
-            # edit mode does not pay for the whole catalog.
-            placed = {item.component_id for item in dashboard.items}
-            await self._ensure_components_loaded(
-                placed | (self._preset_component_ids() if edit else set())
-            )
+            try:
+                await self._show_asset_loading(dashboard, edit=edit)
+                # Only the components this dashboard places, imported off the event
+                # loop. The editor palette needs no imports (it is built from the
+                # scanned metadata) and `add_component` imports on demand, so even
+                # edit mode does not pay for the whole catalog.
+                placed = {item.component_id for item in dashboard.items}
+                await self._ensure_components_loaded(
+                    placed | (self._preset_component_ids() if edit else set())
+                )
+            except asyncio.CancelledError:
+                # A navigation that moved on cancels this one.
+                self._drop_loading_view(asset_id)
+                raise
         if not self._is_current_navigation(generation):
             self._drop_loading_view(asset_id)
             return
@@ -3367,10 +3377,14 @@ class FlowDashApp(Viewer):
         # The write goes out before loading the dashboard takes the event loop.
         await _written()
 
-    def _drop_loading_view(self, asset_id: str):
-        """Drop the view `_show_loading_view` shows for *asset_id*, with its comments and its place in the top bar."""
+    def _drop_loading_view(self, asset_id: str | None = None):
+        """Drop the view `_show_loading_view` shows for *asset_id*, or any asset, with its comments and its place in the top bar."""
         if not self._editor.drop_loading_view(asset_id):
             return
+        # The rights `_show_loading_view` set are those of the dashboard the editor holds again.
+        current = self._current_dashboard
+        can_edit = current is not None and self._dashboard_rights(current)[1]
+        self._editor.read_only = current is not None and not can_edit
         self._sync_comments()
         if self._shell is not None:
             self._shell.refresh()
@@ -3378,7 +3392,7 @@ class FlowDashApp(Viewer):
     def _show_asset_skeleton(self, model: AssetModel):
         """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
         # A view an earlier navigation showed loading is not loaded now.
-        self._editor.drop_loading_view()
+        self._drop_loading_view()
         skeleton = asset_skeleton(model)
         if self._editor_on_page():
             # In place of the open dashboard, so the editor around it is not rendered again.
@@ -3497,6 +3511,8 @@ class FlowDashApp(Viewer):
             *self._page_dialogs,
             self._overlay,
         ]
+        # Charts that drew before the boxes around them settled are drawn again at their size.
+        self._settled_resize.resize_when_settled(["flowdash-tile", "flowdash-report"])
         self._note_opened(asset_id)
         self._ask_pending_question(asset_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None

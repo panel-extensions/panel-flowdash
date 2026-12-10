@@ -864,12 +864,8 @@ class AppShell:
         """Whether the dashboard route shows a standalone report, which lives under Reports."""
         return self._on_kind(REPORT_KIND)
 
-    def _shown_asset(self):
-        """Return the asset the editor shows, one loading in view mode before it has loaded, see `FlowDash.shown_asset`."""
-        return self._app._editor.shown_asset
-
     def _on_kind(self, kind: str) -> bool:
-        current = self._shown_asset()
+        current = self._app._editor.shown_asset
         return (
             current is not None
             and current.kind == kind
@@ -877,7 +873,7 @@ class AppShell:
         )
 
     def _dashboard_title(self) -> str:
-        current = self._shown_asset()
+        current = self._app._editor.shown_asset
         prefix = app_module.ASSET_ROUTE_PREFIX
         on_route = not self._path.startswith(prefix) or (
             current is not None and self._path[len(prefix) :] == current.asset_id
@@ -894,7 +890,7 @@ class AppShell:
         chat = self._on_chat()
         # New buttons for the same trail would be laid out again, e.g. once a dashboard shown loading has loaded.
         shown = (tuple(crumbs), dashboard, beside_actions, chat)
-        rebuild = shown != self._shown_crumbs or not self.breadcrumb.objects
+        rebuild = shown != self._shown_crumbs
         parts: list = []
         for i, crumb in enumerate(crumbs):
             last = i == len(crumbs) - 1
@@ -951,7 +947,7 @@ class AppShell:
         self._render_dashboard_slots()
 
     def _showing_dashboard(self) -> bool:
-        current = self._shown_asset()
+        current = self._app._editor.shown_asset
         prefix = app_module.ASSET_ROUTE_PREFIX
         if current is None:
             return False

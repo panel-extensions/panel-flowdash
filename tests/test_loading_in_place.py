@@ -1,5 +1,6 @@
 """A dashboard or report shows its outputs loading in the page it opens in, which loading then fills."""
 
+import asyncio
 from dataclasses import replace
 from unittest.mock import MagicMock
 
@@ -10,7 +11,7 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import register
+from panel_flowdash import app as app_module, register
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
     CHAT_KIND,
@@ -421,11 +422,7 @@ def location():
 
 
 def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location):
-    store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, "Plant")
-    model.items = [AssetItem(iid, cid) for iid, cid in ITEMS]
-    store.save_asset(model)
-    app = FlowDashApp(registry=normalize_components(COMPONENTS), store=store, notifications=False)
+    app, model = _plant_app()
     shell, bar = app._shell, app._editor._dashboard_bar
     with set_curdoc(_SessionDoc()):
         location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
@@ -437,5 +434,61 @@ def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location
         assert bar.edit_button in bar.actions
         assert app._comments_badge.visible
         app._drop_loading_view(model.asset_id)
+        assert list(shell.dashboard_actions) == []
+        assert not app._comments_badge.visible
+
+
+def _plant_app():
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(iid, cid) for iid, cid in ITEMS]
+    store.save_asset(model)
+    app = FlowDashApp(registry=normalize_components(COMPONENTS), store=store, notifications=False)
+    return app, model
+
+
+def test_leaving_for_a_page_without_a_dashboard_drops_the_one_loading(location):
+    app, model = _plant_app()
+    shell = app._shell
+    with set_curdoc(_SessionDoc()):
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert app._show_loading_view(model)
+        location.pathname = "/"
+        app._leave_dashboard()
+        shell.refresh()
+        assert app._editor.shown_asset is None
+        assert list(shell.dashboard_actions) == []
+        assert not app._comments_badge.visible
+        assert shell._dashboard_title() != "Plant"
+
+
+async def test_a_navigation_cancelling_a_dashboard_load_drops_the_one_loading(
+    location, monkeypatch
+):
+    app, model = _plant_app()
+    shell = app._shell
+    importing = asyncio.Event()
+
+    async def written():
+        pass
+
+    async def ensure_components_loaded(component_ids=None):
+        importing.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(app_module, "_written", written)
+    monkeypatch.setattr(app, "_ensure_components_loaded", ensure_components_loaded)
+    with set_curdoc(_SessionDoc()):
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        loading = asyncio.create_task(
+            app._run_navigation_task(app._load_dashboard(model.asset_id))
+        )
+        await importing.wait()
+        assert app._editor.shown_asset.asset_id == model.asset_id
+        assert list(shell.dashboard_actions) == [app._editor._dashboard_bar.actions]
+        location.pathname = "/"
+        app._begin_navigation()
+        assert await loading is None
+        assert app._editor.shown_asset is None
         assert list(shell.dashboard_actions) == []
         assert not app._comments_badge.visible

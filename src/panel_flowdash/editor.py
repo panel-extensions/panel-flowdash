@@ -4990,7 +4990,8 @@ class FlowDash(Viewer):
         return self.dashboard is not None and self.dashboard.kind == CHAT_KIND
 
     @param.depends("dashboard", watch=True)
-    def _hide_bar_on_chat(self):
+    def _sync_bar_visible(self):
+        """Show the dashboard bar unless full screen or a chat, which has its own bar, is on screen."""
         shown = self.shown_asset
         chat = shown is not None and shown.kind == CHAT_KIND
         self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not chat
@@ -5169,7 +5170,7 @@ class FlowDash(Viewer):
         self._loading_asset = model
         self._loading_settings_shown = self._stored_settings(model.settings, quiet=True)
         # The bar shows the asset loading, so it is on screen with its outputs' placeholders.
-        self._hide_bar_on_chat()
+        self._sync_bar_visible()
         self._dashboard_bar.sync()
         return True
 
@@ -5185,7 +5186,7 @@ class FlowDash(Viewer):
             return False
         self._loading_asset = self._loading_settings_shown = None
         self._drop_loading_tiles()
-        self._hide_bar_on_chat()
+        self._sync_bar_visible()
         self._dashboard_bar.sync()
         view = self._report_view
         if view is not None and view._loading:
@@ -5398,7 +5399,7 @@ class FlowDash(Viewer):
             return
         presenting = self.fullscreen
         self._fullscreen.param.update(active=presenting, disabled=self.editable)
-        self._dashboard_bar.visible = self.toolbar and not presenting and not self.is_chat
+        self._sync_bar_visible()
 
     def _mark_rearranged(self, label: str = "Changed the tile layout", op: str = "layout"):
         if self.editable:
@@ -6034,7 +6035,7 @@ class FlowDash(Viewer):
         split = self.editable and self.mode == "split"
         showing_grid = split or self.mode == "dashboard" or not self.editable
         showing_canvas = split or not showing_grid
-        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not self.is_chat
+        self._sync_bar_visible()
         self._dashboard_bar.sync()
         # The sidecar is one panel in every tab that edits: Dataflow, Split and Layout.
         self._inspector.visible = showing_canvas or (interactive and showing_grid)
