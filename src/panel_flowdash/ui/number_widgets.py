@@ -13,6 +13,7 @@ literal did, so existing dashboards load unchanged.
 
 from __future__ import annotations
 
+import itertools
 import math
 import re
 import typing as t
@@ -28,6 +29,7 @@ THRESHOLDS_WIDGET = "thresholds"
 
 _EXAMPLE = 1234.5678
 _FRACTION = 0.1234
+_ALIGNS = ("<", ">", "=", "^")
 
 #: The formats offered by name, with the spec each stands for.
 FORMAT_PRESETS = {
@@ -83,14 +85,24 @@ def format_problem(spec: t.Any) -> str | None:
         return "A number format is text, e.g. ',.2f' or '.1%'."
     if _formats(spec):
         return None
-    # A currency symbol, as in d3's "$,.0f", is text the format cannot hold.
-    plain = "".join(c for c in spec if unicodedata.category(c) != "Sc")
-    if plain != spec:
-        hint = "put the currency symbol in the prefix"
-        if plain.strip() and _formats(plain):
-            hint += f" and use {plain!r} as the format"
+    # A currency symbol before or after the format, as in d3's "$,.0f", is text the format
+    # cannot hold; one followed by an align character is a fill and the problem lies elsewhere.
+    core = spec.strip()
+    head = "".join(itertools.takewhile(_is_currency, core))
+    tail = "".join(itertools.takewhile(_is_currency, reversed(core)))
+    if core[len(head) : len(head) + 1] in _ALIGNS:
+        head = ""
+    if head or tail:
+        rest = core[len(head) : len(core) - len(tail)].strip()
+        hint = f"put the currency symbol in the {'prefix' if head else 'suffix'}"
+        if rest and _formats(rest):
+            hint += f" and use {rest!r} as the format"
         return f"{spec!r} is not a number format; {hint}."
     return f"{spec!r} is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+
+
+def _is_currency(char: str) -> bool:
+    return unicodedata.category(char) == "Sc"
 
 
 def _formats(spec: str) -> bool:

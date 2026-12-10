@@ -45,7 +45,7 @@ class TestFormat:
             == "'.3q' is not a number format; try e.g. ',.2f', '.1%' or ',d'."
         )
 
-    def test_a_currency_symbol_points_at_the_prefix(self):
+    def test_a_currency_symbol_points_at_the_prefix_or_suffix(self):
         assert format_problem("$,.0f") == (
             "'$,.0f' is not a number format; put the currency symbol in the prefix "
             "and use ',.0f' as the format."
@@ -61,6 +61,21 @@ class TestFormat:
             "'$q' is not a number format; put the currency symbol in the prefix."
         )
         assert format_problem("$>10,.0f") is None, "'$' as a fill character is a valid spec"
+        assert format_problem(",.2f €") == (
+            "',.2f €' is not a number format; put the currency symbol in the suffix "
+            "and use ',.2f' as the format."
+        )
+        assert format_problem(",.0f$") == (
+            "',.0f$' is not a number format; put the currency symbol in the suffix "
+            "and use ',.0f' as the format."
+        )
+        assert format_problem("$ ,.0f") == (
+            "'$ ,.0f' is not a number format; put the currency symbol in the prefix "
+            "and use ',.0f' as the format."
+        ), "the space is dropped, not kept as the sign option"
+        assert format_problem("$>10,.0q") == (
+            "'$>10,.0q' is not a number format; try e.g. ',.2f', '.1%' or ',d'."
+        ), "a fill character is no currency symbol"
 
     def test_the_kpi_says_it_cannot_apply_its_format(self):
         kpi = KPI(format="$,.0f", value=1234.5)
@@ -75,6 +90,13 @@ class TestFormat:
         assert "fd-kpi-problem" not in kpi._pane.object
         assert '<div class="fd-kpi-value">$1,234</div>' in kpi._pane.object
         assert "fd-kpi-problem" not in KPI(value=1.0)._pane.object
+
+    def test_a_report_export_says_it_cannot_apply_its_format(self):
+        problem = format_problem("$,.0f")
+        block = KPI(format="$,.0f", value=1234.5, caption="Q3").__export__(None)
+        assert (block.value, block.detail) == ("1,234.50", f"Q3 {problem}")
+        assert KPI(format="$,.0f").__export__(None).detail == problem
+        assert KPI(format=",.0f", value=1234.5).__export__(None).detail == ""
 
     def test_a_stored_spec_it_cannot_apply_opens_as_custom_with_its_problem(self):
         field, _ = _widgets(KPI(format="$,.0f"))
