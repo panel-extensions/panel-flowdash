@@ -239,14 +239,7 @@ def _output_label(port: t.Any) -> str:
 
 
 class ViewFrame(JSComponent):
-    """Holds a node's own view and tells it the size it gets.
-
-    Panel 1.11's Vega pane observes its container, but misses one that
-    narrows after a layout pass already updated its box, e.g. when the code
-    panel's split is dragged. So the frame still dispatches a window resize
-    whenever its own size changes; drop that once
-    ``test_the_chart_follows_its_container_without_window_resizes`` passes.
-    """
+    """Holds a node's own view inside the code panel's padding."""
 
     object = Child()
 
