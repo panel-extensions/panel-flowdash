@@ -218,10 +218,10 @@ path = "hatch_build.py"
 
 # The compiled component bundles are not in git, so they are named here to be packaged.
 [tool.hatch.build.targets.wheel]
-artifacts = ["src/panel_flowdash/**/*.bundle.js"]
+artifacts = ["src/panel_flowdash/dist/**"]
 
 [tool.hatch.build.targets.sdist]
-artifacts = ["src/panel_flowdash/**/*.bundle.js"]
+artifacts = ["src/panel_flowdash/dist/**"]
 
 [tool.hatch.version]
 source = "vcs"

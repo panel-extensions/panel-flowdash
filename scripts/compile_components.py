@@ -29,11 +29,15 @@ import types
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "panel_flowdash"
 
+#: The package's ``dist`` directory, which Panel serves as the ``panel-flowdash``
+#: extension; ``panel_flowdash.ui.compiled.DIST_PATH`` names the same directory.
+DIST = "dist"
+
 #: The esbuild npx runs when esbuild is not on the PATH; pixi.toml pins the same version.
 ESBUILD_VERSION = "0.28.1"
 
 #: Each compiled component's class name and its source, relative to the package.
-#: The bundle sits next to the source as ``<name>.bundle.js``.
+#: Its bundle is ``dist/<name>.bundle.js``.
 COMPONENTS = {
     "AddToPicker": "ui/add_to_picker.jsx",
     "AnswerCard": "ui/answer_card.jsx",
@@ -53,7 +57,7 @@ def source_path(name: str) -> pathlib.Path:
 
 def bundle_path(name: str) -> pathlib.Path:
     """Return the path of *name*'s bundle."""
-    return source_path(name).parent / f"{name}.bundle.js"
+    return PACKAGE / DIST / f"{name}.bundle.js"
 
 
 def externals() -> list[str]:
@@ -131,7 +135,7 @@ def esbuild() -> list[str]:
 
 
 def compile_component(name: str) -> pathlib.Path:
-    """Compile *name* next to its source and return the bundle's path."""
+    """Compile *name* into ``dist`` and return the bundle's path."""
     from panel.io.compile import generate_index
 
     cls = stand_in(name)
@@ -160,6 +164,7 @@ def compile_component(name: str) -> pathlib.Path:
         )
         bundle = (build / f"{name}.bundle.js").read_text(encoding="utf-8")
     out = bundle_path(name)
+    out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8")
     return out
 

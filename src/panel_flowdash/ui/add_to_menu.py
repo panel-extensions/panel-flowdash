@@ -7,7 +7,6 @@ Python hears only the pick.
 
 from __future__ import annotations
 
-import pathlib
 import typing as t
 from dataclasses import dataclass
 
@@ -16,9 +15,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import REPORT_KIND
-from panel_flowdash.ui.compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
+from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 
 # Recent dashboards and recent reports listed each until a search lists them all.
 RECENT_SHOWN = 3
@@ -67,7 +64,7 @@ class AddToPicker(CompiledComponent):
         default=RECENT_SHOWN, doc="How many items of a group other than New show until a search."
     )
 
-    _bundle = _HERE / "AddToPicker.bundle.js"
+    _bundle = DIST_PATH / "AddToPicker.bundle.js"
 
     _esm = "add_to_picker.jsx"
 

@@ -27,6 +27,7 @@ def package(tmp_path, monkeypatch):
         target = tmp_path / source
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes((compiler.PACKAGE / source).read_bytes())
+    (tmp_path / compiler.DIST).mkdir()
     monkeypatch.setattr(compiler, "PACKAGE", tmp_path)
     return tmp_path
 

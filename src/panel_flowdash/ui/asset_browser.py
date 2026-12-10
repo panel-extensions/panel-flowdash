@@ -8,17 +8,13 @@ menu item or pick an item of New.
 
 from __future__ import annotations
 
-import pathlib
 import typing as t
 from collections.abc import Callable
 
 import param
 
 from .chips import chip_sx
-from .compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
-
+from .compiled import DIST_PATH, CompiledComponent
 
 # Every kind chip has the check and only the selected one shows it; the
 # others pad their label by the check's room (8 + 18 - 2 px) plus the 12 px
@@ -91,7 +87,7 @@ class AssetBrowser(CompiledComponent):
 
     thumb_height = param.Integer(default=148, doc="The height of a card's thumbnail in pixels.")
 
-    _bundle = _HERE / "AssetBrowser.bundle.js"
+    _bundle = DIST_PATH / "AssetBrowser.bundle.js"
 
     _esm = "asset_browser.jsx"
 
