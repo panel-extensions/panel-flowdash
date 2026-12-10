@@ -776,7 +776,7 @@ class MCPSettings(Viewer):
                     card_items.append(
                         toolbar(
                             *oauth_buttons,
-                            margin=(10, 0, 0, 0),
+                            margin=m(4, 0, 0, 0),
                             styles={"flex-wrap": "wrap", "gap": "8px"},
                             css_classes=["flowdash-mcp-oauth-actions"],
                         )

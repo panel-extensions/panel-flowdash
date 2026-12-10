@@ -237,7 +237,7 @@ def _render_error_page(
         "<!DOCTYPE html><html><head><meta charset='utf-8'>"
         f"<title>{safe_title}</title>"
         "<style>body{font-family:system-ui,-apple-system,sans-serif;max-width:560px;"
-        "margin:64px auto;padding:0 20px;color:#1f2937;line-height:1.5}"
+        "margin:48px auto;padding:0 24px;color:#1f2937;line-height:1.5}"
         "h1{font-size:1.25rem;margin-bottom:8px}p{color:#4b5563}"
         "a{color:#0072B5;text-decoration:none;font-weight:500}</style></head>"
         f"<body><h1>{safe_title}</h1><p>{safe_detail}</p>"
