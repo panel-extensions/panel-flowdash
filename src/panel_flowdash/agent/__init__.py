@@ -10,6 +10,7 @@ FlowDash always installs. The agent itself (`create_agent`, `FlowDashDeps`,
 
 from typing import TYPE_CHECKING
 
+from panel_flowdash.agent.extensions import AgentTools
 from panel_flowdash.agent.models import parse_models
 from panel_flowdash.agent.ops import (
     DashboardOps,
@@ -112,6 +113,7 @@ __all__ = [
     "SCHEMA_ID",
     "TOOLS",
     "TOOL_LABELS",
+    "AgentTools",
     "ChatNotice",
     "DashboardOps",
     "DashboardYAMLError",

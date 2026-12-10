@@ -1654,6 +1654,8 @@ class ExploreFeed(Viewer):
 
     def _answer_note(self, exploration, run_id: str, node: str) -> dict[str, t.Any]:
         parts = []
+        if (linked := self._linked_note(exploration, run_id, node)) is not None:
+            parts.append(linked)
         for name, how in exploration.changed_since(run_id, node):
             if how == "changed":
                 parts.append(
@@ -1665,6 +1667,24 @@ class ExploreFeed(Viewer):
                     "dashboard; this shows its last output."
                 )
         return {"object": " ".join(parts), "visible": bool(parts)}
+
+    def _linked_note(self, exploration, run_id: str, node: str) -> str | None:
+        """Say how the answer *node* is linked to the other answers of its run, if it is."""
+        others = [n for n in exploration.linked(run_id, node) if n != node]
+        if not others:
+            return None
+        names = self._names(exploration.editor)
+
+        def quoted(nodes):
+            return ", ".join(f"'{names.get(n, n)}'" for n in nodes)
+
+        updates = [n for n in others if node in exploration.upstream(n)]
+        if updates:
+            return f"Feeds {quoted(updates)}."
+        follows = [n for n in others if n in exploration.upstream(node)]
+        if follows:
+            return f"Built on {quoted(follows)}."
+        return None
 
     def _render_history(self, turn_ids: list[str], nodes: list[str]) -> Viewable:
         """Render the dashboard's turns from outside Explore, collapsed until shown."""

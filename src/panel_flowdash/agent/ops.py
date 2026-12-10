@@ -73,6 +73,7 @@ from panel_flowdash.report import (
 from panel_flowdash.turns import _agent_source
 from panel_flowdash.ui import tile_layout
 
+from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
 from .schema import component_schema
 from .validation import Issue, _check_value, _suggest, validate_dashboard
@@ -1498,6 +1499,14 @@ class DashboardOps:
                 "get_dashboard's output and keep its first line, '# revision: ...'."
             )
         self._check_current(revision, self._dashboard_id())
+        if (tool := running_tool()) is not None:
+            from .tools import _changes_sensitive
+
+            if _changes_sensitive(text, self, tool.sensitive):
+                raise OperationError(
+                    f"{tool.tool} may not add, remove or change a sensitive node by replacing "
+                    "the dashboard: that needs the person's approval."
+                )
         raw = self._parse(text)
         doc = without_provenance(raw, self._turns())
         self._refuse_invalid(doc)
@@ -1705,6 +1714,9 @@ class DashboardOps:
         refusal = self.editor._placement_refusal(component_id)
         if refusal is not None:
             raise OperationError(f"'{specs[component_id].title}' can't be added: {refusal}.")
+        refusal = placement_refusal(component_id, self.editor._resolve_component_id)
+        if refusal is not None:
+            raise OperationError(f"{refusal}.")
         spec = specs[component_id]
         return spec, self._check_config(spec, config or {})
 

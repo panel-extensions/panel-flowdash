@@ -397,6 +397,47 @@ class Exploration:
             if iid not in fed and self.editor._node_role(items[iid]["component_id"]) != "source"
         ]
 
+    def answer_nodes(self, run: str) -> list[str]:
+        """Return the nodes run *run* answers with, in the order they were placed.
+
+        They are its leaves, and the views and widgets it made that feed
+        another of its nodes, e.g. a map whose selection a query of the run
+        reads: the person works the map to change the answer, so it shows too.
+        """
+        made = self.made_by(run)
+        leaves = set(self.leaves(run))
+        fed = {e["source"] for e in self.editor.graph.edges if e["target"] in made}
+        items = self._items()
+        return [
+            iid
+            for iid in made
+            if iid in leaves
+            or (
+                iid in fed
+                and self.editor._node_role(items[iid]["component_id"]) in ("view", "widget")
+            )
+        ]
+
+    def linked(self, run: str, instance_id: str) -> list[str]:
+        """Return the answers of run *run* linked with *instance_id*, itself included.
+
+        Two answers are linked when one is built on the other, e.g. a summary
+        of what is selected on a map; answers that only read the same data
+        are not. Linked answers form a group, in the order the run placed them.
+        """
+        answers = self.answer_nodes(run)
+        if instance_id not in answers:
+            return [instance_id]
+        builds_on = {iid: set(self.upstream(iid)) & set(answers) for iid in answers}
+        group, queue = {instance_id}, [instance_id]
+        while queue:
+            node = queue.pop()
+            for other in answers:
+                if other not in group and (other in builds_on[node] or node in builds_on[other]):
+                    group.add(other)
+                    queue.append(other)
+        return [iid for iid in answers if iid in group]
+
     def upstream(self, instance_id: str) -> list[str]:
         """Return the nodes *instance_id* is built from, nearest first, stopping at live mirrors."""
         edges = self.editor.graph.edges
@@ -642,7 +683,7 @@ class ExplorationOps(DashboardOps):
         names = node_names(exploration.editor._tile_items)
         items = exploration._items()
         answers = self._answers.setdefault(exploration.asset_id, {})
-        for node in exploration.leaves(run):
+        for node in exploration.answer_nodes(run):
             answers.setdefault(
                 (run, node),
                 Answer(run, node, names.get(node, node), items[node]["component_id"], question),
@@ -1028,10 +1069,12 @@ class ExplorationOps(DashboardOps):
             if editor.dashboard is None or editor.dashboard.asset_id != current.asset_id:
                 raise OperationError("Another dashboard was opened; nothing was added.")
             names = target._names()
-            plan = self._plan(exploration, node)
-            leaf = plan.on_dashboard.get(node)
-            if not plan.create and leaf is not None and _placed(editor, leaf):
+            group = exploration.linked(run, node)
+            plan = self._plan(exploration, group)
+            shown = [plan.on_dashboard.get(iid) for iid in group]
+            if not plan.create and all(s is not None and _placed(editor, s) for s in shown):
                 # The dashboard shows this answer already: nothing to add, and nothing to undo.
+                leaf = plan.on_dashboard[node]
                 answer.added, answer.already = names[leaf], True
                 return names[leaf]
             await self._check(exploration, plan)
@@ -1047,7 +1090,7 @@ class ExplorationOps(DashboardOps):
                 try:
                     # The tile grid too is rebuilt once, as the writes end, within the turn.
                     with agent_edits(run, question), editor._holding_tile_grid():
-                        name = self._write(exploration, plan, node, asset_id)
+                        name = self._write(exploration, plan, node, asset_id, shown=group)
                 except BaseException:
                     if _open_id(editor) == asset_id:
                         # Its nodes were taken back, so the turn and the version would record nothing.
@@ -1058,22 +1101,31 @@ class ExplorationOps(DashboardOps):
         finally:
             if edit_lock is not None:
                 edit_lock.release(token)
-        answer.added, answer.already = name, False
+        names = target._names()
+        for iid in group:
+            linked = answer if iid == node else self.answer(asset_id, run, iid)
+            if linked is not None and plan.on_dashboard.get(iid) in names:
+                linked.added, linked.already = names[plan.on_dashboard[iid]], False
         return name
 
     def _plan(
-        self, exploration: Exploration, node: str, target: DashboardOps | None = None
+        self,
+        exploration: Exploration,
+        node: str | t.Sequence[str],
+        target: DashboardOps | None = None,
     ) -> _Plan:
         """Work out which nodes of an answer the dashboard has, and which to add under which names.
 
-        *target* is the operations on the dashboard to add to, by default the
-        open one. Another dashboard has none of the mirrored nodes, so they
-        are copied too.
+        *node* is the answer's node, or the nodes of linked answers added
+        together. *target* is the operations on the dashboard to add to, by
+        default the open one. Another dashboard has none of the mirrored
+        nodes, so they are copied too.
         """
         target = target or self.dashboard
         source = exploration.editor
         names = node_names(source._tile_items)
-        closure = [node, *exploration.upstream(node)]
+        shown = [node] if isinstance(node, str) else list(node)
+        closure = list(dict.fromkeys(iid for n in shown for iid in (n, *exploration.upstream(n))))
         live = (
             {
                 iid: exploration.mirrors[iid].source
@@ -1145,8 +1197,12 @@ class ExplorationOps(DashboardOps):
         node: str,
         asset_id: str,
         target: DashboardOps | None = None,
+        shown: t.Sequence[str] = (),
     ) -> str:
         """Add the nodes *plan* creates and show the answer's tile, or remove them all on failure.
+
+        *shown* are the linked answers added with *node*, whose tiles show
+        too, in that order; *node*'s name on the dashboard is returned.
 
         The config checks ran before (see :meth:`_check`), so the writes skip
         them and run without yielding to the event loop: the person cannot
@@ -1188,10 +1244,12 @@ class ExplorationOps(DashboardOps):
                     target._set_inputs(added, copy.deepcopy(literals))
             pinned()
             name = target._names()[plan.on_dashboard[node]]
-            if target.editor.is_report:
-                target.editor.show_in_report(plan.on_dashboard[node], label=f"Added {name}")
-            else:
-                target.place_tile(name, visible=True)
+            for iid in shown or (node,):
+                tile = target._names()[plan.on_dashboard[iid]]
+                if target.editor.is_report:
+                    target.editor.show_in_report(plan.on_dashboard[iid], label=f"Added {tile}")
+                else:
+                    target.place_tile(tile, visible=True)
         except BaseException:
             if _open_id(target.editor) == asset_id:
                 for added in reversed(written):
@@ -1430,9 +1488,13 @@ class ExplorationOps(DashboardOps):
                 raise PermissionError(f"You may no longer change {saved.title}.")
             before.revision = current.revision
             store.save_asset(before)
-        answer = self.answer(chat.asset_id, run, node)
-        if answer is not None:
-            answer.added_to, answer.added_to_title, answer.added_to_kind = previous
+        exploration = self._explorations.get(chat.asset_id)
+        live = exploration is not None and node in exploration._items()
+        group = exploration.linked(run, node) if live else [node]
+        for iid in group:
+            answer = self.answer(chat.asset_id, run, iid)
+            if answer is not None:
+                answer.added_to, answer.added_to_title, answer.added_to_kind = previous
         if chat.kind != CHAT_KIND:
             return
         editor = self.dashboard.editor
@@ -1443,12 +1505,13 @@ class ExplorationOps(DashboardOps):
                 (stored.settings if stored is not None else chat.settings).get(ADDED_SETTING) or {}
             ).items()
         }
-        if previous[0] is None:
-            added.get(run, {}).pop(node, None)
-            if not added.get(run, True):
-                added.pop(run)
-        else:
-            added.setdefault(run, {})[node] = previous[0]
+        for iid in group:
+            if previous[0] is None:
+                added.get(run, {}).pop(iid, None)
+            else:
+                added.setdefault(run, {})[iid] = previous[0]
+        if not added.get(run, True):
+            added.pop(run)
         note_on_chat(editor, ADDED_SETTING, added)
 
     async def make_dashboard(
@@ -1537,14 +1600,23 @@ class ExplorationOps(DashboardOps):
             await scratch.load_model_async(model)
             target = DashboardOps(scratch)
             names = []
+            # A linked answer is added with the first of its group, so each group is added once.
+            written: dict[tuple[str, str], str] = {}
             for answer in answers:
-                plan = self._plan(exploration, answer.node, target)
+                if (answer.run, answer.node) in written:
+                    names.append(target._names()[written[answer.run, answer.node]])
+                    continue
+                group = exploration.linked(answer.run, answer.node)
+                plan = self._plan(exploration, group, target)
                 await self._check(exploration, plan)
                 with agent_edits(answer.run, answer.question):
                     names.append(
-                        self._write(exploration, plan, answer.node, model.asset_id, target)
+                        self._write(
+                            exploration, plan, answer.node, model.asset_id, target, shown=group
+                        )
                     )
                 scratch.end_agent_turns(answer.run)
+                written.update({(answer.run, iid): plan.on_dashboard[iid] for iid in group})
             if arrange:
                 target.arrange_tiles()
             saved = scratch.save()
@@ -1554,11 +1626,19 @@ class ExplorationOps(DashboardOps):
             raise
         finally:
             scratch.dispose()
-        for answer in answers:
+        # The cards of the answers linked with those added show where they went too.
+        added = list(
+            {
+                (answer.run, iid): self._chat_answer(chat, answer.run, iid)
+                for answer in answers
+                for iid in exploration.linked(answer.run, answer.node)
+            }.values()
+        )
+        for answer in added:
             answer.added_to, answer.added_to_title = saved.asset_id, saved.title
             answer.added_to_kind = saved.kind
         if chat.kind == CHAT_KIND:
-            self._note_added(chat, answers, saved.asset_id)
+            self._note_added(chat, added, saved.asset_id)
         return saved, names
 
     def _note_added(self, chat: AssetModel, answers: list[Answer], asset_id: str):
