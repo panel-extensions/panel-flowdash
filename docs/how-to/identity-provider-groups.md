@@ -34,6 +34,15 @@ Two settings translate those values into FlowDash group names:
   unchanged) keeps IdP group values that are not in `group_map` as-is; `"drop"`
   discards any IdP group value not listed in `group_map`.
 
+!!! warning "Set `unmapped_groups: drop` when mapping to `admin_groups`"
+    With `unmapped_groups: pass`, `group_map` is not a namespace boundary: any
+    unmapped IdP group, app role (`roles` is in the default `group_claims`) or
+    trusted-header value literally named the same as a mapped target (such as
+    `admins`) will also grant that group. FlowDash logs a warning at startup if
+    a `group_map` target overlaps `admin_groups` while `unmapped_groups` is
+    `"pass"`. Set `unmapped_groups: drop` so only explicitly mapped IdP groups
+    can grant access.
+
 Set them in the project file's `permissions` section:
 
 ```yaml
@@ -174,9 +183,9 @@ permissions:
 
 ### 4. Handle Entra ID group overage (>200 groups)
 
-When a signed-in user belongs to more than 200 Entra ID groups, Entra omits the
-`groups` array from the ID token and adds `_claim_names` (naming `groups`)
-and/or `hasgroups: true` instead.
+When a signed-in user hits Entra ID's token group limit, Entra omits the
+`groups` array from the ID token and adds `_claim_names` (over 200 groups in a
+JWT) or `hasgroups: true` (implicit flow) instead.
 
 Without extra configuration, FlowDash detects the overage, logs a warning and
 leaves the user with no groups from that claim (sign-in is never blocked). You
@@ -202,7 +211,7 @@ permissions:
     client_id: 11111111-2222-3333-4444-555555555555
     client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
     timeout: 5        # total seconds for a Graph lookup (default: 5)
-    cache_ttl: 3600   # seconds to cache per login (default: 3600)
+    cache_ttl: 3600   # seconds to cache per login (default: 3600; 0 disables caching and runs two lookups per page load)
 ```
 
 You can also pass `entra_graph` as a `panel_flowdash.EntraGraphConfig` (or
@@ -214,18 +223,35 @@ How overage lookups behave at runtime:
 
 - **Only on overage**: users whose ID token already includes `groups` never
   trigger a Graph call.
-- **Once per login**: FlowDash requests transitive group IDs from
+- **Immutable identity binding**: FlowDash queries
   `GET /v1.0/users/{oid}/transitiveMemberOf/microsoft.graph.group?$select=id`
-  (following `@odata.nextLink` pages on `graph.microsoft.com`), runs the IDs
-  through `group_map` and `unmapped_groups`, and caches the result per login
-  (keyed by the ID token's login claims) for `cache_ttl` seconds. Signing out
-  and back in fetches fresh memberships.
+  using the token's immutable `oid` claim only (it never falls back to mutable
+  claims such as `upn`, `preferred_username` or `email`). Make sure your OAuth
+  scope includes `profile` (included by default in Panel's `azurev2` provider)
+  so Entra ID emits `oid`. When `entra_graph.tenant_id` is set to your tenant
+  GUID, FlowDash also requires the token's `tid` claim to match it
+  (case-insensitively) before calling Graph.
+- **Synchronous, single-flight and cached per login**: the lookup runs
+  synchronously during request authorization and session startup (blocking the
+  Tornado event loop while waiting on Graph, bounded by `timeout`), follows
+  `@odata.nextLink` pages on `graph.microsoft.com`, runs the IDs through
+  `group_map` and `unmapped_groups`, and coalesces concurrent requests for the
+  same login into one in-flight call. Results stay cached for `cache_ttl`
+  seconds. Signing out and back in fetches fresh memberships whenever
+  `user_info` carries token login claims (`uti`, `jti`, `iat` or `exp`, which
+  Entra ID v2.0 ID tokens include); if `user_info` comes from a userinfo
+  endpoint without those claims, the cached membership is reused for up to
+  `cache_ttl` seconds. Setting `cache_ttl: 0` disables caching, which triggers
+  two Graph lookups per page load (one at the HTTP authorization gate and one
+  when the session starts).
 - **Fail-safe on errors**: all HTTP requests for a lookup (token exchange plus
   pagination) share the `timeout` budget, HTTP redirects are refused so bearer
   tokens never leave Microsoft's endpoints, and timeouts, HTTP errors or missing
   credentials are logged (never printing secrets) and fall back to no overage
-  groups so sign-in is never blocked. Failed calls are not cached, so recovery
-  takes effect on the next request.
+  groups so sign-in is never blocked. Failures are cached briefly as an empty
+  result (for up to 60 seconds, or `cache_ttl` if smaller) so a Microsoft Graph
+  outage does not repeatedly stall the server on every page load; recovery takes
+  effect once that short window expires.
 
 #### Option B: Avoid overage with App Roles or assigned-group filtering
 
@@ -293,8 +319,15 @@ Security requirements for `group_header`:
 
 - **Trusted peers only**: FlowDash reads `group_header` from the real HTTP
   request (never from Bokeh's session-token payload) and ignores it completely
-  unless the TCP socket peer IP is in `trusted_proxies`. If `group_header` is
-  set without `trusted_proxies`, FlowDash logs a warning and ignores the header.
+  unless the TCP socket peer IP is in `trusted_proxies`. Every address listed in
+  `trusted_proxies` is trusted to set `group_header` as well as
+  `X-Forwarded-For`. If `group_header` is set without `trusted_proxies`,
+  FlowDash logs a warning once and ignores the header.
+- **Isolate the FlowDash port from untrusted peers**: the FlowDash server port
+  must be reachable only through the reverse proxy (for example via a Unix
+  socket, a firewall rule, or a loopback bind on a single-tenant host). With
+  `trusted_proxies = ["127.0.0.1"]`, any local user or process that can connect
+  directly to the FlowDash port can send `group_header` and choose its groups.
 - **Strip incoming client headers at the proxy**: configure your proxy (for
   example nginx `proxy_set_header X-Forwarded-Groups $auth_groups;`) to
   overwrite or clear the header on every incoming request so clients cannot

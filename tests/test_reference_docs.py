@@ -85,7 +85,7 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
 
     assert _properties(permissions.SCHEMA) == set(permissions.KEYS)
     assert _properties(permissions.SCHEMA, "properties", "entra_graph") == set(
-        permissions._ENTRA_GRAPH_KEYS
+        permissions.ENTRA_GRAPH_KEYS
     )
     assert _properties(database.SCHEMA) == set(database._KEYS)
     rules = permissions.SCHEMA["properties"]["approval_rules"]["items"]

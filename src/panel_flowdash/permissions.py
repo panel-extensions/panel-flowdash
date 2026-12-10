@@ -39,17 +39,17 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from panel_flowdash.auth import (
-    _ENTRA_GRAPH_KEYS,
     DEFAULT_GRAPH_CACHE_TTL,
     DEFAULT_GRAPH_TIMEOUT,
+    ENTRA_GRAPH_KEYS,
     UNMAPPED_GROUPS_MODES,
     AuthConfig,
     EntraGraphConfig,
     Identity,
-    _is_valid_entra_tenant,
-    _is_valid_graph_cache_ttl,
-    _is_valid_graph_timeout,
-    _normalize_group_map,
+    is_valid_entra_tenant,
+    is_valid_graph_cache_ttl,
+    is_valid_graph_timeout,
+    normalize_group_map,
 )
 from panel_flowdash.project import Project, ProjectError, Section, SectionError, _parse
 from panel_flowdash.secret_store import check_secret
@@ -138,8 +138,8 @@ SCHEMA: dict[str, t.Any] = {
             "additionalProperties": False,
             "description": (
                 "Microsoft Graph credentials for resolving Microsoft Entra ID group overage "
-                "(`_claim_names`/`hasgroups` when a user is in more than 200 groups); applies "
-                "when the app's `auth_config` does not set it."
+                "(`_claim_names` for over 200 groups in a JWT, or `hasgroups` for implicit "
+                "flow); applies when the app's `auth_config` does not set it."
             ),
             "properties": {
                 "tenant_id": {
@@ -258,11 +258,11 @@ def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
         ]
     problems: list[tuple[tuple, str, bool]] = []
     for key in item:
-        if key not in _ENTRA_GRAPH_KEYS:
-            known = ", ".join(f"`{k}`" for k in _ENTRA_GRAPH_KEYS)
+        if key not in ENTRA_GRAPH_KEYS:
+            known = ", ".join(f"`{k}`" for k in ENTRA_GRAPH_KEYS)
             problems.append(((key,), f"Unknown key {key!r}; known: {known}.", True))
     tenant_id = item.get("tenant_id")
-    if not _is_valid_entra_tenant(tenant_id):
+    if not is_valid_entra_tenant(tenant_id):
         problems.append(
             (("tenant_id",), "`tenant_id` is a Microsoft Entra tenant ID or domain.", False)
         )
@@ -284,9 +284,9 @@ def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
         secret_error = check_secret(secret, "entra_graph.client_secret")
         if secret_error is not None:
             problems.append((("client_secret",), secret_error, False))
-    if "timeout" in item and not _is_valid_graph_timeout(item["timeout"]):
+    if "timeout" in item and not is_valid_graph_timeout(item["timeout"]):
         problems.append((("timeout",), "`timeout` is a finite positive number of seconds.", False))
-    if "cache_ttl" in item and not _is_valid_graph_cache_ttl(item["cache_ttl"]):
+    if "cache_ttl" in item and not is_valid_graph_cache_ttl(item["cache_ttl"]):
         problems.append(
             (("cache_ttl",), "`cache_ttl` is a finite non-negative number of seconds.", False)
         )
@@ -514,7 +514,7 @@ def effective_auth_config(
     if "group_claims" in permissions and "group_claims" not in in_code:
         changes["group_claims"] = tuple(permissions["group_claims"])
     if "group_map" in permissions and "group_map" not in in_code:
-        changes["group_map"] = _normalize_group_map(permissions["group_map"])
+        changes["group_map"] = normalize_group_map(permissions["group_map"])
     if "unmapped_groups" in permissions and "unmapped_groups" not in in_code:
         changes["unmapped_groups"] = permissions["unmapped_groups"]
     if "entra_graph" in permissions and "entra_graph" not in in_code:

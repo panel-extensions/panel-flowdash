@@ -52,8 +52,10 @@ from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
 @pytest.fixture(autouse=True)
 def _clean_graph_cache():
     clear_entra_graph_cache()
+    auth_module._clear_auth_warnings()
     yield
     clear_entra_graph_cache()
+    auth_module._clear_auth_warnings()
 
 
 @contextmanager
@@ -264,11 +266,38 @@ class TestGroupMapping:
         _, groups = known_principals(project=project)
         assert {"admins", "analysts", "finance", "ops"} <= set(groups)
 
+    def test_group_map_targeting_admin_groups_under_pass_warns_once(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash"):
+            AuthConfig(
+                group_map={"Okta - Admins": "admins"},
+                admin_groups=frozenset({"admins"}),
+                unmapped_groups="pass",
+            )
+            AuthConfig(
+                group_map={"Okta - Admins": "admins"},
+                admin_groups=frozenset({"admins"}),
+                unmapped_groups="pass",
+            )
+        warnings = [r for r in caplog.records if "unmapped_groups='drop'" in r.getMessage()]
+        assert len(warnings) == 1
+        assert "admins" in warnings[0].getMessage()
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash"):
+            AuthConfig(
+                group_map={"Okta - Admins": "admins"},
+                admin_groups=frozenset({"admins"}),
+                unmapped_groups="drop",
+            )
+        assert caplog.records == []
+
 
 class TestEntraGroupOverage:
+    TENANT_GUID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+
     def _graph_cfg(self, **overrides):
         params = dict(
-            tenant_id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            tenant_id=self.TENANT_GUID,
             client_id="client-123",
             client_secret="top-secret-value",
             timeout=4.0,
@@ -333,14 +362,19 @@ class TestEntraGroupOverage:
     )
     def test_overage_without_graph_config_warns_and_does_not_block(self, overage_claims, caplog):
         cfg = AuthConfig(user_groups={"alice@contoso.com": frozenset({"local-team"})})
-        with (
-            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
-            panel_session("alice@contoso.com", overage_claims),
-        ):
-            ident = resolve_identity(cfg)
-        assert ident.user == "alice@contoso.com"
-        assert ident.groups == frozenset({"local-team"})
-        assert "overage" in caplog.text.lower()
+        login_1 = {**overage_claims, "uti": "login-1"}
+        login_2 = {**overage_claims, "uti": "login-2"}
+        with caplog.at_level(logging.WARNING, logger="panel_flowdash"):
+            with panel_session("alice@contoso.com", login_1):
+                ident = resolve_identity(cfg)
+                resolve_identity(cfg)
+            assert ident.user == "alice@contoso.com"
+            assert ident.groups == frozenset({"local-team"})
+            assert sum("overage" in r.getMessage().lower() for r in caplog.records) == 1
+
+            with panel_session("alice@contoso.com", login_2):
+                resolve_identity(cfg)
+            assert sum("overage" in r.getMessage().lower() for r in caplog.records) == 2
 
     def test_overage_ignored_when_groups_claim_is_not_configured(self, caplog):
         cfg = AuthConfig(group_claims=("roles",), entra_graph=self._graph_cfg())
@@ -380,6 +414,7 @@ class TestEntraGroupOverage:
 
         login_1 = {
             "oid": "user-1",
+            "tid": self.TENANT_GUID,
             "uti": "login-token-1",
             "iat": 1700000000,
             "_claim_names": {"groups": "src1"},
@@ -403,13 +438,15 @@ class TestEntraGroupOverage:
             # Only 2 more group page calls (app token stayed cached).
             assert len(calls) == 5
 
-    def test_overage_failure_logs_falls_back_and_recovers(self, caplog):
+    def test_overage_failure_logs_caches_briefly_and_recovers(self, monkeypatch, caplog):
+        now = [1000.0]
+        monkeypatch.setattr("panel_flowdash.auth.time.monotonic", lambda: now[0])
         cfg = AuthConfig(
             group_map={"guid-1": "analysts"},
             user_groups={"alice@contoso.com": frozenset({"fallback-group"})},
             entra_graph=self._graph_cfg(client_secret="secret-should-not-leak"),
         )
-        claims = {"oid": "user-1", "uti": "tok-1", "hasgroups": True}
+        claims = {"oid": "user-1", "tid": self.TENANT_GUID, "uti": "tok-1", "hasgroups": True}
 
         with (
             caplog.at_level(logging.WARNING, logger="panel_flowdash"),
@@ -421,17 +458,24 @@ class TestEntraGroupOverage:
                     "upstream failed: client_secret=secret-should-not-leak "
                     "Authorization: Bearer eyJhbGciOi.secret.token"
                 ),
-            ),
+            ) as mock_fail,
         ):
             ident_failed = resolve_identity(cfg)
+            # A second lookup within the 60s failure window reuses the cached empty result.
+            now[0] += 30.0
+            ident_cached_fail = resolve_identity(cfg)
 
         assert ident_failed.user == "alice@contoso.com"
         assert ident_failed.groups == frozenset({"fallback-group"})
+        assert ident_cached_fail.groups == frozenset({"fallback-group"})
+        assert mock_fail.call_count == 1
         assert "Microsoft Graph" in caplog.text
         assert "secret-should-not-leak" not in caplog.text
         assert "eyJhbGciOi.secret.token" not in caplog.text
 
-        # A failed lookup must not poison the cache once Graph recovers.
+        # Once the brief failure window expires, Graph is queried again and recovers.
+        now[0] += 35.0
+
         def recover(req, timeout=None):
             if "login.microsoftonline.com" in req.full_url:
                 return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
@@ -444,9 +488,58 @@ class TestEntraGroupOverage:
             ident_ok = resolve_identity(cfg)
         assert ident_ok.groups == frozenset({"analysts", "fallback-group"})
 
+    def test_overage_single_flight_coalesces_concurrent_lookups(self):
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(),
+        )
+        claims = {
+            "oid": "user-1",
+            "tid": self.TENANT_GUID,
+            "uti": "shared-login",
+            "hasgroups": True,
+        }
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+
+        def fake_urlopen(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        results: list[frozenset[str]] = []
+        errors: list[BaseException] = []
+
+        def worker():
+            try:
+                results.append(auth_module._fetch_entra_groups(claims, cfg.entra_graph))
+            except BaseException as exc:
+                errors.append(exc)
+
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen):
+            t1 = threading.Thread(target=worker)
+            t2 = threading.Thread(target=worker)
+            t1.start()
+            assert entered_graph.wait(timeout=5.0)
+            t2.start()
+            # Give the second thread a moment to join the in-flight waiter.
+            threading.Event().wait(0.05)
+            release_graph.set()
+            t1.join(timeout=5.0)
+            t2.join(timeout=5.0)
+
+        assert errors == []
+        assert graph_calls[0] == 1
+        assert results == [frozenset({"guid-1"}), frozenset({"guid-1"})]
+
     def test_overage_http_error_falls_back_to_no_groups(self, caplog):
         cfg = AuthConfig(entra_graph=self._graph_cfg())
-        claims = {"oid": "user-1", "hasgroups": True}
+        claims = {"oid": "user-1", "tid": self.TENANT_GUID, "hasgroups": True}
         err = urllib.error.HTTPError(
             "https://graph.microsoft.com/v1.0/users/user-1/transitiveMemberOf",
             403,
@@ -465,7 +558,7 @@ class TestEntraGroupOverage:
 
     def test_overage_rejects_off_host_next_link(self, caplog):
         cfg = AuthConfig(entra_graph=self._graph_cfg())
-        claims = {"oid": "user-1", "hasgroups": True}
+        claims = {"oid": "user-1", "tid": self.TENANT_GUID, "hasgroups": True}
         seen_urls = []
 
         def evil_next(req, timeout=None):
@@ -506,7 +599,7 @@ class TestEntraGroupOverage:
             gid = "guid-1" if group_fetches[0] == 1 else "guid-2"
             return _FakeHTTPResponse({"value": [{"id": gid}]})
 
-        claims = {"oid": "user-1", "uti": "same-login", "hasgroups": True}
+        claims = {"oid": "user-1", "tid": self.TENANT_GUID, "uti": "same-login", "hasgroups": True}
         with (
             panel_session("alice@contoso.com", claims),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen),
@@ -519,9 +612,7 @@ class TestEntraGroupOverage:
             assert resolve_identity(cfg).groups == frozenset({"admins"})
             assert group_fetches[0] == 2
 
-    def test_overage_encrypted_secret_resolves_and_missing_user_id_warns(
-        self, monkeypatch, caplog
-    ):
+    def test_overage_encrypted_secret_resolves_and_requires_oid(self, monkeypatch, caplog):
         pytest.importorskip("cryptography")
         monkeypatch.setenv(KEY_ENV, fernet_key())
         encrypted = encrypt_secret("encrypted-entra-secret")
@@ -534,35 +625,92 @@ class TestEntraGroupOverage:
             if "login.microsoftonline.com" in req.full_url:
                 assert b"client_secret=encrypted-entra-secret" in req.data
                 return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
-            assert "/users/alice%40contoso.com/" in req.full_url
+            assert "/users/user-oid-1/" in req.full_url
             return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
 
+        # Valid oid and case-insensitive tid match resolve encrypted secret and fetch groups.
         with (
-            panel_session("alice@contoso.com", {"email": "alice@contoso.com", "hasgroups": True}),
+            panel_session(
+                "alice@contoso.com",
+                {"oid": "user-oid-1", "tid": self.TENANT_GUID.upper(), "hasgroups": True},
+            ),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen),
         ):
             assert resolve_identity(cfg).groups == frozenset({"analysts"})
 
+        # Mutable identity claims (email, upn, preferred_username) must never trigger a Graph call.
+        for bad_claims in (
+            {"email": "alice@contoso.com", "tid": self.TENANT_GUID, "hasgroups": True},
+            {"upn": "alice@contoso.com", "tid": self.TENANT_GUID, "hasgroups": True},
+            {
+                "preferred_username": "alice@contoso.com",
+                "tid": self.TENANT_GUID,
+                "hasgroups": True,
+            },
+            {"tid": self.TENANT_GUID, "hasgroups": True},
+        ):
+            auth_module._clear_auth_warnings()
+            caplog.clear()
+            with (
+                caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+                panel_session("alice@contoso.com", bad_claims),
+                patch.object(auth_module._GRAPH_HTTP_OPENER, "open") as mock_open,
+            ):
+                assert resolve_identity(cfg).groups == frozenset()
+                mock_open.assert_not_called()
+            assert "no 'oid' claim" in caplog.text
+
+    @pytest.mark.parametrize(
+        "bad_tid",
+        ["ffffffff-ffff-ffff-ffff-ffffffffffff", "", None],
+    )
+    def test_overage_rejects_mismatched_or_missing_tid_for_guid_tenant(self, bad_tid, caplog):
+        cfg = AuthConfig(
+            group_map={"guid-1": "admins"},
+            entra_graph=self._graph_cfg(),
+        )
+        claims: dict[str, object] = {"oid": "user-1", "hasgroups": True}
+        if bad_tid is not None:
+            claims["tid"] = bad_tid
         with (
             caplog.at_level(logging.WARNING, logger="panel_flowdash"),
-            panel_session("alice@contoso.com", {"hasgroups": True}),
+            panel_session("attacker@evil.example", claims),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open") as mock_open,
         ):
             assert resolve_identity(cfg).groups == frozenset()
             mock_open.assert_not_called()
-        assert "no oid/upn/email" in caplog.text
+        assert "'tid' claim" in caplog.text
+
+    def test_overage_domain_tenant_allows_lookup_with_oid(self):
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            entra_graph=self._graph_cfg(tenant_id="contoso.onmicrosoft.com"),
+        )
+
+        def fake_urlopen(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with (
+            panel_session("alice@contoso.com", {"oid": "user-1", "hasgroups": True}),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen),
+        ):
+            assert resolve_identity(cfg).groups == frozenset({"analysts"})
 
     @pytest.mark.parametrize("dot_id", [".", ".."])
     def test_overage_rejects_dot_segment_user_id(self, dot_id, caplog):
         cfg = AuthConfig(entra_graph=self._graph_cfg())
         with (
             caplog.at_level(logging.WARNING, logger="panel_flowdash"),
-            panel_session("alice@contoso.com", {"oid": dot_id, "hasgroups": True}),
+            panel_session(
+                "alice@contoso.com", {"oid": dot_id, "tid": self.TENANT_GUID, "hasgroups": True}
+            ),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open") as mock_open,
         ):
             assert resolve_identity(cfg).groups == frozenset()
             mock_open.assert_not_called()
-        assert "no oid/upn/email" in caplog.text
+        assert "no 'oid' claim" in caplog.text
 
     def test_overage_handles_unhashable_login_marker_claims(self):
         cfg = AuthConfig(
@@ -579,6 +727,7 @@ class TestEntraGroupOverage:
 
         claims = {
             "oid": "user-1",
+            "tid": self.TENANT_GUID,
             "uti": ["unhashable"],
             "iat": {"nested": 1},
             "exp": [1700003600],
@@ -615,7 +764,10 @@ class TestEntraGroupOverage:
 
         with (
             caplog.at_level(logging.WARNING, logger="panel_flowdash"),
-            panel_session("alice@contoso.com", {"oid": "user-1", "hasgroups": True}),
+            panel_session(
+                "alice@contoso.com",
+                {"oid": "user-1", "tid": self.TENANT_GUID, "hasgroups": True},
+            ),
             patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen),
         ):
             ident = resolve_identity(cfg)
@@ -624,6 +776,31 @@ class TestEntraGroupOverage:
         assert len(seen_timeouts) == 2
         assert seen_timeouts[0][1] == pytest.approx(4.0)
         assert seen_timeouts[1][1] == pytest.approx(2.5)
+        assert "TimeoutError" in caplog.text
+
+    def test_overage_single_page_read_past_deadline_times_out(self, monkeypatch, caplog):
+        now = [100.0]
+        monkeypatch.setattr("panel_flowdash.auth.time.monotonic", lambda: now[0])
+        cfg = AuthConfig(entra_graph=self._graph_cfg(timeout=4.0))
+
+        def fake_urlopen(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                now[0] += 1.0
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            now[0] += 3.5
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session(
+                "alice@contoso.com",
+                {"oid": "user-1", "tid": self.TENANT_GUID, "hasgroups": True},
+            ),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen),
+        ):
+            ident = resolve_identity(cfg)
+
+        assert ident.groups == frozenset()
         assert "TimeoutError" in caplog.text
 
     def test_graph_http_refuses_redirects_without_forwarding_authorization(self):
@@ -689,12 +866,14 @@ class TestEntraGroupOverage:
 
         with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_urlopen):
             with panel_session(
-                "alice@contoso.com", {"oid": "u1", "uti": "login-1", "hasgroups": True}
+                "alice@contoso.com",
+                {"oid": "u1", "tid": self.TENANT_GUID, "uti": "login-1", "hasgroups": True},
             ):
                 assert resolve_identity(cfg).groups == frozenset({"analysts"})
             # Second login hits 401 with cached tok-1, evicts it, fetches tok-2, and succeeds.
             with panel_session(
-                "alice@contoso.com", {"oid": "u1", "uti": "login-2", "hasgroups": True}
+                "alice@contoso.com",
+                {"oid": "u1", "tid": self.TENANT_GUID, "uti": "login-2", "hasgroups": True},
             ):
                 assert resolve_identity(cfg).groups == frozenset({"finance"})
 
@@ -712,8 +891,10 @@ class TestTrustedHeaderGroups:
             panel_session("alice@example.com", {}),
         ):
             ident = resolve_identity(cfg)
+            ident_again = resolve_identity(cfg)
         assert ident.groups == frozenset()
-        assert "trusted_proxies" in caplog.text
+        assert ident_again.groups == frozenset()
+        assert sum("trusted_proxies" in r.getMessage() for r in caplog.records) == 1
 
     def test_header_ignored_from_untrusted_peer(self):
         cfg = AuthConfig(group_header="X-Forwarded-Groups")
@@ -1197,3 +1378,31 @@ permissions:
         kept = load_project(existing_dir / PROJECT_FILE).get("permissions")
         assert kept["entra_graph"]["client_secret"] == existing_secret
         assert kept["group_map"] == {"guid-1": "analysts"}
+
+        # Overwriting a target whose entra_graph names a different app must NOT reuse its secret.
+        other_app_dir = tmp_path / "other_app"
+        other_app_dir.mkdir()
+        other_app_target = Project(str(other_app_dir / PROJECT_FILE))
+        other_app_target.set(
+            "permissions",
+            {
+                "entra_graph": {
+                    "tenant_id": "contoso.onmicrosoft.com",
+                    "client_id": "different-client-999",
+                    "client_secret": existing_secret,
+                },
+            },
+        )
+        plan_changed_app = plan_import(
+            archive_bytes,
+            load_project(other_app_dir / PROJECT_FILE),
+            MemoryAssetStore(),
+            policy="overwrite",
+            include_access=True,
+        )
+        assert plan_changed_app.secrets_needed() == ["permissions.entra_graph.client_secret"]
+        secret_rows = [
+            r for r in plan_changed_app.rows if r.name == "permissions.entra_graph.client_secret"
+        ]
+        assert len(secret_rows) == 1
+        assert "tenant_id or client_id changed" in secret_rows[0].detail

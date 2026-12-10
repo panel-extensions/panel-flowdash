@@ -1160,6 +1160,8 @@ class FlowDashApp(Viewer):
 
         self._session_state = self._session_state_class()
         self._apply_project_permissions()
+        # Pass trusted_proxies only when group_header is set so callers/tests
+        # stubbing resolve_identity(config) with a single argument stay compatible.
         if self.auth_config is not None and self.auth_config.group_header:
             self._identity = resolve_identity(
                 self.auth_config, trusted_proxies=self.trusted_proxies

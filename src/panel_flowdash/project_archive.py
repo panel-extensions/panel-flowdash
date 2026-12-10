@@ -803,6 +803,21 @@ def _access_detail(current: t.Any, result: t.Any, key: str | None, included: boo
     return f"Importing it {text}. {note}" if text else note
 
 
+_ENTRA_SECRET_PATH = ("permissions", "entra_graph", "client_secret")
+
+
+def _entra_graph_identity_changed(current: t.Any, incoming: t.Any) -> bool:
+    """Whether *current* and *incoming* ``permissions`` name different Entra Graph apps."""
+    cur_eg = _as_mapping(_as_mapping(current).get("entra_graph"))
+    inc_eg = _as_mapping(_as_mapping(incoming).get("entra_graph"))
+    if not cur_eg or not inc_eg:
+        return False
+    return (cur_eg.get("tenant_id"), cur_eg.get("client_id")) != (
+        inc_eg.get("tenant_id"),
+        inc_eg.get("client_id"),
+    )
+
+
 def _access_incoming(
     archive: Archive,
     name: str,
@@ -819,7 +834,14 @@ def _access_incoming(
         return rename_references(copy.deepcopy(raw), env_map), []
     incoming, filled = _incoming_section(archive, name, env_map, secrets)
     left_out = [p for p in archive.secrets_removed if p[0] == name and p not in filled]
-    empty = _keep_project_secrets(incoming, current, left_out)
+    keepable: list[tuple] = []
+    changed_app: list[tuple] = []
+    for path in left_out:
+        if path == _ENTRA_SECRET_PATH and _entra_graph_identity_changed(current, incoming):
+            changed_app.append(path)
+        else:
+            keepable.append(path)
+    empty = _keep_project_secrets(incoming, current, keepable) + changed_app
     return incoming, empty
 
 
@@ -869,7 +891,23 @@ def _access_rows(
             )
         )
         if action in ("add", "overwrite", "merge"):
+            entra_changed = name == "permissions" and _entra_graph_identity_changed(
+                current, incoming
+            )
             for path in empty:
+                if action == "merge" and _get_path(result, path[1:]) is not _REMOVED:
+                    continue
+                if path == _ENTRA_SECRET_PATH and entra_changed:
+                    secret_detail = (
+                        "Left out of the archive and entra_graph tenant_id or client_id changed, "
+                        "so the existing secret was not reused: set it in Admin or pass a "
+                        "${VARIABLE} for it."
+                    )
+                else:
+                    secret_detail = (
+                        "Left out of the archive and not set here: set it in Admin or "
+                        "pass a ${VARIABLE} for it."
+                    )
                 rows.append(
                     PlanRow(
                         f"secret:{path_text(path)}",
@@ -877,8 +915,7 @@ def _access_rows(
                         path_text(path),
                         MISSING,
                         "set it",
-                        "Left out of the archive and not set here: set it in Admin or "
-                        "pass a ${VARIABLE} for it.",
+                        secret_detail,
                     )
                 )
     return rows
