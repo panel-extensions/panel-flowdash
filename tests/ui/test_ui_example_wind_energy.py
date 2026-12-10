@@ -11,6 +11,7 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.registry import build_registry
 
 from .util import serve_component, stable_box, tile_sizes_match
@@ -119,9 +120,9 @@ def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example
     assert bar["y"] <= select["y"]
     assert select["y"] + select["height"] <= bar["y"] + bar["height"]
     assert bar["y"] + bar["height"] <= tile["y"]
-    # The top bar and one row of small inputs leave the tiles close to the top.
+    # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
     tiles = page.locator(".flowdash-tile").filter(visible=True)
-    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= 130
+    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= 130 + TILE_GUTTER
 
 
 def _bar_button(page, label):

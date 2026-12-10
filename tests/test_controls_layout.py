@@ -4,7 +4,9 @@ import panel as pn
 import pytest
 from bokeh.document import Document
 
+from panel_flowdash.asset_store import AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
+from panel_flowdash.ui.tile_layout import SIDEBAR, move_to_area
 from tests.test_ui_layout_tab import CHART, FILTER, MAP, ChartView, MapView, StateFilter
 
 COMPONENTS = {MAP: MapView, CHART: ChartView, FILTER: StateFilter}
@@ -153,3 +155,32 @@ def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
     editor.add_component(FILTER)
     assert editor._workspace_area.objects[0] is controls._left_row
     assert editor._tile_grid in controls._grid_slot
+
+
+def test_items_in_the_top_bar_keep_a_widgets_side_margin_from_their_view_or_wrapper():
+    editor = FlowDash(notifications=False)
+    ids = ("kpi", "select", "heading")
+    editor.load_model(
+        AssetModel(
+            asset_id="d1",
+            user_id="alice",
+            title="Atlas",
+            items=[
+                AssetItem(instance_id="kpi", component_id="Widgets/KPI"),
+                AssetItem(instance_id="select", component_id="Widgets/Select"),
+                AssetItem(instance_id="heading", component_id="Text/Heading"),
+            ],
+            tile_layout=[{"instance_id": iid, "area": "top"} for iid in ids],
+        )
+    )
+    editor.mode = "dashboard"
+    wrappers = editor._view_controls._wrappers
+    kpi, select, heading = (wrappers[iid] for iid in ids)
+    # A KPI has no margin of its own, so its wrapper keeps the select's 10 px
+    # beside it and narrows by as much; a heading's 12 px reach 2 px past it.
+    assert (kpi.margin, kpi.width) == ((0, 10, 0, 10), 220)
+    assert (select.margin, select.width) == ((0, 0, 0, 0), 240)
+    assert (heading.margin, heading.width) == ((0, -2, 0, -2), 244)
+
+    move_to_area(editor, "kpi", SIDEBAR)
+    assert wrappers["kpi"].margin == 0
