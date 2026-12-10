@@ -1,16 +1,19 @@
 """Tests for the admin view's AI and Permissions sections and how the app applies them."""
 
+import asyncio
 import copy
 import getpass
 import json
 import logging
 import os
+import weakref
 
 import panel as pn
 import pytest
 from bokeh.document import Document
+from panel.io.state import set_curdoc
 
-from panel_flowdash import ai as ai_module, project as project_module
+from panel_flowdash import ai as ai_module, project as project_module, util as util_module
 from panel_flowdash.admin import ADMIN_ROUTE, AISettings, PermissionsForm
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import using_app
@@ -42,6 +45,9 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
+from panel_flowdash.util import watch_models
+
+from ._docs import LockedDoc
 
 cryptography = pytest.importorskip("cryptography")
 
@@ -297,6 +303,210 @@ class TestModels:
         view = _section(_app(tmp_path), "ai")
         assert await view.suggest_models() == []
         assert "Set a provider's key" in view._model_id.helper_text
+
+    def test_a_model_added_without_touching_offered_to_is_offered_everywhere(
+        self, sections, tmp_path
+    ):
+        view = _section(_app(tmp_path), "ai")
+        view.open_model(None)
+        assert view._offered.value == ["assistant", "explore"]
+        assert not view._offered_note.visible
+        view._model_id.value = "openai:gpt-6.2-sol"
+        view._label.value = "Sol"
+        assert view.save_model()
+        (model,) = load_project(tmp_path / PROJECT_FILE).get("ai")["models"]
+        assert model == {"id": "openai:gpt-6.2-sol", "label": "Sol"}
+
+    def test_a_model_offered_to_no_one_says_it_is_hidden(self, sections, tmp_path):
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: []\n"
+        view = _section(_app(tmp_path, text), "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["status"]["label"] == "Hidden: offered to no one"
+        assert rows["openai:b"]["offered"] == "No one"
+        assert rows["openai:a"]["status"]["label"] != "Hidden: offered to no one"
+        view.open_model("openai:b")
+        assert view._offered.value == [] and view._offered_note.visible
+        view._offered.value = ["explore"]
+        assert not view._offered_note.visible
+
+    def test_only_a_model_offered_to_the_assistant_can_be_the_default(self, sections, tmp_path):
+        text = (
+            "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [explore]\n"
+        )
+        app = _app(tmp_path, text)
+        view = _section(app, "ai")
+        rows = {row["id"]: row for row in view._table.object}
+        assert rows["openai:b"]["default"]["disabled"]
+        assert "Offer openai:b to the assistant" in rows["openai:b"]["default"]["title"]
+        assert not rows["openai:a"]["default"]["disabled"]
+        assert not view.set_default("openai:b")
+        assert "Offer openai:b to the assistant" in view._alert.object
+        assert "default" not in load_project(tmp_path / PROJECT_FILE).get("ai")
+        assert view.set_default("openai:a")
+
+    def test_a_default_the_assistant_is_not_offered_is_passed_over(self, sections, tmp_path):
+        text = (
+            "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n"
+            "    - id: openai:b\n      offered_to: []\n"
+        )
+        app = _app(tmp_path, text)
+        assert app._model_entries(app._project_section("ai"))[1] == "openai:a"
+        rows = {row["id"]: row for row in _section(app, "ai")._table.object}
+        assert rows["openai:a"]["default"]["icon"] == "radio_button_checked"
+
+    def test_the_drawer_keeps_the_default_offered_to_the_assistant(self, sections, tmp_path):
+        text = "ai:\n  default: openai:b\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model("openai:b")
+        view._offered.value = ["explore"]
+        assert not view.save_model()
+        assert "is the default model" in view._drawer_alert.object
+        assert "offered_to" not in load_project(tmp_path / PROJECT_FILE).get("ai")["models"][1]
+        view.open_model("openai:a")
+        view._offered.value = ["explore"]
+        assert view.save_model()
+
+    def test_open_sessions_offer_a_saved_model_without_a_reload(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        # Every model can be picked, without a provider key.
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n      offered_to: [assistant]\n"
+        app = _app(tmp_path, text, home="explore")
+        other = _app(tmp_path, text, home="explore")
+        session = app._agent_session
+        docs = [Document(), Document()]
+        for doc, each in zip(docs, (app, other), strict=True):
+            watch_models(doc, tmp_path / PROJECT_FILE, each._refresh_models)
+        chat, feed = session.drawer.chat, app._editor.explore_feed
+        assert [c.id for c in chat.model_picker.choices] == ["openai:a", "openai:b"]
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a"]
+        chat.model_id = "openai:b"
+        app._home_content("/")
+        landing = app._home_page.ask
+        assert [c.id for c in landing.picker.choices] == ["openai:a"]
+        view = _section(app, "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        view._label.value = "Sea"
+        assert view.save_model()
+        for picker in (chat.model_picker, other._agent_session.drawer.chat.model_picker):
+            assert [(c.id, c.name) for c in picker.choices] == [
+                ("openai:a", "openai:a"),
+                ("openai:b", "openai:b"),
+                ("openai:c", "Sea"),
+            ]
+        assert chat.model_id == "openai:b"
+        assert [c.id for c in feed.chat.model_picker.choices] == ["openai:a", "openai:c"]
+        assert "openai:c" in session.entries
+        assert [c.id for c in landing.picker.choices] == ["openai:a", "openai:c"]
+        assert session.plan_request("openai:c")[0] == "openai:c"
+
+    async def test_a_save_reaches_the_open_sessions_on_the_same_project_file_only(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        sessions = {}
+        for name, directory in (("mine", tmp_path), ("same", tmp_path), ("other", elsewhere)):
+            doc = LockedDoc()
+            with set_curdoc(doc):
+                sessions[name] = (doc, _app(directory, text))
+        assert set(util_module._MODEL_SESSIONS) == {doc for doc, _ in sessions.values()}
+        # The admin saves from a session of their own, outside the served ones here.
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        assert view.save_model()
+        await asyncio.sleep(0)
+
+        def picked(name):
+            chat = sessions[name][1]._agent_session.drawer.chat
+            return [c.id for c in chat.model_picker.choices]
+
+        assert picked("mine") == picked("same") == ["openai:a", "openai:b", "openai:c"]
+        assert picked("other") == ["openai:a", "openai:b"]
+        doc, _ = sessions["same"]
+        doc.end()
+        assert doc not in util_module._MODEL_SESSIONS
+
+    def test_a_saved_model_limited_to_a_group_stays_out_of_other_peoples_pickers(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        from panel_flowdash.app import resolve_identity
+
+        apps, docs = {}, {ME: Document(), "bo": Document()}
+        for user, groups in ((ME, {"analysts"}), ("bo", set())):
+            monkeypatch.setattr(
+                "panel_flowdash.app.resolve_identity",
+                lambda config, user=user, groups=groups: Identity(
+                    user=user, groups=frozenset(groups)
+                ),
+            )
+            apps[user] = _app(tmp_path, text)
+            watch_models(docs[user], tmp_path / PROJECT_FILE, apps[user]._refresh_models)
+        monkeypatch.setattr("panel_flowdash.app.resolve_identity", resolve_identity)
+        view = _section(_app(tmp_path, text), "ai")
+        view.open_model(None)
+        view._model_id.value = "openai:c"
+        view._groups.param.update(options=["analysts"], value=["analysts"])
+        assert view.save_model()
+        for user, offered in (
+            (ME, ["openai:a", "openai:b", "openai:c"]),
+            ("bo", ["openai:a", "openai:b"]),
+        ):
+            chat = apps[user]._agent_session.drawer.chat
+            assert [c.id for c in chat.model_picker.choices] == offered
+        assert apps["bo"]._agent_session.plan_request("openai:c")[0] is None
+
+    def test_an_open_session_left_with_no_model_refuses_requests(
+        self, sections, tmp_path, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        text = "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+        app, doc = _app(tmp_path, text), Document()
+        watch_models(doc, tmp_path / PROJECT_FILE, app._refresh_models)
+        session = app._agent_session
+        chat = session.drawer.chat
+        chat.model_id = "openai:b"
+        assert session.plan_request("openai:b")[0] == "openai:b"
+        view = _section(app, "ai")
+        for model_id in ("openai:a", "openai:b"):
+            view.open_model(model_id)
+            view._groups.param.update(options=["nobody"], value=["nobody"])
+            assert view.save_model()
+        assert chat.model_picker.choices == []
+        assert session.plan_request("openai:b") == (
+            None,
+            {},
+            "No model is offered to you any more.",
+        )
+        view.open_model("openai:a")
+        view._groups.value = []
+        assert view.save_model()
+        assert [c.id for c in chat.model_picker.choices] == ["openai:a"]
+        assert session.plan_request("openai:a")[0] == "openai:a"
+        assert session.plan_request("openai:b")[0] is None
 
     def test_removing_a_model_drops_the_fallbacks_to_it(self, sections, tmp_path):
         text = "ai:\n  models:\n    - id: openai:a\n      fallback: openai:b\n    - id: openai:b\n"

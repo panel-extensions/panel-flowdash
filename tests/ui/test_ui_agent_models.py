@@ -15,7 +15,7 @@ from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.project import PROJECT_FILE, load_project
 
 from .test_ui_shell import _serve_app, _store_with
 from .util import ask_button, open_assistant
@@ -216,3 +216,45 @@ def test_an_admin_reaches_the_ai_settings_from_the_model_menu(page, tmp_path):
     )
     page.get_by_role("button", name="Manage models in Admin").click()
     wait_until(lambda: page.evaluate("location.pathname") == "/admin/ai", page)
+
+
+def test_a_model_added_in_admin_is_offered_in_the_picker_without_a_reload(page, tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+    store, (dash,) = _store_with("Plant")
+    models = [ModelChoice("test", label="Fast"), "bogus:x"]
+    _serve_app(
+        page, store, f"/asset/{dash}", project_dir=tmp_path, agent=True, agent_models=models
+    )
+    page.get_by_text("note tile").first.wait_for()
+    open_assistant(page)
+    page.get_by_role("button", name="Model: Fast").click()
+    page.get_by_role("button", name="Manage models in Admin").click()
+    wait_until(lambda: page.evaluate("location.pathname") == "/admin/ai", page)
+    page.evaluate("window.__not_reloaded = true")
+
+    page.get_by_role("button", name="Add model").click()
+    drawer = page.locator(".flowdash-admin-model-drawer")
+    expect(drawer.get_by_role("button", name="Assistant", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(drawer.get_by_role("button", name="Explore", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    drawer.get_by_label("Model id").fill("openai:gpt-6.2-sol")
+    drawer.get_by_label("Label").fill("Sol")
+    drawer.get_by_role("button", name="Save").click()
+    expect(drawer).not_to_be_visible()
+    models_table = page.locator(".flowdash-admin-models")
+    expect(models_table).to_contain_text("Sol")
+    expect(models_table).not_to_contain_text("Hidden: offered to no one")
+    ai = load_project(tmp_path / PROJECT_FILE).get("ai")
+    assert ai["models"] == [{"id": "openai:gpt-6.2-sol", "label": "Sol"}]
+
+    page.get_by_role("button", name="Browse", exact=True).first.click()
+    page.get_by_text("Plant").first.click()
+    page.get_by_text("note tile").first.wait_for()
+    assert page.evaluate("window.__not_reloaded") is True
+    open_assistant(page)
+    page.get_by_role("button", name="Model: Fast").click()
+    listbox = page.get_by_role("listbox", name="Model")
+    expect(listbox.get_by_role("option", name=re.compile("^Sol"))).to_be_visible()

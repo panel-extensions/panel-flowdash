@@ -175,7 +175,7 @@ from panel_flowdash.ui.text import (
     markdown_pane,
 )
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer
+from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
 
@@ -1227,6 +1227,11 @@ class FlowDashApp(Viewer):
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
         self._command_palette = CommandPaletteController.install(self)
         self._agent_session = self._build_agent_session()
+        if self._agent_session is not None and _served():
+            project = self.project if isinstance(self.project, Project) else None
+            watch_models(
+                pn.state.curdoc, project or self._settings_file_path(), self._refresh_models
+            )
         if self._agent_session is not None and self._shell is not None:
             toggle = self._agent_session.drawer.toggle
             toggle.stylesheets = [*toggle.stylesheets, _TOGGLE_ICON_ONLY_WHEN_COMPACT]
@@ -2898,22 +2903,16 @@ class FlowDashApp(Viewer):
         except ImportError as exc:
             logger.error("%s (%s)", AGENT_EXTRA_MISSING, exc)
             return None
-        from panel_flowdash.ai import model_choice
-
         entries, default = self._model_entries(ai)
-        offered = {
-            surface: [e for e in entries if e.offered(self._identity, surface)]
-            for surface in ("assistant", "explore")
-        }
-        if entries and not offered["assistant"]:
+        if entries and not any(e.offered(self._identity, "assistant") for e in entries):
             return None
-        models = [model_choice(e, ai, default) for e in offered["assistant"]]
-        ids = [m.id for m in models]
-        model = default if default in ids else next(iter(ids), None)
+        models, model, explore_models = self._offered_models(ai, entries, default)
         target = next((m.target for m in models if m.id == model), model)
         # With a choice the picker names every request's model, so an unusable default must not fail here.
         checks = {"defer_model_check": True} if len(models) > 1 else {}
-        exploring = self.explore_agent is not False and (not entries or bool(offered["explore"]))
+        exploring = self.explore_agent is not False and (
+            not entries or any(e.offered(self._identity, "explore") for e in entries)
+        )
         choice = next((m for m in models if m.id == model), None)
         # A model string given as `agent` is the default model, made with the project's provider key.
         try:
@@ -2937,9 +2936,6 @@ class FlowDashApp(Viewer):
         if agent is None:
             return None
         made = self.agent is None or self.agent is True or isinstance(self.agent, str)
-        explore_models = None
-        if entries and [e.id for e in offered["explore"]] != ids:
-            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
         # Explore starts on the first model offered to it, which may not be the assistant's.
         explore_choice = explore_models[0] if explore_models else choice
         explore_target = explore_choice.target if explore_models else target
@@ -3000,6 +2996,59 @@ class FlowDashApp(Viewer):
             agent_factory=self.agent_factory,
             explore_agent_factory=self.explore_agent_factory,
         )
+
+    def _offered_models(
+        self, ai: dict[str, t.Any], entries: t.Sequence, default: str | None
+    ) -> tuple[list, str | None, list | None]:
+        """Return the models offered to this session's person in the assistant, its model and Explore's.
+
+        Explore's models are None when they are the assistant's.
+        """
+        from panel_flowdash.ai import model_choice
+
+        offered = {
+            surface: [e for e in entries if e.offered(self._identity, surface)]
+            for surface in ("assistant", "explore")
+        }
+        models = [model_choice(e, ai, default) for e in offered["assistant"]]
+        ids = [m.id for m in models]
+        model = default if default in ids else next(iter(ids), None)
+        explore_models = None
+        if entries and [e.id for e in offered["explore"]] != ids:
+            explore_models = [model_choice(e, ai, default) for e in offered["explore"]]
+        return models, model, explore_models
+
+    def _refresh_models(self):
+        """Offer the models the project file lists now, e.g. after the admin view changed them.
+
+        A session that started without the assistant, or whose project file
+        lists no models any more, needs a reload to follow. One whose person is offered no model any more keeps the assistant
+        with an empty picker, and its requests are refused.
+        """
+        session = self._agent_session
+        if session is None:
+            return
+        ai = self._project_section("ai")
+        entries, default = self._model_entries(ai)
+        if not entries:
+            return
+        models, model, explore_models = self._offered_models(ai, entries, default)
+        if not models:
+            # A new session would get no assistant at all, so this one runs nothing either.
+            model, explore_models = None, []
+        session.set_models(models, model, explore_models, entries)
+        landing = getattr(self._home_page, "ask", None)
+        picker = getattr(landing, "picker", None)
+        if picker is not None:
+            from panel_agents import ModelChoice
+
+            offered, picked, remember = self._editor.explore_feed.model_options()
+            ids = [ModelChoice.coerce(m).id for m in offered]
+            picker.param.update(
+                models=offered,
+                value=picker.value if picker.value in ids else picked,
+                remember=remember,
+            )
 
     def _check_agent_factories(self):
         """Raise a ValueError for an agent factory given together with a ready-made agent.
