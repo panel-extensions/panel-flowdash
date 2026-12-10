@@ -161,7 +161,7 @@ def _open(page, report=False):
 
 
 # Samples the page on every animation frame from before it loads: how many
-# placeholders show and where each tile or report block is, by its key.
+# placeholders show and where each tile or report block on screen is, by its key.
 RECORDER = """
 (() => {
   window.__fdFrames = [];
@@ -190,7 +190,8 @@ RECORDER = """
     if (document.body) {
       const boxes = {};
       deep(document, ".flowdash-tile, .fd-report-node").forEach((el, i) => {
-        const r = rect(el);
+        // The grid keeps a tile transparent at its own height until it lays the tile out.
+        const r = el.checkVisibility({opacityProperty: true}) && rect(el);
         if (r) { boxes[key(el, i)] = r; }
       });
       window.__fdFrames.push({

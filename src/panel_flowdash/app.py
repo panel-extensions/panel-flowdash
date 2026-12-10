@@ -145,7 +145,6 @@ from panel_flowdash.ui.lineage import (
 )
 from panel_flowdash.ui.reports import REPORTS_ROUTE, REPORTS_SECTION_ID, reports_section
 from panel_flowdash.ui.settings_dialog import SharingAccess, share_link
-from panel_flowdash.ui.settled_resize import SettledResize
 from panel_flowdash.ui.shell import (
     DASHBOARD_EDIT_HEADER_SX,
     DASHBOARD_HEADER_SX,
@@ -177,6 +176,7 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
+from panel_flowdash.ui.vega_resize import VegaResize
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -1302,8 +1302,7 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
-        self._settled_resize = SettledResize(width=0, height=0, margin=0)
-        self._page_dialogs.append(self._settled_resize)
+        self._page_dialogs.append(VegaResize(width=0, height=0, margin=0))
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
@@ -3511,8 +3510,6 @@ class FlowDashApp(Viewer):
             *self._page_dialogs,
             self._overlay,
         ]
-        # Charts that drew before the boxes around them settled are drawn again at their size.
-        self._settled_resize.resize_when_settled(["flowdash-tile", "flowdash-report"])
         self._note_opened(asset_id)
         self._ask_pending_question(asset_id)
         fresh, self._fresh_dashboard = self._fresh_dashboard, None
