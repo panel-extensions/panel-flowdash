@@ -76,7 +76,17 @@ the page open before it: "Cell atlas · Wind Energy Explorer" on an asset,
 on the home page. The tab follows navigation, renames and a title saved in
 Admin › Theme without a reload. A `title` given in code wins over this one;
 without either, the title the app is served with (for example
-`pn.serve(routes, title=...)`) is used, and then "FlowDash".
+`pn.serve(routes, title=...)`) is used, and then the app's `default_title`,
+"FlowDash" unless code sets one. Admin › Theme shows that fallback greyed in
+an empty Title field. An empty `title` counts as none, so clearing it there
+brings back the fallback in the open session.
+
+An app built on FlowDash names itself with `default_title` rather than
+`title`, so the project file and Admin › Theme can still rename it:
+
+```python
+FlowDashApp.build_routes("my_project", default_title="Wind Platform")
+```
 
 Without a `favicon`, the browser tab shows one made from the logo: an SVG
 logo as it is, any other image padded to a 32 px square. The Apple touch

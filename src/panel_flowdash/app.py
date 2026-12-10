@@ -68,7 +68,12 @@ from panel_flowdash.component_settings import (
 )
 from panel_flowdash.database import database_config, stores
 from panel_flowdash.delivery import DeliveryHook, channels as delivery_channels, delivery_settings
-from panel_flowdash.document_title import PANEL_DEFAULT_TITLE, DocumentTitle, tab_title
+from panel_flowdash.document_title import (
+    APP_TITLE,
+    PANEL_DEFAULT_TITLE,
+    DocumentTitle,
+    tab_title,
+)
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
@@ -1066,16 +1071,33 @@ class FlowDashApp(Viewer):
         class_=BaseAssetStore, doc="Dashboard store instance for persistence."
     )
 
+    default_title = param.String(
+        default=None,
+        allow_None=True,
+        doc="""
+        The app's name when nothing else names it: neither ``title`` in code,
+        the project file's ``theme.title`` nor the title the app is served
+        with. An app built on FlowDash sets its own name here, which still
+        lets the project file and Admin > Theme rename it. Without one, the
+        default of ``title``, "FlowDash", is used.""",
+    )
+
     title = param.String(
-        default="FlowDash",
+        default=APP_TITLE,
         doc="""
         Application title, shown in the top bar and in the browser tab after
         the page shown (e.g. "Cell atlas · LUAD Targets"). Without one in code
         or the project file, the title the app is served with (e.g.
-        ``pn.serve(routes, title=...)``) is used.""",
+        ``pn.serve(routes, title=...)``) is used, and then ``default_title``.""",
     )
 
     _launcher: Launcher | None = None
+
+    # The app's names from the project file and from the server, see `_resolved_title`.
+    _project_title: str | None = None
+    _served_title: str | None = None
+    # The title `_apply_title` last set; a different one was set by code and is kept.
+    _auto_title: str | None = None
 
     # The asset store, ledger and audit log of the configured database, see `database_url`.
     _database: tuple[t.Any, UsageLedger, AuditTrail] | None = None
@@ -1372,6 +1394,7 @@ class FlowDashApp(Viewer):
                 self._page.param.watch(self._remember_rail_choice, "rail_open")
         self.param.watch(self._sync_page_sidebar, "sidebar")
         self.param.watch(self._on_title, "title")
+        self.param.watch(self._apply_title, "default_title")
         self._page.server_doc = self._page_server_doc(self._page.server_doc)
         self._sync_document_title()
         pn.state.onload(self._load_page_layout)
@@ -1533,7 +1556,10 @@ class FlowDashApp(Viewer):
             )
         except (ProjectError, OSError) as exc:
             logger.warning("Not using the project file's settings: %s", exc)
+            self._apply_title()
             return
+        title = overrides.pop("title", None)
+        self._project_title = title if isinstance(title, str) and title.strip() else None
         updates = {}
         for target, value in overrides.items():
             top, *path = target.split(".")
@@ -1555,6 +1581,29 @@ class FlowDashApp(Viewer):
         )
         if updates:
             self.param.update(updates)
+        self._apply_title()
+
+    def _resolved_title(self) -> str:
+        """Return the app's name when code gives none.
+
+        The project file's title comes first, then the title the app is
+        served with, then ``default_title``. An empty title counts as none,
+        so clearing it in Admin > Theme falls back rather than blanking the
+        header and tab.
+        """
+        return self._project_title or self._fallback_title()
+
+    def _fallback_title(self) -> str:
+        """Return the app's name when neither code nor the project file names it."""
+        return self._served_title or self.default_title or self.param.title.default
+
+    def _apply_title(self, *_events):
+        """Name the app with `_resolved_title` unless code named it."""
+        if "title" in self._explicit:
+            return
+        if self._auto_title is not None and self.title != self._auto_title:
+            return
+        self.title = self._auto_title = self._resolved_title()
 
     def _apply_theme(self):
         """Show the theme the project file now sets on this page."""
@@ -5457,17 +5506,13 @@ class FlowDashApp(Viewer):
         "Panel Application" when it was given none, and pmui's ``Page``
         prefers that over its own title. A title the server was given also
         becomes the app's title, retitling the header, when neither code nor
-        the project file names the app.
+        the project file names the app (see `_resolved_title`).
         """
 
         def wrapped(doc=None, title=None, location=True):
-            if (
-                title
-                and title != PANEL_DEFAULT_TITLE
-                and "title" not in self._explicit
-                and self.title == self.param.title.default
-            ):
-                self.title = title
+            if title and title != PANEL_DEFAULT_TITLE:
+                self._served_title = title
+                self._apply_title()
             return server_doc(doc, self._document_title.title, location)
 
         return wrapped

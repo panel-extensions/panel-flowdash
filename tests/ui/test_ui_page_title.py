@@ -109,6 +109,32 @@ def test_pn_serve_routes_title_the_tab_after_the_app(
     assert _served_title(page) == expected
 
 
+def test_an_apps_default_title_names_the_tab_until_the_theme_names_it(page, tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+    routes = FlowDashApp.build_routes(
+        tmp_path,
+        registry=REGISTRY,
+        store=MemoryAssetStore(),
+        notifications=False,
+        default_title="Lumen",
+    )
+    serve_component(page, routes, suffix="/admin/theme")
+    expect(page).to_have_title("Theme · Admin · Lumen", timeout=10000)
+
+    title = page.locator(".flowdash-setting-title input")
+    expect(title).to_have_value("")
+    expect(title).to_have_attribute("placeholder", "Lumen")
+    title.fill("Wind Platform")
+    title.press("Tab")
+    page.get_by_role("button", name="Save").click()
+    expect(page).to_have_title("Theme · Admin · Wind Platform")
+
+    title.fill("")
+    title.press("Tab")
+    page.get_by_role("button", name="Save").click()
+    expect(page).to_have_title("Theme · Admin · Lumen")
+
+
 def test_the_tab_title_follows_navigation_without_the_rail(page, tmp_path):
     store, asset_id = _store_with("Cell atlas")
     routes = FlowDashApp.build_routes(
