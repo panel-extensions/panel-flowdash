@@ -201,6 +201,9 @@ class TestAdminSection:
         view = SourcesAdmin(app._settings_project(), app=app)
         view.open_dialog()
         assert view._dialog.open
+        assert (
+            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
+        )
         assert view._kind.options == {"Warehouse": "warehouse"}
         assert (
             "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
@@ -469,14 +472,21 @@ class TestDefinedSources:
         assert registry.disconnected == []
         assert not _entries(app)
 
-    def test_a_locked_source_is_checked_when_it_can_be(self, tmp_path):
+    def test_a_locked_source_is_checked_when_it_can_be(self, tmp_path, monkeypatch):
         registry = FakeRegistry(defined=_defined())
         app = _app(tmp_path, registry)
         view = SourcesAdmin(app._settings_project(), app=app)
         asyncio.run(view.reload())
-        assert asyncio.run(view.check("luad")).ok
+        result = asyncio.run(view.check("luad"))
+        assert result.ok and result.message == "Read luad again."
+        assert result.tables == ("genes", "samples")
         assert _entries(app)[-1]["action"] == "checked"
+        notes = []
+        monkeypatch.setattr(
+            view, "_notify", lambda severity, message: notes.append((severity, message))
+        )
         assert not asyncio.run(view.check("atlas")).ok
+        assert notes == [("error", "atlas cannot be checked from here.")]
 
     def test_a_connected_source_cannot_take_a_defined_ones_name(self, tmp_path):
         registry = FakeRegistry(defined=_defined())
@@ -499,3 +509,29 @@ class TestDefinedSources:
         assert [row["id"] for row in view._table.object] == ["luad", "atlas"]
         assert not view._connect_button.visible
         assert all(row["check"] is None and row["refresh"] is None for row in view._table.object)
+
+    def test_connect_shows_when_every_kind_is_missing_and_says_what_to_install(self, tmp_path):
+        class Missing(FakeRegistry):
+            def kinds(self):
+                return [kind for kind in super().kinds() if kind.missing]
+
+        app = _app(tmp_path, Missing())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert view._connect_button.visible
+        assert "Connect a source" in view._table.empty
+        view.open_dialog()
+        assert view._dialog.open
+        assert (
+            "Snowflake (needs the snowflake-connector-python package)" in view._unavailable.object
+        )
+
+    def test_without_kinds_the_empty_list_does_not_offer_to_connect(self, tmp_path):
+        class Listed(SourceRegistry):
+            def sources(self):
+                return []
+
+        app = _app(tmp_path, Listed())
+        view = SourcesAdmin(app._settings_project(), app=app)
+        asyncio.run(view.reload())
+        assert view._table.empty == "This app reads no sources yet."

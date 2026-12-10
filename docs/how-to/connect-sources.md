@@ -1,8 +1,8 @@
 # Let Admins Connect Data Sources
 
 An admin can connect a database, a warehouse or a file from the admin view,
-without editing YAML or code: Admin, Sources lists the connected sources and
-opens a Connect a source dialog. panel-flowdash ships no database drivers, so
+without editing YAML or code: Admin, Sources lists every source the app
+reads and opens a Connect a source dialog. panel-flowdash ships no database drivers, so
 the kinds of source and what connecting one means come from the host app: it
 gives `FlowDashApp.source_registry` a `SourceRegistry`. Without one the
 Sources section is not shown. Lumen provides a registry for its sources.
@@ -112,10 +112,10 @@ class Sources(SourceRegistry):
     allowed_env = ["FLOWDASH_SOURCE_*"]
 
     def kinds(self):
-        return [postgres]
+        return [postgres]  # optional: without kinds the section only lists sources
 
     def sources(self):
-        return [...]  # ConnectedSource for each, with status, tables and who added it
+        return [...]  # a ConnectedSource for every source the app reads
 
     def disconnect(self, name, person=None):
         ...
@@ -137,8 +137,19 @@ database to `check`. `disconnect`, `used_by` and `check` are optional: without `
 `check` the list does not offer them, and the disconnect confirmation lists
 the dashboards, reports and chats that read the source (see
 [See What Uses a Source, Table or Asset](lineage.md)) and adds what
-`used_by` returns. A `ConnectedSource` with `editable=False`, such as
-one set up in code, is listed without Edit and Disconnect.
+`used_by` returns.
+
+`sources` lists every source the app reads, not only those connected here,
+so the admin sees them all. Give a source defined in code or the project
+file `defined_in="code"` or `defined_in="the project file"`: it is listed
+locked, its Added by column says "Defined in code" and hovering its lock
+explains that it is changed there, not here. `editable=False` locks a row
+too but only says "Managed by the app", so prefer `defined_in` when you
+can say where the source comes from. Set `can_check=False` or
+`can_refresh=False` on a source your `check` or `refresh` cannot handle to
+hide those buttons for it. Project export and import see these sources as
+well: an export lists them, and an import into an app that defines them
+finds them instead of asking the admin to connect them.
 
 Every field of these classes is in the
 [Host Hooks reference](../reference/generated/hooks.md#data-sources).

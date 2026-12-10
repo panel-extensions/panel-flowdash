@@ -79,15 +79,21 @@ class SourceCheck:
 
 @dataclass(frozen=True)
 class ConnectedSource:
-    """A source the registry has connected, as the admin view lists it.
+    """A source the app reads, as the admin view lists it.
 
     ``status`` is ``"connected"``, ``"error"`` (``message`` says why) or
     ``"unknown"``. ``location`` is a short description without secrets, e.g.
     ``postgresql://ana@db.example.com/sales``. ``values`` fills the edit form
     again: its fields, without any secret value written out (a ``${VARIABLE}``
     reference may stay). ``added_at`` and ``checked_at`` are ISO 8601 times.
-    ``editable`` is False for a source set up in code or a file, which the
-    admin view shows but does not edit or disconnect.
+    ``defined_in`` says where a source not connected from the admin view
+    comes from, completing "Defined in ...": ``"code"`` or ``"the project
+    file"``, say. It locks the source: the admin view lists it but does not
+    edit or disconnect it, and explains why on hover. ``editable=False``
+    locks a source too, shown as "Managed by the app"; prefer ``defined_in``
+    for a source set up in code or a file. ``can_check`` and
+    ``can_refresh`` turn off the Check and Refresh buttons for this source
+    when the registry cannot check or refresh it.
     """
 
     name: str

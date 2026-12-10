@@ -30,6 +30,8 @@ from panel_flowdash.project_archive import (
 )
 from panel_flowdash.sources import ConnectedSource, SourceRegistry
 
+from .fake_sources import FakeRegistry
+
 ENCRYPTED = {"encrypted": "gAAAAABfakeciphertext", "key_id": "abc123"}
 
 DEV_FILE = """\
@@ -378,6 +380,31 @@ class TestImport:
         )
         (source,) = [r for r in mapped.rows if r.kind == "source"]
         assert (source.status, source.action) == ("unchanged", "use as prod_db")
+
+    def test_a_source_defined_in_code_is_exported_and_found_on_import(self, dev, tmp_path):
+        project, store, _ = dev
+        registry = FakeRegistry(
+            defined=[
+                ConnectedSource(
+                    "dev_db",
+                    "file",
+                    location="https://ana:pw@example.com/sales.parquet",
+                    defined_in="code",
+                )
+            ]
+        )
+        data = export_project(project, store, source_registry=registry)
+        (row,) = read_archive(data).manifest["sources"]
+        assert (row["name"], row["kind"]) == ("dev_db", "file")
+        assert "pw" not in row["location"]
+        plan = plan_import(
+            data,
+            Project(str(tmp_path / PROJECT_FILE)),
+            MemoryAssetStore(),
+            source_registry=registry,
+        )
+        (source,) = [r for r in plan.rows if r.kind == "source"]
+        assert (source.status, source.action) == ("unchanged", "use")
 
     def test_access_settings_stay_the_projects_unless_included(self, dev, tmp_path):
         project, store, _ = dev

@@ -1,8 +1,9 @@
 """The Sources section of the admin view: the data sources the host app reads, and connecting more.
 
-It lists what ``FlowDashApp.source_registry`` (see `panel_flowdash.sources`)
-has connected, and the sources defined in code or a file as locked rows
-that can be checked or refreshed but not edited or disconnected, and opens a dialog that builds each kind's form from its JSON
+It lists every source ``FlowDashApp.source_registry`` (see
+`panel_flowdash.sources`) reports: those connected here, and those defined
+in code or a file as locked rows that can be checked or refreshed but not
+edited or disconnected. Its dialog builds each kind's form from its JSON
 schema, tests the connection and connects it, edits a source or rotates its
 credentials, and disconnects one, saying what uses it. Each action is
 logged in the audit log as a ``"source"`` entry. Typed secrets are cleared
@@ -185,6 +186,7 @@ class SourcesAdmin(Viewer):
         self._editing: str | None = None
         self._passed: str | None = None
         self._kinds: list[SourceKind] = []
+        self._read = False
         self._sources: list[ConnectedSource] = []
         self._usage: dict[str, list] = {}
         self._widgets: dict[str, t.Any] = {}
@@ -322,6 +324,7 @@ class SourcesAdmin(Viewer):
         """Read the kinds and sources from the registry, in a worker thread, and redraw the list."""
         if self._registry is not None:
             self._kinds = await self._list(self._registry.kinds, "kinds of source")
+            self._read = True
             self._sources = await self._list(self._registry.sources, "sources")
             self._usage = await asyncio.to_thread(self._source_usage)
         self.refresh()
@@ -364,7 +367,13 @@ class SourcesAdmin(Viewer):
             )
             return
         labels = {k.name: k.label for k in self.kinds()}
-        self._connect_button.visible = self.editable and any(not k.missing for k in self._kinds)
+        if self._read:
+            self._connect_button.visible = self.editable and bool(self._kinds)
+        self._table.empty = (
+            "No sources are connected yet. Connect a source to add one."
+            if self._connect_button.visible
+            else "This app reads no sources yet."
+        )
         can_check = self.editable and self._can_check()
         can_refresh = self.editable and self._can_refresh()
         source_policies = freshness.policies(self.project)
@@ -473,6 +482,7 @@ class SourcesAdmin(Viewer):
             self._notify("error", f"There is no source called {name}.")
             return SourceCheck(False, f"There is no source called {name}.")
         if not source.can_check:
+            self._notify("error", f"{name} cannot be checked from here.")
             return SourceCheck(False, f"{name} cannot be checked from here.")
         try:
             result = await call(self._registry.check, name)

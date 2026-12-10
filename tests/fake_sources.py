@@ -139,7 +139,10 @@ class FakeRegistry(SourceRegistry):
         return self.used
 
     def check(self, name):
+        defined = next((s for s in self.defined if s.name == name), None)
+        if defined is not None:
+            return SourceCheck(True, f"Read {name} again.", defined.tables)
         if name not in self.stored:
-            return SourceCheck(True, "Read it again.", self.tables)
+            raise SourceError(f"There is no source called {name}.")
         values = resolve_values(SCHEMA, self.stored[name]["values"], allowed_env=self.allowed_env)
         return SourceCheck(values.get("password") == PASSWORD, "Still connected.", self.tables)
