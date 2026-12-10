@@ -14,12 +14,7 @@ from panel_flowdash.admin import MCPSettings
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import Identity
 from panel_flowdash.mcp import KILO_PAGES_READ_ONLY_TOOLS, MCP_CHECKS
-from panel_flowdash.oauth import (
-    OAuthTokenManager,
-    SQLiteOAuthStore,
-    StoredOAuthConnection,
-    oauth_conn_key,
-)
+from panel_flowdash.oauth import oauth_manager_for
 from panel_flowdash.project import PROJECT_FILE, load_project
 from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
 
@@ -33,48 +28,22 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def _seed_conn(
-    store: SQLiteOAuthStore,
-    *,
-    server_id: str = "pages",
-    user_id: str = "alice",
-    status: str = "active",
-    days_left: float = 25.0,
-    principal: str = "alice@acme.example",
-    display_name: str = "Alice Analyst",
+    manager, *, days_left: float = 25.0, status: str = "active", user_id: str = "alice"
 ) -> None:
     now = dt.datetime.now(dt.UTC)
-    store.save_connection(
-        StoredOAuthConnection(
-            conn_key=oauth_conn_key(server_id, user_id),
-            server_id=server_id,
-            user_id=user_id,
-            issuer="https://pages.acme.example",
-            client_id="https://dash.acme.example/oauth/client.json",
-            token_endpoint="https://pages.acme.example/oauth/token",
-            revocation_endpoint=None,
-            resource="https://pages.acme.example/mcp",
-            scopes=("pages:read", "pages:write", "offline_access"),
-            remote_principal=principal,
-            remote_display_name=display_name,
-            access_token_enc=(
-                json.dumps(encrypt_secret("at_test_12345678", signed_in=False))
-                if status == "active"
-                else None
-            ),
-            access_expires_at=now + dt.timedelta(minutes=10),
-            refresh_token_enc=(
-                json.dumps(encrypt_secret("rt_test_12345678", signed_in=False))
-                if status == "active"
-                else None
-            ),
-            authorized_at=now - dt.timedelta(days=5),
-            grant_expires_at=now + dt.timedelta(days=days_left),
-            generation=1,
-            status=status,  # type: ignore[arg-type]
-            signed_in=False,
-            updated_at=now,
-        )
-    )
+    record = {
+        "resource": "https://pages.acme.example/mcp",
+        "scopes": ["pages:read", "pages:write", "offline_access"],
+        "principal": "alice@acme.example",
+        "display_name": "Alice Analyst",
+        "authorized_at": (now - dt.timedelta(days=5)).isoformat(),
+        "grant_expires_at": (now + dt.timedelta(days=days_left)).isoformat(),
+        "status": status,
+        "generation": 1,
+        "metadata": {},
+        "secret": encrypt_secret(json.dumps({"tokens": {"access_token": "at_test"}})),
+    }
+    manager.store.put("conn", "pages", user_id, record)
 
 
 def test_admin_adds_kilo_pages_preset_with_configurable_origin(page, tmp_path, monkeypatch):
@@ -143,9 +112,8 @@ def test_non_admin_per_user_oauth_status_warning_and_disconnect(page, tmp_path, 
         "      description: Collaborative team pages\n"
         "      auth: oauth\n"
     )
-    oauth_store = SQLiteOAuthStore(tmp_path / ".flowdash" / "oauth.db")
-    _seed_conn(oauth_store, days_left=5.0)  # <= 7 days -> triggers 7-day warning!
-    manager = OAuthTokenManager(oauth_store)
+    manager = oauth_manager_for(tmp_path)
+    _seed_conn(manager, days_left=5.0)
     alice = Identity(user="alice", oauth_user="alice")
 
     def factory():

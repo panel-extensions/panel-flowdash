@@ -34,7 +34,7 @@ import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any
 
 from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
@@ -722,102 +722,36 @@ def _retry_sharing(operation: Callable[[], Any]) -> Any:
             delay = min(delay * 2, 0.1)
 
 
-class FileLock:
-    """Exclusive cross-process lock on a file (``fcntl`` on POSIX, ``msvcrt`` on Windows)."""
-
-    def __init__(self, path: Path):
-        self.path = Path(path)
-        self._handle: BinaryIO | None = None
-
-    def try_acquire(self) -> bool:
-        """Attempt to acquire the lock without blocking; return True on success."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(self.path, "a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                try:
-                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-                except OSError:
-                    handle.close()
-                    return False
-            else:
-                import errno
-                import fcntl
-
-                try:
-                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    handle.close()
-                    return False
-                except OSError as exc:
-                    if exc.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
-                        handle.close()
-                        return False
-                    raise
-        except Exception:
-            handle.close()
-            raise
-        self._handle = handle
-        return True
-
-    def acquire(self) -> None:
-        """Acquire the lock, blocking until available."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        handle = open(self.path, "a+b")
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                for attempt in range(6):
-                    try:
-                        # Each attempt retries for about ten seconds before raising.
-                        msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-                        break
-                    except OSError:
-                        if attempt == 5:
-                            raise
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        except Exception:
-            handle.close()
-            raise
-        self._handle = handle
-
-    def release(self) -> None:
-        """Release the lock if currently held."""
-        handle = self._handle
-        self._handle = None
-        if handle is None:
-            return
-        try:
-            if os.name == "nt":
-                import msvcrt
-
-                handle.seek(0)
-                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-        finally:
-            handle.close()
-
-
 @contextlib.contextmanager
 def file_lock(path: Path):
     """Hold an exclusive lock on *path* (``fcntl`` on POSIX, ``msvcrt`` on Windows), across processes."""
-    lock = FileLock(path)
-    lock.acquire()
-    try:
-        yield
-    finally:
-        lock.release()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            for attempt in range(6):
+                try:
+                    # Each attempt retries for about ten seconds before raising.
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    if attempt == 5:
+                        raise
+            try:
+                yield
+            finally:
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def _read(path: Path) -> str:

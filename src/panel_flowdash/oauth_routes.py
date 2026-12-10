@@ -42,6 +42,7 @@ from panel_flowdash.oauth import (
     OAuthError,
     OAuthStorageBlockedError,
     OAuthTokenManager,
+    _clean_prefix,
     build_client_metadata,
     oauth_storage_blocked,
     safe_return_to,
@@ -67,11 +68,6 @@ class OAuthRouteContext:
     resolve_request_user: (
         Callable[[RequestHandler], t.Awaitable[tuple[str | None, bool]]] | None
     ) = None
-
-
-def _clean_prefix(prefix: str) -> str:
-    stripped = (prefix or "").strip("/")
-    return f"/{stripped}" if stripped else ""
 
 
 def _request_origin(handler: RequestHandler, trusted_proxies: Iterable[str] = ()) -> str:
@@ -308,102 +304,100 @@ class OAuthClientMetadataHandler(_BaseOAuthHandler):
         self.finish(json.dumps(metadata, indent=2))
 
 
-class OAuthStartHandler(_BaseOAuthHandler):
-    """Starts an OAuth 2.1 PKCE S256 authorization flow for the current user."""
+class _PageError(Exception):
+    def __init__(self, status: int, title: str, detail: str) -> None:
+        super().__init__(detail)
+        self.status, self.title, self.detail = status, title, detail
 
-    async def get(self) -> None:
-        prefix = _clean_prefix(self.oauth_ctx.url_prefix)
-        default_next = f"{prefix}/admin/mcp"
-        return_to = safe_return_to(
-            self.get_query_argument("next", default=default_next), default_next
-        )
-        server_id = (self.get_query_argument("server", default="") or "").strip()
-        if not server_id:
-            _render_error_page(
-                self, 400, "Missing MCP server", "Specify `?server=<id>` to connect.", return_to
-            )
-            return
 
+class _FlowHandler(_BaseOAuthHandler):
+    """Runs ``_flow`` and renders any :class:`_PageError` or unexpected failure as a page."""
+
+    failure_title = "OAuth sign-in failed"
+
+    def _arg(self, name: str) -> str:
+        return (self.get_query_argument(name, default="") or "").strip()
+
+    async def _identity(self, unavailable: str) -> tuple[Identity, bool, bool, bool]:
         identity, signed_in, is_local, is_admin = await _resolve_request_identity(
             self, self.oauth_ctx
         )
         blocked = oauth_storage_blocked(signed_in=signed_in, is_local=is_local)
         if identity is None or blocked is not None:
-            _render_error_page(
-                self,
-                403,
-                "OAuth connection unavailable",
-                blocked or "Sign in to connect an OAuth MCP server.",
-                return_to,
-            )
-            return
+            raise _PageError(403, "OAuth connection unavailable", blocked or unavailable)
+        return identity, signed_in, is_local, is_admin
 
-        servers = self.oauth_ctx.get_servers()
-        config = servers.get(server_id)
-        if config is None or not config.enabled or not config.is_oauth or config.auth is None:
-            _render_error_page(
-                self,
+    async def get(self) -> None:
+        self.back = f"{_clean_prefix(self.oauth_ctx.url_prefix)}/admin/mcp"
+        try:
+            target = await self._flow()
+        except _PageError as exc:
+            _render_error_page(self, exc.status, exc.title, exc.detail, self.back)
+            return
+        except OAuthStorageBlockedError as exc:
+            _render_error_page(self, 403, "OAuth storage blocked", str(exc), self.back)
+            return
+        except OAuthError as exc:
+            _render_error_page(self, 400, self.failure_title, str(exc), self.back)
+            return
+        except Exception as exc:
+            logger.exception("Unexpected error in %s", type(self).__name__)
+            _render_error_page(self, 502, self.failure_title, error_text(exc), self.back)
+            return
+        self.set_header("Cache-Control", "no-store")
+        self.redirect(target, status=302)
+
+    async def _flow(self) -> str:
+        raise NotImplementedError
+
+
+class OAuthStartHandler(_FlowHandler):
+    """Starts an OAuth 2.1 PKCE S256 authorization flow for the current user."""
+
+    failure_title = "Could not start OAuth sign-in"
+
+    async def _flow(self) -> str:
+        self.back = safe_return_to(self._arg("next") or self.back, self.back)
+        server_id = self._arg("server")
+        if not server_id:
+            raise _PageError(400, "Missing MCP server", "Specify `?server=<id>` to connect.")
+        identity, signed_in, is_local, is_admin = await self._identity(
+            "Sign in to connect an OAuth MCP server."
+        )
+        config = self.oauth_ctx.get_servers().get(server_id)
+        if config is None or not config.enabled or config.auth is None:
+            raise _PageError(
                 404,
                 "OAuth server not found",
                 f"MCP server {server_id!r} is not enabled for OAuth.",
-                return_to,
             )
-            return
-
-        if config.auth.mode == "shared":
-            if not is_admin:
-                _render_error_page(
-                    self,
-                    403,
-                    "Administrator required",
-                    "Only an administrator may connect a shared OAuth MCP server.",
-                    return_to,
-                )
-                return
-        elif not mcp_server_authorized(config, identity, is_admin=is_admin):
-            _render_error_page(
-                self,
+        if config.auth.mode == "shared" and not is_admin:
+            raise _PageError(
+                403,
+                "Administrator required",
+                "Only an administrator may connect a shared OAuth MCP server.",
+            )
+        if config.auth.mode != "shared" and not mcp_server_authorized(
+            config, identity, is_admin=is_admin
+        ):
+            raise _PageError(
                 403,
                 "Access denied",
                 f"You do not have permission to connect MCP server {server_id!r}.",
-                return_to,
             )
-            return
-
-        raw_extra = (self.get_query_argument("scope", default="") or "").strip()
-        extra_scopes = [s for s in raw_extra.replace(",", " ").split() if s] if raw_extra else []
         req_origin, public = self._effective_base_url()
-        public_for_cimd = public or (
-            req_origin if (url_origin(req_origin) or ("",))[0] == "https" else None
-        )
-
-        try:
-            manager = self.oauth_ctx.get_manager()
-            authorize_url, cookie_nonce = await manager.start_authorization(
-                config,
-                user_id=identity.user,
-                redirect_uri=self._callback_redirect_uri(),
-                public_base_url=public_for_cimd,
-                url_prefix=self.oauth_ctx.url_prefix,
-                return_to=return_to,
-                extra_scopes=extra_scopes,
-                signed_in=signed_in,
-                is_local=is_local,
-            )
-        except OAuthStorageBlockedError as exc:
-            _render_error_page(self, 403, "OAuth storage blocked", str(exc), return_to)
-            return
-        except OAuthError as exc:
-            _render_error_page(self, 400, "Could not start OAuth sign-in", str(exc), return_to)
-            return
-        except Exception as exc:
-            logger.exception("Unexpected error starting OAuth flow for %r", server_id)
-            _render_error_page(
-                self, 502, "Could not start OAuth sign-in", error_text(exc), return_to
-            )
-            return
-
         is_https = (url_origin(public or req_origin) or ("http",))[0] == "https"
+        authorize_url, cookie_nonce = await self.oauth_ctx.get_manager().start_authorization(
+            config,
+            user_id=identity.user,
+            redirect_uri=self._callback_redirect_uri(),
+            public_base_url=public or (req_origin if is_https else None),
+            url_prefix=self.oauth_ctx.url_prefix,
+            return_to=self.back,
+            extra_scopes=self._arg("scope").replace(",", " ").split(),
+            signed_in=signed_in,
+            is_local=is_local,
+        )
         self.set_cookie(
             OAUTH_STATE_COOKIE,
             cookie_nonce,
@@ -413,170 +407,102 @@ class OAuthStartHandler(_BaseOAuthHandler):
             path=self._cookie_path(),
             max_age=int(OAUTH_STATE_TTL_SECONDS),
         )
-        self.set_header("Cache-Control", "no-store")
-        self.redirect(authorize_url, status=302)
+        return authorize_url
 
 
-class OAuthCallbackHandler(_BaseOAuthHandler):
+class OAuthCallbackHandler(_FlowHandler):
     """Handles the OAuth 2.1 authorization callback and persists encrypted user tokens."""
 
-    async def get(self) -> None:
-        prefix = _clean_prefix(self.oauth_ctx.url_prefix)
-        default_next = f"{prefix}/admin/mcp"
+    failure_title = "OAuth callback rejected"
+
+    async def _flow(self) -> str:
         cookie_nonce = self.get_cookie(OAUTH_STATE_COOKIE)
         self._clear_state_cookie()
-
-        provider_error = (self.get_query_argument("error", default="") or "").strip()
-        if provider_error:
-            desc = (self.get_query_argument("error_description", default="") or "").strip()
-            msg = f"{provider_error}: {desc}" if desc else provider_error
-            _render_error_page(self, 400, "Authorization declined", msg, default_next)
-            return
-
-        code = (self.get_query_argument("code", default="") or "").strip()
-        state = (self.get_query_argument("state", default="") or "").strip()
-        iss_raw = self.get_query_argument("iss", default=None)
-        iss = iss_raw.strip() if isinstance(iss_raw, str) and iss_raw.strip() else None
-
-        identity, signed_in, is_local, is_admin = await _resolve_request_identity(
-            self, self.oauth_ctx
+        if provider_error := self._arg("error"):
+            desc = self._arg("error_description")
+            raise _PageError(
+                400,
+                "Authorization declined",
+                f"{provider_error}: {desc}" if desc else provider_error,
+            )
+        identity, signed_in, is_local, is_admin = await self._identity(
+            "Sign in before completing OAuth authorization."
         )
-        blocked = oauth_storage_blocked(signed_in=signed_in, is_local=is_local)
-        if identity is None or blocked is not None:
-            _render_error_page(
-                self,
-                403,
-                "OAuth connection unavailable",
-                blocked or "Sign in before completing OAuth authorization.",
-                default_next,
-            )
-            return
-
-        try:
-            manager = self.oauth_ctx.get_manager()
-            _info, return_to = await manager.finish_authorization(
-                state=state,
-                code=code,
-                iss=iss,
-                user_id=identity.user,
-                cookie_nonce=cookie_nonce,
-                signed_in=signed_in,
-                is_local=is_local,
-                is_admin=is_admin,
-            )
-        except OAuthStorageBlockedError as exc:
-            _render_error_page(self, 403, "OAuth storage blocked", str(exc), default_next)
-            return
-        except OAuthError as exc:
-            _render_error_page(self, 400, "OAuth callback rejected", str(exc), default_next)
-            return
-        except Exception as exc:
-            logger.exception("Unexpected error completing OAuth callback")
-            _render_error_page(self, 502, "OAuth callback failed", error_text(exc), default_next)
-            return
-
-        self.set_header("Cache-Control", "no-store")
-        self.redirect(safe_return_to(return_to, default_next), status=302)
+        _info, return_to = await self.oauth_ctx.get_manager().finish_authorization(
+            state=self._arg("state"),
+            code=self._arg("code"),
+            iss=self._arg("iss") or None,
+            user_id=identity.user,
+            cookie_nonce=cookie_nonce,
+            signed_in=signed_in,
+            is_local=is_local,
+            is_admin=is_admin,
+        )
+        return safe_return_to(return_to, self.back)
 
 
 class OAuthDisconnectHandler(_BaseOAuthHandler):
     """Revokes and removes the current user's (or shared) OAuth connection."""
 
     def check_xsrf_cookie(self) -> None:
-        # Enforce same-origin via Sec-Fetch-Site / Origin / Referer checks in post().
+        # post() checks Sec-Fetch-Site and the Origin or Referer itself.
         return
 
-    async def post(self) -> None:
+    def _reply(self, status: int, payload: dict[str, t.Any]) -> None:
+        self.set_status(status)
+        self.set_header("Content-Type", "application/json; charset=utf-8")
+        self.set_header("Cache-Control", "no-store")
+        self.finish(json.dumps(payload))
+
+    def _same_origin(self) -> bool:
         req_origin, public = self._effective_base_url()
-        allowed_origins = {
-            o for o in (url_origin(req_origin), url_origin(public)) if o is not None
-        }
-        sec_fetch_site = (self.request.headers.get("Sec-Fetch-Site") or "").strip().lower()
-        if sec_fetch_site and sec_fetch_site not in ("same-origin", "none"):
-            self.set_status(403)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(json.dumps({"ok": False, "error": "Cross-site disconnect refused."}))
+        allowed = {o for o in (url_origin(req_origin), url_origin(public)) if o is not None}
+        headers = self.request.headers
+        if (headers.get("Sec-Fetch-Site") or "same-origin").strip().lower() not in (
+            "same-origin",
+            "none",
+        ):
+            return False
+        source = (headers.get("Origin") or "").strip() or (headers.get("Referer") or "").strip()
+        return url_origin(source) in allowed
+
+    async def post(self) -> None:
+        if not self._same_origin():
+            self._reply(403, {"ok": False, "error": "Cross-origin disconnect refused."})
             return
-
-        origin_header = (self.request.headers.get("Origin") or "").strip()
-        referer_header = (self.request.headers.get("Referer") or "").strip()
-        if origin_header:
-            request_source = url_origin(origin_header)
-        elif referer_header:
-            request_source = url_origin(referer_header)
-        else:
-            request_source = None
-
-        if request_source is None or request_source not in allowed_origins:
-            self.set_status(403)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(json.dumps({"ok": False, "error": "Cross-origin disconnect refused."}))
-            return
-
-        server_id = (self.get_body_argument("server", default="") or "").strip()
+        server_id = (
+            self.get_body_argument("server", default="")
+            or self.get_query_argument("server", default="")
+            or ""
+        ).strip()
         if not server_id:
-            server_id = (self.get_query_argument("server", default="") or "").strip()
-        if not server_id and self.request.body:
-            try:
-                body = json.loads(self.request.body.decode("utf-8"))
-                if isinstance(body, Mapping) and isinstance(body.get("server"), str):
-                    server_id = body["server"].strip()
-            except ValueError:
-                pass
-
-        if not server_id:
-            self.set_status(400)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(json.dumps({"ok": False, "error": "Missing `server` parameter."}))
+            self._reply(400, {"ok": False, "error": "Missing `server` parameter."})
             return
-
         identity, signed_in, is_local, is_admin = await _resolve_request_identity(
             self, self.oauth_ctx
         )
         if identity is None or (not signed_in and not is_local):
-            self.set_status(403)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(json.dumps({"ok": False, "error": "Sign in required."}))
+            self._reply(403, {"ok": False, "error": "Sign in required."})
             return
-
-        servers = self.oauth_ctx.get_servers()
-        config = servers.get(server_id)
+        config = self.oauth_ctx.get_servers().get(server_id)
         if config is None or not config.is_oauth or config.auth is None:
-            self.set_status(404)
-            self.set_header("Content-Type", "application/json; charset=utf-8")
-            self.finish(
-                json.dumps({"ok": False, "error": f"OAuth server {server_id!r} not found."})
+            self._reply(404, {"ok": False, "error": f"OAuth server {server_id!r} not found."})
+            return
+        if config.auth.mode == "shared" and not is_admin:
+            self._reply(
+                403, {"ok": False, "error": "Administrator required for shared disconnect."}
             )
             return
-
-        if config.auth.mode == "shared":
-            if not is_admin:
-                self.set_status(403)
-                self.set_header("Content-Type", "application/json; charset=utf-8")
-                self.finish(
-                    json.dumps(
-                        {"ok": False, "error": "Administrator required for shared disconnect."}
-                    )
-                )
-                return
-            user_key = SHARED_USER_KEY
-        else:
-            user_key = identity.user
-
-        manager = self.oauth_ctx.get_manager()
-        disconnected = await manager.disconnect(server_id, user_key)
-
-        accept = (self.request.headers.get("Accept") or "").lower()
+        user_key = SHARED_USER_KEY if config.auth.mode == "shared" else identity.user
+        disconnected = await self.oauth_ctx.get_manager().disconnect(server_id, user_key)
         next_path = self.get_body_argument("next", default=None) or self.get_query_argument(
             "next", default=None
         )
-        if next_path and "application/json" not in accept:
-            prefix = _clean_prefix(self.oauth_ctx.url_prefix)
-            self.redirect(safe_return_to(next_path, f"{prefix}/admin/mcp"), status=302)
+        if next_path and "application/json" not in (self.request.headers.get("Accept") or ""):
+            fallback = f"{_clean_prefix(self.oauth_ctx.url_prefix)}/admin/mcp"
+            self.redirect(safe_return_to(next_path, fallback), status=302)
             return
-        self.set_header("Content-Type", "application/json; charset=utf-8")
-        self.set_header("Cache-Control", "no-store")
-        self.finish(json.dumps({"ok": True, "disconnected": disconnected}))
+        self._reply(200, {"ok": True, "disconnected": disconnected})
 
 
 def oauth_extra_patterns(

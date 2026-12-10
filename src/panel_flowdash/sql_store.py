@@ -22,8 +22,6 @@ default) so they can share a database with other applications, and a
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import datetime as dt
 import json
 import logging
@@ -33,8 +31,7 @@ import random
 import threading
 import time
 import typing as t
-import uuid
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -165,54 +162,16 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("person", _KEY),
             sa.Column("entry_json", _LONG_TEXT, nullable=False),
         ),
-        "oauth_connections": sa.Table(
-            f"{prefix}oauth_connections",
+        # OAuth connections to MCP servers, their pending authorizations and
+        # refresh leases, keyed by kind, server and user (see panel_flowdash.oauth).
+        "oauth": sa.Table(
+            f"{prefix}oauth",
             metadata,
-            sa.Column("conn_key", _KEY, primary_key=True),
-            sa.Column("server_id", _KEY, nullable=False),
-            sa.Column("user_id", _KEY, nullable=False, index=True),
-            sa.Column("issuer", sa.Text, nullable=False),
-            sa.Column("client_id", sa.Text, nullable=False),
-            sa.Column("token_endpoint", sa.Text, nullable=False),
-            sa.Column("revocation_endpoint", sa.Text),
-            sa.Column("resource", sa.Text),
-            sa.Column("scopes", sa.Text, nullable=False, default=""),
-            sa.Column("remote_principal", sa.Text),
-            sa.Column("remote_display_name", sa.Text),
-            sa.Column("access_token_enc", _LONG_TEXT),
-            sa.Column("access_expires_at", _TIME),
-            sa.Column("refresh_token_enc", _LONG_TEXT),
-            sa.Column("authorized_at", _TIME, nullable=False),
-            sa.Column("grant_expires_at", _TIME),
-            sa.Column("generation", sa.Integer, nullable=False, default=1),
-            sa.Column("status", sa.String(32), nullable=False, default="active"),
-            sa.Column("signed_in", sa.Boolean, nullable=False, default=False),
-            sa.Column("refresh_lease_owner", _KEY),
-            sa.Column("refresh_lease_until", _TIME),
-            sa.Column("updated_at", _TIME, nullable=False),
-        ),
-        "oauth_states": sa.Table(
-            f"{prefix}oauth_states",
-            metadata,
-            sa.Column("state_hash", _KEY, primary_key=True),
-            sa.Column("user_id", _KEY, nullable=False),
-            sa.Column("server_id", _KEY, nullable=False),
-            sa.Column("mode", sa.String(16), nullable=False),
-            sa.Column("scopes", sa.Text, nullable=False, default=""),
-            sa.Column("code_verifier_enc", _LONG_TEXT, nullable=False),
-            sa.Column("redirect_uri", sa.Text, nullable=False),
-            sa.Column("expected_issuer", sa.Text, nullable=False),
-            sa.Column("iss_required", sa.Boolean, nullable=False, default=False),
-            sa.Column("client_id", sa.Text, nullable=False),
-            sa.Column("token_endpoint", sa.Text, nullable=False),
-            sa.Column("revocation_endpoint", sa.Text),
-            sa.Column("resource", sa.Text),
-            sa.Column("return_to", sa.Text, nullable=False),
-            sa.Column("nonce_cookie_hash", _KEY, nullable=False),
-            sa.Column("whoami_url", sa.Text),
-            sa.Column("grant_lifetime_days", sa.Double),
-            sa.Column("signed_in", sa.Boolean, nullable=False, default=False),
-            sa.Column("expires_at", _TIME, nullable=False),
+            sa.Column("kind", sa.String(16), primary_key=True),
+            sa.Column("server", _KEY, primary_key=True),
+            sa.Column("user", _KEY, primary_key=True),
+            sa.Column("data_json", _LONG_TEXT, nullable=False),
+            sa.Column("expires_at", _TIME),
         ),
     }
     return metadata, tables
@@ -1100,355 +1059,134 @@ class SQLAuditTrail(AuditTrail):
 
 
 class SQLOAuthStore:
-    """OAuth 2.1 token and state store backed by SQLAlchemy with atomic DB refresh leases."""
+    """OAuth records for MCP servers, one JSON document per kind, server and user.
 
-    def __init__(
-        self,
-        db: Database | str | URL,
-        *,
-        prefix: str = DEFAULT_PREFIX,
-        lease_seconds: float = 15.0,
-    ):
+    ``panel_flowdash.oauth`` keeps three kinds: ``conn`` (a connection with its
+    encrypted tokens), ``state`` (a pending authorization, keyed by its state's
+    hash) and ``lease`` (who refreshes a connection's tokens until when).
+    """
+
+    def __init__(self, db: Database | str | URL, *, prefix: str = DEFAULT_PREFIX):
         self.db = _as_database(db, prefix)
-        self._conns = self.db.tables["oauth_connections"]
-        self._states = self.db.tables["oauth_states"]
-        self.lease_seconds = float(lease_seconds)
-        self._scope = f"sql:{self.db}:{self.db.prefix}"
+        self._table = self.db.tables["oauth"]
 
     def __repr__(self) -> str:  # noqa: D105
-        return f"{type(self).__name__}({str(self.db)!r})"
+        return f"SQLOAuthStore({self.db})"
 
-    @staticmethod
-    def _row_to_conn(row):
-        from panel_flowdash.oauth import StoredOAuthConnection
+    def _key(self, kind: str, server: str, user: str) -> tuple[t.Any, ...]:
+        table = self._table
+        return (table.c.kind == kind, table.c.server == server, table.c.user == user)
 
-        return StoredOAuthConnection(
-            conn_key=row.conn_key,
-            server_id=row.server_id,
-            user_id=row.user_id,
-            issuer=row.issuer,
-            client_id=row.client_id,
-            token_endpoint=row.token_endpoint,
-            revocation_endpoint=row.revocation_endpoint,
-            resource=row.resource,
-            scopes=tuple(s for s in (row.scopes or "").split(" ") if s),
-            remote_principal=row.remote_principal,
-            remote_display_name=row.remote_display_name,
-            access_token_enc=row.access_token_enc,
-            access_expires_at=_utc(row.access_expires_at),
-            refresh_token_enc=row.refresh_token_enc,
-            authorized_at=_utc(row.authorized_at) or _now(),
-            grant_expires_at=_utc(row.grant_expires_at),
-            generation=int(row.generation),
-            status=row.status,
-            signed_in=bool(row.signed_in),
-            updated_at=_utc(row.updated_at) or _now(),
+    def get(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Return the document stored for *kind*, *server* and *user*, or None."""
+        row = self.db.run(
+            lambda conn: conn.execute(
+                sa.select(self._table.c.data_json).where(*self._key(kind, server, user))
+            ).first(),
+            write=False,
         )
+        return json.loads(row.data_json) if row is not None else None
 
-    @staticmethod
-    def _row_to_state(row):
-        from panel_flowdash.oauth import StoredOAuthState
+    def update(
+        self,
+        kind: str,
+        server: str,
+        user: str,
+        change: Callable[[dict[str, t.Any] | None], dict[str, t.Any] | None],
+        expires_at: dt.datetime | None = None,
+    ) -> dict[str, t.Any] | None:
+        """Replace the document with what *change* makes of it (None deletes it), atomically."""
+        table, key = self._table, self._key(kind, server, user)
 
-        return StoredOAuthState(
-            state_hash=row.state_hash,
-            user_id=row.user_id,
-            server_id=row.server_id,
-            mode=row.mode,
-            scopes=tuple(s for s in (row.scopes or "").split(" ") if s),
-            code_verifier_enc=row.code_verifier_enc,
-            redirect_uri=row.redirect_uri,
-            expected_issuer=row.expected_issuer,
-            iss_required=bool(row.iss_required),
-            client_id=row.client_id,
-            token_endpoint=row.token_endpoint,
-            revocation_endpoint=row.revocation_endpoint,
-            resource=row.resource,
-            return_to=row.return_to,
-            nonce_cookie_hash=row.nonce_cookie_hash,
-            whoami_url=row.whoami_url,
-            grant_lifetime_days=(
-                float(row.grant_lifetime_days) if row.grant_lifetime_days is not None else None
-            ),
-            signed_in=bool(row.signed_in),
-            expires_at=_utc(row.expires_at) or _now(),
-        )
-
-    def save_state(self, state) -> None:
-        values = {
-            "state_hash": state.state_hash,
-            "user_id": state.user_id,
-            "server_id": state.server_id,
-            "mode": state.mode,
-            "scopes": " ".join(state.scopes),
-            "code_verifier_enc": state.code_verifier_enc,
-            "redirect_uri": state.redirect_uri,
-            "expected_issuer": state.expected_issuer,
-            "iss_required": bool(state.iss_required),
-            "client_id": state.client_id,
-            "token_endpoint": state.token_endpoint,
-            "revocation_endpoint": state.revocation_endpoint,
-            "resource": state.resource,
-            "return_to": state.return_to,
-            "nonce_cookie_hash": state.nonce_cookie_hash,
-            "whoami_url": state.whoami_url,
-            "grant_lifetime_days": state.grant_lifetime_days,
-            "signed_in": bool(state.signed_in),
-            "expires_at": state.expires_at,
-        }
-
-        def op(conn: Connection):
-            conn.execute(
-                sa.delete(self._states).where(self._states.c.state_hash == state.state_hash)
-            )
-            conn.execute(sa.insert(self._states).values(values))
-
-        self.db.run(op)
-
-    def consume_state(self, state_hash: str):
-        def op(conn: Connection):
-            row = conn.execute(
-                sa.select(self._states).where(self._states.c.state_hash == state_hash)
-            ).first()
-            if row is not None:
+        def work(conn: Connection) -> dict[str, t.Any] | None:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            data = change(json.loads(row.data_json) if row is not None else None)
+            if data is None:
+                if row is not None:
+                    conn.execute(sa.delete(table).where(*key))
+                return None
+            values = {"data_json": json.dumps(data), "expires_at": expires_at}
+            if row is None:
                 conn.execute(
-                    sa.delete(self._states).where(self._states.c.state_hash == state_hash)
+                    sa.insert(table).values(kind=kind, server=server, user=user, **values)
                 )
-            return row
+            else:
+                conn.execute(sa.update(table).where(*key).values(**values))
+            return data
 
-        row = self.db.run(op)
-        return self._row_to_state(row) if row is not None else None
+        return self.db.run(work)
 
-    def purge_expired_states(self, now: dt.datetime | None = None) -> int:
-        cutoff = _now() if now is None else now
-
-        def op(conn: Connection):
-            res = conn.execute(sa.delete(self._states).where(self._states.c.expires_at <= cutoff))
-            return int(res.rowcount or 0)
-
-        return int(self.db.run(op))
-
-    def save_connection(self, record) -> None:
-        values = {
-            "conn_key": record.conn_key,
-            "server_id": record.server_id,
-            "user_id": record.user_id,
-            "issuer": record.issuer,
-            "client_id": record.client_id,
-            "token_endpoint": record.token_endpoint,
-            "revocation_endpoint": record.revocation_endpoint,
-            "resource": record.resource,
-            "scopes": " ".join(record.scopes),
-            "remote_principal": record.remote_principal,
-            "remote_display_name": record.remote_display_name,
-            "access_token_enc": record.access_token_enc,
-            "access_expires_at": record.access_expires_at,
-            "refresh_token_enc": record.refresh_token_enc,
-            "authorized_at": record.authorized_at,
-            "grant_expires_at": record.grant_expires_at,
-            "generation": record.generation,
-            "status": record.status,
-            "signed_in": bool(record.signed_in),
-            "refresh_lease_owner": None,
-            "refresh_lease_until": None,
-            "updated_at": record.updated_at,
-        }
-
-        def op(conn: Connection):
-            c = self._conns.c
-            updated = conn.execute(
-                sa.update(self._conns)
-                .where(c.conn_key == record.conn_key)
-                .values({k: v for k, v in values.items() if k != "conn_key"})
-            )
-            if not updated.rowcount:
-                conn.execute(sa.insert(self._conns).values(values))
-
-        self.db.run(op)
-
-    def get_connection(self, conn_key: str):
-        with self.db.begin() as conn:
-            row = conn.execute(
-                sa.select(self._conns).where(self._conns.c.conn_key == conn_key)
-            ).first()
-            return self._row_to_conn(row) if row is not None else None
-
-    def list_connections(self, user_id: str):
-        with self.db.begin() as conn:
-            rows = conn.execute(
-                sa.select(self._conns).where(self._conns.c.user_id == user_id)
-            ).all()
-            return [self._row_to_conn(r) for r in rows]
-
-    def update_tokens(
+    def put(
         self,
-        conn_key: str,
-        *,
-        access_token_enc: str,
-        access_expires_at: dt.datetime,
-        refresh_token_enc: str | None,
-        generation: int,
-        updated_at: dt.datetime,
+        kind: str,
+        server: str,
+        user: str,
+        data: dict[str, t.Any],
+        expires_at: dt.datetime | None = None,
     ) -> None:
-        c = self._conns.c
-
-        def op(conn: Connection):
-            conn.execute(
-                sa.update(self._conns)
-                .where(c.conn_key == conn_key)
-                .values(
-                    access_token_enc=access_token_enc,
-                    access_expires_at=access_expires_at,
-                    refresh_token_enc=refresh_token_enc,
-                    generation=generation,
-                    status="active",
-                    updated_at=updated_at,
-                )
-            )
-
-        self.db.run(op)
-
-    def mark_status(
-        self,
-        conn_key: str,
-        status: t.Literal["active", "revoked", "expired"],
-        *,
-        clear_tokens: bool = False,
-        updated_at: dt.datetime | None = None,
-    ) -> None:
-        when = _now() if updated_at is None else updated_at
-        values: dict[str, t.Any] = {"status": status, "updated_at": when}
-        if clear_tokens:
-            values["access_token_enc"] = None
-            values["refresh_token_enc"] = None
-        c = self._conns.c
+        """Store *data* for *kind*, *server* and *user*, dropping documents of *kind* that expired."""
         self.db.run(
             lambda conn: conn.execute(
-                sa.update(self._conns).where(c.conn_key == conn_key).values(values)
-            )
-        )
-
-    def delete_connection(self, conn_key: str) -> bool:
-        c = self._conns.c
-
-        def op(conn: Connection):
-            res = conn.execute(sa.delete(self._conns).where(c.conn_key == conn_key))
-            return bool(res.rowcount)
-
-        return bool(self.db.run(op))
-
-    def _try_acquire_lease(self, conn_key: str, owner: str) -> bool:
-        now = _now()
-        until = now + dt.timedelta(seconds=self.lease_seconds)
-        c = self._conns.c
-
-        def op(conn: Connection):
-            exists = conn.execute(sa.select(c.conn_key).where(c.conn_key == conn_key)).first()
-            if exists is None:
-                return True
-            res = conn.execute(
-                sa.update(self._conns)
-                .where(
-                    c.conn_key == conn_key,
-                    sa.or_(
-                        c.refresh_lease_until.is_(None),
-                        c.refresh_lease_until < now,
-                        c.refresh_lease_owner == owner,
-                    ),
+                sa.delete(self._table).where(
+                    self._table.c.kind == kind, self._table.c.expires_at < _now()
                 )
-                .values(refresh_lease_owner=owner, refresh_lease_until=until)
             )
-            return bool(res.rowcount)
-
-        return bool(self.db.run(op))
-
-    def _release_lease(self, conn_key: str, owner: str) -> None:
-        c = self._conns.c
-
-        def op(conn: Connection):
-            conn.execute(
-                sa.update(self._conns)
-                .where(c.conn_key == conn_key, c.refresh_lease_owner == owner)
-                .values(refresh_lease_owner=None, refresh_lease_until=None)
-            )
-
-        self.db.run(op)
-
-    @contextlib.asynccontextmanager
-    async def refresh_lock(self, conn_key: str) -> AsyncIterator[None]:
-        from panel_flowdash.oauth import (
-            _acquire_thread_lock_async,
-            _async_lock_for,
-            _thread_lock_for,
         )
+        self.update(kind, server, user, lambda _old: data, expires_at)
 
-        async with _async_lock_for(self._scope, conn_key):
-            tlock = _thread_lock_for(self._scope, conn_key)
-            owner = f"{os.getpid()}-{uuid.uuid4().hex[:12]}"
-            async with _acquire_thread_lock_async(tlock):
-                guard = threading.Lock()
-                aborted = False
-                held = False
+    def take(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Delete and return the document stored for *kind*, *server* and *user*."""
+        taken: list[dict[str, t.Any] | None] = [None]
 
-                def _try_acquire_guarded() -> bool:
-                    nonlocal held
-                    with guard:
-                        if aborted:
-                            return False
-                    ok = self._try_acquire_lease(conn_key, owner)
-                    if not ok:
-                        return False
-                    with guard:
-                        if aborted:
-                            try:
-                                self._release_lease(conn_key, owner)
-                            except Exception:
-                                logger.debug(
-                                    "Ignoring error releasing cancelled OAuth lease for %r",
-                                    conn_key,
-                                )
-                            return False
-                        held = True
-                    return True
+        def change(old: dict[str, t.Any] | None) -> None:
+            taken[0] = old
 
-                deadline = time.monotonic() + max(self.lease_seconds * 2.0, 20.0)
-                try:
-                    while True:
-                        if await asyncio.to_thread(_try_acquire_guarded):
-                            break
-                        if time.monotonic() >= deadline:
-                            raise TimeoutError(
-                                f"Timed out waiting for OAuth refresh lease on {conn_key!r}."
-                            )
-                        await asyncio.sleep(0.05)
-                except BaseException:
-                    need_release = False
-                    with guard:
-                        aborted = True
-                        if held:
-                            need_release = True
-                            held = False
-                    if need_release:
-                        try:
-                            self._release_lease(conn_key, owner)
-                        except Exception:
-                            logger.debug(
-                                "Ignoring error releasing cancelled OAuth lease for %r", conn_key
-                            )
-                    raise
-                try:
-                    yield
-                finally:
-                    try:
-                        await asyncio.shield(
-                            asyncio.to_thread(self._release_lease, conn_key, owner)
-                        )
-                    except asyncio.CancelledError:
-                        try:
-                            self._release_lease(conn_key, owner)
-                        except Exception:
-                            logger.debug("Ignoring error releasing OAuth lease for %r", conn_key)
-                    except Exception:
-                        logger.debug("Ignoring error releasing OAuth lease for %r", conn_key)
+        self.update(kind, server, user, change)
+        return taken[0]
+
+    def user_documents(self, kind: str, user: str) -> dict[str, dict[str, t.Any]]:
+        """Return the documents of *kind* stored for *user*, by server."""
+        table = self._table
+        rows = self.db.run(
+            lambda conn: conn.execute(
+                sa.select(table.c.server, table.c.data_json).where(
+                    table.c.kind == kind, table.c.user == user
+                )
+            ).all(),
+            write=False,
+        )
+        return {row.server: json.loads(row.data_json) for row in rows}
+
+    def try_lease(self, server: str, user: str, owner: str, seconds: float) -> bool:
+        """Take the lease on *server* and *user* for *owner*, unless someone else holds it."""
+        now, table, key = _now(), self._table, self._key("lease", server, user)
+
+        def work(conn: Connection) -> bool:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            until = now + dt.timedelta(seconds=seconds)
+            values = {"data_json": json.dumps(owner), "expires_at": until}
+            if row is None:
+                conn.execute(
+                    sa.insert(table).values(kind="lease", server=server, user=user, **values)
+                )
+                return True
+            if json.loads(row.data_json) != owner and (_utc(row.expires_at) or now) > now:
+                return False
+            conn.execute(sa.update(table).where(*key).values(**values))
+            return True
+
+        return self.db.run(work)
+
+    def release_lease(self, server: str, user: str, owner: str) -> None:
+        """Give up *owner*'s lease on *server* and *user*."""
+        table = self._table
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(table).where(
+                    *self._key("lease", server, user), table.c.data_json == json.dumps(owner)
+                )
+            )
+        )
 
 
 def _empty(db: Database, *names: str) -> bool:

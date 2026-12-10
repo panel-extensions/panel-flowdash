@@ -2160,16 +2160,18 @@ class FlowDashApp(Viewer):
         if self.oauth_manager is not None:
             return self.oauth_manager
         from panel_flowdash.database import database_config, oauth_store
-        from panel_flowdash.oauth import oauth_manager_for
+        from panel_flowdash.oauth import OAuthError, oauth_manager_for
 
         project = self._settings_project()
         db_cfg = database_config(self.database_url, project)
-        if db_cfg is not None:
-            return oauth_manager_for(None, store=oauth_store(db_cfg))
         directory = project.directory if project.path else self.project_dir
-        if directory is None:
+        try:
+            if db_cfg is not None:
+                return oauth_manager_for(None, store=oauth_store(db_cfg))
+            return oauth_manager_for(directory) if directory is not None else None
+        except (ImportError, OAuthError) as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
             return None
-        return oauth_manager_for(directory)
 
     def _oauth_storage_blocked(self) -> str | None:
         """Return why OAuth token storage is blocked for this session, or None when permitted."""

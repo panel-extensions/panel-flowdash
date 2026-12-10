@@ -87,6 +87,7 @@ from panel_flowdash.mcp import (
 )
 from panel_flowdash.oauth import (
     OAuthConnectionInfo,
+    OAuthError,
     OAuthTokenManager,
     oauth_manager_for,
     oauth_storage_blocked,
@@ -444,9 +445,11 @@ class MCPSettings(Viewer):
         if self._app is not None and hasattr(self._app, "_oauth_manager"):
             return self._app._oauth_manager()
         directory = self._project_directory()
-        if directory is not None:
-            return oauth_manager_for(directory)
-        return None
+        try:
+            return oauth_manager_for(directory) if directory is not None else None
+        except OAuthError as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
 
     def _oauth_storage_blocked(self) -> str | None:
         if self._app is not None and hasattr(self._app, "_oauth_storage_blocked"):

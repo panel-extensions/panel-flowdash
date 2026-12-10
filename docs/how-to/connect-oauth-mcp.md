@@ -1,11 +1,10 @@
-# Connect an OAuth MCP server
-
-FlowDash supports OAuth 2.1 (authorization code flow with PKCE S256, RFC 9728 /
-RFC 8414 metadata discovery, and Client ID Metadata Documents) for Streamable
-HTTP MCP servers. Each signed-in user authorizes their own account by default,
-tokens are stored encrypted through `panel_flowdash.secret_store`, and token
-refresh is single-flight across both threads and worker processes so rotating
-refresh tokens are never replayed.
+FlowDash supports OAuth 2.1 for Streamable HTTP MCP servers through the MCP
+SDK's OAuth client: RFC 9728 and RFC 8414 discovery, the authorization code flow
+with PKCE S256, and Client ID Metadata Documents. Each signed-in user connects
+their own account by default. Tokens are stored encrypted with
+`panel_flowdash.secret_store`, and a token is refreshed once however many
+threads, processes or hosts need it at the same moment, so a rotating refresh
+token is never sent twice.
 
 Host servers embedding FlowDash (including `lumen serve --flowdash`) inherit the
 OAuth client and per-user Connect/Disconnect controls under **Data > Integrations**
@@ -14,10 +13,11 @@ so the `/oauth/*` endpoints are served.
 
 ## Prerequisites
 
-1. Install the MCP and secrets extras:
+1. Install the MCP, secrets and SQL extras (tokens are kept in a table through
+   SQLAlchemy):
 
    ```bash
-   pip install "panel-flowdash[mcp,secrets]"
+   pip install "panel-flowdash[mcp,secrets,sql]"
    ```
 
 2. On any server reachable outside `localhost`, enable Panel sign-in (OAuth or
@@ -31,12 +31,11 @@ so the `/oauth/*` endpoints are served.
    Per-user OAuth is refused when sign-in is off on a non-localhost server,
    matching `secret_store.storage_blocked`.
 
-3. For multi-host deployments (more than one machine behind a load balancer),
-   configure `database.url` (or `FLOWDASH_DATABASE_URL`) so all hosts share the
-   encrypted token table, in-flight OAuth states, and database refresh leases.
-   Single-host multi-process servers (`--num-procs N`) share
-   `.flowdash/oauth.db` with SQLite WAL and per-connection file locks
-   automatically.
+3. Tokens live in the `oauth` table of FlowDash's database. With `database.url`
+   (or `FLOWDASH_DATABASE_URL`) every host behind a load balancer shares it;
+   otherwise it is a SQLite file, `.flowdash/oauth.db`, shared by the processes
+   of one server (`--num-procs N`). Refreshing a token takes a lease in that
+   table first.
 
 ## Configure a generic OAuth MCP server
 

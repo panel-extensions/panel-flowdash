@@ -47,14 +47,8 @@ from panel_flowdash.mcp import (
     resolve_stdio_env,
     resolve_stdio_executable,
     set_mcp_check,
-    url_origin,
 )
-from panel_flowdash.oauth import (
-    OAuthReauthRequired,
-    OAuthStorageBlockedError,
-    SingleFlightOAuthAuth,
-    oauth_user_key,
-)
+from panel_flowdash.oauth import OAuthReauthRequired, OAuthStorageBlockedError, oauth_user_key
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.value_text import error_text
 
@@ -244,41 +238,11 @@ def _create_raw_toolset(
         auth_adapter: t.Any = None
         if config.is_oauth:
             user_key = oauth_user_key(config, identity)
-            if user_key is None:
-                raise OAuthReauthRequired(
-                    f"Sign in to connect {config.name} and use its tools.",
-                    reason="not_connected",
-                )
-            if oauth_manager is None:
-                raise OAuthReauthRequired(
-                    f"Connect {config.name} to use its tools.",
-                    reason="not_connected",
-                )
-            info = oauth_manager.connection_info(config.name, user_key)
-            if info is None:
-                raise OAuthReauthRequired(
-                    f"Connect {config.name} to use its tools.",
-                    reason="not_connected",
-                )
-            if info.resource is None or url_origin(info.resource) != url_origin(config.url):
-                raise OAuthReauthRequired(
-                    f"{config.name} server URL changed; reconnect to authorize the new server.",
-                    reason="not_connected",
-                )
-            if info.status == "revoked":
-                raise OAuthReauthRequired(
-                    f"{config.name} authorization was revoked; reconnect to use its tools.",
-                    reason="revoked",
-                )
-            if info.is_expired():
-                raise OAuthReauthRequired(
-                    f"{config.name} authorization expired; reconnect to use its tools.",
-                    reason="expired",
-                )
+            if user_key is None or oauth_manager is None:
+                what = "Sign in and connect" if user_key is None else "Connect"
+                raise OAuthReauthRequired(f"{what} {config.name} to use its tools.")
             headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
-            auth_adapter = SingleFlightOAuthAuth(
-                oauth_manager, config.name, user_key, expected_url=config.url
-            )
+            auth_adapter = oauth_manager.auth_for(config, user_key)
 
         transport_kwargs: dict[str, t.Any] = {"headers": headers or None}
         if auth_adapter is not None:

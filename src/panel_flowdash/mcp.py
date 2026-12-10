@@ -52,7 +52,7 @@ import shlex
 import shutil
 import typing as t
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -813,18 +813,15 @@ class OAuthConfig:
             object.__setattr__(self, "scopes", tuple(self.scopes))
         if not isinstance(self.extra_scopes_on_demand, tuple):
             object.__setattr__(self, "extra_scopes_on_demand", tuple(self.extra_scopes_on_demand))
-        if self.client_id_url is not None and not _is_valid_client_id_url(self.client_id_url):
-            raise ValueError(
-                f"OAuth client_id_url must be an https:// URL (or loopback http:// for local dev), "
-                f"got {self.client_id_url!r}."
-            )
+        for key in ("client_id_url", "whoami_url"):
+            url = getattr(self, key)
+            if url is not None and not _is_valid_client_id_url(url):
+                raise ValueError(
+                    f"OAuth {key} must be an https:// URL (or loopback http:// for local dev), "
+                    f"got {url!r}."
+                )
         if self.grant_lifetime_days is not None and not _positive_number(self.grant_lifetime_days):
             raise ValueError("OAuth grant_lifetime_days must be a positive number.")
-        if self.whoami_url is not None and not _is_valid_client_id_url(self.whoami_url):
-            raise ValueError(
-                f"OAuth whoami_url must be an https:// URL (or loopback http:// for local dev), "
-                f"got {self.whoami_url!r}."
-            )
 
     @classmethod
     def from_data(cls, value: t.Any) -> OAuthConfig | None:
@@ -839,49 +836,35 @@ class OAuthConfig:
             auth_type = value.get("type", "oauth")
             if auth_type != "oauth":
                 raise ValueError(f"Unsupported MCP auth type {auth_type!r}; expected 'oauth'.")
-            mode = value.get("mode", "user")
-            raw_scopes = value.get("scopes") or ()
-            if isinstance(raw_scopes, str):
-                scopes = tuple(s for s in raw_scopes.replace(",", " ").split() if s)
-            else:
-                scopes = tuple(str(s).strip() for s in raw_scopes if str(s).strip())
-            raw_extra = value.get("extra_scopes_on_demand") or ()
-            if isinstance(raw_extra, str):
-                extra = tuple(s for s in raw_extra.replace(",", " ").split() if s)
-            else:
-                extra = tuple(str(s).strip() for s in raw_extra if str(s).strip())
-            client_id_url = value.get("client_id_url")
-            if isinstance(client_id_url, str):
-                client_id_url = client_id_url.strip() or None
-            whoami_url = value.get("whoami_url")
-            if isinstance(whoami_url, str):
-                whoami_url = whoami_url.strip() or None
+
+            def scopes(key: str) -> tuple[str, ...]:
+                raw = value.get(key) or ()
+                if isinstance(raw, str):
+                    raw = raw.replace(",", " ").split()
+                return tuple(str(s).strip() for s in raw if str(s).strip())
+
+            def url(key: str) -> t.Any:
+                raw = value.get(key)
+                return (raw.strip() or None) if isinstance(raw, str) else raw
+
             grant_days = value.get("grant_lifetime_days")
             return cls(
-                mode=mode,
-                scopes=scopes,
-                client_id_url=client_id_url,
-                extra_scopes_on_demand=extra,
+                mode=value.get("mode", "user"),
+                scopes=scopes("scopes"),
+                client_id_url=url("client_id_url"),
+                extra_scopes_on_demand=scopes("extra_scopes_on_demand"),
                 grant_lifetime_days=float(grant_days) if grant_days is not None else None,
-                whoami_url=whoami_url,
+                whoami_url=url("whoami_url"),
             )
         raise ValueError(f"Invalid MCP auth config: {value!r}.")
 
     def to_data(self) -> str | dict[str, t.Any]:
         """Serialize to plain YAML data (``'oauth'`` shorthand when all defaults)."""
         data: dict[str, t.Any] = {"type": "oauth"}
-        if self.mode != "user":
-            data["mode"] = self.mode
-        if self.scopes:
-            data["scopes"] = list(self.scopes)
-        if self.client_id_url:
-            data["client_id_url"] = self.client_id_url
-        if self.extra_scopes_on_demand:
-            data["extra_scopes_on_demand"] = list(self.extra_scopes_on_demand)
-        if self.grant_lifetime_days is not None:
-            data["grant_lifetime_days"] = self.grant_lifetime_days
-        if self.whoami_url:
-            data["whoami_url"] = self.whoami_url
+        for f in fields(self):
+            value = getattr(self, f.name)
+            if value != f.default:
+                data[f.name] = list(value) if isinstance(value, tuple) else value
         return "oauth" if len(data) == 1 else data
 
 
@@ -1314,28 +1297,21 @@ def _check_oauth_config(section: Section, base_path: tuple[str | int, ...], valu
                     (*base_path, list_key), f"`auth.{list_key}` is a list of scope strings."
                 )
             )
-    client_id_url = value.get("client_id_url")
-    if client_id_url is not None and not _is_valid_client_id_url(client_id_url):
-        problems.append(
-            section.problem(
-                (*base_path, "client_id_url"),
-                "`auth.client_id_url` must be an https:// URL (or loopback http:// for local dev).",
+    for url_key in ("client_id_url", "whoami_url"):
+        url = value.get(url_key)
+        if url is not None and not _is_valid_client_id_url(url):
+            problems.append(
+                section.problem(
+                    (*base_path, url_key),
+                    f"`auth.{url_key}` must be an https:// URL (or loopback http:// for local dev).",
+                )
             )
-        )
     grant_days = value.get("grant_lifetime_days")
     if grant_days is not None and not _positive_number(grant_days):
         problems.append(
             section.problem(
                 (*base_path, "grant_lifetime_days"),
                 "`auth.grant_lifetime_days` is a positive number of days.",
-            )
-        )
-    whoami_url = value.get("whoami_url")
-    if whoami_url is not None and not _is_valid_client_id_url(whoami_url):
-        problems.append(
-            section.problem(
-                (*base_path, "whoami_url"),
-                "`auth.whoami_url` must be an https:// URL (or loopback http:// for local dev).",
             )
         )
     return problems
@@ -1560,25 +1536,14 @@ def _apply_preset_defaults(
         if endpoint_base and _is_valid_client_id_url(endpoint_base)
         else None
     )
-    if auth is None:
-        auth = OAuthConfig(
-            mode="user",
-            scopes=KILO_PAGES_DEFAULT_SCOPES,
-            extra_scopes_on_demand=("pages:share",),
-            grant_lifetime_days=30.0,
-            whoami_url=default_whoami,
-        )
-    else:
-        auth = OAuthConfig(
-            mode=auth.mode,
-            scopes=auth.scopes or KILO_PAGES_DEFAULT_SCOPES,
-            client_id_url=auth.client_id_url,
-            extra_scopes_on_demand=auth.extra_scopes_on_demand or ("pages:share",),
-            grant_lifetime_days=(
-                auth.grant_lifetime_days if auth.grant_lifetime_days is not None else 30.0
-            ),
-            whoami_url=auth.whoami_url or default_whoami,
-        )
+    auth = auth or OAuthConfig()
+    auth = replace(
+        auth,
+        scopes=auth.scopes or KILO_PAGES_DEFAULT_SCOPES,
+        extra_scopes_on_demand=auth.extra_scopes_on_demand or ("pages:share",),
+        grant_lifetime_days=auth.grant_lifetime_days or 30.0,
+        whoami_url=auth.whoami_url or default_whoami,
+    )
     if "auto_approve" not in data:
         auto_approve = KILO_PAGES_READ_ONLY_TOOLS
     instructions = data.get("instructions") or KILO_PAGES_INSTRUCTIONS
@@ -1718,17 +1683,15 @@ async def check_mcp_server(
         set_mcp_check(config.name, result, project_key=scope)
         return result
     try:
-        probe_kwargs: dict[str, t.Any] = {
-            "allowed_stdio": allowed_stdio,
-            "allowed_stdio_env": allowed_stdio_env,
-            "allowed_secret_env": allowed_secret_env,
-            "directory": directory,
-        }
-        if identity is not None:
-            probe_kwargs["identity"] = identity
-        if oauth_manager is not None:
-            probe_kwargs["oauth_manager"] = oauth_manager
-        result = await probe_mcp_server(config, **probe_kwargs)
+        result = await probe_mcp_server(
+            config,
+            allowed_stdio=allowed_stdio,
+            allowed_stdio_env=allowed_stdio_env,
+            allowed_secret_env=allowed_secret_env,
+            directory=directory,
+            identity=identity,
+            oauth_manager=oauth_manager,
+        )
     except (SecretError, PermissionError) as exc:
         result = MCPServerCheck(False, str(exc))
     except Exception as exc:
