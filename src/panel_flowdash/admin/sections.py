@@ -36,6 +36,7 @@ from panel_flowdash.admin.form import (
     settings_schema,
 )
 from panel_flowdash.admin.kit import toolbar
+from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
     given_icon,
     image_uri,
@@ -381,7 +382,8 @@ THEME_GROUPS = (
                 "Title",
                 "In the top bar and the browser tab.",
                 kind="text",
-                default="FlowDash",
+                default=None,
+                allow_none=True,
                 target="title",
             ),
             Setting(
@@ -680,7 +682,7 @@ class ThemePreview(Viewer):
         self,
         form_values: Callable[[], Mapping[str, t.Any]],
         project: Project,
-        app_name: str = "FlowDash",
+        app_name: str = APP_TITLE,
     ):
         super().__init__()
         self._values = form_values
@@ -896,7 +898,7 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
     holder: dict[str, SettingsForm] = {}
     app = current_app()
     # Without a title in the file, the app is named by the server or its default_title.
-    app_name = app._fallback_title() if app is not None else "FlowDash"
+    app_name = app._fallback_title() if app is not None else APP_TITLE
     preview = ThemePreview(
         lambda: holder["form"].values if "form" in holder else {}, project, app_name
     )
@@ -908,7 +910,7 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
         columns=1,
         aside=preview,
         below={"favicon": FaviconTools},
-        defaults={"title": app_name},
+        placeholders={"title": app_name},
     )
     holder["form"] = form
     for key in ("primary_color", "font_family", "border_radius", "title"):

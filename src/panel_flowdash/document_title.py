@@ -10,6 +10,9 @@ from panel.custom import JSComponent
 # What Panel titles a document when the server was given no title.
 PANEL_DEFAULT_TITLE = "Panel Application"
 
+# The app's name when nothing names it, the default of ``FlowDashApp.title``.
+APP_TITLE = "FlowDash"
+
 SEPARATOR = " · "
 
 

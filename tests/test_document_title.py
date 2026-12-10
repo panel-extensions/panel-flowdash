@@ -8,11 +8,10 @@ from bokeh.document import Document
 
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.admin.page import ADMIN_ROUTE
-from panel_flowdash.admin.sections import ThemePreview
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig
 from panel_flowdash.document_title import PANEL_DEFAULT_TITLE, tab_title
-from panel_flowdash.project import PROJECT_FILE
+from panel_flowdash.project import PROJECT_FILE, load_project
 
 ADMINS = AuthConfig(
     user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
@@ -143,14 +142,27 @@ def test_clearing_the_theme_title_brings_back_the_fallback_in_the_open_session(
     assert app.title == "Renamed"
 
 
-def test_the_theme_form_shows_the_apps_fallback_name_without_a_title(tmp_path):
+def test_the_theme_form_offers_the_apps_fallback_name_without_a_title(tmp_path):
     (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
     app = _routes_app(tmp_path, default_title="Lumen", auth_config=ADMINS)
-    theme = app._admin_view(f"{ADMIN_ROUTE}/theme").view("theme")
-    assert theme.values["title"] == "Lumen"
+    admin = app._admin_view(f"{ADMIN_ROUTE}/theme")
+    theme = admin.view("theme")
+    title = theme.widget("title")
+    assert (title.value, title.placeholder) == ("", "Lumen")
+    assert theme.values["title"] is None
     assert not theme.dirty
-    preview = ThemePreview(lambda: theme.values, app._settings_project(), "Lumen")
-    assert "Lumen" in preview._html.object
+    assert "Lumen" in theme._aside._html.object
+
+    title.value = "Lumen"
+    assert theme.dirty
+    assert admin.save("theme")
+    assert load_project(tmp_path / PROJECT_FILE).get("theme") == {"title": "Lumen"}
+
+    title.value = ""
+    assert admin.save("theme")
+    assert not (load_project(tmp_path / PROJECT_FILE).get("theme") or {}).get("title")
+    title = app._admin_view(f"{ADMIN_ROUTE}/theme").view("theme").widget("title")
+    assert (title.value, title.placeholder) == ("", "Lumen")
 
 
 def test_a_title_code_sets_after_construction_is_kept(tmp_path):

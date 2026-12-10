@@ -77,8 +77,9 @@ on the home page. The tab follows navigation, renames and a title saved in
 Admin › Theme without a reload. A `title` given in code wins over this one;
 without either, the title the app is served with (for example
 `pn.serve(routes, title=...)`) is used, and then the app's `default_title`,
-"FlowDash" unless code sets one. An empty `title` counts as none, so
-clearing it in Admin › Theme brings back that fallback in the open session.
+"FlowDash" unless code sets one. Admin › Theme shows that fallback greyed in
+an empty Title field. An empty `title` counts as none, so clearing it there
+brings back the fallback in the open session.
 
 An app built on FlowDash names itself with `default_title` rather than
 `title`, so the project file and Admin › Theme can still rename it:

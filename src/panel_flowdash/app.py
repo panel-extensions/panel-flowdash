@@ -68,7 +68,12 @@ from panel_flowdash.component_settings import (
 )
 from panel_flowdash.database import database_config, stores
 from panel_flowdash.delivery import DeliveryHook, channels as delivery_channels, delivery_settings
-from panel_flowdash.document_title import PANEL_DEFAULT_TITLE, DocumentTitle, tab_title
+from panel_flowdash.document_title import (
+    APP_TITLE,
+    PANEL_DEFAULT_TITLE,
+    DocumentTitle,
+    tab_title,
+)
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.favicon import IconLoader, page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
@@ -1077,7 +1082,7 @@ class FlowDashApp(Viewer):
     )
 
     title = param.String(
-        default="FlowDash",
+        default=APP_TITLE,
         doc="""
         Application title, shown in the top bar and in the browser tab after
         the page shown (e.g. "Cell atlas · LUAD Targets"). Without one in code

@@ -122,7 +122,8 @@ def test_an_apps_default_title_names_the_tab_until_the_theme_names_it(page, tmp_
     expect(page).to_have_title("Theme · Admin · Lumen", timeout=10000)
 
     title = page.locator(".flowdash-setting-title input")
-    expect(title).to_have_value("Lumen")
+    expect(title).to_have_value("")
+    expect(title).to_have_attribute("placeholder", "Lumen")
     title.fill("Wind Platform")
     title.press("Tab")
     page.get_by_role("button", name="Save").click()

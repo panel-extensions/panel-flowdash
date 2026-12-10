@@ -339,7 +339,8 @@ class SettingsForm(Viewer):
     key to where it is set), are read-only with that source shown.
     ``aside`` is shown next to the groups and ``below`` maps a setting's
     key to a function that, given the form, returns a component to show
-    under the setting's row.
+    under the setting's row. ``placeholders`` maps a text setting's key to
+    the text shown greyed while its field is empty.
     """
 
     dirty = param.Boolean(default=False, doc="Whether a control differs from the saved value.")
@@ -360,12 +361,12 @@ class SettingsForm(Viewer):
         from_form: Callable[[dict[str, t.Any]], t.Any] | None = None,
         aside: t.Any = None,
         below: Mapping[str, Callable[[SettingsForm], t.Any]] | None = None,
-        defaults: Mapping[str, t.Any] | None = None,
+        placeholders: Mapping[str, str] | None = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
-        # Shown for a setting the file leaves out, instead of the setting's own default.
-        self._defaults = dict(defaults or {})
+        # Shown greyed in an empty text field, e.g. what the app uses without a value.
+        self._placeholders = dict(placeholders or {})
         self.project = project
         self.section = section
         self._app = current_app()
@@ -392,6 +393,7 @@ class SettingsForm(Viewer):
         self._initial = self._read()
         self._below = dict(below or {})
         self._below_views: dict[str, t.Any] = {}
+        self._aside = aside
         self._layout = self._build(aside)
         self._sync_dirty()
 
@@ -410,8 +412,7 @@ class SettingsForm(Viewer):
         if key in self._locked_values:
             return _in_option_order(self._options.get(key), self._locked_values[key])
         leaf = self._leaves[key]
-        default = self._defaults.get(key, leaf.default)
-        return _in_option_order(self._options.get(key), self._initial.get(key, default))
+        return _in_option_order(self._options.get(key), self._initial.get(key, leaf.default))
 
     @property
     def initial(self) -> dict[str, t.Any]:
@@ -754,7 +755,7 @@ class SettingsForm(Viewer):
         else:
             widget = pmui.TextInput(
                 value="" if value is None else str(value),
-                placeholder=setting.unit,
+                placeholder=self._placeholders.get(setting.key, setting.unit),
                 width=240,
                 margin=0,
                 size="small",
