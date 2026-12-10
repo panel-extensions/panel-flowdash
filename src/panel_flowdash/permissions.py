@@ -14,9 +14,10 @@ permissions:
       when: {command: "action:refresh"}
 ```
 
-``default_allow`` and ``admin_groups`` are those of `AuthConfig` and only
-apply when the project's ``__init__.py`` (or the app's ``auth_config``)
-does not set them. ``people`` adds groups to people, as
+``default_allow``, ``admin_groups``, ``group_claims``, ``group_map``,
+``unmapped_groups``, ``entra_graph`` and ``group_header`` are those of
+`AuthConfig` and only apply when the project's ``__init__.py`` (or the app's
+``auth_config``) does not set them. ``people`` adds groups to people, as
 ``AuthConfig.user_groups`` does, and with ``assistant: false`` keeps the
 assistant from someone. ``assistant_groups`` limits the assistant to their
 members, unless the app has an ``agent_authorize``. The
@@ -38,13 +39,16 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from panel_flowdash.auth import (
-    _SAFE_TENANT_RE,
+    _ENTRA_GRAPH_KEYS,
     DEFAULT_GRAPH_CACHE_TTL,
     DEFAULT_GRAPH_TIMEOUT,
     UNMAPPED_GROUPS_MODES,
     AuthConfig,
     EntraGraphConfig,
     Identity,
+    _is_valid_entra_tenant,
+    _is_valid_graph_cache_ttl,
+    _is_valid_graph_timeout,
     _normalize_group_map,
 )
 from panel_flowdash.project import Project, ProjectError, Section, SectionError, _parse
@@ -78,7 +82,6 @@ AUTH_FIELDS = (
 )
 
 _RULE_KEYS = ("tool", "when", "enabled")
-_ENTRA_GRAPH_KEYS = ("tenant_id", "client_id", "client_secret", "timeout", "cache_ttl")
 
 _NAMES = {"type": "array", "items": {"type": "string"}}
 
@@ -160,7 +163,7 @@ SCHEMA: dict[str, t.Any] = {
                     "exclusiveMinimum": 0,
                     "default": DEFAULT_GRAPH_TIMEOUT,
                     "x-unit": "s",
-                    "description": "HTTP timeout for Microsoft Graph requests.",
+                    "description": "Total timeout budget for a Microsoft Graph overage lookup.",
                 },
                 "cache_ttl": {
                     "type": "number",
@@ -259,11 +262,7 @@ def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
             known = ", ".join(f"`{k}`" for k in _ENTRA_GRAPH_KEYS)
             problems.append(((key,), f"Unknown key {key!r}; known: {known}.", True))
     tenant_id = item.get("tenant_id")
-    if (
-        not isinstance(tenant_id, str)
-        or not tenant_id.strip()
-        or not _SAFE_TENANT_RE.fullmatch(tenant_id.strip())
-    ):
+    if not _is_valid_entra_tenant(tenant_id):
         problems.append(
             (("tenant_id",), "`tenant_id` is a Microsoft Entra tenant ID or domain.", False)
         )
@@ -285,16 +284,12 @@ def _entra_graph_problems(item: t.Any) -> list[tuple[tuple, str, bool]]:
         secret_error = check_secret(secret, "entra_graph.client_secret")
         if secret_error is not None:
             problems.append((("client_secret",), secret_error, False))
-    if "timeout" in item:
-        timeout = item["timeout"]
-        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
-            problems.append((("timeout",), "`timeout` is a positive number of seconds.", False))
-    if "cache_ttl" in item:
-        cache_ttl = item["cache_ttl"]
-        if isinstance(cache_ttl, bool) or not isinstance(cache_ttl, (int, float)) or cache_ttl < 0:
-            problems.append(
-                (("cache_ttl",), "`cache_ttl` is a non-negative number of seconds.", False)
-            )
+    if "timeout" in item and not _is_valid_graph_timeout(item["timeout"]):
+        problems.append((("timeout",), "`timeout` is a finite positive number of seconds.", False))
+    if "cache_ttl" in item and not _is_valid_graph_cache_ttl(item["cache_ttl"]):
+        problems.append(
+            (("cache_ttl",), "`cache_ttl` is a finite non-negative number of seconds.", False)
+        )
     return problems
 
 

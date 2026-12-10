@@ -24,6 +24,7 @@ import getpass
 import hashlib
 import json
 import logging
+import math
 import re
 import threading
 import time
@@ -61,7 +62,30 @@ _MAX_GRAPH_RESPONSE_BYTES = 10 * 1024 * 1024
 _MAX_GROUP_CACHE_ENTRIES = 4096
 _ENTRA_TOKEN_HOST = "login.microsoftonline.com"
 _ENTRA_GRAPH_HOST = "graph.microsoft.com"
-_SAFE_TENANT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+_SAFE_TENANT_RE = re.compile(r"^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*$")
+_ENTRA_GRAPH_KEYS: tuple[str, ...] = (
+    "tenant_id",
+    "client_id",
+    "client_secret",
+    "timeout",
+    "cache_ttl",
+)
+
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse HTTP redirects so credentials and bearer tokens never leave the target host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"Refused HTTP {code} redirect during Microsoft Graph request.",
+            headers,
+            fp,
+        )
+
+
+_GRAPH_HTTP_OPENER = urllib.request.build_opener(_NoRedirectHandler())
 
 _GRAPH_CACHE_LOCK = threading.Lock()
 _GRAPH_TOKEN_CACHE: dict[tuple[str, str, str], tuple[float, str]] = {}
@@ -206,6 +230,35 @@ class Identity:
         return bool(self.user_names & frozenset(users))
 
 
+def _is_valid_entra_tenant(value: Any) -> bool:
+    """Whether *value* is a valid Microsoft Entra tenant GUID or domain name."""
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and bool(_SAFE_TENANT_RE.fullmatch(value.strip()))
+    )
+
+
+def _is_valid_graph_timeout(value: Any) -> bool:
+    """Whether *value* is a finite positive number of seconds."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value > 0
+    )
+
+
+def _is_valid_graph_cache_ttl(value: Any) -> bool:
+    """Whether *value* is a finite non-negative number of seconds."""
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and value >= 0
+    )
+
+
 def _normalize_group_map(value: Any) -> dict[str, frozenset[str]]:
     """Validate and normalize a mapping from IdP group values to FlowDash group names."""
     if value is None:
@@ -216,7 +269,26 @@ def _normalize_group_map(value: Any) -> dict[str, frozenset[str]]:
     for raw_key, target in value.items():
         if not isinstance(raw_key, str) or not raw_key.strip():
             raise TypeError(f"group_map keys must be non-empty strings, got {raw_key!r}.")
-        normalized[raw_key] = _names(target, f"group_map[{raw_key!r}]")
+        if isinstance(target, str):
+            if not target.strip():
+                raise ValueError(
+                    f"group_map[{raw_key!r}] must be a non-empty group name or list of group names."
+                )
+            normalized[raw_key] = frozenset({target})
+        elif isinstance(target, Iterable) and not isinstance(target, (Mapping, bytes, bytearray)):
+            targets: set[str] = set()
+            for item in target:
+                if not isinstance(item, str) or not item.strip():
+                    raise TypeError(
+                        f"group_map[{raw_key!r}] entries must be non-empty strings, got {item!r}."
+                    )
+                targets.add(item)
+            normalized[raw_key] = frozenset(targets)
+        else:
+            raise TypeError(
+                f"group_map[{raw_key!r}] must be a group name or list of group names, "
+                f"got {type(target).__name__}."
+            )
     return normalized
 
 
@@ -242,11 +314,7 @@ class EntraGraphConfig:
 
     def __post_init__(self) -> None:
         """Validate credentials and timing bounds."""
-        if (
-            not isinstance(self.tenant_id, str)
-            or not self.tenant_id.strip()
-            or not _SAFE_TENANT_RE.fullmatch(self.tenant_id.strip())
-        ):
+        if not _is_valid_entra_tenant(self.tenant_id):
             raise ValueError(
                 "entra_graph.tenant_id must be a Microsoft Entra tenant ID or domain."
             )
@@ -260,18 +328,12 @@ class EntraGraphConfig:
                 "entra_graph.client_secret must be a non-empty secret string, "
                 "${VARIABLE} reference, or encrypted secret."
             )
-        if (
-            isinstance(self.timeout, bool)
-            or not isinstance(self.timeout, (int, float))
-            or self.timeout <= 0
-        ):
-            raise ValueError("entra_graph.timeout must be a positive number of seconds.")
-        if (
-            isinstance(self.cache_ttl, bool)
-            or not isinstance(self.cache_ttl, (int, float))
-            or self.cache_ttl < 0
-        ):
-            raise ValueError("entra_graph.cache_ttl must be a non-negative number of seconds.")
+        if not _is_valid_graph_timeout(self.timeout):
+            raise ValueError("entra_graph.timeout must be a finite positive number of seconds.")
+        if not _is_valid_graph_cache_ttl(self.cache_ttl):
+            raise ValueError(
+                "entra_graph.cache_ttl must be a finite non-negative number of seconds."
+            )
         object.__setattr__(self, "tenant_id", self.tenant_id.strip())
         object.__setattr__(self, "client_id", self.client_id.strip())
         object.__setattr__(self, "timeout", float(self.timeout))
@@ -284,7 +346,7 @@ class EntraGraphConfig:
             raise TypeError(
                 "entra_graph must be a mapping with tenant_id, client_id, client_secret."
             )
-        allowed = {"tenant_id", "client_id", "client_secret", "timeout", "cache_ttl"}
+        allowed = set(_ENTRA_GRAPH_KEYS)
         unknown = sorted(set(data) - allowed)
         if unknown:
             raise ValueError(
@@ -456,18 +518,33 @@ def _entra_user_id(user_info: Mapping[str, Any]) -> str | None:
     """Return the identifier Microsoft Graph expects for *user_info*, preferring ``oid``."""
     for key in ("oid", "upn", "preferred_username", "email"):
         value = user_info.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+        if isinstance(value, str):
+            stripped = value.strip()
+            if stripped and stripped not in (".", ".."):
+                return stripped
     return None
+
+
+def _hashable_claim(value: Any) -> str | int | float | bool | None:
+    """Return *value* if it is a hashable JSON scalar, otherwise ``None``."""
+    return value if isinstance(value, (str, int, float, bool)) else None
 
 
 def _entra_login_marker(user_info: Mapping[str, Any]) -> tuple[Any, Any, Any]:
     """Return token-specific claims that stay constant within one login and change on re-login."""
+    token_id = _hashable_claim(user_info.get("uti")) or _hashable_claim(user_info.get("jti"))
     return (
-        user_info.get("uti") or user_info.get("jti"),
-        user_info.get("iat"),
-        user_info.get("exp"),
+        token_id,
+        _hashable_claim(user_info.get("iat")),
+        _hashable_claim(user_info.get("exp")),
     )
+
+
+def _remaining_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Microsoft Graph group lookup exceeded timeout.")
+    return remaining
 
 
 def _resolve_graph_secret(secret: Any) -> str:
@@ -495,7 +572,7 @@ def _http_json(
         method="POST" if data is not None else "GET",
     )
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _GRAPH_HTTP_OPENER.open(request, timeout=timeout) as response:
             raw = response.read(_MAX_GRAPH_RESPONSE_BYTES + 1)
     except urllib.error.HTTPError as exc:
         exc.close()
@@ -508,15 +585,28 @@ def _http_json(
     return parsed
 
 
-def _graph_access_token(config: EntraGraphConfig) -> str:
+def _evict_graph_token(cache_key: tuple[str, str, str], token: str) -> None:
+    with _GRAPH_CACHE_LOCK:
+        cached = _GRAPH_TOKEN_CACHE.get(cache_key)
+        if cached is not None and cached[1] == token:
+            _GRAPH_TOKEN_CACHE.pop(cache_key, None)
+
+
+def _graph_access_token(
+    config: EntraGraphConfig,
+    *,
+    timeout: float | None = None,
+    force_refresh: bool = False,
+) -> tuple[str, bool, tuple[str, str, str]]:
     secret = _resolve_graph_secret(config.client_secret)
     secret_fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
     cache_key = (config.tenant_id, config.client_id, secret_fingerprint)
     now = time.monotonic()
-    with _GRAPH_CACHE_LOCK:
-        cached = _GRAPH_TOKEN_CACHE.get(cache_key)
-        if cached is not None and now < cached[0]:
-            return cached[1]
+    if not force_refresh:
+        with _GRAPH_CACHE_LOCK:
+            cached = _GRAPH_TOKEN_CACHE.get(cache_key)
+            if cached is not None and now < cached[0]:
+                return cached[1], True, cache_key
     token_url = f"https://{_ENTRA_TOKEN_HOST}/{quote(config.tenant_id, safe='')}/oauth2/v2.0/token"
     body = urlencode(
         {
@@ -533,19 +623,21 @@ def _graph_access_token(config: EntraGraphConfig) -> str:
             "Content-Type": "application/x-www-form-urlencoded",
             "Accept": "application/json",
         },
-        timeout=config.timeout,
+        timeout=config.timeout if timeout is None else timeout,
     )
     token = payload.get("access_token")
     if not isinstance(token, str) or not token:
         raise ValueError("Microsoft Entra token response did not include an access_token.")
     try:
         expires_in = float(payload.get("expires_in", 3600))
+        if not math.isfinite(expires_in):
+            expires_in = 3600.0
     except (TypeError, ValueError):
         expires_in = 3600.0
     expires_at = time.monotonic() + max(0.0, expires_in - 60.0)
     with _GRAPH_CACHE_LOCK:
         _GRAPH_TOKEN_CACHE[cache_key] = (expires_at, token)
-    return token
+    return token, False, cache_key
 
 
 def _fetch_entra_groups(
@@ -555,8 +647,9 @@ def _fetch_entra_groups(
     """Fetch a user's transitive Entra ID group object IDs from Microsoft Graph.
 
     Results are cached in memory per login (keyed by tenant, client, user ID and
-    login token claims) for ``config.cache_ttl`` seconds. Any error is logged
-    and falls back to an empty set so login is never blocked.
+    login token claims) for ``config.cache_ttl`` seconds. All HTTP calls for a
+    lookup share a single ``config.timeout`` deadline. Any error is logged and
+    falls back to an empty set so login is never blocked.
     """
     user_id = _entra_user_id(user_info)
     if not user_id:
@@ -566,16 +659,19 @@ def _fetch_entra_groups(
         )
         return frozenset()
 
-    cache_key = (config.tenant_id, config.client_id, user_id, _entra_login_marker(user_info))
-    now = time.monotonic()
-    if config.cache_ttl > 0:
-        with _GRAPH_CACHE_LOCK:
-            cached = _GRAPH_GROUP_CACHE.get(cache_key)
-            if cached is not None and now < cached[0]:
-                return cached[1]
-
     try:
-        token = _graph_access_token(config)
+        cache_key = (config.tenant_id, config.client_id, user_id, _entra_login_marker(user_info))
+        now = time.monotonic()
+        if config.cache_ttl > 0:
+            with _GRAPH_CACHE_LOCK:
+                cached = _GRAPH_GROUP_CACHE.get(cache_key)
+                if cached is not None and now < cached[0]:
+                    return cached[1]
+
+        deadline = now + config.timeout
+        token, token_from_cache, token_cache_key = _graph_access_token(
+            config, timeout=_remaining_timeout(deadline)
+        )
         url: str | None = (
             f"https://{_ENTRA_GRAPH_HOST}/v1.0/users/{quote(user_id, safe='')}"
             "/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999"
@@ -592,7 +688,25 @@ def _fetch_entra_groups(
                 )
                 break
             pages += 1
-            payload = _http_json(url, headers=headers, timeout=config.timeout)
+            try:
+                payload = _http_json(url, headers=headers, timeout=_remaining_timeout(deadline))
+            except urllib.error.HTTPError as exc:
+                if exc.code == 401:
+                    _evict_graph_token(token_cache_key, token)
+                    if token_from_cache:
+                        token, token_from_cache, token_cache_key = _graph_access_token(
+                            config,
+                            timeout=_remaining_timeout(deadline),
+                            force_refresh=True,
+                        )
+                        headers["Authorization"] = f"Bearer {token}"
+                        payload = _http_json(
+                            url, headers=headers, timeout=_remaining_timeout(deadline)
+                        )
+                    else:
+                        raise
+                else:
+                    raise
             items = payload.get("value")
             if not isinstance(items, list):
                 raise ValueError("Microsoft Graph group response did not include a list 'value'.")

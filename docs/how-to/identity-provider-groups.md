@@ -201,7 +201,7 @@ permissions:
     tenant_id: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
     client_id: 11111111-2222-3333-4444-555555555555
     client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
-    timeout: 5        # seconds per HTTP request (default: 5)
+    timeout: 5        # total seconds for a Graph lookup (default: 5)
     cache_ttl: 3600   # seconds to cache per login (default: 3600)
 ```
 
@@ -220,10 +220,12 @@ How overage lookups behave at runtime:
   through `group_map` and `unmapped_groups`, and caches the result per login
   (keyed by the ID token's login claims) for `cache_ttl` seconds. Signing out
   and back in fetches fresh memberships.
-- **Fail-safe on errors**: timeouts, HTTP errors or missing credentials are
-  logged (never printing secrets) and fall back to no overage groups so sign-in
-  is never blocked. Failed calls are not cached, so recovery takes effect on the
-  next request.
+- **Fail-safe on errors**: all HTTP requests for a lookup (token exchange plus
+  pagination) share the `timeout` budget, HTTP redirects are refused so bearer
+  tokens never leave Microsoft's endpoints, and timeouts, HTTP errors or missing
+  credentials are logged (never printing secrets) and fall back to no overage
+  groups so sign-in is never blocked. Failed calls are not cached, so recovery
+  takes effect on the next request.
 
 #### Option B: Avoid overage with App Roles or assigned-group filtering
 

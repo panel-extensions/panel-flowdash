@@ -803,22 +803,43 @@ def _access_detail(current: t.Any, result: t.Any, key: str | None, included: boo
     return f"Importing it {text}. {note}" if text else note
 
 
+def _access_incoming(
+    archive: Archive,
+    name: str,
+    key: str | None,
+    current: t.Any,
+    env_map: Mapping[str, str],
+    secrets: Mapping[str, str],
+) -> tuple[t.Any, list[tuple]]:
+    """Return the incoming value for an access entry with secrets filled or kept from *current*."""
+    raw = _access_value(archive.sections[name], key)
+    if raw is None:
+        return None, []
+    if key is not None:
+        return rename_references(copy.deepcopy(raw), env_map), []
+    incoming, filled = _incoming_section(archive, name, env_map, secrets)
+    left_out = [p for p in archive.secrets_removed if p[0] == name and p not in filled]
+    empty = _keep_project_secrets(incoming, current, left_out)
+    return incoming, empty
+
+
 def _access_rows(
     archive: Archive,
     project: Project | None,
     policy: str,
     env_map: Mapping[str, str],
+    secrets: Mapping[str, str],
     include_access: bool,
 ) -> list[PlanRow]:
     rows = []
     for name, key in ACCESS:
         if name not in archive.sections:
             continue
-        incoming = rename_references(_access_value(archive.sections[name], key), env_map)
-        if incoming is None:
-            continue
         section = current_raw_section(project, name) if project is not None else None
         current = _access_value(section, key)
+        incoming, empty = _access_incoming(archive, name, key, current, env_map, secrets)
+        if incoming is None:
+            continue
         if current is None:
             status = ADDED
         elif current == incoming:
@@ -847,6 +868,19 @@ def _access_rows(
                 detail,
             )
         )
+        if action in ("add", "overwrite", "merge"):
+            for path in empty:
+                rows.append(
+                    PlanRow(
+                        f"secret:{path_text(path)}",
+                        "secret",
+                        path_text(path),
+                        MISSING,
+                        "set it",
+                        "Left out of the archive and not set here: set it in Admin or "
+                        "pass a ${VARIABLE} for it.",
+                    )
+                )
     return rows
 
 
@@ -859,8 +893,8 @@ def access_after(plan: ImportPlan, project: Project | None) -> tuple[list[str], 
         current = _access_value(section, key)
         row = rows.get(_access_key(name, key))
         if row is not None and row.action in ("add", "overwrite", "merge"):
-            incoming = rename_references(
-                _access_value(plan.archive.sections[name], key), plan.env_map
+            incoming, _ = _access_incoming(
+                plan.archive, name, key, current, plan.env_map, plan.secrets
             )
             current = _access_result(plan.policy, current, incoming)
         values[name] = current
@@ -960,7 +994,7 @@ def plan_import(
                             "pass a ${VARIABLE} for it.",
                         )
                     )
-        rows += _access_rows(archive, project, policy, env_map, include_access)
+        rows += _access_rows(archive, project, policy, env_map, secrets, include_access)
         directory = project.directory if project is not None and project.path else None
         for rel, content in sorted(archive.files.items()):
             existing = (directory / rel) if directory is not None else None
@@ -1159,8 +1193,9 @@ def apply_import(
             continue
         try:
             section = current_raw_section(project, name)
-            incoming = rename_references(_access_value(archive.sections[name], key), plan.env_map)
-            value = _access_result(plan.policy, _access_value(section, key), incoming)
+            current = _access_value(section, key)
+            incoming, _ = _access_incoming(archive, name, key, current, plan.env_map, plan.secrets)
+            value = _access_result(plan.policy, current, incoming)
             if key is not None:
                 value = {**_as_mapping(section), key: value}
             project.set(name, value)
