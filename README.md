@@ -138,6 +138,11 @@ pip install -e ".[dev]"
 pytest tests
 ```
 
+The examples gallery in the docs shows a thumbnail of each project in
+`examples/`. After an example changes how it looks, take its thumbnail again
+with `pixi run -e test-ui docs-thumbnails <example>`, which serves it with
+`flowdash serve` and screenshots it; without arguments it takes all of them.
+
 ## Contributing
 
 Contributions are welcome! Please fork the repository, create a feature branch, and open a pull request.

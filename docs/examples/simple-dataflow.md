@@ -26,4 +26,4 @@ selection.
 | Reading an input as it changes | `pn.bind(selected, config.param.category)` in `display.py` | [Quickstart](../quickstart.md) |
 | Required inputs | *Category Display* waits for a category | [Define ports](../how-to/define-ports.md#required-inputs) |
 | A config form | `CounterConfig` passed as `config_schema` to *Item Counter* | [Configure nodes](../how-to/configure-nodes.md#2-provide-a-config-schema-with-config_schema) |
-| Text from another component | `escape_markdown` keeps a category from being read as Markdown | |
+| Text from another component | `escape_markdown` keeps a category from being read as Markdown | [`panel_flowdash.ui`](../reference/api/ui.md) |

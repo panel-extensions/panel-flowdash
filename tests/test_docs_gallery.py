@@ -66,3 +66,20 @@ def test_example_page_is_in_the_nav(name):
 def test_thumbnails_stay_small():
     size = sum(path.stat().st_size for path in THUMBNAILS.iterdir())
     assert size < MAX_THUMBNAILS_BYTES
+
+
+@pytest.fixture
+def unimportable_example(monkeypatch):
+    shot = script.Shot(path="/", ready="", requires=("no_such_module_for_the_gallery",))
+    monkeypatch.setattr(script, "EXAMPLES", {"needs_more": shot})
+
+
+def test_thumbnails_skip_examples_missing_a_module_when_taking_all(unimportable_example, capsys):
+    script.main([])
+    assert "skipping needs_more: needs no_such_module_for_the_gallery" in capsys.readouterr().err
+
+
+def test_thumbnails_refuse_a_named_example_missing_a_module(unimportable_example, capsys):
+    with pytest.raises(SystemExit):
+        script.main(["needs_more"])
+    assert "needs_more needs no_such_module_for_the_gallery" in capsys.readouterr().err

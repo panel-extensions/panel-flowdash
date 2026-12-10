@@ -49,6 +49,3 @@ from `examples/`.
 
 [Multi-step Pipeline](pipeline.md)
 :   Wire three components into a data pipeline: source, transform, display.
-
-The thumbnails are taken by `scripts/gallery_thumbnails.py`, which serves each
-example and screenshots it; run it again after an example changes how it looks.

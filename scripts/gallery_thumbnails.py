@@ -10,7 +10,8 @@ text that shows it has rendered and writes a small WebP to
 ``docs/assets/images/gallery/<example>.webp``. Examples that ship no
 dashboards get the one in their entry, imported into the throwaway database
 first, so the thumbnail shows their components wired together.
-``complex_dataflow`` also needs ``pyarrow`` and the network to read its data.
+``complex_dataflow`` also needs ``pyarrow`` and the network to read its data;
+when no examples are named, those whose modules are missing are skipped.
 
 ``tests/test_docs_gallery.py`` fails when an example has no entry here, no
 thumbnail or no gallery page.
@@ -122,6 +123,15 @@ def example_dirs() -> list[str]:
     )
 
 
+def missing_modules(names: list[str]) -> dict[str, list[str]]:
+    """Return the modules each of the examples *names* requires but cannot import."""
+    missing = {
+        name: [m for m in EXAMPLES[name].requires if importlib.util.find_spec(m) is None]
+        for name in names
+    }
+    return {name: modules for name, modules in missing.items() if modules}
+
+
 def _free_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
@@ -204,7 +214,11 @@ def take(name: str, shot: Shot, browser, output: Path = OUTPUT) -> Path:
             raise
         finally:
             proc.terminate()
-            proc.wait(timeout=30)
+            try:
+                proc.wait(timeout=30)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
     return target
 
 
@@ -219,14 +233,14 @@ def main(argv: list[str] | None = None) -> None:
     if unknown:
         parser.error(f"no gallery entry for {', '.join(unknown)}; add one to EXAMPLES")
 
-    missing = {
-        name: module
-        for name in names
-        for module in EXAMPLES[name].requires
-        if importlib.util.find_spec(module) is None
-    }
-    if missing:
-        parser.error(", ".join(f"{name} needs {module}" for name, module in missing.items()))
+    missing = missing_modules(names)
+    if missing and args.examples:
+        parser.error("; ".join(f"{name} needs {', '.join(m)}" for name, m in missing.items()))
+    for name, modules in missing.items():
+        sys.stderr.write(f"skipping {name}: needs {', '.join(modules)}\n")
+    names = [name for name in names if name not in missing]
+    if not names:
+        return
 
     from playwright.sync_api import sync_playwright
 
@@ -236,7 +250,8 @@ def main(argv: list[str] | None = None) -> None:
             for name in names:
                 target = take(name, EXAMPLES[name], browser, args.output)
                 size = target.stat().st_size / 1024
-                sys.stdout.write(f"{target.relative_to(ROOT)}: {size:.0f} KB\n")
+                shown = target.relative_to(ROOT) if target.is_relative_to(ROOT) else target
+                sys.stdout.write(f"{shown}: {size:.0f} KB\n")
         finally:
             browser.close()
 
