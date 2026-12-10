@@ -58,7 +58,8 @@ def _runner(target, tools, *calls, policy=None):
 
 async def test_default_agent_offers_every_tool_and_the_full_instructions():
     seen = await _request()
-    assert seen["tools"] == [func.__name__ for func in TOOLS]
+    # view_dashboard is offered only while a browser shows the dashboard, which this run has not.
+    assert seen["tools"] == [func.__name__ for func in TOOLS if func.__name__ != "view_dashboard"]
     instructions, catalogue = seen["instructions"].split("\n\nComponents you may place", 1)
     assert instructions + "\n" == INSTRUCTIONS
     assert "in(" in catalogue or "out(" in catalogue
