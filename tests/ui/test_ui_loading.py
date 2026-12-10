@@ -186,11 +186,15 @@ def _loads_in_place(page, container):
     frames = page.evaluate("() => window.__fdFrames")
 
     # One page loading: never the placeholder of the whole page, and from the
-    # first placeholder until the last view renders always some on screen.
+    # first paint until the last view renders always a placeholder or a view on screen.
     assert not any(frame["page"] for frame in frames)
-    first = next(i for i, frame in enumerate(frames) if frame["views"])
+    first = next(
+        i for i, frame in enumerate(frames) if frame["page"] or frame["views"] or frame["boxes"]
+    )
     last = max(i for i, frame in enumerate(frames) if frame["views"])
-    assert all(frame["views"] or frame["rendered"] for frame in frames[first : last + 1])
+    assert all(
+        frame["page"] or frame["views"] or frame["rendered"] for frame in frames[first : last + 1]
+    )
 
     # The boxes the page laid out while loading stay where they are as the views fill them.
     before, after = frames[settled]["boxes"], frames[-1]["boxes"]

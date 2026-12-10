@@ -837,26 +837,18 @@ class ReportView(Viewer):
     # ------------------------------------------------------------------
 
     @pn.io.hold()
-    def show_loading(self, model: AssetModel):
+    def show_loading(self, model: AssetModel, items: dict[str, dict]):
         """Show the report *model* saves while it loads: its title and text, and its nodes as placeholders.
 
-        Built from the saved blocks alone, at the heights they saved, in the
-        page the report then shows in, so its blocks take their places as it
-        loads. The editor's dashboard is the one before, so the view does not
-        rebuild until `end_loading`.
+        Built from the saved blocks and *items*, the model's items by instance
+        id as the editor holds them once loaded, at the heights the blocks
+        saved, in the page the report then shows in, so its blocks take their
+        places as it loads. The editor's dashboard is the one before, so the
+        view does not rebuild until `end_loading`.
         """
         self._loading = True
         editor = self.editor
         report = model.report or {}
-        aliases = editor._component_aliases()
-        items = {
-            item.instance_id: {
-                "instance_id": item.instance_id,
-                "component_id": editor._resolve_component_id(item.component_id, aliases),
-                "config": dict(item.config),
-            }
-            for item in model.items
-        }
         blocks = report.get("blocks") or ()
         body = {block["node"] for block in blocks if block_kind(block) == "node"}
         # The controls that are not blocks are the report's filters, above it.

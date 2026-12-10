@@ -258,6 +258,7 @@ async def _written():
     from panel.io import document
 
     # Panel keeps the tasks writing each document's messages, and drops them once done.
+    # Private since panel#6518, checked against Panel 1.12; without it this only yields once.
     tasks = getattr(document, "_write_tasks", {}).get(pn.state.curdoc, ())
     pending = [task for task in tasks if not task.done()]
     if pending:
@@ -3182,6 +3183,7 @@ class FlowDashApp(Viewer):
                 placed | (self._preset_component_ids() if edit else set())
             )
         if not self._is_current_navigation(generation):
+            self._editor.drop_loading_view(asset_id)
             return
         if not _served():
             with pn.io.hold():
@@ -3192,6 +3194,7 @@ class FlowDashApp(Viewer):
         with pn.io.hold(), self._editor.holding_inputs():
             opened = self._open_dashboard(asset_id, edit, dashboard)
         if opened is None:
+            self._editor.drop_loading_view(asset_id)
             return
         try:
             await self._editor.settle_held_inputs()
@@ -3205,9 +3208,9 @@ class FlowDashApp(Viewer):
     async def _show_asset_loading(self, model: AssetModel, edit: bool = False):
         """Show a placeholder shaped like *model* in the browser before its components run.
 
-        A dashboard or report opened in view mode shows the page it opens in,
-        its outputs placeholders where it saved them, which loading it then
-        shows the views in; anything else a placeholder of the whole page.
+        A dashboard or report opened in view mode shows its saved layout with
+        a placeholder per output, which loading then fills; anything else
+        shows a placeholder of the whole page.
 
         Navigation holds the Document lock until the page has loaded, and Bokeh
         sends the changes made under the lock only once it is released, so the
@@ -3224,6 +3227,8 @@ class FlowDashApp(Viewer):
 
     def _show_asset_skeleton(self, model: AssetModel):
         """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
+        # A view an earlier navigation showed loading is not loaded now.
+        self._editor.drop_loading_view()
         skeleton = asset_skeleton(model)
         if self._editor_on_page():
             # In place of the open dashboard, so the editor around it is not rendered again.
@@ -3240,7 +3245,9 @@ class FlowDashApp(Viewer):
     def _show_loading_view(self, model: AssetModel) -> bool:
         """Show the page *model* opens in, its outputs placeholders while it loads, see `FlowDash.show_loading_view`."""
         location = pn.state.location
-        if model.kind == CHAT_KIND or _is_kiosk(location.search if location is not None else ""):
+        if _is_kiosk(location.search if location is not None else ""):
+            return False
+        if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
             # View mode, as `_show_dashboard` then shows it.

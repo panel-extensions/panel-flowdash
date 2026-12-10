@@ -2133,6 +2133,8 @@ class FlowDash(Viewer):
         self._loading_shown: Viewable | None = None
         # The tiles a dashboard shows its placeholders in while it loads, by instance id, see `show_loading_view`.
         self._loading_tiles: dict[str, Tile] = {}
+        # The asset whose view `show_loading_view` shows, until it is loaded or dropped.
+        self._loading_for: str | None = None
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
@@ -5104,6 +5106,19 @@ class FlowDash(Viewer):
         self._loading_shown = None
         self._place_output()
 
+    def can_show_loading_view(self, model: AssetModel) -> bool:
+        """Whether `show_loading_view` shows *model* loading, once in view mode.
+
+        A report, or a dashboard opened on the Report surface, needs saved
+        blocks, as one read from the grid has nothing to show until loaded; a
+        dashboard otherwise needs the workspace, where its grid is.
+        """
+        if model.kind == CHAT_KIND:
+            return False
+        if model.kind == REPORT_KIND or self.surface == "report":
+            return bool((model.report or {}).get("blocks"))
+        return self.surface == "workspace"
+
     @pn.io.hold()
     def show_loading_view(self, model: AssetModel) -> bool:
         """Show the view *model* opens in, its outputs placeholders, for the time `load_model` takes.
@@ -5111,49 +5126,82 @@ class FlowDash(Viewer):
         A dashboard's grid holds its tiles where its saved layout puts them,
         and loading then shows the views in these same tiles (see
         `_grid_view`); a report shows its saved title, text and blocks. The
-        browser so keeps one page from the first paint to the last view: no
+        browser thus keeps one page from the first paint to the last view: no
         second set of placeholders, no blank frame and nothing moving in
         between. Built from the saved model and the registry alone, before
-        its components are imported. Only in view mode, for a dashboard on its
-        grid or a report; returns whether it showed one, else the caller shows
-        a placeholder of its own.
+        its components are imported. Only in view mode, see
+        `can_show_loading_view`; returns whether it showed one, else the caller
+        shows a placeholder of its own. Loading *model* then takes it over,
+        anything else drops it, see `drop_loading_view`.
         """
-        if self.editable:
+        if self.editable or not self.can_show_loading_view(model):
             return False
+        self.drop_loading_view()
         # Those already imported, so their kinds and sizes are known.
         self._register_specs(
             sorted({item.component_id for item in model.items} & set(self._component_entries))
         )
-        if model.kind == REPORT_KIND:
-            return self._show_loading_report(model)
-        if model.kind == CHAT_KIND or self.surface != "workspace":
-            return False
-        return self._show_loading_tiles(model)
-
-    def _show_loading_report(self, model: AssetModel) -> bool:
-        """Show a report's saved blocks while it loads, see `ReportView.show_loading`."""
-        if not (model.report or {}).get("blocks"):
-            return False
-        self.hide_loading()
-        self.report_view.show_loading(model)
-        self.surface = "report"
+        if model.kind == REPORT_KIND or self.surface == "report":
+            self._show_loading_report(model)
+        else:
+            self._show_loading_tiles(model)
+        self._loading_for = model.asset_id
         return True
 
-    def _show_loading_tiles(self, model: AssetModel) -> bool:
+    @pn.io.hold()
+    def drop_loading_view(self, asset_id: str | None = None):
+        """Drop what `show_loading_view` shows for *asset_id*, or for any asset, which is not loaded after all.
+
+        The grid shows the tiles of the dashboard the editor holds again, and
+        the report view rebuilds from it.
+        """
+        if self._loading_for is None or asset_id not in (None, self._loading_for):
+            return
+        self._loading_for = None
+        shown = {id(tile) for tile in self._loading_tiles.values()}
+        self._loading_tiles = {}
+        if any(id(tile) in shown for tile in self._tile_grid.objects):
+            self._tile_grid[:] = []
+            self._rebuild_tile_grid()
+        view = self._report_view
+        if view is not None and view._loading:
+            view.end_loading()
+            view.schedule()
+
+    def _loading_items(self, model: AssetModel) -> dict[str, dict]:
+        """Return *model*'s items by instance id, as `_tile_items` holds them once loaded.
+
+        An item loading shows as a placeholder, as one whose component the
+        viewer may not use or that is not offered, carries that placeholder in
+        place of its saved config, so none of it reaches the page. A component
+        not imported yet is not known to fail.
+        """
+        aliases = self._component_aliases()
+        items = {}
+        for item in model.items:
+            component_id = self._resolve_component_id(item.component_id, aliases)
+            placeholder = self._item_placeholder(item, component_id)
+            entry = {"instance_id": item.instance_id, "component_id": component_id}
+            if placeholder is not None and placeholder.reason != "failed":
+                entry.update(config={}, placeholder=placeholder)
+            else:
+                entry["config"] = dict(item.config)
+            items[item.instance_id] = entry
+        return items
+
+    def _show_loading_report(self, model: AssetModel):
+        """Show a report's saved blocks while it loads, see `ReportView.show_loading`."""
+        self.hide_loading()
+        self.report_view.show_loading(model, self._loading_items(model))
+        self.surface = "report"
+
+    def _show_loading_tiles(self, model: AssetModel):
         """Show a dashboard's tiles in the grid as placeholders, where its saved layout puts them."""
         settings = self._stored_settings(model.settings, quiet=True)
         legacy_ids = self._legacy_layout_ids(model)
         keyed = _key_saved_layout(model.tile_layout, legacy_ids)
         entries = {spec["instance_id"]: spec for spec in keyed}
-        aliases = self._component_aliases()
-        items = [
-            {
-                "instance_id": item.instance_id,
-                "component_id": self._resolve_component_id(item.component_id, aliases),
-                "config": dict(item.config),
-            }
-            for item in model.items
-        ]
+        items = list(self._loading_items(model).values())
         bands = {
             band: _key_saved_layout(layout, legacy_ids)
             for band, layout in (model.responsive_layouts or {}).items()
@@ -5195,26 +5243,25 @@ class FlowDash(Viewer):
             band: _align_layout(layout, ids) for band, layout in bands.items()
         }
         grid.layout = _align_layout(keyed, ids)
-        return True
 
     def _loading_kind(self, item: dict) -> str | None:
         """Return the kind of a saved item's tile, or None while its component is not imported."""
-        if item["component_id"] not in self._component_specs:
+        if "placeholder" not in item and item["component_id"] not in self._component_specs:
             return None
         return self._tile_box(item).kind
 
     def _loading_area(self, item: dict, entries: dict[str, dict], controls_position: str) -> str:
-        """Return the area a saved item is shown in once loaded, as `tile_layout.area_of` will."""
-        entry = self._component_entries.get(item["component_id"])
-        if entry is None:
-            # Not offered here, so shown as a placeholder on the grid.
-            return tile_layout.GRID
-        area = entries.get(item["instance_id"], {}).get("area")
-        if area in tile_layout.AREAS:
-            return area
-        if entry.metadata.sidebar:
-            return tile_layout.SIDEBAR if controls_position == "left" else tile_layout.TOP
-        return tile_layout.GRID
+        """Return the area a saved item is shown in once loaded, see `tile_layout.area_of`.
+
+        Whether a component not imported yet fits beside the grid is not
+        known, so it is held where it was saved.
+        """
+        if "placeholder" not in item and item["component_id"] not in self._component_specs:
+            area = entries.get(item["instance_id"], {}).get("area")
+            if area in tile_layout.AREAS:
+                return area
+        area = tile_layout.area_of(self, item, entries, controls_position=controls_position)
+        return area or tile_layout.GRID
 
     def _loading_tile(self, item: dict, entries: dict[str, dict], settings) -> Tile:
         """Return the tile a saved item shows its placeholder in until loaded, see `show_loading_view`."""
@@ -9638,6 +9685,9 @@ class FlowDash(Viewer):
         self._rebuild_sidebar()
         with self._muted_canvas():
             self._flow.param.update(nodes=[], edges=[])
+        if not (self._hydrating or self._hold_loaded_inputs):
+            # Not to load the dashboard shown loading, which so is not loaded.
+            self.drop_loading_view()
         # The tiles of a dashboard loading stay on the grid, for it to show its views in.
         if self._grid_populated and not self._loading_tiles:
             self._tile_grid[:] = []
@@ -9795,6 +9845,10 @@ class FlowDash(Viewer):
         # A height the model stores is the model's, even where the editor showed the same one.
         self._fill_heights.clear()
         self._content_heights.clear()
+        # What `show_loading_view` shows is taken over by loading its asset only.
+        if self._loading_for != model.asset_id:
+            self.drop_loading_view()
+        self._loading_for = None
         if self._report_view is not None:
             # The report it shows while loading, if any, is rebuilt from the model as loaded.
             self._report_view.end_loading()

@@ -1,5 +1,6 @@
 """A dashboard or report shows its outputs loading in the page it opens in, which loading then fills."""
 
+from dataclasses import replace
 from unittest.mock import MagicMock
 
 import panel as pn
@@ -191,4 +192,104 @@ def test_loading_a_report_builds_it_in_place_of_its_saved_blocks():
         assert not view._loading
         assert ">kW</span>" in _texts(view)[1]
         assert view.__panel__().select(pn.pane.Markdown)
+    editor.dispose()
+
+
+def test_a_dashboard_opened_on_the_report_surface_shows_its_saved_report_loading():
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        editor.surface = "report"
+        # Without saved blocks its report is read from the grid it does not have yet.
+        assert not editor.show_loading_view(_model())
+        assert editor.show_loading_view(_model(report=REPORT))
+        assert editor.surface == "report"
+        assert editor.report_view._loading
+        assert not editor._loading_tiles
+    editor.dispose()
+
+
+def test_a_dashboard_not_loaded_after_all_leaves_no_tiles_on_the_grid():
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        editor.show_loading_view(_model())
+        # Navigation moved on before it loaded, to a new dashboard.
+        editor.new_dashboard("fresh")
+        assert not editor._loading_tiles
+        assert not any(
+            isinstance(tile, Tile) and is_view_loading(tile.view)
+            for tile in editor._tile_grid.objects
+        )
+        # The grid rebuilds for the dashboard the editor holds.
+        tiles = list(editor._tile_grid.objects)
+        editor._rebuild_tile_grid()
+        assert editor._grid_populated
+        assert list(editor._tile_grid.objects) == tiles
+    editor.dispose()
+
+
+def test_a_report_not_loaded_after_all_lets_the_view_show_the_dashboard_held():
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
+        loading = list(editor.report_view._blocks.objects)
+        editor.new_dashboard("fresh")
+        view = editor.report_view
+        assert not view._loading
+        view.sync()
+        assert not set(map(id, view._blocks.objects)) & set(map(id, loading))
+    editor.dispose()
+
+
+def test_dropping_the_view_of_another_asset_keeps_the_one_loading():
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        editor.show_loading_view(_model())
+        tiles = list(editor._tile_grid.objects)
+        editor.drop_loading_view("other")
+        assert list(editor._tile_grid.objects) == tiles
+        editor.drop_loading_view("d")
+        assert not editor._loading_tiles
+        assert not editor._tile_grid.objects
+    editor.dispose()
+
+
+def _denying(title):
+    return FlowDash(
+        COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        editable=False,
+        authorize_component=lambda entry: entry.metadata.title != title,
+    )
+
+
+def test_a_tile_loading_of_a_denied_component_never_shows_its_saved_title():
+    editor, doc = _denying("Chart"), _SessionDoc()
+    items = [AssetItem("first", "t/chart", config={"title": "Salaries by employee"})]
+    model = AssetModel(asset_id="d", user_id="u", title="P", items=items, tile_layout=LAYOUT[1:2])
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        (tile,) = editor._tile_grid.objects
+        assert (tile.title, tile.label) == ("Restricted component", "Restricted component")
+    editor.dispose()
+
+
+def test_a_denied_control_loads_on_the_grid_as_its_placeholder_does():
+    editor, doc = _denying("Unit"), _SessionDoc()
+    with set_curdoc(doc):
+        editor.show_loading_view(_model())
+        assert "unit" in editor._loading_tiles
+        assert not editor._view_controls._controls.objects
+    editor.dispose()
+
+
+def test_a_chart_saved_above_the_grid_loads_on_the_grid_as_it_shows_once_loaded():
+    editor, doc = _editor(), _SessionDoc()
+    layout = [{**LAYOUT[0]}, {"instance_id": "first", "index": 1, "area": "top"}, LAYOUT[2]]
+    model = replace(_model(), tile_layout=layout)
+    with set_curdoc(doc):
+        editor.show_loading_view(model)
+        assert "first" in editor._loading_tiles
+        editor.load_model(model)
+        assert "first" in editor._grid_ids
     editor.dispose()

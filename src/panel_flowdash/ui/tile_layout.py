@@ -339,12 +339,13 @@ def _entries(editor) -> dict[str, dict]:
     return {e["instance_id"]: e for e in _layout(editor) if "instance_id" in e}
 
 
-def default_area(editor, item: dict) -> str | None:
+def default_area(editor, item: dict, controls_position: str | None = None) -> str | None:
     """Return where a component goes unless it was moved: controls beside the grid, the rest on it.
 
     Controls are the components registered with ``sidebar=True``, and go where
-    the dashboard's ``controls_position`` setting says. None while the
-    component is not loaded yet, which is shown nowhere until it is.
+    *controls_position*, by default the dashboard's ``controls_position``
+    setting, says. None while the component is not loaded yet, which is shown
+    nowhere until it is.
     """
     if "placeholder" in item:
         return GRID
@@ -352,7 +353,8 @@ def default_area(editor, item: dict) -> str | None:
     if entry is None:
         return None
     if entry.metadata.sidebar:
-        return SIDEBAR if editor.settings.controls_position == "left" else TOP
+        position = controls_position or editor.settings.controls_position
+        return SIDEBAR if position == "left" else TOP
     return GRID
 
 
@@ -379,9 +381,17 @@ def refusal(editor, item: dict, area: str) -> str:
     )
 
 
-def area_of(editor, item: dict, entries: dict[str, dict] | None = None) -> str | None:
-    """Return the area a placed component is shown in, one of :data:`AREAS`, or None if nowhere yet."""
-    default = default_area(editor, item)
+def area_of(
+    editor,
+    item: dict,
+    entries: dict[str, dict] | None = None,
+    controls_position: str | None = None,
+) -> str | None:
+    """Return the area a placed component is shown in, one of :data:`AREAS`, or None if nowhere yet.
+
+    *controls_position* stands in for the dashboard's setting, see `default_area`.
+    """
+    default = default_area(editor, item, controls_position)
     if default is None:
         return None
     entries = _entries(editor) if entries is None else entries
