@@ -2,8 +2,10 @@ import re
 
 import pytest
 
+import panel_flowdash.ui
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.ui import tokens
 from panel_flowdash.ui.tokens import (
     BAR_CONTAINER,
     BREAKPOINTS,
@@ -30,6 +32,36 @@ from panel_flowdash.ui.tokens import (
     px,
     space,
 )
+from tests import _design_lint
+
+_PUBLIC_TOKENS = (
+    "SPACE",
+    "MUI_SPACING_UNIT",
+    "RADIUS",
+    "TYPE",
+    "TypeStep",
+    "WIDTH",
+    "BREAKPOINTS",
+    "m",
+    "px",
+)
+
+
+class TestPublicNames:
+    @pytest.mark.parametrize("name", _PUBLIC_TOKENS)
+    def test_the_ui_package_exports_the_tokens_modules_object(self, name):
+        assert name in panel_flowdash.ui.__all__
+        assert getattr(panel_flowdash.ui, name) is getattr(tokens, name)
+
+    @pytest.mark.parametrize(
+        "name", ("SPACE", "MUI_SPACING_UNIT", "RADIUS", "TYPE", "WIDTH", "BREAKPOINTS")
+    )
+    def test_the_design_lint_checks_against_the_public_scales(self, name):
+        assert getattr(_design_lint, name) is getattr(panel_flowdash.ui, name)
+
+    def test_the_helpers_turn_steps_into_px(self):
+        assert panel_flowdash.ui.m(b=3) == (0, 0, 8, 0)
+        assert panel_flowdash.ui.px(5) == "16px"
 
 
 class TestScales:
