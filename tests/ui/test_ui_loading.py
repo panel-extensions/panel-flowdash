@@ -180,11 +180,15 @@ RECORDER = """
   };
   const shown = (selector) => deep(document, selector).filter(rect).length;
   const key = (el, i) => [...el.classList].find((c) => c.startsWith("__PREFIX__")) || `block-${i}`;
-  // Laid out: the grid moves no tile and no box moved in the last frames.
-  window.__fdSettled = () => {
-    const last = window.__fdFrames.slice(-10).map((frame) => JSON.stringify(frame.boxes));
+  // Laid out: the grid moves no tile and no box or bar moved in the last frames,
+  // with *fonts* also all loaded in them. A font swapped in later shapes the text
+  // again, which can move the bar's actions by a fraction of a pixel.
+  window.__fdSettled = (fonts) => {
+    const last = window.__fdFrames.slice(-10);
+    const layouts = last.map((frame) => JSON.stringify([frame.boxes, frame.bar]));
     return (
-      last.length === 10 && new Set(last).size === 1 && last[0] !== "{}" &&
+      last.length === 10 && new Set(layouts).size === 1 && JSON.stringify(last[0].boxes) !== "{}" &&
+      (!fonts || last.every((frame) => frame.fonts)) &&
       deep(document, ".muuri-item-positioning").length === 0
     );
   };
@@ -202,6 +206,7 @@ RECORDER = """
         rendered: deep(document, "*").some((el) => el.textContent === "slow chart in kW" && rect(el)),
         bar: deep(document, ".fd-edit-button").map(rect).find(Boolean) || null,
         boxes,
+        fonts: document.fonts.status === "loaded",
       });
     }
     requestAnimationFrame(sample);
@@ -217,17 +222,18 @@ for _name, _value in {
     RECORDER = RECORDER.replace(_name, _value)
 
 
-def _loads_in_place(page, container, gapless=True, timeout=DASHBOARD_LOAD_TIMEOUT):
+def _loads_in_place(page, container, gapless=True, fonts=False, timeout=DASHBOARD_LOAD_TIMEOUT):
     """Check the page shows its outputs loading in their places, then each view in its placeholder's.
 
     With *gapless*, also that a placeholder or a view is on screen in every frame in between.
+    With *fonts*, the page counts as laid out only once its fonts have loaded.
     Returns the frames sampled and the first once the page was laid out.
     """
     placeholders = page.locator(f"{container} .{VIEW_LOADING_CLASS}")
     expect(placeholders.first).to_be_visible(timeout=timeout)
     expect(page.get_by_text("slow chart in kW")).to_have_count(0)
     # Once laid out, while the components are still created and the views not rendered.
-    page.wait_for_function("() => window.__fdSettled()", timeout=timeout)
+    page.wait_for_function("(fonts) => window.__fdSettled(fonts)", arg=fonts, timeout=timeout)
     settled = page.evaluate("() => window.__fdFrames.length")
     RENDER.set()
 
@@ -286,6 +292,7 @@ def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, r
             page,
             ".flowdash-report" if report else ".flowdash-tile",
             gapless=False,
+            fonts=True,
             timeout=THROTTLED_LOAD_TIMEOUT,
         )
     finally:
