@@ -109,15 +109,6 @@ def test_the_view_of_a_spec_node_draws_its_chart(page):
     wait_until(drawn, page, timeout=10000)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    raises=TimeoutError,
-    reason=(
-        "Panel 1.11's Vega pane misses a narrowing container when a layout pass "
-        "updated its box first, so ViewFrame still dispatches window resizes; "
-        "drop ViewFrame's dispatch once this passes"
-    ),
-)
 def test_the_chart_follows_its_container_without_window_resizes(page):
     editor = FlowDash(
         {"T/rows": Rows, "T/chart": Chart}, notifications=False, include_builtin_components=False
@@ -127,7 +118,7 @@ def test_the_chart_follows_its_container_without_window_resizes(page):
     editor.connect(rows, "data", chart, "data")
     page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, editor)
-    # Drop the window resizes the splitter and ViewFrame dispatch, leaving the
+    # Drop the window resizes the splitter dispatches, leaving the
     # chart only its own observation of its container.
     page.evaluate(
         """() => {

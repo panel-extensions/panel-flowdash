@@ -182,7 +182,6 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.ui.vega_resize import VegaResize
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -394,7 +393,9 @@ class FlowDashApp(Viewer):
         a proxy, i.e. has forwarding headers, is never local. List the proxy
         here to have the address it forwards checked instead; it must set
         or append ``X-Forwarded-For``, e.g. nginx's
-        ``$proxy_add_x_forwarded_for``.""",
+        ``$proxy_add_x_forwarded_for``. When ``AuthConfig.group_header`` is
+        configured, only requests from these proxy addresses have that header
+        read for group membership.""",
     )
 
     agent = param.Parameter(
@@ -1166,7 +1167,14 @@ class FlowDashApp(Viewer):
 
         self._session_state = self._session_state_class()
         self._apply_project_permissions()
-        self._identity = resolve_identity(self.auth_config)
+        # Pass trusted_proxies only when group_header is set so callers/tests
+        # stubbing resolve_identity(config) with a single argument stay compatible.
+        if self.auth_config is not None and self.auth_config.group_header:
+            self._identity = resolve_identity(
+                self.auth_config, trusted_proxies=self.trusted_proxies
+            )
+        else:
+            self._identity = resolve_identity(self.auth_config)
         # Without sign-in every visitor is the server's account, and with one shared
         # password any name is accepted, so admin rights then need a browser on the
         # server's machine.
@@ -1335,8 +1343,6 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
-        # TODO: remove once the Panel floor includes holoviz/panel#9283
-        self._page_dialogs.append(VegaResize(width=0, height=0, margin=0))
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
@@ -5122,6 +5128,8 @@ class FlowDashApp(Viewer):
             groups |= set(self.auth_config.admin_groups)
             for member_groups in self.auth_config.user_groups.values():
                 groups |= set(member_groups)
+            for mapped_groups in self.auth_config.group_map.values():
+                groups |= set(mapped_groups)
         return sorted(groups)
 
     def _known_users(self) -> list[str]:

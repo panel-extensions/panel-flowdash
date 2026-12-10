@@ -482,7 +482,16 @@ class Serve(_PanelServe):
         auth_config = AuthConfig.from_module(init_mod)
         # The admin view shows the fields the project's __init__.py sets as locked.
         sources["auth_config"] = "__init__.py"
-        for name in ("default_allow", "admin_groups", "user_groups"):
+        for name in (
+            "default_allow",
+            "admin_groups",
+            "user_groups",
+            "group_claims",
+            "group_map",
+            "unmapped_groups",
+            "entra_graph",
+            "group_header",
+        ):
             if hasattr(init_mod, name):
                 sources[f"auth_config.{name}"] = "__init__.py"
         current_auth_config = _project_auth_config(
@@ -511,7 +520,11 @@ class Serve(_PanelServe):
         # Refused pages redirect to the app's own access-denied view.
         url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
         pn.config.authorize_callback = make_authorize_callback(
-            registry, current_auth_config, denied_route=ACCESS_DENIED_ROUTE, url_prefix=url_prefix
+            registry,
+            current_auth_config,
+            denied_route=ACCESS_DENIED_ROUTE,
+            url_prefix=url_prefix,
+            trusted_proxies=options.get("trusted_proxies", ()),
         )
 
         # Pages whose permissions are not literals in the source are imported now

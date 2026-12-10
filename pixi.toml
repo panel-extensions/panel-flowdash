@@ -23,7 +23,7 @@ hatch-vcs = "*"
 # hatch_build.py compiles the component bundles against panel-material-ui with esbuild,
 # pinned to ESBUILD_VERSION in scripts/compile_components.py so the bundles are reproducible.
 esbuild = "==0.28.1"
-panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
+panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
 panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
 
 [package.run-dependencies]
@@ -45,7 +45,7 @@ esbuild = "==0.28.1"
 # conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
 # pins panel-material-ui below 0.18.
 # TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
-panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
+panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
 # 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
 # and edits a row doesn't offer or has disabled, which fd's admin handlers rely on.
 panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
