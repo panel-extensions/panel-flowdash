@@ -508,8 +508,10 @@ class TestModels:
         assert session.plan_request("openai:a")[0] == "openai:a"
         assert session.plan_request("openai:b")[0] is None
 
-    def _edited_model_app(self, tmp_path, monkeypatch, **params):
-        """Return an app on models openai:a and openai:b keyed by ``$FD_KEY_OLD``, and its watched doc."""
+    def _edited_model_app(
+        self, tmp_path, monkeypatch, models="    - id: openai:a\n    - id: openai:b\n", **params
+    ):
+        """Return an app on *models*, openai:a and openai:b, keyed by ``$FD_KEY_OLD``, and its watched doc."""
         pytest.importorskip("pydantic_ai")
         from panel_agents.adapters.pydantic_ai import AgentRunner
 
@@ -530,7 +532,7 @@ class TestModels:
 
         monkeypatch.setattr(ai_module, "model_object", keyed_model)
         text = (
-            "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+            f"ai:\n  models:\n{models}"
             "  providers:\n    openai:\n      api_key: '${FD_KEY_OLD}'\n"
         )
         app, doc = _app(tmp_path, text, **params), Document()
@@ -578,7 +580,7 @@ class TestModels:
         assert session.drawer.chat.model_id == "openai:b"
         await session.explore_runner.run("Explore")
         assert built[-1] == ("openai:a", "sk-new")
-        # A save that leaves a model's key and settings as they were keeps its agent.
+        # A save that leaves a model's key as it was keeps its agent.
         count = len(built)
         view = _section(app, "ai")
         view.open_model("openai:b")
@@ -628,6 +630,25 @@ class TestModels:
         assert model_id is None and "no longer offered" in note
         assert session.runner.model.api_key == "sk-new"
         assert session.plan_request(session.runner.model)[0] == "openai:a"
+
+    def test_a_fallback_no_longer_offered_runs_with_its_edited_key(
+        self, sections, tmp_path, monkeypatch
+    ):
+        models = (
+            "    - id: openai:a\n      monthly_limit: 5\n      fallback: openai:b\n"
+            "    - id: openai:b\n"
+        )
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch, models=models)
+        session = app._agent_session
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._groups.param.update(options=["nobody"], value=["nobody"])
+        assert view.save_model()
+        self._replace_key(app, "FD_KEY_NEW")
+        ledger_for(tmp_path).add("openai:a", 5.0)
+        model_id, kwargs, _note = session.plan_request("openai:a")
+        assert model_id == "openai:b"
+        assert kwargs["model"].api_key == "sk-new"
 
     def test_removing_a_model_drops_the_fallbacks_to_it(self, sections, tmp_path):
         text = "ai:\n  models:\n    - id: openai:a\n      fallback: openai:b\n    - id: openai:b\n"
@@ -1215,9 +1236,14 @@ def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):
     ai = {"providers": {"openai": {"api_key": "${FD_KEY}"}}}
     monkeypatch.setenv("FD_KEY", "sk-first")
     first = ai_module.model_fingerprint(entry, ai)
-    assert "sk-first" not in first
+    assert len(first) == 64
     assert ai_module.model_fingerprint(ModelEntry("openai:a", "Renamed"), ai) == first
+    # Settings go into every request, so they don't make the model again.
+    settings = ModelEntry("openai:a", settings={"temperature": 0.2})
+    assert ai_module.model_fingerprint(settings, ai) == first
+    coded = ModelEntry("openai:a", model=object())
+    coded_first = ai_module.model_fingerprint(coded, ai)
     monkeypatch.setenv("FD_KEY", "sk-second")
     assert ai_module.model_fingerprint(entry, ai) != first
-    settings = ModelEntry("openai:a", settings={"temperature": 0.2})
-    assert ai_module.model_fingerprint(settings, ai) != ai_module.model_fingerprint(entry, ai)
+    # A model given in code ignores the provider's key.
+    assert ai_module.model_fingerprint(coded, ai) == coded_first

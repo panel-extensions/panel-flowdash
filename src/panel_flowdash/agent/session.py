@@ -10,6 +10,7 @@ import logging
 import re
 import typing as t
 import uuid
+from collections.abc import Mapping
 
 import panel as pn
 import panel_material_ui as pmui
@@ -347,14 +348,17 @@ class AgentSession:
         model: str | None,
         explore_models: list[ModelChoice] | None,
         entries: t.Sequence[ModelEntry],
+        ai: Mapping[str, t.Any] | None = None,
     ):
         """Offer *models* from now on, e.g. after an admin added one, keeping each chat's pick if offered.
 
         *explore_models* are the Explore view's when they are not the assistant's.
         With no models, every request is refused until the person is offered one.
+        *ai* is the project file's ``ai`` section the models were made from;
+        without it the project file is read again.
         """
         self.entries = {entry.id: entry for entry in entries}
-        fingerprints, self._fingerprints = self._fingerprints, self._model_fingerprints()
+        fingerprints, self._fingerprints = self._fingerprints, self._model_fingerprints(ai)
         edited = {
             model_id
             for model_id in fingerprints.keys() | self._fingerprints.keys()
@@ -406,10 +410,11 @@ class AgentSession:
                 model_chat=chat if len(models) > 1 else None,
             )
 
-    def _model_fingerprints(self) -> dict[str, str]:
+    def _model_fingerprints(self, ai: Mapping[str, t.Any] | None = None) -> dict[str, str]:
         if not self.entries:
             return {}
-        ai = self.app._project_section("ai")
+        if ai is None:
+            ai = self.app._project_section("ai")
         return {model_id: model_fingerprint(entry, ai) for model_id, entry in self.entries.items()}
 
     def _running_id(self, runner: _SessionRunner) -> str | None:
@@ -423,12 +428,16 @@ class AgentSession:
         """Run the models in *edited* with their new settings from the next request on.
 
         The agents built on them are built again, and a runner on one of them
-        is given the new model, e.g. with the key an admin replaced.
+        is given the new model, e.g. with the key an admin replaced. An edited
+        model the person is no longer offered keeps no choice either, so a
+        fallback to it is made from the project file again.
         """
         if not edited:
             return
         for key in [key for key in self._built if key[1] in edited]:
             del self._built[key]
+        for model_id in edited - (self._offered_ids or set()):
+            self._choices.pop(model_id, None)
         for runner, model_id in running.items():
             choice = self._choices.get(model_id) if model_id in edited else None
             if choice is not None and model_id in (self._offered_ids or ()):

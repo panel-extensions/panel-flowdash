@@ -577,25 +577,24 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
 
 
 def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
-    """Return a hash of what *entry* runs with: its settings and its provider's key and URL.
+    """Return a hash of what *entry*'s model object is made with: its provider's key and URL.
 
-    Two fingerprints differ when an admin edited what the model runs with,
-    e.g. its key, so a session can rebuild it. The key is resolved, so a
-    key replaced under the same reference counts too, and only its hash is kept.
+    Two fingerprints differ when an admin edited what the model is made
+    with, e.g. its key, so a session can make it again. The key is resolved,
+    so a key replaced under the same reference counts too, and only its hash
+    is kept. The model's settings are left out: they go into every request.
     """
-    config = provider_config(ai, entry.provider)
-    if "api_key" in config:
-        try:
-            config["api_key"] = resolve_secret(config["api_key"])
-        except SecretError:
-            pass
-    data = {
-        "id": entry.id,
-        "settings": dict(entry.settings),
-        "provider": config,
-        # A model object given in code is the same model for as long as it is the same object.
-        "model": id(entry.model) if entry.model is not None else None,
-    }
+    if entry.model is not None:
+        # A model object given in code ignores the provider config, and stays the same model for as long as it is the same object.
+        data: dict[str, t.Any] = {"model": id(entry.model)}
+    else:
+        config = provider_config(ai, entry.provider)
+        if "api_key" in config:
+            try:
+                config["api_key"] = resolve_secret(config["api_key"])
+            except SecretError:
+                pass
+        data = {"provider": config}
     text = json.dumps(data, sort_keys=True, default=repr)
     return hashlib.sha256(text.encode()).hexdigest()
 
