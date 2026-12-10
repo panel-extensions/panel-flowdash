@@ -360,7 +360,7 @@ def test_a_chart_fits_its_tile_once_the_dashboard_has_loaded(page):
 
 @pytest.mark.parametrize("report", [False, True], ids=["dashboard", "report"])
 def test_edit_stays_disabled_during_first_render_then_opens_edit_mode(page, report):
-    """Under 6x CPU throttling, Edit is disabled while the first view loads, then clicking it enters edit mode promptly."""
+    """Under 6x CPU throttling, Edit is disabled while the first view loads, and enters edit mode once it has."""
     apps = []
     cdp = page.context.new_cdp_session(page)
     cdp.send("Emulation.setCPUThrottlingRate", {"rate": 6})
@@ -370,10 +370,11 @@ def test_edit_stays_disabled_during_first_render_then_opens_edit_mode(page, repo
         edit = page.get_by_role("button", name="Edit", exact=True)
         expect(edit).to_be_visible(timeout=THROTTLED_LOAD_TIMEOUT)
         expect(edit).to_be_disabled()
-        # Start clicking Edit while the first render is still blocked; the click
-        # must wait until Edit enables and enter edit mode without being dropped.
+        # The slow views render shortly, and Edit enables only once none is left loading.
         release = threading.Timer(0.5, RENDER.set)
         release.start()
+        expect(edit).to_be_enabled(timeout=THROTTLED_LOAD_TIMEOUT)
+        expect(page.locator(f".{VIEW_LOADING_CLASS}")).to_have_count(0)
         edit.click(timeout=THROTTLED_LOAD_TIMEOUT)
         wait_until(lambda: apps[0]._editor.editable, page, timeout=8000)
         expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible(

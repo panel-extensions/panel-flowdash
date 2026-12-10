@@ -561,3 +561,34 @@ def test_edit_is_enabled_again_if_a_deferred_view_raises():
     assert not editor.loading_view
     assert not bar.edit_button.disabled
     editor.dispose()
+
+
+def test_an_edit_click_during_the_first_render_enters_edit_mode_once_ready():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    model = _model()
+    with set_curdoc(doc):
+        editor.show_loading_view(model)
+        editor.load_model(model)
+        assert editor.loading_view
+        # A click the browser sent before it got Edit disabled.
+        bar._edit()
+        assert not editor.editable
+        doc.run_ticks()
+    assert not editor.loading_view
+    assert editor.editable
+    editor.dispose()
+
+
+def test_an_edit_click_during_a_load_is_forgotten_when_the_load_is_dropped():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    model = _model()
+    with set_curdoc(doc):
+        editor.show_loading_view(model)
+        bar._edit()
+        editor.drop_loading_view(model.asset_id)
+        doc.run_ticks()
+    assert not editor.loading_view
+    assert not editor.editable
+    editor.dispose()

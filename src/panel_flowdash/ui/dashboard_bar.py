@@ -466,6 +466,8 @@ class DashboardBar(Viewer):
         editor = self.editor
         self._saved_at: str | None = None
         self._source_title: str | None = None
+        # An Edit click the server got while the asset on screen was still loading, see `_edit`.
+        self._edit_when_ready = False
 
         self.title = pmui.Typography(
             variant="subtitle1",
@@ -943,6 +945,7 @@ class DashboardBar(Viewer):
             {"label": label, "icon": icon, "action": f"mode:{mode}"}
             for mode, label, icon in _PHONE_MODES
             if mode != current
+            # The menu has no disabled entries, so Edit leaves it while the desktop button is disabled.
             and not (mode == "edit" and (editor.read_only or editor.loading_view))
             and not (mode == "view" and editor.shows_report)
         ]
@@ -1096,11 +1099,26 @@ class DashboardBar(Viewer):
         self._sync_switchers()
 
     def sync_loading(self):
-        """Keep Edit disabled while the asset on screen is still loading or rendering its first view."""
+        """Keep Edit disabled while the asset on screen is still loading or rendering its first view.
+
+        Once it is ready, an Edit click deferred by `_edit` enters edit mode.
+        """
         loading = self.editor.loading_view
         if self.edit_button.disabled != loading:
             self.edit_button.disabled = loading
             self._sync_overflow()
+        if self._edit_when_ready and not loading:
+            self._edit_when_ready = False
+            # On the next tick, as the load that just finished may still be on the stack.
+            doc = pn.state.curdoc
+            if doc is not None and doc.session_context is not None:
+                doc.add_next_tick_callback(self._edit)
+            else:
+                self._edit()
+
+    def cancel_edit_when_ready(self):
+        """Forget an Edit click deferred by `_edit`, as the asset it was meant for is not shown after all."""
+        self._edit_when_ready = False
 
     def _sync_overflow(self):
         items = self._overflow_items()
@@ -1255,6 +1273,9 @@ class DashboardBar(Viewer):
         """Edit the output on screen: the report's blocks, or the dashboard."""
         editor = self.editor
         if editor.loading_view:
+            # The browser sent the click before it got Edit disabled, so it
+            # takes effect once the asset is ready, see `sync_loading`.
+            self._edit_when_ready = True
             return
         if editor.surface == "explore":
             editor.surface = "workspace"

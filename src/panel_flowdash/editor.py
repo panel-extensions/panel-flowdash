@@ -5032,18 +5032,12 @@ class FlowDash(Viewer):
             self._loading_asset is not None
             or self._deferred_inputs is not None
             or bool(self._coming_views)
-            or (
-                report is not None
-                and (
-                    report._loading
-                    or report._rendering_later
-                    or (report._pending and "report" in self._views_later)
-                )
-            )
+            or (report is not None and report.rendering_first_view)
         )
 
-    def _sync_loading_bar(self):
+    def sync_loading_bar(self):
         """Reflect `loading_view` in the dashboard bar's Edit controls."""
+        # `_reset_canvas` runs while the editor is built, before the bar exists.
         bar = getattr(self, "_dashboard_bar", None)
         if bar is not None:
             bar.sync_loading()
@@ -5202,6 +5196,7 @@ class FlowDash(Viewer):
         self._loading_settings_shown = self._stored_settings(model.settings, quiet=True)
         # The bar shows the asset loading, so it is on screen with its outputs' placeholders.
         self._sync_bar_visible()
+        self._dashboard_bar.cancel_edit_when_ready()
         self._dashboard_bar.sync()
         return True
 
@@ -5215,6 +5210,7 @@ class FlowDash(Viewer):
         loading = self._loading_asset
         if loading is None or asset_id not in (None, loading.asset_id):
             return False
+        self._dashboard_bar.cancel_edit_when_ready()
         self._loading_asset = self._loading_settings_shown = None
         self._drop_loading_tiles()
         self._sync_bar_visible()
@@ -6702,7 +6698,7 @@ class FlowDash(Viewer):
             swaps.sort(key=lambda swap: swap[0])
             self._render_views_later([(iid, view) for _, iid, view in swaps])
         else:
-            self._sync_loading_bar()
+            self.sync_loading_bar()
 
     def take_views_later(self, view: str) -> bool:
         """Return whether the next build of *view* ("grid" or "report") renders slow views later.
@@ -6734,7 +6730,7 @@ class FlowDash(Viewer):
     def _render_views_later(self, swaps: list[tuple[str, Viewable]]):
         """Replace the placeholders of the tiles *swaps* names with their views, one tile per tick."""
         generation = self._coming_generation
-        self._sync_loading_bar()
+        self.sync_loading_bar()
 
         def swap(instance_id: str, tile: Tile, view: Viewable) -> bool:
             if self._coming_generation == generation:
@@ -6749,7 +6745,7 @@ class FlowDash(Viewer):
         def done():
             if self._coming_generation == generation:
                 self._coming_views.clear()
-                self._sync_loading_bar()
+                self.sync_loading_bar()
 
         render_in_turn(
             (
@@ -9769,7 +9765,7 @@ class FlowDash(Viewer):
         if not (self._hydrating or self._hold_loaded_inputs):
             # Not to load the dashboard shown loading, which so is not loaded.
             self.drop_loading_view()
-        self._sync_loading_bar()
+        self.sync_loading_bar()
         # The tiles of a dashboard loading stay on the grid, for it to show its views in.
         if self._grid_populated and not self._loading_tiles:
             self._tile_grid[:] = []
@@ -9948,6 +9944,7 @@ class FlowDash(Viewer):
             self._hydrating = False
             # Loading that fails before the grid is built leaves the grid to the editor's tiles.
             self._drop_loading_tiles()
+            self.sync_loading_bar()
             raise
         finally:
             self._hydrating = False
@@ -9963,7 +9960,7 @@ class FlowDash(Viewer):
             self._explore_feed.sync()
         if self._report_view is not None:
             self._report_view.schedule()
-        self._sync_loading_bar()
+        self.sync_loading_bar()
 
     @contextmanager
     def _quiet_history(self):
@@ -10040,7 +10037,7 @@ class FlowDash(Viewer):
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
                     await run
                     self._deferred_inputs = None
-                    self._sync_loading_bar()
+                    self.sync_loading_bar()
                     raise
         finally:
             if self._deferred_inputs is not None:
@@ -10048,13 +10045,13 @@ class FlowDash(Viewer):
                     self._apply_deferred_inputs()
                 finally:
                     self._deferred_inputs = None
-                    self._sync_loading_bar()
+                    self.sync_loading_bar()
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
         if self._deferred_inputs is not None:
             self._deferred_inputs = None
-            self._sync_loading_bar()
+            self.sync_loading_bar()
 
     def _defer_inputs(
         self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]
