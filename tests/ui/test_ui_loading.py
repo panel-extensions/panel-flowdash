@@ -155,6 +155,7 @@ RECORDER = """
         page: shown(".__ASSET__"),
         views: shown(".__VIEW__"),
         rendered: deep(document, "*").some((el) => el.textContent === "slow chart in kW" && rect(el)),
+        bar: deep(document, ".fd-edit-button").map(rect).find(Boolean) || null,
         boxes,
       });
     }
@@ -171,8 +172,12 @@ for _name, _value in {
     RECORDER = RECORDER.replace(_name, _value)
 
 
-def _loads_in_place(page, container):
-    """Check the page shows its outputs loading in their places, then each view in its placeholder's."""
+def _loads_in_place(page, container, gapless=True):
+    """Check the page shows its outputs loading in their places, then each view in its placeholder's.
+
+    With *gapless*, also that a placeholder or a view is on screen in every frame in between.
+    Returns the frames sampled and the first once the page was laid out.
+    """
     placeholders = page.locator(f"{container} .{VIEW_LOADING_CLASS}")
     expect(placeholders.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.get_by_text("slow chart in kW")).to_have_count(0)
@@ -192,7 +197,7 @@ def _loads_in_place(page, container):
         i for i, frame in enumerate(frames) if frame["page"] or frame["views"] or frame["boxes"]
     )
     last = max(i for i, frame in enumerate(frames) if frame["views"])
-    assert all(
+    assert not gapless or all(
         frame["page"] or frame["views"] or frame["rendered"] for frame in frames[first : last + 1]
     )
 
@@ -206,6 +211,7 @@ def _loads_in_place(page, container):
             box,
             after[key],
         )
+    return frames, settled
 
 
 def test_a_dashboard_shows_its_tiles_loading_where_its_views_render(page):
@@ -219,3 +225,24 @@ def test_a_report_shows_its_blocks_loading_where_its_views_render(page):
     page.add_init_script(RECORDER)
     _open(page, report=True)
     _loads_in_place(page, ".flowdash-report")
+
+
+@pytest.mark.parametrize("report", [False, True], ids=["dashboard", "report"])
+def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, report):
+    """With the CPU 6x slower, the dashboard bar shows from the first frame with tiles or blocks, and stays put once laid out."""
+    page.add_init_script(RECORDER)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 6})
+    try:
+        _open(page, report=report)
+        # A throttled browser sharing the CPU with other test workers can paint a frame
+        # between a placeholder and its view, which the unthrottled tests check.
+        frames, settled = _loads_in_place(
+            page, ".flowdash-report" if report else ".flowdash-tile", gapless=False
+        )
+    finally:
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+    first = next(i for i, frame in enumerate(frames) if frame["boxes"])
+    assert all(frame["bar"] for frame in frames[first:])
+    # Laid out with the page, its actions stay where they are once the dashboard has loaded.
+    assert len({tuple(frame["bar"]) for frame in frames[settled:]}) == 1

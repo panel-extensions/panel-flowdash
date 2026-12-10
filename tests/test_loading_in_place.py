@@ -11,7 +11,16 @@ from bokeh.document import Document
 from panel.io.state import set_curdoc
 
 from panel_flowdash import register
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND, AssetItem, AssetModel
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
+from panel_flowdash.asset_store import (
+    CHAT_KIND,
+    REPORT_KIND,
+    AssetItem,
+    AssetModel,
+    MemoryAssetStore,
+)
+from panel_flowdash.auth import resolve_identity
+from panel_flowdash.component_library import normalize_components
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.states import is_view_loading
 from panel_flowdash.ui.tile import Tile
@@ -359,3 +368,74 @@ def test_a_chart_saved_above_the_grid_loads_on_the_grid_as_it_shows_once_loaded(
         editor.load_model(model)
         assert "first" in editor._grid_ids
     editor.dispose()
+
+
+def test_the_bar_shows_the_asset_loading_with_its_saved_settings_until_dropped():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    held = replace(_model(), asset_id="held", title="Held")
+    with set_curdoc(doc):
+        editor.load_model(held)
+        doc.run_ticks()
+        model = _model(settings={"description": "Plant output", "refresh_period": 60})
+        editor.show_loading_view(model)
+        assert editor.shown_asset is model
+        assert bar.title.object == "Plant"
+        assert bar.description.object == "Plant output"
+        assert bar.refresh_period.label == "1 min"
+        # The editor's own settings are the held dashboard's until it has loaded.
+        assert editor.settings.refresh_period == 0
+        editor.drop_loading_view()
+        assert editor.shown_asset is held
+        assert bar.title.object == "Held"
+        assert bar.refresh_period.label == "Off"
+    editor.dispose()
+
+
+def test_the_bar_shows_a_dashboard_loading_after_a_chat_and_no_switch_for_a_report():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    with set_curdoc(doc):
+        editor.load_model(replace(_model(kind=CHAT_KIND), asset_id="chat", tile_layout=[]))
+        doc.run_ticks()
+        assert not bar.visible
+        editor.show_loading_view(_model())
+        assert bar.visible
+        assert bar.output_switch.toggle.visible
+        editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
+        assert not bar.output_switch.toggle.visible
+    editor.dispose()
+
+
+class _Location(param.Parameterized):
+    pathname = param.String(default="/")
+    search = param.String(default="")
+
+
+@pytest.fixture
+def location():
+    previous = pn.state._location
+    pn.state._location = _Location()
+    yield pn.state._location
+    pn.state._location = previous
+
+
+def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location):
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [AssetItem(iid, cid) for iid, cid in ITEMS]
+    store.save_asset(model)
+    app = FlowDashApp(registry=normalize_components(COMPONENTS), store=store, notifications=False)
+    shell, bar = app._shell, app._editor._dashboard_bar
+    with set_curdoc(_SessionDoc()):
+        location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert app._current_dashboard is None
+        assert app._show_loading_view(model)
+        assert list(shell.dashboard_actions) == [bar.actions]
+        assert shell.dashboard_switcher.label == "Plant"
+        # The actions the owner has once it has loaded.
+        assert bar.edit_button in bar.actions
+        assert app._comments_badge.visible
+        app._drop_loading_view(model.asset_id)
+        assert list(shell.dashboard_actions) == []
+        assert not app._comments_badge.visible

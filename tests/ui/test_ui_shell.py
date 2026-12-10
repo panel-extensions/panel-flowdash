@@ -128,7 +128,8 @@ def test_breadcrumb_switches_dashboards(page):
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
     wait_until(lambda: apps[0]._shell.dashboard_switcher.label == "Depot", page, timeout=20000)
-    assert apps[0]._current_dashboard.asset_id == depot
+    # The switcher names Depot while it loads, so it is loaded a while later.
+    wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=20000)
 
 
 # Pages start at "/": the test server resolves bundles loaded after the first

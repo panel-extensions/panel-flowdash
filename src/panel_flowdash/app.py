@@ -3325,7 +3325,7 @@ class FlowDashApp(Viewer):
                 placed | (self._preset_component_ids() if edit else set())
             )
         if not self._is_current_navigation(generation):
-            self._editor.drop_loading_view(asset_id)
+            self._drop_loading_view(asset_id)
             return
         if not _served():
             with pn.io.hold():
@@ -3336,7 +3336,7 @@ class FlowDashApp(Viewer):
         with pn.io.hold(), self._editor.holding_inputs():
             opened = self._open_dashboard(asset_id, edit, dashboard)
         if opened is None:
-            self._editor.drop_loading_view(asset_id)
+            self._drop_loading_view(asset_id)
             return
         try:
             await self._editor.settle_held_inputs()
@@ -3367,6 +3367,14 @@ class FlowDashApp(Viewer):
         # The write goes out before loading the dashboard takes the event loop.
         await _written()
 
+    def _drop_loading_view(self, asset_id: str):
+        """Drop the view `_show_loading_view` shows for *asset_id*, with its comments and its place in the top bar."""
+        if not self._editor.drop_loading_view(asset_id):
+            return
+        self._sync_comments()
+        if self._shell is not None:
+            self._shell.refresh()
+
     def _show_asset_skeleton(self, model: AssetModel):
         """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
         # A view an earlier navigation showed loading is not loaded now.
@@ -3392,11 +3400,17 @@ class FlowDashApp(Viewer):
         if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
-            # View mode, as `_show_dashboard` then shows it.
-            self._editor.editable = False
+            # View mode with the viewer's rights on *model*, as `_show_dashboard` then shows
+            # it, so the dashboard bar shows the actions it keeps once loaded.
+            _can_admin, can_edit = self._dashboard_rights(model)
+            self._share_button.visible = False
+            self._editor.param.update(editable=False, read_only=not can_edit)
             if not self._editor.show_loading_view(model):
                 return False
+            self._sync_comments()
             route = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            # The top bar seats the dashboard bar, with the breadcrumb titled for *model*.
+            self._sync_menu_active(route)
             self._apply_layout_config(self._component_view, route)
             self._page.main = [
                 self._nav_content(self._component_view),
@@ -4899,7 +4913,8 @@ class FlowDashApp(Viewer):
             icon="chat_bubble_outline",
             variant="text",
             size="small",
-            margin=m(2, 1),
+            # The badge's margin: it drops its child's once rendered, which would then move the actions beside it.
+            margin=0,
             description="Comments",
             stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
             css_classes=["fd-comments-button"],
@@ -4911,6 +4926,7 @@ class FlowDashApp(Viewer):
             content=0,
             color="primary",
             offset=(4, 6),
+            margin=m(2, 1),
             visible=False,
             css_classes=["fd-comments-badge"],
             # Below this width Comments is in the overflow menu.
@@ -4972,8 +4988,8 @@ class FlowDashApp(Viewer):
         self._comments_badge.visible = self._comments_offered and not self._editor.editable
 
     def _sync_comments(self, *_events):
-        """Offer comments on the asset now open, if this person may read them."""
-        model = self._current_dashboard
+        """Offer comments on the asset now open, or loading in view mode, if this person may read them."""
+        model = self._editor.shown_asset
         access = (
             self._comments_service.access(model.asset_id)
             if self.comments and model is not None

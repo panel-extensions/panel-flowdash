@@ -253,6 +253,8 @@ class AppShell:
         self._search = _normalize_search(location.search if location is not None else "")
 
         self.breadcrumb = pn.Row(margin=0, align="center", min_width=0, stylesheets=[_SHRINK])
+        # What the breadcrumb shows, so the same trail is not rendered again.
+        self._shown_crumbs: tuple | None = None
         self.dashboard_switcher = pmui.MenuButton(
             label="",
             variant="text",
@@ -862,8 +864,12 @@ class AppShell:
         """Whether the dashboard route shows a standalone report, which lives under Reports."""
         return self._on_kind(REPORT_KIND)
 
+    def _shown_asset(self):
+        """Return the asset the editor shows, one loading in view mode before it has loaded, see `FlowDash.shown_asset`."""
+        return self._app._editor.shown_asset
+
     def _on_kind(self, kind: str) -> bool:
-        current = self._app._current_dashboard
+        current = self._shown_asset()
         return (
             current is not None
             and current.kind == kind
@@ -871,7 +877,7 @@ class AppShell:
         )
 
     def _dashboard_title(self) -> str:
-        current = self._app._current_dashboard
+        current = self._shown_asset()
         prefix = app_module.ASSET_ROUTE_PREFIX
         on_route = not self._path.startswith(prefix) or (
             current is not None and self._path[len(prefix) :] == current.asset_id
@@ -885,20 +891,15 @@ class AppShell:
         dashboard = self._is_dashboard_route()
         beside_actions = dashboard and self._app._editor._dashboard_bar.in_header
         hide_before_last = [_HIDE_WHEN_NARROW, *([_HIDE_WHEN_COMPACT] if beside_actions else [])]
+        chat = self._on_chat()
+        # New buttons for the same trail would be laid out again, e.g. once a dashboard shown loading has loaded.
+        shown = (tuple(crumbs), dashboard, beside_actions, chat)
+        rebuild = shown != self._shown_crumbs or not self.breadcrumb.objects
         parts: list = []
         for i, crumb in enumerate(crumbs):
             last = i == len(crumbs) - 1
-            if i:
-                parts.append(
-                    pmui.Typography(
-                        "\u203a",
-                        margin=0,
-                        align="center",
-                        sx={"color": "text.secondary", "fontSize": "1.25rem", "lineHeight": 1},
-                        stylesheets=hide_before_last,
-                    )
-                )
-            if last and dashboard and not self._on_chat():
+            switcher = last and dashboard and not chat
+            if switcher:
                 self.dashboard_switcher.param.update(
                     label=crumb.label,
                     # The full title, should the crumb be truncated.
@@ -909,6 +910,19 @@ class AppShell:
                         {**_ALL_DASHBOARDS, "path": self._app._launcher_path()},
                     ],
                 )
+            if not rebuild:
+                continue
+            if i:
+                parts.append(
+                    pmui.Typography(
+                        "\u203a",
+                        margin=0,
+                        align="center",
+                        sx={"color": "text.secondary", "fontSize": "1.25rem", "lineHeight": 1},
+                        stylesheets=hide_before_last,
+                    )
+                )
+            if switcher:
                 parts.append(self.dashboard_switcher)
                 continue
             button = pmui.Button(
@@ -922,7 +936,7 @@ class AppShell:
                 else {**(_CURRENT_CRUMB_SX if last else _CRUMB_SX), "pointerEvents": "none"},
                 stylesheets=(
                     # A chat's bar shows its title on a phone, where the top bar has no room.
-                    [_SHRINK, _HIDE_WHEN_NARROW] if last and self._on_chat() else [_SHRINK]
+                    [_SHRINK, _HIDE_WHEN_NARROW] if last and chat else [_SHRINK]
                 )
                 if last
                 else hide_before_last,
@@ -931,11 +945,13 @@ class AppShell:
             if crumb.path is not None:
                 button.on_click(lambda _event, path=crumb.path: self._navigate(path))
             parts.append(button)
-        self.breadcrumb[:] = parts
+        if rebuild:
+            self._shown_crumbs = shown
+            self.breadcrumb[:] = parts
         self._render_dashboard_slots()
 
     def _showing_dashboard(self) -> bool:
-        current = self._app._current_dashboard
+        current = self._shown_asset()
         prefix = app_module.ASSET_ROUTE_PREFIX
         if current is None:
             return False
