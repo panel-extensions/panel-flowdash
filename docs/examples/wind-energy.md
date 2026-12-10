@@ -9,6 +9,8 @@ and runs offline; the turbine and population data ship with it.
 flowdash serve examples/wind_energy
 ```
 
+![Fleet Overview with KPIs, a map of the turbines and the largest manufacturers](../assets/images/gallery/wind_energy.webp)
+
 The launcher lists three dashboards, imported into the project's store on first
 start:
 
