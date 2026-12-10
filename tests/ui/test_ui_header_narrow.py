@@ -217,9 +217,9 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
     expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     stable_box(title, page)
 
-    crumb = page.locator(".MuiAppBar-root").first.get_by_role("button", name="Browse", exact=True)
-    expect(crumb).to_be_hidden()
-    assert title.evaluate("el => el.scrollWidth <= el.clientWidth")
+    # The trail gives way before the dashboard's title truncates.
+    text = title.locator(".text")
+    assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
 def test_tapping_an_icon_only_control_leaves_no_tooltip_open(browser):

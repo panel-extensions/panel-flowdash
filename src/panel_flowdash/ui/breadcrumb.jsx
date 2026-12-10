@@ -18,10 +18,19 @@ const SEARCH_ABOVE = 8
 const ROW_HEIGHT = 36
 const VISIBLE_ROWS = 10
 // The ladder's steps as the bar runs out of room: 1 hides the app name,
-// 2 shortens the middle segments, 3 folds them into one, 4 lets the current one shrink.
-const MAX_LEVEL = 4
+// 2 shortens the middle segments, 3 folds them into one, 4 lets the current
+// one shrink. Should the trail still not fit, as beside a dashboard's actions
+// in a narrow window, it takes the narrow form at its step 2.
+const WIDE_STEPS = 4
+// The narrow form's steps: 1 drops the parent's label, 2 lets the current
+// segment shrink, 3 drops the way up, leaving the current segment alone. In
+// edit mode, where the bar is full of the editor's tools, the way up goes
+// before the current segment shrinks.
+const NARROW_STEPS = 3
 const SHORT = 8
 const CURRENT_MIN = 120
+// The room the top bar keeps for the current segment, whatever else it holds.
+const CURRENT_FLOOR = 64
 
 function short(label) {
   return label.length > SHORT + 1 ? `${label.slice(0, SHORT)}…` : label
@@ -75,14 +84,17 @@ function rootSx(theme) {
     "& .seg.current.menu": {cursor: "pointer", pr: "4px"},
     "& .seg.current.menu.open, & .chev.open": {background: p.action.selected},
     "& .seg.current.shrink": {flex: "0 1 auto", minWidth: CURRENT_MIN},
-    "& .seg.up": {px: "4px", color: p.text.secondary},
+    "& .seg.up": {px: "2px", color: p.text.secondary},
+    "&.narrow .seg.current": {pl: "4px"},
+    "&.narrow .seg.current.menu": {pr: "2px"},
+    "&.narrow .seg.current .MuiIcon-root": {ml: 0},
     "& .chev": {
       display: "inline-flex", alignItems: "center", justifyContent: "center", width: 24, height: 32,
       ml: "-4px", border: 0, borderRadius: `${theme.shape.borderRadius}px`, background: "none",
       color: p.text.secondary, cursor: "pointer", flex: "0 0 auto", outline: "none", p: 0,
     },
     "& .chev:hover": {background: p.action.hover, color: p.text.primary},
-    "&.narrow .seg.current.shrink": {minWidth: 72},
+    "&.narrow .seg.current.shrink": {minWidth: CURRENT_FLOOR},
   }
 }
 
@@ -140,14 +152,14 @@ function MenuBody({menu, emit, onClose, onNeighbour, autoFocus = true, keyboard 
   // The highlighted row is outlined once the keyboard moves it, as a mouse has its own hover.
   const [usingKeys, setUsingKeys] = useState(keyboard)
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!autoFocus) {
       return
     }
     const target = searchable ? inputRef.current : bodyRef.current
-    // After the popover's own focus handling.
-    const id = setTimeout(() => target && target.focus(), 0)
-    return () => clearTimeout(id)
+    if (target) {
+      target.focus()
+    }
   }, [])
   useEffect(() => {
     if (hi >= shown.length) {
@@ -161,11 +173,10 @@ function MenuBody({menu, emit, onClose, onNeighbour, autoFocus = true, keyboard 
     }
   }, [hi, shown])
 
+  // The current row goes there too: in edit mode that leaves for view mode.
   const pick = (item) => {
     onClose(false)
-    if (!item.current || menu.fold) {
-      emit({type: "navigate", path: item.path})
-    }
+    emit({type: "navigate", path: item.path})
   }
 
   const onKeyDown = (event) => {
@@ -320,7 +331,8 @@ export function render({model}) {
 
   useLayoutEffect(() => {
     const nav = navRef.current
-    if (nav && level < MAX_LEVEL && nav.scrollWidth > nav.clientWidth + 1) {
+    const maxLevel = narrow ? NARROW_STEPS : WIDE_STEPS + NARROW_STEPS - 1
+    if (nav && level < maxLevel && nav.scrollWidth > nav.clientWidth + 1) {
       setFit({key, level: level + 1})
     }
   })
@@ -337,6 +349,14 @@ export function render({model}) {
     title.style.display = hide ? "none" : ""
   }, [level, narrow, segments.length])
 
+  // The top bar keeps room for the current segment, as the items beside it give way first.
+  useLayoutEffect(() => {
+    const host = navRef.current && navRef.current.getRootNode().host
+    if (host) {
+      host.style.setProperty("min-width", segments.length ? `${CURRENT_FLOOR}px` : "0px", "important")
+    }
+  }, [segments.length])
+
   if (!segments.length) {
     // The same element as with a trail, so the observers above keep watching it.
     return <><Box ref={navRef} component="nav" aria-label="Breadcrumb" className="fd-breadcrumb" sx={rootSx}/></>
@@ -345,13 +365,19 @@ export function render({model}) {
   const last = segments.length - 1
   const current = segments[last]
 
+  // Past its own steps the wide trail takes the narrow form, from its step 2.
+  const asNarrow = narrow || level > WIDE_STEPS
+  const step = narrow ? level : level - WIDE_STEPS + 1
+
   // The segments shown, each with the index of the segment it stands for.
   let shown
-  if (narrow) {
+  if (asNarrow) {
     const parent = last > 0 ? segments[last - 1] : null
     shown = [
-      {up: true, label: parent ? parent.label : root.label, path: parent ? parent.path : root.path,
-        href: parent ? parent.href : root.href, hideLabel: !parent || level >= 1, index: last - 1},
+      ...(step >= (compact ? 2 : 3) ? [] : [{
+        up: true, label: parent ? parent.label : root.label, path: parent ? parent.path : root.path,
+        href: parent ? parent.href : root.href, hideLabel: !parent || step >= 1, index: last - 1,
+      }]),
       {...current, index: last},
     ]
   } else if (level >= 3 && last > 1) {
@@ -368,7 +394,7 @@ export function render({model}) {
   }
 
   // The parent's label drops before the current segment truncates.
-  const shrinkCurrent = narrow ? level >= 2 : level >= 4
+  const shrinkCurrent = asNarrow ? step >= (compact ? 3 : 2) : level >= WIDE_STEPS
   const focusable = shown.map((s, i) => i === shown.length - 1 || s.fold || Boolean(s.path))
   const focusAt = focusIndex >= 0 && focusIndex < shown.length ? focusIndex : shown.length - 1
 
@@ -415,6 +441,17 @@ export function render({model}) {
   }
 
   const onNavKeyDown = (event) => {
+    if (open) {
+      // Keys pressed before focus has moved into the menu that just opened.
+      if (event.key === "Escape") {
+        event.preventDefault()
+        closeMenu(true)
+      } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+        event.preventDefault()
+        neighbour(event.key === "ArrowLeft" ? -1 : 1)
+      }
+      return
+    }
     const i = segRefs.current.indexOf(event.target)
     if (i < 0) {
       return
@@ -450,7 +487,7 @@ export function render({model}) {
   }
 
   const parts = []
-  if (!narrow) {
+  if (!asNarrow) {
     parts.push(<span key="lead" className="sep" aria-hidden="true">/</span>)
   }
   shown.forEach((seg, i) => {
@@ -459,7 +496,8 @@ export function render({model}) {
     const isOpen = open && open.index === i
     const tabIndex = i === focusAt ? 0 : -1
     const ref = (el) => { segRefs.current[i] = el }
-    if (i > 0) {
+    // Without the parent's label the way up stands for it, so no separator follows it.
+    if (i > 0 && !shown[i - 1].hideLabel) {
       parts.push(<span key={`sep-${i}`} className="sep" aria-hidden="true">/</span>)
     }
     if (seg.up) {
@@ -556,7 +594,7 @@ export function render({model}) {
         ref={navRef}
         component="nav"
         aria-label="Breadcrumb"
-        className={`fd-breadcrumb${narrow ? " narrow" : ""}`}
+        className={`fd-breadcrumb${asNarrow ? " narrow" : ""}`}
         data-level={level}
         sx={rootSx}
         onKeyDown={onNavKeyDown}
@@ -574,7 +612,7 @@ export function render({model}) {
           disableRestoreFocus
           slotProps={{paper: {sx: {minWidth: 280, maxWidth: 360, mt: 0.5, pb: 0.5}, className: "fd-breadcrumb-popover"}}}
         >
-          <MenuBody menu={openSeg.menu} emit={emit} onClose={closeMenu} onNeighbour={narrow ? null : neighbour} keyboard={open.keyboard}/>
+          <MenuBody menu={openSeg.menu} emit={emit} onClose={closeMenu} onNeighbour={asNarrow ? null : neighbour} keyboard={open.keyboard}/>
         </Popover>
       ) : null}
       {openSeg && open.sheet ? (
@@ -584,7 +622,7 @@ export function render({model}) {
           onClose={() => closeMenu(true)}
           disableAutoFocus
           disableRestoreFocus
-          slotProps={{paper: {sx: {borderTopLeftRadius: 16, borderTopRightRadius: 16, maxHeight: "85vh", pb: 1}, className: "fd-breadcrumb-sheet"}}}
+          slotProps={{paper: {sx: {borderTopLeftRadius: "var(--fd-radius-lg, 12px)", borderTopRightRadius: "var(--fd-radius-lg, 12px)", maxHeight: "85vh", pb: 1}, className: "fd-breadcrumb-sheet"}}}
         >
           <Box role="dialog" aria-label={openSeg.label}>
             <Box sx={{width: 32, height: 4, borderRadius: 2, bgcolor: "action.disabled", mx: "auto", mt: 1}}/>

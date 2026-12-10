@@ -1,0 +1,335 @@
+"""UI tests for the breadcrumb: its links, sibling menus, keyboard, narrow form and the section hook."""
+
+import re
+from datetime import UTC, datetime, timedelta
+from urllib.parse import urlparse
+
+import pytest
+from panel.tests.util import wait_until
+
+from panel_flowdash import (
+    AssetItem,
+    BreadcrumbItem,
+    BreadcrumbSegment,
+    MemoryAssetStore,
+    SidebarSection,
+    register,
+)
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.auth import resolve_identity
+from panel_flowdash.component_library import normalize_components
+
+from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+PlaywrightTimeoutError = pytest.importorskip("playwright.sync_api").TimeoutError
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+@register(page=False, component=True, title="Note")
+def note(config):
+    return "note tile"
+
+
+COMPONENTS = {"Test/note": note}
+
+METRICS = ["Carbon intensity", "CO2 emissions", "CO2 per person", "Energy use", "Renewables"]
+LONG_SOURCE = "owid_energy_and_emissions_by_country"
+LONG_TABLE = "generation_by_source_1990_to_2024"
+
+
+def _path(page):
+    return urlparse(page.url).path
+
+
+def _trail(page):
+    return page.get_by_role("navigation", name="Breadcrumb")
+
+
+def _current(page):
+    """The current segment's label, without its menu's arrow."""
+    return _trail(page).locator('[aria-current="page"] .text')
+
+
+def _store(*titles, kind=None, start=None):
+    """A store with an asset per title, the first edited most recently."""
+    store = start or MemoryAssetStore()
+    user = resolve_identity().user
+    ids = []
+    now = datetime.now(UTC)
+    for i, title in enumerate(titles):
+        model = store.create_asset(user, title, **({"kind": kind} if kind else {}))
+        model.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+        store.save_asset(model)
+        store._dashboards[model.asset_id].updated_at = now - timedelta(hours=i)
+        ids.append(model.asset_id)
+    return store, ids
+
+
+def _data_section():
+    """A section like Lumen's Data: pages under it, and a metric or a source's table under those."""
+
+    def view(ctx, subpath):
+        return f"data:{subpath or 'tables'}"
+
+    def crumbs(ctx, subpath, query):
+        pages = [
+            BreadcrumbItem("Tables", "/data", icon="table_chart", meta="2"),
+            BreadcrumbItem("Metrics", "/data/metrics", icon="functions", meta=str(len(METRICS))),
+        ]
+        if subpath.startswith("metrics"):
+            trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages, "Data")]
+            name = subpath.partition("/")[2]
+            if name:
+                items = [
+                    BreadcrumbItem(m, f"/data/metrics/{m}", icon="functions") for m in METRICS
+                ]
+                trail.append(BreadcrumbSegment(name, f"/data/metrics/{name}", "functions", items))
+            return trail
+        trail = [BreadcrumbSegment("Tables", "/data", "table_chart", pages, "Data")]
+        source = subpath.partition("/")[0]
+        if source:
+            trail.append(BreadcrumbSegment(source, f"/data/{source}", "storage"))
+            table = subpath.partition("/")[2]
+            if table:
+                trail.append(BreadcrumbSegment(table, f"/data/{subpath}", "table_chart"))
+        return trail
+
+    return SidebarSection(
+        id="data", label="Data", icon="storage", route="data", view=view, crumbs=crumbs
+    )
+
+
+def _serve(page, store, suffix, width=1440, apps=None, **params):
+    page.set_viewport_size({"width": width, "height": 900 if width > 600 else 844})
+
+    def factory():
+        app = FlowDashApp(
+            registry=normalize_components(COMPONENTS),
+            store=store,
+            notifications=False,
+            sections=[_data_section()],
+            **params,
+        )
+        if apps is not None:
+            apps.append(app)
+        return app
+
+    routes = {
+        "/": factory,
+        "/browse": factory,
+        "/reports": factory,
+        "/components": factory,
+        "/data(/.*)?": factory,
+        "/nowhere": factory,
+        "/asset/[^/]+": factory,
+    }
+    serve_component(page, routes, suffix=suffix)
+
+
+@pytest.mark.parametrize(
+    ("route", "links", "current"),
+    [
+        ("/browse", [], "Browse"),
+        ("/reports", [], "Reports"),
+        ("/components", [], "Components"),
+        ("/nowhere", [], "Page not found"),
+        ("/data", ["Data"], "Tables"),
+        ("/data/metrics/Renewables", ["Data", "Metrics"], "Renewables"),
+    ],
+)
+def test_each_route_names_its_place(page, route, links, current):
+    store, _ = _store("Plant")
+    _serve(page, store, route)
+
+    expect(_current(page)).to_have_text(current)
+    trail_links = _trail(page).get_by_role("link")
+    expect(trail_links).to_have_text(links)
+    # Home is the root, the logo and the app's name, so it has no segment.
+    expect(_trail(page).get_by_text("Home", exact=True)).to_have_count(0)
+
+
+def test_a_report_sits_under_reports_whose_label_goes_there(page):
+    store, (_q3, board) = _store("Q3 Review", "Board deck", kind=REPORT_KIND)
+    _serve(page, store, f"/asset/{board}")
+
+    current = _trail(page).get_by_role("button", name="Board deck")
+    expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    reports = _trail(page).get_by_role("link", name="Reports", exact=True)
+    expect(reports).to_have_attribute("href", re.compile(r"/reports$"))
+    reports.click()
+    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+    expect(_current(page)).to_have_text("Reports")
+
+
+def test_the_current_segment_lists_its_siblings_newest_first(page):
+    store, (depot, plant) = _store("Depot", "Plant")
+    _serve(page, store, f"/asset/{plant}")
+
+    current = _trail(page).get_by_role("button", name="Plant")
+    expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    # A section segment is a plain link, without a menu of its own.
+    expect(_trail(page).get_by_role("button", name=re.compile("Browse"))).to_have_count(0)
+    current.click()
+    menu = page.get_by_role("menu", name="Dashboards")
+    expect(menu).to_be_visible()
+    rows = menu.get_by_role("menuitem")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("Depot")
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Plant")
+    # Each row is a link, so it opens in a new tab with a modifier.
+    expect(rows.first).to_have_attribute("href", re.compile(f"/asset/{depot}$"))
+    rows.first.click()
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    expect(_trail(page).get_by_role("button", name="Depot")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+
+def test_the_keyboard_moves_along_the_trail_and_through_a_menu(page):
+    store, (depot, plant) = _store("Depot", "Plant")
+    _serve(page, store, f"/asset/{plant}")
+
+    current = _trail(page).get_by_role("button", name="Plant")
+    expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    current.focus()
+    # One tab stop: the other segments are reached with the arrows.
+    browse = _trail(page).get_by_role("link", name="Browse", exact=True)
+    expect(browse).to_have_attribute("tabindex", "-1")
+    page.keyboard.press("ArrowLeft")
+    expect(browse).to_be_focused()
+    expect(browse).to_have_attribute("tabindex", "0")
+    page.keyboard.press("ArrowRight")
+    expect(current).to_be_focused()
+
+    page.keyboard.press("ArrowDown")
+    menu = page.get_by_role("menu", name="Dashboards")
+    expect(menu).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(menu).to_have_count(0)
+    expect(current).to_be_focused()
+
+    page.keyboard.press("ArrowDown")
+    expect(menu).to_be_visible()
+    # The current row is highlighted first; type-ahead jumps to Depot.
+    page.keyboard.press("d")
+    expect(menu.locator(".row.hi")).to_contain_text("Depot")
+    page.keyboard.press("End")
+    expect(menu.locator(".row.hi")).to_contain_text("Plant")
+    page.keyboard.press("Home")
+    page.keyboard.press("Enter")
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+
+
+def test_left_and_right_move_between_menus_like_a_menubar(page):
+    store, _ = _store("Plant")
+    _serve(page, store, "/data/metrics/Renewables")
+
+    current = _trail(page).get_by_role("button", name="Renewables")
+    expect(current).to_be_visible()
+    current.click()
+    expect(page.get_by_role("menu", name="Renewables")).to_be_visible()
+    page.keyboard.press("ArrowLeft")
+    data_pages = page.get_by_role("menu", name="Data")
+    expect(data_pages).to_be_visible()
+    expect(data_pages.locator('[aria-current="page"]')).to_contain_text("Metrics")
+    expect(data_pages.get_by_role("menuitem", name=re.compile("Tables"))).to_contain_text("2")
+    page.keyboard.press("ArrowRight")
+    expect(page.get_by_role("menu", name="Renewables")).to_be_visible()
+
+
+def test_a_long_menu_opens_with_search(page):
+    titles = [f"Dashboard {name}" for name in "ABCDEFGHIJ"]
+    store, ids = _store(*titles)
+    _serve(page, store, f"/asset/{ids[0]}")
+
+    _trail(page).get_by_role("button", name="Dashboard A").click()
+    search = page.get_by_role("textbox", name="Search Dashboards")
+    expect(search).to_be_focused()
+    page.keyboard.type("dashboard c")
+    menu = page.get_by_role("menu", name="Dashboards")
+    expect(menu.get_by_role("menuitem")).to_have_count(1)
+    expect(page.get_by_text("1 of 10")).to_be_visible()
+    expect(menu.locator("b")).to_have_text("Dashboard C")
+    page.keyboard.press("Enter")
+    wait_until(lambda: _path(page) == f"/asset/{ids[2]}", page, timeout=10000)
+
+
+def test_edit_mode_keeps_the_trail_compact_and_marks_the_editing_row(page):
+    store, (plant, depot) = _store("Plant", "Depot")
+    _serve(page, store, f"/asset/{plant}?edit=true")
+
+    expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    up = _trail(page).get_by_role("link", name="Up to Browse")
+    expect(up).to_be_visible()
+    _trail(page).get_by_role("button", name="Plant").click()
+    menu = page.get_by_role("menu", name="Dashboards")
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Editing")
+    # Another dashboard opens in view mode: autosave has kept this one.
+    menu.get_by_role("menuitem", name=re.compile("Depot")).click()
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+    expect(page.get_by_role("button", name="Edit")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    assert "edit=true" not in page.url
+
+
+def test_kiosk_has_no_breadcrumb(page):
+    store, (plant,) = _store("Plant")
+    _serve(page, store, f"/asset/{plant}?kiosk=1")
+
+    expect(page.get_by_text("note tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    # The full screen layout covers the top bar, so nothing in the trail can be reached.
+    with pytest.raises(PlaywrightTimeoutError):
+        _trail(page).click(trial=True, timeout=2000)
+
+
+def test_a_phone_shows_the_parent_and_opens_a_sheet(page):
+    store, (plant, depot) = _store("Plant", "Depot")
+    _serve(page, store, f"/asset/{plant}", width=390)
+
+    current = _trail(page).get_by_role("button", name="Plant")
+    expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    up = _trail(page).get_by_role("link", name="Up to Browse")
+    expect(up).to_be_visible()
+    # The logo gives way to the way up.
+    expect(page.locator("header .logo").first).to_be_hidden()
+
+    current.click()
+    sheet = page.get_by_role("dialog", name="Plant")
+    expect(sheet).to_be_visible()
+    go_up = sheet.get_by_role("menu", name="Go up").get_by_role("menuitem")
+    expect(go_up.locator(".label")).to_have_text(["FlowDash", "Browse"])
+    siblings = sheet.get_by_role("menu", name="Dashboards")
+    expect(siblings.locator('[aria-current="page"]')).to_contain_text("Plant")
+    siblings.get_by_role("menuitem", name=re.compile("Depot")).click()
+    wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
+
+    _trail(page).get_by_role("link", name="Up to Browse").click()
+    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+
+
+def test_a_long_trail_gives_way_in_steps(page):
+    store, _ = _store("Plant")
+    _serve(page, store, f"/data/{LONG_SOURCE}/{LONG_TABLE}", width=1440)
+
+    trail = _trail(page)
+    expect(_current(page)).to_have_text(LONG_TABLE)
+    expect(trail.get_by_role("link", name=LONG_SOURCE)).to_be_visible()
+    expect(trail).to_have_attribute("data-level", "0")
+
+    # Narrower: the middle segments shorten to 8 characters, then fold into one.
+    page.set_viewport_size({"width": 760, "height": 900})
+    fold = trail.get_by_role("button", name="…")
+    expect(fold).to_be_visible()
+    fold.click()
+    path = page.get_by_role("menu", name="Path").get_by_role("menuitem")
+    expect(path.locator(".label")).to_have_text(["Data", "Tables", LONG_SOURCE])
+    path.nth(1).click()
+    wait_until(lambda: _path(page) == "/data", page, timeout=10000)
+
+    page.set_viewport_size({"width": 1440, "height": 900})
+    expect(_current(page)).to_have_text("Tables")
+    current = stable_box(_current(page), page)
+    assert current["width"] >= 40

@@ -1277,6 +1277,8 @@ class FlowDashApp(Viewer):
         self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # The asset id last refused, missing or not shared, which the breadcrumb names.
+        self._refused_asset: str | None = None
         # Home with `home="explore"`, one per session, and the question a chat
         # started from it asks once open: (chat id, question, model id).
         self._home_page: HomePage | None = None

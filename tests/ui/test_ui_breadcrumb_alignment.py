@@ -1,6 +1,4 @@
-"""UI tests for the vertical alignment of the breadcrumb's separator and switcher arrow."""
-
-import re
+"""UI tests for the vertical alignment of the breadcrumb's separators and menu arrow."""
 
 import pytest
 
@@ -8,7 +6,6 @@ from panel_flowdash import AssetItem, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.ui.tokens import BREAKPOINTS
 
 from .test_ui_view_header import COMPONENTS
 from .util import serve_component, stable_box
@@ -71,34 +68,32 @@ def _box_middle(locator, page):
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 @pytest.mark.parametrize(("width", "title"), [(1440, "Data Quality"), (1024, LONG_TITLE)])
-def test_separator_and_switcher_arrow_are_centred_on_the_text(
+def test_separator_and_menu_arrow_are_centred_on_the_text(
     page, width, title, scheme, header_layout
 ):
     _serve(page, title, width, scheme, header_layout)
 
-    header = page.locator("header")
-    switcher = header.get_by_role("button", name=title).filter(visible=True).first
-    crumb = header.get_by_role("button", name=re.compile("^Browse$")).filter(visible=True)
-    separator = header.get_by_text(
-        "\N{SINGLE RIGHT-POINTING ANGLE QUOTATION MARK}", exact=True
-    ).filter(visible=True)
-    arrow = switcher.locator(".MuiButton-endIcon svg")
+    trail = page.get_by_role("navigation", name="Breadcrumb")
+    current = trail.get_by_role("button", name=title)
+    expect(current).to_be_visible()
+    label = current.locator(".text")
+    arrow = current.locator(".MuiIcon-root")
+    separators = trail.locator(".sep").filter(visible=True)
 
-    text = _text_middle(switcher)
+    text = _text_middle(label)
     assert abs(_box_middle(arrow, page) - text) <= 1
-    if header_layout == "compact" and width < BREAKPOINTS["xl"]:
-        # Beside the dashboard's actions the crumbs before the switcher give way.
-        expect(crumb).to_have_count(0)
-        expect(separator).to_have_count(0)
-    else:
-        assert abs(_box_middle(separator, page) - text) <= 1
-        assert abs(_text_middle(crumb) - text) <= 1
+    for i in range(separators.count()):
+        assert abs(_box_middle(separators.nth(i), page) - text) <= 1
+    browse = trail.get_by_role("link", name="Browse", exact=True)
+    if browse.is_visible():
+        assert abs(_text_middle(browse.locator(".text")) - text) <= 1
 
     if title == LONG_TITLE:
-        truncated = switcher.evaluate(
+        # The current segment truncates last, its arrow kept inside it.
+        truncated = label.evaluate(
             "(el) => el.scrollWidth > el.clientWidth"
             " && getComputedStyle(el).textOverflow === 'ellipsis'"
         )
         assert truncated
-        arrow_box, switcher_box = stable_box(arrow, page), stable_box(switcher, page)
-        assert arrow_box["x"] + arrow_box["width"] <= switcher_box["x"] + switcher_box["width"]
+        arrow_box, current_box = stable_box(arrow, page), stable_box(current, page)
+        assert arrow_box["x"] + arrow_box["width"] <= current_box["x"] + current_box["width"]

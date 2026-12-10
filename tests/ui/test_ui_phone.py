@@ -203,7 +203,7 @@ def test_a_phone_shows_the_first_words_of_the_title(page, edit, dark):
 
     crumb = page.locator("header.MuiAppBar-root").get_by_role("button", name=title)
     stable_box(crumb, page)
-    shown = crumb.evaluate(_TEXT_ROOM, "Fraud overview")
+    shown = crumb.locator(".text").evaluate(_TEXT_ROOM, "Fraud overview")
     assert shown["room"] >= shown["words"], shown
 
 

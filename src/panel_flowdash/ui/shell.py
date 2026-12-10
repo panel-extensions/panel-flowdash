@@ -915,7 +915,7 @@ class AppShell:
         else:
             title, icon = "Dashboards", "dashboard"
             assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
-        if not loaded and getattr(app, "_refused_asset", None) == asset_id and asset_id:
+        if not loaded and asset_id and app._refused_asset == asset_id:
             return Segment("No access")
         editing = loaded and app._editor.editable
         epoch = datetime.min.replace(tzinfo=UTC)

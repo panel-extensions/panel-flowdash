@@ -10,7 +10,14 @@ import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash import (
+    BreadcrumbItem,
+    BreadcrumbSegment,
+    SidebarAction,
+    SidebarContext,
+    SidebarItem,
+    SidebarSection,
+)
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
@@ -1508,3 +1515,125 @@ class TestSidebarSections:
             )
         with pytest.raises(TypeError, match="SidebarSection"):
             app.add_section("not-a-section")  # type: ignore[arg-type]
+
+
+class TestBreadcrumbTrail:
+    async def test_admin_lists_its_sections_in_the_navs_groups(self, app):
+        app._is_admin = True
+        app._admin_view("/admin/theme")
+        app._shell.sync("/admin/theme")
+        admin, section = app._shell.segments()
+        assert (admin.label, admin.path, admin.items) == ("Admin", "/admin", None)
+        assert section.label == "Theme"
+        assert section.menu_title == "Admin"
+        current = [i for i in section.items if i["current"]]
+        assert [i["label"] for i in current] == ["Theme"]
+        assert section.items[0]["group"] == "App"
+        assert all(i["path"].startswith("/admin/") for i in section.items)
+
+    async def test_admin_without_rights_is_no_access(self, app):
+        app._is_admin = False
+        app._shell.sync("/admin/theme")
+        assert app._shell.crumbs() == [Crumb("No access")]
+
+    async def test_a_refused_asset_says_no_access_under_browse(self, app):
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}missing"
+        app._load_dashboard_sync("missing")
+        assert app._shell.crumbs() == [Crumb("Browse", "/"), Crumb("No access")]
+
+    async def test_a_path_below_a_list_page_is_not_found(self, app):
+        app._shell.sync("/reports/nothing")
+        assert app._shell.crumbs() == [Crumb("Reports", "/reports"), Crumb("Page not found")]
+        app._shell.sync("/reports")
+        assert app._shell.crumbs() == [Crumb("Reports")]
+
+    async def test_a_section_names_the_places_inside_it(self, app):
+        seen = []
+
+        def crumbs(ctx, subpath, query):
+            seen.append((ctx.section.id, subpath, query))
+            metrics = [
+                BreadcrumbItem("CO2", "/data/metrics/co2", meta="t", group="Emissions"),
+                BreadcrumbItem("Renewables", "/data/metrics/renewables"),
+            ]
+            return [
+                BreadcrumbSegment("Metrics", "/data/metrics"),
+                BreadcrumbSegment("Renewables", "/data/metrics/renewables", items=metrics),
+            ]
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/metrics/renewables", "?unit=t")
+        assert seen[-1] == ("data", "metrics/renewables", "unit=t")
+        assert app._shell.crumbs() == [
+            Crumb("Data", "/data"),
+            Crumb("Metrics", "/data/metrics"),
+            Crumb("Renewables"),
+        ]
+        data, metrics, current = app._shell.breadcrumb.segments
+        assert data["menu"] is None and metrics["menu"] is None
+        assert current["menu"]["title"] == "Renewables"
+        rows = current["menu"]["items"]
+        assert [(r["label"], r["current"], r["meta"], r["group"]) for r in rows] == [
+            ("CO2", False, "t", "Emissions"),
+            ("Renewables", True, None, None),
+        ]
+
+    async def test_a_failing_section_hook_falls_back_to_the_section(self, app, caplog):
+        def crumbs(ctx, subpath, query):
+            raise RuntimeError("boom")
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/metrics")
+        assert app._shell.crumbs() == [Crumb("Data")]
+        assert "crumbs callable failed" in caplog.text
+
+    async def test_edit_mode_makes_the_trail_compact(self, app):
+        _open(app, "Plant", edit=True)
+        assert app._shell.breadcrumb.compact
+        current = app._shell.breadcrumb.segments[-1]["menu"]["items"][0]
+        assert (current["label"], current["meta"], current["current"]) == (
+            "Plant",
+            "Editing",
+            True,
+        )
+
+
+class TestBreadcrumbSpec:
+    def test_a_hook_needs_a_route(self):
+        with pytest.raises(ValueError, match="needs a route"):
+            SidebarSection(id="x", label="X", icon="star", crumbs=lambda c, p, q: [])
+
+    def test_a_hook_must_be_callable(self):
+        with pytest.raises(TypeError, match="crumbs must be callable"):
+            SidebarSection(
+                id="x", label="X", icon="star", route="x", view=lambda c, p: p, crumbs="nope"
+            )
+
+    def test_segments_and_items_are_checked(self):
+        with pytest.raises(ValueError, match="label"):
+            BreadcrumbSegment(" ")
+        with pytest.raises(ValueError, match="url"):
+            BreadcrumbItem("A", "")
+        with pytest.raises(TypeError, match="BreadcrumbItem"):
+            BreadcrumbSegment("A", items=["B"])
+        assert BreadcrumbSegment("A", items=[BreadcrumbItem("B", "/b")]).items == (
+            BreadcrumbItem("B", "/b"),
+        )
