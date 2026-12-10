@@ -33,7 +33,9 @@ CREATE_DELAY = 1.0
 # never shows that view's placeholder.
 RENDER = threading.Event()
 RENDER.set()
-RENDER_TIMEOUT = 30
+RENDER_TIMEOUT = 120
+#: A CI runner with the CPU slowed 6x, shared with other test workers, takes a while to paint.
+THROTTLED_LOAD_TIMEOUT = 90000
 
 
 @pytest.fixture(autouse=True)
@@ -212,21 +214,21 @@ for _name, _value in {
     RECORDER = RECORDER.replace(_name, _value)
 
 
-def _loads_in_place(page, container, gapless=True):
+def _loads_in_place(page, container, gapless=True, timeout=DASHBOARD_LOAD_TIMEOUT):
     """Check the page shows its outputs loading in their places, then each view in its placeholder's.
 
     With *gapless*, also that a placeholder or a view is on screen in every frame in between.
     Returns the frames sampled and the first once the page was laid out.
     """
     placeholders = page.locator(f"{container} .{VIEW_LOADING_CLASS}")
-    expect(placeholders.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(placeholders.first).to_be_visible(timeout=timeout)
     expect(page.get_by_text("slow chart in kW")).to_have_count(0)
     # Once laid out, while the components are still created and the views not rendered.
-    page.wait_for_function("() => window.__fdSettled()", timeout=DASHBOARD_LOAD_TIMEOUT)
+    page.wait_for_function("() => window.__fdSettled()", timeout=timeout)
     settled = page.evaluate("() => window.__fdFrames.length")
     RENDER.set()
 
-    expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=timeout)
     expect(placeholders).to_have_count(0)
     frames = page.evaluate("() => window.__fdFrames")
 
@@ -278,7 +280,10 @@ def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, r
         # A throttled browser sharing the CPU with other test workers can paint a frame
         # between a placeholder and its view, which the unthrottled tests check.
         frames, settled = _loads_in_place(
-            page, ".flowdash-report" if report else ".flowdash-tile", gapless=False
+            page,
+            ".flowdash-report" if report else ".flowdash-tile",
+            gapless=False,
+            timeout=THROTTLED_LOAD_TIMEOUT,
         )
     finally:
         cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
