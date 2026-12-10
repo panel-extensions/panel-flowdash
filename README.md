@@ -137,7 +137,7 @@ cd panel-flowdash
 pixi run test
 ```
 
-The compiled component bundles (`src/panel_flowdash/**/*.bundle.js`) are not in git. Installing or building the package compiles them with esbuild (`hatch_build.py`), so `pixi install` or `pip install -e .` with esbuild or npx on the PATH sets them up. After editing a component's `.jsx` source, run `pixi run compile`, which recompiles the bundles whose source changed; the `test` and `test-ui` tasks run it first. An sdist ships the bundles, so building from it needs no esbuild; `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step altogether, e.g. in a conda recipe.
+The compiled component bundles (`src/panel_flowdash/**/*.bundle.js`) are not in git. Installing or building the package compiles them with esbuild (`hatch_build.py`), so `pixi install` or `pip install -e .` with esbuild or npx on the PATH sets them up, and the tests stop at once when they are missing. A clone from before the bundles left git loses them on its next pull, so run `pixi run compile` (or reinstall) once after that. After editing a component's `.jsx` source, run `pixi run compile`, which recompiles the bundles whose source changed; the `test` and `test-ui` tasks run it first. An sdist ships the bundles, so building from it needs no esbuild, and `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda recipe; a build that would package no bundles fails instead.
 
 ## Contributing
 

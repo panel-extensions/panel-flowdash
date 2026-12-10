@@ -9,9 +9,9 @@ The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
 bundles whose source changed. It renders each component from a stand-in
 class rather than the real one, so a build needs panel-material-ui and
-esbuild but none of fd's other dependencies. Needs ``esbuild`` (or ``npx``)
-on the PATH and a panel-material-ui whose MaterialUIComponent has
-``_esm_externals``.
+esbuild but none of fd's other dependencies. Needs ``esbuild`` (or ``npx``,
+which runs the pinned ``ESBUILD_VERSION``) on the PATH and a
+panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
     python scripts/compile_components.py          # the bundles whose source changed
     python scripts/compile_components.py --force  # every bundle
@@ -28,6 +28,9 @@ import tempfile
 import types
 
 PACKAGE = pathlib.Path(__file__).resolve().parents[1] / "src" / "panel_flowdash"
+
+#: The esbuild npx runs when esbuild is not on the PATH; pixi.toml pins the same version.
+ESBUILD_VERSION = "0.28.1"
 
 #: Each compiled component's class name and its source, relative to the package.
 #: The bundle sits next to the source as ``<name>.bundle.js``.
@@ -53,18 +56,34 @@ def bundle_path(name: str) -> pathlib.Path:
     return source_path(name).parent / f"{name}.bundle.js"
 
 
-def source_hash(path: pathlib.Path) -> str:
-    """Return the hash of a component's source file, which its bundle records.
+def externals() -> list[str]:
+    """Return the modules a bundle imports from the panel-material-ui bundle."""
+    from panel_material_ui.base import MaterialUIComponent
 
-    Line endings are normalized first, so a checkout that converts them (git on
-    Windows with ``core.autocrlf``) hashes the same as the source in git.
+    return list(MaterialUIComponent._esm_externals)
+
+
+def source_hash(path: pathlib.Path) -> str:
+    """Return the hash a bundle compiled from *path* records.
+
+    It covers panel-material-ui's externals too, as a bundle compiled before
+    one was added would carry its own copy of that module. Line endings are
+    normalized first, so a checkout that converts them (git on Windows with
+    ``core.autocrlf``) hashes the same as the source in git.
     """
-    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+    digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n"))
+    digest.update("\n".join(externals()).encode())
+    return digest.hexdigest()[:16]
 
 
 def header(name: str) -> str:
     """Return the first line of *name*'s bundle when it is current."""
     return f"// source {source_hash(source_path(name))}"
+
+
+def missing() -> list[str]:
+    """Return the components that have no bundle."""
+    return [name for name in COMPONENTS if not bundle_path(name).is_file()]
 
 
 def stale() -> list[str]:
@@ -93,7 +112,8 @@ def stand_in(name: str):
 
     source = source_path(name)
     module = types.ModuleType(f"_panel_flowdash_build.{name}")
-    module.__file__ = str(source.with_suffix(".py"))
+    # Panel resolves ``_esm`` against the module's directory, so only that matters.
+    module.__file__ = str(source.parent / "__init__.py")
     sys.modules[module.__name__] = module
     return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
 
@@ -103,10 +123,10 @@ def esbuild() -> list[str]:
     if shutil.which("esbuild"):
         return ["esbuild"]
     if npx := shutil.which("npx"):
-        return [npx, "--yes", "esbuild"]
-    sys.exit(
+        return [npx, "--yes", f"esbuild@{ESBUILD_VERSION}"]
+    raise RuntimeError(
         "Compiling panel-flowdash's components needs esbuild or npx on the PATH. "
-        "Install esbuild, or set PANEL_FLOWDASH_SKIP_COMPILE=1 when the bundles are already there."
+        "Install esbuild, or build from an sdist, which ships the bundles."
     )
 
 
@@ -155,4 +175,7 @@ def main(force: bool = False) -> list[pathlib.Path]:
 
 
 if __name__ == "__main__":
-    main(force="--force" in sys.argv[1:])
+    try:
+        main(force="--force" in sys.argv[1:])
+    except RuntimeError as e:
+        sys.exit(str(e))

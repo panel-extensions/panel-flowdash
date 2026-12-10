@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import typing as t
 
 from panel.io.proxy import normalize_root_path
@@ -11,6 +13,8 @@ from panel_material_ui.base import MaterialUIComponent
 if t.TYPE_CHECKING:
     from bokeh.document import Document
     from pyviz_comms import Comm
+
+logger = logging.getLogger(__name__)
 
 
 class CompiledComponent(MaterialUIComponent):
@@ -27,6 +31,26 @@ class CompiledComponent(MaterialUIComponent):
     (JupyterHub, jupyter-server-proxy, nginx), the ``--root-path`` the
     server must then be given, as Panel documents for such proxies.
     """
+
+    _warned_missing: t.ClassVar[bool] = False
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        """Warn once when a component's bundle was never compiled.
+
+        Panel serves a bundle path without checking it exists, so such a
+        component would silently fail to render.
+        """
+        super().__init_subclass__(**kwargs)
+        bundle = cls.__dict__.get("_bundle")
+        if isinstance(bundle, os.PathLike) and not os.path.isfile(bundle):
+            if not CompiledComponent._warned_missing:
+                CompiledComponent._warned_missing = True
+                logger.warning(
+                    "panel-flowdash's compiled component bundles are missing (%s). "
+                    "Run `pixi run compile` or `python scripts/compile_components.py` "
+                    "in the checkout, or reinstall the package.",
+                    os.fspath(bundle),
+                )
 
     @classmethod
     def _shared_bundle_url(cls, doc: Document | None, comm: Comm | None) -> str:

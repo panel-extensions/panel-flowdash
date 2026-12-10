@@ -1,9 +1,6 @@
 """The Add to picker's and the gallery's bundles are current and hold none of React or MUI."""
 
-import hashlib
-import pathlib
 import socket
-import sys
 from types import SimpleNamespace
 
 import panel as pn
@@ -16,15 +13,6 @@ from panel_flowdash.ui.compiled import CompiledComponent
 from panel_flowdash.ui.gallery import GalleryBrowser
 
 COMPONENTS = [AddToPicker, GalleryBrowser]
-
-
-@pytest.mark.parametrize("cls", COMPONENTS, ids=lambda cls: cls.__name__)
-def test_the_bundle_was_compiled_from_the_current_source(cls):
-    source = pathlib.Path(sys.modules[cls.__module__].__file__).parent / cls._esm
-    first = cls._bundle.read_text(encoding="utf-8").partition("\n")[0]
-    digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
-
-    assert first == f"// source {digest}", "Recompile with `python scripts/compile_components.py`"
 
 
 @pytest.mark.parametrize("cls", COMPONENTS, ids=lambda cls: cls.__name__)
@@ -98,3 +86,17 @@ def test_outside_a_server_session_the_shared_bundle_url_is_left_alone(monkeypatc
 
     assert CompiledComponent._shared_bundle_url(_Doc(server=False), None) == "./x.js"
     assert CompiledComponent._shared_bundle_url(None, None) == "./x.js"
+
+
+def test_a_missing_bundle_is_reported_once(tmp_path, monkeypatch, caplog):
+    monkeypatch.setattr(CompiledComponent, "_warned_missing", False)
+
+    with caplog.at_level("WARNING", logger="panel_flowdash.ui.compiled"):
+        for name in ("First", "Second"):
+            type(name, (CompiledComponent,), {"_bundle": tmp_path / f"{name}.bundle.js"})
+
+    assert [r.getMessage() for r in caplog.records] == [
+        "panel-flowdash's compiled component bundles are missing "
+        f"({tmp_path / 'First.bundle.js'}). Run `pixi run compile` or "
+        "`python scripts/compile_components.py` in the checkout, or reinstall the package."
+    ]

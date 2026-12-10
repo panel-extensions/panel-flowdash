@@ -483,19 +483,9 @@ async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypat
     assert feed._slot not in app._editor._workspace_area.objects
 
 
-def test_the_card_bundle_was_compiled_from_the_current_source():
-    import hashlib
-    from pathlib import Path
-
+def test_the_card_bundle_leaves_material_ui_out():
     from panel_flowdash.ui.answer_card import AnswerCard
 
-    first = AnswerCard._bundle.read_text(encoding="utf-8").partition("\n")[0]
-    source = (
-        (Path(AnswerCard._bundle).parent / AnswerCard._esm).read_bytes().replace(b"\r\n", b"\n")
-    )
-    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
     bundle = AnswerCard._bundle.read_text(encoding="utf-8")
     assert len(bundle) < 40_000 and "createTheme" not in bundle
 
