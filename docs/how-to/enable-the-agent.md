@@ -245,10 +245,14 @@ A plain toolset goes to both agents. `AgentTools` adds instructions that are giv
 only where the toolset is offered, `surfaces=("assistant",)` or `("explore",)` to
 offer it to one of them, and `places`, the component each tool places: calling one
 whose component is sensitive needs the person's approval, as `add_node` of it does.
+A tool may place a sensitive component only if it declares it there: the operations
+refuse any other sensitive component it tries to place, or to bring in by replacing
+the dashboard's YAML, so an undeclared placement never skips the approval.
 The tools act through `ctx.deps.ops`, which in Explore keeps the dashboard and earlier
 answers as they are, so a tool must not reach the app or the editor some other way.
 A toolset with a tool the agent has already, e.g. one a factory adds itself, is left
-out for that agent. A [component library](register-components.md#components-from-an-installed-library)
+out for that agent, and of two extension toolsets offering a tool of one name, the
+second is left out with a warning. A [component library](register-components.md#components-from-an-installed-library)
 can offer its tools the same way with `__flowdash_agent_tools__`.
 
 ---

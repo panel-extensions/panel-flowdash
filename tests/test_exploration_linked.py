@@ -5,9 +5,11 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_flowdash import register
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.ui import tile_layout
 
 from .test_agent_ops import COMPONENTS
+from .test_agent_tools import _app
 from .test_exploration import _agent, _nodes, _open
 
 
@@ -64,22 +66,16 @@ async def test_a_view_feeding_the_answer_is_an_answer_too(store, monkeypatch):
     assert exploration.leaves(run) == ["summary"]
     assert exploration.answer_nodes(run) == ["cells", "summary"]
     assert exploration.linked(run, "summary") == ["cells", "summary"]
+    assert exploration.linked(run, "cells") == ["cells", "summary"]
     answers = session.explorations.answers(app._editor.dashboard.asset_id, run)
-    assert [(a.node, a.linked) for a in answers] == [
-        ("cells", ("cells", "summary")),
-        ("summary", ("cells", "summary")),
-    ]
+    assert [a.node for a in answers] == ["cells", "summary"]
     feed = app._editor.explore_feed
     feed.shown = True
     feed.sync()
     cards = [a.artifact_id for a in feed.state.artifacts if a.artifact_id.startswith("explore:")]
     assert cards == [f"explore:{run}:cells", f"explore:{run}:summary"]
-    assert feed._answer_note(exploration, run, "cells")["object"] == (
-        "Selecting here updates 'summary'."
-    )
-    assert feed._answer_note(exploration, run, "summary")["object"] == (
-        "Follows the selection on 'cells' above."
-    )
+    assert feed._answer_note(exploration, run, "cells")["object"] == ("Feeds 'summary'.")
+    assert feed._answer_note(exploration, run, "summary")["object"] == ("Built on 'cells'.")
 
 
 async def test_answers_that_only_read_the_same_data_are_apart(store, monkeypatch):
@@ -143,3 +139,79 @@ async def test_adding_a_linked_answer_to_a_report_shows_each_of_its_views(store,
     )
     await session.add_answer(run, "summary")
     assert shown == ["cells", "summary"]
+
+
+# A chat's run placing its own number, a picker on it and a summary of what is picked.
+_LINKED_CHAT = (
+    ("add_node", {"component": "T/number", "name": "n"}),
+    ("add_node", {"component": "T/picker", "name": "cells"}),
+    ("connect", {"source": "n.value", "target": "cells.value"}),
+    ("add_node", {"component": "T/doubler", "name": "summary"}),
+    ("connect", {"source": "cells.picked", "target": "summary.value"}),
+)
+
+
+async def _linked_chat(store, monkeypatch):
+    chat = store.create_asset("alice", "Cells", kind=CHAT_KIND)
+    app = _app(
+        store,
+        monkeypatch,
+        components=LINKED,
+        agent=_agent(),
+        explore_agent=_agent(*_LINKED_CHAT),
+        chats=True,
+    )
+    app._load_dashboard_sync(chat.asset_id)
+    session = app._agent_session
+    await session.explore_runner.run("Map the cells and summarize what I pick")
+    return session.explorations, session.explore_runner.run_id, chat.asset_id
+
+
+def _added_to(ops, chat_id, run):
+    return {a.node: a.added_to for a in ops.answers(chat_id, run)}
+
+
+def _stored_nodes(model):
+    return sorted(item.instance_id for item in model.items)
+
+
+async def test_adding_a_linked_answer_elsewhere_marks_each_card_of_its_group(store, monkeypatch):
+    ops, run, chat_id = await _linked_chat(store, monkeypatch)
+    model, name = await ops.add_to_other(run, "summary")
+    assert name == "summary"
+    assert _stored_nodes(store._load_any(model.asset_id)) == ["cells", "n", "summary"]
+    assert _added_to(ops, chat_id, run) == {"cells": model.asset_id, "summary": model.asset_id}
+    # A reloaded chat knows both went there.
+    reloaded = _app(store, monkeypatch, components=LINKED, agent=_agent(), chats=True)
+    reloaded._load_dashboard_sync(chat_id)
+    again = reloaded._agent_session.explorations
+    assert _added_to(again, chat_id, run) == {"cells": model.asset_id, "summary": model.asset_id}
+
+
+async def test_taking_back_a_linked_answer_resets_each_card_of_its_group(store, monkeypatch):
+    ops, run, chat_id = await _linked_chat(store, monkeypatch)
+    model, _ = await ops.add_to_other(run, "summary")
+    ops.undo_add_to_other(run, "summary", store._load_any(model.asset_id), None)
+    assert store._load_any(model.asset_id) is None
+    assert _added_to(ops, chat_id, run) == {"cells": None, "summary": None}
+    assert not store._load_any(chat_id).settings.get("added_answers")
+
+
+async def test_a_dashboard_made_from_both_cards_of_a_group_has_it_once(store, monkeypatch):
+    ops, run, chat_id = await _linked_chat(store, monkeypatch)
+    model = await ops.make_dashboard([(run, "cells"), (run, "summary")])
+    stored = store._load_any(model.asset_id)
+    assert _stored_nodes(stored) == ["cells", "n", "summary"]
+    assert [t.run for t in stored.turns if t.actor == "agent"] == [run]
+    shown = [tile["instance_id"] for tile in stored.tile_layout]
+    assert shown.count("cells") == 1 and shown.count("summary") == 1
+    assert _added_to(ops, chat_id, run) == {"cells": model.asset_id, "summary": model.asset_id}
+
+
+async def test_a_linked_answer_added_to_a_new_report_shows_each_of_its_views(store, monkeypatch):
+    ops, run, chat_id = await _linked_chat(store, monkeypatch)
+    model, _ = await ops.add_to_other(run, "summary", kind=REPORT_KIND)
+    stored = store._load_any(model.asset_id)
+    assert stored.kind == REPORT_KIND
+    assert [block.get("node") for block in stored.report["blocks"]] == ["cells", "summary"]
+    assert _added_to(ops, chat_id, run) == {"cells": model.asset_id, "summary": model.asset_id}

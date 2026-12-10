@@ -14,10 +14,21 @@ from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import AgentTools
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.exploration import ExplorationOps
-from panel_flowdash.agent.extensions import ExtensionTools, as_agent_tools, library_agent_tools
+from panel_flowdash.agent.extensions import (
+    ExtensionTools,
+    _running_tool,
+    _RunningTool,
+    as_agent_tools,
+    library_agent_tools,
+    placement_refusal,
+)
+from panel_flowdash.agent.ops import OperationError
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import AuthConfig, Identity
+from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
+
+from .test_agent_ops import COMPONENTS
 
 
 @pytest.fixture(autouse=True)
@@ -67,7 +78,7 @@ def _app(tmp_path, monkeypatch, **params):
     monkeypatch.setattr("panel_flowdash.app.resolve_identity", lambda _config: identity)
     (tmp_path / PROJECT_FILE).write_text("")
     return FlowDashApp(
-        registry={},
+        registry=params.pop("registry", {}),
         project_dir=tmp_path,
         store=MemoryAssetStore(),
         auth_config=AuthConfig(),
@@ -179,6 +190,107 @@ def test_a_tool_placing_a_sensitive_component_needs_approval(tmp_path, monkeypat
     assert not policy.requires_approval("other", {})
 
 
+def test_a_wrong_agent_toolsets_fails_when_the_app_is_made(tmp_path, monkeypatch):
+    def describe_cells() -> str:
+        return "cells"
+
+    with pytest.raises(TypeError, match="agent_toolsets"):
+        _app(tmp_path, monkeypatch, agent_toolsets=[describe_cells])
+
+
+def _placing_toolset(component: str, done: list) -> FunctionToolset:
+    async def place(ctx: RunContext) -> str:
+        """Place a node."""
+        try:
+            done.append(await ctx.deps.ops.add_node_async(component))
+        except OperationError as exc:
+            done.append(str(exc))
+        return "done"
+
+    return FunctionToolset([place])
+
+
+@pytest.mark.parametrize("surface", ["assistant", "explore"])
+async def test_a_tool_may_not_place_a_sensitive_component_it_does_not_declare(
+    tmp_path, monkeypatch, surface
+):
+    done: list = []
+    assistant, explore = Seen(call="place"), Seen(call="place")
+    app = _app(
+        tmp_path,
+        monkeypatch,
+        registry=normalize_components(COMPONENTS),
+        agent_toolsets=[
+            AgentTools(_placing_toolset("T/number", done), places={"place": "T/doubler"})
+        ],
+        agent_sensitive_components=["T/number"],
+        **_factories(assistant, explore),
+    )
+    model = app.store.create_asset("ana", "Cells")
+    app._load_dashboard_sync(model.asset_id)
+    session = app._agent_session
+    runner = session.runner if surface == "assistant" else session.explore_runner
+    await runner.run("Place it")
+    (refusal,) = done
+    assert "place may not place 'T/number'" in refusal
+    assert "AgentTools.places" in refusal
+    assert [i["component_id"] for i in session.ops.editor._tile_items] == []
+
+
+async def test_a_tool_places_a_component_that_is_not_sensitive(tmp_path, monkeypatch):
+    done: list = []
+    explore = Seen(call="place")
+    app = _app(
+        tmp_path,
+        monkeypatch,
+        registry=normalize_components(COMPONENTS),
+        agent_toolsets=[_placing_toolset("T/doubler", done)],
+        agent_sensitive_components=["T/number"],
+        **_factories(Seen(), explore),
+    )
+    model = app.store.create_asset("ana", "Cells")
+    app._load_dashboard_sync(model.asset_id)
+    await app._agent_session.explore_runner.run("Place it")
+    assert "may not place" not in done[0]
+
+
+def test_only_the_declared_sensitive_component_is_placed_while_a_tool_runs():
+    def resolve(component_id):
+        return {"Old/number": "T/number"}.get(component_id, component_id)
+
+    def sensitive(component_id):
+        return resolve(component_id) in ("T/number", "T/secret")
+
+    assert placement_refusal("T/number", resolve) is None
+    token = _running_tool.set(_RunningTool("place", "Old/number", sensitive))
+    try:
+        assert placement_refusal("T/number", resolve) is None
+        assert placement_refusal("T/doubler", resolve) is None
+        assert "may not place 'T/secret'" in placement_refusal("T/secret", resolve)
+    finally:
+        _running_tool.reset(token)
+
+
+def test_two_extension_toolsets_with_one_tool_name_warn(caplog):
+    extensions = ExtensionTools([AgentTools(_cells_toolset()), AgentTools(_cells_toolset())])
+    assert len(extensions.for_run("explore", create_agent(Seen().model()))) == 1
+    assert "Two agent toolsets offer the tools count_cells" in caplog.text
+
+
+async def test_a_tool_the_run_is_given_already_is_not_added_twice(tmp_path, monkeypatch):
+    assistant = Seen()
+    session = _app(
+        tmp_path,
+        monkeypatch,
+        agent=create_agent(assistant.model()),
+        explore_agent=False,
+        agent_toolsets=[_cells_toolset()],
+    )._agent_session
+    session.runner.run_kwargs = {"toolsets": [_cells_toolset()]}
+    await session.runner.run("Hi")
+    assert "count_cells" in assistant.tools
+
+
 def test_agent_tools_take_toolsets_lists_and_callables():
     toolset = _cells_toolset()
     (tools,) = as_agent_tools(toolset)
@@ -189,6 +301,8 @@ def test_agent_tools_take_toolsets_lists_and_callables():
     ]
     with pytest.raises(TypeError, match="agent_toolsets"):
         as_agent_tools("count_cells")
+    with pytest.raises(TypeError, match="agent_toolsets"):
+        as_agent_tools(lambda: "count_cells")
     with pytest.raises(ValueError, match="surfaces"):
         AgentTools(toolset, surfaces=("drawer",))
 
@@ -199,7 +313,7 @@ def test_a_toolset_that_cannot_be_built_is_left_out(caplog):
 
     extensions = ExtensionTools([AgentTools(broken), AgentTools(_cells_toolset)])
     (toolset,) = extensions.for_run("explore", create_agent(Seen().model()))
-    assert "count_cells" in toolset.tools
+    assert "count_cells" in toolset.wrapped.tools
     assert "could not be built" in caplog.text
 
 
@@ -284,3 +398,26 @@ def test_a_library_without_agent_tools_offers_none(tmp_path, monkeypatch):
     finally:
         library_agent_tools.cache_clear()
         sys.modules.pop("fd_plain_library", None)
+
+
+def test_a_tool_may_not_bring_in_a_sensitive_component_by_replacing_the_yaml():
+    from panel_flowdash import FlowDash
+    from panel_flowdash.agent.ops import DashboardOps
+
+    editor = FlowDash(
+        components=COMPONENTS, include_builtin_components=False, notifications=False, user="ana"
+    )
+    editor.new_dashboard("Mine")
+    ops = DashboardOps(editor)
+    ops.add_node("T/doubler", name="twice")
+    text = ops.get_dashboard() + "\n"
+    added = text.replace("nodes:\n", "nodes:\n  n:\n    component: T/number\n", 1)
+    assert added != text
+    token = _running_tool.set(_RunningTool("load", None, lambda c: c == "T/number"))
+    try:
+        with pytest.raises(OperationError, match="load may not add, remove or change"):
+            ops.replace_yaml(added)
+        ops.replace_yaml(text)
+    finally:
+        _running_tool.reset(token)
+        editor.dispose()

@@ -75,13 +75,11 @@ def test_a_view_and_what_follows_its_selection_show_as_linked_cards(page):
     )
 
     notes = explore.locator(".explore-card-note")
-    expect(notes.get_by_text("Selecting here updates 'summary'.", exact=True)).to_be_visible()
-    expect(
-        notes.get_by_text("Follows the selection on 'cells' above.", exact=True)
-    ).to_be_visible()
+    expect(notes.get_by_text("Feeds 'summary'.", exact=True)).to_be_visible()
+    expect(notes.get_by_text("Built on 'cells'.", exact=True)).to_be_visible()
     # The view comes first, as the run placed it, and the source the run added is no card.
-    first = notes.get_by_text("Selecting here updates 'summary'.").bounding_box()
-    second = notes.get_by_text("Follows the selection on 'cells' above.").bounding_box()
+    first = notes.get_by_text("Feeds 'summary'.").bounding_box()
+    second = notes.get_by_text("Built on 'cells'.").bounding_box()
     assert (first["y"], first["x"]) <= (second["y"], second["x"])
     run = feed.runner.run_id
     answers = feed.explorations.answers(apps[0]._editor.dashboard.asset_id, run)

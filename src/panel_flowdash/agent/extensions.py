@@ -10,6 +10,7 @@ factory of its own to offer a library's tools.
 
 from __future__ import annotations
 
+import contextvars
 import functools
 import importlib
 import logging
@@ -35,8 +36,8 @@ class AgentTools:
     ----------
     toolset
         A pydantic-ai toolset taking ``FlowDashDeps``, or a callable without
-        arguments returning one, called once when the first agent session is
-        built. None offers *instructions* only. Its tools act through
+        arguments returning one, called once per agent session, on its first
+        run. None offers *instructions* only. Its tools act through
         ``ctx.deps.ops``: in the Explore view that is an ``ExplorationOps``,
         which keeps the dashboard and earlier answers as they are, so the
         tools must not reach the app or the editor some other way.
@@ -48,7 +49,9 @@ class AgentTools:
     places
         The component each tool places, by tool name, so placing one the app
         treats as sensitive needs the person's approval, as ``add_node`` of
-        that component does.
+        that component does. A tool may place a sensitive component only if
+        it declares it here: placing another one, or one from a tool that
+        declares none, is refused.
     """
 
     toolset: t.Any = None
@@ -165,27 +168,108 @@ class ExtensionTools:
             self._toolsets = built
         return self._toolsets
 
-    def for_run(self, surface: str, agent: t.Any) -> list[t.Any]:
+    def for_run(
+        self,
+        surface: str,
+        agent: t.Any,
+        sensitive: t.Callable[[str], bool] | None = None,
+        offered: t.Sequence[t.Any] = (),
+    ) -> list[t.Any]:
         """Return the toolsets for a run of *agent* on *surface*.
 
-        A toolset with a tool the agent has already, e.g. from a host's agent
-        factory that still adds it itself, is left out for that agent, since
-        pydantic-ai refuses two tools of one name.
+        A toolset with a tool the agent, or one of the toolsets *offered* to
+        the run already, has, e.g. from a host's agent factory that still
+        adds it itself, is left out for that run, since pydantic-ai refuses
+        two tools of one name. *sensitive* tells whether a component is one
+        the app treats as sensitive: while a tool runs, the operations refuse
+        to place one but the component it declares in ``AgentTools.places``.
         """
         own = _tool_names(agent)
-        offered = []
+        for toolset in offered:
+            own |= _tool_names(toolset)
+        extensions: set[str] = set()
+        added = []
         for tools, toolset in self._built():
             if surface not in tools.surfaces:
                 continue
             names = _tool_names(toolset)
+            if clash := names & extensions:
+                logger.warning(
+                    "Two agent toolsets offer the tools %s; the second is left out",
+                    ", ".join(sorted(clash)),
+                )
+                continue
             if names & own:
                 logger.debug(
                     "%s has the tools %s already", getattr(agent, "name", agent), names & own
                 )
                 continue
-            own |= names
-            offered.append(toolset)
-        return offered
+            extensions |= names
+            added.append(_guarded(toolset, tools.places, sensitive or _never))
+        return added
+
+
+@dataclass(frozen=True)
+class _RunningTool:
+    tool: str
+    places: str | None
+    sensitive: t.Callable[[str], bool]
+
+
+_running_tool: contextvars.ContextVar[_RunningTool | None] = contextvars.ContextVar(
+    "flowdash_extension_tool", default=None
+)
+
+
+def _never(_component_id: str) -> bool:
+    return False
+
+
+def placement_refusal(component_id: str, resolve: t.Callable[[str], str]) -> str | None:
+    """Say why the extension tool running now may not place *component_id*, or None if it may.
+
+    *resolve* gives a component's current id. Placing a sensitive component
+    needs the person's approval, which a tool is asked for only for the
+    component it declares in ``AgentTools.places``.
+    """
+    running = _running_tool.get()
+    if running is None or not running.sensitive(component_id):
+        return None
+    if running.places is not None and resolve(running.places) == resolve(component_id):
+        return None
+    return (
+        f"{running.tool} may not place '{component_id}': placing it needs the person's "
+        "approval, which a tool gets only for the component it declares in AgentTools.places"
+    )
+
+
+def running_tool() -> _RunningTool | None:
+    """Return the extension tool running now, if one is."""
+    return _running_tool.get()
+
+
+def _guarded(toolset: t.Any, places: t.Mapping[str, str], sensitive) -> t.Any:
+    """Return *toolset* recording which of its tools runs, so the operations can check what it places."""
+    return _guarded_class()(toolset, dict(places), sensitive)
+
+
+@functools.cache
+def _guarded_class() -> type:
+    from pydantic_ai.toolsets import WrapperToolset
+
+    @dataclass
+    class GuardedToolset(WrapperToolset):
+        places: dict[str, str] = field(default_factory=dict)
+        sensitive: t.Callable[[str], bool] = _never
+
+        async def call_tool(self, name, tool_args, ctx, tool):
+            token = _running_tool.set(_RunningTool(name, self.places.get(name), self.sensitive))
+            try:
+                return await self.wrapped.call_tool(name, tool_args, ctx, tool)
+            finally:
+                _running_tool.reset(token)
+
+    return GuardedToolset
 
 
 def _tool_names(value: t.Any) -> set[str]:

@@ -1680,10 +1680,10 @@ class ExploreFeed(Viewer):
 
         updates = [n for n in others if node in exploration.upstream(n)]
         if updates:
-            return f"Selecting here updates {quoted(updates)}."
+            return f"Feeds {quoted(updates)}."
         follows = [n for n in others if n in exploration.upstream(node)]
         if follows:
-            return f"Follows the selection on {quoted(follows)} above."
+            return f"Built on {quoted(follows)}."
         return None
 
     def _render_history(self, turn_ids: list[str], nodes: list[str]) -> Viewable:

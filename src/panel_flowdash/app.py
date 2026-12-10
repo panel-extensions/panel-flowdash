@@ -2033,9 +2033,9 @@ class FlowDashApp(Viewer):
 
     def _agent_tools(self) -> list:
         """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
-        from panel_flowdash.agent.extensions import AgentTools, as_agent_tools, library_agent_tools
+        from panel_flowdash.agent.extensions import AgentTools, library_agent_tools
 
-        tools = as_agent_tools(self.agent_toolsets)
+        tools = list(self._agent_toolsets)
         for name in self.component_libraries:
             try:
                 tools += library_agent_tools(name)
@@ -2798,6 +2798,12 @@ class FlowDashApp(Viewer):
                 repr(OLD_SECTION_NAMES[name]),
                 category=FutureWarning,
             )
+
+    @param.depends("agent_toolsets", watch=True, on_init=True)
+    def _check_agent_toolsets(self):
+        from panel_flowdash.agent.extensions import as_agent_tools
+
+        self._agent_toolsets = as_agent_tools(self.agent_toolsets)
 
     @param.depends("agent_models", watch=True, on_init=True)
     def _check_agent_models(self):

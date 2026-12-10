@@ -127,8 +127,6 @@ class Answer:
     added_to: str | None = None
     added_to_title: str | None = None
     added_to_kind: str = DASHBOARD_KIND
-    #: The answers of the run linked with this one, itself included, in the order they were placed.
-    linked: tuple[str, ...] = ()
 
 
 class _ExplorationEditor:
@@ -689,7 +687,7 @@ class ExplorationOps(DashboardOps):
             answers.setdefault(
                 (run, node),
                 Answer(run, node, names.get(node, node), items[node]["component_id"], question),
-            ).linked = tuple(exploration.linked(run, node))
+            )
 
     def answers(self, asset_id: str | None, run: str) -> list[Answer]:
         """Return the answers run *run* gave on dashboard *asset_id*."""
@@ -1490,9 +1488,13 @@ class ExplorationOps(DashboardOps):
                 raise PermissionError(f"You may no longer change {saved.title}.")
             before.revision = current.revision
             store.save_asset(before)
-        answer = self.answer(chat.asset_id, run, node)
-        if answer is not None:
-            answer.added_to, answer.added_to_title, answer.added_to_kind = previous
+        exploration = self._explorations.get(chat.asset_id)
+        live = exploration is not None and node in exploration._items()
+        group = exploration.linked(run, node) if live else [node]
+        for iid in group:
+            answer = self.answer(chat.asset_id, run, iid)
+            if answer is not None:
+                answer.added_to, answer.added_to_title, answer.added_to_kind = previous
         if chat.kind != CHAT_KIND:
             return
         editor = self.dashboard.editor
@@ -1503,12 +1505,13 @@ class ExplorationOps(DashboardOps):
                 (stored.settings if stored is not None else chat.settings).get(ADDED_SETTING) or {}
             ).items()
         }
-        if previous[0] is None:
-            added.get(run, {}).pop(node, None)
-            if not added.get(run, True):
-                added.pop(run)
-        else:
-            added.setdefault(run, {})[node] = previous[0]
+        for iid in group:
+            if previous[0] is None:
+                added.get(run, {}).pop(iid, None)
+            else:
+                added.setdefault(run, {})[iid] = previous[0]
+        if not added.get(run, True):
+            added.pop(run)
         note_on_chat(editor, ADDED_SETTING, added)
 
     async def make_dashboard(
@@ -1623,11 +1626,19 @@ class ExplorationOps(DashboardOps):
             raise
         finally:
             scratch.dispose()
-        for answer in answers:
+        # The cards of the answers linked with those added show where they went too.
+        added = list(
+            {
+                (answer.run, iid): self._chat_answer(chat, answer.run, iid)
+                for answer in answers
+                for iid in exploration.linked(answer.run, answer.node)
+            }.values()
+        )
+        for answer in added:
             answer.added_to, answer.added_to_title = saved.asset_id, saved.title
             answer.added_to_kind = saved.kind
         if chat.kind == CHAT_KIND:
-            self._note_added(chat, answers, saved.asset_id)
+            self._note_added(chat, added, saved.asset_id)
         return saved, names
 
     def _note_added(self, chat: AssetModel, answers: list[Answer], asset_id: str):
