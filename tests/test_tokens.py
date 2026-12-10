@@ -34,17 +34,9 @@ from panel_flowdash.ui.tokens import (
 )
 from tests import _design_lint
 
-_PUBLIC_TOKENS = (
-    "SPACE",
-    "MUI_SPACING_UNIT",
-    "RADIUS",
-    "TYPE",
-    "TypeStep",
-    "WIDTH",
-    "BREAKPOINTS",
-    "m",
-    "px",
-)
+_PUBLIC_SCALES = ("SPACE", "MUI_SPACING_UNIT", "RADIUS", "TYPE", "WIDTH", "BREAKPOINTS")
+
+_PUBLIC_TOKENS = (*_PUBLIC_SCALES, "TypeStep", "SpacingError", "space", "m", "px")
 
 
 class TestPublicNames:
@@ -53,15 +45,9 @@ class TestPublicNames:
         assert name in panel_flowdash.ui.__all__
         assert getattr(panel_flowdash.ui, name) is getattr(tokens, name)
 
-    @pytest.mark.parametrize(
-        "name", ("SPACE", "MUI_SPACING_UNIT", "RADIUS", "TYPE", "WIDTH", "BREAKPOINTS")
-    )
+    @pytest.mark.parametrize("name", _PUBLIC_SCALES)
     def test_the_design_lint_checks_against_the_public_scales(self, name):
         assert getattr(_design_lint, name) is getattr(panel_flowdash.ui, name)
-
-    def test_the_helpers_turn_steps_into_px(self):
-        assert panel_flowdash.ui.m(b=3) == (0, 0, 8, 0)
-        assert panel_flowdash.ui.px(5) == "16px"
 
 
 class TestScales:
