@@ -200,10 +200,10 @@ def _tile_by_id(page, editor, instance_id):
 
 
 def _edit_layout(page, editor):
+    # Edit stays disabled while the dashboard loads and renders its first view,
+    # so clicking it waits for the first render and enters edit mode right away.
     page.get_by_role("button", name="Edit", exact=True).click(timeout=EXAMPLE_LOAD_TIMEOUT)
-    # Edit is shown while the tiles still load, and a busy server gets to the
-    # click only once they have, which takes as long as the first render.
-    wait_until(lambda: editor.editable, page, timeout=EXAMPLE_LOAD_TIMEOUT)
+    wait_until(lambda: editor.editable, page, timeout=8000)
     page.get_by_role("button", name="Layout").click()
     wait_until(
         lambda: editor.mode == "dashboard" and editor._tile_grid.editable, page, timeout=8000

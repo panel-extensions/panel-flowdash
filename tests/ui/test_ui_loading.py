@@ -149,13 +149,16 @@ def _store(report=False):
     return store, model.asset_id
 
 
-def _open(page, report=False):
+def _open(page, report=False, apps=None):
     store, asset_id = _store(report)
 
     def factory():
-        return FlowDashApp(
+        app = FlowDashApp(
             registry=normalize_components(COMPONENTS), store=store, notifications=False
         )
+        if apps is not None:
+            apps.append(app)
+        return app
 
     serve_component(
         page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{asset_id}", wait=False
@@ -353,3 +356,30 @@ def test_a_chart_fits_its_tile_once_the_dashboard_has_loaded(page):
         )
 
     wait_until(fits, page, timeout=10000)
+
+
+@pytest.mark.parametrize("report", [False, True], ids=["dashboard", "report"])
+def test_edit_stays_disabled_during_first_render_then_opens_edit_mode(page, report):
+    """Under 6x CPU throttling, Edit is disabled while the first view loads, then clicking it enters edit mode promptly."""
+    apps = []
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 6})
+    release = None
+    try:
+        _open(page, report=report, apps=apps)
+        edit = page.get_by_role("button", name="Edit", exact=True)
+        expect(edit).to_be_visible(timeout=THROTTLED_LOAD_TIMEOUT)
+        expect(edit).to_be_disabled()
+        # Start clicking Edit while the first render is still blocked; the click
+        # must wait until Edit enables and enter edit mode without being dropped.
+        release = threading.Timer(0.5, RENDER.set)
+        release.start()
+        edit.click(timeout=THROTTLED_LOAD_TIMEOUT)
+        wait_until(lambda: apps[0]._editor.editable, page, timeout=8000)
+        expect(page.get_by_role("button", name="Done", exact=True)).to_be_visible(
+            timeout=THROTTLED_LOAD_TIMEOUT
+        )
+    finally:
+        if release is not None:
+            release.cancel()
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})

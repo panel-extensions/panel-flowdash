@@ -430,10 +430,12 @@ def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location
         assert app._show_loading_view(model)
         assert list(shell.dashboard_actions) == [bar.actions]
         assert shell.dashboard_switcher.label == "Plant"
-        # The actions the owner has once it has loaded.
+        # The actions the owner has once it has loaded, with Edit disabled until ready.
         assert bar.edit_button in bar.actions
+        assert bar.edit_button.disabled
         assert app._comments_badge.visible
         app._drop_loading_view(model.asset_id)
+        assert not bar.edit_button.disabled
         assert list(shell.dashboard_actions) == []
         assert not app._comments_badge.visible
 
@@ -492,3 +494,70 @@ async def test_a_navigation_cancelling_a_dashboard_load_drops_the_one_loading(
         assert app._editor.shown_asset is None
         assert list(shell.dashboard_actions) == []
         assert not app._comments_badge.visible
+
+
+async def test_edit_is_disabled_while_a_dashboard_loads_and_enabled_once_ready():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    model = _model()
+    with set_curdoc(doc):
+        assert not bar.edit_button.disabled
+        assert editor.show_loading_view(model)
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        assert not any(item["action"] == "mode:edit" for item in bar._phone_items())
+        with editor.holding_inputs():
+            editor.load_model(model)
+        # Held inputs have not settled yet, and slow tiles have not swapped in.
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        await editor.settle_held_inputs()
+        # Slow tile views are still pending on the session's next ticks.
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        doc.run_ticks()
+    assert not editor.loading_view
+    assert not bar.edit_button.disabled
+    assert any(item["action"] == "mode:edit" for item in bar._phone_items())
+    editor.dispose()
+
+
+def test_edit_is_disabled_while_a_report_loads_and_enabled_once_ready():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    model = _model(kind=REPORT_KIND, report=REPORT)
+    with set_curdoc(doc):
+        assert editor.show_loading_view(model)
+        # In a served session the mounted report coalesces rebuilds onto the session document.
+        editor.report_view._document = lambda: doc
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        editor.load_model(model)
+        # Coalesced report rebuild is pending on the document before blocks swap in.
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        assert len(doc.ticks) == 1
+        # Running the rebuild schedules the deferred node block swap; Edit stays disabled until it runs.
+        doc.ticks.pop(0)()
+        assert editor.loading_view
+        assert bar.edit_button.disabled
+        doc.run_ticks()
+    assert not editor.loading_view
+    assert not bar.edit_button.disabled
+    editor.dispose()
+
+
+def test_edit_is_enabled_again_if_a_deferred_view_raises():
+    editor, doc = _editor(), _SessionDoc()
+    bar = editor._dashboard_bar
+    model = _model()
+    with set_curdoc(doc):
+        editor.show_loading_view(model)
+        editor.load_model(model)
+        assert bar.edit_button.disabled
+        tile = editor._inspect_tiles["first"]
+        tile.show_in_place = lambda _view: (_ for _ in ()).throw(RuntimeError("boom"))
+        doc.run_ticks()
+    assert not editor.loading_view
+    assert not bar.edit_button.disabled
+    editor.dispose()

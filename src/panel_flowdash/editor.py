@@ -2125,6 +2125,7 @@ class FlowDash(Viewer):
         self._views_later: set[str] = set()
         # The views the grid's placeholders stand in for until they render, see `_render_views_later`.
         self._coming_views: dict[str, Viewable] = {}
+        self._coming_generation = 0
         # The inputs each component is due while a load wires its graph, see `_inputs_applied_once`.
         self._deferred_inputs: dict[str, _HeldInputs] | None = None
         # Whether a load leaves those inputs held for `settle_held_inputs`, see `holding_inputs`.
@@ -5017,6 +5018,36 @@ class FlowDash(Viewer):
         """The settings of the asset on screen, see `shown_asset`: those it was saved with while it loads."""
         return self._loading_settings_shown or self.settings
 
+    @property
+    def loading_view(self) -> bool:
+        """Whether the asset on screen is still loading or rendering its first view.
+
+        True while `show_loading_view` shows placeholders for an incoming
+        asset, while a served load is still settling its components' held
+        inputs, or while deferred first-render views (grid tiles or report
+        blocks) are still swapping in.
+        """
+        report = self._report_view
+        return (
+            self._loading_asset is not None
+            or self._deferred_inputs is not None
+            or bool(self._coming_views)
+            or (
+                report is not None
+                and (
+                    report._loading
+                    or report._rendering_later
+                    or (report._pending and "report" in self._views_later)
+                )
+            )
+        )
+
+    def _sync_loading_bar(self):
+        """Reflect `loading_view` in the dashboard bar's Edit controls."""
+        bar = getattr(self, "_dashboard_bar", None)
+        if bar is not None:
+            bar.sync_loading()
+
     @param.depends("dashboard", "surface", "mode", "editable", watch=True)
     def _keep_report_surface(self):
         """Show a report's document in place of the tile grid it does not have.
@@ -6611,6 +6642,7 @@ class FlowDash(Viewer):
         self._grid_areas, self._area_entries = {}, {}
         deferred = self.take_views_later("grid")
         swaps: list[tuple[bool, str, Viewable]] = []
+        self._coming_generation += 1
         self._coming_views = {}
         # The grid's objects follow the tiles' display order. TileGrid sorts its
         # tiles by object order when the objects change and only moves them to
@@ -6669,6 +6701,8 @@ class FlowDash(Viewer):
             # Hidden tiles last, as nobody waits for them.
             swaps.sort(key=lambda swap: swap[0])
             self._render_views_later([(iid, view) for _, iid, view in swaps])
+        else:
+            self._sync_loading_bar()
 
     def take_views_later(self, view: str) -> bool:
         """Return whether the next build of *view* ("grid" or "report") renders slow views later.
@@ -6699,20 +6733,31 @@ class FlowDash(Viewer):
 
     def _render_views_later(self, swaps: list[tuple[str, Viewable]]):
         """Replace the placeholders of the tiles *swaps* names with their views, one tile per tick."""
+        generation = self._coming_generation
+        self._sync_loading_bar()
 
         def swap(instance_id: str, tile: Tile, view: Viewable) -> bool:
+            if self._coming_generation == generation:
+                self._coming_views.pop(instance_id, None)
             # A tile the grid rebuilt since, or one showing another view, is left as it is.
             if self._inspect_tiles.get(instance_id) is not tile or not is_view_loading(tile.view):
                 return False
-            self._coming_views.pop(instance_id, None)
             self._offer_overlay_actions(instance_id, view)
             swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
             return True
 
+        def done():
+            if self._coming_generation == generation:
+                self._coming_views.clear()
+                self._sync_loading_bar()
+
         render_in_turn(
-            partial(swap, instance_id, self._inspect_tiles[instance_id], view)
-            for instance_id, view in swaps
-            if instance_id in self._inspect_tiles
+            (
+                partial(swap, instance_id, self._inspect_tiles[instance_id], view)
+                for instance_id, view in swaps
+                if instance_id in self._inspect_tiles
+            ),
+            on_done=done,
         )
 
     def _unshown_view(self, instance_id: str) -> Viewable:
@@ -9719,9 +9764,12 @@ class FlowDash(Viewer):
         self._rebuild_sidebar()
         with self._muted_canvas():
             self._flow.param.update(nodes=[], edges=[])
+        self._coming_generation += 1
+        self._coming_views = {}
         if not (self._hydrating or self._hold_loaded_inputs):
             # Not to load the dashboard shown loading, which so is not loaded.
             self.drop_loading_view()
+        self._sync_loading_bar()
         # The tiles of a dashboard loading stay on the grid, for it to show its views in.
         if self._grid_populated and not self._loading_tiles:
             self._tile_grid[:] = []
@@ -9915,6 +9963,7 @@ class FlowDash(Viewer):
             self._explore_feed.sync()
         if self._report_view is not None:
             self._report_view.schedule()
+        self._sync_loading_bar()
 
     @contextmanager
     def _quiet_history(self):
@@ -9991,6 +10040,7 @@ class FlowDash(Viewer):
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
                     await run
                     self._deferred_inputs = None
+                    self._sync_loading_bar()
                     raise
         finally:
             if self._deferred_inputs is not None:
@@ -9998,10 +10048,13 @@ class FlowDash(Viewer):
                     self._apply_deferred_inputs()
                 finally:
                     self._deferred_inputs = None
+                    self._sync_loading_bar()
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
-        self._deferred_inputs = None
+        if self._deferred_inputs is not None:
+            self._deferred_inputs = None
+            self._sync_loading_bar()
 
     def _defer_inputs(
         self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]

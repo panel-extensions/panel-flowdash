@@ -943,7 +943,7 @@ class DashboardBar(Viewer):
             {"label": label, "icon": icon, "action": f"mode:{mode}"}
             for mode, label, icon in _PHONE_MODES
             if mode != current
-            and not (mode == "edit" and editor.read_only)
+            and not (mode == "edit" and (editor.read_only or editor.loading_view))
             and not (mode == "view" and editor.shows_report)
         ]
         about = [_PHONE_ABOUT] if self._offers_info() else []
@@ -1087,12 +1087,20 @@ class DashboardBar(Viewer):
         if list(self._actions) != actions:
             self._actions[:] = actions
         self._sync_overflow()
+        self.edit_button.disabled = editor.loading_view
         self.save_button.disabled = editor.read_only or not (
             editor.dirty or editor._has_unsent_edits()
         )
         self.discard_button.disabled = not editor.dirty
         self.settings_button.disabled = editor.read_only
         self._sync_switchers()
+
+    def sync_loading(self):
+        """Keep Edit disabled while the asset on screen is still loading or rendering its first view."""
+        loading = self.editor.loading_view
+        if self.edit_button.disabled != loading:
+            self.edit_button.disabled = loading
+            self._sync_overflow()
 
     def _sync_overflow(self):
         items = self._overflow_items()
@@ -1246,6 +1254,8 @@ class DashboardBar(Viewer):
     def _edit(self):
         """Edit the output on screen: the report's blocks, or the dashboard."""
         editor = self.editor
+        if editor.loading_view:
+            return
         if editor.surface == "explore":
             editor.surface = "workspace"
         self.output_switch.edit()
