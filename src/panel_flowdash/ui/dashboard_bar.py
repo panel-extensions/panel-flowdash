@@ -1415,7 +1415,8 @@ _PHONE_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"
 _PHONE_FULLSCREEN = {"label": "Full screen", "icon": "fullscreen", "action": "fullscreen"}
 _PHONE_SHARE = {"label": "Share", "icon": "share", "action": "share"}
 _PHONE_ABOUT = {"label": "About this dashboard", "icon": "info_outline", "action": "about"}
-# Where the info popup opens on a phone, (top, left) in px: under the top bar, at the page's gutter.
+# Where the info popup opens on a phone, (top, left) in px: under the top bar,
+# at the page's gutter. 64 is the app bar's height, so change it with the header.
 _PHONE_INFO_AT = (64, 16)
 _COMMENTS = {"label": "Comments", "icon": "chat_bubble_outline", "action": "comments"}
 _PHONE_ASSISTANT = {"label": "Assistant", "icon": "smart_toy", "action": "assistant:open"}

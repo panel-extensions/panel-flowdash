@@ -29,18 +29,21 @@ from panel_flowdash.ui.tokens import (
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
 
-# Below this window width, a phone's, two controls do not fit side by side, so
-# each in the row takes the whole of it rather than a select's width.
+# Below MUI's sm breakpoint, a phone's width, two controls don't fit side by
+# side, so each control in the row takes the whole row instead of a select's width.
 _FULL_ROW_BREAKPOINT = BREAKPOINTS["sm"]
-_FULL_ROW_MARK = "/* fd-full-row */"
+# Each full-row sheet by the px of side margin it leaves, so a wrapper's old one can be found.
+_FULL_ROW_SHEETS: dict[int, str] = {}
 
 
 def _full_row_on_phone(sides: int) -> str:
     """Return a stylesheet giving an item of the row its full width on a phone, less its *sides* px of margin."""
-    return (
-        f"{_FULL_ROW_MARK} @media (max-width: {_FULL_ROW_BREAKPOINT - 0.05}px) "
-        f"{{ :host {{ width: calc(100% - {sides}px) !important; }} }}"
-    )
+    if sides not in _FULL_ROW_SHEETS:
+        _FULL_ROW_SHEETS[sides] = (
+            f"@media (max-width: {_FULL_ROW_BREAKPOINT - 0.05}px) "
+            f"{{ :host {{ width: calc(100% - {sides}px) !important; }} }}"
+        )
+    return _FULL_ROW_SHEETS[sides]
 
 
 # Below this window width, MUI's md breakpoint where the dashboard bar moves
@@ -256,7 +259,7 @@ def _on_line(stylesheets: list, sides: int | None) -> list:
     rest = [
         sheet
         for sheet in stylesheets
-        if sheet != _ON_LINE and not sheet.startswith(_FULL_ROW_MARK)
+        if sheet != _ON_LINE and sheet not in _FULL_ROW_SHEETS.values()
     ]
     return rest if sides is None else [*rest, _ON_LINE, _full_row_on_phone(sides)]
 

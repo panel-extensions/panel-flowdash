@@ -195,8 +195,8 @@ def test_the_overflow_menu_switches_a_phone_to_edit_mode(page):
     expect(page.get_by_role("button", name="Save", exact=True)).to_be_hidden()
 
 
-@pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
-@pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
+# The title's room doesn't depend on the theme, so each mode runs in one of them.
+@pytest.mark.parametrize(("edit", "dark"), [(False, False), (True, True)], ids=["view", "edit"])
 def test_a_phone_shows_the_first_words_of_the_title(page, edit, dark):
     title = "Fraud overview by merchant category"
     _serve(page, PHONE, edit, dark=dark, title=title)

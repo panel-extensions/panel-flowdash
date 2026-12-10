@@ -1222,12 +1222,7 @@ class FlowDashApp(Viewer):
         bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
-        self._share_button.param.watch(
-            lambda event: setattr(
-                bar, "on_share", self._share_current_dashboard if event.new else None
-            ),
-            "visible",
-        )
+        self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
             "rename": self._rename_open_chat,
@@ -4258,6 +4253,11 @@ class FlowDashApp(Viewer):
         finally:
             self._preset_loading -= component_ids
         self._editor._palette_panel.refresh()
+
+    def _sync_share_entry(self, event):
+        """Let a phone's overflow menu share the dashboard while the Share button shows."""
+        bar = self._editor._dashboard_bar
+        bar.on_share = self._share_current_dashboard if event.new else None
 
     @pn.io.hold()
     def _show_edit_mode(self):
