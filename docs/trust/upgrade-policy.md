@@ -75,7 +75,8 @@ file written by a newer release still loads
 ## Upgrading safely
 
 1. Read the release notes' **Upgrading** and **Deprecations** sections for
-   every release you skip.
+   every release you skip. The [upgrade guide](../how-to/upgrade.md)
+   collects the Upgrading sections of every release in one page.
 2. Back up `assets.db` with SQLite's online backup, plus `flowdash.yaml`
    and `.flowdash/` (see [Storage](../concepts/storage.md#backups)).
 3. Run your test suite with warnings shown (`python -W default`), and fix
