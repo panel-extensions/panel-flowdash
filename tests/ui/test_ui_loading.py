@@ -4,6 +4,7 @@ import threading
 import time
 
 import panel as pn
+import panel_material_ui as pmui
 import param
 import pytest
 from panel.viewable import Viewer
@@ -14,6 +15,7 @@ from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.ui.states import ASSET_LOADING_CLASS, VIEW_LOADING_CLASS
+from panel_flowdash.ui.tile import TILE_KEY_PREFIX
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component
 
@@ -61,7 +63,7 @@ class Picker(Viewer):
         return self.unit
 
     def __panel__(self):
-        return "picker control"
+        return pmui.Select(label="picker control", options=["kW", "MW"], value=self.unit)
 
 
 @register(page=False, component=True, title="Slow chart")
@@ -116,28 +118,104 @@ def _open(page, report=False):
     )
 
 
-def _shows_placeholders_then_views(page, container):
-    # First the placeholder built from the saved model, while its components are created.
-    expect(page.locator(f".{ASSET_LOADING_CLASS}")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(page.get_by_text("slow chart in kW")).to_have_count(0)
+# Samples the page on every animation frame from before it loads: how many
+# placeholders show and where each tile or report block is, by its key.
+RECORDER = """
+(() => {
+  window.__fdFrames = [];
+  const deep = (root, selector, out = []) => {
+    out.push(...root.querySelectorAll(selector));
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) { deep(el.shadowRoot, selector, out); }
+    }
+    return out;
+  };
+  const rect = (el) => {
+    const r = el.getBoundingClientRect();
+    return r.width > 0 && r.height > 0 ? [r.x, r.y, r.width, r.height].map(Math.round) : null;
+  };
+  const shown = (selector) => deep(document, selector).filter(rect).length;
+  const key = (el, i) => [...el.classList].find((c) => c.startsWith("__PREFIX__")) || `block-${i}`;
+  // Laid out: the grid moves no tile and no box moved in the last frames.
+  window.__fdSettled = () => {
+    const last = window.__fdFrames.slice(-10).map((frame) => JSON.stringify(frame.boxes));
+    return (
+      last.length === 10 && new Set(last).size === 1 && last[0] !== "{}" &&
+      deep(document, ".muuri-item-positioning").length === 0
+    );
+  };
+  const sample = () => {
+    if (document.body) {
+      const boxes = {};
+      deep(document, ".flowdash-tile, .fd-report-node").forEach((el, i) => {
+        const r = rect(el);
+        if (r) { boxes[key(el, i)] = r; }
+      });
+      window.__fdFrames.push({
+        page: shown(".__ASSET__"),
+        views: shown(".__VIEW__"),
+        rendered: deep(document, "*").some((el) => el.textContent === "slow chart in kW" && rect(el)),
+        boxes,
+      });
+    }
+    requestAnimationFrame(sample);
+  };
+  requestAnimationFrame(sample);
+})();
+"""
+for _name, _value in {
+    "__PREFIX__": TILE_KEY_PREFIX,
+    "__VIEW__": VIEW_LOADING_CLASS,
+    "__ASSET__": ASSET_LOADING_CLASS,
+}.items():
+    RECORDER = RECORDER.replace(_name, _value)
 
-    # Then the page itself, its slow views still placeholders.
+
+def _loads_in_place(page, container):
+    """Check the page shows its outputs loading in their places, then each view in its placeholder's."""
     placeholders = page.locator(f"{container} .{VIEW_LOADING_CLASS}")
     expect(placeholders.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(page.locator(f".{ASSET_LOADING_CLASS}")).to_have_count(0)
+    expect(page.get_by_text("slow chart in kW")).to_have_count(0)
+    # Once laid out, while the components are still created and the views not rendered.
+    page.wait_for_function("() => window.__fdSettled()", timeout=DASHBOARD_LOAD_TIMEOUT)
+    settled = page.evaluate("() => window.__fdFrames.length")
     RENDER.set()
 
-    # Each view replaces its placeholder once it is rendered.
     expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(placeholders).to_have_count(0)
+    frames = page.evaluate("() => window.__fdFrames")
+
+    # One page loading: never the placeholder of the whole page, and from the
+    # first paint until the last view renders always a placeholder or a view on screen.
+    assert not any(frame["page"] for frame in frames)
+    first = next(
+        i for i, frame in enumerate(frames) if frame["page"] or frame["views"] or frame["boxes"]
+    )
+    last = max(i for i, frame in enumerate(frames) if frame["views"])
+    assert all(
+        frame["page"] or frame["views"] or frame["rendered"] for frame in frames[first : last + 1]
+    )
+
+    # The boxes the page laid out while loading stay where they are as the views fill them.
+    before, after = frames[settled]["boxes"], frames[-1]["boxes"]
+    assert before
+    for key, box in before.items():
+        assert key in after, key
+        assert all(abs(a - b) <= 1 for a, b in zip(box, after[key], strict=True)), (
+            key,
+            box,
+            after[key],
+        )
 
 
-def test_a_dashboard_shows_placeholders_until_its_views_render(page):
+def test_a_dashboard_shows_its_tiles_loading_where_its_views_render(page):
+    page.add_init_script(RECORDER)
     _open(page)
-    _shows_placeholders_then_views(page, ".flowdash-tile")
+    _loads_in_place(page, ".flowdash-tile")
     expect(page.get_by_text("picker control").first).to_be_visible()
 
 
-def test_a_report_shows_placeholders_until_its_views_render(page):
+def test_a_report_shows_its_blocks_loading_where_its_views_render(page):
+    page.add_init_script(RECORDER)
     _open(page, report=True)
-    _shows_placeholders_then_views(page, ".flowdash-report")
+    _loads_in_place(page, ".flowdash-report")
