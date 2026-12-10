@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import typing as t
 import uuid
-from datetime import UTC, datetime
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
@@ -910,6 +909,8 @@ class AppShell:
         else:
             loaded = current is not None
             asset_id = current.asset_id if current is not None else ""
+        if not loaded and asset_id and app._refused_asset == asset_id:
+            return Segment("No access")
         kind = current.kind if loaded else None
         if kind == CHAT_KIND:
             title, icon, assets = "Chats", "forum", own_chats(app)
@@ -918,13 +919,11 @@ class AppShell:
         else:
             title, icon = "Dashboards", "dashboard"
             assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
-        if not loaded and asset_id and app._refused_asset == asset_id:
-            return Segment("No access")
         editing = loaded and app._editor.editable
-        epoch = datetime.min.replace(tzinfo=UTC)
+        # Timestamps, as a custom store may return naive times.
         ordered = sorted(
             assets,
-            key=lambda a: a.updated_at if a.updated_at is not None else epoch,
+            key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
             reverse=True,
         )
         items = []
