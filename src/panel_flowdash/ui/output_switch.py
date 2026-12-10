@@ -94,7 +94,7 @@ class OutputSwitch:
 
     def menu_items(self, narrow: bool) -> list[dict]:
         """Return the overflow menu's entries for the outputs the switch has no room for."""
-        if self.editor.is_report:
+        if self.editor.shows_report:
             return []
         return [REPORT_ITEM] if narrow and self.output != "report" else []
 
@@ -108,8 +108,8 @@ class OutputSwitch:
         A standalone report has only the one output, so it has no switch.
         """
         editor = self.editor
-        if self.toggle.visible == editor.is_report:
-            self.toggle.visible = not editor.is_report
+        if self.toggle.visible == editor.shows_report:
+            self.toggle.visible = not editor.shows_report
         if editor.surface == "report":
             self._edited = "report"
         elif editor.surface == "workspace" and editor.mode != "wiring":

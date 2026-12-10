@@ -2134,7 +2134,9 @@ class FlowDash(Viewer):
         # The tiles a dashboard shows its placeholders in while it loads, by instance id, see `show_loading_view`.
         self._loading_tiles: dict[str, Tile] = {}
         # The asset whose view `show_loading_view` shows, until it is loaded or dropped.
-        self._loading_for: str | None = None
+        self._loading_asset: AssetModel | None = None
+        # Its saved settings, which the bar shows until the editor has loaded them.
+        self._loading_settings_shown: DashboardSettings | None = None
         # The surface a report shown loading replaced, for `drop_loading_view` to restore.
         self._surface_before_loading: str | None = None
         self._recording_edit = False
@@ -4988,13 +4990,32 @@ class FlowDash(Viewer):
         return self.dashboard is not None and self.dashboard.kind == CHAT_KIND
 
     @param.depends("dashboard", watch=True)
-    def _hide_bar_on_chat(self):
-        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not self.is_chat
+    def _sync_bar_visible(self):
+        """Show the dashboard bar unless full screen or a chat, which has its own bar, is on screen."""
+        shown = self.shown_asset
+        chat = shown is not None and shown.kind == CHAT_KIND
+        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not chat
 
     @property
     def is_report(self) -> bool:
         """Whether the loaded asset is a standalone report, which has no tile grid."""
         return self.dashboard is not None and self.dashboard.kind == REPORT_KIND
+
+    @property
+    def shown_asset(self) -> AssetModel | None:
+        """The asset on screen: the one `show_loading_view` shows loading, else the loaded one."""
+        return self._loading_asset or self.dashboard
+
+    @property
+    def shows_report(self) -> bool:
+        """Whether the asset on screen, see `shown_asset`, is a standalone report."""
+        shown = self.shown_asset
+        return shown is not None and shown.kind == REPORT_KIND
+
+    @property
+    def shown_settings(self) -> DashboardSettings:
+        """The settings of the asset on screen, see `shown_asset`: those it was saved with while it loads."""
+        return self._loading_settings_shown or self.settings
 
     @param.depends("dashboard", "surface", "mode", "editable", watch=True)
     def _keep_report_surface(self):
@@ -5146,20 +5167,27 @@ class FlowDash(Viewer):
             self._show_loading_report(model)
         else:
             self._show_loading_tiles(model)
-        self._loading_for = model.asset_id
+        self._loading_asset = model
+        self._loading_settings_shown = self._stored_settings(model.settings, quiet=True)
+        # The bar shows the asset loading, so it is on screen with its outputs' placeholders.
+        self._sync_bar_visible()
+        self._dashboard_bar.sync()
         return True
 
     @pn.io.hold()
-    def drop_loading_view(self, asset_id: str | None = None):
+    def drop_loading_view(self, asset_id: str | None = None) -> bool:
         """Drop what `show_loading_view` shows for *asset_id*, or for any asset, which is not loaded after all.
 
         The grid shows the tiles of the dashboard the editor holds again, and
-        the report view rebuilds from it.
+        the report view rebuilds from it. Returns whether it dropped one.
         """
-        if self._loading_for is None or asset_id not in (None, self._loading_for):
-            return
-        self._loading_for = None
+        loading = self._loading_asset
+        if loading is None or asset_id not in (None, loading.asset_id):
+            return False
+        self._loading_asset = self._loading_settings_shown = None
         self._drop_loading_tiles()
+        self._sync_bar_visible()
+        self._dashboard_bar.sync()
         view = self._report_view
         if view is not None and view._loading:
             view.end_loading()
@@ -5167,6 +5195,7 @@ class FlowDash(Viewer):
         surface, self._surface_before_loading = self._surface_before_loading, None
         if surface is not None and self.surface == "report":
             self.surface = surface
+        return True
 
     def _drop_loading_tiles(self):
         """Show the tiles of the dashboard the editor holds in place of those shown loading, if any."""
@@ -5370,7 +5399,7 @@ class FlowDash(Viewer):
             return
         presenting = self.fullscreen
         self._fullscreen.param.update(active=presenting, disabled=self.editable)
-        self._dashboard_bar.visible = self.toolbar and not presenting and not self.is_chat
+        self._sync_bar_visible()
 
     def _mark_rearranged(self, label: str = "Changed the tile layout", op: str = "layout"):
         if self.editable:
@@ -6006,7 +6035,7 @@ class FlowDash(Viewer):
         split = self.editable and self.mode == "split"
         showing_grid = split or self.mode == "dashboard" or not self.editable
         showing_canvas = split or not showing_grid
-        self._dashboard_bar.visible = self.toolbar and not self.fullscreen and not self.is_chat
+        self._sync_bar_visible()
         self._dashboard_bar.sync()
         # The sidecar is one panel in every tab that edits: Dataflow, Split and Layout.
         self._inspector.visible = showing_canvas or (interactive and showing_grid)
@@ -9851,9 +9880,9 @@ class FlowDash(Viewer):
         self._fill_heights.clear()
         self._content_heights.clear()
         # What `show_loading_view` shows is taken over by loading its asset only.
-        if self._loading_for != model.asset_id:
+        if self._loading_asset is None or self._loading_asset.asset_id != model.asset_id:
             self.drop_loading_view()
-        self._loading_for = None
+        self._loading_asset = self._loading_settings_shown = None
         self._surface_before_loading = None
         if self._report_view is not None:
             # The report it shows while loading, if any, is rebuilt from the model as loaded.

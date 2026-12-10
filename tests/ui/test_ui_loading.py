@@ -7,6 +7,7 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 import pytest
+from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
 from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore, register
@@ -32,7 +33,11 @@ CREATE_DELAY = 1.0
 # never shows that view's placeholder.
 RENDER = threading.Event()
 RENDER.set()
-RENDER_TIMEOUT = 30
+#: Under 6x CPU throttling the test may take long to see a placeholder, and a slow
+#: view must not render on this timeout before the test releases `RENDER`.
+RENDER_TIMEOUT = 120
+#: A CI runner with the CPU slowed 6x, shared with other test workers, takes a while to paint.
+THROTTLED_LOAD_TIMEOUT = 90000
 
 
 @pytest.fixture(autouse=True)
@@ -80,7 +85,46 @@ class SlowChart(Viewer):
         return SlowPane(pn.bind(lambda unit: f"slow chart in {unit}", self.param.unit))
 
 
-COMPONENTS = {"Test/picker": Picker, "Test/slow": SlowChart}
+#: How long after its chart a captioned chart's caption arrives.
+CAPTION_DELAY = 1000
+
+
+@register(
+    page=False,
+    component=True,
+    title="Captioned chart",
+    default_size={"width": 480, "height": 320},
+)
+class CaptionedChart(Viewer):
+    """A Vega chart sized by its tile, below a caption of a few lines that arrives after it is drawn."""
+
+    def __panel__(self):
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "data": {"values": [{"plant": p, "output": i + 1} for i, p in enumerate("ABCDEF")]},
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "output", "type": "quantitative"},
+                "y": {"field": "plant", "type": "nominal"},
+                "color": {"field": "plant", "type": "nominal", "legend": {"orient": "bottom"}},
+            },
+            "width": "container",
+            "height": "container",
+        }
+        caption = pmui.Typography("", variant="caption", margin=0)
+
+        def fill():
+            caption.object = " ".join(["Output in kW."] * 30)
+
+        pn.state.add_periodic_callback(fill, period=CAPTION_DELAY, count=1)
+        return pn.Column(
+            caption,
+            pn.pane.Vega(spec, sizing_mode="stretch_both", min_height=80),
+            sizing_mode="stretch_both",
+        )
+
+
+COMPONENTS = {"Test/picker": Picker, "Test/slow": SlowChart, "Test/captioned": CaptionedChart}
 
 
 def _store(report=False):
@@ -119,7 +163,7 @@ def _open(page, report=False):
 
 
 # Samples the page on every animation frame from before it loads: how many
-# placeholders show and where each tile or report block is, by its key.
+# placeholders show and where each tile or report block on screen is, by its key.
 RECORDER = """
 (() => {
   window.__fdFrames = [];
@@ -148,13 +192,15 @@ RECORDER = """
     if (document.body) {
       const boxes = {};
       deep(document, ".flowdash-tile, .fd-report-node").forEach((el, i) => {
-        const r = rect(el);
+        // The grid keeps a tile transparent at its own height until it lays the tile out.
+        const r = el.checkVisibility({opacityProperty: true}) && rect(el);
         if (r) { boxes[key(el, i)] = r; }
       });
       window.__fdFrames.push({
         page: shown(".__ASSET__"),
         views: shown(".__VIEW__"),
         rendered: deep(document, "*").some((el) => el.textContent === "slow chart in kW" && rect(el)),
+        bar: deep(document, ".fd-edit-button").map(rect).find(Boolean) || null,
         boxes,
       });
     }
@@ -171,17 +217,21 @@ for _name, _value in {
     RECORDER = RECORDER.replace(_name, _value)
 
 
-def _loads_in_place(page, container):
-    """Check the page shows its outputs loading in their places, then each view in its placeholder's."""
+def _loads_in_place(page, container, gapless=True, timeout=DASHBOARD_LOAD_TIMEOUT):
+    """Check the page shows its outputs loading in their places, then each view in its placeholder's.
+
+    With *gapless*, also that a placeholder or a view is on screen in every frame in between.
+    Returns the frames sampled and the first once the page was laid out.
+    """
     placeholders = page.locator(f"{container} .{VIEW_LOADING_CLASS}")
-    expect(placeholders.first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(placeholders.first).to_be_visible(timeout=timeout)
     expect(page.get_by_text("slow chart in kW")).to_have_count(0)
     # Once laid out, while the components are still created and the views not rendered.
-    page.wait_for_function("() => window.__fdSettled()", timeout=DASHBOARD_LOAD_TIMEOUT)
+    page.wait_for_function("() => window.__fdSettled()", timeout=timeout)
     settled = page.evaluate("() => window.__fdFrames.length")
     RENDER.set()
 
-    expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.get_by_text("slow chart in kW")).to_have_count(2, timeout=timeout)
     expect(placeholders).to_have_count(0)
     frames = page.evaluate("() => window.__fdFrames")
 
@@ -192,7 +242,7 @@ def _loads_in_place(page, container):
         i for i, frame in enumerate(frames) if frame["page"] or frame["views"] or frame["boxes"]
     )
     last = max(i for i, frame in enumerate(frames) if frame["views"])
-    assert all(
+    assert not gapless or all(
         frame["page"] or frame["views"] or frame["rendered"] for frame in frames[first : last + 1]
     )
 
@@ -206,6 +256,7 @@ def _loads_in_place(page, container):
             box,
             after[key],
         )
+    return frames, settled
 
 
 def test_a_dashboard_shows_its_tiles_loading_where_its_views_render(page):
@@ -219,3 +270,79 @@ def test_a_report_shows_its_blocks_loading_where_its_views_render(page):
     page.add_init_script(RECORDER)
     _open(page, report=True)
     _loads_in_place(page, ".flowdash-report")
+
+
+@pytest.mark.parametrize("report", [False, True], ids=["dashboard", "report"])
+def test_its_bar_is_on_screen_with_its_outputs_loading_on_a_slow_machine(page, report):
+    """With the CPU 6x slower, the dashboard bar shows from the first frame with tiles or blocks, and stays put once laid out."""
+    page.add_init_script(RECORDER)
+    cdp = page.context.new_cdp_session(page)
+    cdp.send("Emulation.setCPUThrottlingRate", {"rate": 6})
+    try:
+        _open(page, report=report)
+        # A throttled browser sharing the CPU with other test workers can paint a frame
+        # between a placeholder and its view, which the unthrottled tests check.
+        frames, settled = _loads_in_place(
+            page,
+            ".flowdash-report" if report else ".flowdash-tile",
+            gapless=False,
+            timeout=THROTTLED_LOAD_TIMEOUT,
+        )
+    finally:
+        cdp.send("Emulation.setCPUThrottlingRate", {"rate": 1})
+    first = next(i for i, frame in enumerate(frames) if frame["boxes"])
+    assert all(frame["bar"] for frame in frames[first:])
+    # Laid out with the page, its actions stay where they are once the dashboard has loaded.
+    assert len({tuple(frame["bar"]) for frame in frames[settled:]}) == 1
+
+
+# The box of each chart drawn in a tile and of the tile it is in.
+CHART_BOXES = """
+() => {
+  const deep = (root, selector, out = []) => {
+    out.push(...root.querySelectorAll(selector));
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot) { deep(el.shadowRoot, selector, out); }
+    }
+    return out;
+  };
+  const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; };
+  return deep(document, ".flowdash-tile").flatMap((tile) =>
+    deep(tile.shadowRoot || tile, ".vega-embed > svg, .vega-embed > canvas").map((chart) => [box(chart), box(tile)])
+  );
+}
+"""
+
+
+def test_a_chart_fits_its_tile_once_the_dashboard_has_loaded(page):
+    """A chart sized by its tile is drawn again once a caption arriving above it has shrunk its box.
+
+    Bokeh can miss the change of the chart's box: its column updates the boxes
+    of its children before their own resize observers run.
+    """
+    RENDER.set()
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Charts")
+    model.items = [
+        AssetItem(instance_id=f"chart{i}", component_id="Test/captioned", x=0, y=200 * i)
+        for i in range(2)
+    ]
+    store.save_asset(model)
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(COMPONENTS), store=store, notifications=False
+        )
+
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
+    expect(page.get_by_text("Output in kW.").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    def fits():
+        charts = page.evaluate(CHART_BOXES)
+        return len(charts) == 2 and all(
+            chart[2] <= tile[2] + 1 and chart[3] <= tile[3] + 1 for chart, tile in charts
+        )
+
+    wait_until(fits, page, timeout=10000)

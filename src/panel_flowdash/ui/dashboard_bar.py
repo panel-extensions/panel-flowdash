@@ -814,7 +814,7 @@ class DashboardBar(Viewer):
         return items
 
     def _offers_lineage(self) -> bool:
-        return self.lineage is not None and self.editor.dashboard is not None
+        return self.lineage is not None and self.editor.shown_asset is not None
 
     async def _on_info_click(self, _event) -> None:
         await self.toggle_info()
@@ -829,13 +829,13 @@ class DashboardBar(Viewer):
             self.info_popup.open = False
             return
         markup = ""
-        dashboard = self.editor.dashboard
+        dashboard = self.editor.shown_asset
         if self._offers_lineage():
             try:
                 markup = await asyncio.to_thread(self.lineage, dashboard) or ""
             except Exception:
                 logger.exception("Could not show the lineage of the dashboard")
-        if getattr(self.editor.dashboard, "asset_id", None) != getattr(
+        if getattr(self.editor.shown_asset, "asset_id", None) != getattr(
             dashboard, "asset_id", None
         ):
             return
@@ -925,7 +925,7 @@ class DashboardBar(Viewer):
             for mode, label, icon in _PHONE_MODES
             if mode != current
             and not (mode == "edit" and editor.read_only)
-            and not (mode == "view" and editor.is_report)
+            and not (mode == "view" and editor.shows_report)
         ]
         return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN]
 
@@ -1032,7 +1032,8 @@ class DashboardBar(Viewer):
         """Reflect the editor's mode, dashboard and save state in the bar."""
         editor = self.editor
         editing = editor.editable
-        dashboard = editor.dashboard
+        # While an asset loads in view mode, the one it shows loading.
+        dashboard = editor.shown_asset
         self._sync_queries(editing)
         self.title.object = (
             escape_markdown(dashboard.title) if dashboard is not None else "Untitled dashboard"
@@ -1130,7 +1131,7 @@ class DashboardBar(Viewer):
         return "", False
 
     def _update_view_meta(self):
-        settings = self.editor.settings
+        settings = self.editor.shown_settings
         period = settings.refresh_period
         text = f"Refreshed {self._refreshed_at}" if self._refreshed_at else ""
         if text and period:
