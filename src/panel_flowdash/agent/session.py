@@ -30,6 +30,7 @@ from panel_flowdash.value_text import error_text
 
 from .actions import palette_actions
 from .assistant import create_agent, create_explore_agent
+from .camera import DashboardCamera
 from .chrome import OVERLAY_BELOW, SessionChrome
 from .exploration import ExplorationOps
 from .handover import AddHandover
@@ -162,6 +163,8 @@ class AgentSession:
         if explore_agent_factory is not None and explore_agent is not None and explore_default:
             self._built["explore", explore_default] = explore_agent
         self.ops = LiveDashboardOps(app)
+        #: Lets the agent see the dashboard as the user's browser shows it; on the app's page.
+        self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
         self.edit_lock = AgentEditLock() if explore_agent is not None else None
         deps = FlowDashDeps(self.ops, edit_lock=self.edit_lock, on_edit_wait=self._on_drawer_wait)

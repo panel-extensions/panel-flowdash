@@ -409,6 +409,10 @@ class DashboardOps:
     #: before reporting a node's status and values, see :meth:`settled`.
     settle_timeout: float = CHECK_TIMEOUT
 
+    #: The :class:`~panel_flowdash.agent.camera.DashboardCamera` on the user's page,
+    #: which lets the agent see the dashboard; None without a page.
+    camera: t.Any = None
+
     #: Whether the edit tools publish the dashboard as a version after each edit.
     versioned: bool = True
 

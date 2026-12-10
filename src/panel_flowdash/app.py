@@ -1229,6 +1229,8 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
+        if self._agent_session is not None:
+            self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
             "title": self.title,
             "theme_config": _merged(
