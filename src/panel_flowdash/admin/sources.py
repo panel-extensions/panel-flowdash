@@ -23,7 +23,6 @@ import logging
 import types
 import typing as t
 import weakref
-from functools import partial
 
 import panel as pn
 import panel_material_ui as pmui
@@ -51,6 +50,7 @@ from panel_flowdash.sources import (
 )
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
+from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -233,8 +233,24 @@ class SourcesAdmin(Viewer):
         )
         self.refresh()
         if self._registry is not None:
-            pn.state.execute(self.reload)
+            self._execute(self.reload)
             self._follow_refreshes()
+
+    def _execute(self, method: t.Callable[..., t.Awaitable], *args: t.Any) -> None:
+        """Run async *method* with its changes to the page made under the document's lock.
+
+        Bokeh may handle a click in a locked callback on a worker thread, and a
+        task started from it with ``pn.state.execute`` alone runs on the loop
+        meanwhile. Before holoviz/panel#9282, a change the task made while the
+        worker still held the document could come back as if the browser had
+        sent it, so e.g. "Testing the connection…" stayed after the result.
+        """
+        doc = pn.state.curdoc
+
+        async def run():
+            await run_locked(doc, method(*args))
+
+        pn.state.execute(run)
 
     def _follow_refreshes(self) -> None:
         """Redraw the list when a source is refreshed elsewhere, on a schedule or by the data layer."""
@@ -464,9 +480,9 @@ class SourcesAdmin(Viewer):
 
     def _on_action(self, name: str, action: str) -> None:
         if action == "check":
-            pn.state.execute(partial(self.check, name))
+            self._execute(self.check, name)
         elif action == "refresh":
-            pn.state.execute(partial(self.refresh_now, name))
+            self._execute(self.refresh_now, name)
         elif action == "edit":
             self.open_dialog(name)
         elif action == "disconnect":
@@ -566,7 +582,7 @@ class SourcesAdmin(Viewer):
             margin=0,
             css_classes=["flowdash-sources-test"],
         )
-        self._test_button.on_click(lambda _event: pn.state.execute(self.test))
+        self._test_button.on_click(lambda _event: self._execute(self.test))
         cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
         cancel.on_click(lambda _event: self.close_dialog())
         self._save_button = pmui.Button(
@@ -576,7 +592,7 @@ class SourcesAdmin(Viewer):
             disabled=True,
             css_classes=["flowdash-sources-save"],
         )
-        self._save_button.on_click(lambda _event: pn.state.execute(self.save))
+        self._save_button.on_click(lambda _event: self._execute(self.save))
         self._dialog = pmui.Dialog(
             pn.Column(
                 self._kind,
@@ -745,7 +761,7 @@ class SourcesAdmin(Viewer):
         source = self._source(name) if name else None
         if name and source is None:
             self._show_problem(f"There is no source {name!r} any more.")
-            pn.state.execute(self.reload)
+            self._execute(self.reload)
             return
         if source is not None and source.locked:
             self._show_problem(_locked_reason(source))
@@ -871,9 +887,7 @@ class SourcesAdmin(Viewer):
             margin=0,
             css_classes=["flowdash-sources-remove"],
         )
-        self._remove_button.on_click(
-            lambda _event: pn.state.execute(partial(self.disconnect, self._removing))
-        )
+        self._remove_button.on_click(lambda _event: self._execute(self.disconnect, self._removing))
         self._remove_dialog = pmui.Dialog(
             pn.Column(
                 self._remove_text,

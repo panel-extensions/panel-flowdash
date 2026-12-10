@@ -5,8 +5,11 @@ from __future__ import annotations
 import datetime as dt
 import getpass
 import logging
+import time
 
 import pytest
+from panel.io import document as panel_document
+from panel.io.state import state
 from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, freshness
@@ -115,6 +118,40 @@ def test_admin_tests_connects_edits_and_disconnects_a_source(page, tmp_path, reg
     for action in ("tested", "connected", "updated", "disconnected"):
         assert f'"action": "{action}"' in audit
     assert PASSWORD not in audit
+
+
+def test_a_connection_result_shows_when_the_click_is_slow_to_flush(
+    page, tmp_path, registry, monkeypatch
+):
+    # Bokeh handles the click in a locked callback on a worker thread. Holding
+    # it between taking its held changes and releasing the hold lets the test
+    # task's own changes join that hold, as happens on a loaded CI machine.
+    take = getattr(panel_document, "_take_held_events", None)
+    if take is None:
+        pytest.skip("Panel no longer flushes held changes this way")
+
+    def slow_take(doc):
+        events = take(doc)
+        if not state._on_loop_thread:
+            time.sleep(0.3)
+        return events
+
+    monkeypatch.setattr(panel_document, "_take_held_events", slow_take)
+    _serve(page, tmp_path, registry)
+    page.locator(".flowdash-sources-connect").click()
+    dialog = page.locator(".flowdash-sources-dialog")
+    dialog.get_by_label("Name").fill("sales")
+    dialog.get_by_label("Host").fill("db.example.com")
+    result = dialog.locator(".flowdash-sources-result")
+
+    dialog.get_by_role("textbox", name="Password").fill("wrong-password")
+    page.locator(".flowdash-sources-test").click()
+    expect(result).to_have_text("The password is wrong.")
+
+    dialog.get_by_role("textbox", name="Password").fill(PASSWORD)
+    page.locator(".flowdash-sources-test").click()
+    expect(result).to_have_text("Connected to db.example.com. Found 2 tables: orders, customers.")
+    expect(page.locator(".flowdash-sources-save button")).to_be_enabled()
 
 
 def test_without_a_registry_there_is_no_sources_section(page, tmp_path):
