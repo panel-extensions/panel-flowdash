@@ -13,7 +13,7 @@ from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
-from panel_flowdash.widgets import DateRange, Select, Toggle
+from panel_flowdash.widgets import DateRange, MultiChoice, Select, Toggle
 
 from .util import serve_component, stable_box
 
@@ -192,3 +192,37 @@ def test_builtin_widgets_are_spaced_centred_and_uncut(page):
 
     field = row.locator(".MuiInputBase-input").nth(1)
     assert field.evaluate("(el) => el.scrollWidth <= el.clientWidth")
+
+
+def test_a_phone_gives_each_control_the_whole_row(page):
+    # Two controls never fit side by side on a phone, so each takes the row
+    # rather than a select's width and the row is no taller than it must be.
+    page.set_viewport_size({"width": 390, "height": 844})
+    store = MemoryAssetStore()
+    model = store.create_asset(resolve_identity().user, "Plant")
+    model.items = [
+        AssetItem(instance_id=f"{name.lower()}{i}", component_id=f"Sidebar/{name}")
+        for i, name in enumerate(("DateRange", "MultiChoice", "MultiChoice", "Select"))
+    ]
+    model.items.append(AssetItem(instance_id="note", component_id="Test/note"))
+    store.save_asset(model)
+    registry = {**BUILTINS, "Sidebar/MultiChoice": _in_sidebar(MultiChoice), "Test/note": note}
+
+    def factory():
+        return FlowDashApp(
+            registry=normalize_components(registry), store=store, notifications=False
+        )
+
+    serve_component(
+        page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{model.asset_id}"
+    )
+    row = page.locator(".fd-controls-bar")
+    outlines = row.locator(".MuiInputBase-root")
+    expect(outlines).to_have_count(4)
+    boxes = [stable_box(outlines.nth(i), page) for i in range(4)]
+    tile = stable_box(page.locator(".flowdash-tile").filter(visible=True).first, page)
+
+    for box in boxes:
+        assert abs(box["x"] - tile["x"]) <= 2
+        assert abs(box["width"] - tile["width"]) <= 2
+    assert page.evaluate("document.documentElement.scrollWidth") == 390
