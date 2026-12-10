@@ -46,6 +46,11 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
     "open_dashboard": "Open a dashboard",
     "validate_dashboard": "Check the dashboard",
     "preview_dashboard": "Preview the dashboard",
+    "view_dashboard": lambda args: (
+        f"Look at tile {args['node']}"
+        if args.get("node")
+        else f"Look at the {args.get('view') or 'dashboard'}"
+    ),
     "add_node": lambda a: f"Add {str(a.get('component', 'a component')).split('/')[-1]}",
     "remove_node": lambda a: f"Remove {a['name']}",
     "set_config": lambda a: (
