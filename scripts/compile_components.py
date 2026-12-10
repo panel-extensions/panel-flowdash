@@ -165,7 +165,7 @@ def compile_component(name: str) -> pathlib.Path:
         bundle = (build / f"{name}.bundle.js").read_text(encoding="utf-8")
     out = bundle_path(name)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8")
+    out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8", newline="\n")
     return out
 
 
