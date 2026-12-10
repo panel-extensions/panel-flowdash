@@ -551,6 +551,7 @@ class TestModels:
     async def test_an_edited_key_reaches_an_open_session_on_its_next_request(
         self, sections, tmp_path, monkeypatch
     ):
+        pytest.importorskip("pydantic_ai")
         from pydantic_ai.models.function import FunctionModel
 
         from panel_flowdash.agent.assistant import create_agent
