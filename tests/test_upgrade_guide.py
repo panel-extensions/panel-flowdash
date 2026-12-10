@@ -87,7 +87,7 @@ def test_a_section_belongs_to_the_release_it_names_or_sits_under(guide):
         "Upgrading: a topic",
     ]
     assert [s.title for s in releases["0.1.0rc10"].sections] == ["Upgrading to 0.1.0rc10"]
-    assert releases["0.1.0rc10"].anchor == "upgrading-to-010rc10"
+    assert releases["0.1.0rc10"].anchor is None
     assert releases["0.2.0"].anchor == "020-unreleased"
 
 
@@ -106,7 +106,42 @@ def test_links_point_at_the_same_places_from_the_guide(guide):
     assert "[Deprecations](../releases.md#deprecations)" in page
     assert "[Storage](../concepts/storage.md#backups)" in page
     assert "[the docs](https://example.com/a.md)" in page
-    assert "[Release notes](../releases.md#upgrading-to-010rc9)" in page
+    assert "[Release notes](../releases.md#020-unreleased)" in page
+    assert (
+        "[Release notes](https://github.com/panel-extensions/panel-flowdash/blob/v0.1.0rc9/"
+        "docs/releases.md)"
+    ) in page
+
+
+def test_the_intro_names_the_newest_release_s_upgrading_from_sections(guide):
+    page = guide.render(*guide._parse(NOTES))
+    intro = " ".join(page.split("## 0.2.0 (unreleased)", 1)[0].split())
+    assert (
+        '3. Coming from 0.1.0, the 0.2.0 section "Upgrading from 0.1.0" covers the whole way '
+        "in one list."
+    ) in intro
+    assert "[the 0.1.0 pre-releases](../releases.md#010-pre-releases) say it kept none" in intro
+    assert "4. Install the release you want." in intro
+
+
+def test_the_intro_leaves_out_steps_the_notes_give_nothing_for(guide):
+    notes = "## 0.1.0rc1\n\n### Upgrading to 0.1.0rc1\n\n- a\n"
+    intro = " ".join(guide.render(*guide._parse(notes)).split("## 0.1.0rc1", 1)[0].split())
+    assert "Coming from" not in intro
+    assert "unless the notes" not in intro
+    assert "3. Install the release you want." in intro
+
+
+def test_headings_and_links_in_fenced_blocks_are_kept_verbatim(guide):
+    notes = (
+        "## 0.2.0\n\n### Upgrading from 0.1.0\n\n```python\n# not a heading\n"
+        "x = [a](#b)\n```\n\n- after the block\n\n### Other\n\n- left out\n"
+    )
+    page = guide.render(guide.parse(notes))
+    section = page.split("### Upgrading from 0.1.0\n", 1)[1]
+    assert "```python\n# not a heading\nx = [a](#b)\n```" in section
+    assert "- after the block" in section
+    assert "left out" not in page
 
 
 def test_duplicate_headings_get_the_ids_markdown_gives_them(guide):
