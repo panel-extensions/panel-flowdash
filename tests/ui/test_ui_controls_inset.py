@@ -27,19 +27,22 @@ def chart(config):
 COMPONENTS = {"Test/chart": chart}
 
 
-def _serve(page, width, nav_variant="rail", sidebar=False):
+def _serve(page, width, nav_variant="rail", sidebar=False, top=None):
     page.set_viewport_size({"width": width, "height": 900})
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Atlas")
+    if top is None:
+        top = [
+            AssetItem(instance_id="kpi", component_id="Widgets/KPI", config={"label": "Cells"}),
+            AssetItem(instance_id="sel", component_id="Widgets/Select"),
+        ]
     model.items = [
-        AssetItem(instance_id="kpi", component_id="Widgets/KPI", config={"label": "Cells"}),
-        AssetItem(instance_id="sel", component_id="Widgets/Select"),
+        *top,
         AssetItem(instance_id="c1", component_id="Test/chart"),
         AssetItem(instance_id="c2", component_id="Test/chart"),
     ]
     model.tile_layout = [
-        {"instance_id": "kpi", "area": "top"},
-        {"instance_id": "sel", "area": "top"},
+        *({"instance_id": item.instance_id, "area": "top"} for item in top),
         {"instance_id": "c1", "width": 50, "height": 300},
         {"instance_id": "c2", "width": 50, "height": 300},
     ]
@@ -75,7 +78,8 @@ def _assert_inset(page):
     if outline["y"] > kpi["y"] + kpi["height"]:
         # A narrow row wraps the select onto a line of its own.
         assert abs(outline["x"] - first["x"]) <= 1
-    # An item ending a line of the row ends where the tiles do.
+    # The row's content, less a widget's side margin, ends where the tiles do,
+    # so an item filling a line of it would too.
     assert abs(row["x"] + row["width"] - ITEM_MARGIN - (last["x"] + last["width"])) <= 1
     # The items start a gutter below the top of the row, as the tiles below the grid's top.
     assert abs((kpi["y"] - row["y"]) - (first["y"] - grid["y"])) <= 1
@@ -93,8 +97,36 @@ def test_controls_row_shares_the_tiles_edges_beside_the_sidebar_and_in_edit_mode
     expect(page.locator(".fd-controls-panel")).to_be_visible()
     _assert_inset(page)
 
+    _arrange(page)
+    _assert_inset(page)
+
+
+def _arrange(page):
     page.get_by_role("button", name="Edit", exact=True).click()
     page.get_by_role("button", name="Done", exact=True).filter(visible=True).wait_for()
     page.get_by_role("button", name="Layout", exact=True).click()
     expect(page.locator(".fd-control-handle").first).to_be_visible()
-    _assert_inset(page)
+
+
+# The element a pointer at (x, y) reaches, through the shadow roots on the way.
+_DEEP_ELEMENT_AT = """([x, y]) => {
+  let el = document.elementFromPoint(x, y);
+  while (el && el.shadowRoot) {
+    const inner = el.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === el) break;
+    el = inner;
+  }
+  return el ? el.className : null;
+}"""
+
+
+def test_the_drag_handle_of_a_slider_first_in_the_row_is_clear_of_the_nav_rail(page):
+    # A slider brings 20 px of margin, which its wrapper takes back with a negative one.
+    _serve(page, 1440, top=[AssetItem(instance_id="s", component_id="Widgets/Slider")])
+    _arrange(page)
+    handle = stable_box(page.locator(".fd-control-handle"), page)
+    track = stable_box(page.locator(".fd-controls-bar .MuiSlider-root"), page)
+
+    assert handle["x"] + handle["width"] <= track["x"]
+    centre = [handle["x"] + handle["width"] / 2, handle["y"] + handle["height"] / 2]
+    assert "fd-control-handle" in page.evaluate(_DEEP_ELEMENT_AT, centre)

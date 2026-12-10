@@ -159,7 +159,7 @@ def test_a_viewer_of_a_split_workspace_gets_a_sidebar_added_after_the_grid():
 
 def test_items_in_the_top_bar_keep_a_widgets_side_margin_from_their_view_or_wrapper():
     editor = FlowDash(notifications=False)
-    ids = ("kpi", "select", "heading")
+    ids = ("kpi", "select", "heading", "slider")
     editor.load_model(
         AssetModel(
             asset_id="d1",
@@ -169,18 +169,28 @@ def test_items_in_the_top_bar_keep_a_widgets_side_margin_from_their_view_or_wrap
                 AssetItem(instance_id="kpi", component_id="Widgets/KPI"),
                 AssetItem(instance_id="select", component_id="Widgets/Select"),
                 AssetItem(instance_id="heading", component_id="Text/Heading"),
+                AssetItem(instance_id="slider", component_id="Widgets/Slider"),
             ],
             tile_layout=[{"instance_id": iid, "area": "top"} for iid in ids],
         )
     )
     editor.mode = "dashboard"
     wrappers = editor._view_controls._wrappers
-    kpi, select, heading = (wrappers[iid] for iid in ids)
+    kpi, select, heading, slider = (wrappers[iid] for iid in ids)
     # A KPI has no margin of its own, so its wrapper keeps the select's 10 px
-    # beside it and narrows by as much; a heading's 12 px reach 2 px past it.
+    # beside it and narrows by as much. A heading's 12 px margin is 2 px more,
+    # so its wrapper pulls it back by 2, and a slider's 20 px by 10.
     assert (kpi.margin, kpi.width) == ((0, 10, 0, 10), 220)
     assert (select.margin, select.width) == ((0, 0, 0, 0), 240)
     assert (heading.margin, heading.width) == ((0, -2, 0, -2), 244)
+    assert (slider.margin, slider.width) == ((0, -10, 0, -10), 260)
+    # The drag handle moves with the wrapper's margin, so it stays as far before every item's content.
+    assert [w[0].styles for w in (kpi, select, slider)] == [
+        {"left": "-16px"},
+        {"left": "-6px"},
+        {"left": "4px"},
+    ]
 
     move_to_area(editor, "kpi", SIDEBAR)
     assert wrappers["kpi"].margin == 0
+    assert wrappers["kpi"][0].styles == {}

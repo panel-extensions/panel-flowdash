@@ -152,10 +152,11 @@ _ON_LINE = """
 _ROW_GAP = "6px 0px"
 
 # Panel's side margin of a widget, which every item in the row keeps: from its
-# view, or from its wrapper where the view has less (a KPI or text has none).
-# The row is then inset by the rest of the grid's gutter, so an input's outline
-# or a KPI's label starts and ends where the tiles below do.
-_ITEM_MARGIN = 10
+# view, or from its wrapper, which makes up what the view lacks (a KPI or text
+# has none) and takes back what it brings beyond it (a slider's 20 px) with a
+# negative margin. The row is then inset by the rest of the grid's gutter, so an
+# input's outline or a KPI's label starts and ends where the tiles below do.
+_ITEM_MARGIN = pn.widgets.Widget.param.margin.default[1]
 _ROW_INSET = TILE_GUTTER - _ITEM_MARGIN
 
 # The items start a gutter below the top, as the tiles start a gutter below the row.
@@ -167,6 +168,9 @@ _ROW_TOP_CSS = f"""
 """
 
 POSITIONS = ("top", "left")
+
+# The margin of the notes above a control, clear of the floating label Material UI fits into the input's top margin.
+_NOTE_MARGIN = m(b=2, l=4)
 
 
 #: The height and the spacing steps of the top and bottom margins of the placeholder of a KPI and of a control, by kind.
@@ -223,6 +227,7 @@ def _side_margins(view) -> tuple[int, int]:
 
     A layout holding one object without margins of its own, such as the
     column a control's view is often wrapped in, draws it inside its child's.
+    One holding several is taken as it is, without margins if it has none.
     """
     while True:
         sides = _sides(view)
@@ -256,15 +261,20 @@ def compact_inputs(view):
                 break
 
 
-_HANDLE_CSS = """
-:host {
+# Where a control's drag handle sits from the left of its wrapper. In the row
+# it moves by as much as the wrapper's margin, so every item has it the same
+# distance before its content, clear of the nav rail.
+_HANDLE_LEFT = -6
+
+_HANDLE_CSS = f"""
+:host {{
   position: absolute;
-  left: -6px;
+  left: {_HANDLE_LEFT}px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
-}
-.fd-control-handle {
+}}
+.fd-control-handle {{
   font-family: "Material Icons";
   font-size: 1rem;
   line-height: 24px;
@@ -276,10 +286,10 @@ _HANDLE_CSS = """
   opacity: 0.6;
   user-select: none;
   touch-action: none;
-}
-.fd-control-handle:hover {
+}}
+.fd-control-handle:hover {{
   opacity: 1;
-}
+}}
 """
 
 
@@ -572,8 +582,9 @@ class ControlsBar(Viewer):
             compact_inputs(view)
             self._key_count += 1
             key = self.keys[instance_id] = f"{self._uid}-{self._key_count}"
-            # Clear of the floating label, which Material UI fits into the input's top margin.
-            note = pn.Row(margin=m(b=2, l=4), visible=False, css_classes=["fd-control-provenance"])
+            note = pn.Row(
+                margin=_NOTE_MARGIN, visible=False, css_classes=["fd-control-provenance"]
+            )
             self._provenance[instance_id] = ((None, None), note)
             wrapper = pn.Column(
                 self._handle(key),
@@ -663,6 +674,7 @@ class ControlsBar(Viewer):
             left, right = _ITEM_MARGIN - own_left, _ITEM_MARGIN - own_right
             # The notes above an item start where its content does.
             wrapper[1].margin = (0, 0, space(2), own_left)
+            wrapper[0].styles = {"left": f"{_HANDLE_LEFT - left}px"}
             wrapper.param.update(
                 width=_row_width(wrapper[-1]) - left - right,
                 margin=(0, right, 0, left),
@@ -670,7 +682,8 @@ class ControlsBar(Viewer):
                 stylesheets=_on_line(wrapper.stylesheets, True),
             )
         for wrapper in side:
-            wrapper[1].margin = m(b=2, l=4)
+            wrapper[1].margin = _NOTE_MARGIN
+            wrapper[0].styles = {}
             wrapper.param.update(
                 width=None,
                 margin=0,
