@@ -9,15 +9,12 @@ on the card, the trace and a notice's buttons.
 
 from __future__ import annotations
 
-import pathlib
 import typing as t
 from collections.abc import Callable
 
 import param
 
-from .compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
+from .compiled import DIST_PATH, CompiledComponent
 
 
 class StepList(CompiledComponent):
@@ -67,7 +64,7 @@ class StepList(CompiledComponent):
 
     show_steps = param.Boolean(default=True, doc="Whether to show the block, or only the notices.")
 
-    _bundle = _HERE / "StepList.bundle.js"
+    _bundle = DIST_PATH / "StepList.bundle.js"
 
     _esm = "step_list.jsx"
 

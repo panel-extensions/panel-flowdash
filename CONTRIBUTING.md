@@ -3,6 +3,20 @@
 Contributions are welcome! Please fork the repository, create a feature
 branch, and open a pull request.
 
+## Component bundles
+
+The compiled components' bundles (`src/panel_flowdash/dist/`) are
+not in git: installing or building the package compiles them with esbuild
+(`hatch_build.py`). After editing a component's `.jsx` source, recompile the
+bundles whose source changed with:
+
+```bash
+pixi run compile
+```
+
+The `test` and `test-ui` tasks run it first, and the tests stop at once when
+a bundle is missing.
+
 ## Release notes
 
 `docs/releases.md` holds the release notes, newest release first. They are

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import pathlib
 import typing as t
 
 import panel as pn
@@ -15,7 +14,7 @@ from panel_flowdash.ui.tokens import SPACE
 from panel_flowdash.ui.waiting import WaitingPlaceholder
 from panel_flowdash.ui.warning_note import WarningNote
 
-from .compiled import CompiledComponent
+from .compiled import DIST_PATH, CompiledComponent
 
 if t.TYPE_CHECKING:
     from collections.abc import Callable
@@ -211,8 +210,6 @@ _STALE = {"draft": "Not run", "running": "Running…"}
 _PAD = SPACE[4]
 _HEADER_MARGIN = [_PAD, _PAD, SPACE[2], _PAD]
 
-_HERE = pathlib.Path(__file__).parent
-
 
 def resolve_framed(tile: bool | None, component: bool | None, dashboard: bool) -> bool:
     """Return whether a tile is framed: its own option, else its component's hint, else the dashboard's."""
@@ -344,7 +341,7 @@ class Tile(CompiledComponent):
 
     expanded = param.Boolean(default=False, doc="Whether the view is shown in the dialog.")
 
-    _bundle = _HERE / "Tile.bundle.js"
+    _bundle = DIST_PATH / "Tile.bundle.js"
 
     _esm = "tile.jsx"
 

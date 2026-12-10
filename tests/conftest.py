@@ -55,6 +55,18 @@ FLAKY_UI_TESTS = {
 }
 
 
+def pytest_sessionstart(session):
+    """Stop at once when the component bundles were never compiled, which git doesn't hold."""
+    from ._components import compiler
+
+    if missing := compiler.missing():
+        pytest.exit(
+            f"The component bundles are missing ({', '.join(missing)}). "
+            "Run `pixi run compile` (or `python scripts/compile_components.py`).",
+            returncode=pytest.ExitCode.USAGE_ERROR,
+        )
+
+
 def pytest_addoption(parser):
     """Add extra command line options."""
     for marker, info in optional_markers.items():

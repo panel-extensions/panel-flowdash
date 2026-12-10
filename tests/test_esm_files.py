@@ -1,37 +1,18 @@
-import importlib
 import inspect
 import pathlib
-import pkgutil
 
 import pytest
 from panel.custom import ReactiveESM
 
-import panel_flowdash
-
-
-def _import_all():
-    for info in pkgutil.walk_packages(panel_flowdash.__path__, "panel_flowdash."):
-        if info.name.endswith(".__main__"):
-            continue
-        try:
-            importlib.import_module(info.name)
-        except ModuleNotFoundError as e:
-            if e.name.split(".")[0] == "panel_flowdash":
-                raise
-
-
-def _subclasses(cls):
-    for sub in cls.__subclasses__():
-        yield sub
-        yield from _subclasses(sub)
+from ._components import import_all, subclasses
 
 
 def _file_esm_components():
-    _import_all()
+    import_all()
     return sorted(
         {
             cls
-            for cls in _subclasses(ReactiveESM)
+            for cls in subclasses(ReactiveESM)
             if cls.__module__.startswith("panel_flowdash.")
             and isinstance(cls.__dict__.get("_esm"), str)
             and cls.__dict__["_esm"].endswith(".js")
