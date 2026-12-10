@@ -11,6 +11,7 @@ import param
 from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.ui.dashboard_bar import PhoneQuery
 from panel_flowdash.ui.tokens import (
     BREAKPOINTS,
@@ -150,7 +151,26 @@ _ON_LINE = """
 # row; the rows a narrow window wraps it into get as much room between them.
 _ROW_GAP = "6px 0px"
 
+# Panel's side margin of a widget, which every item in the row keeps: from its
+# view, or from its wrapper, which makes up what the view lacks (a KPI or text
+# has none) and takes back what it brings beyond it (a slider's 20 px) with a
+# negative margin. The row is then inset by the rest of the grid's gutter, so an
+# input's outline or a KPI's label starts and ends where the tiles below do.
+_ITEM_MARGIN = pn.widgets.Widget.param.margin.default[1]
+_ROW_INSET = TILE_GUTTER - _ITEM_MARGIN
+
+# The items start a gutter below the top, as the tiles start a gutter below the row.
+# Padding rather than margin, so the sticky row's background covers it.
+_ROW_TOP_CSS = f"""
+:host {{
+  padding-top: {TILE_GUTTER}px;
+}}
+"""
+
 POSITIONS = ("top", "left")
+
+# The margin of the notes above a control, clear of the floating label Material UI fits into the input's top margin.
+_NOTE_MARGIN = m(b=2, l=4)
 
 
 #: The height and the spacing steps of the top and bottom margins of the placeholder of a KPI and of a control, by kind.
@@ -165,15 +185,16 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skele
     sidebar's.
     """
     height, top, bottom = _LOADING_SIZES.get(kind, _LOADING_SIZES[None])
-    # The wrapper of a control in the row is its width, the widget's own margins included.
-    width = _CONTROL_WIDTH - 2 * space(4) if in_row else None
+    # The wrapper of a control in the row is its width, the item's side margins included.
+    side = _ITEM_MARGIN if in_row else space(4)
+    width = _CONTROL_WIDTH - 2 * side if in_row else None
     return pmui.Skeleton(
         pn.Spacer(height=height),
         variant="rounded",
         animation="wave",
         height=height,
         width=width,
-        margin=m(t=top, b=bottom, x=4),
+        margin=(space(top), side, space(bottom), side),
         sizing_mode="fixed" if width else "stretch_width",
     )
 
@@ -188,14 +209,31 @@ def _row_width(view) -> int:
     minimum = view.min_width if isinstance(view, pn.widgets.WidgetBase) else None
     if not minimum:
         return _CONTROL_WIDTH
+    return max(_CONTROL_WIDTH, minimum + sum(_sides(view)))
+
+
+def _sides(view) -> tuple[int, int]:
+    """Return the left and right margin of *view*, in px."""
     margin = getattr(view, "margin", 0) or 0
     if isinstance(margin, int):
-        sides = 2 * margin
-    elif len(margin) == 2:
-        sides = 2 * margin[1]
-    else:
-        sides = margin[1] + margin[3]
-    return max(_CONTROL_WIDTH, minimum + sides)
+        return margin, margin
+    if len(margin) == 2:
+        return margin[1], margin[1]
+    return margin[3], margin[1]
+
+
+def _side_margins(view) -> tuple[int, int]:
+    """Return the left and right margin *view* draws its content inside, in px.
+
+    A layout holding one object without margins of its own, such as the
+    column a control's view is often wrapped in, draws it inside its child's.
+    One holding several is taken as it is, without margins if it has none.
+    """
+    while True:
+        sides = _sides(view)
+        if any(sides) or not isinstance(view, pn.layout.ListPanel) or len(view) != 1:
+            return sides
+        view = view[0]
 
 
 def _on_line(stylesheets: list, on: bool) -> list:
@@ -223,15 +261,20 @@ def compact_inputs(view):
                 break
 
 
-_HANDLE_CSS = """
-:host {
+# Where a control's drag handle sits from the left of its wrapper. In the row
+# it moves by as much as the wrapper's margin, so every item has it the same
+# distance before its content, clear of the nav rail.
+_HANDLE_LEFT = -6
+
+_HANDLE_CSS = f"""
+:host {{
   position: absolute;
-  left: -6px;
+  left: {_HANDLE_LEFT}px;
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
-}
-.fd-control-handle {
+}}
+.fd-control-handle {{
   font-family: "Material Icons";
   font-size: 1rem;
   line-height: 24px;
@@ -243,10 +286,10 @@ _HANDLE_CSS = """
   opacity: 0.6;
   user-select: none;
   touch-action: none;
-}
-.fd-control-handle:hover {
+}}
+.fd-control-handle:hover {{
   opacity: 1;
-}
+}}
 """
 
 
@@ -384,14 +427,12 @@ class ControlsBar(Viewer):
             align_items=_ROW_ALIGN,
             flex_wrap="wrap",
             gap=_ROW_GAP,
-            # Widgets keep a 10px side margin of their own, so the outlines
-            # start where the tiles do, and Material UI reserves the rest of
-            # the floating label's room above their top margin.
-            margin=(0, 16, 0, 0),
+            # Material UI reserves the floating label's room above the widgets' top margin.
+            margin=(0, _ROW_INSET, 0, _ROW_INSET),
             sizing_mode="stretch_width",
             visible=False,
             css_classes=["fd-controls-bar", f"fd-area-top-{self._uid}"],
-            stylesheets=[_STICKY_CSS],
+            stylesheets=[_ROW_TOP_CSS, _STICKY_CSS],
         )
         self._hide = pmui.IconButton(
             icon="chevron_left",
@@ -541,8 +582,9 @@ class ControlsBar(Viewer):
             compact_inputs(view)
             self._key_count += 1
             key = self.keys[instance_id] = f"{self._uid}-{self._key_count}"
-            # Clear of the floating label, which Material UI fits into the input's top margin.
-            note = pn.Row(margin=m(b=2, l=4), visible=False, css_classes=["fd-control-provenance"])
+            note = pn.Row(
+                margin=_NOTE_MARGIN, visible=False, css_classes=["fd-control-provenance"]
+            )
             self._provenance[instance_id] = ((None, None), note)
             wrapper = pn.Column(
                 self._handle(key),
@@ -628,14 +670,23 @@ class ControlsBar(Viewer):
         )
         for wrapper in top:
             # In the row a control takes about a select's width, or more where it needs it.
+            own_left, own_right = _side_margins(wrapper[-1])
+            left, right = _ITEM_MARGIN - own_left, _ITEM_MARGIN - own_right
+            # The notes above an item start where its content does.
+            wrapper[1].margin = (0, 0, space(2), own_left)
+            wrapper[0].styles = {"left": f"{_HANDLE_LEFT - left}px"}
             wrapper.param.update(
-                width=_row_width(wrapper[-1]),
+                width=_row_width(wrapper[-1]) - left - right,
+                margin=(0, right, 0, left),
                 sizing_mode="fixed",
                 stylesheets=_on_line(wrapper.stylesheets, True),
             )
         for wrapper in side:
+            wrapper[1].margin = _NOTE_MARGIN
+            wrapper[0].styles = {}
             wrapper.param.update(
                 width=None,
+                margin=0,
                 sizing_mode="stretch_width",
                 stylesheets=_on_line(wrapper.stylesheets, False),
             )
