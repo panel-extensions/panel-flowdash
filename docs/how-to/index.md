@@ -65,6 +65,8 @@ For the [admin path](../paths/admin.md). Background:
   sessions, shared state and load testing
 - [Promote a Project from Dev to Prod](promote-a-project.md): exporting a
   project to one archive and importing it into another environment
+- [Upgrade panel-flowdash](upgrade.md): what each release asks of an
+  upgrade, and how to skip several pre-releases at once
 - [See What Uses a Source, Table or Asset](lineage.md): the Used by
   column, an asset's info button and the confirmations before deleting
 - [Review Feedback on Answers](answer-feedback.md): rating answers in a

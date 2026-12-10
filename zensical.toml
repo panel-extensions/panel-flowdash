@@ -57,6 +57,7 @@ nav = [
       {"Let Admins Connect Data Sources" = "how-to/connect-sources.md"},
       {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},
       {"Promote a Project from Dev to Prod" = "how-to/promote-a-project.md"},
+      {"Upgrade panel-flowdash" = "how-to/upgrade.md"},
       {"See What Uses a Source, Table or Asset" = "how-to/lineage.md"},
       {"Review Feedback on Answers" = "how-to/answer-feedback.md"},
       {"Schedule Reports and Alerts" = "how-to/schedule-reports.md"}

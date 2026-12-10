@@ -140,4 +140,4 @@ pytest tests
 
 ## Contributing
 
-Contributions are welcome! Please fork the repository, create a feature branch, and open a pull request.
+Contributions are welcome! Please fork the repository, create a feature branch, and open a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md), which also says how to write release notes.
