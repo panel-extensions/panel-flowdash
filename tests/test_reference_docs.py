@@ -84,6 +84,9 @@ def test_section_schemas_list_the_keys_their_loaders_accept():
     assert set(models["properties"]["settings"]["properties"]) == set(ai.MODEL_SETTINGS)
 
     assert _properties(permissions.SCHEMA) == set(permissions.KEYS)
+    assert _properties(permissions.SCHEMA, "properties", "entra_graph") == set(
+        permissions._ENTRA_GRAPH_KEYS
+    )
     assert _properties(database.SCHEMA) == set(database._KEYS)
     rules = permissions.SCHEMA["properties"]["approval_rules"]["items"]
     assert set(rules["properties"]) == set(permissions._RULE_KEYS)

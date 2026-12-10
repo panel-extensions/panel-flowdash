@@ -21,13 +21,23 @@ future) components, so the semantics only ever live in one place.
 from __future__ import annotations
 
 import getpass
+import hashlib
+import json
 import logging
-from collections.abc import Callable, Iterable
+import re
+import threading
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode
+from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import quote, urlencode, urlsplit
 
 import panel as pn
+
+from panel_flowdash.secret_store import SecretError, is_secret, resolve_secret
+from panel_flowdash.value_text import redact_secrets
 
 if TYPE_CHECKING:
     from panel_flowdash.registry import RegistryEntry
@@ -39,6 +49,23 @@ ANONYMOUS_USER = "anonymous"
 # Claim keys commonly used by IdPs to carry group/role membership. Projects can
 # extend or replace this via ``AuthConfig.group_claims``.
 DEFAULT_GROUP_CLAIMS: tuple[str, ...] = ("groups", "roles")
+
+# How IdP group values absent from ``AuthConfig.group_map`` are handled.
+UNMAPPED_GROUPS_MODES: tuple[str, ...] = ("pass", "drop")
+
+# Defaults and safety bounds for Microsoft Graph overage lookups.
+DEFAULT_GRAPH_TIMEOUT = 5.0
+DEFAULT_GRAPH_CACHE_TTL = 3600.0
+_MAX_GRAPH_PAGES = 20
+_MAX_GRAPH_RESPONSE_BYTES = 10 * 1024 * 1024
+_MAX_GROUP_CACHE_ENTRIES = 4096
+_ENTRA_TOKEN_HOST = "login.microsoftonline.com"
+_ENTRA_GRAPH_HOST = "graph.microsoft.com"
+_SAFE_TENANT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+_GRAPH_CACHE_LOCK = threading.Lock()
+_GRAPH_TOKEN_CACHE: dict[tuple[str, str, str], tuple[float, str]] = {}
+_GRAPH_GROUP_CACHE: dict[tuple[str, str, str, tuple[Any, ...]], tuple[float, frozenset[str]]] = {}
 
 
 def _names(value: Any, label: str) -> frozenset[str]:
@@ -179,13 +206,118 @@ class Identity:
         return bool(self.user_names & frozenset(users))
 
 
+def _normalize_group_map(value: Any) -> dict[str, frozenset[str]]:
+    """Validate and normalize a mapping from IdP group values to FlowDash group names."""
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise TypeError("group_map must map IdP group values to FlowDash group names.")
+    normalized: dict[str, frozenset[str]] = {}
+    for raw_key, target in value.items():
+        if not isinstance(raw_key, str) or not raw_key.strip():
+            raise TypeError(f"group_map keys must be non-empty strings, got {raw_key!r}.")
+        normalized[raw_key] = _names(target, f"group_map[{raw_key!r}]")
+    return normalized
+
+
+@dataclass(frozen=True)
+class EntraGraphConfig:
+    """Microsoft Graph credentials for resolving Microsoft Entra ID group overage.
+
+    When a user belongs to more than 200 Entra ID groups, the OIDC ID token
+    omits the ``groups`` claim and sends ``_claim_names`` or ``hasgroups: true``
+    instead. With this config set, FlowDash exchanges the app credentials for a
+    Microsoft Graph token and fetches the user's transitive group object IDs
+    once per login (cached in memory for ``cache_ttl`` seconds).
+
+    ``client_secret`` may be a plain string (in Python code) or a
+    ``${VARIABLE}`` / Fernet-encrypted secret from ``panel_flowdash.secret_store``.
+    """
+
+    tenant_id: str
+    client_id: str
+    client_secret: Any = field(repr=False)
+    timeout: float = DEFAULT_GRAPH_TIMEOUT
+    cache_ttl: float = DEFAULT_GRAPH_CACHE_TTL
+
+    def __post_init__(self) -> None:
+        """Validate credentials and timing bounds."""
+        if (
+            not isinstance(self.tenant_id, str)
+            or not self.tenant_id.strip()
+            or not _SAFE_TENANT_RE.fullmatch(self.tenant_id.strip())
+        ):
+            raise ValueError(
+                "entra_graph.tenant_id must be a Microsoft Entra tenant ID or domain."
+            )
+        if not isinstance(self.client_id, str) or not self.client_id.strip():
+            raise ValueError("entra_graph.client_id must be a non-empty string.")
+        if not (
+            (isinstance(self.client_secret, str) and self.client_secret.strip())
+            or is_secret(self.client_secret)
+        ):
+            raise ValueError(
+                "entra_graph.client_secret must be a non-empty secret string, "
+                "${VARIABLE} reference, or encrypted secret."
+            )
+        if (
+            isinstance(self.timeout, bool)
+            or not isinstance(self.timeout, (int, float))
+            or self.timeout <= 0
+        ):
+            raise ValueError("entra_graph.timeout must be a positive number of seconds.")
+        if (
+            isinstance(self.cache_ttl, bool)
+            or not isinstance(self.cache_ttl, (int, float))
+            or self.cache_ttl < 0
+        ):
+            raise ValueError("entra_graph.cache_ttl must be a non-negative number of seconds.")
+        object.__setattr__(self, "tenant_id", self.tenant_id.strip())
+        object.__setattr__(self, "client_id", self.client_id.strip())
+        object.__setattr__(self, "timeout", float(self.timeout))
+        object.__setattr__(self, "cache_ttl", float(self.cache_ttl))
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any]) -> EntraGraphConfig:
+        """Build an :class:`EntraGraphConfig` from a mapping (e.g. YAML or ``__init__.py``)."""
+        if not isinstance(data, Mapping):
+            raise TypeError(
+                "entra_graph must be a mapping with tenant_id, client_id, client_secret."
+            )
+        allowed = {"tenant_id", "client_id", "client_secret", "timeout", "cache_ttl"}
+        unknown = sorted(set(data) - allowed)
+        if unknown:
+            raise ValueError(
+                f"Unknown entra_graph setting(s): {', '.join(unknown)}; "
+                f"known: {', '.join(sorted(allowed))}."
+            )
+        missing = [k for k in ("tenant_id", "client_id", "client_secret") if k not in data]
+        if missing:
+            raise ValueError(f"entra_graph is missing required setting(s): {', '.join(missing)}.")
+        return cls(
+            tenant_id=data["tenant_id"],
+            client_id=data["client_id"],
+            client_secret=data["client_secret"],
+            timeout=data.get("timeout", DEFAULT_GRAPH_TIMEOUT),
+            cache_ttl=data.get("cache_ttl", DEFAULT_GRAPH_CACHE_TTL),
+        )
+
+
+def clear_entra_graph_cache() -> None:
+    """Clear the in-memory Microsoft Graph token and overage group caches."""
+    with _GRAPH_CACHE_LOCK:
+        _GRAPH_TOKEN_CACHE.clear()
+        _GRAPH_GROUP_CACHE.clear()
+
+
 @dataclass(frozen=True)
 class AuthConfig:
     """Project-level authorization configuration.
 
-    Loaded from the project's ``__init__.py`` by the serve command. All fields
-    are optional; the defaults reproduce the pre-auth behavior (allow by
-    default, groups read from the standard claim keys, no admin groups).
+    Loaded from the project's ``__init__.py`` by the serve command and layered
+    with the project file's ``permissions`` section. All fields are optional;
+    the defaults reproduce the pre-auth behavior (allow by default, groups read
+    from the standard claim keys, unmapped groups passed through, no admin groups).
     """
 
     group_claims: tuple[str, ...] = DEFAULT_GROUP_CLAIMS
@@ -193,14 +325,46 @@ class AuthConfig:
     resolve_groups: Callable[[Identity], Iterable[str]] | None = None
     admin_groups: frozenset[str] = field(default_factory=frozenset)
     default_allow: bool = True
+    group_map: dict[str, frozenset[str]] = field(default_factory=dict)
+    unmapped_groups: Literal["pass", "drop"] = "pass"
+    entra_graph: EntraGraphConfig | None = None
+    group_header: str | None = None
+
+    def __post_init__(self) -> None:
+        """Normalize group mapping, overage config and proxy header settings."""
+        object.__setattr__(self, "group_map", _normalize_group_map(self.group_map))
+        if self.unmapped_groups not in UNMAPPED_GROUPS_MODES:
+            raise ValueError(
+                f"unmapped_groups must be one of {UNMAPPED_GROUPS_MODES!r}, "
+                f"got {self.unmapped_groups!r}."
+            )
+        if isinstance(self.entra_graph, Mapping):
+            object.__setattr__(
+                self, "entra_graph", EntraGraphConfig.from_mapping(self.entra_graph)
+            )
+        elif self.entra_graph is not None and not isinstance(self.entra_graph, EntraGraphConfig):
+            raise TypeError(
+                f"entra_graph must be an EntraGraphConfig or mapping, "
+                f"got {type(self.entra_graph).__name__}."
+            )
+        if self.group_header is not None:
+            if not isinstance(self.group_header, str):
+                raise TypeError(
+                    f"group_header must be a header name string, "
+                    f"got {type(self.group_header).__name__}."
+                )
+            stripped = self.group_header.strip()
+            object.__setattr__(self, "group_header", stripped or None)
 
     @classmethod
     def from_module(cls, module: Any) -> AuthConfig:
         """Build an :class:`AuthConfig` from names on a project ``__init__``.
 
         Reads ``group_claims``, ``user_groups``, ``resolve_groups``,
-        ``admin_groups`` and ``default_allow`` if present, falling back to the
-        defaults otherwise. Missing module or names yield a default config.
+        ``admin_groups``, ``default_allow``, ``group_map``,
+        ``unmapped_groups``, ``entra_graph`` and ``group_header`` if present,
+        falling back to the defaults otherwise. Missing module or names yield
+        a default config.
         """
         if module is None:
             return cls()
@@ -215,12 +379,22 @@ class AuthConfig:
             user: _names(groups, f"user_groups[{user!r}]")
             for user, groups in raw_user_groups.items()
         }
+        raw_entra = getattr(module, "entra_graph", None)
+        entra_graph = (
+            EntraGraphConfig.from_mapping(raw_entra)
+            if isinstance(raw_entra, Mapping)
+            else raw_entra
+        )
         return cls(
             group_claims=tuple(group_claims) if group_claims else DEFAULT_GROUP_CLAIMS,
             user_groups=user_groups,
             resolve_groups=getattr(module, "resolve_groups", None),
             admin_groups=_names(getattr(module, "admin_groups", None), "admin_groups"),
             default_allow=_flag(getattr(module, "default_allow", True), "default_allow"),
+            group_map=_normalize_group_map(getattr(module, "group_map", None)),
+            unmapped_groups=getattr(module, "unmapped_groups", "pass"),
+            entra_graph=entra_graph,
+            group_header=getattr(module, "group_header", None),
         )
 
 
@@ -232,7 +406,7 @@ def _system_user() -> str | None:
         return None
 
 
-def _groups_from_claims(user_info: dict[str, Any], group_claims: Iterable[str]) -> set[str]:
+def _groups_from_claims(user_info: Mapping[str, Any], group_claims: Iterable[str]) -> set[str]:
     """Extract group names from the user_info claims dict.
 
     A claim value may be a list of strings or a single comma/space-delimited
@@ -245,20 +419,286 @@ def _groups_from_claims(user_info: dict[str, Any], group_claims: Iterable[str]) 
             continue
         if isinstance(value, str):
             groups.update(part for part in value.replace(",", " ").split() if part)
-        elif isinstance(value, Iterable):
+        elif isinstance(value, Iterable) and not isinstance(value, (Mapping, bytes, bytearray)):
             groups.update(str(v) for v in value if v)
     return groups
 
 
-def resolve_identity(auth_config: AuthConfig | None = None) -> Identity:
+def _map_groups(
+    raw_groups: Iterable[str],
+    group_map: Mapping[str, frozenset[str]],
+    unmapped_groups: str = "pass",
+) -> set[str]:
+    """Translate IdP group values through *group_map* per *unmapped_groups*."""
+    mapped: set[str] = set()
+    for raw in raw_groups:
+        if raw in group_map:
+            mapped.update(group_map[raw])
+        elif unmapped_groups == "pass":
+            mapped.add(raw)
+    return mapped
+
+
+def _has_entra_group_overage(user_info: Mapping[str, Any]) -> bool:
+    """Whether *user_info* carries Microsoft Entra ID's group overage indicator.
+
+    Entra ID signals overage when a user belongs to more than 200 groups by
+    omitting ``groups`` and adding ``_claim_names: {"groups": ...}`` and/or
+    ``hasgroups: true``.
+    """
+    claim_names = user_info.get("_claim_names")
+    if isinstance(claim_names, Mapping) and "groups" in claim_names:
+        return True
+    return user_info.get("hasgroups") is True and not user_info.get("groups")
+
+
+def _entra_user_id(user_info: Mapping[str, Any]) -> str | None:
+    """Return the identifier Microsoft Graph expects for *user_info*, preferring ``oid``."""
+    for key in ("oid", "upn", "preferred_username", "email"):
+        value = user_info.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _entra_login_marker(user_info: Mapping[str, Any]) -> tuple[Any, Any, Any]:
+    """Return token-specific claims that stay constant within one login and change on re-login."""
+    return (
+        user_info.get("uti") or user_info.get("jti"),
+        user_info.get("iat"),
+        user_info.get("exp"),
+    )
+
+
+def _resolve_graph_secret(secret: Any) -> str:
+    if is_secret(secret):
+        resolved = resolve_secret(secret)
+        if not resolved:
+            raise SecretError("entra_graph.client_secret resolved to an empty value.")
+        return resolved
+    if isinstance(secret, str) and secret.strip():
+        return secret
+    raise SecretError("entra_graph.client_secret is not configured.")
+
+
+def _http_json(
+    url: str,
+    *,
+    data: bytes | None = None,
+    headers: Mapping[str, str] | None = None,
+    timeout: float = DEFAULT_GRAPH_TIMEOUT,
+) -> dict[str, Any]:
+    request = urllib.request.Request(
+        url,
+        data=data,
+        headers=dict(headers or {}),
+        method="POST" if data is not None else "GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read(_MAX_GRAPH_RESPONSE_BYTES + 1)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        raise
+    if len(raw) > _MAX_GRAPH_RESPONSE_BYTES:
+        raise ValueError("Microsoft Graph response exceeded the size limit.")
+    parsed = json.loads(raw.decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("Microsoft Graph response was not a JSON object.")
+    return parsed
+
+
+def _graph_access_token(config: EntraGraphConfig) -> str:
+    secret = _resolve_graph_secret(config.client_secret)
+    secret_fingerprint = hashlib.sha256(secret.encode("utf-8")).hexdigest()[:16]
+    cache_key = (config.tenant_id, config.client_id, secret_fingerprint)
+    now = time.monotonic()
+    with _GRAPH_CACHE_LOCK:
+        cached = _GRAPH_TOKEN_CACHE.get(cache_key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+    token_url = f"https://{_ENTRA_TOKEN_HOST}/{quote(config.tenant_id, safe='')}/oauth2/v2.0/token"
+    body = urlencode(
+        {
+            "grant_type": "client_credentials",
+            "client_id": config.client_id,
+            "client_secret": secret,
+            "scope": f"https://{_ENTRA_GRAPH_HOST}/.default",
+        }
+    ).encode("utf-8")
+    payload = _http_json(
+        token_url,
+        data=body,
+        headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Accept": "application/json",
+        },
+        timeout=config.timeout,
+    )
+    token = payload.get("access_token")
+    if not isinstance(token, str) or not token:
+        raise ValueError("Microsoft Entra token response did not include an access_token.")
+    try:
+        expires_in = float(payload.get("expires_in", 3600))
+    except (TypeError, ValueError):
+        expires_in = 3600.0
+    expires_at = time.monotonic() + max(0.0, expires_in - 60.0)
+    with _GRAPH_CACHE_LOCK:
+        _GRAPH_TOKEN_CACHE[cache_key] = (expires_at, token)
+    return token
+
+
+def _fetch_entra_groups(
+    user_info: Mapping[str, Any],
+    config: EntraGraphConfig,
+) -> frozenset[str]:
+    """Fetch a user's transitive Entra ID group object IDs from Microsoft Graph.
+
+    Results are cached in memory per login (keyed by tenant, client, user ID and
+    login token claims) for ``config.cache_ttl`` seconds. Any error is logged
+    and falls back to an empty set so login is never blocked.
+    """
+    user_id = _entra_user_id(user_info)
+    if not user_id:
+        logger.warning(
+            "Entra ID group overage detected, but user_info has no oid/upn/email to query "
+            "Microsoft Graph; falling back to no overage groups."
+        )
+        return frozenset()
+
+    cache_key = (config.tenant_id, config.client_id, user_id, _entra_login_marker(user_info))
+    now = time.monotonic()
+    if config.cache_ttl > 0:
+        with _GRAPH_CACHE_LOCK:
+            cached = _GRAPH_GROUP_CACHE.get(cache_key)
+            if cached is not None and now < cached[0]:
+                return cached[1]
+
+    try:
+        token = _graph_access_token(config)
+        url: str | None = (
+            f"https://{_ENTRA_GRAPH_HOST}/v1.0/users/{quote(user_id, safe='')}"
+            "/transitiveMemberOf/microsoft.graph.group?$select=id&$top=999"
+        )
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+        groups: set[str] = set()
+        pages = 0
+        while url is not None:
+            if pages >= _MAX_GRAPH_PAGES:
+                logger.warning(
+                    "Stopped fetching Entra ID overage groups for %r after %d Graph pages.",
+                    user_id,
+                    _MAX_GRAPH_PAGES,
+                )
+                break
+            pages += 1
+            payload = _http_json(url, headers=headers, timeout=config.timeout)
+            items = payload.get("value")
+            if not isinstance(items, list):
+                raise ValueError("Microsoft Graph group response did not include a list 'value'.")
+            for item in items:
+                if isinstance(item, Mapping):
+                    gid = item.get("id")
+                    if isinstance(gid, str) and gid:
+                        groups.add(gid)
+                elif isinstance(item, str) and item:
+                    groups.add(item)
+            next_link = payload.get("@odata.nextLink")
+            if next_link is None:
+                url = None
+            elif isinstance(next_link, str):
+                parts = urlsplit(next_link)
+                if parts.scheme != "https" or parts.netloc.lower() != _ENTRA_GRAPH_HOST:
+                    raise ValueError(
+                        "Microsoft Graph @odata.nextLink pointed outside graph.microsoft.com."
+                    )
+                url = next_link
+            else:
+                url = None
+    except Exception as exc:
+        logger.warning(
+            "Failed to fetch Entra ID overage groups for %r from Microsoft Graph (%s: %s); "
+            "falling back to no overage groups.",
+            user_id,
+            type(exc).__name__,
+            redact_secrets(str(exc)),
+        )
+        return frozenset()
+
+    resolved = frozenset(groups)
+    if config.cache_ttl > 0:
+        with _GRAPH_CACHE_LOCK:
+            if len(_GRAPH_GROUP_CACHE) >= _MAX_GROUP_CACHE_ENTRIES:
+                _GRAPH_GROUP_CACHE.pop(next(iter(_GRAPH_GROUP_CACHE)))
+            _GRAPH_GROUP_CACHE[cache_key] = (time.monotonic() + config.cache_ttl, resolved)
+    return resolved
+
+
+def _parse_group_header_value(raw: str) -> set[str]:
+    """Split a proxy groups header on commas or semicolons, keeping spaces inside names."""
+    return {part.strip() for part in re.split(r"[,;]", raw) if part.strip()}
+
+
+def _groups_from_trusted_header(
+    header_name: str | None,
+    trusted_proxies: Iterable[str],
+    request: Any = None,
+) -> set[str]:
+    """Read group names from *header_name* when the request came from a trusted proxy.
+
+    Headers are read from the real HTTP request (never Bokeh's session-token
+    proxy) and ignored unless the TCP socket peer is listed in *trusted_proxies*.
+    """
+    if not header_name:
+        return set()
+    from panel_flowdash.admin.access import _header, _ip, _real_request, socket_peer
+
+    trusted = {ip for ip in (_ip(p) for p in trusted_proxies) if ip is not None}
+    if not trusted:
+        logger.warning(
+            "Ignoring group_header %r because trusted_proxies is not configured.",
+            header_name,
+        )
+        return set()
+    if request is None:
+        doc = getattr(pn.state, "curdoc", None)
+        context = getattr(doc, "session_context", None) if doc is not None else None
+        if context is None:
+            return set()
+        try:
+            request = context.request
+        except Exception:
+            return set()
+    real = _real_request(request)
+    peer = socket_peer(real)
+    peer_ip = _ip(peer) if peer else None
+    if peer_ip is None or peer_ip not in trusted:
+        return set()
+    headers = getattr(real, "headers", None) or {}
+    raw = _header(headers, header_name)
+    if not raw:
+        return set()
+    return _parse_group_header_value(raw)
+
+
+def resolve_identity(
+    auth_config: AuthConfig | None = None,
+    *,
+    trusted_proxies: Iterable[str] = (),
+    request: Any = None,
+) -> Identity:
     """Resolve the current session's :class:`Identity`.
 
     Prefers the OAuth login (``pn.state.user``) when a real provider populated
     it; otherwise falls back to the system user, then to ``"anonymous"``. The
     system user is only part of the identity when there is no OAuth login, so a
     signed-in user never inherits the server account's dashboards or groups.
-    Groups are the union of claim-derived groups, the static ``user_groups``
-    entry for the resolved user and any dynamic ``resolve_groups`` callback.
+
+    Groups from OIDC/OAuth claims (including Microsoft Graph overage lookups
+    when configured) and from a trusted proxy's ``group_header`` are mapped
+    through ``auth_config.group_map`` according to ``auth_config.unmapped_groups``.
+    The result is unioned with the static ``user_groups`` entry for the
+    resolved user and any dynamic ``resolve_groups`` callback.
     """
     auth_config = auth_config or AuthConfig()
 
@@ -272,7 +712,23 @@ def resolve_identity(auth_config: AuthConfig | None = None) -> Identity:
     user = oauth_user or system_user or ANONYMOUS_USER
 
     user_info = dict(pn.state.user_info or {})
-    groups = _groups_from_claims(user_info, auth_config.group_claims)
+    raw_idp_groups = _groups_from_claims(user_info, auth_config.group_claims)
+    if "groups" in auth_config.group_claims and _has_entra_group_overage(user_info):
+        if auth_config.entra_graph is not None:
+            raw_idp_groups |= _fetch_entra_groups(user_info, auth_config.entra_graph)
+        else:
+            logger.warning(
+                "Entra ID group overage detected for %r (_claim_names/hasgroups), "
+                "but entra_graph credentials are not configured; no overage groups "
+                "were resolved. Configure entra_graph or switch to Entra App Roles.",
+                user,
+            )
+    if auth_config.group_header:
+        raw_idp_groups |= _groups_from_trusted_header(
+            auth_config.group_header, trusted_proxies, request=request
+        )
+
+    groups = _map_groups(raw_idp_groups, auth_config.group_map, auth_config.unmapped_groups)
     groups |= set(auth_config.user_groups.get(user, ()))
 
     identity = Identity(
@@ -501,6 +957,7 @@ def make_authorize_callback(
     *,
     denied_route: str | None = None,
     url_prefix: str = "",
+    trusted_proxies: Iterable[str] = (),
 ) -> Callable[[dict[str, Any] | None, str], bool | str]:
     """Build a Panel ``config.authorize_callback`` gating page routes.
 
@@ -518,12 +975,16 @@ def make_authorize_callback(
     ``url_prefix`` strips a server route prefix from the request path before
     matching against registry page paths.
 
+    ``trusted_proxies`` forwards the trusted reverse-proxy peer IPs so a
+    configured ``AuthConfig.group_header`` is honoured on HTTP-gated pages too.
+
     With ``denied_route``, a refused request is redirected there (under
     ``url_prefix``) with the page's path in the ``page`` query parameter, so
     the app can explain the refusal in its own page rather than Panel's
     generic authorization error.
     """
     pages = {entry.page_path: entry for entry in registry.values() if entry.metadata.page}
+    proxies = tuple(trusted_proxies)
 
     def authorize(user_info: dict[str, Any] | None, path: str = "") -> bool | str:
         route = path or ""
@@ -540,7 +1001,11 @@ def make_authorize_callback(
             # An authorization config that cannot be read denies rather than allows.
             logger.exception("Denying %s: the authorization config cannot be read.", route)
             return False
-        identity = resolve_identity(config)
+        identity = (
+            resolve_identity(config, trusted_proxies=proxies)
+            if config.group_header
+            else resolve_identity(config)
+        )
         if entry_authorized(entry, identity, default_allow=config.default_allow):
             return True
         if denied_route is None:

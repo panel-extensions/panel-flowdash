@@ -394,7 +394,9 @@ class FlowDashApp(Viewer):
         a proxy, i.e. has forwarding headers, is never local. List the proxy
         here to have the address it forwards checked instead; it must set
         or append ``X-Forwarded-For``, e.g. nginx's
-        ``$proxy_add_x_forwarded_for``.""",
+        ``$proxy_add_x_forwarded_for``. When ``AuthConfig.group_header`` is
+        configured, only requests from these proxy addresses have that header
+        read for group membership.""",
     )
 
     agent = param.Parameter(
@@ -1158,7 +1160,12 @@ class FlowDashApp(Viewer):
 
         self._session_state = self._session_state_class()
         self._apply_project_permissions()
-        self._identity = resolve_identity(self.auth_config)
+        if self.auth_config is not None and self.auth_config.group_header:
+            self._identity = resolve_identity(
+                self.auth_config, trusted_proxies=self.trusted_proxies
+            )
+        else:
+            self._identity = resolve_identity(self.auth_config)
         # Without sign-in every visitor is the server's account, and with one shared
         # password any name is accepted, so admin rights then need a browser on the
         # server's machine.
@@ -5087,6 +5094,8 @@ class FlowDashApp(Viewer):
             groups |= set(self.auth_config.admin_groups)
             for member_groups in self.auth_config.user_groups.values():
                 groups |= set(member_groups)
+            for mapped_groups in self.auth_config.group_map.values():
+                groups |= set(mapped_groups)
         return sorted(groups)
 
     def _known_users(self) -> list[str]:

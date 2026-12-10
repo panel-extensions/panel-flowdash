@@ -136,14 +136,25 @@ conflict, the permissions last read from it stay in force, and an app that
 has never read them denies access with an error page until it is fixed.
 
 The `permissions` section is layered under the app's `auth_config`:
-`default_allow` and `admin_groups` apply when the project's `__init__.py`
-does not set them, and the sensitive components and approval rules are
-added to `agent_sensitive_components` and `agent_approval_rules`.
+`default_allow`, `admin_groups`, `group_claims`, `group_map`,
+`unmapped_groups`, `entra_graph` and `group_header` apply when the project's
+`__init__.py` does not set them, and the sensitive components and approval rules
+are added to `agent_sensitive_components` and `agent_approval_rules`. See
+[Use Your Identity Provider's Groups](../how-to/identity-provider-groups.md) for
+Okta, Microsoft Entra ID and SAML examples.
 
 ```yaml
 permissions:
   default_allow: false                # dashboards nobody shared are private
   admin_groups: [admins]
+  group_claims: [groups, roles]       # OIDC claim keys for groups
+  group_map:                          # IdP group value -> FlowDash group(s)
+    "8b3c1c1a-4f9e-4c0d-9b2a-111111111111": analysts
+  unmapped_groups: drop               # pass (default) or drop
+  entra_graph:                        # optional: Entra ID >200-group overage
+    tenant_id: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+    client_id: 11111111-2222-3333-4444-555555555555
+    client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
   people:
     ana: {groups: [analysts]}         # added to the groups from code and sign-in
     priya: {assistant: false}         # no assistant for priya

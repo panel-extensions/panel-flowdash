@@ -147,6 +147,8 @@ Behind any proxy:
 - Serve under a path with `--prefix /dashboards` and proxy that path.
 - With OAuth, give every process the same `--cookie-secret` and
   `--oauth-encryption-key`, so a cookie one process set is valid in the others.
+  For Okta, Microsoft Entra ID and SAML proxy group mapping, see
+  [Use Your Identity Provider's Groups](identity-provider-groups.md).
 
 ---
 

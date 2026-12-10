@@ -1,0 +1,697 @@
+"""Tests for enterprise SSO group sync: mapping, Entra ID overage, trusted headers and YAML."""
+
+from __future__ import annotations
+
+import io
+import json
+import logging
+import socket
+import urllib.error
+from contextlib import contextmanager
+from types import SimpleNamespace
+from typing import ClassVar
+from unittest.mock import PropertyMock, patch
+
+import panel as pn
+import pytest
+from bokeh.document import Document
+from bokeh.server.contexts import _RequestProxy
+from panel.io.state import set_curdoc
+
+from panel_flowdash import AuthConfig, EntraGraphConfig, project as project_module
+from panel_flowdash.admin.permissions import PermissionsForm
+from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.auth import (
+    clear_entra_graph_cache,
+    make_authorize_callback,
+    resolve_identity,
+)
+from panel_flowdash.permissions import effective_auth_config
+from panel_flowdash.project import PROJECT_FILE, ProjectError, load_project, parse_project
+from panel_flowdash.project_archive import strip_secrets
+from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
+from panel_flowdash.secret_store import KEY_ENV, encrypt_secret, fernet_key
+
+
+@pytest.fixture(autouse=True)
+def _clean_graph_cache():
+    clear_entra_graph_cache()
+    yield
+    clear_entra_graph_cache()
+
+
+@contextmanager
+def panel_session(user, user_info):
+    """Patch Panel's read-only user and user_info session properties."""
+    state_cls = type(pn.state)
+    with (
+        patch.object(state_cls, "user", PropertyMock(return_value=user)),
+        patch.object(state_cls, "user_info", PropertyMock(return_value=user_info)),
+    ):
+        yield
+
+
+def _page_entry(app_id: str, *, allow_groups=()):
+    section, name = app_id.split("/")
+    return RegistryEntry(
+        app_id=app_id,
+        section=section,
+        name=name,
+        page_path=f"/{app_id}",
+        module_name=app_id.replace("/", "."),
+        metadata=PanelAppMetadata(page=True, component=False, allow_groups=list(allow_groups)),
+    )
+
+
+def _http_request(peer: str | None, headers=None, family=socket.AF_INET):
+    context = SimpleNamespace(
+        address=(peer, 50000) if peer else "/tmp/flowdash.sock",
+        address_family=family if peer else getattr(socket, "AF_UNIX", -1),
+    )
+    return SimpleNamespace(
+        arguments={},
+        cookies={},
+        headers=dict(headers or {}),
+        connection=SimpleNamespace(context=context),
+        protocol="http",
+        host="127.0.0.1:5006",
+        path="/",
+        uri="/",
+    )
+
+
+def _doc(peer: str | None, headers=None, payload_headers=None):
+    doc = Document()
+    request = _http_request(peer, headers)
+    if payload_headers is not None:
+        request = _RequestProxy(request, arguments={}, cookies={}, headers=payload_headers)
+    session_context = SimpleNamespace(id="session", request=request, server_context=None)
+    doc._session_context = lambda: session_context
+    return doc
+
+
+class _FakeHTTPResponse:
+    def __init__(self, payload: dict):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def read(self, limit: int = -1) -> bytes:
+        return self._body if limit < 0 else self._body[:limit]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class TestGroupMapping:
+    def test_defaults_keep_existing_claim_behavior(self):
+        with panel_session("alice@example.com", {"groups": ["analysts", "finance"]}):
+            ident = resolve_identity(AuthConfig())
+        assert ident.groups == frozenset({"analysts", "finance"})
+
+    def test_entra_guid_mapping_pass_and_drop(self):
+        guid_analysts = "8b3c1c1a-4f9e-4c0d-9b2a-111111111111"
+        guid_admins = "9c4d2d2b-5a0f-4d1e-8c3b-222222222222"
+        guid_unmapped = "00000000-0000-0000-0000-999999999999"
+        claims = {"groups": [guid_analysts, guid_admins, guid_unmapped]}
+
+        cfg_pass = AuthConfig(
+            group_map={
+                guid_analysts: "analysts",
+                guid_admins: ["analysts", "admins"],
+            },
+            unmapped_groups="pass",
+        )
+        with panel_session("alice@contoso.com", claims):
+            ident_pass = resolve_identity(cfg_pass)
+        assert ident_pass.groups == frozenset({"analysts", "admins", guid_unmapped})
+
+        cfg_drop = AuthConfig(
+            group_map={
+                guid_analysts: "analysts",
+                guid_admins: ["analysts", "admins"],
+            },
+            unmapped_groups="drop",
+        )
+        with panel_session("alice@contoso.com", claims):
+            ident_drop = resolve_identity(cfg_drop)
+        assert ident_drop.groups == frozenset({"analysts", "admins"})
+
+    def test_okta_names_with_spaces_and_explicit_suppression(self):
+        claims = {"groups": ["Okta - Data Analysts", "Everyone", "Okta - Finance"]}
+        cfg = AuthConfig(
+            group_map={
+                "Okta - Data Analysts": "analysts",
+                "Everyone": [],
+            },
+            unmapped_groups="pass",
+        )
+        with panel_session("alice@okta.example", claims):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset({"analysts", "Okta - Finance"})
+
+    def test_drop_mode_does_not_drop_static_user_groups_or_callback(self):
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            unmapped_groups="drop",
+            user_groups={"alice@contoso.com": frozenset({"static-team"})},
+            resolve_groups=lambda ident: ["dynamic-team"],
+        )
+        with panel_session("alice@contoso.com", {"groups": ["guid-1", "guid-ignored"]}):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset({"analysts", "static-team", "dynamic-team"})
+
+    def test_drop_mode_with_empty_map_drops_all_claim_groups(self):
+        cfg = AuthConfig(unmapped_groups="drop")
+        with panel_session("alice@contoso.com", {"groups": ["guid-1"]}):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset()
+
+    def test_mapping_applies_at_http_authorize_callback(self):
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["finance"])}
+        cfg = AuthConfig(
+            group_map={"guid-finance": "finance"},
+            unmapped_groups="drop",
+        )
+        cb = make_authorize_callback(registry, cfg)
+        with panel_session("alice@contoso.com", {"groups": ["guid-finance"]}):
+            assert cb({}, "/Sec/report") is True
+        with panel_session("bob@contoso.com", {"groups": ["finance"]}):
+            assert cb({}, "/Sec/report") is False
+
+    def test_mapping_rejects_invalid_unmapped_mode(self):
+        with pytest.raises(ValueError, match="unmapped_groups"):
+            AuthConfig(unmapped_groups="ignore")  # type: ignore[arg-type]
+
+    def test_from_module_reads_sso_group_fields(self):
+        class Mod:
+            group_claims: ClassVar = ["groups", "roles"]
+            group_map: ClassVar = {"guid-1": "analysts", "guid-2": ["analysts", "admins"]}
+            unmapped_groups = "drop"
+            entra_graph: ClassVar = {
+                "tenant_id": "contoso.onmicrosoft.com",
+                "client_id": "app-id",
+                "client_secret": "${ENTRA_SECRET}",
+                "timeout": 3.5,
+                "cache_ttl": 600,
+            }
+            group_header = "X-Forwarded-Groups"
+
+        cfg = AuthConfig.from_module(Mod)
+        assert cfg.group_map == {
+            "guid-1": frozenset({"analysts"}),
+            "guid-2": frozenset({"analysts", "admins"}),
+        }
+        assert cfg.unmapped_groups == "drop"
+        assert cfg.entra_graph is not None
+        assert cfg.entra_graph.tenant_id == "contoso.onmicrosoft.com"
+        assert cfg.entra_graph.timeout == 3.5
+        assert cfg.entra_graph.cache_ttl == 600.0
+        assert cfg.group_header == "X-Forwarded-Groups"
+
+    def test_known_groups_includes_mapped_group_targets(self, tmp_path):
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts", "guid-2": ["finance", "admins"]},
+            unmapped_groups="drop",
+        )
+        with panel_session("alice@contoso.com", {"groups": []}):
+            app = FlowDashApp(
+                registry={},
+                project_dir=tmp_path,
+                store=MemoryAssetStore(),
+                auth_config=cfg,
+                notifications=False,
+                include_builtin_components=False,
+            )
+        assert {"analysts", "finance", "admins"} <= set(app._known_groups())
+
+
+class TestEntraGroupOverage:
+    def _graph_cfg(self, **overrides):
+        params = dict(
+            tenant_id="aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+            client_id="client-123",
+            client_secret="top-secret-value",
+            timeout=4.0,
+            cache_ttl=3600.0,
+        )
+        params.update(overrides)
+        return EntraGraphConfig(**params)
+
+    def test_secret_is_never_in_repr(self):
+        graph = self._graph_cfg(client_secret="super-sensitive-secret-999")
+        cfg = AuthConfig(entra_graph=graph)
+        assert "super-sensitive-secret-999" not in repr(graph)
+        assert "super-sensitive-secret-999" not in repr(cfg)
+
+    def test_normal_token_never_calls_graph(self):
+        cfg = AuthConfig(entra_graph=self._graph_cfg())
+        with (
+            panel_session("alice@contoso.com", {"oid": "user-1", "groups": ["guid-1"]}),
+            patch("urllib.request.urlopen") as mock_open,
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset({"guid-1"})
+        mock_open.assert_not_called()
+
+    def test_hasgroups_with_present_groups_does_not_call_graph(self):
+        cfg = AuthConfig(entra_graph=self._graph_cfg())
+        claims = {"oid": "user-1", "groups": ["guid-1"], "hasgroups": True}
+        with (
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen") as mock_open,
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset({"guid-1"})
+        mock_open.assert_not_called()
+
+    @pytest.mark.parametrize(
+        "overage_claims",
+        [
+            {
+                "oid": "user-1",
+                "_claim_names": {"groups": "src1"},
+                "_claim_sources": {
+                    "src1": {
+                        "endpoint": "https://graph.microsoft.com/v1.0/users/user-1/getMemberObjects"
+                    }
+                },
+            },
+            {"oid": "user-1", "hasgroups": True},
+        ],
+    )
+    def test_overage_without_graph_config_warns_and_does_not_block(self, overage_claims, caplog):
+        cfg = AuthConfig(user_groups={"alice@contoso.com": frozenset({"local-team"})})
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", overage_claims),
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.user == "alice@contoso.com"
+        assert ident.groups == frozenset({"local-team"})
+        assert "overage" in caplog.text.lower()
+
+    def test_overage_ignored_when_groups_claim_is_not_configured(self, caplog):
+        cfg = AuthConfig(group_claims=("roles",), entra_graph=self._graph_cfg())
+        claims = {"oid": "user-1", "roles": ["App.Reader"], "hasgroups": True}
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen") as mock_open,
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset({"App.Reader"})
+        mock_open.assert_not_called()
+        assert caplog.text == ""
+
+    def test_overage_fetches_paginated_groups_maps_and_caches_per_login(self, monkeypatch):
+        monkeypatch.setenv("ENTRA_TEST_SECRET", "env-secret-value")
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts", "guid-2": "finance"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(client_secret="${ENTRA_TEST_SECRET}"),
+        )
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            calls.append((req.full_url, req.get_method(), dict(req.header_items()), timeout))
+            if "login.microsoftonline.com" in req.full_url:
+                assert b"client_secret=env-secret-value" in req.data
+                return _FakeHTTPResponse({"access_token": "graph-tok-1", "expires_in": 3600})
+            if "skiptoken=page2" in req.full_url:
+                return _FakeHTTPResponse({"value": [{"id": "guid-2"}, {"id": "guid-unmapped"}]})
+            return _FakeHTTPResponse(
+                {
+                    "value": [{"id": "guid-1"}],
+                    "@odata.nextLink": "https://graph.microsoft.com/v1.0/users/user-1/transitiveMemberOf/microsoft.graph.group?$skiptoken=page2",
+                }
+            )
+
+        login_1 = {
+            "oid": "user-1",
+            "uti": "login-token-1",
+            "iat": 1700000000,
+            "_claim_names": {"groups": "src1"},
+        }
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            with panel_session("alice@contoso.com", login_1):
+                first = resolve_identity(cfg)
+                second = resolve_identity(cfg)
+            assert first.groups == frozenset({"analysts", "finance"})
+            assert second.groups == frozenset({"analysts", "finance"})
+            # 1 token request + 2 paginated group pages, NOT repeated on second call.
+            assert len(calls) == 3
+            assert all(c[3] == 4.0 for c in calls)
+            assert calls[1][2]["Authorization"] == "Bearer graph-tok-1"
+
+            # A new login (new uti/iat) queries Graph again while reusing the cached app token.
+            login_2 = {**login_1, "uti": "login-token-2", "iat": 1700000500}
+            with panel_session("alice@contoso.com", login_2):
+                third = resolve_identity(cfg)
+            assert third.groups == frozenset({"analysts", "finance"})
+            # Only 2 more group page calls (app token stayed cached).
+            assert len(calls) == 5
+
+    def test_overage_failure_logs_falls_back_and_recovers(self, caplog):
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            user_groups={"alice@contoso.com": frozenset({"fallback-group"})},
+            entra_graph=self._graph_cfg(client_secret="secret-should-not-leak"),
+        )
+        claims = {"oid": "user-1", "uti": "tok-1", "hasgroups": True}
+
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen", side_effect=TimeoutError("timed out")),
+        ):
+            ident_failed = resolve_identity(cfg)
+
+        assert ident_failed.user == "alice@contoso.com"
+        assert ident_failed.groups == frozenset({"fallback-group"})
+        assert "Microsoft Graph" in caplog.text
+        assert "secret-should-not-leak" not in caplog.text
+
+        # A failed lookup must not poison the cache once Graph recovers.
+        def recover(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with (
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen", side_effect=recover),
+        ):
+            ident_ok = resolve_identity(cfg)
+        assert ident_ok.groups == frozenset({"analysts", "fallback-group"})
+
+    def test_overage_http_error_falls_back_to_no_groups(self, caplog):
+        cfg = AuthConfig(entra_graph=self._graph_cfg())
+        claims = {"oid": "user-1", "hasgroups": True}
+        err = urllib.error.HTTPError(
+            "https://graph.microsoft.com/v1.0/users/user-1/transitiveMemberOf",
+            403,
+            "Forbidden",
+            {},
+            io.BytesIO(b'{"error": "Authorization_RequestDenied"}'),
+        )
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen", side_effect=err),
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset()
+        assert "HTTPError" in caplog.text
+
+    def test_overage_rejects_off_host_next_link(self, caplog):
+        cfg = AuthConfig(entra_graph=self._graph_cfg())
+        claims = {"oid": "user-1", "hasgroups": True}
+        seen_urls = []
+
+        def evil_next(req, timeout=None):
+            seen_urls.append(req.full_url)
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "secret-bearer", "expires_in": 3600})
+            return _FakeHTTPResponse(
+                {
+                    "value": [{"id": "guid-1"}],
+                    "@odata.nextLink": "https://evil.example/steal-token",
+                }
+            )
+
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen", side_effect=evil_next),
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset()
+        assert not any("evil.example" in url for url in seen_urls)
+        assert "graph.microsoft.com" in caplog.text
+
+    def test_overage_refetches_after_cache_ttl_expires(self, monkeypatch):
+        now = [1000.0]
+        monkeypatch.setattr("panel_flowdash.auth.time.monotonic", lambda: now[0])
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts", "guid-2": "admins"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(cache_ttl=60.0),
+        )
+        group_fetches = [0]
+
+        def fake_urlopen(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            group_fetches[0] += 1
+            gid = "guid-1" if group_fetches[0] == 1 else "guid-2"
+            return _FakeHTTPResponse({"value": [{"id": gid}]})
+
+        claims = {"oid": "user-1", "uti": "same-login", "hasgroups": True}
+        with (
+            panel_session("alice@contoso.com", claims),
+            patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        ):
+            assert resolve_identity(cfg).groups == frozenset({"analysts"})
+            now[0] += 30.0
+            assert resolve_identity(cfg).groups == frozenset({"analysts"})
+            assert group_fetches[0] == 1
+            now[0] += 40.0
+            assert resolve_identity(cfg).groups == frozenset({"admins"})
+            assert group_fetches[0] == 2
+
+    def test_overage_encrypted_secret_resolves_and_missing_user_id_warns(
+        self, monkeypatch, caplog
+    ):
+        pytest.importorskip("cryptography")
+        monkeypatch.setenv(KEY_ENV, fernet_key())
+        encrypted = encrypt_secret("encrypted-entra-secret")
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            entra_graph=self._graph_cfg(client_secret=encrypted),
+        )
+
+        def fake_urlopen(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                assert b"client_secret=encrypted-entra-secret" in req.data
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            assert "/users/alice%40contoso.com/" in req.full_url
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with (
+            panel_session("alice@contoso.com", {"email": "alice@contoso.com", "hasgroups": True}),
+            patch("urllib.request.urlopen", side_effect=fake_urlopen),
+        ):
+            assert resolve_identity(cfg).groups == frozenset({"analysts"})
+
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            panel_session("alice@contoso.com", {"hasgroups": True}),
+            patch("urllib.request.urlopen") as mock_open,
+        ):
+            assert resolve_identity(cfg).groups == frozenset()
+            mock_open.assert_not_called()
+        assert "no oid/upn/email" in caplog.text
+
+
+class TestTrustedHeaderGroups:
+    def test_header_ignored_without_trusted_proxies(self, caplog):
+        cfg = AuthConfig(group_header="X-Forwarded-Groups")
+        doc = _doc("127.0.0.1", {"X-Forwarded-Groups": "admins,finance"})
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            set_curdoc(doc),
+            panel_session("alice@example.com", {}),
+        ):
+            ident = resolve_identity(cfg)
+        assert ident.groups == frozenset()
+        assert "trusted_proxies" in caplog.text
+
+    def test_header_ignored_from_untrusted_peer(self):
+        cfg = AuthConfig(group_header="X-Forwarded-Groups")
+        doc = _doc("203.0.113.5", {"X-Forwarded-Groups": "admins"})
+        with set_curdoc(doc), panel_session("alice@example.com", {}):
+            ident = resolve_identity(cfg, trusted_proxies=["127.0.0.1"])
+        assert ident.groups == frozenset()
+
+    def test_header_cannot_be_forged_in_session_token_payload(self):
+        cfg = AuthConfig(group_header="X-Forwarded-Groups")
+        doc = _doc(
+            "127.0.0.1",
+            headers={"X-Forwarded-Groups": "viewers"},
+            payload_headers={"X-Forwarded-Groups": "admins"},
+        )
+        with set_curdoc(doc), panel_session("alice@example.com", {}):
+            ident = resolve_identity(cfg, trusted_proxies=["127.0.0.1"])
+        assert ident.groups == frozenset({"viewers"})
+
+    def test_trusted_proxy_header_parses_and_maps_groups(self):
+        cfg = AuthConfig(
+            group_header="X-Forwarded-Groups",
+            group_map={"Data Analysts": "analysts", "Finance Team": "finance"},
+            unmapped_groups="drop",
+        )
+        doc = _doc("127.0.0.1", {"X-Forwarded-Groups": "Data Analysts, Ignored; Finance Team"})
+        with set_curdoc(doc), panel_session("alice@example.com", {}):
+            ident = resolve_identity(cfg, trusted_proxies=["127.0.0.1"])
+        assert ident.groups == frozenset({"analysts", "finance"})
+
+    def test_trusted_header_works_in_app_and_http_authorize_callback(self, tmp_path):
+        cfg = AuthConfig(
+            group_header="X-Forwarded-Groups",
+            group_map={"saml-finance": "finance"},
+            unmapped_groups="drop",
+        )
+        doc = _doc("127.0.0.1", {"X-Forwarded-Groups": "saml-finance"})
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["finance"])}
+        cb = make_authorize_callback(registry, cfg, trusted_proxies=["127.0.0.1"])
+        with set_curdoc(doc), panel_session("alice@example.com", {}):
+            assert cb({}, "/Sec/report") is True
+            app = FlowDashApp(
+                registry={},
+                project_dir=tmp_path,
+                store=MemoryAssetStore(),
+                auth_config=cfg,
+                trusted_proxies=["127.0.0.1"],
+                notifications=False,
+                include_builtin_components=False,
+            )
+        assert app._identity.groups == frozenset({"finance"})
+        assert app._identity.oauth_user == "alice@example.com"
+
+
+class TestPermissionsYamlAndSecrets:
+    @pytest.fixture
+    def sections(self, monkeypatch):
+        monkeypatch.setattr(project_module, "_SECTIONS", dict(project_module._SECTIONS))
+        monkeypatch.setattr(project_module, "_entry_points_loaded", True)
+        return project_module._SECTIONS
+
+    def test_permissions_yaml_loads_and_layers_under_code(self, sections):
+        text = """
+permissions:
+  default_allow: false
+  admin_groups: [admins]
+  group_claims: [groups, roles]
+  group_map:
+    "8b3c1c1a-4f9e-4c0d-9b2a-111111111111": analysts
+    "9c4d2d2b-5a0f-4d1e-8c3b-222222222222": [analysts, admins]
+  unmapped_groups: drop
+  entra_graph:
+    tenant_id: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee
+    client_id: client-123
+    client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
+    timeout: 6
+    cache_ttl: 1800
+  group_header: X-Forwarded-Groups
+"""
+        project = parse_project(text, "flowdash.yaml")
+        perms = project.get("permissions")
+        cfg = effective_auth_config(AuthConfig(), perms, in_code=())
+        assert cfg.default_allow is False
+        assert cfg.admin_groups == frozenset({"admins"})
+        assert cfg.group_claims == ("groups", "roles")
+        assert cfg.group_map == {
+            "8b3c1c1a-4f9e-4c0d-9b2a-111111111111": frozenset({"analysts"}),
+            "9c4d2d2b-5a0f-4d1e-8c3b-222222222222": frozenset({"analysts", "admins"}),
+        }
+        assert cfg.unmapped_groups == "drop"
+        assert cfg.entra_graph is not None
+        assert cfg.entra_graph.timeout == 6.0
+        assert cfg.entra_graph.cache_ttl == 1800.0
+        assert cfg.group_header == "X-Forwarded-Groups"
+
+        # Code wins for fields explicitly set in code.
+        code_cfg = AuthConfig(unmapped_groups="pass", group_map={"code-guid": "code-group"})
+        merged = effective_auth_config(code_cfg, perms, in_code=("unmapped_groups", "group_map"))
+        assert merged.unmapped_groups == "pass"
+        assert merged.group_map == {"code-guid": frozenset({"code-group"})}
+        assert merged.entra_graph is not None
+
+    def test_permissions_yaml_refuses_plaintext_entra_secret_and_bad_values(self, sections):
+        bad_secret = """
+permissions:
+  entra_graph:
+    tenant_id: contoso.onmicrosoft.com
+    client_id: client-123
+    client_secret: plain-text-not-allowed
+"""
+        with pytest.raises(ProjectError, match="client_secret"):
+            parse_project(bad_secret, "flowdash.yaml")
+
+        bad_tenant = """
+permissions:
+  entra_graph:
+    tenant_id: "../evil"
+    client_id: client-123
+    client_secret: ${ENTRA_SECRET}
+"""
+        with pytest.raises(ProjectError, match="tenant_id"):
+            parse_project(bad_tenant, "flowdash.yaml")
+
+        bad_unmapped = """
+permissions:
+  unmapped_groups: keep
+"""
+        with pytest.raises(ProjectError, match="unmapped_groups"):
+            parse_project(bad_unmapped, "flowdash.yaml")
+
+    def test_admin_permissions_form_preserves_sso_settings_on_save(self, tmp_path, sections):
+        yaml_text = """
+permissions:
+  default_allow: true
+  group_map:
+    guid-1: analysts
+  unmapped_groups: drop
+  entra_graph:
+    tenant_id: contoso.onmicrosoft.com
+    client_id: client-123
+    client_secret: ${ENTRA_SECRET}
+  group_header: X-Forwarded-Groups
+"""
+        path = tmp_path / PROJECT_FILE
+        path.write_text(yaml_text, encoding="utf-8")
+        project = load_project(path)
+        form = PermissionsForm(project, editable=True)
+        form.add_person("alice")
+        form.set_groups("alice", ["finance"])
+        assert form.save() is True
+
+        reloaded = load_project(path).get("permissions")
+        assert reloaded["group_map"] == {"guid-1": "analysts"}
+        assert reloaded["unmapped_groups"] == "drop"
+        assert reloaded["entra_graph"]["client_secret"] == "${ENTRA_SECRET}"
+        assert reloaded["group_header"] == "X-Forwarded-Groups"
+        assert reloaded["people"]["alice"]["groups"] == ["finance"]
+
+    def test_project_archive_strips_encrypted_entra_secret_and_keeps_env_ref(self, monkeypatch):
+        pytest.importorskip("cryptography")
+        monkeypatch.setenv(KEY_ENV, fernet_key())
+        encrypted = encrypt_secret("real-entra-secret")
+        data = {
+            "permissions": {
+                "entra_graph": {
+                    "tenant_id": "contoso.onmicrosoft.com",
+                    "client_id": "client-123",
+                    "client_secret": encrypted,
+                }
+            }
+        }
+        cleaned, removed = strip_secrets(data)
+        assert "client_secret" not in cleaned["permissions"]["entra_graph"]
+        assert ("permissions", "entra_graph", "client_secret") in removed
+
+        with_ref = {
+            "permissions": {
+                "entra_graph": {
+                    "tenant_id": "contoso.onmicrosoft.com",
+                    "client_id": "client-123",
+                    "client_secret": "${ENTRA_SECRET}",
+                }
+            }
+        }
+        cleaned_ref, removed_ref = strip_secrets(with_ref)
+        assert cleaned_ref["permissions"]["entra_graph"]["client_secret"] == "${ENTRA_SECRET}"
+        assert removed_ref == []

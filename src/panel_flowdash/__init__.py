@@ -16,6 +16,7 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.auth import (
     AuthConfig,
+    EntraGraphConfig,
     Identity,
     Permission,
     can_administer,
@@ -142,6 +143,7 @@ __all__: list[str] = [
     "DataAction",
     "DataChip",
     "DataflowGraph",
+    "EntraGraphConfig",
     "FilterTarget",
     "FlowDash",
     "Identity",
