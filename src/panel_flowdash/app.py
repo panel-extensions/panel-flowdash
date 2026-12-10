@@ -174,6 +174,7 @@ from panel_flowdash.ui.text import (
     escape_markdown,
     markdown_pane,
 )
+from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
@@ -251,6 +252,29 @@ def _served() -> bool:
     """Whether this runs in a session served to a browser."""
     doc = pn.state.curdoc
     return doc is not None and doc.session_context is not None
+
+
+#: How long `_written` waits for a write to reach the socket, in seconds.
+_WRITE_TIMEOUT = 2.0
+
+
+async def _written():
+    """Wait until the messages this session started writing are on its socket.
+
+    Loading a dashboard then takes the event loop for a while, and a large
+    message, such as a whole page, only reaches the browser once the event
+    loop has flushed all of it.
+    """
+    from panel.io import document
+
+    # Panel keeps the tasks writing each document's messages, and drops them once done.
+    # Private since panel#6518, checked against Panel 1.12; without it this only yields once.
+    tasks = getattr(document, "_write_tasks", {}).get(pn.state.curdoc, ())
+    pending = [task for task in tasks if not task.done()]
+    if pending:
+        await asyncio.wait(pending, timeout=_WRITE_TIMEOUT)
+    else:
+        await asyncio.sleep(0)
 
 
 def _is_kiosk(search: str | None) -> bool:
@@ -1250,6 +1274,9 @@ class FlowDashApp(Viewer):
             href=font_href(self._project_font), width=0, height=0, margin=0, visible=False
         )
         self._page_dialogs.append(self._font_loader)
+        # In the first page, so a dashboard loading can show its tiles before it has loaded.
+        self._tile_code = tile_code_loader()
+        self._page_dialogs.append(self._tile_code)
         if self.admin_link:
             doc = pn.state.curdoc
             if (
@@ -1279,6 +1306,7 @@ class FlowDashApp(Viewer):
             ),
             **self._project_page_options,
             "sidebar_open": False,
+            "main": [self._tile_code],
             "sidebar": list(self.sidebar),
             "contextbar": self.param.contextbar.rx(),
             "contextbar_variant": "persistent",
@@ -3263,7 +3291,7 @@ class FlowDashApp(Viewer):
             self._identity, asset_id, default_allow=self._default_allow()
         )
         if dashboard is not None:
-            await self._show_asset_loading(dashboard)
+            await self._show_asset_loading(dashboard, edit=edit)
             # Only the components this dashboard places, imported off the event
             # loop. The editor palette needs no imports (it is built from the
             # scanned metadata) and `add_component` imports on demand, so even
@@ -3273,6 +3301,7 @@ class FlowDashApp(Viewer):
                 placed | (self._preset_component_ids() if edit else set())
             )
         if not self._is_current_navigation(generation):
+            self._editor.drop_loading_view(asset_id)
             return
         if not _served():
             with pn.io.hold():
@@ -3283,6 +3312,7 @@ class FlowDashApp(Viewer):
         with pn.io.hold(), self._editor.holding_inputs():
             opened = self._open_dashboard(asset_id, edit, dashboard)
         if opened is None:
+            self._editor.drop_loading_view(asset_id)
             return
         try:
             await self._editor.settle_held_inputs()
@@ -3293,8 +3323,12 @@ class FlowDashApp(Viewer):
         with pn.io.hold():
             self._show_dashboard(*opened)
 
-    async def _show_asset_loading(self, model: AssetModel):
+    async def _show_asset_loading(self, model: AssetModel, edit: bool = False):
         """Show a placeholder shaped like *model* in the browser before its components run.
+
+        A dashboard or report opened in view mode shows its saved layout with
+        a placeholder per output, which loading then fills; anything else
+        shows a placeholder of the whole page.
 
         Navigation holds the Document lock until the page has loaded, and Bokeh
         sends the changes made under the lock only once it is released, so the
@@ -3303,21 +3337,51 @@ class FlowDashApp(Viewer):
         """
         if not _served():
             return
-        skeleton = asset_skeleton(model)
         with pn.io.unlocked():
-            if self._editor_on_page():
-                # In place of the open dashboard, so the editor around it is not rendered again.
-                self._editor.show_loading(skeleton)
-            else:
-                self._page.main = [
-                    self._nav_content(skeleton),
-                    self._dialog,
-                    self._unsaved_dialog,
-                    *self._page_dialogs,
-                    self._overlay,
-                ]
+            if edit or not self._show_loading_view(model):
+                self._show_asset_skeleton(model)
         # The write goes out before loading the dashboard takes the event loop.
-        await asyncio.sleep(0)
+        await _written()
+
+    def _show_asset_skeleton(self, model: AssetModel):
+        """Show the placeholder of the whole of *model*'s page, see `asset_skeleton`."""
+        # A view an earlier navigation showed loading is not loaded now.
+        self._editor.drop_loading_view()
+        skeleton = asset_skeleton(model)
+        if self._editor_on_page():
+            # In place of the open dashboard, so the editor around it is not rendered again.
+            self._editor.show_loading(skeleton)
+        else:
+            self._page.main = [
+                self._nav_content(skeleton),
+                self._dialog,
+                self._unsaved_dialog,
+                *self._page_dialogs,
+                self._overlay,
+            ]
+
+    def _show_loading_view(self, model: AssetModel) -> bool:
+        """Show the page *model* opens in, its outputs placeholders while it loads, see `FlowDash.show_loading_view`."""
+        location = pn.state.location
+        if _is_kiosk(location.search if location is not None else ""):
+            return False
+        if not self._editor.can_show_loading_view(model):
+            return False
+        with pn.io.hold():
+            # View mode, as `_show_dashboard` then shows it.
+            self._editor.editable = False
+            if not self._editor.show_loading_view(model):
+                return False
+            route = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            self._apply_layout_config(self._component_view, route)
+            self._page.main = [
+                self._nav_content(self._component_view),
+                self._dialog,
+                self._unsaved_dialog,
+                *self._page_dialogs,
+                self._overlay,
+            ]
+        return True
 
     def _load_dashboard_sync(
         self,

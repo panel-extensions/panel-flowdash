@@ -741,3 +741,25 @@ class Tile(CompiledComponent):
             action = msg.get("action")
             if action in {item["action"] for item in self.menu}:
                 self._on_menu({"action": action})
+
+
+def tile_code_loader() -> Viewable:
+    """Return a hidden grid holding a tile, for a page to load the code of both with it.
+
+    The browser otherwise fetches that code from the server once it first
+    shows a dashboard's grid, while loading the dashboard keeps the server
+    busy, so the grid would only appear once the dashboard has loaded.
+    """
+    from panel_tiles import TileGrid
+
+    return TileGrid(
+        # Not a "flowdash-tile", which is how the page finds the dashboard's tiles.
+        objects=[
+            Tile(pn.Spacer(width=0, height=0), title="", label="", css_classes=["fd-tile-code"])
+        ],
+        width=0,
+        height=0,
+        margin=0,
+        visible=False,
+        css_classes=["fd-tile-code"],
+    )

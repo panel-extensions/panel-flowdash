@@ -130,7 +130,7 @@ def test_the_report_counts_a_nodes_open_comments(page):
     _as_owner(store).add(dashboard.asset_id, "Check the units", anchor={"node": "g1"})
     _serve(page, store)
 
-    page.get_by_role("button", name="Report").first.click()
+    page.get_by_role("button", name="Report", exact=True).first.click()
     button = page.locator(".fd-report-comments")
     expect(button).to_contain_text("1 open comment")
     button.click()

@@ -128,7 +128,8 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
         page,
         timeout=10000,
     )
-    page.locator(".muuri-grid-item").first.click(position={"x": 30, "y": 60})
+    # Not the hidden grid the page preloads the tiles' code with.
+    page.locator(".muuri-grid-item").filter(visible=True).first.click(position={"x": 30, "y": 60})
     wait_until(lambda: apps[0]._editor._tile_grid.selected is not None, page, timeout=10000)
 
     page.get_by_role("button", name="Done").click()

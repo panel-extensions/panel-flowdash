@@ -691,8 +691,10 @@ def _prepare(editor: FlowDash | None, text: str, problems: list[str] | None = No
     )
 
 
-def render_report_text(editor: FlowDash, text: str, value_class: str | None = None) -> str:
+def render_report_text(editor: FlowDash | None, text: str, value_class: str | None = None) -> str:
     """Render a text block as HTML, filling its ``{{ node.port }}`` placeholders from current outputs.
+
+    Without *editor* every placeholder is left empty, e.g. while its report loads.
 
     Placeholders are filled as the Markdown component fills its own: after
     the Markdown is parsed, so a value is literal text, and never in a link or
