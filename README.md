@@ -139,6 +139,11 @@ pixi run test
 
 The compiled component bundles (`src/panel_flowdash/**/*.bundle.js`) are not in git. Installing or building the package compiles them with esbuild (`hatch_build.py`), so `pixi install` or `pip install -e .` with esbuild or npx on the PATH sets them up, and the tests stop at once when they are missing. A clone from before the bundles left git loses them on its next pull, so run `pixi run compile` (or reinstall) once after that. After editing a component's `.jsx` source, run `pixi run compile`, which recompiles the bundles whose source changed; the `test` and `test-ui` tasks run it first. An sdist ships the bundles, so building from it needs no esbuild, and `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda recipe; a build that would package no bundles fails instead.
 
+The examples gallery in the docs shows a thumbnail of each project in
+`examples/`. After an example changes how it looks, take its thumbnail again
+with `pixi run -e test-ui docs-thumbnails <example>`, which serves it with
+`flowdash serve` and screenshots it; without arguments it takes all of them.
+
 ## Contributing
 
 Contributions are welcome! Please fork the repository, create a feature branch, and open a pull request.
