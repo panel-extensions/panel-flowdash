@@ -62,10 +62,14 @@ def guide():
     return module
 
 
-def test_the_committed_guide_is_current(guide):
-    assert guide.OUTPUT.read_text(encoding="utf-8") == guide.generate(), (
-        "docs/how-to/upgrade.md is out of date: run python scripts/generate_upgrade_guide.py"
-    )
+def test_main_writes_the_guide_from_the_real_release_notes(guide, tmp_path):
+    output = tmp_path / "upgrade.md"
+    assert guide.main(output) == 0
+    page = output.read_text(encoding="utf-8")
+    assert page == guide.generate()
+    assert page.startswith("# Upgrade panel-flowdash\n")
+    assert "## Upgrading across several pre-releases" in page
+    assert any(line.startswith("### Upgrading") for line in page.splitlines())
 
 
 def test_every_release_with_upgrading_sections_is_collected_newest_first(guide):
@@ -154,15 +158,3 @@ def test_duplicate_headings_get_the_ids_markdown_gives_them(guide):
 def test_an_upgrading_section_outside_a_release_is_refused(guide):
     with pytest.raises(ValueError, match="names no release"):
         guide.parse("# Notes\n\n## Pre-releases\n\n### Upgrading from 0.1.0\n\n- a\n")
-
-
-def test_check_reports_an_out_of_date_page(guide, tmp_path, monkeypatch):
-    stale = tmp_path / "upgrade.md"
-    stale.write_text("stale\n", encoding="utf-8")
-    monkeypatch.setattr(guide, "OUTPUT", stale)
-    monkeypatch.setattr(guide, "generate", lambda: "fresh\n")
-    assert guide.main(["--check"]) == 1
-    assert stale.read_text(encoding="utf-8") == "stale\n"
-    assert guide.main([]) == 0
-    assert guide.main(["--check"]) == 0
-    assert stale.read_text(encoding="utf-8") == "fresh\n"

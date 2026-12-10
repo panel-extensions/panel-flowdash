@@ -2,7 +2,7 @@
 
 Run before building the docs (``pixi run -e docs docs-build`` does)::
 
-    python scripts/generate_upgrade_guide.py [--check]
+    python scripts/generate_upgrade_guide.py
 
 It reads ``docs/releases.md`` and writes ``docs/how-to/upgrade.md``: every
 section whose heading starts with "Upgrading", grouped by release, newest
@@ -12,14 +12,11 @@ sits under ("Upgrading from 0.1.0rc2" under "## 0.1.0"). Links are rewritten
 to work from the guide's folder. A release with a ``##`` heading links to it;
 a pre-release named by an "Upgrading to" heading links to the release notes
 of its tag on GitHub, since ``releases.md`` describes pre-releases together.
-
-With ``--check`` it writes nothing and exits with 1 when the page is out of
-date. ``tests/test_upgrade_guide.py`` fails in that case too.
+The page is generated, not committed: ``.gitignore`` lists it.
 """
 
 from __future__ import annotations
 
-import argparse
 import posixpath
 import re
 import sys
@@ -288,23 +285,10 @@ def generate(notes: Path = NOTES) -> str:
     return render(*_parse(notes.read_text(encoding="utf-8")))
 
 
-def main(argv: list[str] | None = None) -> int:
-    """Write the upgrade guide, or with ``--check`` return 1 when it is out of date."""
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--check", action="store_true", help="exit with 1 if the page is out of date"
-    )
-    args = parser.parse_args(argv)
-    page = generate()
-    current = OUTPUT.read_text(encoding="utf-8") if OUTPUT.exists() else None
-    if args.check:
-        if page != current:
-            sys.stderr.write(f"{OUTPUT} is out of date; run {Path(__file__).name}\n")
-            return 1
-        return 0
-    if page != current:
-        OUTPUT.write_text(page, encoding="utf-8")
-        sys.stdout.write(f"Wrote {OUTPUT}\n")
+def main(output: Path = OUTPUT) -> int:
+    """Write the upgrade guide to *output*, by default next to the other how-to pages."""
+    output.write_text(generate(), encoding="utf-8")
+    sys.stdout.write(f"Wrote {output}\n")
     return 0
 
 
