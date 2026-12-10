@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 import panel as pn
 import panel_material_ui as pmui
 import param
+import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
@@ -110,6 +111,13 @@ def test_a_dashboard_shows_its_tiles_loading_in_the_order_and_sizes_it_saved():
 def test_loading_shows_the_views_in_the_tiles_it_showed_while_loading():
     editor, doc = _editor(), _SessionDoc()
     model = _model()
+    # So the tiles' menus offer something.
+    offers = {
+        "on_comments": lambda anchor: None,
+        "can_comment": True,
+        "show_in_editor": lambda instance_id: None,
+    }
+    editor.param.update(**offers)
     with set_curdoc(doc):
         editor.show_loading_view(model)
         shown = {iid: tile for iid, tile in editor._loading_tiles.items()}
@@ -124,6 +132,26 @@ def test_loading_shows_the_views_in_the_tiles_it_showed_while_loading():
     views = {iid: editor._inspect_tiles[iid].view for iid in ("first", "second")}
     assert not any(is_view_loading(view) for view in views.values())
     assert editor._inspect_tiles["first"].label == "Chart"
+    # An adopted tile offers what a tile built by loading alone does.
+    fresh, fresh_doc = _editor(), _SessionDoc()
+    fresh.param.update(**offers)
+    with set_curdoc(fresh_doc):
+        fresh.load_model(model)
+        fresh_doc.run_ticks()
+    for iid, tile in shown.items():
+        built = fresh._inspect_tiles[iid]
+        assert tile.menu == built.menu and len(tile.menu) == 2
+        assert (tile.compact, tile.min_width, tile.max_width, tile.title, tile.label) == (
+            built.compact,
+            built.min_width,
+            built.max_width,
+            built.title,
+            built.label,
+        )
+        for action in ("on_show_in_editor", "on_how_made", "on_node_action", "on_comments"):
+            assert getattr(tile, action) is not None
+            assert getattr(tile, action).args == getattr(built, action).args
+    fresh.dispose()
     editor.dispose()
 
 
@@ -234,6 +262,47 @@ def test_a_report_not_loaded_after_all_lets_the_view_show_the_dashboard_held():
         assert not view._loading
         view.sync()
         assert not set(map(id, view._blocks.objects)) & set(map(id, loading))
+        assert editor.surface == "workspace"
+    editor.dispose()
+
+
+def test_a_dashboard_opened_while_a_report_loaded_opens_on_its_grid():
+    editor, doc = _editor(), _SessionDoc()
+    other = replace(_model(), asset_id="other")
+    with set_curdoc(doc):
+        editor.show_loading_view(_model(kind=REPORT_KIND, report=REPORT))
+        editor.drop_loading_view()
+        assert editor.surface == "workspace"
+        assert editor.show_loading_view(other)
+        editor.load_model(other)
+        assert editor.surface == "workspace"
+        assert editor._grid_ids
+    editor.dispose()
+
+
+def test_a_dashboard_that_fails_to_load_leaves_no_tiles_loading_on_the_grid():
+    editor, doc = _editor(), _SessionDoc()
+    with set_curdoc(doc):
+        editor.show_loading_view(_model())
+        hydrate = editor._hydrate_items
+
+        def fail(*args, **kwargs):
+            raise RuntimeError("load failed")
+
+        editor._hydrate_items = fail
+        with pytest.raises(RuntimeError):
+            editor.load_model(_model())
+        editor._hydrate_items = hydrate
+        assert not editor._loading_tiles
+        assert not any(is_view_loading(tile.view) for tile in editor._tile_grid.objects)
+        editor.new_dashboard("fresh")
+        editor.param.update(editable=True, mode="split")
+        instance_id = editor.add_component("t/chart")
+        doc.run_ticks()
+        assert editor._grid_ids == [instance_id]
+        assert [tile.view for tile in editor._tile_grid.objects] and not any(
+            is_view_loading(tile.view) for tile in editor._tile_grid.objects
+        )
     editor.dispose()
 
 

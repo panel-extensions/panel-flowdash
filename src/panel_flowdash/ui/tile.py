@@ -758,4 +758,5 @@ def tile_code_loader() -> Viewable:
         height=0,
         margin=0,
         visible=False,
+        css_classes=["fd-tile-code"],
     )

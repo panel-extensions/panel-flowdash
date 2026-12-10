@@ -2135,6 +2135,8 @@ class FlowDash(Viewer):
         self._loading_tiles: dict[str, Tile] = {}
         # The asset whose view `show_loading_view` shows, until it is loaded or dropped.
         self._loading_for: str | None = None
+        # The surface a report shown loading replaced, for `drop_loading_view` to restore.
+        self._surface_before_loading: str | None = None
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
@@ -5157,15 +5159,22 @@ class FlowDash(Viewer):
         if self._loading_for is None or asset_id not in (None, self._loading_for):
             return
         self._loading_for = None
+        self._drop_loading_tiles()
+        view = self._report_view
+        if view is not None and view._loading:
+            view.end_loading()
+            view.schedule()
+        surface, self._surface_before_loading = self._surface_before_loading, None
+        if surface is not None and self.surface == "report":
+            self.surface = surface
+
+    def _drop_loading_tiles(self):
+        """Show the tiles of the dashboard the editor holds in place of those shown loading, if any."""
         shown = {id(tile) for tile in self._loading_tiles.values()}
         self._loading_tiles = {}
         if any(id(tile) in shown for tile in self._tile_grid.objects):
             self._tile_grid[:] = []
             self._rebuild_tile_grid()
-        view = self._report_view
-        if view is not None and view._loading:
-            view.end_loading()
-            view.schedule()
 
     def _loading_items(self, model: AssetModel) -> dict[str, dict]:
         """Return *model*'s items by instance id, as `_tile_items` holds them once loaded.
@@ -5192,6 +5201,7 @@ class FlowDash(Viewer):
         """Show a report's saved blocks while it loads, see `ReportView.show_loading`."""
         self.hide_loading()
         self.report_view.show_loading(model, self._loading_items(model))
+        self._surface_before_loading = self.surface
         self.surface = "report"
 
     def _show_loading_tiles(self, model: AssetModel):
@@ -5265,14 +5275,10 @@ class FlowDash(Viewer):
     def _loading_tile(self, item: dict, entries: dict[str, dict], settings) -> Tile:
         """Return the tile a saved item shows its placeholder in until loaded, see `show_loading_view`."""
         spec = self._tile_spec(item)
-        try:
-            title = tile_layout.tile_heading(self, item)
-        except Exception:
-            title = tile_layout.tile_title(self, item)
         tile = Tile(
             view_loading(),
-            title=title,
-            label=title,
+            title=tile_layout.tile_heading(self, item),
+            label=tile_layout.tile_title(self, item),
             css_classes=["flowdash-tile", f"{TILE_KEY_PREFIX}{next(self._tile_keys)}"],
             **tile_layout.grid_width_bounds(spec and spec.min_size, spec and spec.max_size),
         )
@@ -9848,6 +9854,7 @@ class FlowDash(Viewer):
         if self._loading_for != model.asset_id:
             self.drop_loading_view()
         self._loading_for = None
+        self._surface_before_loading = None
         if self._report_view is not None:
             # The report it shows while loading, if any, is rebuilt from the model as loaded.
             self._report_view.end_loading()
@@ -9860,6 +9867,11 @@ class FlowDash(Viewer):
         try:
             with _placing("load"):
                 self._hydrate(model, keep_open_turns)
+        except BaseException:
+            self._hydrating = False
+            # Loading that fails before the grid is built leaves the grid to the editor's tiles.
+            self._drop_loading_tiles()
+            raise
         finally:
             self._hydrating = False
         # Laid out before the history notes the loaded dashboard, as the one it opened.
