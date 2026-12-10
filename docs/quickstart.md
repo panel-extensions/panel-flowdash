@@ -9,7 +9,7 @@ dashboard. By the end of this page you will have a working dataflow app.
 pip install panel-flowdash
 ```
 
-panel-flowdash needs Python 3.12 or newer and Panel 1.11 or newer.
+panel-flowdash needs Python 3.12 or newer and Panel 1.12 or newer.
 
 ## Create a project
 

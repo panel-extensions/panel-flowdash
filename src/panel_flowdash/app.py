@@ -182,7 +182,6 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.ui.vega_resize import VegaResize
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -1327,8 +1326,6 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
-        # TODO: remove once the Panel floor includes holoviz/panel#9283
-        self._page_dialogs.append(VegaResize(width=0, height=0, margin=0))
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
