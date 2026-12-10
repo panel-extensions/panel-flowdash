@@ -32,7 +32,6 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
-    CENTRED_CSS,
     DRAWER_SX,
     KEY_SVG,
     LINK_SVG,
@@ -43,6 +42,7 @@ from panel_flowdash.admin.kit import (
     clear_text,
     esc,
     heading,
+    toolbar,
 )
 from panel_flowdash.admin.permission_editor import PermissionEditor
 from panel_flowdash.auth import Permission, permission_lockout_reason
@@ -635,15 +635,13 @@ class MCPSettings(Viewer):
                 lambda _event, name=server.name: pn.state.execute(partial(self.test_server, name))
             )
             card_items.append(
-                pn.Row(
+                toolbar(
                     enabled_switch,
                     pn.layout.HSpacer(),
                     edit_btn,
                     test_btn,
                     margin=(12, 0, 0, 0),
-                    sizing_mode="stretch_width",
-                    stylesheets=[CENTRED_CSS],
-                    styles={"align-items": "center", "gap": "4px"},
+                    styles={"flex-wrap": "nowrap", "gap": "4px"},
                 )
             )
 
@@ -852,22 +850,16 @@ class MCPSettings(Viewer):
             self._token_hint,
             caption("Additional secret headers (optional)", margin=m(t=3)),
             self._headers_list,
-            pn.Row(
+            toolbar(
                 self._header_name,
                 self._header_use_env,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
-            pn.Row(
+            toolbar(
                 self._header_env,
                 self._header_secret,
                 self._add_header_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",
@@ -935,22 +927,16 @@ class MCPSettings(Viewer):
             self._cwd,
             caption("Secret environment variables (optional)", margin=m(t=3)),
             self._env_list,
-            pn.Row(
+            toolbar(
                 self._env_name,
                 self._env_use_ref,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
-            pn.Row(
+            toolbar(
                 self._env_ref,
                 self._env_secret,
                 self._add_env_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",
@@ -1072,14 +1058,11 @@ class MCPSettings(Viewer):
             self._name_input,
             self._transport,
             self._description,
-            pn.Row(
+            toolbar(
                 self._enabled,
                 pn.layout.HSpacer(),
                 self._offered,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
+                styles={"gap": "8px"},
             ),
             section_label("Connection"),
             self._storage_note,
@@ -1104,13 +1087,10 @@ class MCPSettings(Viewer):
                 margin=0,
             ),
             self._auto_approve,
-            pn.Row(
+            toolbar(
                 self._auto_pattern,
                 self._add_auto_btn,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
-                styles={"gap": "8px", "align-items": "center"},
+                styles={"flex-wrap": "nowrap", "gap": "8px"},
             ),
             self._access_box,
             margin=0,
@@ -1212,15 +1192,12 @@ class MCPSettings(Viewer):
             )
             remove.on_click(lambda _e, k=key, kind=kind: self._remove_secret_entry(kind, k))
             rows.append(
-                pn.Row(
+                toolbar(
                     cell(
                         f"<code>{esc(key)}</code> <span class='muted small'>{esc(_secret_summary(value))}</span>"
                     ),
                     remove,
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    stylesheets=[CENTRED_CSS],
-                    styles={"align-items": "center", "gap": "8px"},
+                    styles={"flex-wrap": "nowrap", "gap": "8px"},
                 )
             )
         container[:] = rows

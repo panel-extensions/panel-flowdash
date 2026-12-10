@@ -20,7 +20,6 @@ import panel_material_ui as pmui
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
-    CENTRED_CSS,
     EDGE_BUTTON_SX,
     EDGE_INSET,
     caption,
@@ -30,6 +29,7 @@ from panel_flowdash.admin.kit import (
     field_size,
     heading,
     lock,
+    toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.permissions import (
@@ -327,15 +327,10 @@ class PermissionsForm(SettingsForm):
         )
         agent_tab = pn.Column(
             heading("Who gets the assistant", margin=(16, 0, 4, 0)),
-            pn.Row(
+            toolbar(
                 self._assistant_text,
                 self._assistant_groups,
-                margin=0,
-                sizing_mode="stretch_width",
-                stylesheets=[CENTRED_CSS],
                 styles={
-                    "align-items": "center",
-                    "flex-wrap": "wrap",
                     "gap": "16px",
                     "padding": "12px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",

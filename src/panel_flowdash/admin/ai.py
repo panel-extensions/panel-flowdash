@@ -25,7 +25,6 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
-    CENTRED_CSS,
     DRAWER_SX,
     EDGE_BUTTON_SX,
     EDGE_INSET,
@@ -759,12 +758,11 @@ class AISettings(Viewer):
                 styles={"gap": "12px"},
             ),
             self._spend,
-            pn.Row(
+            toolbar(
                 self._fallback_on,
                 self._fallback,
-                margin=0,
-                stylesheets=[CENTRED_CSS],
-                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+                sizing_mode=None,
+                styles={"gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",

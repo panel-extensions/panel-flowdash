@@ -10,7 +10,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.util import edit_readonly
 
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, m
 
 KIT_CSS = """
 :host { min-width: 0; }
@@ -106,14 +106,17 @@ def cell(markup: str, **params) -> pn.pane.HTML:
 
 
 # Panel gives each child of a Row ``align-self: start`` (from its ``align``), which
-# wins over the Row's own ``align-items``; a toolbar centres them on one line.
+# wins over the Row's own ``align-items``; a toolbar centres them on one line. It
+# ignores the children's own ``align``, so a child set to ``align="end"`` is centred too.
 CENTRED_CSS = ":host > * { align-self: center; }"
 
-# A text button at a content edge is pulled out by its inline padding, so its label
-# lines up with the text above it. Without a minimum width a short label ("Test",
-# "Set up") would also stay centred in MUI's 64 px box.
-EDGE_INSET = 8
-EDGE_BUTTON_SX = {"minWidth": 0, "px": 1}
+# The inset of a control's visible part from its box: a small text button's inline
+# padding and a Switch's track. At a content edge the control is pulled out by it, so
+# a button's label lines up with the text above it and a switch's track ends on the
+# row's edge. Without a minimum width a short label ("Test", "Set up") would also
+# stay centred in MUI's 64 px box.
+EDGE_INSET = MUI_SPACING_UNIT
+EDGE_BUTTON_SX = {"minWidth": 0, "px": f"{EDGE_INSET}px"}
 
 
 def toolbar(*objects, **params) -> pn.Row:

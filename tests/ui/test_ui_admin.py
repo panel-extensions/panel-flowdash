@@ -10,6 +10,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.admin import access
+from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
@@ -637,7 +638,8 @@ def test_the_selected_section_keeps_its_label_in_line_with_the_others(page, tmp_
     assert other.evaluate("el => getComputedStyle(el).boxShadow") == "none"
 
 
-# The left edge of an element's first text, past a button's padding and icon.
+# The left edge of an element's first text and the right edge of its last, past a
+# button's padding and icon.
 _TEXT_LEFT = """el => {
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -649,6 +651,18 @@ _TEXT_LEFT = """el => {
     return null;
 }"""
 
+_TEXT_RIGHT = """el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let right = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        right = range.getBoundingClientRect().right;
+    }
+    return right;
+}"""
+
 
 def _middle(box):
     return box["y"] + box["height"] / 2
@@ -658,6 +672,15 @@ def _middle(box):
 def test_the_ai_section_lines_up_on_its_content_edges(page, tmp_path, monkeypatch, width):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0000")
+    original = AISettings._card
+
+    # A margin on the card's model must not inset it from the section's content edges.
+    def card_with_margin(self, ai, name):
+        paper = original(self, ai, name)
+        paper.margin = 10
+        return paper
+
+    monkeypatch.setattr(AISettings, "_card", card_with_margin)
     (tmp_path / PROJECT_FILE).write_text(
         f"general:\n  admins: [{getpass.getuser()}]\n"
         "ai:\n  models:\n    - id: openai:gpt-6-luna\n      label: Luna\n      monthly_limit: 5\n"
@@ -717,10 +740,7 @@ def test_toolbars_centre_their_items_and_edge_controls_end_on_the_edge(page, tmp
     note = content.get_by_text("No channel set up yet").bounding_box()
     refresh = content.get_by_role("button", name="Refresh")
     assert _middle(note) == pytest.approx(_middle(refresh.bounding_box()), abs=1)
-    label_right = refresh.evaluate(
-        "el => { const r = document.createRange(); r.selectNodeContents(el.lastChild);"
-        " return r.getBoundingClientRect().right; }"
-    )
+    label_right = refresh.evaluate(_TEXT_RIGHT)
     assert label_right == pytest.approx(table["x"] + table["width"], abs=1)
 
     # A setting's switch ends its track on its row's edge, as a choice does in its row.

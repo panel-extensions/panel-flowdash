@@ -23,7 +23,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET
+from panel_flowdash.admin.kit import CENTRED_CSS, EDGE_INSET, toolbar
 from panel_flowdash.project import (
     Problem,
     Project,
@@ -782,12 +782,10 @@ class SettingsForm(Viewer):
 
         hex_input.param.watch(_sync, "value")
         hex_input._flowdash_parts = [button for _, button in swatches]
-        hex_input._flowdash_layout = pn.Row(
+        hex_input._flowdash_layout = toolbar(
             *(button for _, button in swatches),
             hex_input,
-            margin=0,
-            stylesheets=[CENTRED_CSS],
-            styles={"align-items": "center", "flex-wrap": "wrap"},
+            sizing_mode=None,
         )
         return hex_input
 
@@ -835,13 +833,10 @@ class SettingsForm(Viewer):
         add.param.watch(_add, "enter_pressed")
         chosen.param.watch(_sync_options, "value")
         chosen._flowdash_parts = [add]
-        chosen._flowdash_layout = pn.Row(
+        chosen._flowdash_layout = toolbar(
             chosen,
             add,
-            margin=0,
-            sizing_mode="stretch_width",
-            stylesheets=[CENTRED_CSS],
-            styles={"align-items": "center", "flex-wrap": "wrap", "gap": "8px"},
+            styles={"gap": "8px"},
         )
         return chosen
 
