@@ -21,7 +21,7 @@ import yaml
 from panel_agents import ApprovalPolicy, ApprovalRule, current_run_id, register_renderer
 from panel_agents.adapters.pydantic_ai import artifact_return
 from panel_agents.artifacts import Change, StructuredDiff, register_diff
-from pydantic_ai import FunctionToolset, ModelRetry, RunContext
+from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash._deprecated import warn_deprecated
@@ -33,6 +33,7 @@ from panel_flowdash.transforms import parse_transform
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.value_text import error_text
 
+from .camera import CaptureUnavailable, look
 from .diff import dashboard_changes
 from .live import LiveDashboardOps
 from .ops import (
@@ -421,6 +422,7 @@ def approval_policy(
     *rules: ApprovalRule | str,
     sensitive_components: t.Collection[str] = (),
     ops: DashboardOps | None = None,
+    placing_tools: t.Mapping[str, str] | None = None,
 ) -> ApprovalPolicy:
     """Return the policy asking the user before every save, delete and sharing change.
 
@@ -446,6 +448,10 @@ def approval_policy(
         The operations the tools run against, used to resolve former
         component ids and the component of a node. Required with
         *sensitive_components*.
+    placing_tools
+        The component each of some more tools places, by tool name, e.g. a
+        component library's (see `AgentTools`): calling one needs approval
+        when its component is sensitive, as ``add_node`` of it does.
     """
     patterns = list(sensitive_components)
     extra: list[ApprovalRule | str] = []
@@ -479,6 +485,10 @@ def approval_policy(
             ApprovalRule("connect", when=target_is_sensitive),
             ApprovalRule("set_transform", when=target_is_sensitive),
             ApprovalRule("run_command", when=adds_sensitive),
+            *(
+                ApprovalRule(tool, when=lambda _args, component=component: sensitive(component))
+                for tool, component in (placing_tools or {}).items()
+            ),
         ]
     stores = ApprovalRule("run_command", when=_stores)
     return ApprovalPolicy([*APPROVAL_TOOLS, stores, *extra, *rules])
@@ -728,6 +738,94 @@ async def preview_dashboard(
     if dashboard_yaml is None:
         await _settle(ops)
     return _text(await ops.preview_async(dashboard_yaml))
+
+
+async def view_dashboard(
+    ctx: RunContext[FlowDashDeps],
+    view: t.Literal["dashboard", "report", "canvas"] | None = None,
+    node: str | None = None,
+    part: int = 1,
+) -> t.Any:
+    """See the open dashboard as the user's browser shows it, as a picture.
+
+    Use it to check what the YAML cannot tell you: the layout, empty or
+    clipped tiles, charts that did not draw, text that does not fit or
+    cannot be read in the user's colour scheme. A picture takes a few
+    seconds and costs as much as a long text: look once after a batch of
+    changes, not after every edit. A tall view comes in parts.
+
+    Args:
+        view: "dashboard" for the tiles, "report" for the report or "canvas"
+            for the wiring; by default the one the user has on screen.
+        node: Picture only this node's tile, e.g. to check one chart.
+        part: Which part of a tall view, from 1 at the top. Part 1 takes a
+            new picture; the later parts are cut from it.
+    """
+    try:
+        shot, caption = await look(ctx.deps.ops, view, node, part)
+    except CaptureUnavailable as exc:
+        return f"{NOT_AVAILABLE} {exc}"
+    return [caption, BinaryContent(data=shot.data, media_type=shot.media_type)]
+
+
+async def _offer_view(
+    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Offer view_dashboard only when a browser shows the dashboard and the model reads images."""
+    camera = getattr(ctx.deps.ops, "camera", None)
+    if camera is None or not camera.connected:
+        return None
+    profile = getattr(ctx.model, "profile", None)
+    # A model profile is a mapping in newer pydantic-ai versions, an object in older ones.
+    reads_images = (
+        profile.get("supports_image_input", True)
+        if isinstance(profile, t.Mapping)
+        else getattr(profile, "supports_image_input", True)
+    )
+    return tool_def if reads_images else None
+
+
+#: The width of view_dashboard's picture in the chat, which the model sees whole.
+THUMBNAIL_WIDTH = 240
+
+
+def _is_picture(value: t.Any) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 2
+        and isinstance(value[0], str)
+        and isinstance(value[1], BinaryContent)
+        and value[1].is_image
+    )
+
+
+@register_renderer(applies=_is_picture, priority=10)
+def render_picture(value: t.Any, **options) -> t.Any:
+    """Show view_dashboard's result as a thumbnail of the picture above its caption."""
+    import io
+
+    import panel as pn
+    from PIL import Image
+
+    from panel_flowdash.ui.text import text_typography
+
+    caption, image = value
+    with Image.open(io.BytesIO(image.data)) as picture:
+        width, height = picture.size
+    thumbnail = min(THUMBNAIL_WIDTH, width)
+    pane = pn.pane.JPG if image.media_type == "image/jpeg" else pn.pane.PNG
+    return pn.Column(
+        pane(
+            image.data,
+            width=thumbnail,
+            height=max(1, round(height * thumbnail / max(width, 1))),
+            margin=0,
+            styles={"border": "1px solid var(--mui-palette-divider)"},
+        ),
+        text_typography(caption, variant="body2", margin=0, sizing_mode="stretch_width"),
+        margin=0,
+        sizing_mode="stretch_width",
+    )
 
 
 async def _settle(ops: DashboardOps, message: str = "", name: str | None = None) -> str:
@@ -1614,7 +1712,8 @@ LOCKED_TOOLS = (
 
 #: The tools that run one at a time, alone, when the model calls several at once: those that
 #: change the dashboard or the app, so parallel calls do not interleave their changes of the graph.
-SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard)
+#: view_dashboard is one too, since it may show the user another view while it takes the picture.
+SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard, view_dashboard)
 
 TOOLS = (
     list_components,
@@ -1623,6 +1722,7 @@ TOOLS = (
     open_dashboard,
     validate_dashboard,
     preview_dashboard,
+    view_dashboard,
     add_node,
     remove_node,
     set_config,
@@ -1686,6 +1786,8 @@ LAYOUT_TOOLS = (
 )
 
 
+_PREPARE = {save_dashboard: _describe_save, view_dashboard: _offer_view}
+
 #: Former names of tools, still accepted by `dashboard_toolset`.
 _RENAMED = {"arrange_layout": "arrange_tiles"}
 
@@ -1748,7 +1850,7 @@ def dashboard_toolset(
             _guarded(func, local_filter if func is add_filter else None),
             takes_ctx=True,
             name=func.__name__,
-            prepare=_describe_save if func is save_dashboard else None,
+            prepare=_PREPARE.get(func),
             sequential=func in SEQUENTIAL_TOOLS,
         )
     return toolset

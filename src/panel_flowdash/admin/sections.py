@@ -35,6 +35,7 @@ from panel_flowdash.admin.form import (
     settings_loader,
     settings_schema,
 )
+from panel_flowdash.admin.kit import toolbar
 from panel_flowdash.favicon import (
     given_icon,
     image_uri,
@@ -699,13 +700,12 @@ class ThemePreview(Viewer):
         )
         self._schemes.param.watch(lambda _event: self.refresh(), "value")
         self._layout = pmui.Paper(
-            pn.Row(
+            toolbar(
                 pmui.Typography("Preview", variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 self._schemes,
                 margin=(0, 0, 12, 0),
-                sizing_mode="stretch_width",
-                styles={"align-items": "center"},
+                styles={"flex-wrap": "nowrap"},
             ),
             self._html,
             self._note,
@@ -778,13 +778,11 @@ class FaviconTools(Viewer):
             form.widget(key).param.watch(lambda _event: self.refresh(), "value")
         form.param.watch(lambda _event: self.refresh(), "editable")
         self._layout = pn.Column(
-            pn.Row(
+            toolbar(
                 self._preview,
                 self._upload,
                 self._generate,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+                styles={"gap": "8px"},
             ),
             self._message,
             margin=(0, 0, 12, 0),

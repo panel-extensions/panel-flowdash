@@ -214,6 +214,47 @@ request with the error. A model string given as `agent` names the default model 
 with a factory; passing a factory together with a ready-made agent (or `False`) as `agent`,
 or any explicit `explore_agent` with `explore_agent_factory`, raises a `ValueError`.
 
+### Add tools to both agents
+
+To give the agents more tools, such as those of a data library, you don't need a
+factory. `agent_toolsets` takes pydantic-ai toolsets taking `FlowDashDeps`, and
+FlowDash adds them to every run of the assistant and of the Explore agent, however
+those are built: its defaults, a factory's, or one passed as `agent`.
+`agent_instructions` adds text to both:
+
+```python
+from pydantic_ai import FunctionToolset
+
+from panel_flowdash import FlowDashApp
+from panel_flowdash.agent import AgentTools
+
+FlowDashApp.build_routes(
+    "my_project/",
+    agent_toolsets=[
+        AgentTools(
+            FunctionToolset([describe_cells, add_cell_map]),
+            instructions="Use describe_cells before placing a cell map.",
+            places={"add_cell_map": "Cells/map"},
+        ),
+    ],
+    agent_instructions="The data is a single-cell atlas.",
+)
+```
+
+A plain toolset goes to both agents. `AgentTools` adds instructions that are given
+only where the toolset is offered, `surfaces=("assistant",)` or `("explore",)` to
+offer it to one of them, and `places`, the component each tool places: calling one
+whose component is sensitive needs the person's approval, as `add_node` of it does.
+A tool may place a sensitive component only if it declares it there: the operations
+refuse any other sensitive component it tries to place, or to bring in by replacing
+the dashboard's YAML, so an undeclared placement never skips the approval.
+The tools act through `ctx.deps.ops`, which in Explore keeps the dashboard and earlier
+answers as they are, so a tool must not reach the app or the editor some other way.
+A toolset with a tool the agent has already, e.g. one a factory adds itself, is left
+out for that agent, and of two extension toolsets offering a tool of one name, the
+second is left out with a warning. A [component library](register-components.md#components-from-an-installed-library)
+can offer its tools the same way with `__flowdash_agent_tools__`.
+
 ---
 
 ## What the agent can do

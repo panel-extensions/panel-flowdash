@@ -20,6 +20,8 @@ import panel_material_ui as pmui
 from panel_flowdash.admin.access import admin_names
 from panel_flowdash.admin.form import Group, Setting, SettingsForm, current_app
 from panel_flowdash.admin.kit import (
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
     caption,
     cell,
     clear_text,
@@ -27,6 +29,7 @@ from panel_flowdash.admin.kit import (
     field_size,
     heading,
     lock,
+    toolbar,
 )
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.permissions import (
@@ -253,7 +256,12 @@ class PermissionsForm(SettingsForm):
         )
         self._new_person.param.watch(lambda _event: self.add_person(), "enter_pressed")
         add_person = pmui.Button(
-            label="Add person", icon="person_add", variant="text", size="small", margin=0
+            label="Add person",
+            icon="person_add",
+            variant="text",
+            size="small",
+            margin=(0, -EDGE_INSET, 0, 0),
+            sx=EDGE_BUTTON_SX,
         )
         add_person.on_click(lambda _event: self.add_person())
         people_tab = pn.Column(
@@ -319,14 +327,10 @@ class PermissionsForm(SettingsForm):
         )
         agent_tab = pn.Column(
             heading("Who gets the assistant", margin=(16, 0, 4, 0)),
-            pn.Row(
+            toolbar(
                 self._assistant_text,
                 self._assistant_groups,
-                margin=0,
-                sizing_mode="stretch_width",
                 styles={
-                    "align-items": "center",
-                    "flex-wrap": "wrap",
                     "gap": "16px",
                     "padding": "12px 0",
                     "border-bottom": "1px solid var(--mui-palette-divider)",

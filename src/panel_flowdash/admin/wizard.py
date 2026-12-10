@@ -32,7 +32,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.access import entry_matches, has_sign_in
 from panel_flowdash.admin.ai import NOT_ADMIN, _redacted_log
 from panel_flowdash.admin.form import Group, SettingsForm, current_app, current_section, using_app
-from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc
+from panel_flowdash.admin.kit import KEY_SVG, KIT_CSS, esc, toolbar
 from panel_flowdash.admin.permissions import POLICY_GROUPS, _clean
 from panel_flowdash.admin.sections import (
     GENERAL_SETTINGS,
@@ -1219,21 +1219,17 @@ class SetupWizard(Viewer):
             styles={"padding": "24px 24px 32px 24px", "flex": "1 1 auto"},
             css_classes=["flowdash-wizard-content"],
         )
-        footer = pn.Row(
+        footer = toolbar(
             self._back,
             self._cancel,
             pn.layout.HSpacer(),
             self._note,
             self._skip,
             self._next,
-            sizing_mode="stretch_width",
-            margin=0,
             styles={
                 "padding": "12px 24px",
                 "border-top": "1px solid var(--mui-palette-divider)",
-                "align-items": "center",
                 "gap": "8px",
-                "flex-wrap": "wrap",
             },
             css_classes=["flowdash-wizard-footer"],
         )
@@ -1412,13 +1408,11 @@ class SetupWizard(Viewer):
         edit = pmui.Button(label="Edit", variant="text", size="small", margin=0)
         edit.on_click(lambda _event, i=i: self.show(i))
         return pmui.Paper(
-            pn.Row(
+            toolbar(
                 pmui.Typography(step.title, variant="subtitle1", sx={"fontWeight": 500}, margin=0),
                 pn.layout.HSpacer(),
                 edit,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"align-items": "center"},
+                styles={"flex-wrap": "nowrap"},
             ),
             *[
                 pmui.Typography(

@@ -20,7 +20,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from panel_flowdash.ui.tokens import BREAKPOINTS, MUI_SPACING_UNIT, RADIUS, SPACE, TYPE, WIDTH
+from panel_flowdash.ui import BREAKPOINTS, MUI_SPACING_UNIT, RADIUS, SPACE, TYPE, WIDTH
 
 SRC = Path(__file__).parents[1] / "src" / "panel_flowdash"
 

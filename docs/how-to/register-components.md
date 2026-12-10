@@ -827,6 +827,23 @@ must not name an id or former id of another component, and its id must not be
 another component's former id. To resolve a clash, give the library's
 components other ids through a mapping, for example `"my_library:COMPONENTS"`.
 
+A library can also give the AI agents tools for its components. Its
+`__flowdash_agent_tools__` holds `AgentTools`, toolsets, a list of them, or a
+function without arguments returning them, which keeps importing the library free
+of pydantic-ai; FlowDash calls it once and offers the tools to the assistant and the
+Explore agent of every app that serves the library (see
+[Add tools to both agents](enable-the-agent.md#add-tools-to-both-agents)):
+
+```python
+# my_library/__init__.py
+def __flowdash_agent_tools__():
+    from panel_flowdash.agent import AgentTools
+
+    from .agent import revenue_toolset
+
+    return AgentTools(revenue_toolset(), places={"add_revenue_chart": "Revenue/chart"})
+```
+
 `flowdash serve` puts the project directory first on `sys.path`, so a module in
 the project with the same name as a library, such as `my_project/my_library.py`,
 is imported in its place.

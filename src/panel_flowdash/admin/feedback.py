@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.audit import _when
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption
+from panel_flowdash.admin.kit import caption, toolbar
 from panel_flowdash.asset_store import AssetStoreError
 from panel_flowdash.feedback import (
     DATASET_NAME,
@@ -119,15 +119,14 @@ class FeedbackAdmin(Viewer):
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        toolbar = pn.Row(
+        filters = toolbar(
             self._rating,
             self._state,
             pn.layout.HSpacer(),
             self._refresh,
             self._export,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._table = DataTable(
             columns=FEEDBACK_COLUMNS,
@@ -139,7 +138,7 @@ class FeedbackAdmin(Viewer):
         self._table.on_action(self._on_action)
         self._layout = pn.Column(
             self._alert,
-            toolbar,
+            filters,
             self._table,
             pn.Row(self._count, margin=(8, 0, 0, 0)),
             caption(

@@ -26,6 +26,8 @@ from panel_flowdash.admin.access import has_sign_in
 from panel_flowdash.admin.form import current_app, current_section
 from panel_flowdash.admin.kit import (
     DRAWER_SX,
+    EDGE_BUTTON_SX,
+    EDGE_INSET,
     KEY_SVG,
     LINK_SVG,
     LOCK_SVG,
@@ -35,6 +37,7 @@ from panel_flowdash.admin.kit import (
     clear_text,
     esc,
     heading,
+    toolbar,
 )
 from panel_flowdash.ai import (
     KEY_CHECKS,
@@ -309,16 +312,12 @@ class AISettings(Viewer):
             label="Add model", icon="add", variant="contained", size="small", margin=0
         )
         self._add_button.on_click(lambda _event: self.open_model(None))
-        toolbar = pn.Row(
+        models_toolbar = toolbar(
             caption("Click a model to change who it is offered to, its settings and its limit."),
             pn.layout.HSpacer(),
             self._add_button,
-            margin=0,
-            sizing_mode="stretch_width",
             styles={
                 "padding": "8px 12px",
-                "align-items": "center",
-                "flex-wrap": "wrap",
                 "gap": "12px",
                 "border-bottom": "1px solid var(--mui-palette-divider)",
             },
@@ -326,7 +325,7 @@ class AISettings(Viewer):
         self._table = DataTable(
             columns=MODEL_COLUMNS,
             row_class="flowdash-admin-row",
-            toolbar=toolbar,
+            toolbar=models_toolbar,
             footer=caption(
                 "The picker shows the models a person may use; with one usable model it shows "
                 "it as a label.",
@@ -475,18 +474,21 @@ class AISettings(Viewer):
             variant="text",
             size="small",
             margin=0,
+            sx=EDGE_BUTTON_SX,
             disabled=not self.editable,
         )
         replace.on_click(lambda _event, name=name: self.open_key_dialog(name))
-        test = pmui.Button(label="Test", variant="text", size="small", margin=0)
+        test = pmui.Button(label="Test", variant="text", size="small", margin=0, sx=EDGE_BUTTON_SX)
         test.on_click(lambda _event, name=name: pn.state.execute(partial(self.test, name)))
         return pmui.Paper(
             head,
-            pn.Row(replace, test, margin=(12, 0, 0, -8), styles={"gap": "8px"}),
+            pn.Row(replace, test, margin=(12, 0, 0, -EDGE_INSET), styles={"gap": "8px"}),
             variant="outlined",
             margin=0,
             width=None,
-            styles={"flex": "1 1 220px", "min-width": "220px", "max-width": "100%"},
+            # On the element too, so no margin the card's model carries insets it from the
+            # headings and the table: the cards share the section's content edges.
+            styles={"flex": "1 1 220px", "min-width": "220px", "max-width": "100%", "margin": "0"},
             sx={
                 "p": 2,
                 **({"borderColor": "error.main"} if status.rejected else {}),
@@ -756,11 +758,11 @@ class AISettings(Viewer):
                 styles={"gap": "12px"},
             ),
             self._spend,
-            pn.Row(
+            toolbar(
                 self._fallback_on,
                 self._fallback,
-                margin=0,
-                styles={"align-items": "center", "gap": "8px", "flex-wrap": "wrap"},
+                sizing_mode=None,
+                styles={"gap": "8px"},
             ),
             margin=0,
             sizing_mode="stretch_width",

@@ -179,6 +179,9 @@ How to work:
   not have may be added as offered, without config of its own.
 - Earlier answers stay as they are. Changing a node of one changes a copy of
   it, whose new name the tool result gives; use that name from then on.
+- When the question is about what the user will select on a view, place that
+  view and connect what follows its selection to it in the same answer: the
+  feed shows them together, and adding one to a dashboard adds them all.
 """
 
 #: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
