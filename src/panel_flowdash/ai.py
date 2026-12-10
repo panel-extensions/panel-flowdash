@@ -41,6 +41,7 @@ import asyncio
 import atexit
 import contextlib
 import datetime as dt
+import hashlib
 import json
 import logging
 import math
@@ -573,6 +574,30 @@ def model_object(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> t.Any:
     except Exception as exc:
         logger.warning("Could not make the model %s: %s", entry.id, type(exc).__name__)
         return None
+
+
+def model_fingerprint(entry: ModelEntry, ai: Mapping[str, t.Any] | None) -> str:
+    """Return a hash of what *entry* runs with: its settings and its provider's key and URL.
+
+    Two fingerprints differ when an admin edited what the model runs with,
+    e.g. its key, so a session can rebuild it. The key is resolved, so a
+    key replaced under the same reference counts too, and only its hash is kept.
+    """
+    config = provider_config(ai, entry.provider)
+    if "api_key" in config:
+        try:
+            config["api_key"] = resolve_secret(config["api_key"])
+        except SecretError:
+            pass
+    data = {
+        "id": entry.id,
+        "settings": dict(entry.settings),
+        "provider": config,
+        # A model object given in code is the same model for as long as it is the same object.
+        "model": id(entry.model) if entry.model is not None else None,
+    }
+    text = json.dumps(data, sort_keys=True, default=repr)
+    return hashlib.sha256(text.encode()).hexdigest()
 
 
 def model_choice(entry: ModelEntry, ai: Mapping[str, t.Any] | None, default: str | None = None):

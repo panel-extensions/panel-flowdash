@@ -508,6 +508,127 @@ class TestModels:
         assert session.plan_request("openai:a")[0] == "openai:a"
         assert session.plan_request("openai:b")[0] is None
 
+    def _edited_model_app(self, tmp_path, monkeypatch, **params):
+        """Return an app on models openai:a and openai:b keyed by ``$FD_KEY_OLD``, and its watched doc."""
+        pytest.importorskip("pydantic_ai")
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+
+        monkeypatch.setattr(util_module, "_MODEL_SESSIONS", weakref.WeakKeyDictionary())
+        monkeypatch.setattr(AgentRunner, "unavailable_reason", lambda self, target: None)
+        monkeypatch.setenv("FD_KEY_OLD", "sk-old")
+        monkeypatch.setenv("FD_KEY_NEW", "sk-new")
+        from pydantic_ai.models.function import FunctionModel
+
+        async def stream(messages, info):
+            yield "ok"
+
+        def keyed_model(entry, ai):
+            # Like the provider's model, made with the key the file names; no client package needed.
+            model = FunctionModel(stream_function=stream, model_name=entry.id)
+            model.api_key = resolve_secret(ai_module.provider_config(ai, "openai")["api_key"])
+            return model
+
+        monkeypatch.setattr(ai_module, "model_object", keyed_model)
+        text = (
+            "ai:\n  models:\n    - id: openai:a\n    - id: openai:b\n"
+            "  providers:\n    openai:\n      api_key: '${FD_KEY_OLD}'\n"
+        )
+        app, doc = _app(tmp_path, text, **params), Document()
+        watch_models(doc, tmp_path / PROJECT_FILE, app._refresh_models)
+        monkeypatch.setattr(app, "_notify", lambda *_a, **_kw: None)
+        return app, doc
+
+    @staticmethod
+    def _replace_key(app, variable):
+        view = _section(app, "ai")
+        view.open_key_dialog("openai")
+        view._use_env.value = True
+        view._env_name.value = variable
+        assert view.save_key()
+
+    async def test_an_edited_key_reaches_an_open_session_on_its_next_request(
+        self, sections, tmp_path, monkeypatch
+    ):
+        from pydantic_ai.models.function import FunctionModel
+
+        from panel_flowdash.agent.assistant import create_agent
+
+        built = []
+
+        async def stream(messages, info):
+            yield "ok"
+
+        def factory(target, choice):
+            built.append((choice.id, target.api_key))
+            return create_agent(FunctionModel(stream_function=stream))
+
+        app, _doc = self._edited_model_app(
+            tmp_path, monkeypatch, agent_factory=factory, explore_agent_factory=factory
+        )
+        session = app._agent_session
+        runner = session.runner
+        session.drawer.chat.model_id = "openai:b"
+        await runner.run("Hi")
+        assert built[-1] == ("openai:b", "sk-old")
+        self._replace_key(app, "FD_KEY_NEW")
+        for each in session.runners:
+            assert each.model.api_key == "sk-new"
+        await runner.run("Again")
+        assert built[-1] == ("openai:b", "sk-new")
+        assert session.drawer.chat.model_id == "openai:b"
+        await session.explore_runner.run("Explore")
+        assert built[-1] == ("openai:a", "sk-new")
+        # A save that leaves a model's key and settings as they were keeps its agent.
+        count = len(built)
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._label.value = "Bee"
+        assert view.save_model()
+        await runner.run("Once more")
+        assert len(built) == count
+
+    def test_an_edited_key_reaches_a_runner_on_its_agent_s_own_model(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        session = app._agent_session
+        runner = session.explore_runner
+        runner.model = None
+        assert session.model_id(session.running_model("explore", runner.agent)) == "openai:a"
+        self._replace_key(app, "FD_KEY_NEW")
+        assert runner.model.api_key == "sk-new"
+
+    def test_an_edited_label_shows_in_the_open_session_s_picker(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        chat = app._agent_session.drawer.chat
+        chat.model_id = "openai:b"
+        view = _section(app, "ai")
+        view.open_model("openai:b")
+        view._label.value = "Bee"
+        assert view.save_model()
+        assert [(c.id, c.name) for c in chat.model_picker.choices] == [
+            ("openai:a", "openai:a"),
+            ("openai:b", "Bee"),
+        ]
+        assert chat.model_id == "openai:b"
+
+    async def test_a_removed_model_is_still_refused_after_an_edit(
+        self, sections, tmp_path, monkeypatch
+    ):
+        app, _doc = self._edited_model_app(tmp_path, monkeypatch)
+        session = app._agent_session
+        session.drawer.chat.model_id = "openai:b"
+        view = _section(app, "ai")
+        assert view.remove_model("openai:b")
+        self._replace_key(app, "FD_KEY_NEW")
+        assert [c.id for c in session.drawer.chat.model_picker.choices] == ["openai:a"]
+        model_id, _kwargs, note = session.plan_request("openai:b")
+        assert model_id is None and "no longer offered" in note
+        assert session.runner.model.api_key == "sk-new"
+        assert session.plan_request(session.runner.model)[0] == "openai:a"
+
     def test_removing_a_model_drops_the_fallbacks_to_it(self, sections, tmp_path):
         text = "ai:\n  models:\n    - id: openai:a\n      fallback: openai:b\n    - id: openai:b\n"
         view = _section(_app(tmp_path, text), "ai")
@@ -1087,3 +1208,16 @@ def test_last_used_older_than_a_day_shows_the_day_without_padding(module):
 
     ago = importlib.import_module(f"panel_flowdash.admin.{module}")._ago
     assert ago(dt.datetime(2026, 1, 5, tzinfo=dt.UTC)) == "5 Jan"
+
+
+def test_a_model_s_fingerprint_follows_its_key_without_holding_it(monkeypatch):
+    entry = ModelEntry("openai:a", "A")
+    ai = {"providers": {"openai": {"api_key": "${FD_KEY}"}}}
+    monkeypatch.setenv("FD_KEY", "sk-first")
+    first = ai_module.model_fingerprint(entry, ai)
+    assert "sk-first" not in first
+    assert ai_module.model_fingerprint(ModelEntry("openai:a", "Renamed"), ai) == first
+    monkeypatch.setenv("FD_KEY", "sk-second")
+    assert ai_module.model_fingerprint(entry, ai) != first
+    settings = ModelEntry("openai:a", settings={"temperature": 0.2})
+    assert ai_module.model_fingerprint(settings, ai) != ai_module.model_fingerprint(entry, ai)
