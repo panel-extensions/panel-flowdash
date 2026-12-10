@@ -229,6 +229,13 @@ class Segment(t.NamedTuple):
     menu_title: str | None = None
 
 
+def _crumbs(segments: t.Sequence[Segment]) -> list[Crumb]:
+    return [
+        Crumb(seg.label, None if i == len(segments) - 1 else seg.path)
+        for i, seg in enumerate(segments)
+    ]
+
+
 class AppShell:
     """The chrome around a FlowDashApp page in the ``rail`` navigation variant.
 
@@ -804,11 +811,7 @@ class AppShell:
 
     def crumbs(self) -> list[Crumb]:
         """Return the breadcrumb trail for the current route, the current page last."""
-        segments = self.segments()
-        return [
-            Crumb(seg.label, None if i == len(segments) - 1 else seg.path)
-            for i, seg in enumerate(segments)
-        ]
+        return _crumbs(self.segments())
 
     def segments(self) -> list[Segment]:
         """Return the places the breadcrumb shows after the root, the current page last.
@@ -1078,12 +1081,7 @@ class AppShell:
 
     def _render_breadcrumb(self):
         segments = self.segments()
-        self._app._sync_document_title(
-            [
-                Crumb(seg.label, None if i == len(segments) - 1 else seg.path)
-                for i, seg in enumerate(segments)
-            ]
-        )
+        self._app._sync_document_title(_crumbs(segments))
         editing = self._showing_dashboard() and self._app._editor.editable
         trail = [self._segment_dict(seg) for seg in segments]
         root = self._root()

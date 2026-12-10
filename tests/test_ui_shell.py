@@ -1605,6 +1605,12 @@ class TestBreadcrumbTrail:
         assert app._shell.crumbs() == [Crumb("Data")]
         assert "crumbs callable failed" in caplog.text
 
+    @pytest.mark.parametrize("search", ["", "?view=browse"])
+    async def test_the_ask_home_is_the_root_whichever_view_it_shows(self, app, search):
+        app.home = "explore"
+        app._shell.sync("/", search)
+        assert app._shell.crumbs() == []
+
     async def test_edit_mode_makes_the_trail_compact(self, app):
         _open(app, "Plant", edit=True)
         assert app._shell.breadcrumb.compact
