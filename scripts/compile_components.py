@@ -3,15 +3,17 @@
 Each bundle imports React and Material UI through the import map from the
 panel-material-ui bundle the rest of the page loads, so it is a few
 kilobytes and follows the page's theme. Until ``panel compile`` honors
-``_esm_externals``, this runs esbuild directly.
+``_esm_externals``, this runs esbuild directly. The camera, a plain
+JSComponent, is compiled by ``panel compile`` with the library on its import
+map installed from npm.
 
 The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
 bundles whose source changed. It renders each component from a stand-in
-class rather than the real one, so a build needs panel-material-ui and
-esbuild but none of fd's other dependencies. Needs ``esbuild`` (or ``npx``)
-on the PATH and a panel-material-ui whose MaterialUIComponent has
-``_esm_externals``.
+class rather than the real one, and loads the camera's module on its own, so
+a build needs panel-material-ui, esbuild and npm but none of fd's other
+dependencies. Needs ``esbuild`` (or ``npx``) and ``npm`` on the PATH and a
+panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
     python scripts/compile_components.py          # the bundles whose source changed
     python scripts/compile_components.py --force  # every bundle
@@ -19,7 +21,10 @@ on the PATH and a panel-material-ui whose MaterialUIComponent has
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
+import os
 import pathlib
 import shutil
 import subprocess
@@ -40,7 +45,16 @@ COMPONENTS = {
     "IssueList": "ui/issue_list.jsx",
     "StepList": "ui/step_list.jsx",
     "Tile": "ui/tile.jsx",
+    "DashboardCamera": "agent/camera.js",
 }
+
+#: The bundles not named ``<name>.bundle.js``. The camera's name keeps Panel
+#: from loading it by itself on a Panel where it is not used.
+BUNDLES = {"DashboardCamera": "agent/camera.bundle.js"}
+
+#: The plain JSComponents, compiled by ``panel compile`` from the real class,
+#: and their modules, which import nothing of panel_flowdash.
+JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
 
 
 def source_path(name: str) -> pathlib.Path:
@@ -50,6 +64,8 @@ def source_path(name: str) -> pathlib.Path:
 
 def bundle_path(name: str) -> pathlib.Path:
     """Return the path of *name*'s bundle."""
+    if name in BUNDLES:
+        return PACKAGE / BUNDLES[name]
     return source_path(name).parent / f"{name}.bundle.js"
 
 
@@ -98,6 +114,16 @@ def stand_in(name: str):
     return type(name, (MaterialUIComponent,), {"__module__": module.__name__, "_esm": source.name})
 
 
+def load_class(name: str):
+    """Return the JSComponent *name*, from its module loaded on its own."""
+    path = PACKAGE / JS_COMPONENTS[name]
+    spec = importlib.util.spec_from_file_location(f"_panel_flowdash_build.{path.stem}", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return getattr(module, name)
+
+
 def esbuild() -> list[str]:
     """Return the command that runs esbuild."""
     if shutil.which("esbuild"):
@@ -110,9 +136,33 @@ def esbuild() -> list[str]:
     )
 
 
+def compile_js_component(name: str) -> pathlib.Path:
+    """Compile the JSComponent *name* with the libraries on its import map."""
+    from panel.io.compile import compile_components
+
+    if shutil.which("npm") is None:
+        sys.exit(f"Compiling {name} needs npm on the PATH.")
+    out = bundle_path(name)
+    ret = compile_components([load_class(name)], outfile=out, minify=True)
+    if sys.platform != "win32":
+        # npm can leave the stdout it shares non-blocking, and a later write then fails.
+        import fcntl
+
+        with contextlib.suppress(OSError, ValueError):
+            flags = fcntl.fcntl(sys.stdout, fcntl.F_GETFL)
+            fcntl.fcntl(sys.stdout, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+    if ret != 0:
+        sys.exit(f"Could not compile {name}")
+    out.write_text(f"{header(name)}\n{out.read_text(encoding='utf-8')}", encoding="utf-8")
+    return out
+
+
 def compile_component(name: str) -> pathlib.Path:
     """Compile *name* next to its source and return the bundle's path."""
     from panel.io.compile import generate_index
+
+    if name in JS_COMPONENTS:
+        return compile_js_component(name)
 
     cls = stand_in(name)
     externals = [

@@ -2,8 +2,10 @@
 
 import asyncio
 import base64
+import hashlib
 import io
 import os
+import pathlib
 import types
 
 import pytest
@@ -25,11 +27,14 @@ from pydantic_ai.profiles import ModelProfile
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.camera import (
+    BUNDLE,
+    BUNDLE_PANEL,
     MAX_EDGE,
     MAX_PARTS,
     CaptureUnavailable,
     DashboardCamera,
     Snapshot,
+    bundled,
     look,
     picture,
 )
@@ -435,3 +440,42 @@ def test_the_camera_decodes_only_a_png_of_the_size_it_asked_for(data):
 def test_a_picture_that_is_not_a_png_is_not_cut():
     with pytest.raises(Exception, match="cannot identify"):
         picture(_eps())
+
+
+def test_the_camera_bundle_was_compiled_from_the_current_source():
+    source = pathlib.Path(DashboardCamera._module_path) / DashboardCamera._esm
+    first = BUNDLE.read_text(encoding="utf-8").partition("\n")[0]
+    digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
+
+    assert first == f"// source {digest}", "Recompile with `python scripts/compile_components.py`"
+
+
+def test_the_camera_bundle_holds_the_library_rather_than_loading_it():
+    bundle = BUNDLE.read_text(encoding="utf-8")
+
+    assert "domToPng" in bundle
+    assert "esm.sh" not in bundle and "https://" not in bundle
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("1.11.3a0", False), ("1.12.0b0", False), (str(BUNDLE_PANEL), True), ("1.13.0", True)],
+)
+def test_the_camera_uses_its_bundle_from_the_first_panel_it_is_safe_on(
+    monkeypatch, version, expected
+):
+    import panel as pn
+
+    monkeypatch.setattr(pn, "__version__", version)
+
+    assert bundled() is expected
+
+
+def test_the_camera_class_follows_the_panel_it_runs_on():
+    assert DashboardCamera._bundle == (BUNDLE if bundled() else None)
+
+
+def test_panel_does_not_pick_up_the_bundle_by_itself(monkeypatch):
+    monkeypatch.setattr(DashboardCamera, "_bundle", None)
+
+    assert DashboardCamera._resolve_bundle_path() is None

@@ -20,8 +20,10 @@ backend = { name = "pixi-build-python", version = ">=0.4.4" }
 [package.host-dependencies]
 hatchling = "*"
 hatch-vcs = "*"
-# hatch_build.py compiles the component bundles against panel-material-ui with esbuild.
+# hatch_build.py compiles the component bundles against panel-material-ui with esbuild,
+# and the camera's with the library on its import map from npm.
 esbuild = "*"
+nodejs = "*"
 panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
 panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
 
@@ -39,6 +41,7 @@ pyyaml = "*"
 panel_flowdash = { path = "." }
 # The compile task.
 esbuild = "*"
+nodejs = "*"
 # The rail needs panel-material-ui 0.18's NavigationRail, and Panel 1.11.3a0 is the first to
 # allow 0.18; both are only on the pyviz dev label so far. They have to come from conda, as
 # conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that

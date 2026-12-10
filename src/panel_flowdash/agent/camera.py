@@ -2,10 +2,12 @@
 
 The browser draws the picture: :class:`DashboardCamera` sits hidden on the
 page and, asked for an element, copies it with its styles, charts and
-canvases into an image (with the modern-screenshot library, loaded from the
-page's import map on first use). So the picture shows what the user sees,
-unsaved changes, filters and colour scheme included, and nothing the user
-may not see. Without a browser on the page there is no picture.
+canvases into an image with the modern-screenshot library, which the
+camera's compiled bundle holds, so no connection to a CDN is needed (on a
+Panel older than :data:`BUNDLE_PANEL` the browser loads the library from
+esm.sh on the first picture instead). So the picture shows what the user
+sees, unsaved changes, filters and colour scheme included, and nothing the
+user may not see. Without a browser on the page there is no picture.
 """
 
 from __future__ import annotations
@@ -15,17 +17,33 @@ import base64
 import binascii
 import io
 import math
+import pathlib
 import typing as t
 import uuid
 from dataclasses import dataclass
 
+import panel as pn
+from packaging.version import Version
 from panel.custom import JSComponent
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
 
-#: The library that draws the picture, loaded by the browser on the first capture.
+#: The library that draws the picture. Building the package compiles this
+#: version into :data:`BUNDLE`; without the bundle the browser loads it from
+#: here on the first capture.
 MODERN_SCREENSHOT = "https://esm.sh/modern-screenshot@4.6.0"
+
+#: The camera compiled with modern-screenshot. Its name keeps Panel from
+#: loading it by itself, on a Panel where it is not used.
+BUNDLE = pathlib.Path(__file__).parent / "camera.bundle.js"
+
+#: The first Panel on which loading the camera from its bundle leaves the rest
+#: of the page alone. On older ones, a ReactComponent connects the child views
+#: it builds only once all of them are built, and the bundle's import keeps
+#: the main area from hearing the server replace its loading skeleton, so the
+#: dashboard never shows (holoviz/panel#9281).
+BUNDLE_PANEL = Version("1.12.0rc1")
 
 #: The longest edge of a picture, in pixels; models scale larger images down anyway.
 MAX_EDGE = 1568
@@ -46,6 +64,11 @@ SETTLE_MS = 3000
 SLACK = 2
 
 VIEWS = ("dashboard", "report", "canvas")
+
+
+def bundled() -> bool:
+    """Whether the camera loads modern-screenshot from its bundle rather than from esm.sh."""
+    return Version(pn.__version__) >= BUNDLE_PANEL
 
 
 class CaptureUnavailable(Exception):
@@ -81,6 +104,8 @@ class DashboardCamera(JSComponent):
     It renders nothing, but must be on the page. :meth:`capture` marks a
     Panel object with a CSS class and asks the browser for a picture of it.
     """
+
+    _bundle = BUNDLE if bundled() else None
 
     _esm = "camera.js"
 
@@ -380,12 +405,15 @@ async def look(
 
 
 __all__ = [
+    "BUNDLE",
+    "BUNDLE_PANEL",
     "MAX_EDGE",
     "VIEWS",
     "CaptureUnavailable",
     "DashboardCamera",
     "Picture",
     "Snapshot",
+    "bundled",
     "look",
     "picture",
     "show_view",

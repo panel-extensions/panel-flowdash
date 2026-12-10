@@ -10,6 +10,7 @@ import pytest
 # Walking the package from panel_flowdash.agent.actions first runs into an import cycle
 # through the command palette, which importing the app first avoids.
 import panel_flowdash.app  # noqa: F401
+from panel_flowdash.agent import camera
 from panel_flowdash.ui.compiled import CompiledComponent
 
 from .test_esm_files import _import_all, _subclasses
@@ -25,6 +26,8 @@ def _load(name, path):
 
 
 compiler = _load("_test_compile_components", ROOT / "scripts" / "compile_components.py")
+
+MUI_COMPONENTS = sorted(set(compiler.COMPONENTS) - set(compiler.JS_COMPONENTS))
 
 
 def _compiled_components():
@@ -52,7 +55,7 @@ def test_every_compiled_component_is_compiled():
     # import map differently from the others would break them all.
     components = _compiled_components()
 
-    assert sorted(components) == sorted(compiler.COMPONENTS)
+    assert sorted(components) == MUI_COMPONENTS
     for name, cls in components.items():
         assert (
             compiler.source_path(name)
@@ -61,7 +64,23 @@ def test_every_compiled_component_is_compiled():
         assert compiler.bundle_path(name) == pathlib.Path(cls._bundle)
 
 
-@pytest.mark.parametrize("name", sorted(compiler.COMPONENTS))
+def test_the_camera_is_compiled_from_its_module():
+    cls = camera.DashboardCamera
+
+    assert compiler.source_path(cls.__name__) == pathlib.Path(camera.__file__).parent / cls._esm
+    assert compiler.bundle_path(cls.__name__) == camera.BUNDLE
+    assert compiler.PACKAGE / compiler.JS_COMPONENTS[cls.__name__] == pathlib.Path(camera.__file__)
+
+
+def test_the_camera_module_loads_on_its_own():
+    cls = compiler.load_class("DashboardCamera")
+
+    assert cls is not camera.DashboardCamera
+    assert cls._importmap == camera.DashboardCamera._importmap
+    assert cls._render_esm(compiled=False) == camera.DashboardCamera._render_esm(compiled=False)
+
+
+@pytest.mark.parametrize("name", MUI_COMPONENTS)
 def test_the_stand_in_renders_what_the_component_renders(name):
     cls = _compiled_components()[name]
     stand_in = compiler.stand_in(name)
@@ -77,10 +96,11 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
     assert compiler.stale() == []
 
     compiler.bundle_path("Tile").unlink()
+    compiler.bundle_path("DashboardCamera").unlink()
     source = compiler.source_path("StepList")
     source.write_text(source.read_text() + "\n// changed\n")
 
-    assert compiler.stale() == ["StepList", "Tile"]
+    assert compiler.stale() == ["StepList", "Tile", "DashboardCamera"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):

@@ -21,6 +21,7 @@ from pydantic_ai.messages import (
 )
 from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+from panel_flowdash.agent.camera import BUNDLE_PANEL, bundled
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 
 from .test_ui_shell import _serve_app, _store_with
@@ -117,3 +118,23 @@ def test_a_tile_is_pictured_on_its_own(page):
     assert caption.startswith("A picture of tile 'n1'")
     tile = Image.open(io.BytesIO(image.data))
     assert 50 < tile.width < 1568 and tile.height > 20
+
+
+@pytest.mark.skipif(not bundled(), reason=f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
+def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
+    fetched = []
+    page.route(
+        re.compile("modern-screenshot"),
+        lambda route: (fetched.append(route.request.url), route.abort()),
+    )
+    store, (dash,) = _store_with("Plant")
+    returned = []
+    _serve_app(page, store, f"/asset/{dash}", [], agent=_looking_agent({"node": "n1"}, returned))
+    page.get_by_text("note tile").first.wait_for()
+    _ask(page, "Look at the note")
+
+    wait_until(lambda: bool(returned), page, timeout=AGENT_RUN_TIMEOUT)
+    caption, image = returned[0]
+    assert caption.startswith("A picture of tile 'n1'")
+    assert Image.open(io.BytesIO(image.data)).width > 50
+    assert fetched == []
