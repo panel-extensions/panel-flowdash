@@ -12,8 +12,10 @@ from panel_flowdash import register
     provides=[{"key": "category", "type": "str"}],
 )
 def app(config):
-    return pmui.Select(
+    widget = pmui.Select(
         label="Category",
         options=["Electronics", "Clothing", "Food", "Books"],
         value="Electronics",
     )
+    config.category = widget.param.value
+    return widget

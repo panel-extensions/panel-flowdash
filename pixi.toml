@@ -146,6 +146,11 @@ cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --update-visual --browser
 depends-on = ["_install-ui"]
 description = "Write the main pages' screenshot baselines (run on Linux)"
 
+[feature.test-ui.tasks.docs-thumbnails]
+cmd = 'python scripts/gallery_thumbnails.py'
+depends-on = ["_install-ui"]
+description = "Take the examples gallery's thumbnails by serving each example"
+
 [feature.docs.dependencies]
 zensical = "*"
 mkdocstrings-python = "*"

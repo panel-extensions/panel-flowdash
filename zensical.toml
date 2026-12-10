@@ -76,6 +76,9 @@ nav = [
     {"Gallery" = "examples/index.md"},
     {"Wind Energy Explorer" = "examples/wind-energy.md"},
     {"Energy Transition Tracker" = "examples/energy-transition.md"},
+    {"Complex Dataflow" = "examples/complex-dataflow.md"},
+    {"Simple Dataflow" = "examples/simple-dataflow.md"},
+    {"Basic Pages" = "examples/basic.md"},
     {"Viewer Components" = "examples/viewer-components.md"},
     {"Multi-step Pipeline" = "examples/pipeline.md"}
   ]},
