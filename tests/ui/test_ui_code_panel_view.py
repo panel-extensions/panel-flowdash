@@ -4,6 +4,7 @@ import pandas as pd
 import panel as pn
 import param
 import pytest
+from packaging.version import Version
 from panel.tests.util import wait_until
 from panel.viewable import Viewer
 
@@ -110,6 +111,7 @@ def test_the_view_of_a_spec_node_draws_its_chart(page):
 
 
 @pytest.mark.xfail(
+    Version(pn.__version__) < Version("1.12.0rc0"),
     strict=True,
     raises=TimeoutError,
     reason=(
