@@ -497,7 +497,7 @@ class AgentSession:
         sensitive = _sensitive_matcher(patterns, self.ops) if patterns else None
         return self.extensions.for_run(surface, agent, sensitive, offered)
 
-    def _mcp_toolsets(self, surface: str) -> list:
+    def _mcp_toolsets(self, surface: str, *, model_id: str | None = None) -> list:
         """Build resilient MCP toolsets for *surface* using current config and dynamic auth."""
         from pathlib import Path
 
@@ -520,7 +520,12 @@ class AgentSession:
             if hasattr(app, "_authorize_admin")
             else bool(getattr(app, "is_admin", False))
         )
-        return build_mcp_toolsets(
+        oauth_manager = (
+            app._oauth_manager()
+            if any(c.is_oauth for c in configs) and hasattr(app, "_oauth_manager")
+            else None
+        )
+        toolsets = build_mcp_toolsets(
             configs,
             surface=surface,
             identity=app._identity,
@@ -531,7 +536,19 @@ class AgentSession:
             allowed_secret_env=app._allowed_secret_env_vars(),
             directory=directory,
             project_key=project_check_key(project, directory),
+            oauth_manager=oauth_manager,
+            model_id=model_id,
+            agent_label=surface,
         )
+        unconnected = [ts for ts in toolsets if getattr(ts, "needs_oauth", False)]
+        if unconnected and hasattr(app, "_notify"):
+            names = ", ".join(ts.config.name for ts in unconnected)
+            app._notify(
+                "info",
+                f"Connect {names} in MCP settings to use its tools.",
+                duration=8000,
+            )
+        return toolsets
 
     def _extra_capabilities(self) -> list:
         """Return run-scoped capabilities, including dynamic `tool_authorize` when configured."""
@@ -1024,7 +1041,6 @@ class _SessionRunner(AgentRunner):
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy()
-        mcp_toolsets = self._session._mcp_toolsets(self._surface)
         extra_caps = self._session._extra_capabilities()
         if extra_caps:
             base_caps = list(self.run_kwargs.get("capabilities") or ())
@@ -1038,6 +1054,7 @@ class _SessionRunner(AgentRunner):
             self._session.app._notify("warning" if model_id else "error", note, duration=8000)
         if model_id is None and note:
             return None
+        mcp_toolsets = self._session._mcp_toolsets(self._surface, model_id=model_id)
         # The limit's fallback wins over a model the caller passed.
         kwargs = {**kwargs, **model_kwargs}
         try:

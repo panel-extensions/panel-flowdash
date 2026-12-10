@@ -57,6 +57,8 @@ For the [admin path](../paths/admin.md). Background:
   project's `__init__.py`, the admin view and the homepage
 - [Enable the AI Agent](enable-the-agent.md): models, the assistant, Explore,
   rights and the audit log
+- [Connect an OAuth MCP Server](connect-oauth-mcp.md): per-user OAuth 2.1,
+  CIMD hosting and the Kilo Pages preset
 - [Manage Permissions](manage-permissions.md): sign-in, groups, sharing and
   who may administer a dashboard
 - [Let Admins Connect Data Sources](connect-sources.md): the Sources section

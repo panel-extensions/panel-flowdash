@@ -53,6 +53,7 @@ nav = [
     {"Run a Project" = [
       {"Serve a Project" = "how-to/serve-project.md"},
       {"Enable the AI Agent" = "how-to/enable-the-agent.md"},
+      {"Connect an OAuth MCP Server" = "how-to/connect-oauth-mcp.md"},
       {"Manage Permissions" = "how-to/manage-permissions.md"},
       {"Let Admins Connect Data Sources" = "how-to/connect-sources.md"},
       {"Deploy for Many Users" = "how-to/deploy-for-many-users.md"},

@@ -866,12 +866,18 @@ def app_tool_service(app: t.Any, models: ModelService | None = None) -> ToolServ
     def connect(config):
         from panel_flowdash.agent.mcp import _create_raw_toolset
 
+        oauth_manager = (
+            app._oauth_manager() if config.is_oauth and hasattr(app, "_oauth_manager") else None
+        )
         return _create_raw_toolset(
             config,
             allowed_stdio=app._allowed_stdio_commands(),
             allowed_stdio_env=app._allowed_stdio_env(),
             allowed_secret_env=app._allowed_secret_env_vars(),
             directory=directory(),
+            identity=getattr(app, "_identity", None),
+            oauth_manager=oauth_manager,
+            agent_label="nodes",
         )
 
     def authorize(name: str) -> bool:
