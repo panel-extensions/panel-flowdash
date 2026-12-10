@@ -92,6 +92,8 @@ EXTENSION_POINTS: dict[str, tuple[str, ...]] = {
         "panel_flowdash.sidebar.SidebarItem",
         "panel_flowdash.sidebar.SidebarAction",
         "panel_flowdash.sidebar.SidebarContext",
+        "panel_flowdash.sidebar.BreadcrumbSegment",
+        "panel_flowdash.sidebar.BreadcrumbItem",
     ),
 }
 
