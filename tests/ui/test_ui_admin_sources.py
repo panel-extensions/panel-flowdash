@@ -126,8 +126,10 @@ def test_a_connection_result_shows_when_the_click_is_slow_to_flush(
     # Bokeh handles the click in a locked callback on a worker thread. Holding
     # it between taking its held changes and releasing the hold lets the test
     # task's own changes join that hold, as happens on a loaded CI machine.
+    # Only Panel releases before holoviz/panel#9282 (1.12.0rc0) let the change
+    # join the hold, so on newer Panel this checks the flow, not the race.
     take = getattr(panel_document, "_take_held_events", None)
-    if take is None:
+    if take is None or not hasattr(state, "_on_loop_thread"):
         pytest.skip("Panel no longer flushes held changes this way")
 
     def slow_take(doc):

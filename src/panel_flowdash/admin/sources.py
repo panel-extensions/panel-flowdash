@@ -239,11 +239,13 @@ class SourcesAdmin(Viewer):
     def _execute(self, method: t.Callable[..., t.Awaitable], *args: t.Any) -> None:
         """Run async *method* with its changes to the page made under the document's lock.
 
-        Bokeh may handle a click in a locked callback on a worker thread, and a
-        task started from it with ``pn.state.execute`` alone runs on the loop
-        meanwhile. Before holoviz/panel#9282, a change the task made while the
-        worker still held the document could come back as if the browser had
-        sent it, so e.g. "Testing the connection…" stayed after the result.
+        A task started with ``pn.state.execute`` alone changes the page without
+        the lock, so its changes can reach the browser after ones made later
+        under the lock, on any Panel version. On Panels before holoviz/panel#9282
+        (1.12.0rc0) it was worse: Bokeh may handle a click in a locked callback
+        on a worker thread, and a change the task made while that thread still
+        held the document came back as if the browser had sent it, so
+        "Testing the connection…" stayed after the result.
         """
         doc = pn.state.curdoc
 
