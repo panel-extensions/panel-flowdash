@@ -715,9 +715,15 @@ Data catalog) links directly to `/<route>` in the rail and drawer. Pass routed
 sections to `FlowDashApp.build_routes(sections=...)` or define `sections` in
 the project's `__init__.py` so direct loads and browser reloads resolve; a
 routed section added later with `app.add_section()` works for in-session
-navigation only and returns 404 on reload. Section items are cached per
-refresh; call `app.refresh_sections(section_id=None)` (or `ctx.refresh()`)
-after changing them. Every field, the reserved ids and routes, and the
+navigation only and returns 404 on reload. A section with a navigation of its
+own, such as a list of its pages beside the content, should keep one page per
+session and have `view` update it for the path and return it again: FlowDash
+keeps a page it is handed again mounted, so moving between the section's paths
+swaps only what changed instead of drawing the whole page anew. Between its own
+paths a section gets no loading placeholder either, so a slow `view` should show
+its progress in the page. Section items are cached per refresh; call
+`app.refresh_sections(section_id=None)` (or `ctx.refresh()`) after changing
+them. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after

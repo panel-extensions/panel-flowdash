@@ -612,3 +612,65 @@ def test_external_ctx_navigate_opens_one_popup_without_leaving_app(page):
     assert _path(page) == "/components"
     expect(page.get_by_text("Building blocks for dashboards")).to_be_visible()
     popup.close()
+
+
+@pytest.mark.parametrize("nav_variant", ["rail", "left"])
+def test_a_section_page_updated_in_place_stays_mounted_across_its_paths(page, nav_variant):
+    import weakref
+
+    import panel as pn
+    import panel_material_ui as pmui
+
+    store, _ = _store_with("Plant")
+    labels = ["Tables", "Metrics", "Sources"]
+    pages = weakref.WeakKeyDictionary()
+
+    def data_view(ctx, path):
+        # Like Lumen's Data page: one page per session with its own nav, updated for each path.
+        label = (path or "tables").capitalize()
+        if ctx.app not in pages:
+            nav = pmui.MenuList(
+                items=[{"label": name, "url": f"/data/{name.lower()}"} for name in labels],
+                css_classes=["data-nav"],
+                width=200,
+            )
+            nav.on_click(lambda item, ctx=ctx: ctx.navigate(item["url"]))
+            content = pn.Column(css_classes=["data-content"])
+            pages[ctx.app] = (nav, content, pn.Row(nav, content))
+        nav, content, row = pages[ctx.app]
+        nav.active = labels.index(label)
+        content[:] = [pmui.Typography(f"{label} page", variant="h5")]
+        return row
+
+    data = SidebarSection(id="data", label="Data", icon="storage", route="data", view=data_view)
+    routes = FlowDashApp.build_routes(
+        registry=normalize_components(COMPONENTS),
+        store=store,
+        notifications=False,
+        sections=[data],
+        nav_variant=nav_variant,
+    )
+    page.set_viewport_size({"width": 1280, "height": 800})
+    serve_component(page, routes, suffix="/data/tables")
+
+    nav = page.locator(".data-nav")
+    expect(page.get_by_text("Tables page")).to_be_visible()
+    # Watch every frame: a remount takes the nav out of the document for a frame or more.
+    nav.evaluate(
+        """el => {
+            window.dataNav = el;
+            window.navLostFrames = 0;
+            const watch = () => {
+                if (!window.dataNav.isConnected) window.navLostFrames += 1;
+                requestAnimationFrame(watch);
+            };
+            requestAnimationFrame(watch);
+        }"""
+    )
+    for label in ["Metrics", "Sources", "Tables"]:
+        nav.locator(".MuiListItemButton-root").filter(has_text=label).click()
+        wait_until(lambda label=label: _path(page) == f"/data/{label.lower()}", page)
+        expect(page.get_by_text(f"{label} page")).to_be_visible()
+    page.wait_for_timeout(1200)
+    assert page.evaluate("window.navLostFrames") == 0
+    assert nav.evaluate("el => el === window.dataNav")
