@@ -741,6 +741,27 @@ class FlowDashApp(Viewer):
         args["command"] == "action:refresh")``.""",
     )
 
+    agent_toolsets = param.List(
+        default=[],
+        doc="""
+        More tools for the agents: pydantic-ai toolsets taking
+        ``FlowDashDeps``, offered to the assistant and the Explore agent, or
+        `panel_flowdash.agent.AgentTools` to give a toolset instructions,
+        offer it to one of them only or name the components its tools place,
+        so placing a sensitive one needs approval. They are added to every
+        run of either agent however it is built: FlowDash's defaults, those
+        `agent_factory` and `explore_agent_factory` build, or one passed as
+        `agent`. A component library in `component_libraries` can offer its
+        own in ``__flowdash_agent_tools__``, which are added the same way.""",
+    )
+
+    agent_instructions = param.String(
+        default="",
+        doc="""
+        Instructions added to every run of the assistant and the Explore
+        agent, however they are built, e.g. about the project's data.""",
+    )
+
     agent_model = param.String(
         default=None,
         allow_None=True,
@@ -2009,6 +2030,20 @@ class FlowDashApp(Viewer):
         from panel_flowdash.mcp import configured_servers
 
         return list(configured_servers(self._settings_project(), self).values())
+
+    def _agent_tools(self) -> list:
+        """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
+        from panel_flowdash.agent.extensions import AgentTools, as_agent_tools, library_agent_tools
+
+        tools = as_agent_tools(self.agent_toolsets)
+        for name in self.component_libraries:
+            try:
+                tools += library_agent_tools(name)
+            except Exception:
+                logger.exception("The agent tools of component library %r cannot be used", name)
+        if self.agent_instructions:
+            tools.append(AgentTools(instructions=self.agent_instructions))
+        return tools
 
     def _tool_authorized(self, tool_name: str) -> bool:
         """Evaluate `tool_authorize` dynamically for the session's identity (fail closed)."""

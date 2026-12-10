@@ -422,6 +422,7 @@ def approval_policy(
     *rules: ApprovalRule | str,
     sensitive_components: t.Collection[str] = (),
     ops: DashboardOps | None = None,
+    placing_tools: t.Mapping[str, str] | None = None,
 ) -> ApprovalPolicy:
     """Return the policy asking the user before every save, delete and sharing change.
 
@@ -447,6 +448,10 @@ def approval_policy(
         The operations the tools run against, used to resolve former
         component ids and the component of a node. Required with
         *sensitive_components*.
+    placing_tools
+        The component each of some more tools places, by tool name, e.g. a
+        component library's (see `AgentTools`): calling one needs approval
+        when its component is sensitive, as ``add_node`` of it does.
     """
     patterns = list(sensitive_components)
     extra: list[ApprovalRule | str] = []
@@ -480,6 +485,10 @@ def approval_policy(
             ApprovalRule("connect", when=target_is_sensitive),
             ApprovalRule("set_transform", when=target_is_sensitive),
             ApprovalRule("run_command", when=adds_sensitive),
+            *(
+                ApprovalRule(tool, when=lambda _args, component=component: sensitive(component))
+                for tool, component in (placing_tools or {}).items()
+            ),
         ]
     stores = ApprovalRule("run_command", when=_stores)
     return ApprovalPolicy([*APPROVAL_TOOLS, stores, *extra, *rules])

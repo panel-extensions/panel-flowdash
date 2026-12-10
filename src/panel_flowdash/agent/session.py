@@ -33,6 +33,7 @@ from .assistant import create_agent, create_explore_agent
 from .camera import DashboardCamera
 from .chrome import OVERLAY_BELOW, SessionChrome
 from .exploration import ExplorationOps
+from .extensions import ExtensionTools
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
@@ -161,6 +162,8 @@ class AgentSession:
         if explore_agent_factory is not None and explore_agent is not None and explore_default:
             self._built["explore", explore_default] = explore_agent
         self.ops = LiveDashboardOps(app)
+        #: The tools the app and its component libraries add to every run of either agent.
+        self.extensions = ExtensionTools(app._agent_tools())
         #: Lets the agent see the dashboard as the user's browser shows it; on the app's page.
         self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
@@ -360,6 +363,7 @@ class AgentSession:
             *approval_rules(permissions),
             sensitive_components=sensitive,
             ops=self.ops,
+            placing_tools=self.extensions.places,
         )
 
     def _mcp_toolsets(self, surface: str) -> list:
@@ -884,10 +888,6 @@ class _SessionRunner(AgentRunner):
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy()
         mcp_toolsets = self._session._mcp_toolsets(self._surface)
-        if mcp_toolsets:
-            base_toolsets = list(self.run_kwargs.get("toolsets") or ())
-            extra_toolsets = list(kwargs.get("toolsets") or ())
-            kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *mcp_toolsets]}
         extra_caps = self._session._extra_capabilities()
         if extra_caps:
             base_caps = list(self.run_kwargs.get("capabilities") or ())
@@ -917,6 +917,11 @@ class _SessionRunner(AgentRunner):
             self.agent = agent
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
+        added = [*mcp_toolsets, *self._session.extensions.for_run(self._surface, self.agent)]
+        if added:
+            base_toolsets = list(self.run_kwargs.get("toolsets") or ())
+            extra_toolsets = list(kwargs.get("toolsets") or ())
+            kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *added]}
         self._session.ops.editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
