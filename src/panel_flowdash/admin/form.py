@@ -360,9 +360,12 @@ class SettingsForm(Viewer):
         from_form: Callable[[dict[str, t.Any]], t.Any] | None = None,
         aside: t.Any = None,
         below: Mapping[str, Callable[[SettingsForm], t.Any]] | None = None,
+        defaults: Mapping[str, t.Any] | None = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
+        # Shown for a setting the file leaves out, instead of the setting's own default.
+        self._defaults = dict(defaults or {})
         self.project = project
         self.section = section
         self._app = current_app()
@@ -407,7 +410,8 @@ class SettingsForm(Viewer):
         if key in self._locked_values:
             return _in_option_order(self._options.get(key), self._locked_values[key])
         leaf = self._leaves[key]
-        return _in_option_order(self._options.get(key), self._initial.get(key, leaf.default))
+        default = self._defaults.get(key, leaf.default)
+        return _in_option_order(self._options.get(key), self._initial.get(key, default))
 
     @property
     def initial(self) -> dict[str, t.Any]:

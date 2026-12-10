@@ -676,9 +676,15 @@ def preview_html(
 class ThemePreview(Viewer):
     """A mini app in the theme the form's controls describe, in light and dark."""
 
-    def __init__(self, form_values: Callable[[], Mapping[str, t.Any]], project: Project):
+    def __init__(
+        self,
+        form_values: Callable[[], Mapping[str, t.Any]],
+        project: Project,
+        app_name: str = "FlowDash",
+    ):
         super().__init__()
         self._values = form_values
+        self._app_name = app_name
         self._schemes = pmui.RadioButtonGroup(
             options={"Both": "both", "Light": "light", "Dark": "dark"},
             value="both",
@@ -723,7 +729,7 @@ class ThemePreview(Viewer):
         values = self._values()
         scheme = self._schemes.value
         self._html.object = preview_html(
-            title=values.get("title") or "FlowDash",
+            title=values.get("title") or self._app_name,
             primary=values.get("primary_color") or PRIMARY,
             font=_font_stack(values.get("font_family") or "Roboto"),
             radius=int(values.get("border_radius") or 0),
@@ -888,7 +894,12 @@ def general_settings(project: Project, editable: bool) -> SettingsForm:
 def theme_settings(project: Project, editable: bool) -> SettingsForm:
     """Build the Theme section of the admin view, with its live preview."""
     holder: dict[str, SettingsForm] = {}
-    preview = ThemePreview(lambda: holder["form"].values if "form" in holder else {}, project)
+    app = current_app()
+    # Without a title in the file, the app is named by the server or its default_title.
+    app_name = app._fallback_title() if app is not None else "FlowDash"
+    preview = ThemePreview(
+        lambda: holder["form"].values if "form" in holder else {}, project, app_name
+    )
     form = SettingsForm(
         project,
         "theme",
@@ -897,6 +908,7 @@ def theme_settings(project: Project, editable: bool) -> SettingsForm:
         columns=1,
         aside=preview,
         below={"favicon": FaviconTools},
+        defaults={"title": app_name},
     )
     holder["form"] = form
     for key in ("primary_color", "font_family", "border_radius", "title"):
