@@ -3064,7 +3064,7 @@ class FlowDashApp(Viewer):
         if not models:
             # A new session would get no assistant at all, so this one runs nothing either.
             model, explore_models = None, []
-        session.set_models(models, model, explore_models, entries)
+        session.set_models(models, model, explore_models, entries, ai)
         landing = getattr(self._home_page, "ask", None)
         picker = getattr(landing, "picker", None)
         if picker is not None:

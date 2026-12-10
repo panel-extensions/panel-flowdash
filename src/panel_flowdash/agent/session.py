@@ -10,6 +10,7 @@ import logging
 import re
 import typing as t
 import uuid
+from collections.abc import Mapping
 
 import panel as pn
 import panel_material_ui as pmui
@@ -17,7 +18,13 @@ from panel_agents import AgentDrawer, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
 from panel_agents.events import RunStarted
 
-from panel_flowdash.ai import ModelEntry, UsageLedger, model_choice, select_model
+from panel_flowdash.ai import (
+    ModelEntry,
+    UsageLedger,
+    model_choice,
+    model_fingerprint,
+    select_model,
+)
 from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.ui.text import text_typography
@@ -151,6 +158,8 @@ class AgentSession:
         self._targets: list[ModelChoice] = []
         # The ids of the models offered since an admin last changed them, None before.
         self._offered_ids: set[str] | None = None
+        # What each model runs with, hashed, to tell which ones an admin edited.
+        self._fingerprints = self._model_fingerprints()
         for choice in offered:
             if isinstance(choice, ModelChoice):
                 self._choices.setdefault(choice.id, choice)
@@ -339,13 +348,24 @@ class AgentSession:
         model: str | None,
         explore_models: list[ModelChoice] | None,
         entries: t.Sequence[ModelEntry],
+        ai: Mapping[str, t.Any] | None = None,
     ):
         """Offer *models* from now on, e.g. after an admin added one, keeping each chat's pick if offered.
 
         *explore_models* are the Explore view's when they are not the assistant's.
         With no models, every request is refused until the person is offered one.
+        *ai* is the project file's ``ai`` section the models were made from;
+        without it the project file is read again.
         """
         self.entries = {entry.id: entry for entry in entries}
+        fingerprints, self._fingerprints = self._fingerprints, self._model_fingerprints(ai)
+        edited = {
+            model_id
+            for model_id in fingerprints.keys() | self._fingerprints.keys()
+            if fingerprints.get(model_id) != self._fingerprints.get(model_id)
+        }
+        # Read before the choices change, while the runners' models still name the old ones.
+        running = {runner: self._running_id(runner) for runner in self.runners}
         new = [*models, *(explore_models or ())]
         for choice in new:
             self._choices[choice.id] = choice
@@ -369,6 +389,7 @@ class AgentSession:
             **actions,
         }
         chat.param.update(params)
+        self._rebuild_edited(edited, running)
         if self.explore_runner is None:
             return
         feed = self.app._editor.explore_feed
@@ -388,6 +409,39 @@ class AgentSession:
                 {**params, "model_id": chat.model_id},
                 model_chat=chat if len(models) > 1 else None,
             )
+
+    def _model_fingerprints(self, ai: Mapping[str, t.Any] | None = None) -> dict[str, str]:
+        if not self.entries:
+            return {}
+        if ai is None:
+            ai = self.app._project_section("ai")
+        return {model_id: model_fingerprint(entry, ai) for model_id, entry in self.entries.items()}
+
+    def _running_id(self, runner: _SessionRunner) -> str | None:
+        """Return the id of the model *runner*'s next request runs on unless another is picked."""
+        target = runner.model
+        if target is None:
+            target = self.running_model(runner._surface, runner.agent)
+        return self.model_id(target)
+
+    def _rebuild_edited(self, edited: set[str], running: dict[_SessionRunner, str | None]):
+        """Run the models in *edited* with their new settings from the next request on.
+
+        The agents built on them are built again, and a runner on one of them
+        is given the new model, e.g. with the key an admin replaced. An edited
+        model the person is no longer offered keeps no choice either, so a
+        fallback to it is made from the project file again.
+        """
+        if not edited:
+            return
+        for key in [key for key in self._built if key[1] in edited]:
+            del self._built[key]
+        for model_id in edited - (self._offered_ids or set()):
+            self._choices.pop(model_id, None)
+        for runner, model_id in running.items():
+            choice = self._choices.get(model_id) if model_id in edited else None
+            if choice is not None and model_id in (self._offered_ids or ()):
+                runner.model = choice.target
 
     def open_dashboard(self, dashboard_id: str):
         """Open the dashboard *dashboard_id*, e.g. one a chat's answer was copied onto."""
