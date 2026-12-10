@@ -29,6 +29,23 @@ from panel_flowdash.ui.tokens import (
 _CONTROL_WIDTH = 240
 _PANEL_WIDTH = 320
 
+# Below MUI's sm breakpoint, a phone's width, two controls don't fit side by
+# side, so each control in the row takes the whole row instead of a select's width.
+_FULL_ROW_BREAKPOINT = BREAKPOINTS["sm"]
+# Each full-row sheet by the px of side margin it leaves, so a wrapper's old one can be found.
+_FULL_ROW_SHEETS: dict[int, str] = {}
+
+
+def _full_row_on_phone(sides: int) -> str:
+    """Return a stylesheet giving an item of the row its full width on a phone, less its *sides* px of margin."""
+    if sides not in _FULL_ROW_SHEETS:
+        _FULL_ROW_SHEETS[sides] = (
+            f"@media (max-width: {_FULL_ROW_BREAKPOINT - 0.05}px) "
+            f"{{ :host {{ width: calc(100% - {sides}px) !important; }} }}"
+        )
+    return _FULL_ROW_SHEETS[sides]
+
+
 # Below this window width, MUI's md breakpoint where the dashboard bar moves
 # actions into its menu too, the sidebar starts collapsed and, opened, lies
 # over the grid instead of squeezing it: beside a 320 px panel a phone's grid
@@ -196,6 +213,7 @@ def _loading_control(kind: str | None = None, in_row: bool = True) -> pmui.Skele
         width=width,
         margin=(space(top), side, space(bottom), side),
         sizing_mode="fixed" if width else "stretch_width",
+        stylesheets=[_full_row_on_phone(2 * side)] if in_row else [],
     )
 
 
@@ -236,10 +254,14 @@ def _side_margins(view) -> tuple[int, int]:
         view = view[0]
 
 
-def _on_line(stylesheets: list, on: bool) -> list:
-    """Return *stylesheets* with or without :data:`_ON_LINE`."""
-    rest = [sheet for sheet in stylesheets if sheet != _ON_LINE]
-    return [*rest, _ON_LINE] if on else rest
+def _on_line(stylesheets: list, sides: int | None) -> list:
+    """Return *stylesheets* with :data:`_ON_LINE` and the phone's full row width, less *sides* px, or neither for None."""
+    rest = [
+        sheet
+        for sheet in stylesheets
+        if sheet != _ON_LINE and sheet not in _FULL_ROW_SHEETS.values()
+    ]
+    return rest if sides is None else [*rest, _ON_LINE, _full_row_on_phone(sides)]
 
 
 def compact_inputs(view):
@@ -679,7 +701,7 @@ class ControlsBar(Viewer):
                 width=_row_width(wrapper[-1]) - left - right,
                 margin=(0, right, 0, left),
                 sizing_mode="fixed",
-                stylesheets=_on_line(wrapper.stylesheets, True),
+                stylesheets=_on_line(wrapper.stylesheets, left + right),
             )
         for wrapper in side:
             wrapper[1].margin = _NOTE_MARGIN
@@ -688,7 +710,7 @@ class ControlsBar(Viewer):
                 width=None,
                 margin=0,
                 sizing_mode="stretch_width",
-                stylesheets=_on_line(wrapper.stylesheets, False),
+                stylesheets=_on_line(wrapper.stylesheets, None),
             )
         if list(self._controls) != top:
             self._controls[:] = top

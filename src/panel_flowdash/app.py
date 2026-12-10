@@ -125,6 +125,7 @@ from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
     HIDE_BELOW_VIEW_MENU,
+    HIDE_ON_PHONE,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
     PASSIVE_TOOLTIP_CSS,
@@ -1200,7 +1201,8 @@ class FlowDashApp(Viewer):
             margin=m(2, 1),
             description="Share",
             visible=False,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
+            # On a phone the overflow menu offers it, so the title keeps its room.
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
         self._build_comments()
@@ -1220,6 +1222,7 @@ class FlowDashApp(Viewer):
         bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
+        self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
             "rename": self._rename_open_chat,
@@ -4250,6 +4253,11 @@ class FlowDashApp(Viewer):
         finally:
             self._preset_loading -= component_ids
         self._editor._palette_panel.refresh()
+
+    def _sync_share_entry(self, event):
+        """Let a phone's overflow menu share the dashboard while the Share button shows."""
+        bar = self._editor._dashboard_bar
+        bar.on_share = self._share_current_dashboard if event.new else None
 
     @pn.io.hold()
     def _show_edit_mode(self):

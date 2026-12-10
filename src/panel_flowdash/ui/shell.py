@@ -170,7 +170,13 @@ HEADER_SX = {
 _BRAND_BREAKPOINT = "xl"
 
 DASHBOARD_HEADER_SX = {
-    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .title": {"display": "none"}}
+    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .title": {"display": "none"}},
+    # On a phone the logo gives way too, and the menu button keeps only the
+    # toolbar's gap after it, so the dashboard's title shows its first words.
+    f"@media {below('sm')}": {
+        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .title)": {"display": "none"},
+        "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
+    },
 }
 DASHBOARD_EDIT_HEADER_SX = DASHBOARD_HEADER_SX
 
@@ -214,6 +220,8 @@ _CURRENT_CRUMB_SX = {
 _SWITCHER_SX = {
     **_CURRENT_CRUMB_SX,
     "pr": 4,
+    # Just clear of the arrow on a phone, where the title has little room.
+    f"@media {below('sm')}": {"pr": 3},
     "& .MuiButton-endIcon": {
         "position": "absolute",
         "right": "4px",

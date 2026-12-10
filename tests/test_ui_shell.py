@@ -1,5 +1,6 @@
 """Tests for the app shell (top bar, navigation rail) and the dashboard bar."""
 
+import asyncio
 import re
 import sys
 
@@ -15,6 +16,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
+from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
@@ -33,6 +35,10 @@ def store_editor():
     editor.add_component(SELECTOR)
     editor.save()
     return editor
+
+
+def _actions(bar):
+    return [item["action"] for item in bar.overflow.items if item]
 
 
 def _labels(editor):
@@ -251,6 +257,63 @@ class TestDashboardBarSections:
 
     async def test_no_preview_switch(self, editor):
         assert not hasattr(editor, "_preview_switch")
+
+
+class TestPhoneShareAndAbout:
+    async def test_a_phone_offers_share_in_edit_mode_only_while_the_host_shares(self, editor):
+        bar = editor._dashboard_bar
+        editor.mode = "wiring"
+        bar._phone_query.phone = True
+        assert "share" not in _actions(bar)
+        shared = []
+        bar.on_share = lambda: shared.append(True)
+        assert "share" in _actions(bar)
+        bar._on_overflow({"action": "share"})
+        assert shared == [True]
+        bar.on_share = None
+        assert "share" not in _actions(bar)
+        # A stale menu's entry does nothing once the host stops sharing.
+        bar._on_overflow({"action": "share"})
+        assert shared == [True]
+        # View mode never offers it.
+        bar.on_share = lambda: shared.append(True)
+        editor.editable = False
+        assert "share" not in _actions(bar)
+
+    async def test_a_phone_offers_about_while_the_bar_offers_info(self, editor):
+        editor.editable = False
+        bar = editor._dashboard_bar
+        bar._phone_query.phone = True
+        assert "about" not in _actions(bar)
+        editor.settings.description = "Wind fleet"
+        assert bar._offers_info()
+        assert "about" in _actions(bar)
+        # The full layout shows the description under the title instead.
+        bar.layout = "full"
+        assert not bar._offers_info()
+        assert "about" not in _actions(bar)
+
+    async def test_a_phone_offers_about_for_the_lineage_alone(self, store_editor):
+        store_editor.editable = False
+        bar = store_editor._dashboard_bar
+        bar._phone_query.phone = True
+        assert "about" not in _actions(bar)
+        bar.lineage = lambda asset_id: "Reads nothing"
+        bar.sync()
+        assert "about" in _actions(bar)
+        bar._phone_query.phone = False
+        assert "about" not in _actions(bar)
+
+    async def test_the_about_entry_opens_the_info_under_the_top_bar(self, editor):
+        editor.editable = False
+        editor.settings.description = "Wind fleet"
+        bar = editor._dashboard_bar
+        bar._phone_query.phone = True
+        bar._on_overflow({"action": "about"})
+        for _ in range(5):
+            await asyncio.sleep(0)
+        assert bar.info_popup.open
+        assert bar.info_popup.anchor_position == _PHONE_INFO_AT
 
 
 class TestOverflow:
@@ -791,6 +854,20 @@ class TestAppModes:
         assert app._unsaved_dialog.open
         assert app._pending_navigation == (f"{ASSET_ROUTE_PREFIX}{model.asset_id}", "")
         assert app._editor.editable
+
+    async def test_the_phone_menu_shares_while_the_share_button_shows(self, app):
+        _open(app)
+        bar = app._editor._dashboard_bar
+        assert bar.on_share is None
+        app._on_dashboard_bar_mode("edit")
+        assert bar.on_share == app._share_current_dashboard
+        app._show_view_mode()
+        assert bar.on_share is None
+        # Someone who may edit but not administer the dashboard may not share it.
+        app._dashboard_rights = lambda _dashboard: (False, True)
+        app._show_edit_mode()
+        assert app._editor.editable
+        assert bar.on_share is None
 
     async def test_bar_routes_through_the_app(self, app):
         assert app._editor._dashboard_bar.on_mode == app._on_dashboard_bar_mode
