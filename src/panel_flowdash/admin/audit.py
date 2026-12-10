@@ -19,7 +19,7 @@ import param
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption
+from panel_flowdash.admin.kit import caption, toolbar
 from panel_flowdash.audit import KINDS, MEMORY_SIZE, to_csv
 from panel_flowdash.feedback import RATINGS
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
@@ -183,15 +183,14 @@ class AuditAdmin(Viewer):
         self._alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        toolbar = pn.Row(
+        filters = toolbar(
             *self._selects.values(),
             self._since,
             pn.layout.HSpacer(),
             self._refresh,
             self._download,
             margin=(0, 0, 16, 0),
-            sizing_mode="stretch_width",
-            styles={"gap": "8px", "align-items": "center", "flex-wrap": "wrap"},
+            styles={"gap": "8px"},
         )
         self._table = DataTable(
             columns=AUDIT_COLUMNS,
@@ -202,7 +201,7 @@ class AuditAdmin(Viewer):
         where = self._where()
         self._layout = pn.Column(
             self._alert,
-            toolbar,
+            filters,
             self._table,
             pn.Row(self._count, margin=(8, 0, 0, 0)),
             caption(where, margin=(4, 0, 0, 0)),

@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash.admin.access import is_admin
 from panel_flowdash.admin.form import current_app
-from panel_flowdash.admin.kit import caption, heading
+from panel_flowdash.admin.kit import caption, heading, toolbar
 from panel_flowdash.permissions import effective_auth_config
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.project_archive import (
@@ -164,24 +164,24 @@ class ProjectTransfer(Viewer):
                 "dashboards and reports as one archive. Secrets are never included: "
                 "keys stored encrypted are left out and ${VARIABLE} references kept."
             ),
-            pn.Row(
+            toolbar(
                 self._chats,
                 self._history,
                 pn.layout.HSpacer(),
                 self._export_button,
                 margin=(12, 0, 0, 0),
-                sizing_mode="stretch_width",
-                styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
+                styles={"gap": "16px"},
             ),
             heading("Import", margin=(32, 0, 4, 0)),
             caption(
                 "Choose an archive exported from another project to see what it would add "
                 "and change here. Nothing changes until you import it."
             ),
-            pn.Row(
+            toolbar(
                 self._upload,
+                sizing_mode=None,
                 margin=(12, 0, 12, 0),
-                styles={"gap": "16px", "align-items": "center", "flex-wrap": "wrap"},
+                styles={"gap": "16px"},
             ),
             self._policy_help,
             self._policy,

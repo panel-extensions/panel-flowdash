@@ -10,6 +10,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.admin import access
+from panel_flowdash.admin.ai import AISettings
 from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
@@ -635,3 +636,119 @@ def test_the_selected_section_keeps_its_label_in_line_with_the_others(page, tmp_
     shadow = selected.evaluate("el => getComputedStyle(el).boxShadow")
     assert "inset" in shadow and "3px 0px 0px" in shadow
     assert other.evaluate("el => getComputedStyle(el).boxShadow") == "none"
+
+
+# The left edge of an element's first text and the right edge of its last, past a
+# button's padding and icon.
+_TEXT_LEFT = """el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return range.getBoundingClientRect().left;
+    }
+    return null;
+}"""
+
+_TEXT_RIGHT = """el => {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let right = null;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent.trim()) continue;
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        right = range.getBoundingClientRect().right;
+    }
+    return right;
+}"""
+
+
+def _middle(box):
+    return box["y"] + box["height"] / 2
+
+
+@pytest.mark.parametrize("width", [1280, 900])
+def test_the_ai_section_lines_up_on_its_content_edges(page, tmp_path, monkeypatch, width):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-0000")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-test-0000")
+    original = AISettings._card
+
+    # A margin on the card's model must not inset it from the section's content edges.
+    def card_with_margin(self, ai, name):
+        paper = original(self, ai, name)
+        paper.margin = 10
+        return paper
+
+    monkeypatch.setattr(AISettings, "_card", card_with_margin)
+    (tmp_path / PROJECT_FILE).write_text(
+        f"general:\n  admins: [{getpass.getuser()}]\n"
+        "ai:\n  models:\n    - id: openai:gpt-6-luna\n      label: Luna\n      monthly_limit: 5\n"
+        "    - id: anthropic:claude-opus-5-5\n      label: Opus\n"
+    )
+    page.set_viewport_size({"width": width, "height": 900})
+    _serve(page, tmp_path, suffix="/admin/ai", admin=False)
+    section = page.locator(".flowdash-admin-ai")
+    cards = section.locator(".flowdash-admin-provider")
+    expect(cards).to_have_count(2)
+    table = section.locator(".flowdash-admin-models").bounding_box()
+    providers = section.get_by_text("Providers", exact=True)
+    expect(providers).to_be_visible()
+    note = section.get_by_text("Keys are environment variables", exact=False)
+
+    # Headings, cards and table share the section's left and right edges.
+    lefts = [
+        section.get_by_text(t, exact=True).bounding_box()["x"] for t in ("Providers", "Models")
+    ]
+    boxes = [cards.nth(i).bounding_box() for i in range(2)]
+    lefts.append(min(b["x"] for b in boxes))
+    rights = [max(b["x"] + b["width"] for b in boxes)]
+    note_box = note.bounding_box()
+    rights.append(note_box["x"] + note_box["width"])
+    for left in lefts:
+        assert left == pytest.approx(table["x"], abs=1)
+    for right in rights:
+        assert right == pytest.approx(table["x"] + table["width"], abs=1)
+
+    # The caption beside the heading sits on the heading's line.
+    assert _middle(note_box) == pytest.approx(_middle(providers.bounding_box()), abs=1.5)
+
+    # A card's text buttons start their labels on the card's content edge.
+    card = cards.first
+    content_left = card.locator(".avatar").bounding_box()["x"]
+    replace = card.get_by_role("button", name="Replace key")
+    assert replace.evaluate(_TEXT_LEFT) == pytest.approx(content_left, abs=1)
+
+    # The models toolbar centres its caption on the Add model button.
+    caption_box = section.get_by_text("Click a model to change", exact=False).bounding_box()
+    add = section.get_by_role("button", name="Add model").bounding_box()
+    assert _middle(caption_box) == pytest.approx(_middle(add), abs=1)
+
+    # Each row's cells are centred on one line: the default's radio, the two-line name,
+    # the status chip and this month's amount with its bar.
+    row = section.locator(".flowdash-admin-models .flowdash-admin-row").first
+    keys = ("default", "model", "provider", "status", "spend")
+    middles = [_middle(row.locator(f".fd-cell-{key}").bounding_box()) for key in keys]
+    assert max(middles) - min(middles) <= 1.5
+
+
+def test_toolbars_centre_their_items_and_edge_controls_end_on_the_edge(page, tmp_path):
+    page.set_viewport_size({"width": 1280, "height": 900})
+    _serve(page, tmp_path, suffix="/admin/schedules")
+    content = page.locator(".flowdash-admin-content")
+    table = content.locator(".flowdash-admin-schedules").bounding_box()
+    note = content.get_by_text("No channel set up yet").bounding_box()
+    refresh = content.get_by_role("button", name="Refresh")
+    assert _middle(note) == pytest.approx(_middle(refresh.bounding_box()), abs=1)
+    label_right = refresh.evaluate(_TEXT_RIGHT)
+    assert label_right == pytest.approx(table["x"] + table["width"], abs=1)
+
+    # A setting's switch ends its track on its row's edge, as a choice does in its row.
+    page.locator(".flowdash-admin-nav").get_by_role("button", name="General", exact=True).click()
+    settings = page.locator(".flowdash-setting")
+    for part in (".MuiSwitch-track", ".MuiToggleButtonGroup-root"):
+        row = settings.filter(has=page.locator(part)).first
+        expect(row).to_be_visible()
+        edge = row.bounding_box()
+        box = row.locator(part).first.bounding_box()
+        assert box["x"] + box["width"] == pytest.approx(edge["x"] + edge["width"], abs=1.5)
