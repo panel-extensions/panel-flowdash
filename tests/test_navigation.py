@@ -1325,3 +1325,123 @@ class TestNavigationCover:
         with pytest.raises(RuntimeError):
             await app._load_navigated_page(1)
         assert not _covered(app)
+
+
+@pytest.fixture(params=["rail", "left", "right"])
+async def docked_app(tmp_path, request):
+    """A FlowDashApp with an agent docked beside its pages, in each nav variant."""
+    pytest.importorskip("pydantic_ai")
+    previous = pn.state._location
+    pn.state._location = FakeLocation()
+    try:
+        instance = FlowDashApp(
+            registry={},
+            project_dir=tmp_path,
+            store=AssetStore(tmp_path / "test.db"),
+            nav_variant=request.param,
+            agent_models=["test"],
+        )
+        # Let the page load the app schedules on creation run first, so it does not supersede ours.
+        await asyncio.sleep(0)
+        yield instance
+    finally:
+        pn.state._location = previous
+
+
+def _shown_column(app):
+    """What the docked page shows: a section's column, or the loading placeholder."""
+    if app.nav_variant == "rail":
+        return app._agent_session.drawer.main
+    return app._nav_row.objects[app.nav_variant == "left"]
+
+
+def _add_section(app, id, view):
+    from panel_flowdash import SidebarSection
+
+    app.add_section(SidebarSection(id=id, label=id.title(), icon="star", route=id, view=view))
+
+
+class TestSectionPages:
+    """A section's view updating one page for each of its paths keeps it mounted."""
+
+    @staticmethod
+    def _data_page(app, gate=None):
+        page = pn.Column("tables")
+        paths = []
+
+        async def view(ctx, path):
+            # Like Lumen's Data page: one page per session, updated for each path.
+            paths.append(path)
+            if gate is not None:
+                await gate.wait()
+            page[:] = [path or "tables"]
+            return page
+
+        _add_section(app, "data", view)
+        return page, paths
+
+    async def test_a_page_shown_again_for_another_path_stays_mounted(self, docked_app):
+        app = docked_app
+        page, paths = self._data_page(app)
+
+        await _goto(app, "/data")
+        main = list(app._page.main)
+        docked = list(app._agent_session.drawer._layout.objects)
+        nav_row = list(app._nav_row.objects)
+        shown = _shown_column(app)
+        assert list(shown.objects) == [page]
+
+        await _goto(app, "/data/metrics")
+
+        assert paths == ["", "metrics"]
+        assert page.objects[0].object == "metrics"
+        # A new column around the same page would make the browser mount it anew.
+        assert _shown_column(app) is shown
+        assert list(shown.objects) == [page]
+        assert app._page.main == main
+        assert app._agent_session.drawer._layout.objects == docked
+        assert app._nav_row.objects == nav_row
+
+        other = pn.Column("other")
+        _add_section(app, "other", lambda ctx, path: other)
+        await _goto(app, "/other")
+        assert list(_shown_column(app).objects) == [other]
+
+    async def test_a_slow_view_keeps_its_page_instead_of_a_placeholder(self, docked_app):
+        app = docked_app
+        app._loading_screen = partial(FlowDashApp._loading_screen, app, delay=0)
+        gate = asyncio.Event()
+        page, _ = self._data_page(app, gate)
+
+        # Arriving at the section shows the placeholder until its page is ready.
+        arrive = _goto(app, "/data")
+        await asyncio.sleep(0.05)
+        assert "flowdash-loading" in pn.panel(_shown_column(app)).css_classes
+        gate.set()
+        await arrive
+        main = list(app._page.main)
+        shown = _shown_column(app)
+
+        gate.clear()
+        move = _goto(app, "/data/metrics")
+        await asyncio.sleep(0.05)
+        assert _shown_column(app) is shown
+        assert list(app._page.main) == main
+        gate.set()
+        await move
+
+        assert page.objects[0].object == "metrics"
+        assert _shown_column(app) is shown
+        assert list(app._page.main) == main
+
+    async def test_another_page_lets_the_section_page_go(self, docked_app):
+        app = docked_app
+        page, _ = self._data_page(app)
+        await _goto(app, "/data")
+        assert app._content_wrapper is not None
+
+        await _goto(app, LAUNCHER_ROUTE)
+
+        assert app._content_wrapper is None
+        await _goto(app, "/data/metrics")
+        assert list(_shown_column(app).objects) == [page]

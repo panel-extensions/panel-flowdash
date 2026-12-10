@@ -10,7 +10,7 @@ import os
 import pathlib
 import traceback
 import typing as t
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from functools import cache, partial
 from urllib.parse import parse_qs, parse_qsl, urlencode
 
@@ -1156,6 +1156,9 @@ class FlowDashApp(Viewer):
         )
         self._admin_page: AdminPage | None = None
         self._content_wrapper: pmui.Column | None = None
+        # The section (None for a registry page) whose column is on screen, and
+        # the `main` it was shown in, to tell whether it is still shown.
+        self._shown_page: tuple[str | None, list] | None = None
         self._wizard: SetupWizard | None = None
         # An admin (by group or by name) opening a project with no settings yet
         # for the first time is walked through setup, like one claiming the link.
@@ -2344,8 +2347,16 @@ class FlowDashApp(Viewer):
                 allowed = False
             if not allowed:
                 return self._access_denied_view(section.label)
+        # A section moving between its own paths keeps its page on screen, as a
+        # loading placeholder in its place would remount it.
+        shown = self._shown_page
+        loading = (
+            nullcontext()
+            if shown is not None and shown[0] == section.id and self._page.main is shown[1]
+            else self._loading_screen()
+        )
         try:
-            async with self._loading_screen():
+            async with loading:
                 return await self._run_navigation_task(
                     self._call_section_view(section, ctx, subpath)
                 )
@@ -3947,6 +3958,10 @@ class FlowDashApp(Viewer):
     async def _load_page_layout(self):
         try:
             await self._show_route()
+            shown = self._shown_page
+            if shown is not None and self._page.main is not shown[1]:
+                # Another page replaced the section's or page's column.
+                self._content_wrapper = self._shown_page = None
         finally:
             self._sync_document_title()
 
@@ -4102,6 +4117,10 @@ class FlowDashApp(Viewer):
                 *self._page_dialogs,
                 self._overlay,
             ]
+            self._shown_page = (
+                section.id if matched_section is not None else None,
+                self._page.main,
+            )
             if self._shell is not None:
                 self._shell.sync(pathname, search)
         else:

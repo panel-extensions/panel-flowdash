@@ -356,6 +356,53 @@ def test_a_source_chip_picks_some_of_its_tables(page, ledger, scheme):
     )
 
 
+def test_picking_a_table_keeps_the_source_menu_and_its_items_in_place(page, ledger):
+    _sources(page)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    luad = page.locator(".flowdash-home-composer .flowdash-home-source").filter(has_text="luad")
+    luad.click()
+    tables = page.locator(".flowdash-home-source-tables")
+    expect(tables.get_by_text("cells", exact=True)).to_be_visible()
+    boxes = []
+
+    def opened():
+        boxes.append(tables.bounding_box())
+        return len(boxes) > 1 and boxes[-1] == boxes[-2]
+
+    wait_until(opened, page)
+    # Remember the menu's nodes, then sample the menu every frame while a table is picked.
+    tables.evaluate(
+        """menu => {
+            const frames = [];
+            window.flkMenu = {menu, items: [...menu.querySelectorAll('li')], frames};
+            const sample = () => {
+                const {x, y, width, height} = menu.getBoundingClientRect();
+                frames.push({connected: menu.isConnected, x, y, width, height});
+                if (frames.length < 30) requestAnimationFrame(sample);
+            };
+            requestAnimationFrame(sample);
+        }"""
+    )
+    tables.get_by_text("cells", exact=True).click()
+    expect(luad).to_have_text(re.compile("luad · 10 of 11 tables"))
+    wait_until(lambda: page.evaluate("window.flkMenu.frames.length") >= 30, page, timeout=15000)
+
+    same_menu, same_items, frames = tables.evaluate(
+        """menu => {
+            const {items, frames} = window.flkMenu;
+            const now = [...menu.querySelectorAll('li')];
+            return [
+                menu === window.flkMenu.menu,
+                now.length === items.length && now.every((li, i) => li === items[i]),
+                frames,
+            ];
+        }"""
+    )
+    assert same_menu and same_items
+    assert frames[0]["connected"] and frames[0]["width"] > 0
+    assert all(frame == frames[0] for frame in frames)
+
+
 @pytest.mark.parametrize("scheme", ["light", "dark"])
 def test_the_send_button_sits_on_the_footer_row(page, ledger, scheme):
     page.emulate_media(color_scheme=scheme)

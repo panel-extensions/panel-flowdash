@@ -1,7 +1,6 @@
 """Tests for the admin view: who gets it, its sections and how they reach the project file."""
 
 import argparse
-import asyncio
 import concurrent.futures
 import getpass
 import importlib.metadata
@@ -700,64 +699,3 @@ def test_a_toolbar_centres_its_items_and_keeps_its_own_styles():
     assert row.sizing_mode == "stretch_width"
     # A heading's aside, such as a caption or a button, sits on the heading's line.
     assert CENTRED_CSS in heading("Models", pn.pane.HTML("note")).stylesheets
-
-
-@pytest.mark.parametrize("nav_variant", ["rail", "left", "right"])
-async def test_a_section_page_shown_again_for_another_path_stays_mounted(
-    tmp_path, sections, monkeypatch, nav_variant
-):
-    pytest.importorskip("pydantic_ai")
-    from panel_flowdash import SidebarSection
-
-    page = pn.Column("tables")
-    paths = []
-
-    def view(ctx, path):
-        # Like Lumen's Data page: one page per session, updated for each path.
-        paths.append(path)
-        page[:] = [path or "tables"]
-        return page
-
-    app = _app(tmp_path, agent_models=["test"], nav_variant=nav_variant)
-    app.add_section(
-        SidebarSection(id="data", label="Data", icon="storage", route="data", view=view)
-    )
-    drawer = app._agent_session.drawer
-    # Let the page load the app schedules on creation run first, so it does not supersede ours.
-    await asyncio.sleep(0)
-
-    async def visit(pathname):
-        monkeypatch.setattr(
-            type(pn.state), "location", SimpleNamespace(pathname=pathname, search="")
-        )
-        await app._load_page_layout()
-
-    await visit("/data")
-    main = list(app._page.main)
-    docked = list(drawer._layout.objects)
-    nav_row = list(app._nav_row.objects)
-    shown = drawer.main if nav_variant == "rail" else app._nav_row.objects[nav_variant == "left"]
-    assert list(shown.objects) == [page]
-
-    await visit("/data/metrics")
-
-    assert paths == ["", "metrics"]
-    assert page.objects[0].object == "metrics"
-    # A new column around the same page would make the browser mount it anew.
-    assert (
-        drawer.main if nav_variant == "rail" else app._nav_row.objects[nav_variant == "left"]
-    ) is shown
-    assert list(shown.objects) == [page]
-    assert app._page.main == main
-    assert drawer._layout.objects == docked
-    assert app._nav_row.objects == nav_row
-
-    other = pn.Column("other")
-    app.add_section(
-        SidebarSection(
-            id="other", label="Other", icon="star", route="other", view=lambda c, p: other
-        )
-    )
-    await visit("/other")
-    shown = drawer.main if nav_variant == "rail" else app._nav_row.objects[nav_variant == "left"]
-    assert list(shown.objects) == [other]

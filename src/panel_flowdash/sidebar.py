@@ -243,7 +243,8 @@ class SidebarSection:
         ``/<route>/<subpath>`` (``path == "<subpath>"``). Must be paired with
         ``route``. A view that returns the same object for several paths, updated
         in place, stays mounted while the user moves between them, so its own
-        navigation does not flicker.
+        navigation does not flicker. No loading placeholder replaces it then,
+        so a slow view should show its progress in the page.
     """
 
     id: str
