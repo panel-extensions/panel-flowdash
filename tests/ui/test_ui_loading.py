@@ -33,6 +33,8 @@ CREATE_DELAY = 1.0
 # never shows that view's placeholder.
 RENDER = threading.Event()
 RENDER.set()
+#: Under 6x CPU throttling the test may take long to see a placeholder, and a slow
+#: view must not render on this timeout before the test releases `RENDER`.
 RENDER_TIMEOUT = 120
 #: A CI runner with the CPU slowed 6x, shared with other test workers, takes a while to paint.
 THROTTLED_LOAD_TIMEOUT = 90000

@@ -1302,6 +1302,7 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
+        # TODO: remove once the Panel floor includes holoviz/panel#9283
         self._page_dialogs.append(VegaResize(width=0, height=0, margin=0))
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
@@ -3382,7 +3383,7 @@ class FlowDashApp(Viewer):
             return
         # The rights `_show_loading_view` set are those of the dashboard the editor holds again.
         current = self._current_dashboard
-        can_edit = current is not None and self._dashboard_rights(current)[1]
+        can_edit = current is not None and self._dashboard_rights(current.asset_id)[1]
         self._editor.read_only = current is not None and not can_edit
         self._sync_comments()
         if self._shell is not None:
@@ -4984,8 +4985,8 @@ class FlowDashApp(Viewer):
         return anchor.get("label") or f"a {anchor['kind']} that was removed"
 
     def _open_comments(self, anchor: dict | None):
-        """Open the comments drawer on the open asset, narrowed to *anchor* if given."""
-        model = self._current_dashboard
+        """Open the comments drawer on the asset on screen, narrowed to *anchor* if given."""
+        model = self._editor.shown_asset
         if model is None or not self.comments:
             return
         self._comments_panel.param.update(asset_id=model.asset_id, scope=anchor)
