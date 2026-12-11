@@ -42,7 +42,7 @@ import threading
 from collections import deque
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial, wraps
 from typing import Any
 
@@ -51,11 +51,14 @@ import param
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.input_literals import check_literal, port_literal
 from panel_flowdash.port_types import (
+    Converter,
+    conversion,
+    convert_value,
     is_registered_port_type,
     normalize_port_type,
-    port_types_compatible,
 )
 from panel_flowdash.transforms import (
+    As,
     StepInputError,
     Transform,
     apply_transform,
@@ -86,8 +89,9 @@ _STACK_MARGIN = 100
 class Edge:
     """The transform steps of an edge and the expression after each of them.
 
-    ``stages[0]`` is the source port, as forwarded by its relay, and
-    ``stages[i]`` is the value after ``i`` steps. ``expr`` is what the target
+    ``stages[0]`` is the source port, as forwarded by its relay and converted
+    to the type the edge carries (see ``converts``), and ``stages[i]`` is the
+    value after ``i`` steps. ``expr`` is what the target
     receives, which is ``stages[-1]`` unless failures propagate, when
     ``carried`` replaces it with the source node's failure, or its skip.
     """
@@ -96,6 +100,7 @@ class Edge:
     stages: list[param.rx]
     carried: param.rx | None = None
     source: tuple[str, str] = ("", "")
+    converts: list[Converter] = field(default_factory=list)
 
     @property
     def expr(self) -> param.rx:
@@ -111,6 +116,26 @@ class Edge:
         except RuntimeError:
             # Something outside the graph still reads the expression.
             pass
+
+
+class ConversionError(ValueError):
+    """Raised when an output's value does not convert to the type an input requires."""
+
+
+class _Conversion:
+    """Runs a value through the converters of an edge, as its first step."""
+
+    def __init__(self, chain: list[Converter], node: Any = None):
+        self.chain = chain
+        self.node = node
+
+    def __call__(self, value):
+        if value is None or is_failure(value) or is_skipped(value):
+            return value
+        try:
+            return convert_value(value, self.chain, self.node)
+        except ValueError as exc:
+            raise ConversionError(str(exc)) from exc
 
 
 def failure_text(error: param.ReactiveError) -> str:
@@ -296,6 +321,7 @@ class DataflowGraph:
         on_error: Callable[[str, str, str, str, Exception], None] | None = None,
         propagate_failures: bool = False,
         hold: Callable[[], AbstractContextManager] = nullcontext,
+        instance_of: Callable[[str], Any] | None = None,
     ):
         """Initialize the dataflow graph.
 
@@ -315,8 +341,13 @@ class DataflowGraph:
             its edges in. FlowDash holds the document with it, so a change
             fanning out to several consumers reaches the browser as one
             message.
+        instance_of
+            Returns the component instance of a node id, handed to converters
+            that take the source ``node``, see
+            :func:`~panel_flowdash.port_types.register_converter`.
         """
         self._specs = dict(specs)
+        self._instance_of = instance_of
         self._state_classes: dict[str, type[param.Parameterized]] = {}
         self._nodes: dict[str, param.Parameterized] = {}
         self._config_states: dict[str, param.Parameterized] = {}
@@ -835,8 +866,11 @@ class DataflowGraph:
         stage = (
             param.rx(source, error_mode="propagate") if self.propagate_failures else source.rx()
         )
+        chain, rest = self._conversion(key, steps)
+        if chain:
+            stage = stage.rx.pipe(self._run_step, _Conversion(chain, self._instance(key[0])), key)
         stages = [stage]
-        for step in steps:
+        for step in rest:
             stage = stage.rx.pipe(self._run_step, step, key)
             stages.append(stage)
         holder = self._failures[key[0]]
@@ -844,7 +878,7 @@ class DataflowGraph:
             carried = stage.rx.pipe(self._carry_failure, holder.param.failed, holder.param.skipped)
         else:
             carried = stage.rx.pipe(self._carry_skip, holder.param.skipped)
-        return Edge(steps, stages, carried, source=(key[0], key[1]))
+        return Edge(steps, stages, carried, source=(key[0], key[1]), converts=chain)
 
     def _run_step(self, value, step: Transform, key: EdgeKey):
         try:
@@ -882,8 +916,73 @@ class DataflowGraph:
             return [], f"Invalid transform: {error_text(exc)}"
 
     def _edge_value(self, key: EdgeKey, steps: list[Transform]):
-        """Return the source's current value run through *steps*, raising if a step fails."""
-        return apply_transform(steps, getattr(self._nodes[key[0]], key[1], None))
+        """Return the source's current value converted and run through *steps*, raising if one fails."""
+        chain, steps = self._conversion(key, steps)
+        value = getattr(self._nodes[key[0]], key[1], None)
+        if chain:
+            value = _Conversion(chain, self._instance(key[0]))(value)
+        return apply_transform(steps, value)
+
+    def _instance(self, node_id: str) -> Any:
+        return self._instance_of(node_id) if self._instance_of is not None else None
+
+    def _port_types(self, key: EdgeKey) -> tuple[str | None, str | None]:
+        source_spec, target_spec = self._node_specs.get(key[0]), self._node_specs.get(key[2])
+        source = (
+            next((p for p in source_spec.outputs if p.name == key[1]), None)
+            if source_spec
+            else None
+        )
+        target = (
+            next((p for p in target_spec.inputs if p.name == key[3]), None)
+            if target_spec
+            else None
+        )
+        return (
+            source.type if source is not None else None,
+            connection_type(target) if target is not None else None,
+        )
+
+    def _conversion(
+        self, key: EdgeKey, steps: list[Transform]
+    ) -> tuple[list[Converter], list[Transform]]:
+        """Return the converters an edge runs its source's value through first, and its other steps.
+
+        The output is converted to the type the input requires. A leading
+        ``as`` step names the type instead, for an input that does not say;
+        other steps work on tables, so an edge with steps carries a table.
+        """
+        source_type, target_type = self._port_types(key)
+        if steps and isinstance(steps[0], As):
+            target_type, steps = steps[0].type, steps[1:]
+        elif steps:
+            target_type = "DataFrame"
+        chain = conversion(source_type, target_type)
+        return chain or [], steps
+
+    def edge_input(
+        self,
+        source_id: str,
+        source_port: str,
+        target_id: str,
+        target_port: str,
+        transform: list[dict[str, Any]] | None = None,
+    ) -> Any:
+        """Return the value the steps of an edge receive: the output converted to what it carries.
+
+        Raises if the conversion does not fit the current value.
+        """
+        key = (source_id, source_port, target_id, target_port)
+        chain, _ = self._conversion(key, parse_transform(transform))
+        value = getattr(self._nodes[source_id], source_port, None)
+        return _Conversion(chain, self._instance(source_id))(value) if chain else value
+
+    def edge_conversion(
+        self, source_id: str, source_port: str, target_id: str, target_port: str
+    ) -> list[Converter]:
+        """Return the converters a wired edge runs its source's value through, empty if none."""
+        edge = self._edges.get((source_id, source_port, target_id, target_port))
+        return list(edge.converts) if edge is not None else []
 
     def _bind_input(self, target_id: str, target_port: str, skip_initial_none: bool = False):
         """Bind an input port to the expressions of every edge feeding it.
@@ -1045,8 +1144,10 @@ class DataflowGraph:
             # A list input fails as a whole, so an edge whose transform fails
             # on this value is wired and the failure reaches the input like any
             # later one. A step that cannot take this kind of value never will.
-            if is_list and not isinstance(exc, StepInputError):
+            if is_list and not isinstance(exc, (StepInputError, ConversionError)):
                 return None
+            if isinstance(exc, ConversionError):
+                return f"Input '{target_port}' cannot take the current value of '{source_port}': {exc}"
             return f"Transform fails on the current value of '{source_port}': {error_text(exc)}"
         port = next(p for p in target_spec.inputs if p.name == target_port)
         reason = _check_item(port, value) if is_list else port.check_value(value)
@@ -1163,7 +1264,7 @@ class DataflowGraph:
                 target_type = connection_type(port)
                 break
 
-        if port_types_compatible(source_type, target_type):
+        if conversion(source_type, target_type) is not None:
             return None
 
         return (

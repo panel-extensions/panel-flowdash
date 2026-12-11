@@ -19,6 +19,8 @@ from panel_flowdash import (
     preview_context,
     preview_off_loop,
     register,
+    register_converter,
+    register_port_type,
 )
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.status_bar import select_on_canvas
@@ -160,13 +162,89 @@ class Defined(Viewer):
         return "defined"
 
 
+class Fetched:
+    """A result fetched on demand, as a Lumen pipeline is."""
+
+    def __init__(self, frame):
+        self.frame = frame
+
+
+register_port_type("test.Fetched")
+register_converter("test.Fetched", "DataFrame", lambda fetched: fetched.frame)
+
+
+@register(
+    page=False,
+    component=True,
+    title="One result",
+    icon="code",
+    config=["expr"],
+    requires=[{"key": "data", "type": "DataFrame", "required": True}],
+    provides=[{"key": "result", "type": "test.Fetched", "label": "Result"}],
+)
+class OneResult(Viewer):
+    """A query with one output, converted for each input it feeds."""
+
+    data = param.DataFrame(default=None, allow_None=True)
+    expr = param.String(
+        default="p_year > 2014", metadata={"flowdash": {"widget": "code", "language": "python"}}
+    )
+
+    @param.output(param.Parameter)
+    @param.depends("data", "expr")
+    def result(self):
+        if self.data is None:
+            return None
+        frame = self.data.query(self.expr) if "=" in self.expr or ">" in self.expr else None
+        if frame is None:
+            frame = self.data.agg({self.expr: "sum"}).to_frame().T
+        return Fetched(frame)
+
+    def __panel__(self):
+        return "one"
+
+
+@register(page=False, component=True, title="Total")
+class Total(Viewer):
+    value = param.Number(default=None, allow_None=True)
+
+    def __panel__(self):
+        return str(self.value)
+
+
+@register(page=False, component=True, title="Rows")
+class Rows(Viewer):
+    data = param.DataFrame(default=None, allow_None=True)
+
+    def __panel__(self):
+        return "rows"
+
+
 COMPONENTS = {
     "D/turbines": Turbines,
     "D/query": Query,
     "D/note": Note,
     "D/lazy": LazyQuery,
     "D/defined": Defined,
+    "D/one": OneResult,
+    "D/total": Total,
+    "D/rows": Rows,
 }
+
+
+def make_one_result_editor(expr="p_year > 2014", consumers=("D/rows",), **params):
+    """An editor with a node of one output that converts, feeding *consumers*."""
+    editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False, **params)
+    source = editor.add_component("D/turbines", position=(0, 0))
+    query = editor.add_component("D/one", position=(320, 0), config={"expr": expr})
+    editor.connect(source, "data", query, "data")
+    for index, component in enumerate(consumers):
+        target = editor.add_component(
+            component, instance_id=component.split("/")[1], position=(640, index * 160)
+        )
+        port = "value" if component == "D/total" else "data"
+        assert editor.connect(query, "result", target, port) is True
+    return editor, query
 
 
 def make_editor(**params):
@@ -1289,3 +1367,58 @@ class TestOutputPreviews:
         assert "Opaque()" not in _texts(panel)
         panel.outputs.value = "rows"
         assert "fd-code-table" in panel._result_body[0].css_classes
+
+
+class TestOneResult:
+    def test_one_output_shows_its_table_without_a_toggle(self):
+        editor, query = make_one_result_editor(consumers=())
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+        assert not panel.outputs.visible
+        assert "fd-code-converted" in panel._result_body[0].css_classes
+        assert "fd-code-table" in panel._result_body[0][0].css_classes
+        assert "rows &times; 3 columns" in panel._summary.object
+        assert not panel._consumers.visible
+
+    def test_one_row_of_one_number_shows_the_number_above_the_table(self):
+        editor, query = make_one_result_editor(expr="p_cap", consumers=())
+        editor.open_code_panel(query, "expr")
+        shown = editor.code_panel._result_body[0][0]
+        assert "fd-code-scalar" in shown.css_classes
+        assert "fd-code-number" in shown[0].object
+        assert "fd-code-table" in shown[1].css_classes
+
+    def test_each_consumer_gets_a_line_in_its_form(self):
+        editor, query = make_one_result_editor(expr="p_cap", consumers=("D/total", "D/rows"))
+        editor.open_code_panel(query, "expr")
+        consumers = editor.code_panel._consumers
+        assert consumers.visible
+        total = TURBINES.p_cap.sum()
+        assert "<b>total</b> gets " in consumers.object
+        assert f"{total:g}" in consumers.object or f"{total:,}" in consumers.object
+        assert "<b>rows</b> gets 1 row" in consumers.object
+
+    def test_the_lines_follow_connecting_and_disconnecting(self):
+        editor, query = make_one_result_editor(consumers=("D/rows",))
+        editor.open_code_panel(query, "expr")
+        panel = editor.code_panel
+        assert "<b>rows</b> gets " in panel._consumers.object
+        editor.disconnect(query, "result", "rows", "data")
+        assert not panel._consumers.visible
+        editor.connect(query, "result", "rows", "data")
+        assert panel._consumers.visible
+        assert "<b>rows</b> gets " in panel._consumers.object
+
+    def test_many_consumers_are_summed_up(self):
+        consumers = ("D/rows",) * 6
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        source = editor.add_component("D/turbines", position=(0, 0))
+        query = editor.add_component("D/one", position=(320, 0))
+        editor.connect(source, "data", query, "data")
+        for index, component in enumerate(consumers):
+            target = editor.add_component(component, position=(640, index * 160))
+            editor.connect(query, "result", target, "data")
+        editor.open_code_panel(query, "expr")
+        consumers = editor.code_panel._consumers.object
+        assert consumers.count("gets") == 3
+        assert "and 3 more" in consumers

@@ -674,7 +674,30 @@ def output_value(
     if resolved in output_failures(editor, instance_id):
         return failed
     state = editor.graph.get_state(instance_id)
-    return getattr(state, resolved, None) if state is not None else None
+    value = getattr(state, resolved, None) if state is not None else None
+    node = editor._component_instances.get(instance_id)
+    try:
+        value = spec.read_output(port, value, node)
+    except ValueError:
+        return failed
+    return _as_number(spec, resolved, value, node) if spec.output_form(port) is None else value
+
+
+def _as_number(spec: t.Any, port: str, value: t.Any, node: t.Any) -> t.Any:
+    """Return an output that converts to a number, e.g. a query of one row of one number, as that number.
+
+    Any other value, and one that does not fit, is returned as it is.
+    """
+    from panel_flowdash.port_types import conversion, convert_value
+
+    output = next((p for p in spec.outputs if p.name == port), None)
+    chain = conversion(output.type, "Number") if output is not None and output.type else None
+    if not chain or value is None or _plain(value):
+        return value
+    try:
+        return convert_value(value, chain, node)
+    except Exception:
+        return value
 
 
 def _node_ids(editor: FlowDash) -> dict[str, str]:

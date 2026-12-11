@@ -306,6 +306,39 @@ canvas; see [`register_port_type`](../reference/generated/hooks.md#register_port
 `normalize_port_type(name)` and
 `port_types_compatible(source, target)` expose the same rules, e.g. for tests.
 
+### One output, converted for each input
+
+A component declares one output for its result, in its richest form, and
+FlowDash converts it to the type each input it is connected to takes. Register
+how with `register_converter`, next to the port type:
+
+```python
+from panel_flowdash import register_converter, register_port_type
+
+register_port_type("crm.Query", columns=query_columns)
+register_converter("crm.Query", "DataFrame", lambda query: query.fetch())
+register_converter("crm.Query", "crm.Source", as_source, describe=lambda s: f"it as table `{s.table}`")
+```
+
+A `crm.Query` output now feeds a DataFrame input with its rows, and, through
+FlowDash's own `DataFrame -> Number` converter for a table of one row of one
+number, a KPI with its number. Converters chain, the shortest chain wins, and
+transform steps on an edge receive the output as a table. A converter that
+does not fit the value raises `ValueError`, e.g. a table of many rows for a
+number: the connection is refused with that message, or, once wired, the input
+fails with it. An input that does not say what it takes receives the output as
+it is. The code panel shows the output as its table and says in one line per
+connected node what it receives, using `describe` where given.
+
+A component that used to declare one output per form keeps its saved
+dashboards loading by mapping each former output to the current one and the
+type it had: `port_aliases={"value": ("result", "Number"), "data": ("result",
+"DataFrame")}`. An edge from `value` into a number input converts by the
+input's type as before; into an input that does not say, it gets an
+`{"op": "as", "type": "Number"}` step so it keeps receiving the number.
+Reading `node.value`, e.g. in a report placeholder, gives the output in that
+type.
+
 ---
 
 ## The ComponentSpec dataclass

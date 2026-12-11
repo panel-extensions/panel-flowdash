@@ -7,7 +7,7 @@ import math
 import typing as t
 
 from panel_flowdash.dataflow_engine import exception_text, failure_text
-from panel_flowdash.util import is_failure, missing_inputs
+from panel_flowdash.util import ReactiveError, is_failure, missing_inputs
 from panel_flowdash.value_text import held_table_names, safe_repr, safe_str
 
 if t.TYPE_CHECKING:
@@ -90,6 +90,22 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
     if tables := held_table_names(value):
         sample["tables"] = tables[:_MAX_ITEMS]
     return sample
+
+
+def _as_table(value: t.Any, port_type: str | None, node: t.Any) -> t.Any:
+    """Return an output that converts to a table, e.g. a query's lazy result, as that table.
+
+    A conversion that fails is sampled as the failure it is.
+    """
+    from panel_flowdash.port_types import convert_value, table_conversion
+
+    chain = table_conversion(port_type)
+    if not chain or value is None or is_failure(value):
+        return value
+    try:
+        return convert_value(value, chain, node)
+    except Exception as exc:
+        return ReactiveError(exc)
 
 
 def output_failures(editor: FlowDash, instance_id: str) -> dict[str, str]:
@@ -214,8 +230,11 @@ def preview_editor(
             entry["status"] = status
             entry["message"] = _scalar(message)
         if samples and spec is not None and state is not None:
+            node = editor._component_instances.get(instance_id)
             entry["outputs"] = {
-                port.name: sample_value(getattr(state, port.name, None), rows)
+                port.name: sample_value(
+                    _as_table(getattr(state, port.name, None), port.type, node), rows
+                )
                 for port in spec.outputs
             }
         nodes[name] = entry

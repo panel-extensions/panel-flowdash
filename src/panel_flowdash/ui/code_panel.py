@@ -50,6 +50,7 @@ from panel_splitjs import HSplit, VSplit
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.config_choices import node_choices, node_completions, spec_fields
 from panel_flowdash.dataflow_engine import exception_text, failure_text
+from panel_flowdash.port_types import Converter, convert_value, table_conversion
 from panel_flowdash.spec_settings import (
     SpecPathError,
     declared_settings,
@@ -195,6 +196,28 @@ _TABLE_CSS = """
 """
 
 
+# The number of a one-row, one-number result, shown above its table.
+_NUMBER_CSS = """
+:host { flex: none; }
+.fd-code-number { padding: 12px 12px 4px; font-size: var(--fd-title-lg, 1.75rem); line-height: var(--fd-title-lg-line, 36px); font-weight: 600;
+  font-variant-numeric: tabular-nums; color: var(--mui-palette-text-primary); }
+"""
+
+# What each node connected to the output receives, one line each.
+_CONSUMERS_CSS = """
+:host { flex: none; }
+.fd-code-consumers { display: flex; flex-direction: column; gap: 4px; padding: 8px 12px;
+  border-bottom: 1px solid var(--mui-palette-divider, rgba(0, 0, 0, 0.12));
+  font-size: var(--fd-text-sm, 0.75rem); line-height: 18px; color: var(--mui-palette-text-secondary); }
+.fd-code-consumers > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fd-code-consumers b { font-weight: 600; color: var(--mui-palette-text-primary); }
+.fd-code-consumers code { font-family: var(--fd-font-mono, monospace); font-size: 0.6875rem; }
+"""
+
+# Lines listed before the rest are summed up as "and N more".
+MAX_CONSUMERS = 4
+
+
 def _bar(*parts: str) -> str:
     return f'<div class="fd-cp-bar">{"".join(parts)}</div>'
 
@@ -217,6 +240,48 @@ def _utf16(line: str, column: int) -> int:
 
 def _is_frame(value: t.Any) -> bool:
     return hasattr(value, "columns") and hasattr(value, "head") and hasattr(value, "shape")
+
+
+def _one_number(frame: t.Any) -> t.Any:
+    """Return the number of a one-row, one-column table, or None for any other table."""
+    from panel_flowdash.port_types import single_number
+
+    try:
+        return single_number(frame)
+    except ValueError:
+        return None
+
+
+def _show_number(value: t.Any) -> str:
+    if isinstance(value, int) or float(value).is_integer():
+        return f"{value:,.0f}"
+    return f"{value:.4g}" if abs(value) < 1 else f"{value:,.2f}"
+
+
+def _received(value: t.Any, chain: list[Converter], failed: bool = False) -> str:
+    """Say in a few words what a connected node receives, after "gets".
+
+    With *failed*, the node's own run failed and the panel says why, so
+    the line does not repeat it; a conversion failing is the consumer's own.
+    """
+    if value is None:
+        return "nothing yet"
+    if failed and is_failure(value):
+        return "nothing"
+    if is_failure(value):
+        message = failure_text(value).strip().splitlines()
+        return f'<span class="fd-cp-error">nothing, {html.escape(message[0] if message else "it failed")}</span>'
+    if chain and chain[-1].describe is not None:
+        try:
+            return chain[-1].describe(value)
+        except Exception:
+            logger.exception("Describing a %s failed", type(value).__name__)
+    if _is_frame(value):
+        rows = _rows(value) or 0
+        return f"{rows:,} row{'' if rows == 1 else 's'}"
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return html.escape(_show_number(value))
+    return html.escape(summarize_value(value))
 
 
 def _shows_index(frame: t.Any) -> bool:
@@ -339,6 +404,8 @@ class CodePanel(Viewer):
         self._hold_run = False
         # Counts the results shown, so a preview still loading for an earlier one is dropped.
         self._shown_results = 0
+        # The table the result shows, which an output that converts to one is read as.
+        self._frame: t.Any = None
 
         self._title = pn.pane.HTML(
             "",
@@ -735,9 +802,18 @@ class CodePanel(Viewer):
             stylesheets=[_STRIP_CSS],
             css_classes=["fd-cp-footer"],
         )
+        self._consumers = pn.pane.HTML(
+            "",
+            margin=0,
+            visible=False,
+            sizing_mode="stretch_width",
+            stylesheets=[_CONSUMERS_CSS],
+            css_classes=["fd-code-consumers-pane"],
+        )
         self._result_column = pn.Column(
             result_header,
             self._stale_badge,
+            self._consumers,
             self._result_body,
             result_footer,
             margin=0,
@@ -1839,14 +1915,18 @@ class CodePanel(Viewer):
                 )
             )
         self._shown_results += 1
+        self._frame = shown if _is_frame(shown) else None
+        converted = self._table_chain() and shown is not None and not is_failure(shown)
+        # A converted result says its rows once it has them, which may be before the view returns.
+        self._summary.object = _bar(self._ran_text() if converted else self._summary_text(shown))
         view = self._value_view(editor, shown)
         if failed or self._result:
             view.styles = {**(view.styles or {}), "opacity": "0.55"}
             view.css_classes = [*view.css_classes, "fd-code-result-stale"]
         objects.append(view)
         self._result_body[:] = objects
-        self._summary.object = _bar(self._summary_text(shown))
         self._show_result_footer()
+        self.show_consumers()
         if spec is not None:
             self._title.object = self._title_html(spec)
 
@@ -1884,14 +1964,9 @@ class CodePanel(Viewer):
         if value is None:
             return pn.pane.HTML(_bar("No result yet."), margin=(8, 12), stylesheets=[_BAR_CSS])
         if _is_pandas(value):
-            return pn.pane.DataFrame(
-                safe_frame(value.head(MAX_ROWS)),
-                index=_shows_index(value),
-                sizing_mode="stretch_both",
-                margin=0,
-                stylesheets=[_TABLE_CSS],
-                css_classes=["fd-code-table"],
-            )
+            return _frame_view(value)
+        if (chain := self._table_chain()) and not is_failure(value):
+            return self._converted_view(editor, value, chain)
         holder = pn.Column(
             margin=(8, 12), sizing_mode="stretch_width", css_classes=["fd-code-preview"]
         )
@@ -1915,6 +1990,90 @@ class CodePanel(Viewer):
 
         run_off_loop(work, show, doc)
         return holder
+
+    def _table_chain(self) -> list[Converter] | None:
+        """Return the converters reading the shown output as a table, None if it is one or is no table."""
+        spec = self._spec()
+        name = self.outputs.value
+        port = next((p for p in spec.outputs if p.name == name), None) if spec else None
+        return (table_conversion(port.type) or None) if port is not None else None
+
+    def _converted_view(
+        self, editor: FlowDash, value: t.Any, chain: list[Converter]
+    ) -> pn.viewable.Viewable:
+        """Show an output that converts to a table, e.g. a query's lazy result, as that table.
+
+        Converting may query, so in a session it runs on a worker thread.
+        """
+        instance = editor._component_instances.get(self.instance_id)
+        holder = pn.Column(margin=0, sizing_mode="stretch_both", css_classes=["fd-code-converted"])
+
+        def work():
+            try:
+                return convert_value(value, chain, instance), None
+            except Exception as exc:
+                return None, error_text(exc)
+
+        generation = self._shown_results
+
+        def show(result):
+            if generation != self._shown_results:
+                return
+            frame, error = result
+            if error is not None or not _is_frame(frame):
+                text = error or "No result yet."
+                holder[:] = [
+                    pn.pane.HTML(_bar(html.escape(text)), margin=(8, 12), stylesheets=[_BAR_CSS])
+                ]
+                return
+            self._frame = frame
+            holder[:] = [_frame_view(frame)]
+            self._summary.object = _bar(self._summary_text(frame))
+            self._show_result_footer()
+
+        doc = pn.state.curdoc
+        if doc is None or doc.session_context is None:
+            show(work())
+            return holder
+        holder[:] = [
+            pn.pane.HTML(_bar("Loading the result…"), margin=(8, 12), stylesheets=[_BAR_CSS])
+        ]
+        run_off_loop(work, show, doc)
+        return holder
+
+    def show_consumers(self):
+        """Say what each node connected to the shown output receives, one line each, in its form.
+
+        A KPI gets the number, a table the rows, a query the result as a
+        table it can select from; hidden while nothing is connected.
+        """
+        editor = self._flowdash
+        name = self.outputs.value
+        if editor is None or self.instance_id is None or name in (None, _VIEW):
+            self._consumers.param.update(object="", visible=False)
+            return
+        graph = editor._dataflow_graph
+        lines = []
+        for edge in graph.edges:
+            if edge["source"] != self.instance_id or edge["source_port"] != name:
+                continue
+            key = (edge["source"], edge["source_port"], edge["target"], edge["target_port"])
+            expr = graph.get_edge_expression(*key)
+            try:
+                value = expr.rx.value if expr is not None else None
+            except Exception:
+                value = None
+            target = html.escape(editor.node_name(edge["target"]))
+            lines.append(
+                f"<div><b>{target}</b> gets {_received(value, graph.edge_conversion(*key), self._failed)}</div>"
+            )
+        if len(lines) > MAX_CONSUMERS:
+            more = len(lines) - MAX_CONSUMERS + 1
+            lines = [*lines[: MAX_CONSUMERS - 1], f"<div>and {more} more</div>"]
+        self._consumers.param.update(
+            object=f'<div class="fd-code-consumers">{"".join(lines)}</div>' if lines else "",
+            visible=bool(lines),
+        )
 
     def _ran_text(self) -> str:
         parts = []
@@ -1951,7 +2110,9 @@ class CodePanel(Viewer):
         elif self.dirty:
             text = "Edited since the last run · Ctrl ↵ to run"
         else:
-            _name, value = self._output_value()
+            value = self._frame
+            if value is None:
+                value = self._output_value()[1]
             rows = _rows(value) if _is_frame(value) else None
             text = f"First {MAX_ROWS:,} of {rows:,} rows" if rows and rows > MAX_ROWS else ""
         self._result_footer.object = _bar(text)
@@ -1967,6 +2128,31 @@ def _is_pandas(value: t.Any) -> bool:
     except ImportError:
         return False
     return isinstance(value, pd.DataFrame)
+
+
+def _frame_view(frame: t.Any) -> pn.viewable.Viewable:
+    """Show a table's first rows, under its number when it is one row of one number."""
+    table = pn.pane.DataFrame(
+        safe_frame(frame.head(MAX_ROWS)),
+        index=_shows_index(frame),
+        sizing_mode="stretch_both",
+        margin=0,
+        stylesheets=[_TABLE_CSS],
+        css_classes=["fd-code-table"],
+    )
+    number = _one_number(frame)
+    if number is None:
+        return table
+    shown = pn.pane.HTML(
+        f'<div class="fd-code-number">{html.escape(_show_number(number))}</div>',
+        margin=0,
+        sizing_mode="stretch_width",
+        stylesheets=[_NUMBER_CSS],
+        css_classes=["fd-code-number-pane"],
+    )
+    return pn.Column(
+        shown, table, margin=0, sizing_mode="stretch_both", css_classes=["fd-code-scalar"]
+    )
 
 
 def _previewed(editor: FlowDash, value: t.Any, hooked: bool = False) -> list:
