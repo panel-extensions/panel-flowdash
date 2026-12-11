@@ -367,10 +367,29 @@ class SplitView(Viewer):
         if self.on_resize is not None:
             self.on_resize()
 
-    def show(self, left: list, right: list):
-        """Put *left* (the canvas) and *right* (the grid and its controls) in the panes."""
-        self.left[:] = [*left, self.events]
-        self.right[:] = right
+    def show(
+        self,
+        left: list,
+        right: list,
+        *,
+        scroll: t.Literal["both-auto", "y-auto", "x-auto", "both", "x", "y"] | bool = "both-auto",
+    ):
+        """Put *left* (the canvas) and *right* (the open view) in the panes."""
+        if self.right.scroll != scroll:
+            self.right.scroll = scroll
+        new_left = [*left, self.events]
+        if list(self.left) != new_left:
+            self.left[:] = new_left
+        new_right = list(right)
+        if list(self.right) != new_right:
+            self.right[:] = new_right
+
+    def clear(self):
+        """Empty both panes while the split is not on screen."""
+        if self.left.objects:
+            self.left[:] = []
+        if self.right.objects:
+            self.right[:] = []
 
     def restore(self):
         """Open both panes at the remembered sizes, e.g. after one was collapsed."""

@@ -271,6 +271,18 @@ def _ask_sx(compact_below: int) -> dict:
 _ASK_SX = _ask_sx(COMPACT_BREAKPOINT)
 _EDIT_ASK_SX = _ask_sx(EDIT_COMPACT_BREAKPOINT)
 
+# Icon-only toggle beside the edit tabs, matching their height.
+_SPLIT_SX = {
+    "minWidth": 0,
+    "px": 1,
+    "py": _TOGGLE_SX["& .MuiToggleButton-root"]["py"],
+    "lineHeight": 1.75,
+    "& .material-icons": {
+        "height": LABEL_LINE_HEIGHT,
+        "lineHeight": LABEL_LINE_HEIGHT,
+    },
+}
+
 _DIRTY_DOT_SX = {
     "display": "inline-flex",
     "alignItems": "center",
@@ -332,11 +344,10 @@ def format_period(seconds: float) -> str:
     return f"{seconds} s"
 
 
-# How edit mode shows the dashboard: its dataflow, its layout or both side by side.
+# How edit mode shows the dashboard: its dataflow or its layout.
 _EDIT_TABS = {
     ":material/account_tree: Dataflow": "wiring",
     ":material/grid_view: Layout": "dashboard",
-    ":material/vertical_split: Split": "split",
 }
 
 # The views shown in place of the workspace on phones, picked in the overflow menu.
@@ -630,12 +641,28 @@ class DashboardBar(Viewer):
             options=self.output_switch.tabs(_EDIT_TABS),
             value=self.output_switch.tab(),
             size="small",
-            margin=(0, 12, 0, 4),
+            margin=(0, 4, 0, 4),
             sx=_TOGGLE_SX,
             stylesheets=[_ICON_ONLY_WHEN_NARROW, HIDE_ON_PHONE],
         )
+        # No edit tab is active on Explore; keep value=None from coercing to "wiring" on render.
+        self.mode_tabs._allows_none = True
         self.mode_tabs.param.watch(self._on_tab, "value")
-        editor.param.watch(self._sync_switchers, ["surface", "mode", "read_only", "ask"])
+        self.split_button = pmui.Toggle(
+            label="",
+            icon="vertical_split",
+            icon_size="18px",
+            value=editor.split,
+            disabled=not editor._can_split,
+            margin=(0, 12, 0, 0),
+            description="Show the dataflow beside",
+            aria_label="Show the dataflow beside",
+            css_classes=["fd-split-toggle"],
+            sx=_SPLIT_SX,
+            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE],
+        )
+        self.split_button.param.watch(self._on_split_toggled, "value")
+        editor.param.watch(self._sync_switchers, ["surface", "mode", "split", "read_only", "ask"])
         editor.param.watch(lambda *_events: self.sync(), ["assistant", "read_only"])
         # The overflow menu offers the views the switchers have no room for and,
         # on a phone in edit mode, opens or closes the assistant.
@@ -904,11 +931,12 @@ class DashboardBar(Viewer):
         return [self.save_state]
 
     def _edit_actions(self) -> list:
-        """Actions on the right in edit mode: the output switch, the tabs and Ask first."""
+        """Actions on the right in edit mode: the output switch, the tabs, split and Ask first."""
         ask = [self.ask_button] if self.editor.assistant else []
         return [
             self.output_toggle,
             self.mode_tabs,
+            self.split_button,
             *ask,
             self.settings_button,
             *self.editor.toolbar_extra,
@@ -1152,6 +1180,9 @@ class DashboardBar(Viewer):
         try:
             if self.mode_tabs.options != options or self.mode_tabs.value != tab:
                 self.mode_tabs.param.update(options=options, value=tab)
+            disabled = not editor._can_split
+            if self.split_button.value != editor.split or self.split_button.disabled != disabled:
+                self.split_button.param.update(value=editor.split, disabled=disabled)
             if self.ask_button.value != editor.ask:
                 self.ask_button.value = editor.ask
         finally:
@@ -1274,6 +1305,10 @@ class DashboardBar(Viewer):
     def _on_ask_toggled(self, event):
         if not self._syncing and self.editor.ask != event.new:
             self.editor.ask = event.new
+
+    def _on_split_toggled(self, event):
+        if not self._syncing and self.editor.split != event.new:
+            self.editor.split = event.new
 
     def _show_assistant(self, show: bool):
         """Open or close the host's assistant, first leaving the Explore view, which keeps it closed."""

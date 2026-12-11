@@ -48,7 +48,7 @@ class TestControlsInTheSplit:
     def test_leaving_the_split_restores_the_left_panel(self):
         editor = _editor(controls_position="left")
         editor.mode = "split"
-        editor.mode = "dashboard"
+        editor.split = False
         controls = editor._view_controls
         assert editor._workspace_area.objects[0] is controls._left_row
         assert controls._panel.visible and not controls._row.visible

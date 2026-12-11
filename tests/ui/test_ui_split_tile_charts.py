@@ -84,6 +84,18 @@ def _editor(component=CHART):
 
 
 def _show(page, editor, tab, mode):
+    if tab == "Split":
+        if editor.mode != "dashboard":
+            page.get_by_role("button", name="Layout", exact=True).click()
+            wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+        if not editor.split:
+            page.get_by_role("button", name="Show the dataflow beside").click()
+        wait_until(lambda: editor._is_split, page, timeout=8000)
+        return
+    if tab == "Layout" and editor.split:
+        page.get_by_role("button", name="Show the dataflow beside").click()
+        wait_until(lambda: editor.mode == "dashboard" and not editor.split, page, timeout=8000)
+        return
     page.get_by_role("button", name=tab, exact=True).click()
     wait_until(lambda: editor.mode == mode, page, timeout=8000)
 

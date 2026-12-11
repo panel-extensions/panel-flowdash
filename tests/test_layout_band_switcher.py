@@ -114,7 +114,7 @@ class TestSwitcher:
         editor.mode = "split"
         assert editor._tile_grid.preview_band is None
         assert "fd-split-preview" in editor._tile_grid.css_classes
-        editor.mode = "dashboard"
+        editor.split = False
         assert editor._tile_grid.preview_band == "sm"
         assert "fd-split-preview" not in editor._tile_grid.css_classes
         assert editor._layout_panel.band_select.value == "sm"

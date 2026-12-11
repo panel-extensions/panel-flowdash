@@ -23,6 +23,7 @@ its answer fills the question's block.
 from __future__ import annotations
 
 import html
+import itertools
 import logging
 import typing as t
 from dataclasses import dataclass, field
@@ -425,6 +426,44 @@ _BLOCK_CSS = """
 }
 """
 
+_SELECTED_CSS = """
+:host(.fd-report-selected) {
+  outline: 2px solid var(--mui-palette-primary-main, #0072b5);
+  outline-offset: 4px;
+  border-radius: var(--fd-radius-md, 8px);
+}
+"""
+
+_NODE_KEY_PREFIX = "fd-report-node-key-"
+_SELECTED_CLASS = "fd-report-selected"
+
+
+class ReportSelection(JSComponent):
+    """Scrolls a selected report block into view and reports clicks on node blocks."""
+
+    active = param.Boolean(default=False, doc="Whether clicks select blocks on the canvas.")
+
+    scroll_target = param.Dict(
+        default={}, doc="Key and sequence of the block to scroll into view."
+    )
+
+    _esm = "report_view_report_selection.js"
+
+    def __init__(self, on_select: t.Callable[[str], None] | None = None, **params):
+        params.setdefault("width", 0)
+        params.setdefault("height", 0)
+        params.setdefault("margin", 0)
+        params.setdefault("sizing_mode", "fixed")
+        super().__init__(**params)
+        self.on_select = on_select
+
+    def _handle_msg(self, msg):
+        if isinstance(msg, dict) and msg.get("type") == "select" and self.on_select is not None:
+            key = msg.get("key")
+            if isinstance(key, str):
+                self.on_select(key)
+
+
 _HANDLE_CSS = """
 :host { opacity: 0.6; }
 :host(:hover), :host(:focus-within) { opacity: 1; }
@@ -497,6 +536,13 @@ class ReportView(Viewer):
         # The wrappers of node views, kept while they show the same view, so a rebuild
         # does not render them again.
         self._wrappers: dict[tuple, Viewable] = {}
+        # Rendered node wrappers by instance id in the current build, and stable CSS keys.
+        self._node_wrappers: dict[str, Viewable] = {}
+        self._node_keys: dict[str, str] = {}
+        self._key_nodes: dict[str, str] = {}
+        self._node_key_counter = itertools.count()
+        self._scroll_seq = 0
+        self._selection = ReportSelection(on_select=self._on_block_clicked, active=editor.editable)
         # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
         self._warnings: dict[str, Provenance | None] = {}
         self._control_wrappers: dict[str, pn.Column] = {}
@@ -712,6 +758,7 @@ class ReportView(Viewer):
                 self._body,
                 self._drag,
                 self._resize,
+                self._selection,
                 margin=0,
                 scroll="y-auto",
                 sizing_mode="stretch_both",
@@ -727,6 +774,8 @@ class ReportView(Viewer):
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
+        editor.param.watch(self._on_editable_selection, "editable")
+        editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
         editor._provenance_listeners.append(self._on_provenance)
@@ -962,6 +1011,7 @@ class ReportView(Viewer):
         self._contents_items: list[dict] = []
         self._anchor = 0
         self._used: set[str] = set()
+        self._node_wrappers = {}
         self._warnings = {}
         self._refs: list[tuple[str, str]] = []
         items = {item["instance_id"]: item for item in editor._tile_items}
@@ -1007,6 +1057,7 @@ class ReportView(Viewer):
             self._article.objects = [self._header, body]
 
         self._wrappers = {k: v for k, v in self._wrappers.items() if k[0] in self._used}
+        self._sync_selection(scroll=False)
         self._contents.items = self._contents_items
         self._contents_chip.items = self._contents_items
         self._contents.visible = bool(self._contents_items)
@@ -1150,12 +1201,13 @@ class ReportView(Viewer):
 
     def _section(self, *objects: Viewable, step: int = 4, styles=None, **params) -> pn.Column:
         # Sections take the height of their content, not of a view that stretches.
+        extra_sheets = list(params.pop("stylesheets", []))
         return pn.Column(
             *objects,
             margin=0,
             sizing_mode="stretch_width",
             styles={"gap": px(step), **(styles or {})},
-            stylesheets=[_FIT_CONTENT],
+            stylesheets=[_FIT_CONTENT, *extra_sheets],
             **params,
         )
 
@@ -1254,6 +1306,7 @@ class ReportView(Viewer):
         )
         cached = self._wrappers.get(key)
         if cached is not None:
+            self._node_wrappers[instance_id] = cached
             return cached
         if editor._node_restricted(instance_id) and "placeholder" not in item:
             body = self._caption(RESTRICTED_TEXT)
@@ -1268,7 +1321,12 @@ class ReportView(Viewer):
             objects.append(self._warning(warning))
         if comments:
             objects.append(self._comments_button(instance_id, comments))
-        classes = ["fd-report-node", f"fd-report-{kind}", FLUSH_TABLES_CLASS]
+        classes = [
+            "fd-report-node",
+            f"fd-report-{kind}",
+            FLUSH_TABLES_CLASS,
+            self._node_key(instance_id),
+        ]
         if framed:
             wrapper = pmui.Paper(
                 *objects,
@@ -1277,13 +1335,79 @@ class ReportView(Viewer):
                 sizing_mode="stretch_width",
                 sx={"p": 1, "gap": "8px", "overflow": "hidden"},
                 css_classes=classes,
-                stylesheets=[_HOST_FITS_CONTENT],
+                stylesheets=[_HOST_FITS_CONTENT, _SELECTED_CSS],
             )
         else:
-            wrapper = self._section(*objects, step=3, css_classes=classes)
+            wrapper = self._section(
+                *objects, step=3, css_classes=classes, stylesheets=[_SELECTED_CSS]
+            )
         wrapper.tags = [kind]
         self._wrappers[key] = wrapper
+        self._node_wrappers[instance_id] = wrapper
         return wrapper
+
+    def _node_key(self, instance_id: str) -> str:
+        """Return the stable CSS key class for *instance_id* in this report view."""
+        key = self._node_keys.get(instance_id)
+        if key is None:
+            key = f"{_NODE_KEY_PREFIX}{next(self._node_key_counter)}"
+            self._node_keys[instance_id] = key
+            self._key_nodes[key] = instance_id
+        return key
+
+    @staticmethod
+    def _set_selected_class(view: Viewable, selected: bool):
+        classes = list(view.css_classes)
+        has_it = _SELECTED_CLASS in classes
+        if selected and not has_it:
+            view.css_classes = [*classes, _SELECTED_CLASS]
+        elif not selected and has_it:
+            view.css_classes = [c for c in classes if c != _SELECTED_CLASS]
+
+    def _sync_selection(self, *, scroll: bool):
+        """Highlight blocks whose nodes are selected on the canvas, and scroll to the first when *scroll*."""
+        nodes = (
+            ((self.editor._flow.selection or {}).get("nodes") or [])
+            if self.editor.editable
+            else []
+        )
+        selected = set(nodes)
+        handled: set[str] = set()
+        if self._authoring:
+            for item in self._edit_items:
+                if item.kind == "node" and item.ident is not None:
+                    handled.add(item.ident)
+                    self._set_selected_class(item.layout, item.ident in selected)
+                else:
+                    self._set_selected_class(item.layout, False)
+        for iid, wrapper in self._node_wrappers.items():
+            self._set_selected_class(wrapper, iid in selected and iid not in handled)
+        if not scroll:
+            return
+        for iid in nodes:
+            if iid in handled or iid in self._node_wrappers:
+                self._scroll_seq += 1
+                self._selection.scroll_target = {
+                    "key": self._node_key(iid),
+                    "seq": self._scroll_seq,
+                }
+                break
+
+    def _on_canvas_selection(self, _event):
+        if self.shown:
+            self._sync_selection(scroll=True)
+
+    def _on_editable_selection(self, event):
+        self._selection.active = event.new
+        if self.shown:
+            self._sync_selection(scroll=False)
+
+    def _on_block_clicked(self, key: str):
+        if not self.editor.editable:
+            return
+        iid = self._key_nodes.get(key)
+        if iid is not None:
+            self.editor._select_node(iid)
 
     def _comments_button(self, instance_id: str, count: int) -> Viewable:
         """Return the button under a node's block that opens its open comments."""
@@ -1782,7 +1906,7 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["fd-report-block", f"fd-report-block-{kind}"],
-            stylesheets=[_BLOCK_CSS],
+            stylesheets=[_BLOCK_CSS, _SELECTED_CSS],
         )
         layout.styles = {"flex": "1 1 auto", "min-width": "0"}
         item = _EditItem(
@@ -1936,6 +2060,13 @@ class ReportView(Viewer):
             name = item.extras["name"]
             if kind == "node":
                 iid = block["node"]
+                node_key = self._node_key(iid)
+                classes = [
+                    c for c in item.layout.css_classes if not c.startswith(_NODE_KEY_PREFIX)
+                ]
+                classes.append(node_key)
+                if item.layout.css_classes != classes:
+                    item.layout.css_classes = classes
                 # The caption is edited below the output, in place of its text.
                 body = self._node(iid, {k: v for k, v in block.items() if k != "caption"})
                 shown = body is not None
@@ -2088,12 +2219,13 @@ class ReportView(Viewer):
 
     def _select_on_canvas(self, instance_id: str):
         editor = self.editor
-        # Selected while the canvas is off the page, so it comes back with the selection.
+        # Selected on the canvas; when split it pans into view beside the report.
         editor._select_node(instance_id)
-        with param.parameterized.batch_call_watchers(editor):
-            if editor.mode == "dashboard":
-                editor.mode = "wiring"
-            editor.surface = "workspace"
+        if not editor._is_split:
+            with param.parameterized.batch_call_watchers(editor):
+                if editor.mode == "dashboard":
+                    editor.mode = "wiring"
+                editor.surface = "workspace"
 
     def _move(self, index: int, to: int):
         report = self.editor.report

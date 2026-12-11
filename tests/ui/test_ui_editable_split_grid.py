@@ -39,14 +39,19 @@ def _open_split(page, editor, sizes=None):
     if sizes is not None:
         editor._split_view.preferences.sizes = sizes
         editor._split_view.restore()
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".muuri-grid-item")).to_have_count(2)
 
 
 def _open_layout(page, editor):
-    page.get_by_role("button", name="Layout").click()
-    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    if editor.split:
+        page.get_by_role("button", name="Show the dataflow beside").click()
+    else:
+        page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard" and not editor.split, page, timeout=8000)
     # The grid has no box while the tab it is on is still hidden.
     grid = page.locator(".muuri-grid")
     wait_until(lambda: (box := grid.bounding_box()) is not None and box["width"] > 1000, page)

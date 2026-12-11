@@ -117,11 +117,15 @@ def test_tiles_lose_their_edit_decorations_when_editing_is_done(page, tab):
     viewed = _settled_state(page)
 
     page.get_by_role("button", name="Edit").click()
-    page.get_by_role("button", name=tab).click()
-    # The Split tab shows the dashboard at the pane's width, without handles.
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: apps[0]._editor.mode == "dashboard", page, timeout=10000)
+    if tab == "Split":
+        page.get_by_role("button", name="Show the dataflow beside").click()
+    # Split shows the dashboard at the pane's width, without handles.
     wait_until(
         lambda: (
-            apps[0]._editor.mode == ("dashboard" if tab == "Layout" else "split")
+            apps[0]._editor.mode == "dashboard"
+            and apps[0]._editor._is_split == (tab == "Split")
             and ((page.evaluate(_GRID_STATE) or {}).get("shownHandles", 0) > 0)
             == (tab == "Layout")
         ),
