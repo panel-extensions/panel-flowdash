@@ -392,15 +392,34 @@ class TestAdmin:
 def test_the_chats_page_is_empty_without_chats(chats_app):
     page = chats_app._chats_page()
     assert page.assets == []
-    assert any("flowdash-launcher-empty" in o.css_classes for o in page._layout)
+    assert page._browser.items == []
+    assert page._browser.empty["title"] == "No chats yet"
 
 
 def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
     chats_app.store.create_asset(chats_app._user_id, "Sales")
     page = chats_app._chats_page()
-    (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
-    assert empty[1].object == "Your chats show up here."
-    assert list(empty[2]) == []
+    browser = page._browser
+    assert browser.items == []
+    assert browser.empty == {
+        "icon": "forum",
+        "title": "No chats yet",
+        "text": "Questions you ask on Home are kept here as chats.",
+    }
+
+
+def test_the_chats_page_is_the_asset_page_with_the_kind_fixed(chats_app):
+    app = chats_app
+    chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
+    app.store.create_asset(app._user_id, "Sales")
+    browser = app._chats_page()._browser
+    assert (browser.title, browser.show_kinds, browser.owner_labels) == ("Chats", False, {})
+    assert browser.columns == ["answers", "edited"]
+    (item,) = browser.items
+    assert (item["id"], item["answers"]) == (chat.asset_id, "0")
+    # New makes a chat on Home and nothing else; without a model there is no New at all.
+    assert [i["new"] for i in browser.new_items if i] == (["chat"] if app._can_ask() else [])
+    assert browser.new_label == "New chat" and browser.new_primary == "chat"
 
 
 class TestChatPage:

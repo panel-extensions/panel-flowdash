@@ -997,7 +997,6 @@ class TestLauncherCardMenu:
         app.store.create_asset(app._user_id, "Dash A")
         (menu,) = _launcher_menus(app)
         assert _labels(menu.items) == [
-            "Open",
             "Edit",
             "Rename",
             "Duplicate",
@@ -1013,14 +1012,14 @@ class TestLauncherCardMenu:
         app._can_administer_dashboard = lambda asset_id: False
         app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(app)
-        assert _labels(menu.items) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert _labels(menu.items) == ["Duplicate", "Download as file", "Download as YAML"]
 
     async def test_viewer_card_lists_subclass_viewer_action(self, copy_app):
         copy_app.store.create_asset(copy_app._user_id, "Dash A")
         copy_app._can_administer_dashboard = lambda asset_id: False
         copy_app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(copy_app)
-        assert _labels(menu.items) == ["Open", "Copy"]
+        assert _labels(menu.items) == ["Copy"]
 
 
 class TestDashboardActionDispatch:

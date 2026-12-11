@@ -1,9 +1,10 @@
-"""Browse's cards and rows, with their toolbar, rendered as one component.
+"""The asset page: a header, a toolbar and the cards or rows, rendered as one component.
 
-The assets travel once as a list of dicts. Searching, the kind chips, the
-owner filter, sorting and the grid/list toggle run in the browser, and
-Python hears only what the person does to an asset: open it, pick a card
-menu item or pick an item of New.
+Browse, Chats and Reports are this page, configured per route. The assets
+travel once as a list of dicts. Searching, the kind chips, the owner filter,
+sorting and the grid/list toggle run in the browser, and Python hears only
+what the person does to an asset: open it, pick a card menu item or pick an
+item of New.
 """
 
 from __future__ import annotations
@@ -15,6 +16,9 @@ import param
 
 from .chips import chip_sx
 from .compiled import DIST_PATH, CompiledComponent
+
+#: The action a card's click sends, which its menu leaves out.
+OPEN = "Open"
 
 # Every kind chip has the check and only the selected one shows it; the
 # others pad their label by the check's room (8 + 18 - 2 px) plus the 12 px
@@ -31,7 +35,12 @@ _KIND_CHIP_SX = {
 
 
 class AssetBrowser(CompiledComponent):
-    """The cards or rows of *items*, the assets a person may open, and the toolbar over them.
+    """The cards or rows of *items*, the assets a person may open, under a header and a toolbar.
+
+    The header holds the `title`, how many assets there are and New. The
+    toolbar is search, the kind chips (`show_kinds`), the owner filter where
+    it can change what is listed, sort and the grid/list toggle; it hides
+    when there are no assets, and the `empty` state shows instead.
 
     Each item is a dict with:
 
@@ -46,11 +55,17 @@ class AssetBrowser(CompiledComponent):
       thumbnail, ``{"type": "page", "title", "blocks": [{"kind": "heading" |
       "text" | "icon", "icon"}]}`` or ``{"type": "chat", "question", "icon",
       "summary"}`` (no icon when the chat has no answers yet);
+    - ``answers``, a chat's answer count, for the list's Answers column;
     - ``menu``, the card menu: ``{"label", "icon", "action", "color"}`` items
-      and None for a divider.
+      and None for a divider. Opening is not on it: the card opens.
+
+    Cards show the kind badge only when the page mixes kinds, and the owner
+    row only when cards differ in owner or sharing.
     """
 
     items = param.List(default=[], doc="The assets, one dict each, in the store's order.")
+
+    title = param.String(default="Browse", doc="The page's title in its header.")
 
     kinds = param.List(
         default=[], doc="The kind chips, ``{'key', 'label', 'count'}`` each; none hides them."
@@ -81,11 +96,25 @@ class AssetBrowser(CompiledComponent):
         default=[], doc="The New menu: ``{'label', 'icon', 'new'}`` items and None for a divider."
     )
 
-    show_cards = param.Boolean(
-        default=True, doc="Whether the cards are shown under the toolbar, or the toolbar alone."
+    new_label = param.String(default="New", doc="The label of the header's New button.")
+
+    new_primary = param.String(
+        default="",
+        doc="""
+        The ``new`` key of the item New makes when clicked, with the other
+        items on its arrow; empty for a New that opens the whole menu.""",
     )
 
-    thumb_height = param.Integer(default=148, doc="The height of a card's thumbnail in pixels.")
+    columns = param.List(
+        default=["kind", "owner", "edited", "sharing"],
+        doc="The list's columns after the name: kind, answers, owner, edited and sharing.",
+    )
+
+    empty = param.Dict(
+        default={}, doc="What the page shows without assets: ``{'icon', 'title', 'text'}``."
+    )
+
+    thumb_height = param.Integer(default=140, doc="The height of a card's thumbnail in pixels.")
 
     _bundle = DIST_PATH / "AssetBrowser.bundle.js"
 
@@ -101,7 +130,7 @@ class AssetBrowser(CompiledComponent):
     def on_action(self, callback: Callable[[str, str], t.Any]):
         """Call ``callback(asset_id, action)`` when a card is opened or a menu item picked.
 
-        Opening a card is the action of its menu's first item.
+        Opening a card is the action ``"Open"``.
         """
         self._action_callbacks.append(callback)
 
@@ -113,8 +142,9 @@ class AssetBrowser(CompiledComponent):
         if not isinstance(msg, dict):
             return
         kind = msg.get("type")
-        if kind == "action":
-            asset_id, action = str(msg.get("id", "")), str(msg.get("action", ""))
+        if kind in ("action", "open"):
+            asset_id = str(msg.get("id", ""))
+            action = OPEN if kind == "open" else str(msg.get("action", ""))
             for callback in list(self._action_callbacks):
                 callback(asset_id, action)
         elif kind == "new":

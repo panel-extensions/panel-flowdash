@@ -173,7 +173,7 @@ class TestCopyingRespectsInspection:
         notices = _capture(app)
 
         assert app._dashboard_menu_actions(model) == ()
-        assert _labels(app._build_launcher()._menu_items(model)) == ["Open"]
+        assert _labels(app._build_launcher()._menu_items(model)) == []
         assert app._duplicate_dashboard(model.asset_id) is None
         assert not app._download_dashboard(model.asset_id)
         assert [m.asset_id for m in store._all_assets()] == [model.asset_id]

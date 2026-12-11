@@ -79,7 +79,9 @@ def _goto(page, base, path):
 PAGES = [
     ("/", ".flowdash-home-ask", "reading", 0),
     ("/browse", ".flowdash-launcher", "wide", 0),
-    ("/chats", ".flowdash-launcher", "reading", 0),
+    # The asset pages share the wide column.
+    ("/chats", ".flowdash-launcher", "wide", 0),
+    ("/reports", ".flowdash-launcher", "wide", 0),
     ("/admin/general", ".flowdash-admin-content", "reading", 240),
     ("/admin/assets", ".flowdash-admin-content", "wide", 240),
     ("/components", ".fd-gallery-column", "wide", 0),
