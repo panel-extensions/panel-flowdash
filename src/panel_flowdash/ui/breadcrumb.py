@@ -147,6 +147,8 @@ def build_items(
                 node["fallback_path"] = fallbacks[i]
             if seg.get("href"):
                 node["href"] = seg["href"]
+            if seg.get("icon"):
+                node["icon"] = seg["icon"]
             if child_items:
                 node["items"] = child_items
             child_items = [node]
@@ -170,7 +172,7 @@ class Breadcrumb(pn.viewable.Viewer):
 
     Each segment is a dict with ``label``, ``path`` (the route its label opens,
     or None), ``href`` (the same route as a link, for a new tab), ``icon`` and
-    ``menu``: None, or ``{"title", "items"}`` where each item is
+    ``menu``: None, or ``{"items"}`` where each item is
     ``{"label", "path", "href", "icon", "meta", "group", "current"}``.
     """
 
@@ -223,7 +225,7 @@ class Breadcrumb(pn.viewable.Viewer):
             visible=False,
         )
         self._widget.on_click(self._on_click)
-        self._widget.param.watch(self._on_widget_path, "path")
+        self._widget.param.watch(self._on_widget_state, ["active", "path"])
         self.param.watch(self._sync_tree, ["segments", "root"])
         self.param.watch(self._sync_options, ["compact", "narrow_width", "visible", "stretch"])
         self._sync_tree()
@@ -284,7 +286,7 @@ class Breadcrumb(pn.viewable.Viewer):
                     callback(path)
         self._schedule_reconcile()
 
-    def _on_widget_path(self, _event):
+    def _on_widget_state(self, *_events):
         if self._syncing_widget:
             return
         self._reconcile()

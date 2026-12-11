@@ -644,7 +644,6 @@ class TestAppShell:
         (current,) = shell.breadcrumb.segments
         # A dashboard sits directly under Home and lists its siblings, newest first.
         menu = current["menu"]
-        assert menu["title"] == "Dashboards"
         assert [i["label"] for i in menu["items"]] == ["Plant", "Depot"]
         assert [i["current"] for i in menu["items"]] == [True, False]
         assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
@@ -1535,7 +1534,6 @@ class TestBreadcrumbTrail:
         admin, section = app._shell.segments()
         assert (admin.label, admin.path, admin.items) == ("Admin", "/admin", None)
         assert section.label == "Theme"
-        assert section.menu_title == "Admin"
         current = [i for i in section.items if i["current"]]
         assert [i["label"] for i in current] == ["Theme"]
         assert section.items[0]["group"] == "App"
@@ -1590,7 +1588,6 @@ class TestBreadcrumbTrail:
         ]
         data, metrics, current = app._shell.breadcrumb.segments
         assert data["menu"] is None and metrics["menu"] is None
-        assert current["menu"]["title"] == "Renewables"
         rows = current["menu"]["items"]
         assert [(r["label"], r["current"], r["meta"], r["group"]) for r in rows] == [
             ("CO2", False, "t", "Emissions"),
@@ -1662,7 +1659,6 @@ class TestBreadcrumbTrail:
         app._load_dashboard_sync(first.asset_id)
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
         menu = app._shell.breadcrumb.segments[-1]["menu"]
-        assert menu["title"] == "Certified"
         assert [(i["label"], i["current"], i["meta"], i["icon"]) for i in menu["items"]] == [
             ("Curated Second", False, "Approved", "verified"),
             ("Curated First", True, None, None),
@@ -1802,8 +1798,35 @@ class TestBreadcrumbTrail:
         app._shell.sync("/data/orphan")
         (root_node,) = app._shell.breadcrumb.items
         (data_node,) = root_node["items"]
+        assert data_node["icon"] == "storage"
         assert [i["label"] for i in data_node["items"]] == ["Orphan", "Other"]
         assert app._shell.breadcrumb.active == (0, 0, 0)
+
+    async def test_batched_editor_editable_and_fullscreen_update_renders_breadcrumb(self, app):
+        _open(app, "Plant")
+        assert not app._shell.breadcrumb.compact
+        assert app._shell.breadcrumb.visible
+        app._editor.fullscreen = True
+        assert not app._shell.breadcrumb.visible
+        # Toggling both in one param.update passes two events to the watcher.
+        app._editor.param.update(editable=True, fullscreen=False)
+        assert app._shell.breadcrumb.compact
+        assert app._shell.breadcrumb.visible
+        app._editor.param.update(editable=False, fullscreen=True)
+        assert not app._shell.breadcrumb.compact
+        assert not app._shell.breadcrumb.visible
+
+    async def test_direct_widget_active_change_reconciles_to_expected_trail(self, app):
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        widget = app._shell.breadcrumb.widget
+        assert widget.active == (0, 0, 0)
+        widget.active = (0,)
+        assert widget.active == (0, 0, 0)
+        assert widget.path == (0, 0, 0)
+        widget.param.update(active=(0, 0), path=(0, 0))
+        assert widget.active == (0, 0, 0)
+        assert widget.path == (0, 0, 0)
 
 
 class TestBreadcrumbSpec:
@@ -1827,7 +1850,13 @@ class TestBreadcrumbSpec:
         with pytest.raises(ValueError, match="external URL"):
             BreadcrumbItem("A", "//example.com")
         with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "javascript:alert(1)")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "mailto:a@b")
+        with pytest.raises(ValueError, match="external URL"):
             BreadcrumbSegment("A", "http://example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbSegment("A", "javascript:alert(1)")
         with pytest.raises(TypeError, match="BreadcrumbItem"):
             BreadcrumbSegment("A", items=["B"])
         assert BreadcrumbSegment("A", items=[BreadcrumbItem("B", "/b")]).items == (

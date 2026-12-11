@@ -193,7 +193,7 @@ DASHBOARD_HEADER_SX = {
 }
 DASHBOARD_EDIT_HEADER_SX = DASHBOARD_HEADER_SX
 
-# On a phone a page with a trail shows it as `< parent / current`: the logo
+# On a phone a page with a trail shows it as `< current`: the logo
 # gives way to the back arrow, which goes up, and Home is the drawer's first item.
 TRAIL_HEADER_SX = {
     f"@media {below('sm')}": {
@@ -221,7 +221,6 @@ class Segment(t.NamedTuple):
     path: str | None = None
     icon: str | None = None
     items: list[dict] | None = None
-    menu_title: str | None = None
 
 
 def _crumbs(segments: t.Sequence[Segment]) -> list[Crumb]:
@@ -288,7 +287,7 @@ class AppShell:
         self._viewport = ViewportObserver()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
         app._editor.param.watch(
-            lambda _event: self._render_breadcrumb(), ["editable", "fullscreen"]
+            lambda *_events: self._render_breadcrumb(), ["editable", "fullscreen"]
         )
         self._header_spacer = pn.layout.HSpacer()
         self._header = [
@@ -896,9 +895,9 @@ class AppShell:
             else "/"
         )
         if kind == CHAT_KIND:
-            title, icon, assets = "Chats", "forum", own_chats(app)
+            icon, assets = "forum", own_chats(app)
         elif kind == REPORT_KIND:
-            title, icon, assets = "Reports", REPORT_ICON, accessible_reports(app)
+            icon, assets = REPORT_ICON, accessible_reports(app)
         else:
             section = self._section_by_id("dashboards")
             if section is not None and section is not app._dashboards_section:
@@ -920,10 +919,8 @@ class AppShell:
                             meta="Editing" if is_current and editing else item.subtitle,
                         )
                     )
-                return Segment(
-                    self._dashboard_title(), path, "dashboard", items or None, section.label
-                )
-            title, icon = "Dashboards", "dashboard"
+                return Segment(self._dashboard_title(), path, "dashboard", items or None)
+            icon = "dashboard"
             assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
         # Timestamps, as a custom store may return naive times.
         ordered = sorted(
@@ -944,7 +941,7 @@ class AppShell:
                     meta=meta,
                 )
             )
-        return Segment(self._dashboard_title(), path, icon, items, title)
+        return Segment(self._dashboard_title(), path, icon, items)
 
     def _admin_segments(self) -> list[Segment]:
         page = self._app._admin_page
@@ -963,7 +960,7 @@ class AppShell:
             for group, name, label, icon in page.nav_entries()
         ]
         path = f"{app_module.ADMIN_ROUTE}/{page.section}"
-        return [admin, Segment(section.label, path, section.icon or "settings", items, "Admin")]
+        return [admin, Segment(section.label, path, section.icon or "settings", items)]
 
     def _page_segment(self, entry) -> Segment:
         items = [
@@ -976,9 +973,7 @@ class AppShell:
             )
             for other in self._page_entries()
         ]
-        return Segment(
-            entry.title, entry.page_path, self._app._section_icon(entry.section), items, "Pages"
-        )
+        return Segment(entry.title, entry.page_path, self._app._section_icon(entry.section), items)
 
     def _section_segments(
         self, section: SidebarSection, item: SidebarItem | None
@@ -1004,7 +999,7 @@ class AppShell:
                 for other in self._section_items_cache.get(section.id, ())
                 if not _is_external_url(other.url)
             ]
-            return [head, Segment(item.title, item.url, item.icon, items, section.label)]
+            return [head, Segment(item.title, item.url, item.icon, items)]
         return [head]
 
     def _hooked_segments(self, section: SidebarSection, subpath: str) -> list[Segment] | None:
@@ -1037,9 +1032,7 @@ class AppShell:
                 for item in seg.items
                 if not _is_external_url(item.url)
             ]
-            segments.append(
-                Segment(seg.label, seg.url, seg.icon, items or None, seg.menu_title or seg.label)
-            )
+            segments.append(Segment(seg.label, seg.url, seg.icon, items or None))
         return segments
 
     def _on_chat(self) -> bool:
@@ -1068,9 +1061,7 @@ class AppShell:
         return current.title if current is not None and on_route else "Dashboard"
 
     def _segment_dict(self, segment: Segment) -> dict:
-        menu = None
-        if segment.items:
-            menu = {"title": segment.menu_title or segment.label, "items": segment.items}
+        menu = {"items": segment.items} if segment.items else None
         return {
             "label": segment.label,
             "path": segment.path,
@@ -1134,8 +1125,3 @@ class AppShell:
     def _is_admin_route(self) -> bool:
         route = app_module.ADMIN_ROUTE
         return self._path == route or self._path.startswith(f"{route}/")
-
-    def _is_dashboard_route(self) -> bool:
-        return self._path.startswith(app_module.ASSET_ROUTE_PREFIX) or (
-            self._path == "/" and self._app._current_dashboard is not None
-        )

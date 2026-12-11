@@ -585,7 +585,7 @@ menu), <kbd>Enter</kbd> opens the row, <kbd>Esc</kbd> closes it and
 When the bar runs out of room the trail gives way in steps: middle segments
 shorten to 8 characters, then fold into one *…* segment whose menu lists them,
 then the current segment truncates, and finally the trail switches to its
-compact form *‹ parent › current*. Full names stay in tooltips and menus. On
+compact form *‹ current*. Full names stay in tooltips and menus. On
 screens narrower than 600 px, and in edit mode where the bar holds the editor's
 tools, the trail uses that compact form directly: *‹* goes up one level and the
 current segment opens its sibling menu. Full screen and kiosk links have no
@@ -771,8 +771,8 @@ def data_crumbs(ctx, path, query):
         BreadcrumbItem("Metrics", "/data/metrics", icon="functions", meta="6"),
     ]
     if not path.startswith("metrics"):
-        return [BreadcrumbSegment("Tables", "/data", "table_chart", pages, menu_title="Data")]
-    trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages, menu_title="Data")]
+        return [BreadcrumbSegment("Tables", "/data", "table_chart", pages)]
+    trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages)]
     if name := path.partition("/")[2]:
         metrics = [BreadcrumbItem(m.title, f"/data/metrics/{m.name}") for m in list_metrics()]
         trail.append(BreadcrumbSegment(name, f"/data/metrics/{name}", "functions", metrics))
