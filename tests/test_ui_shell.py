@@ -712,6 +712,14 @@ class TestAppShell:
         assert app._shell.breadcrumb.segments[-1]["label"] == "Renamed"
         assert app._editor._dashboard_bar.title.object == "Renamed"
 
+    async def test_unsaved_title_change_updates_nested_breadcrumbs_label(self, app):
+        model = _open(app, "Untitled", edit=True)
+        app._editor.shown_asset.title = "Wind fleet"
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", "?edit=true")
+        (root_node,) = app._shell.breadcrumb.items
+        assert root_node["items"][0]["label"] == "Wind fleet"
+        assert app.store.load_asset(app._user_id, model.asset_id).title == "Untitled"
+
     async def test_page_content_is_not_wrapped(self, app):
         content = pn.pane.Markdown("x")
         assert app._nav_content(content) is content

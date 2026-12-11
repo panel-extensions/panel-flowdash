@@ -115,6 +115,9 @@ def build_items(
                     entry["group"] = row["group"]
                 if row.get("current") and selected_idx is None:
                     selected_idx = idx
+                    # Keep the live segment label (e.g. an unsaved title edit)
+                    # rather than a stale saved title from the store listing.
+                    entry["label"] = seg["label"]
                 level_items.append(entry)
 
             if selected_idx is None:
