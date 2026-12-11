@@ -324,6 +324,12 @@ class TestApp:
         assert [m.title for m in page.assets] == ["Board deck"]
         assert page._browser.show_kinds is False
         assert app._reports_page() is page
+        page._browser.kind = "all"
+        assert page.kind == REPORT_KIND
+        assert [m.title for m in page.assets] == ["Board deck"]
+        page.refresh()
+        assert page.kind == REPORT_KIND and page._browser.kind == REPORT_KIND
+        assert [m.title for m in page.assets] == ["Board deck"]
 
     async def test_the_reports_page_starts_empty_and_offers_a_report_first(self, app):
         app.store.create_asset(app._user_id, "Fleet")

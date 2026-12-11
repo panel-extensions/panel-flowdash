@@ -282,6 +282,18 @@ class TestApp:
         titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
         assert titles == ["Fleet"]
 
+    async def test_the_chats_page_keeps_its_kind_if_the_browser_sends_all(self, chats_app):
+        app = chats_app
+        app.store.create_asset(app._user_id, "Fleet")
+        app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        page = app._chats_page()
+        page._browser.kind = "all"
+        assert page.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
+        page.refresh()
+        assert page.kind == CHAT_KIND and page._browser.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
+
     async def test_clicking_chats_in_the_rail_opens_the_chats_page(self, chats_app):
         app = chats_app
         app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)

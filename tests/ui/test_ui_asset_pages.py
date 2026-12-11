@@ -5,6 +5,9 @@ from urllib.parse import urlparse
 
 import pytest
 from panel.tests.util import wait_until
+
+pytest.importorskip("pydantic_ai")
+
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
@@ -185,6 +188,15 @@ def test_reports_new_makes_a_report_and_its_arrow_imports(page, ledger, width):
     expect(page.locator(".flowdash-browse-owner")).to_be_visible()
     expect(_cards(page).locator(".badge")).to_have_count(0)
 
+    page.get_by_role("button", name="List view").click()
+    rows = page.locator(".flowdash-dashboard-card .card.row")
+    expect(rows).to_have_count(2)
+    head = page.locator(".flowdash-browse-list-head")
+    if width > 600:
+        expect(head).to_have_text(re.compile("^NameOwnerLast editedSharing$"))
+    else:
+        expect(head).to_be_hidden()
+
     if width > 600:
         header.locator(".flowdash-browse-new-more").click()
         expect(page.get_by_role("menu").get_by_role("menuitem")).to_have_text(
@@ -255,3 +267,38 @@ def test_the_pages_section_stays_below_the_last_row_of_cards(page, ledger):
     page.get_by_role("button", name="Grid view").click()
     expect(page.locator(".card.row")).to_have_count(0)
     wait_until(lambda: page.evaluate(_PAGES_GAP) >= 0, page, timeout=5000)
+
+
+@pytest.mark.parametrize(
+    ("path", "title", "sample"),
+    [
+        ("/chats", "Chats", "How many turbines are there?"),
+        ("/reports", "Reports", "Board deck"),
+    ],
+)
+def test_clearing_a_no_match_search_on_a_fixed_kind_page_keeps_its_kind(
+    page, ledger, path, title, sample
+):
+    _serve(page, _store(), 1440, path)
+    expect(_header(page).locator("h1")).to_have_text(title)
+    expect(_cards(page)).to_have_count(2)
+
+    search = page.locator(".flowdash-browse-search input")
+    search.fill("zzz-no-match")
+    clear = page.locator(".flowdash-browse-clear")
+    expect(clear).to_have_text("Clear search")
+    expect(_cards(page)).to_have_count(0)
+
+    clear.click()
+    expect(_cards(page)).to_have_count(2)
+    expect(_cards(page).filter(has_text=sample)).to_have_count(1)
+
+    # Revisit through the rail so the cached Launcher runs refresh().
+    nav = page.get_by_role("navigation")
+    nav.get_by_role("button", name="Browse", exact=True).click()
+    expect(_header(page).locator("h1")).to_have_text("Browse")
+    nav.get_by_role("button", name=title, exact=True).click()
+    expect(_header(page).locator("h1")).to_have_text(title)
+    expect(_header(page).locator(".flowdash-browse-count")).to_have_text("2")
+    expect(_cards(page)).to_have_count(2)
+    expect(page.locator(".flowdash-browse-kind")).to_have_count(0)
