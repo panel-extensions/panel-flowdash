@@ -544,6 +544,7 @@ def _register_builtin_types():
             "panel_flowdash.Queryable",
             "panel_flowdash.queryable.Queryable",
             "NarwhalsQueryable",
+            "XarrayQueryable",
             "nw.DataFrame",
             "nw.LazyFrame",
             "narwhals.DataFrame",
@@ -562,6 +563,22 @@ def _register_builtin_types():
         columns=_queryable_columns,
         light="#2A9D8F",
         dark="#3FB8A9",
+    )
+    _register_builtin(
+        "Dataset",
+        aliases=[
+            "xr.Dataset",
+            "xarray.Dataset",
+            "xarray.core.dataset.Dataset",
+            "DataArray",
+            "xr.DataArray",
+            "xarray.DataArray",
+            "xarray.core.dataarray.DataArray",
+        ],
+        subtype_of=["Queryable"],
+        columns=_queryable_columns,
+        light="#0284C7",
+        dark="#38BDF8",
     )
     _register_builtin(
         "DataFrame",
