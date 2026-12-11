@@ -73,7 +73,8 @@ def _serve(page, tmp_path, store, general="", path="/", width=1440):
 
 
 def _goto(page, path):
-    page.goto(urlparse(page.url)._replace(path=path, query="").geturl())
+    route, _, query = path.partition("?")
+    page.goto(urlparse(page.url)._replace(path=route or "/", query=query).geturl())
     wait_for_page(page)
 
 
@@ -91,7 +92,7 @@ def _rail(page, label):
 def test_an_admin_turns_reports_off_and_they_disappear(page, tmp_path, ledger):
     store, _dashboard, _chat, report = _store()
     # Select the Reports chip on Browse first so we verify same-session refresh resets it.
-    _serve(page, tmp_path, store, path="/browse")
+    _serve(page, tmp_path, store, path="/?view=browse")
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
     page.locator(".flowdash-browse-kind").filter(has_text=re.compile(r"Reports 1$")).click()
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(1)
@@ -111,8 +112,9 @@ def test_an_admin_turns_reports_off_and_they_disappear(page, tmp_path, ledger):
     expect(_rail(page, "Reports")).to_have_count(0)
     expect(_rail(page, "Chats")).to_be_visible()
 
-    # Client-side rail navigation back to Browse resets the stale Reports filter and shows remaining cards.
-    _rail(page, "Browse").click()
+    # Client-side navigation back to Home's Browse view resets the stale Reports filter.
+    _rail(page, "Home").click()
+    page.locator(".flowdash-home-switch").get_by_role("button", name="Browse").click()
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
     expect(page.locator(".flowdash-browse-kind")).to_have_text(
         [re.compile("All 2$"), re.compile("Dashboards 1$"), re.compile("Chats 1$")]
@@ -147,7 +149,7 @@ def test_dashboards_off_hides_dashboards_everywhere_and_admin_keeps_one_kind(
     page, tmp_path, ledger
 ):
     store, dashboard, _chat, _report = _store()
-    _serve(page, tmp_path, store, general="  dashboards: false\n", path="/browse")
+    _serve(page, tmp_path, store, general="  dashboards: false\n", path="/?view=browse")
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
     expect(page.locator(".flowdash-browse-kind")).to_have_text(
         [re.compile("All 2$"), re.compile("Reports 1$"), re.compile("Chats 1$")]

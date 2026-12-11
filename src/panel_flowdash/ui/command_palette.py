@@ -482,7 +482,7 @@ class CommandPaletteController:
                 "title": "All dashboards",
                 "subtitle": "Open the dashboard launcher",
                 "icon": "home",
-                "keywords": "home launcher",
+                "keywords": "home browse launcher",
             }
         )
         return [{**action, "group": "Actions"} for action in actions]

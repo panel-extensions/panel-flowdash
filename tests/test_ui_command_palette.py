@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import panel as pn
 import pytest
 
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetStore
 from panel_flowdash.ui.command_palette import (
     PALETTE_SHORTCUT,
@@ -17,6 +17,7 @@ from panel_flowdash.ui.command_palette import (
     CommandPalette,
     CommandPaletteController,
 )
+from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.status_bar import select_on_canvas
 from tests.test_navigation import FakeLocation, _create_project
 
@@ -254,7 +255,7 @@ class TestRun:
     @pytest.fixture
     def navigations(self, app):
         calls = []
-        app._request_navigation = lambda path, search="": calls.append(path)
+        app._request_navigation = lambda path, search="": calls.append(f"{path}{search}")
         return calls
 
     async def test_dashboard_navigates(self, app, navigations):
@@ -358,7 +359,7 @@ class TestRun:
     async def test_home(self, app, navigations):
         _open(app)
         app._command_palette.run("action:home")
-        assert navigations == ["/"]
+        assert navigations == [HOME_BROWSE_URL]
 
     async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(
         self, app, navigations
@@ -366,7 +367,7 @@ class TestRun:
         _open(app)
         app.home_dashboard = "Plant"
         app._command_palette.run("action:home")
-        assert navigations == [LAUNCHER_ROUTE]
+        assert navigations == [HOME_BROWSE_URL]
 
     async def test_edit_and_back_to_view(self, app):
         _open(app)

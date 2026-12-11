@@ -255,11 +255,11 @@ function tidy(items) {
 
 // The page's primary action: the kind it makes, with its other ways to start in a menu.
 function NewButton({label, primary, items, onPick}) {
-  const [anchor, setAnchor] = useState(null)
+  const [menu, setMenu] = useState({anchor: null, all: false})
   const main = primary ? items.find((item) => item && item.new === primary) : null
   const rest = tidy(items.filter((item) => item !== main))
-  const openMenu = (event) => setAnchor(event.currentTarget)
-  const menuProps = {"aria-haspopup": "menu", "aria-expanded": anchor ? "true" : undefined}
+  const openMenu = (all) => (event) => setMenu({anchor: event.currentTarget, all})
+  const menuProps = {"aria-haspopup": "menu", "aria-expanded": menu.anchor ? "true" : undefined}
   const sx = {height: CONTROL, textTransform: "none", fontSize: "var(--fd-text-md, 0.8125rem)", boxShadow: "none"}
   let wide
   if (main && rest.length) {
@@ -273,7 +273,7 @@ function NewButton({label, primary, items, onPick}) {
           size="small"
           aria-label={`More ways to start a ${label.replace(/^New /, "").toLowerCase()}`}
           {...menuProps}
-          onClick={openMenu}
+          onClick={openMenu(false)}
           sx={{...sx, px: 0.5, minWidth: "32px !important"}}
         >
           <MIcon fontSize="small">arrow_drop_down</MIcon>
@@ -295,7 +295,7 @@ function NewButton({label, primary, items, onPick}) {
         startIcon={<MIcon fontSize="small">add</MIcon>}
         endIcon={<MIcon fontSize="small">arrow_drop_down</MIcon>}
         {...menuProps}
-        onClick={openMenu}
+        onClick={openMenu(false)}
         sx={sx}
       >
         {label}
@@ -312,7 +312,7 @@ function NewButton({label, primary, items, onPick}) {
         aria-label={label}
         title={label}
         {...(phoneMenu ? menuProps : {})}
-        onClick={(event) => (phoneMenu ? openMenu(event) : onPick(main))}
+        onClick={(event) => (phoneMenu ? openMenu(true)(event) : onPick(main))}
         sx={{
           display: {xs: "inline-flex", sm: "none"}, width: 40, height: 40, bgcolor: "primary.main",
           color: "primary.contrastText", "&:hover": {bgcolor: "primary.dark"},
@@ -321,10 +321,10 @@ function NewButton({label, primary, items, onPick}) {
         <MIcon sx={{fontSize: "1.25rem"}}>add</MIcon>
       </IconButton>
       <MenuList
-        anchor={anchor}
-        items={anchor && anchor.classList.contains("flowdash-browse-new-round") ? tidy(items) : rest}
+        anchor={menu.anchor}
+        items={menu.all ? tidy(items) : rest}
         right
-        onClose={() => setAnchor(null)}
+        onClose={() => setMenu((prev) => ({...prev, anchor: null}))}
         onPick={onPick}
       />
     </>
@@ -553,7 +553,9 @@ export function render({model}) {
   const clearFilters = () => {
     onQuery("")
     setOwner("all")
-    setKind("all")
+    if (showKinds) {
+      setKind("all")
+    }
   }
 
   const focusCard = (index) => {

@@ -31,6 +31,7 @@ from panel_flowdash.secret_store import (
     fernet_key,
     resolve_secret,
 )
+from tests.test_navigation import FakeLocation
 
 ADMINS = AuthConfig(
     user_groups={getpass.getuser(): frozenset({"admins"})}, admin_groups=frozenset({"admins"})
@@ -67,7 +68,7 @@ def _app(tmp_path, **params):
 
 def _at(monkeypatch, pathname):
     """Make ``pn.state.location`` a browser at *pathname*."""
-    monkeypatch.setattr(type(pn.state), "location", SimpleNamespace(pathname=pathname, search=""))
+    monkeypatch.setattr(type(pn.state), "location", FakeLocation(pathname=pathname, search=""))
 
 
 def _wizard(app) -> SetupWizard:
@@ -113,7 +114,7 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [ana]\n  autosave: false\n")
         assert not project_is_new(project)
 
-    @pytest.mark.parametrize("path", ["/", "/dashboards"])
+    @pytest.mark.parametrize("path", ["/", "/browse", "/dashboards"])
     def test_an_admin_s_first_visit_to_a_new_project_opens_the_wizard(
         self, tmp_path, sections, monkeypatch, path
     ):

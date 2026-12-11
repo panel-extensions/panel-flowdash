@@ -140,13 +140,11 @@ class TestNavigation:
         app = await make_app(home="explore")
         assert {CHATS_SECTION_ID, REPORTS_SECTION_ID} <= {s.id for s in app.sections}
         app = await make_app("  chats: false\n  reports: false\n", home="explore")
-        assert [s.id for s in app.sections] == ["dashboards"]
+        assert [s.id for s in app.sections] == []
 
-    async def test_without_dashboards_browse_lists_no_dashboards_in_the_rail(self, make_app):
+    async def test_without_dashboards_the_drawer_lists_no_dashboards(self, make_app):
         app = await make_app("  dashboards: false\n")
         app.store.create_asset(app._user_id, "Fleet")
-        section = app.sections[0]
-        assert app._list_dashboard_items(app._sidebar_context(section)) == []
         assert [i["label"] for i in app._get_dashboard_menu_items()] == []
 
     async def test_command_palette_and_menu_bar_omit_dashboards_when_off(self, make_app):

@@ -74,7 +74,6 @@ def test_a_dashboard_route_loads_its_resources_from_the_root(page):
 )
 def test_opening_a_dashboard_from_home_loads_its_resources_from_the_root(page):
     dash, responses = _serve(page, "/")
-    page.get_by_role("button", name="Browse", exact=True).click()
     page.get_by_text(TITLE, exact=True).first.click()
     wait_until(lambda: page.evaluate("location.pathname") == f"/asset/{dash}", page, timeout=10000)
     expect(page.locator(".flowdash-tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)

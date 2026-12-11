@@ -296,7 +296,6 @@ export function render({model}) {
   const [narrowScreen, setNarrowScreen] = useState(() => window.innerWidth < narrowWidth)
   const narrow = compact || narrowScreen
   const [width, setWidth] = useState(0)
-  const [, setMeasure] = useState(0)
   const key = `${JSON.stringify(segments.map((s) => s.label))}|${narrow}|${width}`
   const [fit, setFit] = useState({key: "", level: 0})
   const level = fit.key === key ? fit.level : 0
@@ -311,7 +310,7 @@ export function render({model}) {
     return () => query.removeEventListener("change", update)
   }, [narrowWidth])
 
-  // The bar's width decides how far down the ladder the trail goes.
+  // The bar's width and the items beside the trail decide how far down the ladder it goes.
   useEffect(() => {
     const host = navRef.current && navRef.current.getRootNode().host
     const bar = host && (host.closest(".MuiToolbar-root") || host.parentElement)
@@ -323,32 +322,112 @@ export function render({model}) {
     }
     const observer = new ResizeObserver(update)
     observer.observe(bar)
-    // The room the bar leaves the trail also changes as the items beside it
-    // come and go, e.g. a dashboard's actions: measure again then.
-    const remeasure = new ResizeObserver(() => setMeasure((n) => n + 1))
-    remeasure.observe(navRef.current)
-    return () => { observer.disconnect(); remeasure.disconnect() }
+    // Observe siblings alongside the trail (in its flex row and in the toolbar),
+    // unwrapping display:contents wrappers and skipping flex-growing spacers and
+    // the brand box whose title step 1 hides, so the trail steps back up when a
+    // sibling narrows or leaves.
+    const containers = []
+    for (let el = host && host.parentElement; el; el = el.parentElement) {
+      if (getComputedStyle(el).display !== "contents") {
+        containers.push(el)
+      }
+      if (el === bar) {
+        break
+      }
+    }
+    const flexItems = (parent) => {
+      const out = []
+      for (const child of parent.children) {
+        if (getComputedStyle(child).display === "contents") {
+          out.push(...flexItems(child))
+        } else {
+          out.push(child)
+        }
+      }
+      return out
+    }
+    const seenWidths = new Map()
+    const watched = new Set()
+    const reset = () => setFit({key: "", level: 0})
+    const siblingObserver = new ResizeObserver((entries) => {
+      let changed = false
+      for (const entry of entries) {
+        const next = Math.round(entry.target.getBoundingClientRect().width)
+        const prev = seenWidths.get(entry.target)
+        seenWidths.set(entry.target, next)
+        if (prev !== undefined && prev !== next) {
+          changed = true
+        }
+      }
+      if (changed) {
+        reset()
+      }
+    })
+    const syncSiblings = (notify) => {
+      const current = new Set()
+      for (const parent of containers) {
+        for (const child of flexItems(parent)) {
+          if (child === host || child.contains(host)) {
+            continue
+          }
+          if (child.classList.contains("title") || child.querySelector(".title")) {
+            continue
+          }
+          if (parseFloat(getComputedStyle(child).flexGrow) > 0) {
+            continue
+          }
+          current.add(child)
+        }
+      }
+      for (const el of watched) {
+        if (!current.has(el)) {
+          siblingObserver.unobserve(el)
+          seenWidths.delete(el)
+          watched.delete(el)
+        }
+      }
+      for (const el of current) {
+        if (!watched.has(el)) {
+          watched.add(el)
+          seenWidths.set(el, Math.round(el.getBoundingClientRect().width))
+          siblingObserver.observe(el)
+        }
+      }
+      if (notify) {
+        reset()
+      }
+    }
+    syncSiblings(false)
+    const mutations = typeof MutationObserver !== "undefined"
+      ? containers.map((parent) => {
+        const mo = new MutationObserver(() => syncSiblings(true))
+        mo.observe(parent, {childList: true})
+        for (const child of parent.children) {
+          if (getComputedStyle(child).display === "contents") {
+            mo.observe(child, {childList: true})
+          }
+        }
+        return mo
+      })
+      : []
+    return () => {
+      observer.disconnect()
+      siblingObserver.disconnect()
+      mutations.forEach((mo) => mo.disconnect())
+    }
   }, [])
 
-  useLayoutEffect(() => {
-    const nav = navRef.current
-    const maxLevel = narrow ? NARROW_STEPS : WIDE_STEPS + NARROW_STEPS - 1
-    if (nav && level < maxLevel && nav.scrollWidth > nav.clientWidth + 1) {
-      setFit({key, level: level + 1})
-    }
-  })
-
   // Step 1 of the ladder hides the app's name in the top bar; the logo stays as the root.
+  const hideTitle = !narrow && level >= 1 && segments.length > 0
   useLayoutEffect(() => {
     const host = navRef.current && navRef.current.getRootNode().host
     const bar = host && host.closest(".MuiToolbar-root")
-    const title = bar && bar.querySelector(".title")
-    if (!title) {
+    if (!bar) {
       return
     }
-    const hide = !narrow && level >= 1 && segments.length > 0
-    title.style.display = hide ? "none" : ""
-  }, [level, narrow, segments.length])
+    bar.classList.toggle("fd-breadcrumb-hide-title", hideTitle)
+    return () => bar.classList.remove("fd-breadcrumb-hide-title")
+  }, [hideTitle])
 
   // The top bar keeps room for the current segment, as the items beside it give way first.
   useLayoutEffect(() => {
@@ -357,6 +436,14 @@ export function render({model}) {
       host.style.setProperty("min-width", segments.length ? `${CURRENT_FLOOR}px` : "0px", "important")
     }
   }, [segments.length])
+
+  useLayoutEffect(() => {
+    const nav = navRef.current
+    const maxLevel = narrow ? NARROW_STEPS : WIDE_STEPS + NARROW_STEPS - 1
+    if (nav && level < maxLevel && nav.scrollWidth > nav.clientWidth + 1) {
+      setFit({key, level: level + 1})
+    }
+  })
 
   if (!segments.length) {
     // The same element as with a trail, so the observers above keep watching it.
@@ -373,21 +460,24 @@ export function render({model}) {
   // The segments shown, each with the index of the segment it stands for.
   let shown
   if (asNarrow) {
-    const parent = last > 0 ? segments[last - 1] : null
+    const target = [root, ...segments.slice(0, last)].reverse().find((s) => s && s.path) || null
+    const isRoot = target === root
     shown = [
-      ...(step >= (compact ? 2 : 3) ? [] : [{
-        up: true, label: parent ? parent.label : root.label, path: parent ? parent.path : root.path,
-        href: parent ? parent.href : root.href, hideLabel: !parent || step >= 1, index: last - 1,
-      }]),
+      ...(target && step < (compact ? 2 : 3) ? [{
+        up: true, label: target.label, path: target.path,
+        href: target.href, hideLabel: isRoot || step >= 1, index: last - 1,
+      }] : []),
       {...current, index: last},
     ]
   } else if (level >= 3 && last > 1) {
     const middles = segments.slice(0, last)
+    const foldItems = middles
+      .filter((s) => Boolean(s.path))
+      .map((s, i) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false, depth: i}))
     shown = [
-      {label: "…", fold: true, index: -1, menu: {
-        title: "Path", fold: true,
-        items: middles.map((s, i) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false, depth: i})),
-      }},
+      {label: "…", fold: true, index: -1, menu: foldItems.length ? {
+        title: "Path", fold: true, items: foldItems,
+      } : null},
       {...current, index: last},
     ]
   } else {
@@ -396,7 +486,9 @@ export function render({model}) {
 
   // The parent's label drops before the current segment truncates.
   const shrinkCurrent = asNarrow ? step >= (compact ? 3 : 2) : level >= WIDE_STEPS
-  const focusable = shown.map((s, i) => i === shown.length - 1 || s.fold || Boolean(s.path))
+  const focusable = shown.map(
+    (s, i) => i === shown.length - 1 || (s.fold && Boolean(s.menu && s.menu.items.length)) || Boolean(s.path)
+  )
   const focusAt = focusIndex >= 0 && focusIndex < shown.length ? focusIndex : shown.length - 1
 
   const focusSegment = (i) => {
@@ -521,6 +613,12 @@ export function render({model}) {
         </a>)
       return
     }
+    if (seg.fold && !hasMenu) {
+      tip(segments.slice(0, last).map((s) => s.label).join(" / "), <span key={`seg-${i}`} className="seg static">
+          <span className="text">{seg.label}</span>
+        </span>)
+      return
+    }
     if (isCurrent || seg.fold) {
       const className = `seg current${hasMenu ? " menu" : ""}${isOpen ? " open" : ""}${shrinkCurrent ? " shrink" : ""}`
       if (!hasMenu) {
@@ -582,7 +680,9 @@ export function render({model}) {
   })
 
   const openSeg = open ? shown[open.index] : null
-  const trail = [root, ...segments.slice(0, last)]
+  const goUpItems = [root, ...segments.slice(0, last)]
+    .filter((s) => Boolean(s && s.path))
+    .map((s) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false}))
   return (
     <>
       <Box
@@ -621,13 +721,17 @@ export function render({model}) {
         >
           <Box role="dialog" aria-label={openSeg.label}>
             <Box sx={{width: 32, height: 4, borderRadius: 2, bgcolor: "action.disabled", mx: "auto", mt: 1}}/>
-            <MenuBody
-              menu={{title: "Go up", items: trail.map((s) => ({label: s.label, path: s.path, href: s.href, icon: s.icon, current: false})), fold: true}}
-              emit={emit}
-              onClose={closeMenu}
-              autoFocus={false}
-            />
-            <Box sx={{borderTop: 1, borderColor: "divider", my: 0.5}}/>
+            {goUpItems.length ? (
+              <>
+                <MenuBody
+                  menu={{title: "Go up", items: goUpItems, fold: true}}
+                  emit={emit}
+                  onClose={closeMenu}
+                  autoFocus={false}
+                />
+                <Box sx={{borderTop: 1, borderColor: "divider", my: 0.5}}/>
+              </>
+            ) : null}
             <MenuBody menu={openSeg.menu} emit={emit} onClose={closeMenu}/>
           </Box>
         </Drawer>

@@ -122,7 +122,7 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
 
 
 @pytest.mark.filterwarnings("ignore:The /dashboards route:FutureWarning")
-def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
+def test_home_is_ask_and_legacy_browse_routes_redirect(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")
     _serve(page, store)
@@ -132,18 +132,39 @@ def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards).to_have_count(0)
 
+    # Browse is not a rail destination of its own: it lives in Home's Ask | Browse switch.
     nav = page.get_by_role("navigation")
-    nav.get_by_role("button", name="Browse", exact=True).click()
-    wait_until(lambda: urlparse(page.url).path == "/browse", page, timeout=10000)
+    expect(nav.get_by_role("button", name="Browse", exact=True)).to_have_count(0)
+    expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="Chats", exact=True)).to_be_visible()
+    expect(nav.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+
+    # Legacy /browse and /dashboards bookmarks redirect to /?view=browse.
+    page.goto(urlparse(page.url)._replace(path="/browse").geturl())
+    wait_for_page(page)
+    wait_until(
+        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "view=browse",
+        page,
+        timeout=10000,
+    )
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
-    page.goto(urlparse(page.url)._replace(path="/").geturl())
-    wait_for_page(page)
+    nav.get_by_role("button", name="Home", exact=True).click()
+    wait_until(
+        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "",
+        page,
+        timeout=10000,
+    )
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
 
     page.goto(urlparse(page.url)._replace(path="/dashboards").geturl())
     wait_for_page(page)
+    wait_until(
+        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "view=browse",
+        page,
+        timeout=10000,
+    )
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
 
 
@@ -231,8 +252,8 @@ def test_a_slow_sync_suggestion_hook_does_not_block_the_page(page, ledger):
 
     # The hook is still blocked, yet the page answers the rail.
     nav = page.get_by_role("navigation")
-    nav.get_by_role("button", name="Browse", exact=True).click()
-    expect(page.locator(".flowdash-dashboard-card").get_by_text("Fleet overview")).to_be_visible()
+    nav.get_by_role("button", name="Reports", exact=True).click()
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Reports")
     nav.get_by_role("button", name="Home", exact=True).click()
     release.set()
     expect(suggestions.get_by_text("Sync about turbines?")).to_be_visible()

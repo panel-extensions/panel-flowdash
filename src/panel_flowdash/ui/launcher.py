@@ -713,15 +713,15 @@ class Launcher(Viewer):
             sort_labels=dict(self._SORT_LABELS),
             css_classes=["flowdash-browse"],
         )
-        self._browser.link(
-            self,
-            kind="kind",
-            owner="filter",
-            search="search",
-            sort="sort",
-            view_mode="view_mode",
-            bidirectional=True,
-        )
+        links = {
+            "owner": "filter",
+            "search": "search",
+            "sort": "sort",
+            "view_mode": "view_mode",
+        }
+        if not self.fixed_kind:
+            links["kind"] = "kind"
+        self._browser.link(self, **links, bidirectional=True)
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
@@ -772,9 +772,9 @@ class Launcher(Viewer):
         page = self.kind if self.fixed_kind else "all"
         with pn.io.hold():
             self._browser.param.update(
+                kind=self.kind,
                 items=self._items(),
                 title=self._TITLES[page],
-                kind=self.kind,
                 kinds=self._kind_chips(),
                 # One kind listed has nothing to pick between.
                 show_kinds=not self.fixed_kind and len(kinds) > 1,
@@ -782,7 +782,7 @@ class Launcher(Viewer):
                 if self.fixed_kind and self.kind == CHAT_KIND
                 else dict(self._FILTER_LABELS),
                 new_items=self._new_items(),
-                new_label=f"New {self._TITLES[page][:-1].lower()}" if self.fixed_kind else "New",
+                new_label=f"New {KIND_LABELS[self.kind][0].lower()}" if self.fixed_kind else "New",
                 new_primary=self.kind if self.fixed_kind else "",
                 columns=list(self._COLUMNS[page]),
                 empty=self._empty(),
@@ -837,7 +837,7 @@ class Launcher(Viewer):
 
     def _page_sections(self) -> list:
         sections: list = [self._browser]
-        pages = self._pages_section()
+        pages = None if self.fixed_kind else self._pages_section()
         if pages is not None:
             sections.append(pages)
         sections.append(self._import_dialog)

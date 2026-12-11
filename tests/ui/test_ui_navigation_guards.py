@@ -119,7 +119,7 @@ def test_leaving_for_another_page_asks(page, entry):
     if entry == "rail":
         page.get_by_role("button", name="Components", exact=True).click()
     elif entry == "breadcrumb":
-        page.get_by_role("button", name="Browse", exact=True).last.click()
+        page.get_by_role("link", name="Up to Browse").click()
     else:
         _palette(page, "All dashboards").press("Enter")
 
@@ -132,7 +132,7 @@ def test_leaving_for_another_page_asks(page, entry):
         expect(rail.get_by_role("button", name="Components", exact=True)).not_to_have_attribute(
             "aria-current", "page"
         )
-        expect(rail.locator("[aria-current='page']")).to_contain_text("Browse")
+        expect(rail.locator("[aria-current='page']")).to_contain_text("Home")
 
 
 def _create_from_dialog(page, title):
