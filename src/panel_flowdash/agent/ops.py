@@ -813,7 +813,11 @@ class DashboardOps:
         if (failed := output_failures(self.editor, instance_id).get(resolved)) is not None:
             raise OutputUnavailable(name, "failed", failed)
         state = self.editor.graph.get_state(instance_id)
-        return getattr(state, resolved, None) if state is not None else None
+        value = getattr(state, resolved, None) if state is not None else None
+        try:
+            return spec.read_output(port, value, self.editor._component_instances.get(instance_id))
+        except ValueError as exc:
+            raise OutputUnavailable(name, "failed", str(exc)) from exc
 
     async def settled(
         self,
@@ -2086,6 +2090,9 @@ class DashboardOps:
         self._require_edit()
         source_ref = self._port(source, "source")
         target_id, target_port = self._port(target, "target")
+        transform = self.editor._form_transform(
+            source_ref[0], split_port(source, "source")[1], target_id, target_port, transform
+        )
         result = self.editor.connect(
             *source_ref, target_id, target_port, transform, adjust_target=True
         )

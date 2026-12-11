@@ -28,6 +28,9 @@ each with a `component` id, optional `config`, `inputs` and `position`;
 `inputs` gives fixed values to inputs nothing is connected to, e.g. a filter
 value or a KPI reference, so they need no extra node; `edges` with
 `from: <node>.<port>` and `to: <node>.<port>` and optional `transform` steps;
+an output converts to what the input it feeds takes, as its `->` types in
+the catalogue list (a query's result feeds a table as rows, and a KPI as its
+number when it is one row of one number), so connect the output itself;
 `layout.tiles` listing `node`, `width` (percent of the row), `height`
 (pixels), an optional `framed` (true or false, whether the tile is drawn as
 a card; leave it out to follow the component and the dashboard) and an
@@ -240,7 +243,10 @@ NO_MODEL = (
 def _signature(component: dict[str, t.Any]) -> str:
     def ports(entries):
         return ", ".join(
-            f"{p['name']}: {p['type']}" + ("" if p.get("required", True) else "?") for p in entries
+            f"{p['name']}: {p['type']}"
+            + ("" if p.get("required", True) else "?")
+            + (f" -> {', '.join(p['converts_to'])}" if p.get("converts_to") else "")
+            for p in entries
         )
 
     fields = component["config"]["properties"]

@@ -15,6 +15,7 @@ import re
 import typing as t
 from collections import deque
 
+from panel_flowdash.port_types import convert_value, table_conversion
 from panel_flowdash.report import _plain, output_value, placeholder_text
 from panel_flowdash.text_fill import _frame
 
@@ -61,6 +62,11 @@ def data_outputs(
         value = output_value(editor, name, port.name, ids)
         if value is None:
             continue
+        if not (_frame(value) or _plain(value)) and (chain := table_conversion(port.type)):
+            try:
+                value = convert_value(value, chain, editor._component_instances.get(instance_id))
+            except Exception:
+                continue
         if _frame(value) or _plain(value):
             found.append((port.name, value))
     return found

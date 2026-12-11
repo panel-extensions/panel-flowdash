@@ -14,6 +14,7 @@ from typing import Any
 import param
 from panel.viewable import Viewable, Viewer
 
+from panel_flowdash.port_types import conversion, convert_value
 from panel_flowdash.registry import PanelAppMetadata, RegistryEntry
 from panel_flowdash.util import ReactiveError, is_failure, is_skipped
 from panel_flowdash.value_text import error_text
@@ -125,6 +126,9 @@ class ComponentSpec:
     config_completions: Callable | None = None
     # Former port and config names mapped to current ones.
     port_aliases: dict[str, str] = field(default_factory=dict)
+    # Former outputs that were another form of a current one, mapped to the
+    # type they had; see ``port_aliases`` on ``register``.
+    port_forms: dict[str, str] = field(default_factory=dict)
     # A short form of the description for the agent's component catalogue.
     summary: str | None = None
 
@@ -138,6 +142,30 @@ class ComponentSpec:
         if name in current:
             return name
         return self.port_aliases.get(name, name)
+
+    def output_form(self, name: str) -> str | None:
+        """Return the type a former output *name* gave its port in, or None.
+
+        None too for a current port, which is never redirected.
+        """
+        if any(port.name == name for port in self.outputs):
+            return None
+        return self.port_forms.get(name)
+
+    def read_output(self, name: str, value: t.Any, node: t.Any = None) -> t.Any:
+        """Return *value*, of the output *name* resolves to, in the form *name* had.
+
+        Unchanged for a current output's own name. A former form, e.g. a SQL
+        node's ``value``, is converted to its type, raising ``ValueError``
+        when the value does not fit it.
+        """
+        form = self.output_form(name)
+        if form is None or value is None or is_failure(value):
+            return value
+        resolved = self.resolve_name(name)
+        port = next((p for p in self.outputs if p.name == resolved), None)
+        chain = conversion(port.type if port is not None else None, form)
+        return convert_value(value, chain, node) if chain else value
 
 
 _BASE_PARAMS: set[str] = set(param.Parameterized.param) | set(Viewable.param)
@@ -791,6 +819,20 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         inputs = _mark_failure_handlers(entry.app_id, inputs, metadata.handles_failures)
 
     port_aliases = {**(_parameter_aliases(app) if is_viewer else {}), **metadata.port_aliases}
+    output_names = {port.name for port in outputs}
+    for old, new in list(port_aliases.items()):
+        if isinstance(new, tuple) and new[0] not in output_names:
+            logger.warning(
+                "%s: port alias %r names %r with a type, which is no output; ignoring it.",
+                entry.app_id,
+                old,
+                new[0],
+            )
+            del port_aliases[old]
+    port_forms = {old: new[1] for old, new in port_aliases.items() if isinstance(new, tuple)}
+    port_aliases = {
+        old: new[0] if isinstance(new, tuple) else new for old, new in port_aliases.items()
+    }
 
     spec = ComponentSpec(
         component_id=entry.app_id,
@@ -814,6 +856,7 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         config_choices=metadata.config_choices,
         config_completions=metadata.config_completions,
         port_aliases=port_aliases,
+        port_forms=port_forms,
     )
     entry.spec = spec
     return spec
