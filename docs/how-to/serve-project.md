@@ -24,15 +24,18 @@ The homepage (`/`) shows Browse, the launcher, unless the project sets a
 [home dashboard](#homepage-dashboard) or [Ask on the homepage](#ask-on-the-homepage),
 in which case Browse moves to `/browse`. Browse lists every asset the person
 may open, dashboards, [reports](persist-dashboards.md#reports) and, with
-[chats](#sidebar-sections) on, their chats, as cards with a thumbnail of the
-tile layout, when it was last edited and by whom, and how it is shared. It
-has a kind filter showing how many there are of each, an owner filter
-(Anyone, Me, Shared with me), a search, sorting by last edit or name, a grid
-or list view and **New**: a blank dashboard, a blank report, a dashboard from
-a template, or an imported file. Each card's menu offers only what your
-access allows: open, edit, rename, duplicate, share, download or delete.
-Below the assets are the project's code pages. An empty project shows its
-first steps and the templates.
+[chats](#sidebar-sections) on, their chats. Its header names the page, counts
+the assets and holds **New**: a blank dashboard, a blank report, a chat, a
+dashboard from a template, or an imported file. Under it, the toolbar has a
+search, kind chips showing how many there are of each, an owner filter
+(Anyone, Me, Shared with me) when the list holds both your assets and
+others', sorting by last edit or name, and a grid or list view. Cards show a
+thumbnail of the asset, its kind, when it was last edited and, when owners
+or sharing differ between cards, who owns it and how it is shared. A card
+opens on click; its ⋮ menu offers only what your access allows: edit,
+rename, duplicate, share, download or delete. Below the assets are the
+project's code pages. An empty project says so in one line, with New where
+it always is.
 
 ![The FlowDash launcher with its dashboard cards](../assets/images/launcher.png)
 
@@ -136,9 +139,12 @@ Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
 homepage a place to ask about the project's data. Home shows a composer
 holding the data as chips and the Explore view's model picker, suggested
-questions as cards, the person's recent chats and a "Your data" card. Browse,
-the launcher, is its own rail destination at `/browse`, so Home and Browse are
-never the same page. `home="explore"` turns on [chats](#sidebar-sections).
+questions as cards, the person's recent chats and a "Your data" card. An
+**Ask | Browse** switch at the top of Home shows Browse, every asset with the
+kind chips, in place of Ask; the choice is in the URL (`/?view=browse`), so a
+reload or a shared link keeps it. Browse is also its own rail destination at
+`/browse`. Without a model Home shows Browse with no switch.
+`home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
 at `/asset/<id>`, where the question is asked. Hooks fill the page; without
@@ -790,18 +796,19 @@ rows with a `group` are listed under that heading. Every field, the reserved ids
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Browse. Clicking it opens `/chats`: Browse with only the
-signed-in person's chats, each card showing its latest question, a glimpse of
-its latest answer, the data it is scoped to, how many answers it keeps and
-when it last changed, with Rename and Delete in its menu. A chat opens at
+Home and before Browse. Clicking it opens `/chats`: the same page as Browse
+with only the signed-in person's chats and no kind chips or owner filter,
+each card showing its latest question, a glimpse of its latest answer, the
+data it is scoped to, how many answers it keeps and when it last changed,
+with Rename and Delete in its menu. **New chat** goes to Home to ask. A chat opens at
 `/asset/<id>` on the Explore view. Chats are private to their owner and never
 shared, see [Chats](persist-dashboards.md#chats). The section is off by
 default, so plain FlowDash shows no Chats entry.
 
 A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
-in the rail. Clicking it opens `/reports`, Browse with only the
-[reports](persist-dashboards.md#reports) the person may open, where New makes
-one. A report opens at `/asset/<id>` on the report editor.
+in the rail. Clicking it opens `/reports`, the same page with only the
+[reports](persist-dashboards.md#reports) the person may open, where
+**New report** makes one and its arrow imports one from a file. A report opens at `/asset/<id>` on the report editor.
 
 ---
 
