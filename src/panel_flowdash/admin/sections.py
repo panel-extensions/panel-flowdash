@@ -708,7 +708,7 @@ def preview_html(
         apps.append(
             f'<div class="app {scheme}" style="{html.escape(style)}">'
             f'<div class="top"><b>{html.escape(title)}</b>'
-            '<span class="crumb">Browse / Fleet Overview</span><span class="search"></span></div>'
+            '<span class="crumb">Home \u203a Fleet Overview</span><span class="search"></span></div>'
             '<div class="body"><div class="rail"><i></i><span class="on"><i></i></span><i></i></div>'
             '<div class="main"><div class="kpis">'
             '<div class="card kpi"><small>Turbines</small><span>71,790</span></div>'

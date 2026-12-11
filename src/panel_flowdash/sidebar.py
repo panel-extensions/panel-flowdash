@@ -27,6 +27,7 @@ import re
 import typing as t
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -174,6 +175,14 @@ class SidebarAction:
             raise ValueError("SidebarAction.action route must be a non-empty string.")
 
 
+def _validate_route_url(url: str, field: str) -> None:
+    """Reject URLs with a scheme or authority so breadcrumb routes stay inside the app."""
+    stripped = url.strip()
+    parsed = urlsplit(stripped)
+    if parsed.scheme or parsed.netloc or "://" in stripped or stripped.startswith("//"):
+        raise ValueError(f"{field} must be an app route, not an external URL: {url!r}.")
+
+
 @dataclass(frozen=True)
 class BreadcrumbItem:
     """One row of a breadcrumb segment's menu: a sibling of the place the segment names.
@@ -205,11 +214,7 @@ class BreadcrumbItem:
             raise ValueError("BreadcrumbItem.title must be a non-empty string.")
         if not isinstance(self.url, str) or not self.url.strip():
             raise ValueError("BreadcrumbItem.url must be a non-empty string.")
-        stripped = self.url.strip()
-        if "://" in stripped or stripped.startswith("//"):
-            raise ValueError(
-                f"BreadcrumbItem.url must be an app route, not an external URL: {self.url!r}."
-            )
+        _validate_route_url(self.url, "BreadcrumbItem.url")
 
 
 @dataclass(frozen=True)
@@ -233,15 +238,12 @@ class BreadcrumbSegment:
     items
         The segment's siblings, listed in its menu in this order. Leave it
         empty for a segment without a menu.
-    menu_title
-        The menu's heading, e.g. ``"Tables"``; defaults to the label.
     """
 
     label: str
     url: str | None = None
     icon: str | None = None
     items: Sequence[BreadcrumbItem] = ()
-    menu_title: str | None = None
 
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.label, str) or not self.label.strip():
@@ -249,11 +251,7 @@ class BreadcrumbSegment:
         if self.url is not None:
             if not isinstance(self.url, str) or not self.url.strip():
                 raise ValueError("BreadcrumbSegment.url must be a non-empty string or None.")
-            stripped = self.url.strip()
-            if "://" in stripped or stripped.startswith("//"):
-                raise ValueError(
-                    f"BreadcrumbSegment.url must be an app route, not an external URL: {self.url!r}."
-                )
+            _validate_route_url(self.url, "BreadcrumbSegment.url")
         items = tuple(self.items or ())
         for item in items:
             if not isinstance(item, BreadcrumbItem):
