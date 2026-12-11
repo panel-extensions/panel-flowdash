@@ -166,7 +166,7 @@ def test_dashboards_off_hides_dashboards_everywhere_and_admin_keeps_one_kind(
     page.keyboard.press("Escape")
 
     # Command palette does not list the disabled dashboard or the Dashboards page entry.
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     palette_dialog = page.get_by_role("dialog", name="Command palette")
     expect(palette_dialog).to_be_visible()
     expect(palette_dialog.get_by_text("Fleet overview")).to_have_count(0)

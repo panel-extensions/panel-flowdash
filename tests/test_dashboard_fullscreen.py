@@ -169,11 +169,11 @@ class TestApp:
         _open(app)
         controller = app._command_palette
         item = next(i for i in controller.items() if i["id"] == "action:fullscreen")
-        assert (item["title"], item["keys"]) == ("Full screen", ["F"])
+        assert (item["label"], item["shortcut"]) == ("Full screen", ["F"])
         controller.run("action:fullscreen")
         assert app._editor.fullscreen
         item = next(i for i in controller.items() if i["id"] == "action:fullscreen")
-        assert item["title"] == "Exit full screen"
+        assert item["label"] == "Exit full screen"
         controller.run("action:fullscreen")
         assert not app._editor.fullscreen
 

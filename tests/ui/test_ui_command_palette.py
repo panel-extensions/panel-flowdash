@@ -67,7 +67,7 @@ def _dialog(page):
 
 
 def _open_with_keyboard(page):
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     expect(_dialog(page)).to_be_visible()
     return page.get_by_role("combobox", name=PLACEHOLDER)
 
@@ -105,15 +105,17 @@ def test_enter_before_the_items_load_runs_the_match_once_they_do(page):
     apps = []
     _serve_app(page, store, f"/asset/{plant}", apps)
     page.get_by_text("note tile").wait_for()
-    palette = apps[0]._command_palette.palette
-    items = palette.on_open
+    controller = apps[0]._command_palette
+    palette = controller.palette
+    items = controller.items
 
     def slow_items():
         # The items take a while to reach the browser, as on a slow server.
         time.sleep(0.5)
         return items()
 
-    palette.on_open = slow_items
+    palette.remove_on_open(items)
+    palette.on_open(slow_items)
 
     search = _open_with_keyboard(page)
     search.press_sequentially("dpt")
@@ -127,7 +129,7 @@ def test_field_opens_arrows_move_and_escape_closes(page):
     _serve_app(page, store, f"/asset/{plant}", [])
     page.get_by_text("note tile").wait_for()
 
-    page.get_by_role("button", name="Search", exact=True).click()
+    page.get_by_role("button", name=PLACEHOLDER, exact=True).click()
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     expect(search).to_be_focused()
     expect(page.get_by_role("option").filter(has_text="Refresh all tiles")).to_be_visible()
@@ -208,10 +210,11 @@ def test_add_from_the_palette_and_save_with_ctrl_s(page):
     option = page.get_by_role("option").first
     expect(option).to_contain_text("Add to this dashboard")
     search.press("Enter")
+    expect(_dialog(page)).to_have_count(0)
     wait_until(lambda: len(apps[0]._editor._tile_items) == 2, page, timeout=10000)
     wait_until(lambda: apps[0]._editor.dirty, page, timeout=10000)
 
-    page.keyboard.press("Control+s")
+    page.keyboard.press("ControlOrMeta+s")
     wait_until(lambda: not apps[0]._editor.dirty, page, timeout=10000)
     assert len(store._load_any(plant).items) == 2
 
@@ -250,9 +253,9 @@ def test_undo_and_redo_from_the_palette_and_the_keyboard(page):
 
     expect(_dialog(page)).to_have_count(0)
     page.evaluate("document.activeElement && document.activeElement.blur()")
-    page.keyboard.press("Control+Shift+z")
+    page.keyboard.press("ControlOrMeta+Shift+z")
     wait_until(lambda: len(editor._tile_items) == 2, page, timeout=10000)
-    page.keyboard.press("Control+z")
+    page.keyboard.press("ControlOrMeta+z")
     wait_until(lambda: len(editor._tile_items) == 1, page, timeout=10000)
     page.keyboard.press("Control+y")
     wait_until(lambda: len(editor._tile_items) == 2 and editor.dirty, page, timeout=10000)

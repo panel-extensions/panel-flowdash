@@ -69,8 +69,9 @@ dependencies = [
     # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
     # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
     # handlers rely on; 0.18.0rc7 adds NestedBreadcrumbs navigation options (menus, search,
-    # keyboard menubar, href/modified clicks, collapse ladder, compact mode) for the top-bar
-    # breadcrumb.
+    # keyboard menubar, href/modified clicks, collapse ladder, compact mode), live
+    # Page.title/favicon/apple_touch_icon/leave_confirmation/breakpoint, Reveal settled
+    # scrolling, RadioBoxGroup variant="card", and CommandPalette.
     "panel-material-ui >=0.18.0rc7",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a

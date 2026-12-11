@@ -257,7 +257,7 @@ async def test_without_the_assistant_any_more_a_new_dashboard_offers_none(store,
 async def test_a_phone_keeps_the_drawer_closed_with_the_starters_in_it(store, monkeypatch):
     app = _session_app(store, monkeypatch)
     session = app._agent_session
-    app._editor._dashboard_bar._phone_query.phone = True
+    app._editor._dashboard_bar.breakpoint = "xs"
     assert app._create_new_dashboard("Fresh")
     assert app._editor.editable and not app._editor.ask and not session.drawer.open
     assert session.starters.questions == DEFAULT

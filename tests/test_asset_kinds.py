@@ -163,7 +163,7 @@ class TestNavigation:
         assert [i["label"] for i in app._build_menu_bar_items()] == ["Navigate"]
 
         app_on = await make_app("")
-        assert [i["title"] for i in app_on._command_palette._dashboard_items()] == ["Fleet"]
+        assert [i["label"] for i in app_on._command_palette._dashboard_items()] == ["Fleet"]
         assert "action:dashboards" in [i["id"] for i in app_on._command_palette.items()]
         assert [i["label"] for i in app_on._build_menu_bar_items()] == ["Navigate", "Dashboards"]
 

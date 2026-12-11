@@ -213,7 +213,7 @@ def test_header_dashboard_bar_and_controls_bar_switch_at_the_same_breakpoint(
 
     # The header's search field narrows, on a page without a dashboard's actions beside it.
     _goto(page, base, "/?view=browse")
-    field = page.locator(".fd-cmdk-field").first
+    field = page.locator(".pmui-command-palette-trigger").first
     expect(field).to_be_visible()
     field_width = field.bounding_box()["width"]
     assert (field_width == pytest.approx(240, abs=1)) is narrow, field_width

@@ -374,11 +374,11 @@ class TestCommandPalette:
         _open(app, edit=True)
         controller = app._command_palette
         item = next(i for i in controller.items() if i["id"] == "action:split")
-        assert (item["title"], item["keys"]) == ("Split view", ["S"])
+        assert (item["label"], item["shortcut"]) == ("Split view", ["S"])
         controller.run("shortcut:split")
         assert app._editor.mode == "split"
         item = next(i for i in controller.items() if i["id"] == "action:split")
-        assert item["title"] == "Close split view"
+        assert item["label"] == "Close split view"
         controller.run("action:split")
         assert app._editor.mode == "wiring"
 

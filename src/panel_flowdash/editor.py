@@ -168,6 +168,7 @@ from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     PHONE_BREAKPOINT,
     DashboardBar,
+    breakpoint_for_width,
     fullscreen_toolbar,
     hide_on_phone,
 )
@@ -4882,7 +4883,7 @@ class FlowDash(Viewer):
             height=0,
             sizing_mode="fixed",
         )
-        self._dashboard_bar._phone_query.param.watch(self._on_phone_changed, "phone")
+        self._dashboard_bar.param.watch(self._on_breakpoint_changed, "breakpoint")
         self._flow.param.watch(self._on_phone_selection, "selection")
         # A tap on the selected node or connection opens a dismissed sheet again.
         self._flow.on("node_clicked", self._on_phone_tap)
@@ -4894,10 +4895,15 @@ class FlowDash(Viewer):
         self._layout_panel.refresh()
         self._layout_sheet.open = True
 
+    def _on_breakpoint_changed(self, _event):
+        phone = self._dashboard_bar.is_phone
+        if phone != self._phone:
+            self._on_phone_changed(phone)
+
     @pn.io.hold()
-    def _on_phone_changed(self, event):
+    def _on_phone_changed(self, phone: bool):
         """Move the palette and the side panels into bottom sheets below the phone breakpoint, and back."""
-        phone = self._phone = event.new
+        self._phone = phone
         self._palette_sheet.open = self._layout_sheet.open = False
         # Sized for where they go before they move, so the columns they leave
         # and join keep their own sizing.
@@ -6484,6 +6490,9 @@ class FlowDash(Viewer):
                 self._inspector.refresh_node()
 
     def _on_window_resized(self, _event):
+        width = self._split_view.storage.window_width
+        if width is not None and not self._dashboard_bar._page_managed:
+            self._dashboard_bar.breakpoint = breakpoint_for_width(width)
         self._close_code_panel_if_hidden()
         panel = self._code_panel
         under = panel is not None and self.code_panel_open and self._code_dock.visible

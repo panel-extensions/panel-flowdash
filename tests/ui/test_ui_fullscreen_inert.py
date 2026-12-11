@@ -171,7 +171,7 @@ def test_menus_selects_and_dialogs_work_in_full_screen(page):
     # restores the focus, which would take it from a palette opened before.
     expect(confirm).to_have_count(0)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     palette = page.get_by_role("combobox", name="Search")
     expect(palette).to_be_focused()
     page.keyboard.press("Escape")

@@ -409,7 +409,7 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
 def test_the_phone_menu_shows_explore_as_ask(editor):
     bar = editor._dashboard_bar
     editor.editable = False
-    bar._phone_query.phone = True
+    bar.breakpoint = "xs"
     (ask,) = [item for item in bar.overflow.items if item and item["action"] == "mode:explore"]
     assert ask["label"] == "Ask"
     bar._on_overflow(ask)

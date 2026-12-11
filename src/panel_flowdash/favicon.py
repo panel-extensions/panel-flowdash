@@ -22,9 +22,6 @@ import typing as t
 from dataclasses import dataclass
 from pathlib import Path
 
-import param
-from panel.custom import JSComponent
-
 FAVICON_SIZE = 32
 APPLE_TOUCH_SIZE = 180
 # Space around the logo in the Apple touch icon, as a fraction of its side.
@@ -38,19 +35,6 @@ class PageIcons:
 
     favicon: str | None = None
     apple_touch_icon: str | None = None
-
-
-class IconLoader(JSComponent):
-    """Points the page's icon links at new icons, so a changed theme shows without a reload.
-
-    The page renders its icons once; this updates the ``<link>`` tags when
-    ``favicon`` or ``apple_touch_icon`` changes, and leaves them alone before.
-    """
-
-    favicon = param.String(default=None, allow_None=True)
-    apple_touch_icon = param.String(default=None, allow_None=True)
-
-    _esm = "favicon_icon_loader.js"
 
 
 def logo_source(logo: t.Any) -> str | None:

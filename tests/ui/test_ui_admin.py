@@ -469,7 +469,7 @@ def test_an_old_dash_link_opens_the_dashboard_at_its_asset_route(page, tmp_path)
     expect(page).to_have_url(
         f"{urlparse(page.url).scheme}://{urlparse(page.url).netloc}/asset/{dash.asset_id}"
     )
-    expect(page.get_by_text("Fleet").first).to_be_visible()
+    expect(page.get_by_text("Fleet", exact=True).filter(visible=True).first).to_be_visible()
 
 
 PHONE = 390

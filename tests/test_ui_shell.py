@@ -24,7 +24,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
+from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
@@ -63,14 +63,10 @@ class TestDashboardBarSections:
         assert bar._actions.objects[:3] == [bar.output_toggle, bar.mode_tabs, bar.ask_button]
         for item in (bar.settings_button, bar.overflow, bar.discard_button, bar.done_button):
             assert item in bar._actions.objects
-        assert bar._actions.objects[-7:] == [
+        assert bar._actions.objects[-3:] == [
             editor._save_button,
             bar.done_button,
             bar.download_button,
-            bar._phone_query,
-            bar._narrow_query,
-            bar._settings_query,
-            bar._view_menu_query,
         ]
         assert bar.lead.objects == [bar.title, bar.save_state]
 
@@ -86,10 +82,6 @@ class TestDashboardBarSections:
             bar.fullscreen_button,
             bar.overflow,
             bar.download_button,
-            bar._phone_query,
-            bar._narrow_query,
-            bar._settings_query,
-            bar._view_menu_query,
         ]
         assert bar.lead.objects == [bar.title]
 
@@ -114,16 +106,12 @@ class TestDashboardBarSections:
             bar.refresh_period,
             bar.fullscreen_button,
             bar.download_button,
-            bar._phone_query,
-            bar._narrow_query,
-            bar._settings_query,
-            bar._view_menu_query,
         ]
 
     async def test_a_phone_finds_the_view_actions_in_the_overflow_menu(self, editor):
         editor.editable = False
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         actions = [item["action"] if item else None for item in bar.overflow.items]
         assert actions == [
             "mode:explore",
@@ -136,7 +124,7 @@ class TestDashboardBarSections:
             "download_yaml",
             "settings",
         ]
-        bar._phone_query.phone = False
+        bar.breakpoint = "lg"
         assert [item["action"] for item in bar.overflow.items] == [
             "download",
             "download_yaml",
@@ -150,14 +138,14 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         opened = []
         editor.on_comments = opened.append
-        bar._view_menu_query.phone = True
+        bar.breakpoint = "sm"
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[:3] == ["comments", "fullscreen", None]
-        bar._on_overflow(bar.overflow.items[0])
+        assert actions[:4] == ["output:report", "comments", "fullscreen", None]
+        bar._on_overflow(bar.overflow.items[1])
         assert opened == [None]
         editor.on_comments = None
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[:2] == ["fullscreen", None]
+        assert actions[:3] == ["output:report", "fullscreen", None]
         # Edit mode has neither.
         editor.editable = True
         assert "fullscreen" not in [(item or {}).get("action") for item in bar.overflow.items]
@@ -165,22 +153,62 @@ class TestDashboardBarSections:
     async def test_a_phone_finds_comments_in_the_overflow_menu(self, editor):
         editor.param.update(editable=False, on_comments=lambda anchor: None)
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         actions = [item["action"] if item else None for item in bar.overflow.items]
         assert actions[3:6] == ["refresh", "comments", "fullscreen"]
 
     async def test_a_narrow_window_finds_report_in_the_overflow_menu(self, editor):
         bar = editor._dashboard_bar
-        bar._narrow_query.phone = True
+        bar.breakpoint = "md"
         assert bar.overflow.items[0]["action"] == "output:report"
         bar._on_overflow(bar.overflow.items[0])
         assert editor.surface == "report"
         assert all((item or {}).get("action") != "output:report" for item in bar.overflow.items)
 
+    @pytest.mark.parametrize(
+        ("width", "expected"),
+        [
+            (360, "xs"),
+            (599, "xs"),
+            (600, "sm"),
+            (899, "sm"),
+            (900, "md"),
+            (1199, "md"),
+            (1200, "lg"),
+            (1535, "lg"),
+            (1536, "xl"),
+        ],
+    )
+    def test_breakpoint_for_width_matches_mui_thresholds(self, width, expected):
+        assert breakpoint_for_width(width) == expected
+
+    async def test_standalone_editor_updates_bar_breakpoint_from_window_width(self, editor):
+        bar = editor._dashboard_bar
+        editor._split_view.storage.window_width = 360
+        assert bar.breakpoint == "xs"
+        assert "settings" in _actions(bar)
+        editor._split_view.storage.window_width = 1000
+        assert bar.breakpoint == "md"
+        assert "output:report" in _actions(bar)
+        editor._split_view.storage.window_width = 1440
+        assert bar.breakpoint == "lg"
+        assert "output:report" not in _actions(bar)
+
+    async def test_app_keeps_page_breakpoint_authoritative_over_window_width(self, tmp_path):
+        from panel.util import edit_readonly
+
+        app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore(), notifications=False)
+        bar = app._editor._dashboard_bar
+        with edit_readonly(app._page):
+            app._page.breakpoint = "lg"
+        assert bar.breakpoint == "lg"
+        app._editor._split_view.storage.window_width = 360
+        assert bar.breakpoint == "lg"
+
     async def test_a_reader_on_a_phone_gets_an_overflow_menu(self, editor):
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         assert bar.overflow in bar._actions.objects
         assert [item["action"] for item in bar.overflow.items] == [
             "mode:explore",
@@ -192,7 +220,7 @@ class TestDashboardBarSections:
     async def test_a_phone_finds_the_edit_actions_in_the_overflow_menu(self, editor):
         bar = editor._dashboard_bar
         editor.mode = "wiring"
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         phone = [item["action"] for item in bar.overflow.items[:5]]
         assert phone == ["tab:explore", "tab:report", "tab:dashboard", "settings", "done"]
         editor.dirty = True
@@ -201,7 +229,7 @@ class TestDashboardBarSections:
     async def test_a_phone_opens_and_closes_the_assistant_from_the_overflow_menu(self, editor):
         bar = editor._dashboard_bar
         editor.mode = "wiring"
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         editor.assistant = True
         phone = [item["action"] for item in bar.overflow.items[:6]]
         assert phone[3:] == ["assistant:open", "settings", "done"]
@@ -219,7 +247,7 @@ class TestDashboardBarSections:
 
     async def test_the_phone_menu_leaves_the_explore_view_to_open_the_assistant(self, editor):
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         editor.assistant = True
         bar._on_overflow({"action": "tab:explore"})
         assert editor.surface == "explore"
@@ -232,12 +260,12 @@ class TestDashboardBarSections:
 
     async def test_without_an_assistant_a_phone_menu_offers_none(self, editor):
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         assert "Assistant" not in _labels(editor)
 
     async def test_the_overflow_menu_switches_modes_on_a_phone(self, editor):
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         bar._on_overflow({"action": "tab:dashboard"})
         assert editor.mode == "dashboard"
         bar._on_overflow({"action": "done"})
@@ -271,7 +299,7 @@ class TestPhoneShareAndAbout:
     async def test_a_phone_offers_share_in_edit_mode_only_while_the_host_shares(self, editor):
         bar = editor._dashboard_bar
         editor.mode = "wiring"
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         assert "share" not in _actions(bar)
         shared = []
         bar.on_share = lambda: shared.append(True)
@@ -291,7 +319,7 @@ class TestPhoneShareAndAbout:
     async def test_a_phone_offers_about_while_the_bar_offers_info(self, editor):
         editor.editable = False
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         assert "about" not in _actions(bar)
         editor.settings.description = "Wind fleet"
         assert bar._offers_info()
@@ -304,19 +332,19 @@ class TestPhoneShareAndAbout:
     async def test_a_phone_offers_about_for_the_lineage_alone(self, store_editor):
         store_editor.editable = False
         bar = store_editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         assert "about" not in _actions(bar)
         bar.lineage = lambda asset_id: "Reads nothing"
         bar.sync()
         assert "about" in _actions(bar)
-        bar._phone_query.phone = False
+        bar.breakpoint = "lg"
         assert "about" not in _actions(bar)
 
     async def test_the_about_entry_opens_the_info_under_the_top_bar(self, editor):
         editor.editable = False
         editor.settings.description = "Wind fleet"
         bar = editor._dashboard_bar
-        bar._phone_query.phone = True
+        bar.breakpoint = "xs"
         bar._on_overflow({"action": "about"})
         for _ in range(5):
             await asyncio.sleep(0)
@@ -1238,14 +1266,17 @@ class TestSidebarSections:
         ]
 
         # Opening the desktop sidebar (narrow=False) must not re-fetch sections.
+        from panel.util import edit_readonly
+
         store_items.append(SidebarItem(title="Q4", url="/reports/q4"))
-        assert not app._shell._viewport.narrow
+        assert not app._shell.narrow
         app._page.sidebar_open = True
         assert calls == 3
         app._page.sidebar_open = False
 
         # Opening the narrow-screen drawer (narrow=True) re-fetches fresh items.
-        app._shell._viewport.narrow = True
+        with edit_readonly(app._page):
+            app._page.breakpoint = "xs"
         app._page.sidebar_open = True
         assert calls == 4
         assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == [
@@ -1296,7 +1327,7 @@ class TestSidebarSections:
         internal: list[tuple[str, str]] = []
         external: list[str] = []
         app._request_navigation = lambda path, search="": internal.append((path, search))
-        app._shell._viewport.open_url = lambda url: external.append(url)
+        app._shell.open_url = lambda url: external.append(url)
 
         ctx = app._sidebar_context(app.sections[0])
         ctx.navigate("https://example.com/docs?v=1")

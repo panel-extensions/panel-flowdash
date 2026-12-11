@@ -21,7 +21,6 @@ from panel_flowdash.templates import (
     slot_choices,
     template_model,
 )
-from panel_flowdash.ui.choice_group import ChoiceGroup
 from panel_flowdash.ui.launcher import _CARD_CSS, control_ids, thumbnail_html
 
 logger = logging.getLogger(__name__)
@@ -98,14 +97,16 @@ class TemplatePicker(Viewer):
         # The data slots whose columns are being read, by the choice they are read for.
         self._loading: dict[str, str] = {}
         self._read_for: dict[str, str] = {}
-        self._list = ChoiceGroup(
-            items=self._items(),
+        self._list = pmui.RadioBoxGroup(
+            variant="card",
             label="Start from",
+            value=BLANK,
             sizing_mode="stretch_width",
             margin=0,
             css_classes=["flowdash-template-list"],
+            **self._list_params(),
         )
-        self._list.param.watch(self._on_pick, "index")
+        self._list.param.watch(self._on_pick, "value")
         self._preview = pn.pane.HTML(
             preview_html(None, self._icons),
             stylesheets=[_PREVIEW_CSS],
@@ -150,22 +151,24 @@ class TemplatePicker(Viewer):
         """The chosen template, None for Blank."""
         return self._templates.get(self.selected)
 
-    def _items(self) -> list[dict]:
-        items = [{"label": "Blank", "description": "An empty dashboard", "icon": "add"}]
+    def _list_params(self) -> dict[str, t.Any]:
+        options = {"Blank": BLANK}
+        descriptions = ["An empty dashboard"]
+        icons = ["add"]
         for template in self._templates.values():
-            items.append(
-                {"label": template.name, "description": template.description, "icon": "dashboard"}
-            )
-        return items
+            options[template.name] = template.id
+            descriptions.append(template.description)
+            icons.append("dashboard")
+        return {"options": options, "descriptions": descriptions, "icons": icons}
 
     def reset(self, templates: t.Sequence[Template] | None = None):
         """Start over at Blank, with *templates* if given."""
         if templates is not None:
             self._templates = {template.id: template for template in templates}
-            self._list.items = self._items()
+            self._list.param.update(value=BLANK, **self._list_params())
         # Leave the slot step first, so nothing reads a template while it changes.
         self.param.update(step="choose", valid=True)
-        self._list.index = 0
+        self._list.value = BLANK
         self.selected = BLANK
         self._loading.clear()
         self._preview.object = preview_html(None, self._icons)
@@ -173,14 +176,11 @@ class TemplatePicker(Viewer):
 
     def pick(self, template_id: str):
         """Choose the template *template_id*, as clicking it in the list does."""
-        ids = list(self._templates)
-        if template_id in ids:
-            self._list.index = ids.index(template_id) + 1
+        if template_id in self._templates:
+            self._list.value = template_id
 
     def _on_pick(self, event):
-        index = event.new or 0
-        ids = list(self._templates)
-        self.selected = ids[index - 1] if 0 < index <= len(ids) else BLANK
+        self.selected = event.new or BLANK
         self._preview.object = preview_html(
             self.template,
             self._icons,

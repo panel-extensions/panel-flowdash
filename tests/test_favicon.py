@@ -191,15 +191,15 @@ class TestApp:
         app = _app(tmp_path, page_options={"favicon": "https://x.org/f.ico"})
         assert app._page.favicon == "https://x.org/f.ico"
 
-    def test_page_options_apple_touch_icon_goes_to_the_pages_meta(self, tmp_path):
+    def test_page_options_apple_touch_icon_goes_to_the_page(self, tmp_path):
         app = _app(tmp_path, page_options={"apple_touch_icon": "https://x.org/t.png"})
-        assert app._page.meta.apple_touch_icon == "https://x.org/t.png"
+        assert app._page.apple_touch_icon == "https://x.org/t.png"
 
     def test_a_logo_in_code_gives_a_generated_favicon(self, tmp_path):
         logo = str(_png(tmp_path / "logo.png"))
         app = _app(tmp_path, page_options={"logo": logo})
         assert app._page.favicon.startswith("data:image/png")
-        assert app._page.meta.apple_touch_icon.startswith("data:image/png")
+        assert app._page.apple_touch_icon.startswith("data:image/png")
 
     def test_the_project_files_favicon_wins_over_its_logo(self, tmp_path, sections):
         _png(tmp_path / "logo.png")
@@ -244,15 +244,15 @@ class TestApp:
     def test_saving_the_theme_updates_the_open_pages_icons(self, tmp_path, sections):
         _png(tmp_path / "fav.png")
         app = _app(tmp_path)
-        assert app._icon_loader.favicon is None
+        assert app._page.favicon is None
+        assert app._page.apple_touch_icon is None
         form = _theme(app)
         form._widgets["favicon"].value = "fav.png"
         assert app._admin_view(f"{ADMIN_ROUTE}/theme").save("theme")
         assert load_project(tmp_path / PROJECT_FILE).get("theme") == {"favicon": "fav.png"}
         _, data = _decode(app._page.favicon)
         assert data == (tmp_path / "fav.png").read_bytes()
-        assert app._icon_loader.favicon == app._page.favicon
-        assert app._icon_loader.apple_touch_icon == app._page.meta.apple_touch_icon
+        assert app._page.apple_touch_icon.startswith("data:image/png")
         assert _app(tmp_path)._page.favicon == app._page.favicon
 
 

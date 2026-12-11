@@ -17,8 +17,8 @@ import panel_material_ui as pmui
 from panel_agents import Mention
 
 from panel_flowdash.history import HistoryBusy
+from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.dashboard_bar import PHONE_BREAKPOINT
-from panel_flowdash.ui.settled_scroll import SettledScroll
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.value_text import error_text
 
@@ -126,7 +126,7 @@ class AddHandover:
             stylesheets=[_NOTICE_CSS],
             css_classes=["fd-added-notice"],
         )
-        self._scroll = SettledScroll()
+        self._scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
         editor = session.app._editor
         editor._view.extend([self.notice, self._scroll])
         editor.param.watch(self._on_editable, "editable")
@@ -156,7 +156,7 @@ class AddHandover:
         self._surface = None
         self.session.show_answer(name)
         if not editor.is_report:
-            self._scroll.scroll_to(TILE_CLASSES["add"])
+            self._scroll.scroll_to(TILE_CLASSES["add"], highlight=False, block="nearest")
         self.name, self._saved = name, saved
         self._surface = surface if surface != "workspace" else None
         self._mention(name)

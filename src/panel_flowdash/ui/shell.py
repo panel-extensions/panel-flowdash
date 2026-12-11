@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import logging
 import typing as t
-import uuid
 from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
 import panel_material_ui as pmui
-import param
 from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
@@ -128,26 +126,22 @@ RAIL_TOGGLE = "rail_open" in pmui.Page.param
 NARROW_BREAKPOINT = BREAKPOINTS["sm"]
 
 
-class ViewportObserver(JSComponent):
-    """Browser bridge for narrow-viewport tracking and external links."""
+class UrlOpener(JSComponent):
+    """Opens external ``http(s)://`` URLs in a new browser tab."""
 
-    observer_id = param.String(
-        default="",
-        doc="Stable key used to deduplicate document listeners across re-renders.",
-    )
-    breakpoint = param.Integer(
-        default=NARROW_BREAKPOINT,
-        doc="Viewport width threshold (px) below which the rail moves into the drawer.",
-    )
-    narrow = param.Boolean(
-        default=False,
-        doc="True while the viewport matches the narrow-screen drawer breakpoint.",
-    )
-
-    _esm = "shell_viewport_observer.js"
+    _esm = """
+    export function render({ model }) {
+      const onMsg = (msg) => {
+        if (msg && msg.type === "open_url" && typeof msg.url === "string") {
+          window.open(msg.url, "_blank", "noopener,noreferrer")
+        }
+      }
+      model.on("msg:custom", onMsg)
+      model.on("remove", () => model.off("msg:custom", onMsg))
+    }
+    """
 
     def __init__(self, **params):
-        params.setdefault("observer_id", uuid.uuid4().hex)
         super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
 
     def open_url(self, url: str) -> None:
@@ -171,12 +165,12 @@ HEADER_SX = {
     # what is laid out below it, e.g. the inspect sheet.
     "--fd-header-height": "61px",
     "& .header .MuiToolbar-root": {"gap": "4px"},
-    "& .header .title": {"fontSize": "1.25rem", "fontWeight": 600},
+    "& .header .site": {"fontSize": "1.25rem", "fontWeight": 600},
     # The header items may get narrower than their content, so the breadcrumb
     # can truncate, while the brand keeps its width.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
-    "& .header .MuiToolbar-root > .MuiBox-root:has(.title)": {"flexShrink": 0},
-    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .title": {"display": "none"}},
+    "& .header .MuiToolbar-root > .MuiBox-root:has(.site)": {"flexShrink": 0},
+    f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .site": {"display": "none"}},
 }
 
 # On a dashboard the top bar also holds the dashboard's actions, so the brand
@@ -185,11 +179,11 @@ HEADER_SX = {
 _BRAND_BREAKPOINT = "xl"
 
 DASHBOARD_HEADER_SX = {
-    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .title": {"display": "none"}},
+    f"@media {below(_BRAND_BREAKPOINT)}": {"& .header .site": {"display": "none"}},
     # On a phone the logo gives way too, and the menu button keeps only the
     # toolbar's gap after it, so the dashboard's title shows its first words.
     f"@media {below('sm')}": {
-        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .title)": {"display": "none"},
+        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .site)": {"display": "none"},
         "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
     },
 }
@@ -199,7 +193,7 @@ DASHBOARD_EDIT_HEADER_SX = DASHBOARD_HEADER_SX
 # gives way to the back arrow, which goes up, and Home is the drawer's first item.
 TRAIL_HEADER_SX = {
     f"@media {below('sm')}": {
-        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .title)": {"display": "none"},
+        "& .header .MuiToolbar-root > .MuiBox-root:has(.logo, .site)": {"display": "none"},
         "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
     },
 }
@@ -286,7 +280,7 @@ class AppShell:
             margin=0,
             stylesheets=[_HIDE_WHEN_WIDE],
         )
-        self._viewport = ViewportObserver()
+        self._url_opener = UrlOpener()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
         app._editor.param.watch(
             lambda *_events: self._render_breadcrumb(), ["editable", "fullscreen"]
@@ -311,9 +305,19 @@ class AppShell:
         return self._header
 
     @property
+    def narrow(self) -> bool:
+        """Whether the viewport is below the sm breakpoint (rail in drawer)."""
+        page = getattr(self._app, "_page", None)
+        return page is not None and page.breakpoint == "xs"
+
+    def open_url(self, url: str) -> None:
+        """Ask the browser to open *url* in a new tab."""
+        self._url_opener.open_url(url)
+
+    @property
     def rail_content(self) -> list:
         """Items for the page rail: the rail buttons and, for narrow screens, the list."""
-        return [self.rail, self.nav_list, self._viewport]
+        return [self.rail, self.nav_list, self._url_opener]
 
     # ------------------------------------------------------------------
     # State
@@ -589,7 +593,7 @@ class AppShell:
         self._mark_active()
 
     def _on_drawer_open(self, event):
-        if event.new and self._viewport.narrow:
+        if event.new and self.narrow:
             self.refresh()
 
     def _on_nav_list_expanded(self, event):

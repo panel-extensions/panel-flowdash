@@ -44,14 +44,15 @@ def test_tab_title_names_the_page_before_the_app(app_name, page, expected):
 
 def test_the_tab_title_starts_as_the_app_title(tmp_path):
     app = _app(tmp_path, title="LUAD Targets")
-    assert app._document_title.title == "LUAD Targets"
+    assert app._page.title == "LUAD Targets"
+    assert app._page.site == "LUAD Targets"
 
 
 def test_a_new_title_retitles_the_tab_and_the_header(tmp_path):
     app = _app(tmp_path)
     app.title = "Tumour Atlas"
-    assert app._document_title.title == "Tumour Atlas"
     assert app._page.title == "Tumour Atlas"
+    assert app._page.site == "Tumour Atlas"
 
 
 @pytest.mark.parametrize("served_as", [None, PANEL_DEFAULT_TITLE])
@@ -112,7 +113,8 @@ def test_code_then_the_project_file_then_the_server_then_the_default_title_name_
 def test_a_new_default_title_renames_an_app_only_it_names(tmp_path):
     app = _app(tmp_path)
     app.default_title = "Lumen"
-    assert app._document_title.title == "Lumen"
+    assert app._page.title == "Lumen"
+    assert app._page.site == "Lumen"
     named = _app(tmp_path, title="In Code")
     named.default_title = "Lumen"
     assert named.title == "In Code"
@@ -134,8 +136,8 @@ def test_clearing_the_theme_title_brings_back_the_fallback_in_the_open_session(
     theme._widgets["title"].value = ""
     assert admin.save("theme")
     assert app.title == expected
-    assert app._page.title == expected
-    assert app._document_title.title.endswith(expected)
+    assert app._page.site == expected
+    assert app._page.title.endswith(expected)
 
     theme._widgets["title"].value = "Renamed"
     assert admin.save("theme")
