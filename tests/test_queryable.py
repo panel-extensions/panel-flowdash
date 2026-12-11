@@ -396,6 +396,122 @@ class TestNarwhalsQueryableConformance:
             assert delivered is raw
             assert NarwhalsQueryable(raw).to_frame().to_pandas() is raw
 
+    def test_null_semantics_aligned_across_backends_and_predicate_mask(self, backend_frame):
+        _, raw = backend_frame
+        q = as_queryable(raw)
+        pd_df = pd.DataFrame(BASE_ROWS)
+        pd_df["ts"] = pd.to_datetime(pd_df["ts"])
+
+        cases = [
+            (Predicate("state", "ne", "TX"), [2005, 2020]),
+            (Predicate("state", "ne", None), [2001, 2005, 2010, 2020]),
+            (Predicate("state", "eq", None), [2021]),
+            (Predicate("state", "not_in", ()), [2001, 2005, 2010, 2020, 2021]),
+            (Predicate("state", "in", ("TX", None)), [2001, 2010, 2021]),
+            (Predicate("state", "in", (None,)), [2021]),
+            (Predicate("state", "not_in", ("TX", None)), [2005, 2020]),
+            (Predicate("state", "not_in", (None,)), [2001, 2005, 2010, 2020]),
+        ]
+        for pred, expected in cases:
+            fq, unapplied = q.apply_filters([pred])
+            assert unapplied == [], f"Unexpected unapplied for {pred}"
+            assert sorted(fq.to_frame()["year"].to_list()) == expected
+            assert sorted(pd_df[pred.mask(pd_df)]["year"].tolist()) == expected
+            assert sorted(Selection((pred,)).filter(pd_df)["year"].tolist()) == expected
+
+    def test_ordering_predicate_with_none_rejected_without_warnings(self, backend_frame):
+        import warnings
+
+        _, raw = backend_frame
+        q = as_queryable(raw)
+        for op in ("lt", "le", "gt", "ge"):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                _, unapplied = q.apply_filters([Predicate("year", op, None)])
+            assert len(unapplied) == 1
+            assert unapplied[0].column == "year"
+            assert not any(issubclass(w.category, UserWarning) for w in caught)
+
+    def test_non_string_categorical_and_polars_categorical_contains(self):
+        int_cat = pd.DataFrame({"c": pd.Categorical([1, 2, 3])})
+        fq, unapplied = NarwhalsQueryable(int_cat).apply_filters([Predicate("c", "in", (1, 2))])
+        assert unapplied == []
+        assert fq.to_frame()["c"].to_list() == [1, 2]
+
+        ord_int_cat = pd.DataFrame({"c": pd.Categorical([1, 2, 3], ordered=True)})
+        fq_ord, unapplied_ord = NarwhalsQueryable(ord_int_cat).apply_filters(
+            [Predicate("c", "in", (2, 3))]
+        )
+        assert unapplied_ord == []
+        assert fq_ord.to_frame()["c"].to_list() == [2, 3]
+
+        str_cat = pd.DataFrame({"c": pd.Categorical(["1", "2", "3"])})
+        fq_str, unapplied_str = NarwhalsQueryable(str_cat).apply_filters(
+            [Predicate("c", "in", (1, 2))]
+        )
+        assert unapplied_str == []
+        assert fq_str.to_frame()["c"].to_list() == ["1", "2"]
+
+        pl = pytest.importorskip("polars")
+        pl_cat = pl.DataFrame({"c": pl.Series(["alpha", "beta", None], dtype=pl.Categorical)})
+        fq_pl, unapplied_pl = NarwhalsQueryable(pl_cat).apply_filters(
+            [Predicate("c", "contains", "al")]
+        )
+        assert unapplied_pl == []
+        assert fq_pl.to_frame()["c"].to_list() == ["alpha"]
+
+    def test_polars_float_nan_excluded_from_distinct_values(self):
+        pl = pytest.importorskip("polars")
+        df = pl.DataFrame({"x": [1.0, float("nan"), 2.0, None]})
+        q = NarwhalsQueryable(df)
+        assert q.distinct_values("x") == [1.0, 2.0]
+        assert q.distinct_values("x", limit=2) == [1.0, 2.0]
+
+    def test_fixed_offset_timezone_filtering(self):
+        from panel_flowdash.queryable import _zone
+
+        assert _zone("UTC+02:00") == dt.timezone(dt.timedelta(hours=2))
+        assert _zone("+05:30") == dt.timezone(dt.timedelta(hours=5, minutes=30))
+        assert _zone("-0400") == dt.timezone(dt.timedelta(hours=-4))
+
+        tz = dt.timezone(dt.timedelta(hours=2))
+        df = pd.DataFrame({"ts": pd.date_range("2025-01-01", periods=3, tz=tz), "v": [1, 2, 3]})
+        q = NarwhalsQueryable(df)
+        # Naive datetime bound is interpreted as UTC (2025-01-02 02:00+02:00), matching Predicate.mask.
+        p_naive = Predicate("ts", "ge", dt.datetime(2025, 1, 2))
+        fq_naive, unapplied_naive = q.apply_filters([p_naive])
+        assert unapplied_naive == []
+        assert fq_naive.to_frame()["v"].to_list() == [3]
+        assert df[p_naive.mask(df)]["v"].tolist() == [3]
+
+        p_aware = Predicate("ts", "ge", "2025-01-02T00:00:00+02:00")
+        fq_aware, unapplied_aware = q.apply_filters([p_aware])
+        assert unapplied_aware == []
+        assert fq_aware.to_frame()["v"].to_list() == [2, 3]
+        assert df[p_aware.mask(df)]["v"].tolist() == [2, 3]
+
+    def test_apply_filters_fails_closed_on_non_type_errors_and_sanitizes_reasons(
+        self, monkeypatch
+    ):
+        df = pd.DataFrame({"x": [1, 2, 3]})
+        q = NarwhalsQueryable(df)
+
+        def boom(*_a, **_kw):
+            raise PermissionError("secret table 'salaries' denied")
+
+        monkeypatch.setattr(q._frame, "filter", boom)
+        with pytest.raises(PermissionError, match="salaries"):
+            q.apply_filters([Predicate("x", "eq", 1)])
+
+        def type_fail(*_a, **_kw):
+            raise TypeError("internal secret detail")
+
+        monkeypatch.setattr(q._frame, "filter", type_fail)
+        _, unapplied = q.apply_filters([Predicate("x", "eq", 1)])
+        assert len(unapplied) == 1
+        assert "internal secret detail" not in unapplied[0].reason
+        assert unapplied[0].reason == "holds values the filter's cannot be compared with"
+
 
 # ---------------------------------------------------------------------------
 # Port delivery and compatibility
@@ -409,6 +525,9 @@ class TestPortDelivery:
         assert port_types_compatible("pl.DataFrame", "DataFrame")
         assert port_types_compatible("nw.DataFrame", "Queryable")
         assert port_types_compatible("DataFrameLike", "Queryable")
+        assert port_types_compatible("duckdb.DuckDBPyRelation", "DataFrame")
+        assert port_types_compatible("DuckDBPyRelation", "Queryable")
+        assert port_types_compatible("ibis.Table", "Queryable")
         assert not port_types_compatible("Queryable", "Number")
 
     def test_deliver_for_port_respects_consumer_declaration_base(self):
@@ -442,8 +561,28 @@ class TestPortDelivery:
             pd.DataFrame,
         )
 
+        # Built-in Markdown / Heading use param.Parameter with port_type="DataFrame"
+        from panel_flowdash.text_components import Heading, Markdown
+
+        assert isinstance(
+            deliver_for_port(q, parameter=Markdown.param.table, port_type="DataFrame"),
+            pd.DataFrame,
+        )
+        assert isinstance(
+            deliver_for_port(q, parameter=Heading.param.table, port_type="DataFrame"),
+            pd.DataFrame,
+        )
+        assert isinstance(
+            deliver_for_port(q, parameter=param.Parameter(), port_type="DataFrameLike"),
+            pd.DataFrame,
+        )
+        assert deliver_for_port(q, parameter=param.Parameter(), port_type="Parameter") is q
+        assert deliver_for_port(q, parameter=param.Parameter(), port_type=None) is q
+
     def test_deliver_for_port_respects_consumer_declaration_polars(self):
         pl = pytest.importorskip("polars")
+        from panel_flowdash.text_components import Markdown
+
         pl_df = pl.DataFrame({"a": [1, 2], "b": ["x", "y"]})
         pl_lf = pl_df.lazy()
         q = NarwhalsQueryable(pl_lf)
@@ -451,6 +590,17 @@ class TestPortDelivery:
         assert isinstance(deliver_for_port(q, parameter=param.DataFrame()), pd.DataFrame)
         assert isinstance(deliver_for_port(pl_df, parameter=param.DataFrame()), pd.DataFrame)
         assert isinstance(deliver_for_port(pl_lf, parameter=param.DataFrame()), pd.DataFrame)
+        assert isinstance(
+            deliver_for_port(pl_df, parameter=Markdown.param.table, port_type="DataFrame"),
+            pd.DataFrame,
+        )
+        # Explicit non-pandas ClassSelector wins over port_type="DataFrame"
+        assert (
+            deliver_for_port(
+                pl_df, parameter=param.ClassSelector(class_=pl.DataFrame), port_type="DataFrame"
+            )
+            is pl_df
+        )
         assert deliver_for_port(q, parameter=param.Parameter(), port_type="Queryable") is q
         assert isinstance(
             deliver_for_port(pl_df, parameter=param.Parameter(), port_type="Queryable"),
@@ -463,6 +613,21 @@ class TestPortDelivery:
     def test_single_number_and_columns_of_and_transforms_on_queryable(self):
         one = TrackingQueryable(pd.DataFrame({"total": [42]}))
         assert single_number(one) == 42
+        assert ("to_frame", 2) in one.log
+        assert ("to_frame", None) not in one.log
+
+        # Multi-column Queryable rejected via schema() without calling to_frame().
+        wide = TrackingQueryable(pd.DataFrame({"a": [1], "b": [2]}))
+        with pytest.raises(ValueError, match="2 columns"):
+            single_number(wide)
+        assert not any(op == "to_frame" for op, _ in wide.log)
+
+        # Multi-row Queryable only fetches limit=2, never the whole table.
+        many = TrackingQueryable(pd.DataFrame({"total": [1, 2, 3, 4]}))
+        with pytest.raises(ValueError, match="one row of one number"):
+            single_number(many)
+        assert ("to_frame", 2) in many.log
+        assert ("to_frame", None) not in many.log
 
         q = TrackingQueryable(pd.DataFrame({"state": ["TX", "OK"], "mw": [1.0, 3.0]}))
         assert columns_of(q) == [("state", "string"), ("mw", "number")]
@@ -782,3 +947,70 @@ class TestFlowDashQueryableIntegration:
                 return [UnappliedFilter("state", "pushed down failed")]
 
         assert isinstance(Target(), FilterTarget)
+
+    def test_queryable_wired_to_builtin_markdown_renders_placeholders(self):
+        from panel_flowdash.text_components import Markdown
+
+        editor = FlowDash({**Q_COMPONENTS, "Text/Markdown": Markdown}, notifications=False)
+        ops = DashboardOps(editor)
+        source_q = TrackingQueryable(pd.DataFrame({"a": [99], "b": ["ok"]}))
+        ops.add_node("Q/Source", {}, name="src")
+        ops.add_node("Text/Markdown", {"text": "Value: {{ table.a }}"}, name="md")
+        editor._component_instances[ops._instance("src")].data = source_q
+        ops.connect("src.data", "md.table")
+
+        md = editor._component_instances[ops._instance("md")]
+        assert isinstance(md.table, pd.DataFrame)
+        assert "Value: 99" in md._pane.object
+        editor.dispose()
+
+    def test_failing_queryable_delivery_is_isolated_and_disposes_cleanly(self):
+        class FailingQueryable:
+            def __init__(self, exc: Exception):
+                self._exc = exc
+
+            def schema(self) -> dict[str, ColumnMeta]:
+                return {"state": ColumnMeta("state", "str", kind="string")}
+
+            def distinct_values(self, col: str, limit: int = 200) -> list[Any]:
+                return ["TX", "OK"][:limit]
+
+            def apply_filters(self, predicates: Sequence[Predicate]):
+                return self, []
+
+            def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[Any]:
+                raise self._exc
+
+        editor = FlowDash(Q_COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        failing_q = FailingQueryable(RuntimeError("database timeout"))
+        ops.add_node("Q/Source", {}, name="src")
+        ops.add_node("Q/Pandas", {}, name="pd_view")
+        ops.add_node("Q/Queryable", {}, name="q_view")
+        editor._component_instances[ops._instance("src")].data = failing_q
+
+        # Propagation reports the delivery error on pd_view without crashing or aborting q_view.
+        ops.connect("src.data", "pd_view.table")
+        ops.connect("src.data", "q_view.data")
+        pd_view = editor._component_instances[ops._instance("pd_view")]
+        q_view = editor._component_instances[ops._instance("q_view")]
+        assert pd_view.table is None
+        assert q_view.data is failing_q
+
+        # Global filter application also catches materialization errors without crashing.
+        editor.mode = "dashboard"
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert q_view.data is failing_q
+
+        # Port preview handles failing and restricted Queryables via an error alert.
+        import panel_material_ui as pmui
+
+        preview_err = editor._value_preview(failing_q)
+        assert isinstance(preview_err, pmui.Alert)
+        restricted_q = FailingQueryable(PermissionError("secret metric 'payroll' denied"))
+        preview_restricted = editor._value_preview(restricted_q)
+        assert isinstance(preview_restricted, pmui.Alert)
+        assert "payroll" not in str(preview_restricted.objects[0].object)
+
+        # Dispose must not crash even with a failing Queryable wired into a pandas consumer.
+        editor.dispose()

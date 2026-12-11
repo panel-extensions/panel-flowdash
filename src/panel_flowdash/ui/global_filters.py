@@ -31,11 +31,9 @@ from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
-    FilterMismatch,
     accepts_filters,
     check_filters,
     check_value,
-    coerce_predicate,
     column_options,
     comparable_span,
     filter_frame_checked,
@@ -53,6 +51,8 @@ from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.queryable import (
     Predicate,
     Queryable,
+    _to_datetime,
+    _to_number,
     deliver_inputs,
     is_queryable,
     queryable_span,
@@ -530,12 +530,26 @@ class GlobalFilters(param.Parameterized):
         values = self._filtered(instance_id, inputs, predicates)
         item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
         spec = editor._component_specs.get(item["component_id"]) if item else None
-        values = deliver_inputs(instance, values, spec)
+        delivered: dict[str, t.Any] = {}
+        for name, value in values.items():
+            try:
+                delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
+            except Exception as exc:
+                editor._report_input_error(instance_id, name, exc)
+        if not delivered:
+            return
         try:
-            instance.param.update(values)
+            instance.param.update(delivered)
         except Exception as exc:
-            name = next(iter(values))
-            editor._report_input_error(instance_id, name, exc)
+            if len(delivered) == 1:
+                name = next(iter(delivered))
+                editor._report_input_error(instance_id, name, exc)
+            else:
+                for name, value in delivered.items():
+                    try:
+                        setattr(instance, name, value)
+                    except Exception as err:
+                        editor._report_input_error(instance_id, name, err)
 
     def forget(self, instance_id: str):
         """Drop what is kept about a node that went away."""
@@ -860,15 +874,13 @@ class FilterBar(Viewer):
             return
         target = (start, end)
         if value is not None:
-            kind = "pydatetime" if isinstance(widget, pmui.DateRangeSlider) else "number"
             try:
-                bounds = coerce_predicate(
-                    Predicate("value", "range", tuple(value)),
-                    pd.Series([start], dtype=object)
-                    if kind == "pydatetime"
-                    else pd.Series([start]),
-                ).values
-            except (FilterMismatch, TypeError, ValueError):
+                lo, hi = value
+                if isinstance(widget, pmui.DateRangeSlider):
+                    bounds = (_to_datetime(lo, None), _to_datetime(hi, None))
+                else:
+                    bounds = (_to_number(lo), _to_number(hi))
+            except (TypeError, ValueError):
                 bounds = (None, None)
             target = tuple(
                 limit if bound is None else min(max(bound, start), end)

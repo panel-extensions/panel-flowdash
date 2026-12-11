@@ -367,10 +367,48 @@ def single_number(frame: Any) -> Any:
     ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
     "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
     """
-    from panel_flowdash.queryable import is_queryable, to_pandas_frame
+    from panel_flowdash.queryable import Queryable, _is_pandas_dataframe, try_as_queryable
 
-    if is_queryable(frame):
-        frame = to_pandas_frame(frame)
+    if isinstance(frame, Queryable):
+        cols = len(frame.schema())
+        if cols != 1:
+            raise ValueError(
+                f"A number needs a result of one row of one number, got ? rows of {cols} "
+                f"column{'' if cols == 1 else 's'}."
+            )
+        nw_df = frame.to_frame(limit=2)
+        rows = len(nw_df)
+        if rows != 1:
+            raise ValueError(
+                f"A number needs a result of one row of one number, got "
+                f"{'more than 1 row' if rows > 1 else '0 rows'} of 1 column."
+            )
+        frame = nw_df.to_pandas()
+    elif not _is_pandas_dataframe(frame) and (q := try_as_queryable(frame)) is not None:
+        shape = getattr(frame, "shape", None)
+        if isinstance(shape, tuple) and len(shape) == 2:
+            if shape != (1, 1):
+                rows, columns = shape
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got {rows} row"
+                    f"{'' if rows == 1 else 's'} of {columns} column{'' if columns == 1 else 's'}."
+                )
+            frame = q.to_frame(limit=2).to_pandas()
+        else:
+            cols = len(q.schema())
+            if cols != 1:
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got ? rows of {cols} "
+                    f"column{'' if cols == 1 else 's'}."
+                )
+            nw_df = q.to_frame(limit=2)
+            rows = len(nw_df)
+            if rows != 1:
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got "
+                    f"{'more than 1 row' if rows > 1 else '0 rows'} of 1 column."
+                )
+            frame = nw_df.to_pandas()
     shape = getattr(frame, "shape", None)
     if shape != (1, 1):
         rows, columns = shape if isinstance(shape, tuple) and len(shape) == 2 else ("?", "?")
@@ -516,6 +554,9 @@ def _register_builtin_types():
             "polars.LazyFrame",
             "pa.Table",
             "pyarrow.Table",
+            "duckdb.DuckDBPyRelation",
+            "DuckDBPyRelation",
+            "ibis.Table",
         ],
         subtype_of=["DataFrame"],
         columns=_queryable_columns,

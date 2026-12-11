@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 import typing as t
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -152,9 +153,23 @@ def _is_number(value: t.Any) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+_FIXED_OFFSET_RE = re.compile(
+    r"^(?:UTC)?([+-])(\d{2})(?::?(\d{2}))?(?::?(\d{2}))?$",
+    re.IGNORECASE,
+)
+
+
 def _zone(name: str) -> dt.tzinfo:
-    if name.upper() == "UTC":
+    stripped = name.strip()
+    if stripped.upper() in ("UTC", "Z"):
         return dt.UTC
+    if (match := _FIXED_OFFSET_RE.match(stripped)) is not None:
+        sign = 1 if match.group(1) == "+" else -1
+        hours = int(match.group(2))
+        minutes = int(match.group(3) or 0)
+        seconds = int(match.group(4) or 0)
+        if minutes < 60 and seconds < 60:
+            return dt.timezone(sign * dt.timedelta(hours=hours, minutes=minutes, seconds=seconds))
     return ZoneInfo(name)
 
 
@@ -299,11 +314,21 @@ class Predicate:
 
         column = frame[self.field]
         if self.op == "in":
-            return column.isin([_comparable_pandas(v, column) for v in self.values])
+            if not self.values:
+                return pd.Series(False, index=frame.index)
+            has_null = any(v is None for v in self.values)
+            non_null = [_comparable_pandas(v, column) for v in self.values if v is not None]
+            if not non_null:
+                return column.isna()
+            mask = column.isin(non_null)
+            return (mask | column.isna()) if has_null else (mask & column.notna())
         if self.op == "not_in":
-            return (
-                ~column.isin([_comparable_pandas(v, column) for v in self.values])
-            ) & column.notna()
+            if not self.values:
+                return pd.Series(True, index=frame.index)
+            non_null = [_comparable_pandas(v, column) for v in self.values if v is not None]
+            if not non_null:
+                return column.notna()
+            return (~column.isin(non_null)) & column.notna()
         if self.op == "is_null":
             return column.isna()
         if self.op == "is_not_null":
@@ -315,7 +340,7 @@ class Predicate:
             if self.op == "eq":
                 return column.isna() if target is None else column == target
             if self.op == "ne":
-                return column.notna() if target is None else column != target
+                return column.notna() if target is None else ((column != target) & column.notna())
             if isinstance(column.dtype, pd.CategoricalDtype) and not column.dtype.ordered:
                 raise ValueError(
                     f"The column {self.field!r} holds unordered categories, so it cannot be ordered."
@@ -488,6 +513,35 @@ def _is_unordered_categorical(
     return False
 
 
+def _categorical_has_string_categories(
+    nw_frame: nw.DataFrame[t.Any] | nw.LazyFrame[t.Any], col: str, dtype: nw.dtypes.DType
+) -> bool:
+    """Return whether a categorical/enum column holds string categories."""
+    if isinstance(dtype, nw.Enum):
+        cats = getattr(dtype, "categories", None)
+        return cats is not None and len(cats) > 0 and isinstance(cats[0], str)
+    if isinstance(nw_frame, nw.DataFrame):
+        native = nw_frame.to_native()
+        if hasattr(native, "dtypes") and hasattr(native.dtypes, "__getitem__"):
+            try:
+                native_dtype = native.dtypes[col]
+                if hasattr(native_dtype, "categories"):
+                    cats = native_dtype.categories
+                    return len(cats) > 0 and isinstance(cats[0], str)
+            except Exception:
+                pass
+        schema = getattr(native, "schema", None)
+        if schema is not None and hasattr(schema, "field"):
+            try:
+                field_type = schema.field(col).type
+                val_type = getattr(field_type, "value_type", None)
+                if val_type is not None:
+                    return str(val_type) in ("string", "large_string", "string_view")
+            except Exception:
+                pass
+    return nw_frame.implementation.is_polars()
+
+
 def _dtype_kind(
     nw_frame: nw.DataFrame[t.Any] | nw.LazyFrame[t.Any], col: str, dtype: nw.dtypes.DType
 ) -> ColumnKind:
@@ -523,7 +577,7 @@ def _dtype_kind(
     return "other"
 
 
-def _to_number(value: t.Any, integer: bool = False) -> t.Any:
+def _to_number(value: t.Any) -> t.Any:
     value = _unwrap_scalar(value)
     if value is None:
         return None
@@ -536,7 +590,7 @@ def _to_number(value: t.Any, integer: bool = False) -> t.Any:
             pass
         else:
             if math.isfinite(num):
-                return int(num) if (integer or num.is_integer()) and num.is_integer() else num
+                return int(num) if num.is_integer() else num
     raise _FilterMismatch(f"holds numbers, and {value!r} is not one")
 
 
@@ -602,6 +656,7 @@ def _coerce_values(
     kind: ColumnKind,
     dtype: nw.dtypes.DType,
     unordered_cat: bool,
+    string_cat: bool = False,
 ) -> tuple[t.Any, ...]:
     """Coerce *p.values* to match the column's semantic kind and Narwhals dtype."""
     if p.op in _NULLARY_OPS:
@@ -614,15 +669,18 @@ def _coerce_values(
             raise _FilterMismatch(f"contains expects a string, got {val!r}")
         return (val,)
 
+    if p.op in ("lt", "le", "gt", "ge") and _unwrap_scalar(p.values[0]) is None:
+        raise _FilterMismatch(f"{p.op!r} requires a non-null value")
+
     if kind == "categorical":
         if p.op in ("range", "lt", "le", "gt", "ge") and unordered_cat:
             raise _FilterMismatch("holds unordered categories, which have no range")
-        if p.op in ("in", "not_in", "eq", "ne"):
+        if p.op in ("in", "not_in", "eq", "ne") and string_cat:
             return tuple(_to_text(v) for v in p.values)
         return tuple(_unwrap_scalar(v) for v in p.values)
 
     if kind in ("integer", "number"):
-        return tuple(_to_number(v, integer=(kind == "integer")) for v in p.values)
+        return tuple(_to_number(v) for v in p.values)
 
     if kind == "date":
         return tuple(_to_date(v) for v in p.values)
@@ -649,7 +707,9 @@ def _coerce_values(
     return tuple(_unwrap_scalar(v) for v in p.values)
 
 
-def _predicate_expr(p: Predicate, values: tuple[t.Any, ...]) -> nw.Expr | None:
+def _predicate_expr(
+    p: Predicate, values: tuple[t.Any, ...], kind: ColumnKind = "other"
+) -> nw.Expr | None:
     """Build a Narwhals filter expression for *p* using coerced *values*, or None for a no-op."""
     col = nw.col(p.field)
     if p.op == "is_null":
@@ -659,13 +719,22 @@ def _predicate_expr(p: Predicate, values: tuple[t.Any, ...]) -> nw.Expr | None:
     if p.op == "in":
         if not values:
             return col.is_null() & (~col.is_null())
-        return col.is_in(list(values))
+        has_null = any(v is None for v in values)
+        non_null = [v for v in values if v is not None]
+        if not non_null:
+            return col.is_null()
+        expr = col.is_in(non_null).fill_null(False)
+        return (expr | col.is_null()) if has_null else expr
     if p.op == "not_in":
         if not values:
             return None
-        return (~col.is_in(list(values))) & (~col.is_null())
+        non_null = [v for v in values if v is not None]
+        if not non_null:
+            return ~col.is_null()
+        return (~col.is_in(non_null).fill_null(False)) & (~col.is_null())
     if p.op == "contains":
-        return col.str.contains(values[0], literal=True).fill_null(False)
+        target_col = col.cast(nw.String) if kind == "categorical" else col
+        return target_col.str.contains(values[0], literal=True).fill_null(False)
     if p.op == "eq":
         return col.is_null() if values[0] is None else (col == values[0])
     if p.op == "ne":
@@ -745,10 +814,18 @@ class NarwhalsQueryable:
             raise KeyError(f"Unknown column {col!r}.")
         if limit <= 0:
             return []
-        sub = self._frame.select(col).drop_nulls().unique().head(limit)
+        dtype = nw_schema[col]
+        sub = self._frame.select(col).drop_nulls()
+        if dtype.is_float():
+            sub = sub.filter(~nw.col(col).is_nan())
+        sub = sub.unique().head(limit)
         if isinstance(sub, nw.LazyFrame):
             sub = sub.collect()
-        values = [_unwrap_scalar(v) for v in sub[col].to_list()]
+        values = list(
+            dict.fromkeys(
+                v for raw in sub[col].to_list() if (v := _unwrap_scalar(raw)) is not None
+            )
+        )
         try:
             return sorted(values)
         except TypeError:
@@ -803,19 +880,24 @@ class NarwhalsQueryable:
             meta = meta_map[p.column]
             kind: ColumnKind = meta.kind or "other"
             unordered_cat = _is_unordered_categorical(current, p.column, dtype)
+            string_cat = (
+                _categorical_has_string_categories(current, p.column, dtype)
+                if kind == "categorical"
+                else False
+            )
             try:
-                coerced = _coerce_values(p, kind, dtype, unordered_cat)
-                expr = _predicate_expr(p, coerced)
+                coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
+                expr = _predicate_expr(p, coerced, kind)
                 if expr is not None:
                     current = current.filter(expr)
                     applied_any = True
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
-            except Exception as exc:
+            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
                 unapplied.append(
                     UnappliedFilter(
                         p.column,
-                        f"holds values the filter's cannot be compared with ({exc})",
+                        "holds values the filter's cannot be compared with",
                     )
                 )
         if not applied_any:
@@ -915,7 +997,10 @@ def queryable_span(q: Queryable, col: str) -> tuple[t.Any, t.Any] | None:
 # Port delivery (backwards-compatible pandas conversion at consumer boundaries)
 # ---------------------------------------------------------------------------
 
-_PANDAS_PORT_TYPES = frozenset({"pd.dataframe", "pandas.dataframe", "pandas.core.frame.dataframe"})
+_PANDAS_ANNOTATIONS = frozenset(
+    {"pd.dataframe", "pandas.dataframe", "pandas.core.frame.dataframe"}
+)
+_PANDAS_PORT_TYPES = _PANDAS_ANNOTATIONS | frozenset({"dataframe", "dataframelike"})
 _QUERYABLE_PORT_TYPES = frozenset(
     {"queryable", "panel_flowdash.queryable", "panel_flowdash.queryable.queryable"}
 )
@@ -963,7 +1048,7 @@ def _annotation_wants_pandas(annotation: t.Any) -> bool:
         return True
     if isinstance(annotation, str):
         cleaned = annotation.strip().lower()
-        return cleaned in _PANDAS_PORT_TYPES or cleaned.startswith("pd.dataframe |")
+        return cleaned in _PANDAS_ANNOTATIONS or cleaned.startswith("pd.dataframe |")
     return False
 
 
@@ -1051,6 +1136,7 @@ def deliver_for_port(
                 return q.to_frame().lazy()
             if _class_has_pandas(class_):
                 return to_pandas_frame(value)
+            return value
 
     if port_type is not None:
         pt = port_type.strip().lower()

@@ -30,12 +30,14 @@ starting value, and ``exclude`` lists the views that opt out.
 Taking part
 -----------
 
-A filter value is a :class:`~panel_flowdash.selection.Predicate`, so a
+A filter value is a :class:`~panel_flowdash.queryable.Predicate`, so a
 component sees ``{column: predicate}``. There are two ways to take part:
 
-- Do nothing. FlowDash filters the pandas DataFrames arriving at the inputs
-  of a ``Viewer`` component itself, with :func:`filter_frame`, so every view
-  reading a DataFrame takes part. Its columns are the columns of those frames.
+- Do nothing. FlowDash filters the :class:`~panel_flowdash.queryable.Queryable`
+  and Narwhals-compatible DataFrames (pandas, Polars, PyArrow, DuckDB, ...)
+  arriving at the inputs of a ``Viewer`` component itself, with
+  :func:`filter_frame`, so every view reading tabular or queryable data takes
+  part. Its columns are the columns of those inputs.
 - Implement the protocol of :class:`FilterTarget`, e.g. to push the
   predicates into a SQL query instead of filtering rows in memory:
   ``__flowdash_columns__()`` returns the columns the component can filter on
@@ -77,6 +79,7 @@ from panel_flowdash.queryable import (
     Predicate,
     Queryable,
     UnappliedFilter,
+    _is_number,
     queryable_dataset,
     queryable_span,
     try_as_queryable,
@@ -373,123 +376,6 @@ def frame_columns(values: Iterable[t.Any]) -> set[str]:
         if q is not None:
             columns.update(str(c) for c in q.schema())
     return columns
-
-
-class FilterMismatch(ValueError):
-    """A filter's values cannot be compared with a column of the same name, e.g. numbers with text."""
-
-
-def _kind(series: pd.Series) -> str:
-    """Return what *series* holds, as far as comparing it with a filter's values goes."""
-    dtype = series.dtype
-    if isinstance(dtype, pd.CategoricalDtype):
-        return "category"
-    if pd.api.types.is_bool_dtype(dtype):
-        return "bool"
-    if pd.api.types.is_datetime64_any_dtype(dtype):
-        return "datetime"
-    if pd.api.types.is_numeric_dtype(dtype):
-        return "number"
-    sample = series.dropna()
-    if sample.empty:
-        return "empty"
-    first = sample.iloc[0]
-    if isinstance(first, dt.datetime):
-        return "pydatetime"
-    if isinstance(first, dt.date):
-        return "date"
-    if isinstance(first, str):
-        return "text"
-    return "other"
-
-
-_HOLDS = {
-    "number": "numbers",
-    "datetime": "dates",
-    "pydatetime": "dates",
-    "date": "dates",
-    "text": "text",
-}
-
-
-def _is_number(value: t.Any) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _to_number(value: t.Any) -> t.Any:
-    if value is None or _is_number(value):
-        return value
-    if isinstance(value, str):
-        try:
-            number = float(value)
-        except ValueError:
-            pass
-        else:
-            return int(number) if number.is_integer() else number
-    raise FilterMismatch(f"holds numbers, and {value!r} is not one")
-
-
-def _to_moment(value: t.Any, kind: str) -> t.Any:
-    if value is None:
-        return None
-    if isinstance(value, str):
-        try:
-            value = dt.datetime.fromisoformat(value)
-        except ValueError:
-            raise FilterMismatch(f"holds dates, and {value!r} is not one") from None
-    if isinstance(value, pd.Timestamp):
-        value = value.to_pydatetime()
-    if not isinstance(value, dt.date):
-        raise FilterMismatch(f"holds dates, and {value!r} is not one")
-    if kind == "date":
-        return value.date() if isinstance(value, dt.datetime) else value
-    if kind == "pydatetime" and not isinstance(value, dt.datetime):
-        return dt.datetime.combine(value, dt.time())
-    if kind == "datetime":
-        return pd.Timestamp(value)
-    return value
-
-
-def _to_text(value: t.Any) -> t.Any:
-    if value is None or isinstance(value, str):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return str(int(value))
-    if isinstance(value, (dt.date, pd.Timestamp)):
-        return value.isoformat()
-    return str(value)
-
-
-def coerce_predicate(p: Predicate, series: pd.Series) -> Predicate:
-    """Return *p* with its values made comparable with *series*, or raise :class:`FilterMismatch`.
-
-    Columns are matched by name only, so two views can hold a column of the
-    same name with different types. Values are converted where that is safe:
-    ISO strings to dates for a column of dates, numeric strings to numbers
-    for a column of numbers, numbers to strings for a column of text. A range
-    on text or on unordered categories has nothing to compare and is refused.
-    """
-    kind = _kind(series)
-    values = p.values
-    if kind == "category":
-        if p.op == "range" and not series.dtype.ordered:
-            raise FilterMismatch("holds unordered categories, which have no range")
-        categories = series.dtype.categories
-        if p.op == "in" and len(categories) and isinstance(categories[0], str):
-            values = tuple(_to_text(v) for v in values)
-    elif kind == "number":
-        values = tuple(_to_number(v) for v in values)
-    elif kind in ("datetime", "pydatetime", "date"):
-        values = tuple(_to_moment(v, kind) for v in values)
-    elif kind == "text":
-        if p.op == "range":
-            if not all(v is None or isinstance(v, str) for v in values):
-                raise FilterMismatch(
-                    "holds text, which a range of numbers or dates cannot compare"
-                )
-        else:
-            values = tuple(_to_text(v) for v in values)
-    return Predicate(p.field, p.op, values, p.closed)
 
 
 def filter_frame_checked(

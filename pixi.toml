@@ -89,6 +89,10 @@ holoviews = "*"
 matplotlib-base = "*"
 # The SQLAlchemy store (the sql extra).
 sqlalchemy = ">=2.0"
+# Multi-backend Queryable conformance and integration tests (tests/test_queryable.py).
+polars = "*"
+pyarrow = "*"
+python-duckdb = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"

@@ -69,15 +69,18 @@ def sample_value(value: t.Any, rows: int = 5) -> dict[str, t.Any]:
     from panel_flowdash.queryable import try_as_queryable
 
     if (queryable := try_as_queryable(value)) is not None:
-        schema = queryable.schema()
-        shown_cols = list(schema)[:_MAX_COLUMNS]
-        head_df = queryable.to_frame(limit=rows)
-        if len(shown_cols) < len(schema):
-            head_df = head_df.select(shown_cols)
-        head_rows = [
-            {safe_str(k): _scalar(v) for k, v in record.items()}
-            for record in head_df.iter_rows(named=True)
-        ]
+        try:
+            schema = queryable.schema()
+            shown_cols = list(schema)[:_MAX_COLUMNS]
+            head_df = queryable.to_frame(limit=rows)
+            if len(shown_cols) < len(schema):
+                head_df = head_df.select(shown_cols)
+            head_rows = [
+                {safe_str(k): _scalar(v) for k, v in record.items()}
+                for record in head_df.iter_rows(named=True)
+            ]
+        except Exception as exc:
+            return {"type": "failure", "error": failure_text(ReactiveError(exc))}
         sample = {
             "type": type(value).__name__,
             "columns": {safe_str(c): schema[c].dtype for c in shown_cols},
