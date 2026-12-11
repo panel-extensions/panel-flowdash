@@ -31,7 +31,12 @@ from dataclasses import dataclass
 from panel_flowdash.project import Project, SectionError, expand_env, register_section
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.sql_store import SQLAssetStore, SQLAuditTrail, SQLUsageLedger
+    from panel_flowdash.sql_store import (
+        SQLAssetStore,
+        SQLAuditTrail,
+        SQLOAuthStore,
+        SQLUsageLedger,
+    )
 
 #: The environment variable naming the database, when the app is given none in code.
 DATABASE_ENV = "FLOWDASH_DATABASE_URL"
@@ -149,10 +154,24 @@ def stores(config: DatabaseConfig) -> tuple[SQLAssetStore, SQLUsageLedger, SQLAu
 _STORES: dict[tuple[str, str], t.Any] = {}
 _STORES_LOCK = threading.Lock()
 
+
+def oauth_store(config: DatabaseConfig) -> SQLOAuthStore:
+    """Return the OAuth token store kept in *config*'s database."""
+    try:
+        from panel_flowdash import sql_store
+    except ImportError as exc:
+        raise ImportError(
+            "Keeping FlowDash's OAuth tokens in a database needs SQLAlchemy: "
+            "pip install 'panel-flowdash[sql]' and the database's driver."
+        ) from exc
+    return sql_store.SQLOAuthStore(sql_store.database(config.url, config.prefix))
+
+
 __all__ = [
     "DATABASE_ENV",
     "DATABASE_SECTION",
     "DatabaseConfig",
     "database_config",
+    "oauth_store",
     "stores",
 ]
