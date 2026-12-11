@@ -917,6 +917,20 @@ class TestTrustedHeaderGroups:
             ident = resolve_identity(cfg, trusted_proxies=["127.0.0.1"])
         assert ident.groups == frozenset({"viewers"})
 
+    def test_header_read_from_real_request_behind_generate_session_proxy(self):
+        from panel.io.application import build_applications
+        from panel.io.server import generate_session
+
+        cfg = AuthConfig(group_header="X-Forwarded-Groups")
+        request = _http_request("127.0.0.1", {"X-Forwarded-Groups": "viewers"})
+        app = build_applications({"/app": lambda: None})["/app"]
+        session = generate_session(
+            app, request, {"headers": {"X-Forwarded-Groups": "admins"}}, initialize=False
+        )
+        with set_curdoc(session.document), panel_session("alice@example.com", {}):
+            ident = resolve_identity(cfg, trusted_proxies=["127.0.0.1"])
+        assert ident.groups == frozenset({"viewers"})
+
     def test_trusted_proxy_header_parses_and_maps_groups(self):
         cfg = AuthConfig(
             group_header="X-Forwarded-Groups",
@@ -1541,13 +1555,6 @@ class TestEntraGraphOffIOLoop:
             sync_thread.start()
             await asyncio.sleep(0.05)
 
-            # Event loop remains responsive while Graph is blocked.
-            ticks = 0
-            for _ in range(3):
-                await asyncio.sleep(0)
-                ticks += 1
-            assert ticks == 3
-
             release_graph.set()
             async_results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5.0)
             sync_thread.join(timeout=5.0)
@@ -1773,16 +1780,7 @@ class TestEntraGraphOffIOLoop:
     def test_serve_wraps_auth_provider_for_entra_prefetch(self, tmp_path, monkeypatch):
         from panel.auth import BasicAuthProvider
 
-        project_dir = tmp_path / "proj"
-        project_dir.mkdir()
-        (project_dir / "__init__.py").write_text(
-            "entra_graph = {\n"
-            "    'tenant_id': 'contoso.onmicrosoft.com',\n"
-            "    'client_id': 'client-123',\n"
-            "    'client_secret': '${ENTRA_SECRET}',\n"
-            "}\n",
-            encoding="utf-8",
-        )
+        project_dir = tmp_path
         parser = argparse.ArgumentParser()
         serve = Serve(parser)
         serve._current_auth_config = lambda: AuthConfig(entra_graph=self._graph_cfg())
