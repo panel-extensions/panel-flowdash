@@ -104,8 +104,9 @@ def test_the_title_truncates_and_keeps_the_full_title_in_a_tooltip(page, edit):
 
     title = page.get_by_role("button", name=LONG_TITLE)
     expect(title).to_be_visible()
-    assert title.evaluate("el => el.scrollWidth > el.clientWidth")
-    assert title.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
+    text = title.locator(".text")
+    assert text.evaluate("el => el.scrollWidth > el.clientWidth")
+    assert text.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
     title.hover()
     expect(page.get_by_role("tooltip").filter(has_text=LONG_TITLE)).to_be_visible()
 

@@ -1,5 +1,5 @@
 import {Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react"
-import {Box, Drawer, Icon, InputBase, Popover} from "@mui/material"
+import {Box, Drawer, Icon, InputBase, Popover, Tooltip} from "@mui/material"
 
 // Spelled out, as the shadow root of a compiled component lacks the
 // stylesheet that defines the material-icons class.
@@ -15,6 +15,7 @@ function MIcon({size = 20, sx, className, children}) {
 
 // A menu longer than this opens with a search field.
 const SEARCH_ABOVE = 8
+const TIP_DELAY = 500
 const ROW_HEIGHT = 36
 const VISIBLE_ROWS = 10
 // The ladder's steps as the bar runs out of room: 1 hides the app name,
@@ -487,6 +488,10 @@ export function render({model}) {
   }
 
   const parts = []
+  // The full name, as the bar may shorten it.
+  const tip = (title, el) => parts.push(
+    <Tooltip key={el.key} title={title} enterDelay={TIP_DELAY} enterNextDelay={TIP_DELAY}>{el}</Tooltip>
+  )
   if (!asNarrow) {
     parts.push(<span key="lead" className="sep" aria-hidden="true">/</span>)
   }
@@ -501,43 +506,37 @@ export function render({model}) {
       parts.push(<span key={`sep-${i}`} className="sep" aria-hidden="true">/</span>)
     }
     if (seg.up) {
-      parts.push(
-        <a
+      tip(seg.label, <a
           key="up"
           ref={ref}
           className="seg up"
           href={seg.href || undefined}
           tabIndex={tabIndex}
-          title={seg.label}
           aria-label={`Up to ${seg.label}`}
           onClick={follow(seg)}
           onFocus={() => setFocusIndex(i)}
         >
           <MIcon size={20}>chevron_left</MIcon>
           {seg.hideLabel ? null : <span className="text" style={{marginLeft: 2}}>{seg.label}</span>}
-        </a>
-      )
+        </a>)
       return
     }
     if (isCurrent || seg.fold) {
       const className = `seg current${hasMenu ? " menu" : ""}${isOpen ? " open" : ""}${shrinkCurrent ? " shrink" : ""}`
       if (!hasMenu) {
-        parts.push(
-          <span key={`seg-${i}`} ref={ref} className={className} tabIndex={tabIndex} aria-current="page" title={seg.label} onFocus={() => setFocusIndex(i)}>
+        tip(seg.label, <span key={`seg-${i}`} ref={ref} className={className} tabIndex={tabIndex} aria-current="page" onFocus={() => setFocusIndex(i)}>
             <span className="text">{seg.label}</span>
-          </span>
-        )
+          </span>)
         return
       }
-      parts.push(
-        <button
+      tip(seg.fold ? segments.slice(0, last).map((s) => s.label).join(" / ") : seg.label, <button
           key={`seg-${i}`}
           ref={ref}
           type="button"
           className={seg.fold ? `seg menu${isOpen ? " open" : ""}` : className}
           tabIndex={tabIndex}
-          title={seg.fold ? segments.slice(0, last).map((s) => s.label).join(" / ") : seg.label}
           aria-current={seg.fold ? undefined : "page"}
+          aria-label={seg.fold ? "Path" : undefined}
           aria-haspopup={narrowScreen && isCurrent ? "dialog" : "menu"}
           aria-expanded={Boolean(isOpen)}
           onClick={(event) => (isOpen ? closeMenu(false) : openMenu(i, event.detail === 0))}
@@ -545,29 +544,25 @@ export function render({model}) {
         >
           <span className="text">{seg.label}</span>
           <MIcon size={20} sx={{ml: "2px"}}>expand_more</MIcon>
-        </button>
-      )
+        </button>)
       return
     }
     if (!seg.path && !hasMenu) {
       // A name for where things are grouped, not a place to go, e.g. Pages.
-      parts.push(<span key={`seg-${i}`} className="seg static" title={seg.label}><span className="text">{seg.short || seg.label}</span></span>)
+      tip(seg.label, <span key={`seg-${i}`} className="seg static"><span className="text">{seg.short || seg.label}</span></span>)
       return
     }
-    parts.push(
-      <a
+    tip(seg.label, <a
         key={`seg-${i}`}
         ref={ref}
         className="seg"
         href={seg.href || undefined}
         tabIndex={tabIndex}
-        title={seg.label}
         onClick={follow(seg)}
         onFocus={() => setFocusIndex(i)}
       >
         <span className="text">{seg.short || seg.label}</span>
-      </a>
-    )
+      </a>)
     if (hasMenu) {
       parts.push(
         <button

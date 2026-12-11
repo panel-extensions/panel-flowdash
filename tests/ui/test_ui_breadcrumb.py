@@ -321,7 +321,7 @@ def test_a_long_trail_gives_way_in_steps(page):
 
     # Narrower: the middle segments shorten to 8 characters, then fold into one.
     page.set_viewport_size({"width": 760, "height": 900})
-    fold = trail.get_by_role("button", name="…")
+    fold = trail.get_by_role("button", name="Path")
     expect(fold).to_be_visible()
     fold.click()
     path = page.get_by_role("menu", name="Path").get_by_role("menuitem")

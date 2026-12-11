@@ -52,7 +52,9 @@ def _serve(page, tmp_path, suffix="/admin", admin=True, store=None, registry=Non
 
 def _rail(page, label):
     # Within the rail: the admin section list repeats some labels, e.g. Components.
-    rail = page.get_by_role("navigation")
+    rail = page.get_by_role("navigation").filter(
+        has=page.get_by_role("button", name="Home", exact=True)
+    )
     return (
         rail.get_by_role("button", name=label, exact=True)
         .or_(rail.get_by_role("link", name=label, exact=True))
