@@ -404,6 +404,7 @@ class ExploreFeed(Viewer):
         self._layout = pn.Column(
             sizing_mode="stretch_both",
             margin=0,
+            min_width=0,
             css_classes=["flowdash-explore"],
             stylesheets=[_narrow_css()],
         )
@@ -1163,11 +1164,10 @@ class ExploreFeed(Viewer):
                 self._chat_row,
                 self.add_target,
                 self.maker,
-                self._trace,
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
-        content.append(self.snackbar)
+        content.extend([self._trace, self.snackbar])
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()

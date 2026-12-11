@@ -451,25 +451,30 @@ class TestConfirm:
 class TestLayout:
     def test_editor_lays_out_the_session_dialog(self, doc):
         editor = FlowDash({}, notifications=False)
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
+        assert editor._dialogs in editor._view.objects
 
-    def test_editor_keeps_the_dialog_across_mode_changes(self, doc):
+    def test_editor_keeps_the_dialog_across_mode_and_surface_changes(self, doc):
         editor = FlowDash({}, notifications=False)
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            assert editor._dialogs.objects.count(page_dialog()) == 1
+        editor.surface = "workspace"
         editor.mode = "dashboard"
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
         editor.editable = False
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
 
     def test_editor_can_leave_the_dialog_to_the_embedder(self, doc):
         editor = FlowDash({}, notifications=False, include_page_dialog=False)
-        assert page_dialog() not in editor._workspace_area.objects
+        assert page_dialog() not in editor._dialogs.objects
 
         editor.include_page_dialog = True
-        assert editor._workspace_area.objects.count(page_dialog()) == 1
+        assert editor._dialogs.objects.count(page_dialog()) == 1
 
     def test_editor_outside_a_session_has_no_page_dialog(self):
         editor = FlowDash({}, notifications=False)
-        dialogs = [o for o in editor._workspace_area.objects if isinstance(o, pmui.Dialog)]
+        dialogs = [o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]
         assert dialogs == [
             editor._clear_dialog,
             editor._import_dialog,
@@ -491,7 +496,7 @@ class TestLayout:
 
         dialog = page_dialog()
         assert app._page.main.count(dialog) == 1
-        assert dialog not in app._editor._workspace_area.objects
+        assert dialog not in app._editor._dialogs.objects
         assert dialog not in app._page.header
 
     async def test_app_with_an_editor_class_lays_out_the_dialog_once(self, doc, tmp_path):
@@ -509,7 +514,7 @@ class TestLayout:
 
         assert app._editor.include_page_dialog is False
         assert app._page.main.count(page_dialog()) == 1
-        assert page_dialog() not in app._editor._workspace_area.objects
+        assert page_dialog() not in app._editor._dialogs.objects
 
     async def test_app_navigation_closes_the_dialog(self, doc, tmp_path):
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
