@@ -526,7 +526,10 @@ def swap_in(place: t.Callable[[Viewable], None], view: Viewable, what: str):
         place(view_failed())
 
 
-def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
+def render_in_turn(
+    swaps: t.Iterable[t.Callable[[], bool]],
+    on_done: t.Callable[[], None] | None = None,
+):
     """Run *swaps*, which replace placeholders with their views, one per tick of the session.
 
     Each runs in a callback of its own, so the browser receives each view as
@@ -534,7 +537,8 @@ def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
     a click in between is handled in between. A swap returns whether it
     rendered anything; one that did not, as its placeholder was replaced
     meanwhile, takes no tick of its own. One that raises is logged and the
-    rest still run. Outside a served session they all run at once.
+    rest still run. *on_done*, if given, runs once every swap has finished.
+    Outside a served session they all run at once.
     """
     pending = deque(swaps)
     doc = pn.state.curdoc
@@ -547,8 +551,12 @@ def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
             return True
 
     if doc is None or doc.session_context is None:
-        for swap in pending:
-            run(swap)
+        try:
+            for swap in pending:
+                run(swap)
+        finally:
+            if on_done is not None:
+                on_done()
         return
 
     def run_next():
@@ -556,9 +564,13 @@ def render_in_turn(swaps: t.Iterable[t.Callable[[], bool]]):
             pass
         if pending:
             doc.add_next_tick_callback(run_next)
+        elif on_done is not None:
+            on_done()
 
     if pending:
         doc.add_next_tick_callback(run_next)
+    elif on_done is not None:
+        on_done()
 
 
 def _is_source(entry: RegistryEntry, editor: FlowDash) -> bool | None:

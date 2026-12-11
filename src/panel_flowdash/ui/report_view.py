@@ -491,6 +491,8 @@ class ReportView(Viewer):
         self._loading = False
         # Whether the build in progress shows placeholders for slow views, and the swaps for them.
         self._render_later = False
+        self._rendering_later = False
+        self._render_generation = 0
         self._swaps: list[t.Callable[[], bool]] = []
         # The wrappers of node views, kept while they show the same view, so a rebuild
         # does not render them again.
@@ -743,6 +745,19 @@ class ReportView(Viewer):
             self.schedule()
         else:
             self._unwatch()
+            if self._rendering_later:
+                self._render_generation += 1
+                self._rendering_later = False
+                self.editor.sync_loading_bar()
+
+    @property
+    def rendering_first_view(self) -> bool:
+        """Whether the report shows a load's placeholders, or has its first build or block swaps to come."""
+        return (
+            self._loading
+            or self._rendering_later
+            or (self._pending and "report" in self.editor._views_later)
+        )
 
     def _document(self):
         """Return the server document the view is rendered in, None if it is not on a page yet.
@@ -771,6 +786,7 @@ class ReportView(Viewer):
         def run():
             self._pending = False
             self.sync()
+            self.editor.sync_loading_bar()
 
         doc.add_timeout_callback(run, _COALESCE_MS)
 
@@ -1002,7 +1018,21 @@ class ReportView(Viewer):
         self._watch_outputs(self._refs)
         self._meta.object = self._meta_html()
         self._render_later = False
-        render_in_turn(self._swaps)
+        self._render_generation += 1
+        generation = self._render_generation
+        if self._swaps:
+            self._rendering_later = True
+            editor.sync_loading_bar()
+
+            def done():
+                if self._render_generation == generation:
+                    self._rendering_later = False
+                    editor.sync_loading_bar()
+
+            render_in_turn(self._swaps, on_done=done)
+        elif self._rendering_later:
+            self._rendering_later = False
+            editor.sync_loading_bar()
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False
