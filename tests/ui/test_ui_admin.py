@@ -520,19 +520,19 @@ def _assert_fits_phone(page, section_name):
     )
 
 
-def test_every_admin_section_fits_a_phone(page, tmp_path):
+@pytest.mark.parametrize("docked", [False, True], ids=["page", "docked"])
+def test_every_admin_section_fits_a_phone(page, tmp_path, docked):
     page.set_viewport_size({"width": PHONE, "height": 844})
     store, _models = _dashboards(("ana", "Fleet overview across every site"), ("bo", "Old ops"))
-    # Docked inside AgentDrawer (as apps with a model are) and with a source registry so every
-    # built-in section, including Sources, is mounted and checked.
+    # With a model, Admin is docked inside AgentDrawer; the source registry mounts Sources too.
     _serve(
         page,
         tmp_path,
         suffix="/admin/general",
         registry=REGISTRY,
         store=store,
-        agent_models=["test"],
         source_registry=FakeRegistry(used=["Sales overview"]),
+        **({"agent_models": ["test"]} if docked else {}),
     )
     content = page.locator(".flowdash-admin-content")
     expect(content).to_be_visible()

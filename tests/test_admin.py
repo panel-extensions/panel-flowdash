@@ -714,13 +714,18 @@ def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
     filters = toolbar(*(pmui.Select(options=["a"], width=170) for _ in range(5)))
     assert filters.get_root(Document()).min_width == 0
 
+    # No section's content sets a min-width floor wider than a phone.
     app = _app(tmp_path, source_registry=FakeRegistry())
     admin_page = AdminPage(app, app._settings_project())
     for section in admin_sections():
         admin_page.show(section.name)
-        doc = Document()
-        assert admin_page._content.get_root(doc).min_width == 0, section.name
-        assert admin_page._layout.get_root(doc).min_width == 0, section.name
+        root = admin_page._body.get_root(Document())
+        floors = {
+            type(model).__name__: model.min_width
+            for model in root.references()
+            if (getattr(model, "min_width", None) or 0) > 390
+        }
+        assert floors == {}, section.name
 
 
 def test_docked_admin_page_keeps_zero_min_width_for_every_section(tmp_path):

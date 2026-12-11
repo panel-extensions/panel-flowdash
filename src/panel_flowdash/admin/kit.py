@@ -124,7 +124,7 @@ def toolbar(*objects, **params) -> pn.Row:
     styles = {"align-items": "center", "flex-wrap": "wrap", **params.pop("styles", {})}
     params.setdefault("margin", 0)
     params.setdefault("sizing_mode", "stretch_width")
-    # Wrapping rows must not inherit the sum of their children's widths as a min-width floor.
+    # Panel otherwise infers min_width as the sum of the children's widths, which stops flex-wrap from wrapping.
     params.setdefault("min_width", 0)
     stylesheets = [CENTRED_CSS, *params.pop("stylesheets", [])]
     return pn.Row(*objects, styles=styles, stylesheets=stylesheets, **params)
