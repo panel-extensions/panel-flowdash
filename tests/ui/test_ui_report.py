@@ -141,7 +141,8 @@ def test_derived_and_authored_reports(page):
     page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     expect(report.get_by_text("Built from this dashboard")).to_be_visible()
-    expect(report.get_by_text("Edit the dashboard to customize it.")).to_be_visible()
+    expect(report.get_by_text("Click Edit report to customize it.")).to_be_visible()
+    expect(report.get_by_role("button", name="Edit report")).to_be_visible()
     expect(report.get_by_role("button", name="Customize")).to_be_hidden()
     # The derived report shows the group as a section, headed by its label.
     expect(report.locator(".fd-report-group").get_by_text("Plant output")).to_be_visible()
@@ -438,31 +439,42 @@ def _pick(page, index, label, menu=None):
     wait_until(picked, page, timeout=15000)
 
 
-def test_customize_turns_the_derived_report_into_the_dashboards_own(page):
+def test_editing_a_derived_report_customizes_implicitly_without_a_customize_step(page):
     editor = _author(report=False)
+    editor.editable = False
     serve_component(page, editor)
     _open_report(page)
     report = _report(page)
     expect(report.get_by_text("Built from this dashboard")).to_be_visible()
-    # Outside edit mode an editor reads the report, and is told where to customize it.
-    editor.editable = False
-    expect(report.get_by_text("Edit the dashboard to customize it.")).to_be_visible()
+    expect(report.get_by_text("Click Edit report to customize it.")).to_be_visible()
     expect(report.get_by_role("button", name="Customize")).to_be_hidden()
-    editor.editable = True
-    editor.surface = "report"
 
-    report.get_by_role("button", name="Customize").click()
-    wait_until(lambda: editor.report == {"blocks": [{"group": "output"}]}, page)
-    expect(report.get_by_text("Built from this dashboard")).to_be_hidden()
+    # Clicking "Edit report" enters edit mode on the report directly.
+    report.get_by_role("button", name="Edit report").click()
+    wait_until(lambda: editor.editable and editor.surface == "report", page)
+    # Still derived (follows dashboard until first edit), yet handles and insert slots are ready.
+    assert editor.report is None
+    expect(report.get_by_text("Built from this dashboard")).to_be_visible()
+    expect(report.get_by_role("button", name="Customize")).to_be_hidden()
     expect(report.locator(".fd-report-handle")).to_have_count(1)
     expect(report.locator(".fd-report-group").get_by_text("40 MW")).to_be_visible()
+
+    # Inserting a block customizes implicitly in one undoable edit.
+    report.get_by_role("button", name="Insert a block at the start").click()
+    report.locator(".fd-report-insert-bar").get_by_role("button", name="Heading").click()
+    wait_until(
+        lambda: editor.report == {"blocks": [{"heading": "New section"}, {"group": "output"}]},
+        page,
+    )
+    expect(report.get_by_text("Built from this dashboard")).to_be_hidden()
+    expect(report.locator(".fd-report-handle")).to_have_count(2)
 
     assert in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report is None, page)
     expect(report.get_by_text("Built from this dashboard")).to_be_visible()
     assert in_session(page, editor, editor.redo)
     wait_until(lambda: editor.report is not None, page)
-    expect(report.locator(".fd-report-handle")).to_have_count(1)
+    expect(report.locator(".fd-report-handle")).to_have_count(2)
 
 
 def test_quick_structural_gestures_undo_one_at_a_time(page):
@@ -471,7 +483,6 @@ def test_quick_structural_gestures_undo_one_at_a_time(page):
     serve_component(page, editor)
     _open_report(page)
     report = _report(page)
-    report.get_by_role("button", name="Customize").click()
     _shown(page, 1)
     report.get_by_role("button", name="Insert a block at the start").click()
     report.locator(".fd-report-insert-bar").get_by_role("button", name="Heading").click()
@@ -482,8 +493,6 @@ def test_quick_structural_gestures_undo_one_at_a_time(page):
 
     assert in_session(page, editor, editor.undo)
     wait_until(lambda: _kinds(editor) == ["heading", "group"], page)
-    assert in_session(page, editor, editor.undo)
-    wait_until(lambda: _kinds(editor) == ["group"], page)
     assert in_session(page, editor, editor.undo)
     wait_until(lambda: editor.report is None, page)
 
@@ -535,17 +544,7 @@ def test_insert_each_kind_of_block(page):
     _shown(page, 4)
 
     report.locator(".fd-report-insert-last .fd-report-insert-button").click()
-    bar.get_by_role("button", name="Ask a question").click()
-    bar.get_by_label("Question").fill("Where is the most wind?")
-    bar.get_by_role("button", name="Add question").click()
-    wait_until(lambda: len(editor.report["blocks"]) == 5, page)
-    turn_id = editor.report["blocks"][-1]["turn"]
-    asked = next(t for t in editor.turns if t.id == turn_id)
-    assert (asked.status, asked.question) == ("pending", "Where is the most wind?")
-    expect(report.locator(".fd-report-pending").last).to_contain_text("Where is the most wind?")
-    _undo_redo(page, editor, start, [*start, "turn"])
-    in_session(page, editor, editor.undo)
-    assert all(t.id != turn_id for t in editor.turns)
+    expect(bar.get_by_role("button", name="Ask AI")).to_be_disabled()
 
 
 def test_reorder_by_drag_and_by_menu(page):
@@ -759,3 +758,283 @@ def test_viewers_read_the_report(page):
     expect(report.locator(".fd-report-title")).to_have_text("Plant review")
     report.locator(".fd-report-text").click()
     expect(report.locator(".fd-md-area")).to_have_count(0)
+
+
+# --------------------------------------------------------------------------
+# Inline Ask AI & editing discoverability
+# --------------------------------------------------------------------------
+
+
+def _serve_report_app(page, agent, **app_kwargs):
+    from panel_flowdash import MemoryAssetStore
+    from panel_flowdash.auth import resolve_identity
+
+    from .test_ui_shell import _serve_app
+
+    store = MemoryAssetStore()
+    user = resolve_identity().user
+    seed = FlowDash({}, notifications=False, store=store, user=user)
+    seed.new_dashboard("Plant")
+    seed.import_dashboard(
+        DOC
+        + """\
+report:
+  title: Plant review
+  blocks:
+  - heading: Summary
+  - text: The plant runs at {{ level.selected }} today.
+"""
+    )
+    saved = seed.save()
+    seed.dispose()
+    apps = []
+    _serve_app(page, store, f"/asset/{saved.asset_id}", apps, agent=agent, **app_kwargs)
+    expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    editor = apps[0]._editor
+    page.get_by_role("button", name="Report", exact=True).click()
+    report = _report(page)
+    expect(report.locator(".fd-report-title")).to_have_text("Plant review")
+    return apps[0], editor, report
+
+
+def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(page):
+    import json
+
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps(
+                        {
+                            "component": "Widgets/KPI",
+                            "name": "peak_kpi",
+                            "config": {"label": "Peak", "suffix": " MW"},
+                        }
+                    ),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        if len(results) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="connect",
+                    json_args=json.dumps({"source": "level.selected", "target": "peak_kpi.value"}),
+                    tool_call_id="c2",
+                )
+            }
+            return
+        yield "Peak capacity tracks the plant level directly."
+
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    _app_inst, editor, report = _serve_report_app(page, agent)
+    report.get_by_role("button", name="Edit report").click()
+    _shown(page, 2)
+
+    # Open insert bar after Summary, open Ask AI, Esc cancels it.
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar = report.locator(".fd-report-insert-bar")
+    bar.get_by_role("button", name="Ask AI").click()
+    prompt_input = bar.locator(".fd-insert-ask-input input")
+    expect(prompt_input).to_be_visible()
+    prompt_input.focus()
+    page.keyboard.press("Escape")
+    expect(bar).to_have_count(0)
+
+    # Re-open at index 1 and submit with Enter.
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar.get_by_role("button", name="Ask AI").click()
+    prompt_text = "Add a peak capacity KPI and explain it"
+    prompt_input = bar.locator(".fd-insert-ask-input input")
+    prompt_input.fill(prompt_text)
+    prompt_input.press("Enter")
+
+    # Text and Node blocks land at index 1 and 2; prompt is NOT visible in the report.
+    wait_until(
+        lambda: (
+            [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text", "node", "text"]
+        ),
+        page,
+        timeout=15000,
+    )
+    _shown(page, 4)
+    expect(report.get_by_text("Peak capacity tracks the plant level directly.")).to_be_visible()
+    expect(report.get_by_text(prompt_text)).to_have_count(0)
+
+    # Block menu offers "How was this made?", which opens the sheet with the prompt.
+    _pick(page, 1, "How was this made?")
+    wait_until(lambda: editor._inspect_dialog.open, page)
+    assert editor._turn_how_made_shown is not None
+    turn_id = editor._turn_how_made_shown[0]
+    turn = next(t for t in editor.turns if t.id == turn_id)
+    assert turn.question == prompt_text
+    assert editor._span_view is not None
+
+    # One Undo removes the entire insertion (both blocks and the created node).
+    assert in_session(page, editor, editor.undo)
+    wait_until(
+        lambda: [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text"],
+        page,
+    )
+    assert "peak_kpi" not in {i["instance_id"] for i in editor._tile_items}
+
+    # Redo restores them; "Show the question" turns the hidden prompt into a heading.
+    assert in_session(page, editor, editor.redo)
+    wait_until(
+        lambda: (
+            [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text", "node", "text"]
+        ),
+        page,
+    )
+    _shown(page, 4)
+    _pick(page, 1, "Show the question")
+    wait_until(
+        lambda: editor.report["blocks"][1] == {"heading": prompt_text, "level": 2},
+        page,
+    )
+    _shown(page, 5)
+    _pick(page, 2, "Hide the question")
+    wait_until(
+        lambda: (
+            [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text", "node", "text"]
+        ),
+        page,
+    )
+
+
+def test_inline_ask_ai_progress_cancel_and_failure_retry(page):
+    import asyncio
+
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+
+    gate = asyncio.Event()
+    state = {"mode": "block"}
+
+    async def stream(messages, info):
+        if state["mode"] == "block":
+            await gate.wait()
+            yield "Never reached"
+            return
+        if state["mode"] == "fail":
+            state["mode"] = "ok"
+            raise RuntimeError("Upstream model unavailable")
+        yield "Recovered summary paragraph."
+
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    _app_inst, editor, report = _serve_report_app(page, agent)
+    report.get_by_role("button", name="Edit report").click()
+    _shown(page, 2)
+
+    # Cancel path: progress placeholder appears at the slot and Cancel clears it cleanly.
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar = report.locator(".fd-report-insert-bar")
+    bar.get_by_role("button", name="Ask AI").click()
+    bar.locator(".fd-insert-ask-input input").fill("Wait forever")
+    bar.locator(".fd-insert-ask-input input").press("Enter")
+    progress = report.locator(".fd-report-ask-progress")
+    expect(progress).to_be_visible(timeout=10000)
+    progress.get_by_role("button", name="Cancel").click()
+    expect(progress).to_have_count(0)
+    assert [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text"]
+
+    # Failure + Retry path: error shown inline, prompt kept, Retry succeeds at the same index.
+    state["mode"] = "fail"
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar.get_by_role("button", name="Ask AI").click()
+    bar.locator(".fd-insert-ask-input input").fill("Write a short summary")
+    bar.locator(".fd-insert-ask-input input").press("Enter")
+
+    err = report.locator(".fd-report-ask-error")
+    expect(err).to_be_visible(timeout=10000)
+    expect(err).to_contain_text("Upstream model unavailable")
+    expect(err.locator(".fd-report-ask-retry-input input")).to_have_value("Write a short summary")
+    err.get_by_role("button", name="Retry").click()
+    wait_until(
+        lambda: [next(iter(b)) for b in editor.report["blocks"]] == ["heading", "text", "text"],
+        page,
+        timeout=15000,
+    )
+    expect(report.get_by_text("Recovered summary paragraph.")).to_be_visible()
+    assert editor.report["blocks"][1]["text"] == "Recovered summary paragraph."
+
+
+def test_inline_ask_ai_shows_model_picker_with_multiple_models(page):
+    pytest.importorskip("pydantic_ai")
+    from panel_agents import ModelChoice
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+
+    def answering(label):
+        async def stream(messages, info):
+            yield f"Written by {label}."
+
+        return FunctionModel(stream_function=stream, model_name=label)
+
+    models = [
+        ModelChoice("fast-model", label="Fast", model=answering("Fast")),
+        ModelChoice("deep-model", label="Deep", model=answering("Deep")),
+    ]
+    agent = Agent(answering("Fast"), deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+    _app_inst, editor, report = _serve_report_app(page, agent, agent_models=models)
+    report.get_by_role("button", name="Edit report").click()
+    _shown(page, 2)
+
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar = report.locator(".fd-report-insert-bar")
+    bar.get_by_role("button", name="Ask AI").click()
+    picker = bar.locator(".fd-insert-ask-model").get_by_role("button", name="Model: Fast")
+    expect(picker).to_be_visible()
+    picker.click()
+    page.get_by_role("listbox", name="Model").get_by_role("option", name="Deep").click()
+    expect(
+        bar.locator(".fd-insert-ask-model").get_by_role("button", name="Model: Deep")
+    ).to_be_visible()
+    bar.locator(".fd-insert-ask-input input").fill("Add a note")
+    bar.locator(".fd-insert-ask-input input").press("Enter")
+    wait_until(
+        lambda: (
+            len(editor.report["blocks"]) == 3
+            and editor.report["blocks"][1].get("text") == "Written by Deep."
+        ),
+        page,
+        timeout=15000,
+    )
+
+
+def test_text_block_shows_editable_affordance_on_hover(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    preview = report.locator(".fd-report-block-text .fd-md-preview")
+    expect(preview).to_be_visible()
+    preview.hover()
+    outline = preview.evaluate("el => getComputedStyle(el).outlineStyle")
+    assert outline == "dashed"

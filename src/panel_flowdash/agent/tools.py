@@ -894,7 +894,16 @@ async def add_node(
     if getattr(ops, "last_report_block", False):
         if not message.endswith((".", "!", "?")):
             message += "."
-        message += " The report shows it in a new last block; move it with edit_report."
+        if (
+            getattr(ops, "report_insert", None) is not None
+            and getattr(ops, "last_report_block_index", None) is not None
+        ):
+            message += (
+                f" The report shows it at block {ops.last_report_block_index}; "
+                "edit or move it with edit_report."
+            )
+        else:
+            message += " The report shows it in a new last block; move it with edit_report."
     message = await _settle(ops, message, name)
     return _artifact(ops, message)
 

@@ -553,11 +553,12 @@ class TestReportView:
     def test_derived_report_shows_the_notice(self, plain_editor):
         plain_editor.surface = "report"
         view = plain_editor.report_view
-        assert view._notice.visible and view._customize.visible
+        assert view._notice.visible and not view._customize.visible and view._authoring
         assert view._filters == ["pick"]
         plain_editor.editable = False
         assert view._notice.visible and not view._customize.visible
-        assert "Edit the dashboard" in view._notice_text.object
+        assert view._edit_button.visible
+        assert "Edit report" in view._notice_text.object
 
 
 class TestProseValues:
@@ -891,9 +892,83 @@ class TestAuthoringView:
         assert view._insert_bar.groups == []
         refs = [value["ref"] for value in view._value_choices()]
         assert "m.total" in refs
+        # Without an assistant Ask AI is disabled; wiring ask_report enables and invokes it.
+        assert not view._insert_bar.ask_enabled
+        asked = []
+        author.ask_report = lambda prompt, index, **kw: (
+            asked.append((prompt, index, kw)) or (lambda: None)
+        )
+        assert view._insert_bar.ask_enabled
         view._ask("Where next?")
-        turn_id = _blocks(author)[0]["turn"]
-        assert next(t for t in author.turns if t.id == turn_id).status == "pending"
+        assert len(asked) == 1 and asked[0][:2] == ("Where next?", 0)
+        assert view._ask_state is not None and view._ask_state.status == "running"
+        asked[0][2]["on_done"]()
+        assert view._ask_state is None
+
+    def test_blocks_from_markdown(self):
+        from panel_flowdash.report import blocks_from_markdown
+
+        assert blocks_from_markdown("") == []
+        assert blocks_from_markdown("   \n  ") == []
+        assert blocks_from_markdown("Revenue grew 12%.") == [{"text": "Revenue grew 12%."}]
+        assert blocks_from_markdown("## Highlights\n\nRevenue grew 12%.") == [
+            {"heading": "Highlights", "level": 2},
+            {"text": "Revenue grew 12%."},
+        ]
+        fenced = "Intro.\n\n```python\n# not a heading\nprint(1)\n```\n\n### Footnote\n\nDone."
+        assert blocks_from_markdown(fenced) == [
+            {"text": "Intro.\n\n```python\n# not a heading\nprint(1)\n```"},
+            {"heading": "Footnote", "level": 3},
+            {"text": "Done."},
+        ]
+
+    def test_implicit_customization_on_derived_report(self, plain_editor):
+        plain_editor.editable = True
+        plain_editor.read_only = False
+        plain_editor.surface = "report"
+        view = plain_editor.report_view
+        view.sync()
+        assert plain_editor.report is None
+        assert view._authoring
+        assert not view._customize.visible
+        assert view._notice.visible
+        # Inserting directly customizes implicitly without a Customize step.
+        view._open_insert(0)
+        view._insert({"heading": "Executive summary"})
+        assert plain_editor.report is not None
+        assert plain_editor.report["blocks"][0] == {"heading": "Executive summary"}
+        assert not view._notice.visible
+        # One undo reverts back to the derived report.
+        assert plain_editor.undo()
+        assert plain_editor.report is None
+
+    def test_show_turn_how_made_and_show_question_menu(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-1", "Summarize the metrics"):
+            author.set_report(
+                {"blocks": [{"text": "Metrics are steady."}, *author.report["blocks"]]},
+                label="Added content to the report",
+                coalesce=False,
+            )
+        author.end_agent_turns("run-1")
+        view = author.report_view
+        view.sync()
+        item = view._edit_items[0]
+        labels = [entry["label"] for entry in item.menu.items]
+        assert "How was this made?" in labels
+        assert "Show the question" in labels
+        view._on_menu(item, {"action": "how_made"})
+        assert author._inspect_dialog.open
+        assert author._turn_how_made_shown is not None
+        view._on_menu(item, {"action": "show_question"})
+        assert author.report["blocks"][0] == {"heading": "Summarize the metrics", "level": 2}
+        # Block shifted to index 1; its menu now offers Hide the question.
+        view.sync()
+        shifted = view._edit_items[1]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        view._on_menu(shifted, {"action": "hide_question"})
+        assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
 
 class TestBlockResize:

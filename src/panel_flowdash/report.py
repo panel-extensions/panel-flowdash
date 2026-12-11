@@ -340,6 +340,55 @@ def set_title(report: Mapping | None, title: str | None) -> dict[str, t.Any]:
     return updated
 
 
+_ATX_HEADING = re.compile(r"^(#{1,3})\s+(.+?)\s*#*\s*$")
+_CODE_FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def blocks_from_markdown(text: str) -> list[dict[str, t.Any]]:
+    """Turn assistant Markdown *text* into ordinary report blocks.
+
+    Plain prose becomes a single ``text`` block with no heading. Only explicit
+    ATX headings (``#``, ``##``, ``###``) outside fenced code blocks become
+    ``heading`` blocks, splitting the surrounding prose into ``text`` blocks.
+    Empty or whitespace-only text returns an empty list.
+    """
+    if not isinstance(text, str) or not text.strip():
+        return []
+    blocks: list[dict[str, t.Any]] = []
+    prose: list[str] = []
+    fence: str | None = None
+
+    def flush():
+        chunk = "\n".join(prose).strip()
+        prose.clear()
+        if chunk:
+            blocks.append({"text": chunk})
+
+    for line in text.splitlines():
+        fence_match = _CODE_FENCE.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            if fence is None:
+                fence = marker
+            elif marker == fence:
+                fence = None
+            prose.append(line)
+            continue
+        if fence is None and (match := _ATX_HEADING.match(line)):
+            title = match.group(2).strip()
+            if title:
+                flush()
+                level = len(match.group(1))
+                block: dict[str, t.Any] = {"heading": title}
+                if level != 1:
+                    block["level"] = level
+                blocks.append(block)
+                continue
+        prose.append(line)
+    flush()
+    return blocks
+
+
 # --------------------------------------------------------------------------
 # Reading a report from an editor
 # --------------------------------------------------------------------------

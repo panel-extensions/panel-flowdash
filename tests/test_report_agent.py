@@ -630,3 +630,223 @@ def test_the_apps_report_hooks_reach_the_sessions_ops(monkeypatch):
     assert ops.report_context_text() == "catalogue"
     explore = ExplorationOps(ops)
     assert explore.placeholder_hint is hint and explore.report_context is context
+
+
+async def _wait_for(predicate, limit=200):
+    for _ in range(limit):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    assert predicate()
+
+
+async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "summary_view"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        if len(results) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="connect",
+                    json_args=json.dumps({"source": "rows.text", "target": "summary_view.table"}),
+                    tool_call_id="c2",
+                )
+            }
+            return
+        yield "Output doubled cleanly."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    errors = []
+    progress = []
+    editor.ask_report(
+        "Show the summary view and explain it",
+        1,
+        on_progress=progress.append,
+        on_done=lambda: done.append(True),
+        on_error=errors.append,
+    )
+    await _wait_for(lambda: bool(done or errors))
+    assert errors == [] and done == [True]
+    blocks = editor.report["blocks"]
+    assert [next(iter(b)) for b in blocks] == ["heading", "text", "node", "heading"]
+    assert blocks[1]["text"] == "Output doubled cleanly."
+    # The prompt never appears in the report body, only on the turn's provenance.
+    assert "Show the summary view" not in str(blocks)
+    origin = blocks[1]["origin"]
+    assert blocks[2]["origin"] == origin
+    turn = next(t for t in editor.turns if t.id == origin)
+    assert turn.actor == "agent" and turn.question == "Show the summary view and explain it"
+    assert progress
+
+    # One undo removes both inserted blocks and the newly created node.
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"heading": "End"}]
+    assert "summary_view" not in {i["instance_id"] for i in editor._tile_items}
+
+
+async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeypatch):
+    from .test_agent_tools import WITH_FETCH
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        scripted(
+            ("add_node", {"component": "P/sink", "name": "summary_view"}),
+            (
+                "edit_report",
+                {
+                    "operations": [
+                        {"op": "insert", "block": {"text": "Explicitly written."}},
+                        {"op": "insert", "block": {"node": "summary_view"}},
+                    ]
+                },
+            ),
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    errors = []
+    editor.ask_report(
+        "Add summary_view with a note",
+        1,
+        on_done=lambda: done.append(True),
+        on_error=errors.append,
+    )
+    await _wait_for(lambda: bool(done or errors))
+    assert errors == [] and done == [True]
+    blocks = editor.report["blocks"]
+    assert [next(iter(b)) for b in blocks] == ["heading", "text", "node", "heading"]
+    assert blocks[1]["text"] == "Explicitly written."
+    # The final "Done: ..." chat confirmation from scripted() was not inserted.
+    assert all("Done:" not in b.get("text", "") for b in blocks)
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"heading": "End"}]
+
+
+async def test_inline_ask_report_groups_nodes_into_group_block(monkeypatch):
+    from .test_agent_tools import WITH_FETCH
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        scripted(
+            ("add_node", {"component": "P/sink", "name": "k1"}),
+            ("add_node", {"component": "P/sink", "name": "k2"}),
+            ("group_nodes", {"nodes": ["k1", "k2"], "label": "Metrics", "name": "metrics"}),
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Group two metrics", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+    blocks = editor.report["blocks"]
+    assert any(b.get("group") == "metrics" for b in blocks)
+    assert not any(b.get("node") in ("k1", "k2") for b in blocks)
+
+
+async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+    mode = {"fail": True}
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        if mode["fail"]:
+            raise RuntimeError("Model blew up")
+        await gate.wait()
+        yield "Never reached"
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    errors = []
+    editor.ask_report("Fail midway", 1, on_error=errors.append)
+    await _wait_for(lambda: bool(errors))
+    assert "Model blew up" in errors[0]
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+
+    # Cancel midway also rolls back the partial node edit.
+    mode["fail"] = False
+    cancelled = []
+    cancel = editor.ask_report("Cancel midway", 1, on_cancel=lambda: cancelled.append(True))
+    await _wait_for(lambda: "temp" in {i["instance_id"] for i in editor._tile_items})
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
