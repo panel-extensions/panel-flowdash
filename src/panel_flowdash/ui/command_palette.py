@@ -10,6 +10,7 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.value_text import error_text
@@ -475,11 +476,20 @@ class CommandPaletteController:
         )
         actions.append(
             {
+                "id": "action:dashboards",
+                "title": "Dashboards",
+                "subtitle": "All dashboards",
+                "icon": "space_dashboard",
+                "keywords": "all dashboards",
+            }
+        )
+        actions.append(
+            {
                 "id": "action:home",
-                "title": "All dashboards",
-                "subtitle": "Open the dashboard launcher",
+                "title": "Browse",
+                "subtitle": "Open all assets on Home",
                 "icon": "home",
-                "keywords": "home launcher",
+                "keywords": "home browse launcher",
             }
         )
         return [{**action, "group": "Actions"} for action in actions]
@@ -677,6 +687,8 @@ class CommandPaletteController:
         dashboard = self._dashboard()
         if action == "theme":
             app._page.dark_theme = not app._page.dark_theme
+        elif action == "dashboards":
+            self._navigate(f"/{DASHBOARDS_ROUTE}")
         elif action == "home":
             self._navigate(app._launcher_path())
         elif action == "rail" and self._has_rail_toggle():

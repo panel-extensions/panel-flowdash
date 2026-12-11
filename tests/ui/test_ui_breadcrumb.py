@@ -136,6 +136,7 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
     routes = {
         "/": factory,
         "/browse": factory,
+        "/dashboards": factory,
         "/chats": factory,
         "/reports": factory,
         "/components": factory,
@@ -160,7 +161,7 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
 @pytest.mark.parametrize(
     ("route", "links", "current"),
     [
-        ("/browse", ["Home"], "Browse"),
+        ("/dashboards", ["Home"], "Dashboards"),
         ("/chats", ["Home"], "Chats"),
         ("/reports", ["Home"], "Reports"),
         ("/components", ["Home"], "Components"),

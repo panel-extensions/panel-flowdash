@@ -136,7 +136,7 @@ def test_leaving_for_another_page_asks(page, entry):
         expect(rail.get_by_role("button", name="Components", exact=True)).not_to_have_attribute(
             "aria-current", "page"
         )
-        expect(rail.locator("[aria-current='page']")).to_contain_text("Browse")
+        expect(rail.locator("[aria-current='page']")).to_contain_text("Dashboards")
 
 
 def _create_from_dialog(page, title):

@@ -20,6 +20,7 @@ from panel.io.state import set_curdoc
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore
+from panel_flowdash.ui.home import HOME_BROWSE_URL
 
 
 class FakeLocation(param.Parameterized):
@@ -238,7 +239,10 @@ def _dashboard(app, title, component_id, **settings):
 
 
 def _goto(app, path):
-    pn.state.location.param.update(pathname=path, search="")
+    route, sep, query = path.partition("?")
+    pn.state.location.param.update(
+        pathname=route or "/", search=f"?{query}" if sep and query else ""
+    )
     return asyncio.create_task(app._load_page_layout())
 
 
@@ -259,14 +263,17 @@ class TestLauncherRoute:
         app.home_dashboard = "Plant"
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
-        assert app._launcher_path() == LAUNCHER_ROUTE
+        assert app._launcher_path() == HOME_BROWSE_URL
         await _goto(app, LAUNCHER_ROUTE)
+        assert pn.state.location.pathname == "/" and pn.state.location.search == "?view=browse"
         assert app._current_dashboard is None
         assert app._on_launcher()
         assert app._launcher is not None
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
         assert not app._on_launcher()
+        await _goto(app, HOME_BROWSE_URL)
+        assert app._current_dashboard is None and app._on_launcher()
 
     async def test_deleting_another_dashboard_keeps_the_home_dashboard_shown(self, app):
         home = _dashboard(app, "Plant", "Analytics/chart")
@@ -279,21 +286,37 @@ class TestLauncherRoute:
         assert list(app._page.main) == shown
 
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
-        assert app._launcher_path() == "/"
-        for path in ("/", LAUNCHER_ROUTE):
+        assert app._launcher_path() == HOME_BROWSE_URL
+        for path in ("/", LAUNCHER_ROUTE, HOME_BROWSE_URL):
             await _goto(app, path)
             assert app._current_dashboard is None and app._on_launcher()
+            if path == LAUNCHER_ROUTE:
+                assert pn.state.location.pathname == "/"
+                assert pn.state.location.search == "?view=browse"
 
     def test_the_route_is_served_and_reserved(self, tmp_path):
         from panel_flowdash import SidebarSection
 
-        assert LAUNCHER_ROUTE in FlowDashApp.build_routes(project_dir=tmp_path)
-        for route in ("browse", "dashboards"):
-            section = SidebarSection(
-                id="d", label="D", icon="x", route=route, view=lambda ctx, path: None
-            )
-            with pytest.raises(ValueError, match="clashes with the launcher"):
-                FlowDashApp._validate_section_routes([section], {})
+        routes = FlowDashApp.build_routes(project_dir=tmp_path)
+        assert {LAUNCHER_ROUTE, "/dashboards"} <= set(routes)
+        section = SidebarSection(
+            id="d", label="D", icon="x", route="browse", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="clashes with the launcher"):
+            FlowDashApp._validate_section_routes([section], {})
+        dash_section = SidebarSection(
+            id="d", label="D", icon="x", route="dashboards", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="overlaps with section"):
+            FlowDashApp.build_routes(project_dir=tmp_path, sections=[dash_section])
+
+    async def test_missing_dashboard_all_dashboards_opens_dashboards_page(self, app):
+        navigated = []
+        app._navigate_url = navigated.append
+        view = app._missing_dashboard_view("missing")
+        all_dash = next(b for b in view.actions if b.label == "All dashboards")
+        all_dash.clicks += 1
+        assert navigated == ["/dashboards"]
 
 
 class TestStaleNavigation:
@@ -997,7 +1020,6 @@ class TestLauncherCardMenu:
         app.store.create_asset(app._user_id, "Dash A")
         (menu,) = _launcher_menus(app)
         assert _labels(menu.items) == [
-            "Open",
             "Edit",
             "Rename",
             "Duplicate",
@@ -1013,14 +1035,14 @@ class TestLauncherCardMenu:
         app._can_administer_dashboard = lambda asset_id: False
         app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(app)
-        assert _labels(menu.items) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert _labels(menu.items) == ["Duplicate", "Download as file", "Download as YAML"]
 
     async def test_viewer_card_lists_subclass_viewer_action(self, copy_app):
         copy_app.store.create_asset(copy_app._user_id, "Dash A")
         copy_app._can_administer_dashboard = lambda asset_id: False
         copy_app._can_edit_dashboard = lambda dashboard: False
         (menu,) = _launcher_menus(copy_app)
-        assert _labels(menu.items) == ["Open", "Copy"]
+        assert _labels(menu.items) == ["Copy"]
 
 
 class TestDashboardActionDispatch:

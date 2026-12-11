@@ -295,7 +295,7 @@ def _save_fleet(app) -> AssetModel:
 
 
 class TestApp:
-    async def test_the_reports_section_follows_dashboards_and_opens_reports(self, app):
+    async def test_the_reports_section_opens_reports(self, app):
         assert [s.id for s in app.sections] == ["dashboards", REPORTS_SECTION_ID]
         section = app.sections[1]
         assert (section.label, section.icon, section.route) == (
@@ -324,15 +324,32 @@ class TestApp:
         assert [m.title for m in page.assets] == ["Board deck"]
         assert page._browser.show_kinds is False
         assert app._reports_page() is page
+        page._browser.kind = "all"
+        assert page.kind == REPORT_KIND
+        assert [m.title for m in page.assets] == ["Board deck"]
+        page.refresh()
+        assert page.kind == REPORT_KIND and page._browser.kind == REPORT_KIND
+        assert [m.title for m in page.assets] == ["Board deck"]
 
     async def test_the_reports_page_starts_empty_and_offers_a_report_first(self, app):
         app.store.create_asset(app._user_id, "Fleet")
         page = app._reports_page()
-        (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
-        assert empty[1].object == "Reports you and your team make show up here."
-        (step,) = empty[2]
-        assert "New report" in step[0].object and step[1].variant == "contained"
-        assert page._new_items()[0]["new"] == REPORT_KIND
+        browser = page._browser
+        assert browser.items == []
+        assert browser.empty == {
+            "icon": "description",
+            "title": "No reports yet",
+            "text": "Reports you and your team make show up here.",
+        }
+        # New makes a report; its arrow imports one. Templates make dashboards, so they stay off.
+        assert (browser.title, browser.new_label, browser.new_primary) == (
+            "Reports",
+            "New report",
+            REPORT_KIND,
+        )
+        assert [i and i["new"] for i in page._new_items()] == [REPORT_KIND, None, "import"]
+        assert browser.columns == ["owner", "edited", "sharing"]
+        assert not browser.show_kinds
 
     async def test_creating_a_report_opens_its_editor(self, app):
         app._open_create_dialog(REPORT_KIND)

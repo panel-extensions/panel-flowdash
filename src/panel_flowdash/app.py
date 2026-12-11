@@ -110,7 +110,7 @@ from panel_flowdash.schedules import (
 )
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
-from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.sidebar import SidebarContext, SidebarSection
 from panel_flowdash.tool_node import CONTEXT_KEY as TOOLS_CONTEXT_KEY, app_tool_service
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
@@ -132,8 +132,19 @@ from panel_flowdash.ui.dashboard_bar import (
     TOOLTIP_KEYFRAMES,
     tooltip_css,
 )
+from panel_flowdash.ui.dashboards import (
+    DASHBOARDS_ROUTE,
+    DASHBOARDS_SECTION_ID,
+    dashboards_section,
+)
 from panel_flowdash.ui.gallery import ComponentGallery
-from panel_flowdash.ui.home import HomePage
+from panel_flowdash.ui.home import (
+    HOME_BROWSE,
+    HOME_BROWSE_URL,
+    HomePage,
+    home_view,
+    home_view_search,
+)
 from panel_flowdash.ui.launcher import (
     Launcher,
     build_downloader,
@@ -203,17 +214,17 @@ COMPONENTS_ROUTE = "/components"
 ASSET_ROUTE_PREFIX = "/asset/"
 #: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
 DASH_ROUTE_PREFIX = "/dash/"
-#: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
-#: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
+#: Legacy Browse route kept as a bookmark redirect to ``/?view=browse``.
 LAUNCHER_ROUTE = "/browse"
-#: Older routes of the launcher, which still show it until 0.2.0 so existing links keep working.
-LAUNCHER_ALIASES = ("/dashboards",)
-#: Every route that shows the launcher.
+#: Older routes of the launcher, kept empty now that ``/dashboards`` is its own asset page.
+LAUNCHER_ALIASES: tuple[str, ...] = ()
+#: Every legacy route that redirects to Home's Browse view.
 LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
 #: The tab title's page label for built-in routes when there is no rail
 #: breadcrumb to take it from.
 _ROUTE_LABELS = {
     **dict.fromkeys(LAUNCHER_ROUTES, "Browse"),
+    f"/{DASHBOARDS_ROUTE}": "Dashboards",
     f"/{CHATS_ROUTE}": "Chats",
     f"/{REPORTS_ROUTE}": "Reports",
     COMPONENTS_ROUTE: "Components",
@@ -469,11 +480,11 @@ class FlowDashApp(Viewer):
         default="launcher",
         objects=["launcher", "explore"],
         doc="""
-        What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
-        also at ``/browse``. ``"explore"`` shows the Ask landing, a composer
-        that starts a chat about the project's data, with Browse at
-        ``/browse``; without a model it shows Browse. ``"explore"`` turns
-        `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+        What ``/`` shows. ``"launcher"`` shows Browse. ``"explore"`` shows the
+        Ask landing with an Ask | Browse switch (``/?view=browse`` opens Browse
+        directly); without a model it shows Browse with no switch.
+        ``"explore"`` turns `chats` on. A `home_dashboard` is shown on ``/``
+        instead of either, while ``/?view=browse`` still opens Browse.""",
     )
 
     data_chips = param.Callable(
@@ -1048,13 +1059,12 @@ class FlowDashApp(Viewer):
         doc="""
         Navigation sections shown in the rail and narrow-screen drawer (when
         ``nav_variant="rail"``), each a :class:`~panel_flowdash.SidebarSection`.
-        The built-in Dashboards section (``id="dashboards"``, ``order=0``) is
-        registered automatically unless a section with ``id="dashboards"`` is
-        supplied here. Assigning ``app.sections = [...]`` keeps the built-in
-        Dashboards section, deduplicates by ``id`` and sorts in ascending
-        ``order`` (custom sections default to ``100``). Use :meth:`add_section`,
-        :meth:`remove_section` and :meth:`refresh_sections` to manage sections
-        at runtime.""",
+        The built-in Dashboards and Reports sections (and Chats when
+        ``chats=True``) are registered automatically unless replaced here. Assigning
+        ``app.sections = [...]`` keeps the built-in sections, deduplicates by
+        ``id`` and sorts in ascending ``order`` (custom sections default to
+        ``100``). Use :meth:`add_section`, :meth:`remove_section` and
+        :meth:`refresh_sections` to manage sections at runtime.""",
     )
 
     settings_sources = param.Dict(
@@ -1279,6 +1289,8 @@ class FlowDashApp(Viewer):
         if self.nav_variant == "rail":
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
+        # Browse with only dashboards, the Dashboards section's page, one per session.
+        self._dashboards_launcher: Launcher | None = None
         # Browse with only reports, the Reports section's page, one per session.
         self._reports_launcher: Launcher | None = None
         # Browse with only chats, the Chats section's page, one per session.
@@ -1301,6 +1313,8 @@ class FlowDashApp(Viewer):
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
         self._command_palette = CommandPaletteController.install(self)
         self._agent_session = self._build_agent_session()
+        if self._agent_session is not None and self._shell is not None and self.chats:
+            self._shell.refresh(CHATS_SECTION_ID)
         if self._agent_session is not None and _served():
             project = self.project if isinstance(self.project, Project) else None
             watch_models(
@@ -2243,29 +2257,6 @@ class FlowDashApp(Viewer):
         """Build the :class:`SidebarContext` passed to *section*'s callbacks."""
         return SidebarContext(app=self, user=self._identity, section=section)
 
-    def _list_dashboard_items(self, ctx: SidebarContext) -> list[SidebarItem]:
-        """List accessible dashboards for ``ctx.user`` as :class:`SidebarItem` entries."""
-        dashboards = self.store.list_accessible(ctx.user, default_allow=self._default_allow())
-        return [
-            SidebarItem(
-                title=d.title,
-                url=f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
-                icon="dashboard",
-            )
-            for d in sorted(dashboards, key=lambda d: d.title.lower())
-        ]
-
-    def _build_dashboards_section(self) -> SidebarSection:
-        """Build the built-in Dashboards navigation section."""
-        return SidebarSection(
-            id="dashboards",
-            label="Browse",
-            icon="space_dashboard",
-            order=0,
-            items=self._list_dashboard_items,
-            path=lambda ctx: ctx.app._launcher_path(),
-        )
-
     @staticmethod
     def _validate_section_routes(
         sections: t.Iterable[SidebarSection],
@@ -2305,10 +2296,11 @@ class FlowDashApp(Viewer):
             seen_routes[section.route] = section.id
 
     def _normalize_sections(self, sections: t.Iterable[SidebarSection]) -> list[SidebarSection]:
-        """Keep the built-in Dashboards section, dedupe by id (last wins) and sort by ``order``."""
+        """Keep the built-in sections, dedupe by id (last wins) and sort by ``order``."""
         by_id: dict[str, SidebarSection] = {}
         if self._include_dashboards_section:
-            by_id[self._dashboards_section.id] = self._dashboards_section
+            by_id[DASHBOARDS_SECTION_ID] = dashboards_section()
+        if self._include_reports_section:
             by_id[REPORTS_SECTION_ID] = reports_section()
         if self.chats:
             by_id[CHATS_SECTION_ID] = chats_section()
@@ -2329,10 +2321,10 @@ class FlowDashApp(Viewer):
             self._shell.refresh()
 
     def _init_sections(self):
-        """Register the built-in Dashboards section alongside any user-supplied sections."""
+        """Register the built-in navigation sections alongside any user-supplied sections."""
         self._normalizing_sections = False
         self._include_dashboards_section = True
-        self._dashboards_section = self._build_dashboards_section()
+        self._include_reports_section = True
         self._set_sections(self.sections)
 
     def _on_sections_changed(self, event):
@@ -2363,8 +2355,10 @@ class FlowDashApp(Viewer):
         """
         if not isinstance(section, SidebarSection):
             raise TypeError(f"section must be a SidebarSection, got {type(section).__name__}.")
-        if section.id == "dashboards":
+        if section.id == DASHBOARDS_SECTION_ID:
             self._include_dashboards_section = True
+        if section.id == REPORTS_SECTION_ID:
+            self._include_reports_section = True
         self._set_sections([*self.sections, section])
         return section
 
@@ -2372,8 +2366,10 @@ class FlowDashApp(Viewer):
         """Remove the section with id *section_id*, returning it or ``None`` if absent."""
         removed = next((s for s in self.sections if s.id == section_id), None)
         if removed is not None:
-            if section_id == "dashboards":
+            if section_id == DASHBOARDS_SECTION_ID:
                 self._include_dashboards_section = False
+            if section_id == REPORTS_SECTION_ID:
+                self._include_reports_section = False
             self._set_sections([s for s in self.sections if s.id != section_id])
         return removed
 
@@ -2770,6 +2766,19 @@ class FlowDashApp(Viewer):
     def _is_chat(self, asset_id: str) -> bool:
         return self._kind_of(asset_id) == CHAT_KIND
 
+    def _dashboards_page(self, subpath: str = ""):
+        """Build the ``/dashboards`` page: Browse with only dashboards listed. Paths below it do not exist."""
+        if subpath.strip("/"):
+            return page_not_found(
+                f"/{DASHBOARDS_ROUTE}/{subpath.strip('/')}",
+                on_home=partial(self._request_navigation, "/"),
+            )
+        if self._dashboards_launcher is None:
+            self._dashboards_launcher = Launcher(app=self, kind=DASHBOARD_KIND, fixed_kind=True)
+        else:
+            self._dashboards_launcher.refresh()
+        return self._dashboards_launcher
+
     def _reports_page(self, subpath: str = ""):
         """Build the ``/reports`` page: Browse with only reports listed. Paths below it do not exist."""
         if subpath.strip("/"):
@@ -2830,7 +2839,7 @@ class FlowDashApp(Viewer):
             asset_id,
             similar_dashboards(asset_id, accessible),
             on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
-            on_all=partial(self._request_navigation, self._launcher_path()),
+            on_all=partial(self._navigate_url, f"/{DASHBOARDS_ROUTE}"),
         )
 
     def _route_state_view(self, pathname: str):
@@ -3888,6 +3897,8 @@ class FlowDashApp(Viewer):
             if self.chats:
                 self._shell.refresh(CHATS_SECTION_ID)
             self._shell.refresh(REPORTS_SECTION_ID)
+        if self._dashboards_launcher is not None:
+            self._dashboards_launcher.refresh()
         if self._chats_launcher is not None:
             self._chats_launcher.refresh()
         if self._reports_launcher is not None:
@@ -3899,8 +3910,8 @@ class FlowDashApp(Viewer):
             self._home_page.ask.refresh_chats()
 
     def _launcher_path(self) -> str:
-        """Return where the launcher is: ``/``, unless that shows the home dashboard."""
-        return LAUNCHER_ROUTE if self.home_dashboard or self.home == "explore" else "/"
+        """Return where Browse opens: ``/?view=browse``."""
+        return HOME_BROWSE_URL
 
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
@@ -4107,8 +4118,13 @@ class FlowDashApp(Viewer):
             )
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
             pn.state.location.param.update(pathname=pathname)
-        elif pathname in LAUNCHER_ALIASES:
-            warn_deprecated(f"The {pathname} route", LAUNCHER_ROUTE, category=FutureWarning)
+        elif pathname in LAUNCHER_ROUTES:
+            if pathname in LAUNCHER_ALIASES:
+                warn_deprecated(f"The {pathname} route", HOME_BROWSE_URL, category=FutureWarning)
+            pathname = "/"
+            search = home_view_search(pn.state.location.search, HOME_BROWSE)
+            pn.state.location.param.update(pathname=pathname, search=search)
+            self._sync_menu_active(pathname, search)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
@@ -4139,6 +4155,7 @@ class FlowDashApp(Viewer):
             if (
                 pathname == "/"
                 and self.home_dashboard
+                and home_view(search) != HOME_BROWSE
                 and await self._show_home_dashboard(generation)
             ):
                 return
@@ -4246,6 +4263,7 @@ class FlowDashApp(Viewer):
                 self._unsaved_dialog,
                 *self._page_dialogs,
                 self._overlay,
+                *([self._share_dialog] if isinstance(content, Launcher) else []),
             ]
             self._shown_page = (
                 section.id if matched_section is not None else None,
@@ -5440,15 +5458,21 @@ class FlowDashApp(Viewer):
         if path == "__new_dashboard__":
             self._open_create_dialog()
             return
+        if "?" in path:
+            self._navigate_url(path)
+            return
+        current_search = pn.state.location.search or ""
         if path == pn.state.location.pathname:
-            if "edit=true" in (pn.state.location.search or ""):
+            if "edit=true" in current_search:
                 # Back to view mode, asking about unsaved changes first like Done.
                 if self._has_unsaved_changes():
                     self._request_navigation(path)
                     return
                 pn.state.location.param.update(search="")
                 self._show_view_mode()
-            return
+                return
+            if not current_search:
+                return
         self._request_navigation(path)
 
     def _build_nav_menu(self):
@@ -5670,6 +5694,13 @@ class FlowDashApp(Viewer):
             configured_sections = cls.param.sections.default
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         section_list = [s for s in (configured_sections or ()) if isinstance(s, SidebarSection)]
+        if not any(s.id == DASHBOARDS_SECTION_ID for s in section_list):
+            section_list.append(dashboards_section())
+        if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
+            if not any(s.id == CHATS_SECTION_ID for s in section_list):
+                section_list.append(chats_section())
+        if not any(s.id == REPORTS_SECTION_ID for s in section_list):
+            section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
         def factory():
@@ -5685,10 +5716,6 @@ class FlowDashApp(Viewer):
             f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
-        if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
-            section_list.append(chats_section())
-        if not any(s.id == REPORTS_SECTION_ID for s in section_list):
-            section_list.append(reports_section())
         for section in section_list:
             if section.route:
                 prefix = f"/{section.route}"

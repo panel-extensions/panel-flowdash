@@ -559,10 +559,8 @@ class TestLauncher:
         theirs = _dashboard(app, "Theirs", owner="maya", items=["Analytics/chart"])
         _dashboard(app, "Empty one")
         launcher = app._build_launcher()
-        assert {item["meta"] for item in launcher._browser.items} == {
-            "Edited just now by you",
-            "Edited just now by maya",
-        }
+        # Who owns it has its own row; the meta line says what and when.
+        assert {item["meta"] for item in launcher._browser.items} == {"Edited just now"}
         item = _item(launcher, theirs.asset_id)
         assert (item["kind_label"], item["kind_icon"], item["initials"]) == (
             "Dashboard",
@@ -596,8 +594,8 @@ class TestLauncher:
     async def test_admin_menu(self, app):
         _dashboard(app, "Mine")
         menu = _menu(app._build_launcher())
+        # The card itself opens, so its menu has no Open.
         assert _labels(menu) == [
-            "Open",
             "Edit",
             "Rename",
             "Duplicate",
@@ -608,12 +606,11 @@ class TestLauncher:
             "Delete",
         ]
         assert [entry["label"] for entry in menu if entry and entry.get("color")] == ["Delete"]
-        assert menu[0] == {"label": "Open", "action": "Open", "icon": "visibility"}
 
     async def test_viewer_menu(self, app):
         _dashboard(app, "Theirs", owner="maya")
         menu = _menu(app._build_launcher())
-        assert _labels(menu) == ["Open", "Duplicate", "Download as file", "Download as YAML"]
+        assert _labels(menu) == ["Duplicate", "Download as file", "Download as YAML"]
         assert not [entry for entry in menu if entry.get("color")]
 
     async def test_nav_menus_have_no_dividers(self, app):
@@ -627,7 +624,6 @@ class TestLauncher:
         _dashboard(app, "Theirs", owner="maya")
         app._can_edit_dashboard = lambda dashboard: True
         assert _labels(_menu(app._build_launcher())) == [
-            "Open",
             "Edit",
             "Duplicate",
             "Download as file",
@@ -638,9 +634,16 @@ class TestLauncher:
         model = _dashboard(app, "Mine")
         app._load_page_layout = lambda: None
         launcher = app._build_launcher()
-        _pick(launcher, model.asset_id, "Open")
+        launcher._browser._handle_msg({"type": "open", "id": model.asset_id})
         assert location.pathname == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert location.search == ""
+
+    async def test_opening_an_asset_not_listed_does_nothing(self, app, location):
+        app._load_page_layout = lambda: None
+        launcher = app._build_launcher()
+        location.pathname = "/browse"
+        launcher._browser._handle_msg({"type": "open", "id": "missing"})
+        assert location.pathname == "/browse"
 
     async def test_menu_open_navigates(self, app, location):
         model = _dashboard(app, "Mine")
@@ -681,6 +684,12 @@ class TestLauncher:
         assert "Overview" in html
         assert "Chart" not in html
 
+    async def test_pages_section_appears_only_on_browse_not_reports_or_chats(self, app):
+        _dashboard(app, "Mine")
+        assert _section(app._build_launcher(), "flowdash-launcher-pages") is not None
+        assert _section(app._reports_page(), "flowdash-launcher-pages") is None
+        assert _section(app._chats_page(), "flowdash-launcher-pages") is None
+
     async def test_components_are_not_on_browse(self, app):
         _dashboard(app, "One", items=["Analytics/chart"])
         launcher = app._build_launcher()
@@ -690,38 +699,26 @@ class TestLauncher:
 class TestEmptyState:
     async def test_first_run(self, app):
         launcher = app._build_launcher()
-        empty = _section(launcher, "flowdash-launcher-empty")
-        assert empty[0].object == "Nothing here yet"
-        steps = empty[2]
-        assert [step[1].label for step in steps] == ["New dashboard", "New report"]
-        assert steps[0][1].variant == "contained"
+        browser = launcher._browser
+        # The page says so in one line; New stays in the header, so there are no buttons.
+        assert browser.items == []
+        assert browser.empty == {
+            "icon": "space_dashboard",
+            "title": "No assets yet",
+            "text": "Dashboards and reports you and your team make show up here.",
+        }
+        assert _section(launcher, "flowdash-launcher-empty") is None
         assert _section(launcher, "flowdash-launcher-components") is None
         assert _section(launcher, "flowdash-launcher-pages") is not None
-        # The toolbar stays, so New is in the same place before and after.
-        assert launcher._layout[0] is launcher._browser
-        assert launcher._browser.show_cards is False
+        assert launcher._layout[0] is browser
+        assert _labels(browser.new_items)[:2] == ["Dashboard", "Report"]
 
-    async def test_first_run_offers_ask_with_the_ask_home(self, app, location):
+    async def test_first_run_names_chats_with_the_ask_home(self, app):
         app.home = "explore"
-        app._load_page_layout = lambda: None
         launcher = app._build_launcher()
-        steps = _section(launcher, "flowdash-launcher-empty")[2]
-        assert [step[1].label for step in steps] == ["Go to Ask", "New dashboard", "New report"]
-        went = []
-        app._request_navigation = went.append
-        steps[0][1].clicks += 1
-        assert went == ["/"]
-
-    async def test_first_run_lists_the_templates(self, app):
-        launcher = app._build_launcher()
-        empty = _section(launcher, "flowdash-launcher-empty")
-        assert empty[3].object == "Or start from a template"
-        cards = list(empty[4])
-        assert cards and all("flowdash-template-card" in c.css_classes for c in cards)
-        cards[0][0].clicks += 1
-        assert app._dialog.open is True
-        assert app._template_picker.visible is True
-        assert app._template_picker.template is not None
+        assert launcher._browser.empty["text"] == (
+            "Dashboards, reports and chats you and your team make show up here."
+        )
 
     async def test_new_dashboard_opens_create_dialog(self, app):
         launcher = app._build_launcher()
@@ -754,13 +751,20 @@ class TestEmptyState:
         _new(launcher, "Import a file")
         assert launcher._import_dialog.open is True
 
+    async def test_browse_names_itself_and_offers_every_kind(self, app):
+        _dashboard(app, "Mine")
+        launcher = app._build_launcher()
+        browser = launcher._browser
+        assert (browser.title, browser.new_label, browser.new_primary) == ("Browse", "New", "")
+        assert browser.show_kinds
+        assert browser.columns == ["kind", "owner", "edited", "sharing"]
+        assert launcher._layout.styles["max-width"].startswith("calc(var(--fd-width-wide")
+
     async def test_first_dashboard_replaces_empty_state(self, app):
         launcher = app._build_launcher()
         _dashboard(app, "First")
         app._refresh_sidebar_dashboards()
         assert _card_titles(launcher) == ["First"]
-        assert launcher._browser.show_cards is True
-        assert not [o for o in launcher._layout if "flowdash-launcher-empty" in o.css_classes]
 
 
 class TestDuplicate:

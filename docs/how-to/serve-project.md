@@ -22,17 +22,21 @@ This:
 
 The homepage (`/`) shows Browse, the launcher, unless the project sets a
 [home dashboard](#homepage-dashboard) or [Ask on the homepage](#ask-on-the-homepage),
-in which case Browse moves to `/browse`. Browse lists every asset the person
+in which case Browse opens at `/?view=browse` (and `/browse` redirects there).
+Browse lists every asset the person
 may open, dashboards, [reports](persist-dashboards.md#reports) and, with
-[chats](#sidebar-sections) on, their chats, as cards with a thumbnail of the
-tile layout, when it was last edited and by whom, and how it is shared. It
-has a kind filter showing how many there are of each, an owner filter
-(Anyone, Me, Shared with me), a search, sorting by last edit or name, a grid
-or list view and **New**: a blank dashboard, a blank report, a dashboard from
-a template, or an imported file. Each card's menu offers only what your
-access allows: open, edit, rename, duplicate, share, download or delete.
-Below the assets are the project's code pages. An empty project shows its
-first steps and the templates.
+[chats](#sidebar-sections) on, their chats. Its header names the page, counts
+the assets and holds **New**: a blank dashboard, a blank report, a chat, a
+dashboard from a template, or an imported file. Under it, the toolbar has a
+search, kind chips showing how many there are of each, an owner filter
+(Anyone, Me, Shared with me) when the list holds both your assets and
+others', sorting by last edit or name, and a grid or list view. Cards show a
+thumbnail of the asset, its kind, when it was last edited and, when owners
+or sharing differ between cards, who owns it and how it is shared. A card
+opens on click; its ⋮ menu offers only what your access allows: edit,
+rename, duplicate, share, download or delete. Below the assets are the
+project's code pages. An empty project says so in one line, with New where
+it always is.
 
 ![The FlowDash launcher with its dashboard cards](../assets/images/launcher.png)
 
@@ -125,9 +129,9 @@ and an error is logged asking you to configure the dashboard by id, so that
 nobody can replace the homepage by creating a dashboard with the same title.
 Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
-launcher grid. With a home dashboard, Browse moves to `/browse`, which the
-Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
-0.2.0, so older links keep working meanwhile.
+launcher grid. With a home dashboard, Browse opens at `/?view=browse`, which the
+breadcrumb and command palette open, and `/browse` redirects there so older
+links keep working. `/dashboards` opens the Dashboards asset page.
 
 ---
 
@@ -136,9 +140,12 @@ Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
 `FlowDashApp(home="explore")` (or `home = "explore"` in `__init__.py`) makes the
 homepage a place to ask about the project's data. Home shows a composer
 holding the data as chips and the Explore view's model picker, suggested
-questions as cards, the person's recent chats and a "Your data" card. Browse,
-the launcher, is its own rail destination at `/browse`, so Home and Browse are
-never the same page. `home="explore"` turns on [chats](#sidebar-sections).
+questions as cards, the person's recent chats and a "Your data" card. An
+**Ask | Browse** switch at the top of Home shows Browse, every asset with the
+kind chips, in place of Ask; the choice is in the URL (`/?view=browse`), so a
+reload or a shared link keeps it, and `/browse` redirects there. Without a
+model Home shows Browse with no switch.
+`home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
 at `/asset/<id>`, where the question is asked. Hooks fill the page; without
@@ -551,10 +558,11 @@ package="catalogue")`.
 ## Navigation
 
 By default (`nav_variant="rail"`) the app shows a navigation rail on the left
-with **Home**, **Browse** (the launcher), **Reports**, **Components**, **Pages**
+with **Home**, **Dashboards**, **Reports**, **Components**, **Pages**
 (a menu of the code pages the user may open), **Admin** for project admins and
 **Help**, the item for the current route highlighted; [sidebar
-sections](#sidebar-sections) add more. Collapse the rail with its button,
+sections](#sidebar-sections) add more (and **Chats** sits between Dashboards
+and Reports when on). Collapse the rail with its button,
 <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd> on macOS) or
 *Collapse navigation* in the command palette; FlowDash remembers the choice for
 the person's next visit. On screens narrower than 600 px the rail moves into
@@ -684,7 +692,7 @@ mode needs. <kbd>F</kbd> then switches to real full screen, and
 
 When `nav_variant="rail"` (the default), the navigation rail and narrow-screen
 drawer render registered `SidebarSection` entries in ascending `order`,
-starting with the built-in Browse section (`id="dashboards"`, `order=0`).
+alongside the built-in Dashboards and Reports sections (and Chats when on).
 Sidebar sections do not appear in the legacy `left`, `right`, or `menubar`
 variants. Pass additional sections via `FlowDashApp(sections=[...])`, define
 `sections = [...]` in the project's `__init__.py`, or call `app.add_section(...)`
@@ -788,19 +796,26 @@ The row whose `url` is its segment's own is marked as the current one, and
 rows with a `group` are listed under that heading. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
-`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Browse. Clicking it opens `/chats`: Browse with only the
-signed-in person's chats, each card showing its latest question, a glimpse of
-its latest answer, the data it is scoped to, how many answers it keeps and
-when it last changed, with Rename and Delete in its menu. A chat opens at
+A built-in Dashboards section (`id="dashboards"`, `order=0`) appears in the rail
+right after Home. Clicking it opens `/dashboards`, the same page as Browse with
+only dashboards listed and no kind chips, where **New dashboard** makes a blank
+dashboard and its arrow offers **From a template** (when templates are enabled)
+and **Import a file**. A dashboard opens at `/asset/<id>`.
+
+`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`, `order=1`)
+in the rail after Dashboards. Clicking it opens `/chats`: the same page as Browse
+with only the signed-in person's chats and no kind chips or owner filter,
+each card showing its latest question, a glimpse of its latest answer, the
+data it is scoped to, how many answers it keeps and when it last changed,
+with Rename and Delete in its menu. **New chat** goes to Home to ask. A chat opens at
 `/asset/<id>` on the Explore view. Chats are private to their owner and never
 shared, see [Chats](persist-dashboards.md#chats). The section is off by
 default, so plain FlowDash shows no Chats entry.
 
-A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
-in the rail. Clicking it opens `/reports`, Browse with only the
-[reports](persist-dashboards.md#reports) the person may open, where New makes
-one. A report opens at `/asset/<id>` on the report editor.
+A built-in Reports section (`id="reports"`, `order=2`) appears in the rail by
+default after Dashboards and Chats. Clicking it opens `/reports`, the same page with only the
+[reports](persist-dashboards.md#reports) the person may open, where
+**New report** makes one and its arrow imports one from a file. A report opens at `/asset/<id>` on the report editor.
 
 ---
 
@@ -845,7 +860,7 @@ in the contextbar is there when the user wants it rather than taking space on
 every page. Set `app.contextbar_open` in the hook only to open it deliberately.
 
 The `route` argument distinguishes the built-in routes (`/` for the homepage,
-`/browse` for the launcher when the homepage is something else, `/components` for the component gallery,
+including `/?view=browse`, `/components` for the component gallery,
 `/asset/<id>` for a saved dashboard, report or chat) from page routes
 (`/<Section>/<name>`). Use `content` when the sidebar needs to reach into
 the rendered view itself.

@@ -19,7 +19,7 @@ from panel_flowdash import (
     SidebarSection,
 )
 from panel_flowdash.ai import UsageLedger
-from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
+from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
@@ -507,17 +507,17 @@ class TestAppShell:
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
         assert list(items) == ["home", "dashboards", "reports", "components", "pages", "help"]
+        assert items["dashboards"]["label"] == "Dashboards"
+        assert items["dashboards"]["path"] == "/dashboards"
         assert items["components"]["path"] == COMPONENTS_ROUTE
         assert [i["label"] for i in items["pages"]["items"]] == ["Overview"]
         assert items["help"]["href"] == DOCS_URL
 
-    async def test_dashboards_open_the_launcher_route_with_a_home_dashboard(self, app):
-        items = {item["key"]: item for item in app._shell.rail_items()}
-        assert items["dashboards"]["path"] == "/"
+    async def test_home_stays_at_root_with_a_home_dashboard(self, app):
         _open(app)
         app.home_dashboard = "Plant"
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert items["dashboards"]["path"] == LAUNCHER_ROUTE
+        assert items["dashboards"]["path"] == "/dashboards"
         assert items["home"]["path"] == "/"
 
     async def test_refresh_keeps_the_rail_items(self, app):
@@ -546,11 +546,14 @@ class TestAppShell:
         assert [i["label"] for i in _rail_item(app, "reports")["menu"]] == ["Q1", "Q2"]
 
     async def test_refresh_updates_the_rail_when_its_destinations_change(self, app):
-        assert _rail_item(app, "dashboards")["path"] == "/"
-        _open(app)
-        app.home_dashboard = "Plant"
+        target = ["/one"]
+        app.add_section(
+            SidebarSection(id="custom", label="Custom", icon="star", path=lambda _ctx: target[0])
+        )
+        assert _rail_item(app, "custom")["path"] == "/one"
+        target[0] = "/two"
         app._shell.refresh()
-        assert _rail_item(app, "dashboards")["path"] == LAUNCHER_ROUTE
+        assert _rail_item(app, "custom")["path"] == "/two"
 
     async def test_rail_pages_open_a_menu(self, app):
         pages = _rail_item(app, "pages")
@@ -617,7 +620,12 @@ class TestAppShell:
 
     @pytest.mark.parametrize(
         ("path", "active"),
-        [("/", "home"), (COMPONENTS_ROUTE, "components"), ("/Analytics/page", "pages")],
+        [
+            ("/", "home"),
+            ("/dashboards", "dashboards"),
+            (COMPONENTS_ROUTE, "components"),
+            ("/Analytics/page", "pages"),
+        ],
     )
     async def test_active_rail_item(self, app, path, active):
         app._shell.sync(path)
@@ -673,8 +681,9 @@ class TestAppShell:
         shell = app._shell
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell.crumbs() == [Crumb("Plant")]
-        shell.sync(LAUNCHER_ROUTE)
-        assert shell._active() == "dashboards"
+        app._current_dashboard = None
+        shell.sync("/", "?view=browse")
+        assert shell._active() == "home"
         assert shell.crumbs() == [Crumb("Browse")]
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
@@ -687,6 +696,8 @@ class TestAppShell:
         [
             # Home is the root, so it has no trail.
             ("/", []),
+            ("/dashboards", [Crumb("Dashboards")]),
+            ("/dashboards/missing", [Crumb("Dashboards", "/dashboards"), Crumb("Page not found")]),
             (COMPONENTS_ROUTE, [Crumb("Components")]),
             ("/Analytics/page", [Crumb("Pages"), Crumb("Overview")]),
             ("/nowhere", [Crumb("Page not found")]),
@@ -924,25 +935,19 @@ class TestAppModes:
 
 
 class TestSidebarSections:
-    async def test_default_sections_is_only_dashboards_with_same_items(self, app):
+    async def test_default_sections_has_dashboards_and_reports(self, app):
         assert [section.id for section in app.sections] == ["dashboards", "reports"]
-        dashboards = app.sections[0]
-        assert dashboards.label == "Browse"
-        assert dashboards.icon == "space_dashboard"
-        assert dashboards.order == 0
-
-        plant = _open(app, "Plant")
-        depot = _open(app, "Depot")
-        ctx = app._sidebar_context(dashboards)
-        items = dashboards.items(ctx)
-        assert items == [
-            SidebarItem(
-                title="Depot", url=f"{ASSET_ROUTE_PREFIX}{depot.asset_id}", icon="dashboard"
-            ),
-            SidebarItem(
-                title="Plant", url=f"{ASSET_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
-            ),
-        ]
+        dashboards, reports = app.sections
+        assert (dashboards.label, dashboards.icon, dashboards.route) == (
+            "Dashboards",
+            "space_dashboard",
+            "dashboards",
+        )
+        assert (reports.label, reports.icon, reports.route) == (
+            "Reports",
+            "description",
+            "reports",
+        )
 
     async def test_registering_second_section_orders_and_lists_items_per_user(self, tmp_path):
         _create_project(tmp_path)
@@ -1031,7 +1036,7 @@ class TestSidebarSections:
             pn.state._location = previous
             sys.path.remove(str(tmp_path))
 
-    async def test_assigning_sections_normalizes_dedupes_and_keeps_dashboards(self, app):
+    async def test_assigning_sections_normalizes_dedupes_and_keeps_builtins(self, app):
         first = SidebarSection(id="reports", label="Old Reports", icon="assessment", order=20)
         second = SidebarSection(id="reports", label="Reports", icon="assessment", order=10)
         data = SidebarSection(id="data", label="Data", icon="storage", order=30, path="/data")
@@ -1061,7 +1066,7 @@ class TestSidebarSections:
             app.sections = [clashing]
         assert list(app.sections) == before_sections
         assert [i["key"] for i in app._shell.rail_items()] == before_rail_keys
-        assert "dashboards" in _rail_keys(app)
+        assert "reports" in _rail_keys(app)
 
     async def test_visible_predicate_receives_context_and_hides_section(self, app):
         seen: list[SidebarContext] = []
