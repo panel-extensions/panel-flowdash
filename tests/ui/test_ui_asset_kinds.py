@@ -6,6 +6,11 @@ from urllib.parse import urlparse
 
 import pytest
 from panel.tests.util import wait_until
+
+pytest.importorskip("playwright")
+pytest.importorskip("pydantic_ai")
+
+from playwright.sync_api import expect
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
@@ -19,9 +24,6 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
 
 from .util import serve_component, wait_for_page
-
-pytest.importorskip("playwright")
-expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
