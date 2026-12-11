@@ -7,17 +7,19 @@ import logging
 import typing as t
 
 import panel as pn
+import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
 from panel_flowdash.ui.palette import editor_presets
-from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
 
 logger = logging.getLogger(__name__)
+
+RAIL_TOGGLE = "rail_open" in pmui.Page.param
 
 PLACEHOLDER = "Search dashboards, components and actions"
 
@@ -43,81 +45,264 @@ SHORTCUTS = [
 # The page's own shortcut showing or hiding the navigation rail, listed when the page has one.
 RAIL_SHORTCUT = {"group": "Viewing", "label": "Collapse or show navigation", "keys": ["Mod", "\\"]}
 
+# Shortcuts pmui.CommandPalette binds globally, keyed by their label in SHORTCUTS.
+# Edit-only shortcuts get their id only while editing, so Mod+S/Z keep browser defaults otherwise.
+_VIEW_SHORTCUT_IDS = {
+    "Refresh": "refresh",
+    "Edit mode": "edit",
+}
+_EDIT_SHORTCUT_IDS = {
+    "Save": "save",
+    "Undo": "undo",
+    "Redo": "redo",
+    "Dataflow and Layout side by side": "split",
+}
+
 # Shortcuts the browser sends, each running the action of the same name.
 _SHORTCUT_ACTIONS = frozenset({"refresh", "edit", "view", "save", "split", "undo", "redo"})
 
+# Responsive sizing for the non-compact trigger pill in the top bar's fd-bar container.
+_TRIGGER_SX = {
+    "&:not(.MuiIconButton-root)": {
+        "width": "min(480px, 36vw)",
+        "minWidth": 0,
+        "@container fd-bar (max-width: 899.95px)": {"width": "240px"},
+        "@container fd-bar (max-width: 599.95px)": {
+            "width": "40px",
+            "px": 0,
+            "justifyContent": "center",
+            "bgcolor": "transparent",
+            "& .MuiTypography-root, & kbd": {"display": "none"},
+        },
+    },
+}
 
-class CommandPalette(JSComponent):
-    """A search field that opens a command palette, and the app's keyboard shortcuts.
+_FULLSCREEN_LABELS = ("Full screen", "Exit full screen")
 
-    The field and the dialog are rendered in the browser, which also matches
-    and ranks the results. When the palette opens it asks *on_open* for
-    :attr:`items`, so the server sends the list once per opening, and a
-    chosen item comes back as its ``id`` through *on_command*.
 
-    Shortcuts are registered on the document and ignored while typing in a
-    text field: Ctrl/Cmd+K opens the palette, ``?`` lists the shortcuts, and
-    R (refresh), E (edit), Esc (back to view, outside dialogs), S (split view,
-    in edit mode), Ctrl/Cmd+S (save, in edit mode) and Ctrl/Cmd+Z and
-    Ctrl/Cmd+Shift+Z or Ctrl+Y (undo and redo, in edit mode) are sent to
-    *on_command* as ``shortcut:<name>``. F and the ``action:fullscreen`` item toggle the
-    dashboard's full screen in the browser, which only grants it during the
-    key press or click.
+class EditorShortcuts(JSComponent):
+    """FlowDash-specific browser hooks alongside ``pmui.CommandPalette``.
+
+    Handles:
+    - ``F`` in view mode and choosing Full screen in the palette, dispatching
+      ``pmui:fullscreen-toggle`` synchronously inside the user gesture so the
+      browser grants native full screen.
+    - ``Escape`` in edit mode, capturing ReactFlow canvas selection before the
+      canvas clears it and blurring focus inside ``.fd-code-panel`` first.
     """
 
-    items = param.List(
-        default=[],
-        doc="""
-        Palette entries, each a dict with ``id``, ``group``, ``title`` and
-        optionally ``subtitle``, ``icon``, ``keywords``, ``keys`` (shortcut
-        chips) and ``hint`` (text on the right).""",
-    )
+    editing = param.Boolean(default=False)
+    palette_open = param.Boolean(default=False)
+    items_loaded = param.Boolean(default=False)
 
-    compact = param.Boolean(
-        default=False,
-        doc="""
-        Whether the search field is an icon button, leaving the top bar to
-        a dashboard's actions.""",
-    )
+    _esm = """
+    const KEY_ROLES = new Set([
+      "combobox", "listbox", "option", "menu", "menuitem", "textbox", "spinbutton", "slider",
+    ])
+    const FULLSCREEN_LABELS = new Set(["Full screen", "Exit full screen"])
 
-    placeholder = param.String(default=PLACEHOLDER, doc="Text in the search field.")
+    function typing(target) {
+      const tag = target?.tagName
+      return (
+        tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || !!target?.isContentEditable ||
+        KEY_ROLES.has(target?.getAttribute?.("role"))
+      )
+    }
 
-    ask_label = param.String(
-        default=None,
-        allow_None=True,
-        doc="""
-        When set, a query is also offered as a question for an assistant, in
-        an item titled with this label and the query. It comes first when the
-        query reads like a sentence or matches nothing, and runs as
-        ``ask:<query>``.""",
-    )
+    function inDialog(path) {
+      return path.some((node) => node instanceof Element && (
+        node.getAttribute("role") === "dialog" || node.getAttribute("aria-modal") === "true"
+      ))
+    }
 
-    shortcuts = param.List(default=SHORTCUTS, doc="Shortcuts listed beside the results.")
+    function inCodePanel(path) {
+      return path.some((node) => node instanceof Element && node.classList.contains("fd-code-panel"))
+    }
 
-    _esm = "command_palette.js"
+    function findDeep(selector, root = document) {
+      const hit = root.querySelector(selector)
+      if (hit) { return hit }
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot) {
+          const inner = findDeep(selector, el.shadowRoot)
+          if (inner) { return inner }
+        }
+      }
+      return null
+    }
 
-    def __init__(
-        self,
-        on_open: t.Callable[[], list[dict]] | None = None,
-        on_command: t.Callable[[str], None] | None = None,
-        **params,
-    ):
-        super().__init__(**params)
-        self.on_open = on_open
-        self.on_command = on_command
+    function canvasSelection(root = document) {
+      for (const el of root.querySelectorAll(".react-flow__node.selected, .react-flow__edge.selected")) {
+        if (el.getClientRects().length) {
+          return true
+        }
+      }
+      for (const el of root.querySelectorAll("*")) {
+        if (el.shadowRoot && canvasSelection(el.shadowRoot)) {
+          return true
+        }
+      }
+      return false
+    }
 
-    def _handle_msg(self, msg):
-        if not isinstance(msg, dict):
-            return
-        kind = msg.get("type")
-        if kind == "open" and self.on_open is not None:
-            items = self.on_open()
-            if items != self.items:
-                self.items = items
-        elif kind in ("run", "shortcut") and self.on_command is not None:
-            command = msg.get("id") if kind == "run" else f"shortcut:{msg.get('name')}"
-            if isinstance(command, str):
-                self.on_command(command)
+    function isFullscreenLabel(el) {
+      const label = el?.querySelector?.(".MuiTypography-body2")?.textContent?.trim()
+      return FULLSCREEN_LABELS.has(label)
+    }
+
+    export function render({model}) {
+      let selectedAtEscape = false
+      let clearedInert = []
+      let pendingEnter = false
+
+      const cancelPending = () => {
+        pendingEnter = false
+      }
+
+      const runPending = (tries = 10) => {
+        if (!pendingEnter) { return }
+        const dlg = findDeep(".pmui-command-palette-dialog")
+        const chosen = dlg?.querySelector('.pmui-command-palette-item[aria-selected="true"]')
+        if (chosen) {
+          pendingEnter = false
+          chosen.click()
+        } else if (model.palette_open && tries > 0) {
+          requestAnimationFrame(() => runPending(tries - 1))
+        }
+      }
+
+      const onItemsLoaded = () => {
+        if (model.items_loaded && pendingEnter) {
+          // Wait a tick for React to re-render the new items and highlight the top match.
+          requestAnimationFrame(() => requestAnimationFrame(() => runPending()))
+        }
+      }
+
+      const restoreInert = () => {
+        const inFullscreen = Boolean(findDeep("[data-pmui-fullscreen]"))
+        if (inFullscreen) {
+          for (const node of clearedInert) {
+            node.inert = true
+          }
+        }
+        clearedInert = []
+      }
+
+      // While a dashboard is in full screen, Fullscreen marks the page header
+      // inert, which makes the palette's portaled dialog inside the header
+      // unfocusable. Release inert on its ancestors while the dialog is open.
+      const releaseInertForDialog = (tries = 20) => {
+        const dlg = findDeep(".pmui-command-palette-dialog")
+        if (!dlg) {
+          if (model.palette_open && tries > 0) {
+            requestAnimationFrame(() => releaseInertForDialog(tries - 1))
+          }
+          return
+        }
+        for (let node = dlg; node && node !== document.body; node = node.parentNode ?? node.host) {
+          if (node instanceof HTMLElement && node.inert) {
+            node.inert = false
+            clearedInert.push(node)
+          }
+        }
+        if (clearedInert.length) {
+          dlg.querySelector('input[role="combobox"]')?.focus()
+        }
+      }
+
+      const onPaletteOpen = () => {
+        if (model.palette_open) {
+          releaseInertForDialog()
+        } else {
+          cancelPending()
+          restoreInert()
+        }
+      }
+
+      const onCaptureKey = (event) => {
+        if (event.key === "Escape") {
+          selectedAtEscape = model.editing && canvasSelection()
+          cancelPending()
+          return
+        }
+        if (event.key === "Enter") {
+          const path = event.composedPath()
+          const dlg = path.find((n) => n instanceof Element && n.classList.contains("pmui-command-palette-dialog"))
+          if (dlg) {
+            if (!model.items_loaded) {
+              // Pressed Enter before on_open returned items; wait for them instead of
+              // running a premature fallback (or doing nothing).
+              const input = dlg.querySelector('input[role="combobox"]')
+              if (input?.value) {
+                event.preventDefault()
+                event.stopPropagation()
+                pendingEnter = true
+                input.addEventListener("input", cancelPending, {once: true})
+              }
+              return
+            }
+            const active = dlg.querySelector('.pmui-command-palette-item[aria-selected="true"]')
+            if (isFullscreenLabel(active)) {
+              document.dispatchEvent(new CustomEvent("pmui:fullscreen-toggle", {cancelable: true}))
+            }
+          }
+        }
+      }
+
+      const onCaptureClick = (event) => {
+        const path = event.composedPath()
+        const item = path.find((n) => n instanceof Element && n.classList.contains("pmui-command-palette-item"))
+        if (isFullscreenLabel(item)) {
+          document.dispatchEvent(new CustomEvent("pmui:fullscreen-toggle", {cancelable: true}))
+        }
+      }
+
+      const onDocumentKey = (event) => {
+        if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+          return
+        }
+        const path = event.composedPath()
+        if (typing(path[0]) || inDialog(path)) {
+          return
+        }
+        const key = (event.key || "").toLowerCase()
+        if (key === "f" && !event.shiftKey && !model.editing) {
+          document.dispatchEvent(new CustomEvent("pmui:fullscreen-toggle", {cancelable: true}))
+        } else if (event.key === "Escape" && !event.shiftKey && model.editing) {
+          if (inCodePanel(path)) {
+            path[0].blur?.()
+          } else {
+            model.send_msg({type: "shortcut", name: selectedAtEscape ? "deselect" : "escape"})
+          }
+        }
+      }
+
+      model.on("palette_open", onPaletteOpen)
+      model.on("items_loaded", onItemsLoaded)
+      window.addEventListener("keydown", onCaptureKey, true)
+      window.addEventListener("click", onCaptureClick, true)
+      document.addEventListener("keydown", onDocumentKey)
+      model.on("remove", () => {
+        cancelPending()
+        restoreInert()
+        model.off("palette_open", onPaletteOpen)
+        model.off("items_loaded", onItemsLoaded)
+        window.removeEventListener("keydown", onCaptureKey, true)
+        window.removeEventListener("click", onCaptureClick, true)
+        document.removeEventListener("keydown", onDocumentKey)
+      })
+    }
+    """
+
+    def __init__(self, on_shortcut: t.Callable[[str], None] | None = None, **params):
+        super().__init__(width=0, height=0, margin=0, styles={"display": "none"}, **params)
+        self._on_shortcut = on_shortcut
+
+    def _handle_msg(self, msg: t.Any) -> None:
+        if isinstance(msg, dict) and msg.get("type") == "shortcut" and self._on_shortcut:
+            name = msg.get("name")
+            if isinstance(name, str):
+                self._on_shortcut(f"shortcut:{name}")
 
 
 class CommandPaletteController:
@@ -130,12 +315,27 @@ class CommandPaletteController:
     def __init__(self, app: FlowDashApp):
         self._app = app
         self._ask: t.Callable[[str], None] | None = None
-        self.palette = CommandPalette(
+        self.palette = pmui.CommandPalette(
+            placeholder=PLACEHOLDER,
+            empty_text="No results",
+            query_icon="auto_awesome",
+            max_results_per_group=20,
             on_open=self.items,
-            on_command=self.run,
+            on_click=self._on_click,
+            on_query=self._on_query,
+            on_shortcut=self._on_shortcut,
             margin=(0, 8),
             align="center",
+            sx=_TRIGGER_SX,
         )
+        self.shortcuts_bridge = EditorShortcuts(on_shortcut=self.run)
+        self.palette.param.watch(
+            lambda event: setattr(self.shortcuts_bridge, "palette_open", bool(event.new)), "open"
+        )
+        self.palette.param.watch(
+            lambda event: setattr(self.shortcuts_bridge, "items_loaded", bool(event.new)), "items"
+        )
+        self._sync_shortcuts()
 
     @classmethod
     def install(cls, app: FlowDashApp) -> CommandPaletteController | None:
@@ -144,18 +344,46 @@ class CommandPaletteController:
         if shell is None:
             return None
         controller = cls(app)
-        if RAIL_TOGGLE:
-            controller._sync_shortcuts()
-            shell._viewport.param.watch(controller._sync_shortcuts, "narrow")
+        app._editor.param.watch(controller._sync_shortcuts, ["editable", "read_only", "dashboard"])
         shell.search_slot[:] = [controller.palette]
         return controller
 
     def _sync_shortcuts(self, *_):
-        """List the rail's shortcut after the palette's own while the rail can be hidden."""
-        shortcuts = list(SHORTCUTS)
+        """Sync the palette's shortcuts list and active edit-mode bindings."""
+        editing = self._editing()
+        self.shortcuts_bridge.editing = editing
+        shortcuts = []
+        for entry in SHORTCUTS:
+            label = entry["label"]
+            if label in _VIEW_SHORTCUT_IDS:
+                shortcuts.append({**entry, "id": _VIEW_SHORTCUT_IDS[label]})
+            elif editing and label in _EDIT_SHORTCUT_IDS:
+                keys: t.Any = (
+                    [["Mod", "Shift", "Z"], ["Ctrl", "Y"]] if label == "Redo" else entry["keys"]
+                )
+                shortcuts.append({**entry, "id": _EDIT_SHORTCUT_IDS[label], "keys": keys})
+            else:
+                shortcuts.append(entry)
         if self._has_rail_toggle():
             shortcuts.insert(SHORTCUTS.index(PALETTE_SHORTCUT) + 1, RAIL_SHORTCUT)
         self.palette.shortcuts = shortcuts
+
+    def _on_click(self, item: t.Any) -> None:
+        command = item.get("id") if isinstance(item, dict) else None
+        if isinstance(command, str):
+            # Full screen is toggled synchronously inside the browser gesture by
+            # _EditorShortcuts so the browser grants native full screen.
+            if command == "action:fullscreen":
+                return
+            self.run(command)
+
+    def _on_query(self, query: str) -> None:
+        self.run(f"ask:{query}")
+
+    def _on_shortcut(self, entry: t.Any) -> None:
+        name = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            self.run(f"shortcut:{name}")
 
     @property
     def ask(self) -> t.Callable[[str], None] | None:
@@ -165,7 +393,7 @@ class CommandPaletteController:
     @ask.setter
     def ask(self, ask: t.Callable[[str], None] | None):
         self._ask = ask
-        self.palette.ask_label = "Ask the assistant" if ask is not None else None
+        self.palette.query_label = "Ask the assistant" if ask is not None else None
 
     # ------------------------------------------------------------------
     # State
@@ -200,7 +428,7 @@ class CommandPaletteController:
         choice remembered for wide screens.
         """
         shell = self._app._shell
-        return RAIL_TOGGLE and shell is not None and not shell._viewport.narrow
+        return RAIL_TOGGLE and shell is not None and not shell.narrow
 
     def _can_edit(self) -> bool:
         dashboard = self._dashboard()
@@ -231,17 +459,17 @@ class CommandPaletteController:
         dashboards = app.store.list_accessible(app._identity, default_allow=app._default_allow())
         for model in dashboards:
             if current is not None and model.asset_id == current.asset_id:
-                subtitle = "Current dashboard"
+                description = "Current dashboard"
             elif model.owner in user_names:
-                subtitle = "Owned by you"
+                description = "Owned by you"
             else:
-                subtitle = f"Shared by {model.owner}"
+                description = f"Shared by {model.owner}"
             items.append(
                 {
                     "id": f"dashboard:{model.asset_id}",
                     "group": "Dashboards",
-                    "title": model.title,
-                    "subtitle": subtitle,
+                    "label": model.title,
+                    "description": description,
                     "icon": "space_dashboard",
                 }
             )
@@ -257,17 +485,17 @@ class CommandPaletteController:
                 continue
             meta = entry.metadata
             if adding and component_id in placed:
-                subtitle = "Already on this dashboard"
+                description = "Already on this dashboard"
             elif adding:
-                subtitle = "Add to this dashboard"
+                description = "Add to this dashboard"
             else:
-                subtitle = meta.description or "Open in the component library"
+                description = meta.description or "Open in the component library"
             items.append(
                 {
                     "id": f"component:{component_id}",
                     "group": "Components",
-                    "title": entry.title,
-                    "subtitle": subtitle,
+                    "label": entry.title,
+                    "description": description,
                     "icon": meta.icon or "widgets",
                     "hint": "Add" if adding else "View",
                     "keywords": " ".join([entry.section, *meta.tags, meta.description or ""]),
@@ -276,13 +504,13 @@ class CommandPaletteController:
             if not adding or component_id in placed:
                 continue
             for preset in editor_presets(editor, entry):
-                description = preset.get("description") or ""
+                desc = preset.get("description") or ""
                 items.append(
                     {
                         "id": f"preset:{preset['key']}:{component_id}",
                         "group": "Components",
-                        "title": preset["title"],
-                        "subtitle": preset.get("tooltip") or description or f"Add {entry.title}",
+                        "label": preset["title"],
+                        "description": preset.get("tooltip") or desc or f"Add {entry.title}",
                         "icon": preset.get("icon") or meta.icon or "widgets",
                         "hint": "Add",
                         "keywords": " ".join(
@@ -291,7 +519,7 @@ class CommandPaletteController:
                                 entry.section,
                                 *meta.tags,
                                 *map(str, preset.get("tags") or ()),
-                                description,
+                                desc,
                             ]
                         ),
                     }
@@ -315,8 +543,8 @@ class CommandPaletteController:
                     {
                         "id": f"inspect:{instance_id}",
                         "group": "On this dashboard",
-                        "title": f"Inspect {title}",
-                        "subtitle": "Show the data behind the tile",
+                        "label": f"Inspect {title}",
+                        "description": "Show the data behind the tile",
                         "icon": "data_object",
                     }
                 )
@@ -326,7 +554,7 @@ class CommandPaletteController:
                     {
                         "id": f"expand:{instance_id}",
                         "group": "On this dashboard",
-                        "title": f"Expand {title}",
+                        "label": f"Expand {title}",
                         "icon": "open_in_full",
                     }
                 )
@@ -360,10 +588,10 @@ class CommandPaletteController:
             actions.append(
                 {
                     "id": "action:refresh",
-                    "title": "Refresh all tiles",
-                    "subtitle": refreshed or "",
+                    "label": "Refresh all tiles",
+                    "description": refreshed or "",
                     "icon": "refresh",
-                    "keys": ["R"],
+                    "shortcut": ["R"],
                 }
             )
             if editor.editable:
@@ -371,12 +599,12 @@ class CommandPaletteController:
                     actions.append(
                         {
                             "id": "action:save",
-                            "title": "Save dashboard",
-                            "subtitle": "Unsaved changes"
+                            "label": "Save dashboard",
+                            "description": "Unsaved changes"
                             if editor.dirty
                             else "No unsaved changes",
                             "icon": "save",
-                            "keys": ["Mod", "S"],
+                            "shortcut": ["Mod", "S"],
                         }
                     )
                     actions.extend(self._history_items())
@@ -384,21 +612,21 @@ class CommandPaletteController:
                 actions.append(
                     {
                         "id": "action:split",
-                        "title": "Close split view" if splitting else "Split view",
-                        "subtitle": "Back to one tab"
+                        "label": "Close split view" if splitting else "Split view",
+                        "description": "Back to one tab"
                         if splitting
                         else "Dataflow and Layout side by side",
                         "icon": "vertical_split",
                         "keywords": "split side by side canvas grid layout dataflow",
-                        "keys": ["S"],
+                        "shortcut": ["S"],
                     }
                 )
                 if not editor.read_only and editor._tile_items:
                     actions.append(
                         {
                             "id": "action:arrange_canvas",
-                            "title": "Arrange dataflow",
-                            "subtitle": "Lay out the nodes from sources to views",
+                            "label": "Arrange dataflow",
+                            "description": "Lay out the nodes from sources to views",
                             "icon": "account_tree",
                             "keywords": "arrange layout tidy auto canvas graph nodes",
                         }
@@ -406,8 +634,8 @@ class CommandPaletteController:
                     actions.append(
                         {
                             "id": "action:arrange_layout",
-                            "title": "Arrange layout",
-                            "subtitle": "Lay out the tiles by kind for every screen size",
+                            "label": "Arrange layout",
+                            "description": "Lay out the tiles by kind for every screen size",
                             "icon": "dashboard",
                             "keywords": "arrange layout tidy auto tiles grid",
                         }
@@ -416,9 +644,9 @@ class CommandPaletteController:
                 actions.append(
                     {
                         "id": "action:view",
-                        "title": "Back to view mode",
+                        "label": "Back to view mode",
                         "icon": "visibility",
-                        "keys": ["Esc"],
+                        "shortcut": ["Esc"],
                     }
                 )
             else:
@@ -426,20 +654,20 @@ class CommandPaletteController:
                     actions.append(
                         {
                             "id": "action:edit",
-                            "title": "Edit dashboard",
+                            "label": "Edit dashboard",
                             "icon": "edit",
-                            "keys": ["E"],
+                            "shortcut": ["E"],
                         }
                     )
                 actions.append(
                     {
                         "id": "action:fullscreen",
-                        "title": "Exit full screen" if editor.fullscreen else "Full screen",
-                        "subtitle": ""
+                        "label": "Exit full screen" if editor.fullscreen else "Full screen",
+                        "description": ""
                         if editor.fullscreen
                         else "Show only the tiles and controls",
                         "icon": "fullscreen_exit" if editor.fullscreen else "fullscreen",
-                        "keys": ["F"],
+                        "shortcut": ["F"],
                         "keywords": "present presentation kiosk wall display maximize",
                     }
                 )
@@ -447,7 +675,7 @@ class CommandPaletteController:
                 actions.append(
                     {
                         "id": "action:settings",
-                        "title": "Dashboard settings",
+                        "label": "Dashboard settings",
                         "icon": "tune",
                     }
                 )
@@ -456,11 +684,11 @@ class CommandPaletteController:
             actions.append(
                 {
                     "id": "action:rail",
-                    "title": "Collapse navigation" if shown else "Show navigation",
+                    "label": "Collapse navigation" if shown else "Show navigation",
                     "icon": "keyboard_double_arrow_left"
                     if shown
                     else "keyboard_double_arrow_right",
-                    "keys": ["Mod", "\\"],
+                    "shortcut": ["Mod", "\\"],
                     "keywords": "rail sidebar menu hide toggle",
                 }
             )
@@ -468,7 +696,7 @@ class CommandPaletteController:
         actions.append(
             {
                 "id": "action:theme",
-                "title": f"Switch to {'light' if dark else 'dark'} theme",
+                "label": f"Switch to {'light' if dark else 'dark'} theme",
                 "icon": "light_mode" if dark else "dark_mode",
                 "keywords": "toggle theme dark light mode",
             }
@@ -476,8 +704,8 @@ class CommandPaletteController:
         actions.append(
             {
                 "id": "action:home",
-                "title": "All dashboards",
-                "subtitle": "Open the dashboard launcher",
+                "label": "All dashboards",
+                "description": "Open the dashboard launcher",
                 "icon": "home",
                 "keywords": "home launcher",
             }
@@ -494,10 +722,10 @@ class CommandPaletteController:
         items = [
             {
                 "id": "action:previews",
-                "title": "Hide node previews" if shown else "Show node previews",
-                "subtitle": "Values on the dataflow canvas, for this session",
+                "label": "Hide node previews" if shown else "Show node previews",
+                "description": "Values on the dataflow canvas, for this session",
                 "icon": "preview",
-                "keys": ["P"],
+                "shortcut": ["P"],
                 "keywords": "preview previews values canvas nodes cards dataflow",
             }
         ]
@@ -506,9 +734,9 @@ class CommandPaletteController:
             items.append(
                 {
                     "id": "action:collapse_all",
-                    "title": "Expand all nodes" if collapsed else "Collapse all nodes",
+                    "label": "Expand all nodes" if collapsed else "Collapse all nodes",
                     "icon": "unfold_more" if collapsed else "unfold_less",
-                    "keys": ["C"],
+                    "shortcut": ["C"],
                     "keywords": "collapse expand fold unfold all nodes cards canvas dataflow",
                 }
             )
@@ -517,15 +745,15 @@ class CommandPaletteController:
             items.append(
                 {
                     "id": "action:palette",
-                    "title": "Show components" if folded else "Hide components",
-                    "subtitle": "Open the component palette and search it"
+                    "label": "Show components" if folded else "Hide components",
+                    "description": "Open the component palette and search it"
                     if folded
                     else "Fold the component palette, giving the canvas its width",
                     "icon": "keyboard_double_arrow_right"
                     if folded
                     else "keyboard_double_arrow_left",
                     "keywords": "palette components drawer sidebar add search fold collapse",
-                    **({"keys": ["/"]} if folded else {}),
+                    **({"shortcut": ["/"]} if folded else {}),
                 }
             )
         return items
@@ -538,10 +766,10 @@ class CommandPaletteController:
             items.append(
                 {
                     "id": "action:undo",
-                    "title": "Undo",
-                    "subtitle": editor.edit_history.undo_label,
+                    "label": "Undo",
+                    "description": editor.edit_history.undo_label,
                     "icon": "undo",
-                    "keys": ["Mod", "Z"],
+                    "shortcut": ["Mod", "Z"],
                     "keywords": "undo revert back history",
                 }
             )
@@ -549,10 +777,10 @@ class CommandPaletteController:
             items.append(
                 {
                     "id": "action:redo",
-                    "title": "Redo",
-                    "subtitle": editor.edit_history.redo_label,
+                    "label": "Redo",
+                    "description": editor.edit_history.redo_label,
                     "icon": "redo",
-                    "keys": ["Mod", "Shift", "Z"],
+                    "shortcut": ["Mod", "Shift", "Z"],
                     "keywords": "redo again forward history",
                 }
             )

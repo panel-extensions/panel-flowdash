@@ -25,7 +25,7 @@ COMPONENTS = _file_esm_components()
 
 
 def test_components_with_esm_files_are_found():
-    assert len(COMPONENTS) >= 25
+    assert len(COMPONENTS) >= 20
 
 
 @pytest.mark.parametrize("cls", COMPONENTS, ids=lambda cls: cls.__name__)

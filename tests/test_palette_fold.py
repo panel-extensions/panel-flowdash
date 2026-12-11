@@ -100,13 +100,13 @@ class TestFold:
         editor = _editor()
         drawer = editor._palette_drawer
         editor.toggle_palette()
-        editor._dashboard_bar._phone_query.phone = True
+        editor._dashboard_bar.breakpoint = "xs"
         region = editor._palette_panel.__panel__()
         assert region not in editor._side_panel.objects
         assert region.visible
         assert not drawer.unfold_button.visible
         assert not drawer.fold_button.visible
-        editor._dashboard_bar._phone_query.phone = False
+        editor._dashboard_bar.breakpoint = "lg"
         assert region in editor._side_panel.objects
         assert FOLDED_CLASS in editor._side_panel.css_classes
         assert drawer.unfold_button.visible

@@ -89,16 +89,17 @@ def palette_actions(
             if item["id"] in _PERSON_ONLY:
                 continue
             text = " ".join(
-                str(item.get(key) or "") for key in ("title", "group", "subtitle", "keywords")
+                str(item.get(key) or "") for key in ("label", "group", "description", "keywords")
             ).lower()
             if all(word in text for word in words):
-                listed.append(
-                    {
-                        key: item[key]
-                        for key in ("id", "group", "title", "subtitle")
-                        if item.get(key)
-                    }
-                )
+                entry = {"id": item["id"]}
+                if item.get("group"):
+                    entry["group"] = item["group"]
+                if item.get("label"):
+                    entry["title"] = item["label"]
+                if item.get("description"):
+                    entry["subtitle"] = item["description"]
+                listed.append(entry)
         return listed
 
     async def run_command(command: str) -> str:
@@ -139,7 +140,7 @@ def palette_actions(
         if deps is not None:
             # Like open_dashboard, a command run from the pinned dashboard takes the pin along.
             deps.repin()
-        return f"Ran {offered[command]['title']!r}."
+        return f"Ran {offered[command]['label']!r}."
 
     registry.add(list_commands)
     registry.add(run_command)

@@ -42,7 +42,7 @@ def _open(app, title="Plant", edit=True):
 
 
 def _palette_subtitles(app, group="Components"):
-    return {i["subtitle"] for i in app._command_palette.items() if i["group"] == group}
+    return {i["description"] for i in app._command_palette.items() if i["group"] == group}
 
 
 async def _arrive(app, path):
@@ -238,19 +238,17 @@ class TestCreateWithUnsavedChanges:
 
 class TestLeavingThePage:
     async def test_browser_asks_only_with_unsaved_changes(self, app):
-        guard = app._leave_page_guard
-        assert guard in app._page_dialogs
-        assert not guard.active
+        assert not app._page.leave_confirmation
 
         _open(app)
         app._editor.add_component("Analytics/selector")
-        assert guard.active
+        assert app._page.leave_confirmation
 
         app._save_current_dashboard()
-        assert not guard.active
+        assert not app._page.leave_confirmation
 
         app._editor.add_component("Analytics/chart")
-        assert guard.active
+        assert app._page.leave_confirmation
         app._unsaved_view.show([])
         app._unsaved_view.leave_button.clicks += 1
-        assert not guard.active
+        assert not app._page.leave_confirmation

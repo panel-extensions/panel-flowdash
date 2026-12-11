@@ -537,7 +537,7 @@ class TestDialog:
         picker = app._template_picker
         assert picker.visible and picker.selected == ""
         assert app._dialog_confirm_button.label == "Create"
-        assert [i["label"] for i in picker._list.items] == [
+        assert list(picker._list.options) == [
             "Blank",
             "KPI overview",
             "Trend and breakdown",
@@ -559,7 +559,7 @@ class TestDialog:
     async def test_choose_bind_and_create(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         assert picker.selected == "package:kpi-overview"
         assert app._dialog_name_input.value == "KPI overview"
         assert app._dialog_confirm_button.label == "Next"
@@ -588,7 +588,7 @@ class TestDialog:
     async def test_back_returns_to_the_list(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 3
+        picker.pick("package:table-explorer")
         await picker.start_binding()
         picker.back()
         assert picker.step == "choose" and app._dialog_name_input.visible
@@ -599,7 +599,7 @@ class TestDialogRobustness:
     async def test_reopening_after_leaving_the_slot_step(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         await picker.start_binding()
         app._dialog.open = False
         app._open_create_dialog()
@@ -610,7 +610,7 @@ class TestDialogRobustness:
     async def test_turning_templates_off_is_rechecked_at_create(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 3
+        picker.pick("package:table-explorer")
         await picker.start_binding()
         app.templates = False
         assert not app._create_from_template("Late")
@@ -619,7 +619,7 @@ class TestDialogRobustness:
     async def test_columns_of_earlier_data_never_count(self, app):
         app._open_create_dialog()
         picker = app._template_picker
-        picker._list.index = 1
+        picker.pick("package:kpi-overview")
         await picker.start_binding()
         picker._loading["data"] = "Data/sales"
         picker._fields["data"].value = "Data/sales"
@@ -636,7 +636,7 @@ async def test_the_dialog_refuses_views_that_cannot_show_their_data(app, monkeyp
     monkeypatch.setattr(Ops, "view_problems_async", problems)
     app._open_create_dialog()
     picker = app._template_picker
-    picker._list.index = 1
+    picker.pick("package:kpi-overview")
     await picker.start_binding()
     picker._fields["data"].value = "Data/sales"
     for _ in range(100):

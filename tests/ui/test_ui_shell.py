@@ -138,7 +138,7 @@ def test_rail_navigates_and_marks_the_route(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    page.get_by_role("button", name="Components").click()
+    page.get_by_role("button", name="Components", exact=True).click()
 
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     # The rail item and the breadcrumb's current page.
@@ -190,7 +190,7 @@ def test_rail_collapses_behind_a_menu_button_on_narrow_screens(page):
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    expect(page.get_by_role("button", name="Components")).to_be_hidden()
+    expect(page.get_by_role("button", name="Components", exact=True)).to_be_hidden()
     page.get_by_role("button", name="Open drawer").click()
     page.locator(".MuiListItemButton-root").filter(has_text="Components").click()
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
@@ -206,7 +206,7 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     store, _ = _store_with("Plant")
     _serve_app(page, store, "/")
 
-    page.get_by_role("button", name="Components").click()
+    page.get_by_role("button", name="Components", exact=True).click()
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     rail = page.locator("nav.rail")
     expect(rail).to_have_css("width", "80px")
@@ -222,7 +222,9 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     expect(show).to_have_attribute("aria-expanded", "false")
     # The breadcrumb and the search stay in the top bar.
     expect(header.get_by_role("button", name="Components", exact=True)).to_be_visible()
-    expect(header.get_by_role("button", name="Search", exact=True)).to_be_visible()
+    from panel_flowdash.ui.command_palette import PLACEHOLDER
+
+    expect(header.get_by_role("button", name=PLACEHOLDER, exact=True)).to_be_visible()
     wait_until(
         lambda: (
             [p.get("preferences", {}).get(RAIL_PREFERENCE) for p in ledger.people().values()]
@@ -253,10 +255,10 @@ def test_the_command_palette_collapses_and_shows_the_rail(page):
     rail = page.locator("nav.rail")
     expect(rail).to_have_css("width", "80px")
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("option").filter(has_text="Collapse navigation").click()
     expect(rail).to_have_css("width", "0px")
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("option").filter(has_text="Show navigation").click()
     expect(rail).to_have_css("width", "80px")
 
@@ -538,10 +540,10 @@ def test_rail_menu_refreshes_its_section_once_after_resizes_and_keyboard(page):
     for _ in range(3):
         page.set_viewport_size({"width": 390, "height": 844})
         expect(reports_button).to_be_hidden()
-        wait_until(lambda: apps[0]._shell._viewport.narrow, page, timeout=10000)
+        wait_until(lambda: apps[0]._shell.narrow, page, timeout=10000)
         page.set_viewport_size({"width": 1280, "height": 800})
         expect(reports_button).to_be_visible()
-        wait_until(lambda: not apps[0]._shell._viewport.narrow, page, timeout=10000)
+        wait_until(lambda: not apps[0]._shell.narrow, page, timeout=10000)
 
     # Opening the rail menu by click must invoke items() exactly once.
     before_click = calls[0]

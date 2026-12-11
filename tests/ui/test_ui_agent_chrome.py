@@ -29,7 +29,7 @@ def test_a_question_typed_in_the_palette_goes_to_the_assistant(page):
     _serve_app(page, store, f"/asset/{dash}", apps, agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     search.press_sequentially("why is this tile empty")
     first = page.get_by_role("option").first
@@ -46,7 +46,7 @@ def test_a_short_query_that_matches_keeps_the_question_last(page):
     _serve_app(page, store, f"/asset/{dash}", agent=_agent())
     page.get_by_text("note tile").first.wait_for()
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially("plant")
     options = page.get_by_role("option")
     expect(options.last).to_contain_text("Ask the assistant: “plant”")
@@ -163,7 +163,7 @@ def test_asking_from_the_palette_in_view_mode_leaves_ask_off_after_editing(page)
     expect(page.locator(".flowdash-explore")).to_be_visible()
 
     # The drawer takes the docked feed's place, and closing it leaves Ask off.
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially("why is this tile empty")
     page.keyboard.press("Enter")
     drawer = apps[0]._agent_session.drawer

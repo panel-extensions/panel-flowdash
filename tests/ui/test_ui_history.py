@@ -234,7 +234,7 @@ def test_reverting_a_large_dashboard_ends_quickly(page, wind_app, monkeypatch):
     monkeypatch.setattr(FlowDash, "_hydrate_model", counted)
     monkeypatch.setattr(FlowDash, "_restore_version", timed)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name=re.compile("^Search dashboards"))
     search.press_sequentially("markdown")
     search.press("Enter")

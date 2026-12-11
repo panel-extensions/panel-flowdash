@@ -1158,15 +1158,12 @@ class ExploreFeed(Viewer):
             column = [*content, self.chat.queue_note]
             if list(self._chat_column.objects) != column:
                 self._chat_column.objects = column
-            # The dashboard bar, which holds the phone query, is hidden on a chat.
-            phone_query = self.editor._dashboard_bar._phone_query
             content = [
                 self._chat_bar,
                 self._chat_row,
                 self.add_target,
                 self.maker,
                 self._trace,
-                phone_query,
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]

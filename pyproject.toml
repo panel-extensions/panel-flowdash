@@ -5,7 +5,7 @@ requires = [
     # hatch_build.py compiles the component bundles against panel-material-ui's
     # MaterialUIComponent._esm_externals; the Panel pre-release is named, so pip picks it.
     "panel >=1.12.0rc0",
-    "panel-material-ui >=0.18.0rc5",
+    "panel-material-ui >=0.18.0rc7",
     "packaging",
 ]
 build-backend = "hatchling.build"
@@ -66,8 +66,9 @@ dependencies = [
     # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
     # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
     # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
-    # handlers rely on.
-    "panel-material-ui >=0.18.0rc5",
+    # handlers rely on; 0.18.0rc7 adds live Page.title/favicon/apple_touch_icon/leave_confirmation/
+    # breakpoint, Reveal settled scrolling, RadioBoxGroup variant="card", and CommandPalette.
+    "panel-material-ui >=0.18.0rc7",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the

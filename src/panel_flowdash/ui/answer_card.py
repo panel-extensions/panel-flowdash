@@ -29,7 +29,7 @@ from panel.viewable import Viewable, Viewer
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
 from panel_flowdash.ui.chips import chip_sx
 from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
-from panel_flowdash.ui.settled_scroll import SettledScroll
+from panel_flowdash.ui.controls_bar import STICKY_CLASS
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import TINT, m
 from panel_flowdash.util import run_locked
@@ -799,8 +799,8 @@ class AnswerCard(CompiledComponent):
         if self._builds_on_key is None:
             return
         if self.scroller is None:
-            self.scroller = SettledScroll(width=0, height=0, margin=0)
-        self.scroller.scroll_to(self._builds_on_key)
+            self.scroller = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
+        self.scroller.scroll_to(self._builds_on_key, highlight=False, block="nearest")
 
     def _handle_msg(self, msg: t.Any):
         if not isinstance(msg, dict):

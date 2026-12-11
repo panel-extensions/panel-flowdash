@@ -252,7 +252,7 @@ def table_tile(config):
 
 def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(page):
     from panel_flowdash.agent.ops import DashboardOps
-    from panel_flowdash.ui.settled_scroll import SettledScroll
+    from panel_flowdash.ui.controls_bar import STICKY_CLASS
 
     page.set_viewport_size({"width": 1100, "height": 760})
     editor = _editor({"Test/table": table_tile})
@@ -260,7 +260,7 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     for i in range(5):
         editor.add_component("Test/table", instance_id=f"t{i}")
         ops.place_tile(f"t{i}", height=420)
-    scroll = SettledScroll()
+    scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
     editor._view.append(scroll)
     serve_component(page, editor)
     page.get_by_role("button", name="Split").click()
@@ -272,7 +272,7 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     # From the end of the grid, so the tile scrolls up to the top of the pane.
     page.locator(".plain").last.scroll_into_view_if_needed()
     page.wait_for_timeout(500)
-    scroll.scroll_to("target")
+    scroll.scroll_to("target", highlight=False, block="nearest")
 
     def below_bar():
         bar_box, box = bar.bounding_box(), target.bounding_box()

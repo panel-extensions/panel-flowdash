@@ -8,11 +8,11 @@ from contextlib import contextmanager
 import panel as pn
 import panel_material_ui as pmui
 import param
+from panel.custom import JSComponent
 from panel.viewable import Viewer
 from panel_material_ui.widgets.base import MaterialWidget
 
 from panel_flowdash.auto_layout import TILE_GUTTER
-from panel_flowdash.ui.dashboard_bar import PhoneQuery
 from panel_flowdash.ui.tokens import (
     BREAKPOINTS,
     SHADOW,
@@ -76,7 +76,7 @@ _NARROW_CSS = f"""
 """
 
 
-class NarrowQuery(PhoneQuery):
+class NarrowQuery(JSComponent):
     """Reports a window narrower than ``breakpoint``, where the open sidebar lies over the grid.
 
     There Escape, or a tap outside the elements marked with the class ``area``,
@@ -84,6 +84,10 @@ class NarrowQuery(PhoneQuery):
     toggle that reopens it, a tap leaves it where the tap put it.
     :meth:`focus_toggle` moves the focus to the sidebar's toggle.
     """
+
+    breakpoint = param.Integer(default=NARROW_BREAKPOINT, doc="Window width in pixels.")
+
+    phone = param.Boolean(default=False, doc="Whether the window is narrower than the breakpoint.")
 
     area = param.String(default="", doc="The CSS class of the sidebar's elements.")
 

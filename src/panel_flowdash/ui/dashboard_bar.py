@@ -11,13 +11,12 @@ import time
 import panel as pn
 import panel_material_ui as pmui
 import param
-from panel.custom import JSComponent
 from panel.viewable import Viewer
 
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
-from panel_flowdash.ui.output_switch import REPORT_MENU_BREAKPOINT, OutputSwitch
+from panel_flowdash.ui.output_switch import OutputSwitch
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS, bar_below
 from panel_flowdash.util import close_dialog, confirm, open_dialog
@@ -85,15 +84,13 @@ PHONE_TOUCH_CSS = (
     ".MuiButtonBase-root, .MuiTabs-root { min-width: 44px !important; min-height: 44px !important; } }"
 )
 
+_BREAKPOINT_ORDER = ("xs", "sm", "md", "lg", "xl")
 
-class PhoneQuery(JSComponent):
-    """Reports whether the browser window is narrower than ``breakpoint``, as a phone's is."""
 
-    breakpoint = param.Integer(default=PHONE_BREAKPOINT, doc="Window width in pixels.")
-
-    phone = param.Boolean(default=False, doc="Whether the window is narrower than the breakpoint.")
-
-    _esm = "dashboard_bar_phone_query.js"
+def _below_breakpoint(breakpoint: str | None, limit: str) -> bool:
+    return breakpoint is not None and (
+        _BREAKPOINT_ORDER.index(breakpoint) < _BREAKPOINT_ORDER.index(limit)
+    )
 
 
 # A button's label sets its line height. Without the label the icon keeps that
@@ -208,8 +205,8 @@ PASSIVE_TOOLTIP_CSS = ".MuiTooltip-popper { pointer-events: none !important; }"
 DONE_COMPACT_BREAKPOINT = BREAKPOINTS["md"]
 
 # Below this window width Settings leaves the edit actions for the overflow
-# menu, so the title keeps its room. The menu's entries follow the window
-# (PhoneQuery), so these rules do too.
+# menu, so the title keeps its room. The menu's entries follow Page.breakpoint,
+# so these rules do too.
 SETTINGS_MENU_BREAKPOINT = BREAKPOINTS["md"]
 _SETTINGS_IN_MENU = f"@media (max-width: {SETTINGS_MENU_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 
@@ -382,6 +379,13 @@ class DashboardBar(Viewer):
     """
 
     editor = param.Parameter(doc="The FlowDash editor the bar controls.")
+
+    breakpoint: str | None = param.Selector(  # type: ignore[assignment]
+        default=None,
+        objects=list(_BREAKPOINT_ORDER),
+        allow_None=True,
+        doc="Current Material UI viewport breakpoint, synced from Page.breakpoint.",
+    )
 
     on_mode = param.Callable(
         default=None,
@@ -698,20 +702,7 @@ class DashboardBar(Viewer):
             auto=True,
             visible=False,
         )
-        self._phone_query = PhoneQuery(width=0, height=0, margin=0)
-        self._phone_query.param.watch(lambda _event: self.sync(), "phone")
-        self._narrow_query = PhoneQuery(
-            breakpoint=REPORT_MENU_BREAKPOINT, width=0, height=0, margin=0
-        )
-        self._narrow_query.param.watch(lambda _event: self.sync(), "phone")
-        self._settings_query = PhoneQuery(
-            breakpoint=SETTINGS_MENU_BREAKPOINT, width=0, height=0, margin=0
-        )
-        self._settings_query.param.watch(lambda _event: self.sync(), "phone")
-        self._view_menu_query = PhoneQuery(
-            breakpoint=VIEW_MENU_BREAKPOINT, width=0, height=0, margin=0
-        )
-        self._view_menu_query.param.watch(lambda _event: self.sync(), "phone")
+        self.param.watch(lambda _event: self.sync(), "breakpoint")
 
         self._lead = pn.FlexBox(
             align_items="center",
@@ -836,6 +827,23 @@ class DashboardBar(Viewer):
     async def _on_info_click(self, _event) -> None:
         await self.toggle_info()
 
+    @property
+    def is_phone(self) -> bool:
+        """Whether the viewport is below the phone (sm) breakpoint."""
+        return _below_breakpoint(self.breakpoint, "sm")
+
+    @property
+    def _is_report_narrow(self) -> bool:
+        return _below_breakpoint(self.breakpoint, "lg")
+
+    @property
+    def _is_settings_narrow(self) -> bool:
+        return _below_breakpoint(self.breakpoint, "md")
+
+    @property
+    def _is_view_narrow(self) -> bool:
+        return _below_breakpoint(self.breakpoint, "md")
+
     async def toggle_info(self) -> None:
         """Open the info popup, with the asset's lineage worked out again, or close it.
 
@@ -846,7 +854,7 @@ class DashboardBar(Viewer):
             self.info_popup.open = False
             return
         # On a phone its button is hidden, so it opens under the top bar.
-        self.info_popup.anchor_position = _PHONE_INFO_AT if self._phone_query.phone else None
+        self.info_popup.anchor_position = _PHONE_INFO_AT if self.is_phone else None
         markup = ""
         dashboard = self.editor.shown_asset
         if self._offers_lineage():
@@ -908,13 +916,13 @@ class DashboardBar(Viewer):
         A destructive entry goes last and is shown in the error colour.
         """
         phone = []
-        if self._phone_query.phone:
+        if self.is_phone:
             phone = self._phone_items()
         else:
-            phone += self.output_switch.menu_items(self._narrow_query.phone)
-            if self._settings_query.phone and self.editor.editable and not self.editor.read_only:
+            phone += self.output_switch.menu_items(self._is_report_narrow)
+            if self._is_settings_narrow and self.editor.editable and not self.editor.read_only:
                 phone.append(_SETTINGS)
-            if self._view_menu_query.phone and not self.editor.editable:
+            if self._is_view_narrow and not self.editor.editable:
                 phone += [*self._comments_items(), _PHONE_FULLSCREEN]
         items = self._menu_items()
         return [*phone, None, *items] if phone and items else phone or items
@@ -1077,15 +1085,10 @@ class DashboardBar(Viewer):
         self._update_view_meta()
         self.health_popover.sync()
         self._sync_lead()
-        # The hidden download button and the phone query ride along with the
-        # actions, which are always rendered.
+        # The hidden download button rides along with the actions, which are always rendered.
         actions = [
             *(self._edit_actions() if editing else self._view_actions()),
             self.download_button,
-            self._phone_query,
-            self._narrow_query,
-            self._settings_query,
-            self._view_menu_query,
         ]
         if list(self._actions) != actions:
             self._actions[:] = actions

@@ -149,7 +149,7 @@ def test_f_is_ignored_while_typing(page):
 
 def test_command_palette_entry(page):
     app = _serve(page)
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name="Search dashboards, components and actions")
     search.press_sequentially("full screen")
     expect(page.get_by_role("option").first).to_contain_text("Full screen")
@@ -157,7 +157,7 @@ def test_command_palette_entry(page):
     wait_until(lambda: _native(page), page)
     _presenting(page, app)
     # The palette opens inside the full screen element, so it can be seen and typed in.
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name="Search dashboards, components and actions")
     expect(search).to_be_visible()
     expect(search).to_be_focused()

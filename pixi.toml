@@ -24,7 +24,7 @@ hatch-vcs = "*"
 # pinned to ESBUILD_VERSION in scripts/compile_components.py so the bundles are reproducible.
 esbuild = "==0.28.1"
 panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
-panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
+panel-material-ui = { version = ">=0.18.0rc7", channel = "pyviz/label/dev" }
 
 [package.run-dependencies]
 python = ">=3.12"
@@ -47,8 +47,9 @@ esbuild = "==0.28.1"
 # TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
 panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
 # 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
-# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on.
-panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
+# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on; 0.18.0rc7
+# adds live Page helpers, Reveal settled scrolling, RadioBoxGroup card variant, and CommandPalette.
+panel-material-ui = { version = ">=0.18.0rc7", channel = "pyviz/label/dev" }
 
 [tasks]
 # Installing the package compiles the bundles; this recompiles the ones whose source changed since.

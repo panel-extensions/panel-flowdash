@@ -71,11 +71,10 @@ from panel_flowdash.delivery import DeliveryHook, channels as delivery_channels,
 from panel_flowdash.document_title import (
     APP_TITLE,
     PANEL_DEFAULT_TITLE,
-    DocumentTitle,
     tab_title,
 )
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.favicon import IconLoader, page_icons
+from panel_flowdash.favicon import page_icons
 from panel_flowdash.feedback import CONTEXT_KEY as FEEDBACK_CONTEXT_KEY, FeedbackService
 from panel_flowdash.home import (
     SCOPE_SETTING,
@@ -161,7 +160,6 @@ from panel_flowdash.ui.shell import (
     Crumb,
 )
 from panel_flowdash.ui.states import (
-    LeavePageGuard,
     LoadingSkeleton,
     UnsavedChangesDialog,
     access_denied,
@@ -1281,9 +1279,6 @@ class FlowDashApp(Viewer):
         self._home_page: HomePage | None = None
         self._home_question: tuple[str, str, str | None] | None = None
         self._init_sections()
-        self._document_title = DocumentTitle(
-            title=self.title, width=0, height=0, margin=0, visible=False
-        )
         self._shell = AppShell(self) if self.nav_variant == "rail" else None
         self.param.watch(self._on_sections_changed, "sections")
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
@@ -1330,15 +1325,17 @@ class FlowDashApp(Viewer):
             )
             self._token_exchange.param.watch(self._on_admin_token, "token")
             self._page_dialogs.append(self._token_exchange)
-        self._leave_page_guard = LeavePageGuard()
         self._editor.param.watch(
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
-        self._page_dialogs.append(self._leave_page_guard)
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
+        if self._command_palette is not None:
+            self._page_dialogs.append(self._command_palette.shortcuts_bridge)
         page_kwargs = {
             "title": self.title,
+            "site": self.title,
+            "leave_confirmation": self._has_unsaved_changes(),
             "theme_config": _merged(
                 {"palette": {"primary": {"main": "#0072B5"}}}, self._project_theme_config
             ),
@@ -1375,28 +1372,32 @@ class FlowDashApp(Viewer):
         if icons.favicon:
             page_kwargs["favicon"] = icons.favicon
         if icons.apple_touch_icon:
-            page_kwargs["meta_apple_touch_icon"] = icons.apple_touch_icon
-        self._icon_loader = IconLoader(
-            favicon=icons.favicon,
-            apple_touch_icon=icons.apple_touch_icon,
-            width=0,
-            height=0,
-            margin=0,
-            visible=False,
-        )
-        self._page_dialogs.append(self._icon_loader)
-        self._page_dialogs.append(self._document_title)
+            page_kwargs["apple_touch_icon"] = icons.apple_touch_icon
         if self._shell is None and self._agent_session is not None:
             page_kwargs["header"] = [
                 *page_kwargs.get("header", []),
                 self._agent_session.drawer.toggle,
             ]
-        self._page_sx = {**page_kwargs.get("sx", {}), **self.page_options.get("sx", {})}
+        # Page.title updates document.title live with the active route ("Page · App"), while
+        # Page.site renders the app's brand name in the header; hide the header's title copy.
+        tab_title_sx = {
+            "& .header .separator": {"display": "none !important"},
+            "& .header .MuiToolbar-root > .MuiBox-root > :has(> .title)": {
+                "display": "none !important"
+            },
+        }
+        self._page_sx = {
+            **tab_title_sx,
+            **page_kwargs.get("sx", {}),
+            **self.page_options.get("sx", {}),
+        }
         self._page = pmui.Page(**{**page_kwargs, "sx": self._header_sx()})
         self._color_scheme = ColorSchemeFollower(
             page=self._page, following=not self._explicit_color_scheme()
         )
         self._page_dialogs.append(self._color_scheme)
+        self._page.param.watch(self._on_page_breakpoint, "breakpoint")
+        self._on_page_breakpoint()
         if self._shell is not None:
             self._page.param.watch(self._shell._on_drawer_open, "sidebar_open")
             if RAIL_TOGGLE:
@@ -1630,14 +1631,8 @@ class FlowDashApp(Viewer):
         icons = page_icons(
             options.get("favicon"), options.get("apple_touch_icon"), options.get("logo")
         )
-        # The page renders its icons once, so the loader updates the open
-        # tab and the page's own values serve later renders.
         updates["favicon"] = icons.favicon
-        with param.edit_constant(page.meta):
-            page.meta.apple_touch_icon = icons.apple_touch_icon
-        self._icon_loader.param.update(
-            favicon=icons.favicon, apple_touch_icon=icons.apple_touch_icon
-        )
+        updates["apple_touch_icon"] = icons.apple_touch_icon
         following = not self._explicit_color_scheme()
         if not following:
             self._color_scheme.following = False
@@ -2448,6 +2443,9 @@ class FlowDashApp(Viewer):
         """
         self._dashboard_header = mode
         self._sync_page_sx()
+        palette = getattr(self, "_command_palette", None)
+        if palette is not None:
+            palette._sync_shortcuts()
         session = getattr(self, "_agent_session", None)
         if session is not None:
             toggle = session.drawer.toggle
@@ -3321,8 +3319,18 @@ class FlowDashApp(Viewer):
         path = pn.state.location.pathname or ""
         return path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
 
+    def _on_page_breakpoint(self, *_events):
+        page = getattr(self, "_page", None)
+        if page is None:
+            return
+        self._editor._dashboard_bar.breakpoint = page.breakpoint
+        if self._command_palette is not None and RAIL_TOGGLE:
+            self._command_palette._sync_shortcuts()
+
     def _sync_leave_page_guard(self, *_events):
-        self._leave_page_guard.active = self._has_unsaved_changes()
+        page = getattr(self, "_page", None)
+        if page is not None:
+            page.leave_confirmation = self._has_unsaved_changes()
 
     def _leave_dashboard(self):
         """Forget the current dashboard, leaving edit mode, for a route that shows none."""
@@ -5270,7 +5278,7 @@ class FlowDashApp(Viewer):
     def _open_external_url(self, url: str) -> None:
         """Open an external ``http(s)://`` URL in the browser."""
         if self._shell is not None:
-            self._shell._viewport.open_url(url)
+            self._shell.open_url(url)
 
     def _navigate_url(self, url: str):
         """Navigate to *url*, opening ``http(s)://`` links externally and routes in-app."""
@@ -5529,12 +5537,12 @@ class FlowDashApp(Viewer):
             if title and title != PANEL_DEFAULT_TITLE:
                 self._served_title = title
                 self._apply_title()
-            return server_doc(doc, self._document_title.title, location)
+            return server_doc(doc, self._page.title, location)
 
         return wrapped
 
     def _on_title(self, event):
-        self._page.title = event.new
+        self._page.site = event.new
         self._sync_document_title()
 
     def _sync_document_title(self, crumbs: t.Sequence[Crumb] | None = None):
@@ -5542,10 +5550,10 @@ class FlowDashApp(Viewer):
 
         *crumbs* is the breadcrumb trail when the rail shell just computed it.
         """
-        document_title = getattr(self, "_document_title", None)
-        if document_title is None:
+        page = getattr(self, "_page", None)
+        if page is None:
             return
-        document_title.title = tab_title(self.title, self._page_labels(crumbs))
+        page.title = tab_title(self.title, self._page_labels(crumbs))
 
     def _page_labels(self, crumbs: t.Sequence[Crumb] | None = None) -> list[str]:
         """Return the labels naming the page shown, innermost first; none for the home page."""

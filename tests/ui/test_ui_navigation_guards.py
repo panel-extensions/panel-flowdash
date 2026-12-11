@@ -70,7 +70,7 @@ def _unsaved_dialog(page):
 
 
 def _palette(page, query):
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     search = page.get_by_role("combobox", name=PLACEHOLDER)
     expect(search).to_be_focused()
     search.press_sequentially(query)
@@ -200,7 +200,7 @@ def test_palette_offers_no_editor_actions_after_leaving_edit_mode(page):
 def test_leaving_the_page_asks_the_browser(page):
     store, plant = _store()
     app = _serve_dirty(page, store, plant)
-    wait_until(lambda: app._leave_page_guard.active, page, timeout=10000)
+    wait_until(lambda: app._page.leave_confirmation, page, timeout=10000)
     # Chromium only asks before unload once the user has interacted with the page.
     page.get_by_text("Unsaved changes").click()
 

@@ -195,7 +195,7 @@ def test_the_command_palette_opens_the_folded_palette_and_focuses_its_search(pag
     expect(_button(page, SHOW)).to_be_visible()
     wait_until(lambda: not apps[0]._editor._palette_drawer.open, page)
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     combobox = page.get_by_role("combobox", name="Search dashboards, components and actions")
     combobox.press_sequentially("show components")
     expect(page.get_by_role("option").first).to_contain_text(SHOW)

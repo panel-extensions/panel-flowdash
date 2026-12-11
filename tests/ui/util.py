@@ -77,7 +77,7 @@ def ask_from_palette(page, text):
     """Ask the assistant *text* from the command palette, which opens its drawer in view mode too."""
     from panel_flowdash.ui.command_palette import PLACEHOLDER
 
-    page.keyboard.press("Control+k")
+    page.keyboard.press("ControlOrMeta+k")
     page.get_by_role("combobox", name=PLACEHOLDER).press_sequentially(text)
     page.get_by_role("option", name=re.compile("^Ask the assistant")).click()
 
