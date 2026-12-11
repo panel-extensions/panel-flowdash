@@ -25,6 +25,7 @@ from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash._deprecated import warn_deprecated
+from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
@@ -1851,6 +1852,14 @@ LAYOUT_TOOLS = (
 )
 
 
+async def _while_dashboards_on(
+    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Offer a tool for dashboards only while dashboards are turned on."""
+    kinds = getattr(ctx.deps.ops.editor, "asset_kinds", None)
+    return tool_def if kinds is None or DASHBOARD_KIND in kinds else None
+
+
 async def _offer_tiles(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
@@ -1861,6 +1870,9 @@ async def _offer_tiles(
 _PREPARE = {
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
+    list_dashboards: _while_dashboards_on,
+    list_templates: _while_dashboards_on,
+    new_dashboard_from_template: _while_dashboards_on,
     place_tile: _offer_tiles,
     arrange_tiles: _offer_tiles,
 }

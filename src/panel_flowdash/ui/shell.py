@@ -14,7 +14,7 @@ from panel.custom import JSComponent
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.sidebar import (
     BreadcrumbSegment,
     SidebarAction,
@@ -903,9 +903,11 @@ class AppShell:
             else "/"
         )
         if kind == CHAT_KIND:
-            icon, assets = "forum", own_chats(app)
+            icon = "forum"
+            assets = own_chats(app) if app._kind_on(CHAT_KIND) else []
         elif kind == REPORT_KIND:
-            icon, assets = REPORT_ICON, accessible_reports(app)
+            icon = REPORT_ICON
+            assets = accessible_reports(app) if app._kind_on(REPORT_KIND) else []
         else:
             section = self._section_by_id("dashboards")
             if section is not None and section.items is not None:
@@ -929,7 +931,11 @@ class AppShell:
                     )
                 return Segment(self._dashboard_title(), path, "dashboard", items or None)
             icon = "dashboard"
-            assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
+            assets = (
+                app.store.list_accessible(app._identity, default_allow=app._default_allow())
+                if app._kind_on(DASHBOARD_KIND)
+                else []
+            )
         # Timestamps, as a custom store may return naive times.
         ordered = sorted(
             assets,

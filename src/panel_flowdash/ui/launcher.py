@@ -760,6 +760,8 @@ class Launcher(Viewer):
         """Reload the assets from the store and rebuild the page."""
         app = self._app
         kinds = self._kinds()
+        if not self.fixed_kind and self.kind != "all" and self.kind not in kinds:
+            self.kind = "all"
         self._assets = [
             model
             for model in app.store.list_accessible(
@@ -774,7 +776,8 @@ class Launcher(Viewer):
                 items=self._items(),
                 title=self._TITLES[page],
                 kinds=self._kind_chips(),
-                show_kinds=not self.fixed_kind,
+                # One kind listed has nothing to pick between.
+                show_kinds=not self.fixed_kind and len(kinds) > 1,
                 owner_labels={}
                 if self.fixed_kind and self.kind == CHAT_KIND
                 else dict(self._FILTER_LABELS),
@@ -787,9 +790,13 @@ class Launcher(Viewer):
             self._layout.objects = self._page_sections()
 
     def _kinds(self) -> tuple[str, ...]:
-        """Return the kinds Browse lists: chats only when the app lists people's chats."""
-        chats = self._app.chats or self._app.home == "explore"
-        return (DASHBOARD_KIND, REPORT_KIND, *((CHAT_KIND,) if chats else ()))
+        """Return the kinds Browse lists: those Admin leaves on, chats only when the app lists them."""
+        app = self._app
+        return tuple(
+            kind
+            for kind in (DASHBOARD_KIND, REPORT_KIND, CHAT_KIND)
+            if app._kind_on(kind) and (kind != CHAT_KIND or app._lists_chats())
+        )
 
     @property
     def assets(self) -> list[AssetModel]:
@@ -844,7 +851,9 @@ class Launcher(Viewer):
             return {
                 "icon": KIND_LABELS[DASHBOARD_KIND][1],
                 "title": "No assets yet",
-                "text": f"{kinds} you and your team make show up here.",
+                "text": f"{kinds} you and your team make show up here."
+                if kinds
+                else "Every kind of asset this app lists is turned off in Admin.",
             }
         noun = self._TITLES[self.kind]
         text = (
@@ -856,7 +865,8 @@ class Launcher(Viewer):
 
     def _new_items(self) -> list[dict | None]:
         """Return New's items: on a page of one kind, that kind first and what else makes one."""
-        can_chat = self._app.home == "explore" and self._app._can_ask()
+        app = self._app
+        can_chat = app.home == "explore" and app._can_ask()
         made = {
             CHAT_KIND: can_chat,
             DASHBOARD_KIND: not self.fixed_kind or self.kind == DASHBOARD_KIND,
@@ -864,6 +874,7 @@ class Launcher(Viewer):
         }
         if self.fixed_kind:
             made = {kind: made[kind] and kind == self.kind for kind in made}
+        made = {kind: made[kind] and app._kind_on(kind) for kind in made}
         items: list[dict | None] = [
             {"label": KIND_LABELS[kind][0], "icon": KIND_LABELS[kind][1], "new": kind}
             for kind in (CHAT_KIND, DASHBOARD_KIND, REPORT_KIND)
@@ -885,18 +896,24 @@ class Launcher(Viewer):
                     "new": "template",
                 }
             )
-        items.append(
-            {
-                "label": "Import a file",
-                "icon": "upload_file",
-                "new": "import",
-            }
-        )
+        # A file holds a dashboard or a report.
+        if made[DASHBOARD_KIND] or made[REPORT_KIND]:
+            items.append(
+                {
+                    "label": "Import a file",
+                    "icon": "upload_file",
+                    "new": "import",
+                }
+            )
+        while items and items[-1] is None:
+            items.pop()
         return items
 
     def new(self, what: str, template: str | None = None):
         """Start a new asset: a ``"chat"`` on Home, a ``"dashboard"``, a ``"report"``, one from a ``"template"``, or ``"import"`` a file."""
         app = self._app
+        if what in KIND_LABELS and not app._kind_on(what):
+            return
         if what == CHAT_KIND:
             app._show_ask_home()
         elif what == DASHBOARD_KIND:
@@ -906,7 +923,8 @@ class Launcher(Viewer):
         elif what == "template":
             app._open_create_dialog(template=template)
         elif what == "import":
-            self._import_dialog.open = True
+            if app._kind_on(DASHBOARD_KIND) or app._kind_on(REPORT_KIND):
+                self._import_dialog.open = True
 
     def _pages_section(self):
         # Components that are also pages are listed in the component catalog instead.

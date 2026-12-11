@@ -548,6 +548,7 @@ class AnswerCard(CompiledComponent):
         primary: t.Callable[[], AddTarget | None] | None = None,
         primary_label: t.Callable[[AddTarget], str] | None = None,
         targets: t.Callable[[], list[AddTarget]] | None = None,
+        new_kinds: t.Callable[[], t.Sequence[str]] | None = None,
         add: t.Callable[[AddTarget], t.Any] | None = None,
         refine: t.Callable[[], None] | None = None,
         feedback: Viewable | None = None,
@@ -609,6 +610,7 @@ class AnswerCard(CompiledComponent):
         self._primary = primary or (lambda: None)
         self._primary_label = primary_label or (lambda target: f"Add to {target.title}")
         self._targets = targets or (list)
+        self._new_kinds = new_kinds
         self._has_menu = targets is not None
         self._add = add
         self._refine = refine
@@ -760,7 +762,8 @@ class AnswerCard(CompiledComponent):
         if self._add_menu is None:
             self._add_menu = AddToMenu(self._pick)
             self.menu = self._add_menu.__panel__()
-        self._add_menu.offer(self._targets(), self.title, phone=self._phone())
+        kinds = {} if self._new_kinds is None else {"kinds": self._new_kinds()}
+        self._add_menu.offer(self._targets(), self.title, phone=self._phone(), **kinds)
 
     def _on_add_main(self):
         primary = self._primary()

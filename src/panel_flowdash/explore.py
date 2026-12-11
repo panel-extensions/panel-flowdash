@@ -1356,6 +1356,7 @@ class ExploreFeed(Viewer):
             primary=partial(self._primary_target, answer),
             primary_label=self._primary_label,
             targets=self._add_targets if self.explorations is not None else None,
+            new_kinds=self.explorations.target_kinds if self.explorations is not None else None,
             add=partial(self._add_answer, answer) if may_add else None,
             refine=partial(self.refine, run_id, node) if self.runner is not None else None,
             feedback=feedback,
@@ -1473,6 +1474,8 @@ class ExploreFeed(Viewer):
         if not self.explorations.live(self._dashboard_id(), answer[1]):
             return None
         if self._in_chat():
+            if not self.explorations.target_kinds():
+                return None
             return {"exploration": answer[0], "node": answer[1]}
         if self._add is None or self._added_as(answer):
             return None
@@ -2165,9 +2168,10 @@ class ExploreFeed(Viewer):
             self.maker.offer()
 
     def _refresh_chat_bar(self):
-        self._make.visible = (
-            self._in_chat() and self.explorations is not None and not self.editor.read_only
-        )
+        kinds = self.explorations.target_kinds() if self.explorations is not None else ()
+        self._make.visible = self._in_chat() and bool(kinds) and not self.editor.read_only
+        # A chat makes a dashboard, or only a report when dashboards are off.
+        self._make.label = "Make a dashboard" if DASHBOARD_KIND in kinds else "Make a report"
         if not self._in_chat():
             return
         made = []
@@ -2199,7 +2203,7 @@ class ExploreFeed(Viewer):
         if self._make.visible:
             # On a phone the bar has no room for the button, so the menu offers it.
             items.append(
-                {"label": "Make a dashboard", "icon": "dashboard_customize", "action": "make"}
+                {"label": self._make.label, "icon": "dashboard_customize", "action": "make"}
             )
         if made:
             items.append(None)

@@ -611,9 +611,19 @@ class SettingsForm(Viewer):
         return pn.Column(self._alert, body, sizing_mode="stretch_width", margin=0)
 
     def _heading(self, group: Group):
-        return pmui.Typography(
+        heading = pmui.Typography(
             group.title, variant="overline", sx=_HEADING_SX, margin=(16, 0, 2, 0)
         )
+        if not group.description:
+            return heading
+        note = pmui.Typography(
+            group.description,
+            variant="body2",
+            sx={"color": "text.secondary"},
+            margin=(0, 0, 4, 0),
+            css_classes=["flowdash-settings-group-note"],
+        )
+        return pn.Column(heading, note, margin=0, sizing_mode="stretch_width")
 
     def _row(self, setting: Setting):
         text = pn.pane.HTML(

@@ -1309,10 +1309,15 @@ class ExplorationOps(DashboardOps):
             )
         return current
 
+    def target_kinds(self) -> tuple[str, ...]:
+        """Return the kinds an answer can be added to: dashboards and reports, those turned on."""
+        kinds = self.dashboard.editor.asset_kinds
+        return tuple(kind for kind in TARGET_KINDS if kind in kinds)
+
     def _may_add_to(self, model: AssetModel) -> bool:
         editor = self.dashboard.editor
         return (
-            model.kind in TARGET_KINDS
+            model.kind in self.target_kinds()
             and editor._dashboard_authorized(model, "view")
             and editor._dashboard_authorized(model, "edit")
         )
@@ -1350,7 +1355,7 @@ class ExplorationOps(DashboardOps):
             return []
         last = chat.settings.get(ADD_TARGET_SETTING) if chat is not None else None
         targets = []
-        for kind in TARGET_KINDS:
+        for kind in self.target_kinds():
             models = [
                 m
                 for m in store.all_assets(kind)
@@ -1394,7 +1399,11 @@ class ExplorationOps(DashboardOps):
         found = []
         for asset_id in chat.settings.get(MADE_SETTING) or []:
             model = store._load_any(asset_id)
-            if model is not None and editor._dashboard_authorized(model, "view"):
+            if (
+                model is not None
+                and editor._dashboard_authorized(model, "view")
+                and model.kind in editor.asset_kinds
+            ):
                 found.append(model)
         return found
 
@@ -1590,15 +1599,32 @@ class ExplorationOps(DashboardOps):
         if created:
             if kind not in TARGET_KINDS:
                 raise OperationError(f"Answers cannot be added to a new {kind}.")
+            if kind not in self.target_kinds():
+                raise OperationError(f"{kind.capitalize()}s are turned off in this app.")
             title = " ".join((title or "").split()) or "Untitled"
             model = store.create_asset(
                 editor.user, _free_title(store, editor.user, title, kind), kind=kind
             )
         else:
             model = store._load_any(asset_id)
-            if model is None or not self._may_add_to(model):
-                noun = "report" if model is not None and model.kind == REPORT_KIND else "dashboard"
+            if model is None or not (
+                editor._dashboard_authorized(model, "view")
+                and editor._dashboard_authorized(model, "edit")
+            ):
+                noun = (
+                    "report"
+                    if model is not None
+                    and editor._dashboard_authorized(model, "view")
+                    and model.kind == REPORT_KIND
+                    else "dashboard"
+                )
                 raise PermissionError(f"You may not edit that {noun}, so nothing was added to it.")
+            if model.kind not in editor.asset_kinds:
+                raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
+            if model.kind not in TARGET_KINDS:
+                raise PermissionError(
+                    "You may not edit that dashboard, so nothing was added to it."
+                )
         scratch = self.dashboard._scratch_editor()
         scratch.store = store
         try:
