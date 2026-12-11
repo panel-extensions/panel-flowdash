@@ -38,6 +38,7 @@ from panel_flowdash.config_check import (
     run_check,
     run_check_sync,
 )
+from panel_flowdash.dataflow_engine import connection_type
 from panel_flowdash.editor import (
     _SESSION_EDITORS,
     FILL_HEIGHT,
@@ -56,6 +57,7 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.input_literals import check_literal
 from panel_flowdash.parameters import ContractError, ParameterError
+from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
 from panel_flowdash.report import (
     PlaceholderHint,
     ReportError,
@@ -256,6 +258,13 @@ MAX_TITLE_LENGTH = 200
 
 # The longest column name add_filter accepts.
 MAX_COLUMN_LENGTH = 128
+
+# Refusal when an edit runs before any dashboard is open.
+_NO_OPEN_DASHBOARD = (
+    "No dashboard is open. Call new_dashboard to start a blank dashboard, "
+    "open_dashboard to open an existing one (call list_dashboards to see them), "
+    "or new_dashboard_from_template only when a template clearly fits."
+)
 
 # How long a preview or a bulk replace may take to import and start its components.
 DEFAULT_TIMEOUT = 30
@@ -474,6 +483,16 @@ class DashboardOps:
         current = self.editor.dashboard
         return current is None or self._can_read_source(self.editor.to_model(), current=True)
 
+    @property
+    def has_open_dashboard(self) -> bool:
+        """Whether a dashboard is open for editing.
+
+        A standalone :class:`~panel_flowdash.editor.FlowDash` canvas is always
+        open; :class:`~panel_flowdash.agent.live.LiveDashboardOps` overrides
+        this to require an open dashboard in the app.
+        """
+        return True
+
     def _require_edit(self):
         """Refuse an edit the user may not make; called right before an operation changes the dashboard."""
         self._check_edit()
@@ -481,6 +500,8 @@ class DashboardOps:
     def _check_edit(self):
         """Refuse an edit the user may not make, without preparing the editor for it."""
         editor = self.editor
+        if not self.has_open_dashboard:
+            raise OperationError(_NO_OPEN_DASHBOARD)
         if editor.read_only:
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         current = editor.dashboard
@@ -1002,6 +1023,43 @@ class DashboardOps:
                 )
             )
 
+    def _checked_new_title(self, title: t.Any, default: str = "Untitled") -> str:
+        if title is None or (isinstance(title, str) and not title.strip()):
+            return default
+        if not isinstance(title, str):
+            raise OperationError(
+                "Give the dashboard a plain-text title, e.g. 'Wind fleet overview'."
+            )
+        if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
+            raise OperationError(
+                "A title holds no control or formatting characters; write it as plain text."
+            )
+        cleaned = " ".join(title.split())
+        if len(cleaned) > MAX_TITLE_LENGTH:
+            raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
+        return cleaned
+
+    def new_dashboard(self, title: str | None = None) -> str:
+        """Create a new blank dashboard, open it in the editor and return a confirmation."""
+        if self.editor.read_only:
+            raise PermissionError("You may only view dashboards here, so you cannot create one.")
+        if self.editor.dirty:
+            raise OperationError(
+                "The open dashboard has unsaved changes. Ask the user to save or discard "
+                "them before starting a new dashboard."
+            )
+        name = self._checked_new_title(title)
+        if self.editor.store is not None:
+            from panel_flowdash.ui.launcher import unique_title
+
+            name = unique_title(self.editor.store, self.editor.user, name)
+        model = self.editor.new_dashboard(name)
+        return f"Created blank dashboard '{model.title}' and opened it."
+
+    async def new_dashboard_async(self, title: str | None = None) -> str:
+        """Like :meth:`new_dashboard`, awaited by :class:`~panel_flowdash.agent.live.LiveDashboardOps`."""
+        return self.new_dashboard(title)
+
     async def new_dashboard_from_template_async(
         self, template_id: str, bindings: dict[str, t.Any], title: str | None = None
     ) -> str:
@@ -1013,7 +1071,11 @@ class DashboardOps:
         if self.editor.read_only:
             raise PermissionError("You may only view dashboards here, so you cannot create one.")
         template, doc = await self.template_document_async(template_id, bindings)
-        self._checked_title(title, template)
+        name = self._checked_title(title, template)
+        if self.editor.store is not None and self.editor.dashboard is None:
+            from panel_flowdash.ui.launcher import unique_title
+
+            self.editor.new_dashboard(unique_title(self.editor.store, self.editor.user, name))
         self._require_edit()
         if self.editor._tile_items:
             raise OperationError(
@@ -1923,6 +1985,44 @@ class DashboardOps:
             await recheck_node(self.editor, target_id, timeout=self.check_timeout)
         )
 
+    def _compatible_sources(self, source_id: str, target_id: str, target_port: str) -> list[str]:
+        """Return authorized placeable components whose output fits *target_id*.*target_port*."""
+        target_item = self._item(target_id)
+        target_spec = self.editor.component_specs.get(target_item["component_id"])
+        if target_spec is None:
+            return []
+        port = next((p for p in target_spec.inputs if p.name == target_port), None)
+        if port is None:
+            return []
+        expected = connection_type(port)
+        if normalize_port_type(expected) in (None, ANY):
+            return []
+        source_cid = self._item(source_id)["component_id"]
+        entries = self.editor._component_entries
+        source_is_control = bool(entries.get(source_cid) and entries[source_cid].metadata.sidebar)
+        controls: list[str] = []
+        others: list[str] = []
+        for cid, spec in sorted(self._authorized_specs().items()):
+            if cid == source_cid or self.editor._placement_refusal(cid) is not None:
+                continue
+            ports = [
+                out.name
+                for out in spec.outputs
+                if normalize_port_type(out.type) not in (None, ANY)
+                and port_types_compatible(out.type, expected)
+            ]
+            if not ports:
+                continue
+            label = f"{cid} ({', '.join(ports)})"
+            if entries.get(cid) and entries[cid].metadata.sidebar:
+                controls.append(label)
+            else:
+                others.append(label)
+        chosen = controls if (source_is_control and controls) else [*controls, *others]
+        if len(chosen) > 5:
+            return [*chosen[:5], "..."]
+        return chosen
+
     def _connect(self, source: str, target: str, transform) -> str:
         self._require_edit()
         source_ref = self._port(source, "source")
@@ -1939,6 +2039,18 @@ class DashboardOps:
                     f" Connect it with a transform reducing it to one value, e.g. "
                     f'[{column}{{"op": "aggregate", "how": "sum"}}].'
                 )
+            elif not transform and isinstance(result, str) and result.startswith("Type mismatch:"):
+                matches = self._compatible_sources(source_ref[0], target_id, target_port)
+                if matches:
+                    result += (
+                        f" Components with a compatible output: {', '.join(matches)}. "
+                        "Check output and input port types before calling add_node."
+                    )
+                else:
+                    result += (
+                        " Check output and input port types in the catalogue or "
+                        "list_components before calling add_node."
+                    )
             raise OperationError(result)
         return target_id
 

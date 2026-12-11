@@ -51,10 +51,10 @@ class LiveDashboardOps(DashboardOps):
     def report_context(self):
         return self.app.agent_report_context
 
-    def _check_edit(self):
-        if self.app._current_dashboard is None:
-            raise OperationError("No dashboard is open; open one with open_dashboard first.")
-        super()._check_edit()
+    @property
+    def has_open_dashboard(self) -> bool:
+        """Whether the app currently has a dashboard open."""
+        return self.app._current_dashboard is not None
 
     def _require_edit(self):
         self._check_edit()
@@ -106,6 +106,32 @@ class LiveDashboardOps(DashboardOps):
     def templates(self) -> list:
         """Return the templates the app offers this user; none when the admins turned templates off."""
         return self.app._offered_templates()
+
+    async def new_dashboard_async(self, title: str | None = None) -> str:
+        """Create a new blank dashboard for the user, store it and open it.
+
+        Refused while the open dashboard has unsaved changes, which only the
+        user may save or discard.
+        """
+        app = self.app
+        current = app._current_dashboard
+        if current is not None and not app._can_edit_dashboard(current):
+            raise PermissionError(
+                "You only view the open dashboard; the user can start a new dashboard from "
+                "the home page."
+            )
+        if app._has_unsaved_changes():
+            raise OperationError(
+                "The open dashboard has unsaved changes. Ask the user to save or discard "
+                "them before starting a new dashboard."
+            )
+        from panel_flowdash.ui.launcher import unique_title
+
+        name = unique_title(app.store, app._user_id, self._checked_new_title(title))
+        created = app.store.create_asset(app._user_id, name)
+        app._refresh_sidebar_dashboards()
+        await self.open_dashboard_async(created.asset_id)
+        return f"Created blank dashboard '{created.title}' and opened it."
 
     async def new_dashboard_from_template_async(
         self, template_id: str, bindings: dict[str, t.Any], title: str | None = None
