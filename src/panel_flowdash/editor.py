@@ -1174,6 +1174,14 @@ class _ViewRuns:
         self._instance_id = instance_id
         self._wiring = wiring
         self._latest: list | None = None
+        # Drop held unwatch closures when the component's wiring is released, so
+        # a view reference kept alive outside the editor does not pin them.
+        wiring.append(self._clear)
+
+    def _clear(self):
+        if self._latest is not None:
+            self._latest.clear()
+            self._latest = None
 
     def __call__(self) -> t.Callable[[], t.ContextManager]:
         if self._latest is not None:
