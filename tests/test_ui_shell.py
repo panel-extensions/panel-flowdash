@@ -16,7 +16,7 @@ from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
 from panel_flowdash.auth import Identity
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
-from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
+from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT, breakpoint_for_width
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
@@ -156,6 +156,46 @@ class TestDashboardBarSections:
         bar._on_overflow(bar.overflow.items[0])
         assert editor.surface == "report"
         assert all((item or {}).get("action") != "output:report" for item in bar.overflow.items)
+
+    @pytest.mark.parametrize(
+        ("width", "expected"),
+        [
+            (360, "xs"),
+            (599, "xs"),
+            (600, "sm"),
+            (899, "sm"),
+            (900, "md"),
+            (1199, "md"),
+            (1200, "lg"),
+            (1535, "lg"),
+            (1536, "xl"),
+        ],
+    )
+    def test_breakpoint_for_width_matches_mui_thresholds(self, width, expected):
+        assert breakpoint_for_width(width) == expected
+
+    async def test_standalone_editor_updates_bar_breakpoint_from_window_width(self, editor):
+        bar = editor._dashboard_bar
+        editor._split_view.storage.window_width = 360
+        assert bar.breakpoint == "xs"
+        assert "settings" in _actions(bar)
+        editor._split_view.storage.window_width = 1000
+        assert bar.breakpoint == "md"
+        assert "output:report" in _actions(bar)
+        editor._split_view.storage.window_width = 1440
+        assert bar.breakpoint == "lg"
+        assert "output:report" not in _actions(bar)
+
+    async def test_app_keeps_page_breakpoint_authoritative_over_window_width(self, tmp_path):
+        from panel.util import edit_readonly
+
+        app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore(), notifications=False)
+        bar = app._editor._dashboard_bar
+        with edit_readonly(app._page):
+            app._page.breakpoint = "lg"
+        assert bar.breakpoint == "lg"
+        app._editor._split_view.storage.window_width = 360
+        assert bar.breakpoint == "lg"
 
     async def test_a_reader_on_a_phone_gets_an_overflow_menu(self, editor):
         editor.param.update(editable=False, read_only=True)

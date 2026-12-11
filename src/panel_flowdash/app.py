@@ -1396,6 +1396,7 @@ class FlowDashApp(Viewer):
             page=self._page, following=not self._explicit_color_scheme()
         )
         self._page_dialogs.append(self._color_scheme)
+        self._editor._dashboard_bar._page_managed = True
         self._page.param.watch(self._on_page_breakpoint, "breakpoint")
         self._on_page_breakpoint()
         if self._shell is not None:

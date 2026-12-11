@@ -167,6 +167,7 @@ from panel_flowdash.ui.controls_bar import ControlsBar
 from panel_flowdash.ui.dashboard_bar import (
     PHONE_BREAKPOINT,
     DashboardBar,
+    breakpoint_for_width,
     fullscreen_toolbar,
     hide_on_phone,
 )
@@ -6478,6 +6479,9 @@ class FlowDash(Viewer):
                 self._inspector.refresh_node()
 
     def _on_window_resized(self, _event):
+        width = self._split_view.storage.window_width
+        if width is not None and not self._dashboard_bar._page_managed:
+            self._dashboard_bar.breakpoint = breakpoint_for_width(width)
         self._close_code_panel_if_hidden()
         panel = self._code_panel
         under = panel is not None and self.code_panel_open and self._code_dock.visible

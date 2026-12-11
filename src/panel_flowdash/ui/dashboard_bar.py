@@ -93,6 +93,14 @@ def _below_breakpoint(breakpoint: str | None, limit: str) -> bool:
     )
 
 
+def breakpoint_for_width(width: int) -> str:
+    """Return the Material UI breakpoint name for viewport *width* in pixels."""
+    for name in ("xl", "lg", "md", "sm"):
+        if width >= BREAKPOINTS[name]:
+            return name
+    return "xs"
+
+
 # A button's label sets its line height. Without the label the icon keeps that
 # line height, so an icon-only button is as tall as a labelled one.
 LABEL_LINE_HEIGHT = "calc(0.8125rem * 1.75)"
@@ -472,6 +480,8 @@ class DashboardBar(Viewer):
         self._source_title: str | None = None
         # An Edit click the server got while the asset on screen was still loading, see `_edit`.
         self._edit_when_ready = False
+        # Set by a host FlowDashApp that drives `breakpoint` from `Page.breakpoint`.
+        self._page_managed = False
 
         self.title = pmui.Typography(
             variant="subtitle1",
