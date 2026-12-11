@@ -503,6 +503,27 @@ def test_every_admin_section_fits_a_phone(page, tmp_path, section):
         _fits(page)
 
 
+def test_narrow_admin_switches_sections_through_the_breadcrumb(page, tmp_path):
+    page.set_viewport_size({"width": 800, "height": 900})
+    _serve(page, tmp_path, suffix="/admin/general", registry=REGISTRY)
+    expect(page.locator(".flowdash-admin-nav")).to_be_hidden()
+
+    trail = page.get_by_role("navigation", name="Breadcrumb")
+    current = trail.get_by_role("button", name="General")
+    expect(current).to_be_visible()
+    current.click()
+
+    menu = page.get_by_role("menu", name="Admin")
+    expect(menu).to_be_visible()
+    expect(menu.locator(".group")).to_contain_text(["App"])
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("General")
+
+    menu.get_by_role("menuitem", name=re.compile("Theme")).click()
+    wait_until(lambda: urlparse(page.url).path == "/admin/theme", page, timeout=10000)
+    expect(trail.get_by_role("button", name="Theme")).to_be_visible()
+    expect(page.locator(".flowdash-admin-content")).to_contain_text("Colour scheme")
+
+
 def _open_component_drawer(page):
     page.locator(".flowdash-admin-row-views-turbine-map").get_by_text("Turbine Map").click()
 

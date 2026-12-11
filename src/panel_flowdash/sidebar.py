@@ -205,6 +205,11 @@ class BreadcrumbItem:
             raise ValueError("BreadcrumbItem.title must be a non-empty string.")
         if not isinstance(self.url, str) or not self.url.strip():
             raise ValueError("BreadcrumbItem.url must be a non-empty string.")
+        stripped = self.url.strip()
+        if "://" in stripped or stripped.startswith("//"):
+            raise ValueError(
+                f"BreadcrumbItem.url must be an app route, not an external URL: {self.url!r}."
+            )
 
 
 @dataclass(frozen=True)
@@ -241,6 +246,14 @@ class BreadcrumbSegment:
     def __post_init__(self):  # noqa: D105
         if not isinstance(self.label, str) or not self.label.strip():
             raise ValueError("BreadcrumbSegment.label must be a non-empty string.")
+        if self.url is not None:
+            if not isinstance(self.url, str) or not self.url.strip():
+                raise ValueError("BreadcrumbSegment.url must be a non-empty string or None.")
+            stripped = self.url.strip()
+            if "://" in stripped or stripped.startswith("//"):
+                raise ValueError(
+                    f"BreadcrumbSegment.url must be an app route, not an external URL: {self.url!r}."
+                )
         items = tuple(self.items or ())
         for item in items:
             if not isinstance(item, BreadcrumbItem):

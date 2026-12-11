@@ -1,5 +1,6 @@
 """UI tests for the breadcrumb: its links, sibling menus, keyboard, narrow form and the section hook."""
 
+import getpass
 import re
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
@@ -16,15 +17,15 @@ from panel_flowdash import (
     register,
 )
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import REPORT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
+from panel_flowdash.project import PROJECT_FILE
 
 from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
-PlaywrightTimeoutError = pytest.importorskip("playwright.sync_api").TimeoutError
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -34,7 +35,21 @@ def note(config):
     return "note tile"
 
 
-COMPONENTS = {"Test/note": note}
+@register(page=True, component=False, title="Overview")
+def overview(config):
+    return "overview page"
+
+
+@register(page=True, component=False, title="Forecast")
+def forecast(config):
+    return "forecast page"
+
+
+COMPONENTS = {
+    "Test/note": note,
+    "Analytics/overview": overview,
+    "Operations/forecast": forecast,
+}
 
 METRICS = ["Carbon intensity", "CO2 emissions", "CO2 per person", "Energy use", "Renewables"]
 LONG_SOURCE = "owid_energy_and_emissions_by_country"
@@ -121,8 +136,13 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
     routes = {
         "/": factory,
         "/browse": factory,
+        "/chats": factory,
         "/reports": factory,
         "/components": factory,
+        "/admin": factory,
+        "/admin/[^/]+": factory,
+        "/Analytics/overview": factory,
+        "/Operations/forecast": factory,
         "/data(/.*)?": factory,
         "/nowhere": factory,
         "/asset/[^/]+": factory,
@@ -134,8 +154,10 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
     ("route", "links", "current"),
     [
         ("/browse", [], "Browse"),
+        ("/chats", [], "Chats"),
         ("/reports", [], "Reports"),
         ("/components", [], "Components"),
+        ("/Analytics/overview", [], "Overview"),
         ("/nowhere", [], "Page not found"),
         ("/data", ["Data"], "Tables"),
         ("/data/metrics/Renewables", ["Data", "Metrics"], "Renewables"),
@@ -143,13 +165,92 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
 )
 def test_each_route_names_its_place(page, route, links, current):
     store, _ = _store("Plant")
-    _serve(page, store, route)
+    store, _ = _store("Wind Q&A", kind=CHAT_KIND, start=store)
+    _serve(page, store, route, chats=True)
 
     expect(_current(page)).to_have_text(current)
     trail_links = _trail(page).get_by_role("link")
     expect(trail_links).to_have_text(links)
     # Home is the root, the logo and the app's name, so it has no segment.
     expect(_trail(page).get_by_text("Home", exact=True)).to_have_count(0)
+
+
+def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
+    store, _ = _store("Plant")
+    _serve(page, store, "/Analytics/overview", width=1440)
+
+    trail = _trail(page)
+    # Pages is a static group label, not a link.
+    expect(trail.locator(".seg.static")).to_have_text("Pages")
+    expect(trail.get_by_role("link")).to_have_count(0)
+    current = trail.get_by_role("button", name="Overview")
+    current.click()
+    menu = page.get_by_role("menu", name="Pages")
+    expect(menu).to_be_visible()
+    expect(menu.locator(".group")).to_have_text(["Analytics", "Operations"])
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Overview")
+    menu.get_by_role("menuitem", name=re.compile("Forecast")).click()
+    wait_until(lambda: _path(page) == "/Operations/forecast", page, timeout=10000)
+    expect(trail.get_by_role("button", name="Forecast")).to_be_visible()
+
+    # On a phone, the up arrow points to Home (the nearest ancestor with a path)
+    # and the sheet's Go up menu omits the pathless Pages segment.
+    page.set_viewport_size({"width": 390, "height": 844})
+    up = trail.get_by_role("link", name="Up to FlowDash")
+    expect(up).to_be_visible()
+    expect(up).to_have_attribute("href", re.compile(r"/$"))
+    trail.get_by_role("button", name="Forecast").click()
+    sheet = page.get_by_role("dialog", name="Forecast")
+    expect(sheet).to_be_visible()
+    go_up = sheet.get_by_role("menu", name="Go up").get_by_role("menuitem")
+    expect(go_up.locator(".label")).to_have_text(["FlowDash"])
+    page.keyboard.press("Escape")
+    expect(sheet).to_have_count(0)
+    up.click()
+    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+
+
+def test_a_chat_sits_under_chats_and_lists_only_chats(page):
+    store, _ = _store("Plant")
+    store, (wind_chat, solar_chat) = _store("Wind Q&A", "Solar Q&A", kind=CHAT_KIND, start=store)
+    _serve(page, store, f"/asset/{solar_chat}", chats=True)
+
+    current = _trail(page).get_by_role("button", name="Solar Q&A")
+    expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    chats_link = _trail(page).get_by_role("link", name="Chats", exact=True)
+    expect(chats_link).to_have_attribute("href", re.compile(r"/chats$"))
+    current.click()
+    menu = page.get_by_role("menu", name="Chats")
+    expect(menu).to_be_visible()
+    rows = menu.get_by_role("menuitem")
+    expect(rows.locator(".label")).to_have_text(["Wind Q&A", "Solar Q&A"])
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Solar Q&A")
+    rows.first.click()
+    wait_until(lambda: _path(page) == f"/asset/{wind_chat}", page, timeout=10000)
+    expect(_trail(page).get_by_role("button", name="Wind Q&A")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+
+def test_admin_route_lists_sections_by_group(page, tmp_path):
+    (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
+    store, _ = _store("Plant")
+    _serve(page, store, "/admin/theme", project_dir=tmp_path)
+
+    trail = _trail(page)
+    expect(trail.get_by_role("link", name="Admin", exact=True)).to_have_attribute(
+        "href", re.compile(r"/admin$")
+    )
+    current = trail.get_by_role("button", name="Theme")
+    expect(current).to_be_visible()
+    current.click()
+    menu = page.get_by_role("menu", name="Admin")
+    expect(menu).to_be_visible()
+    expect(menu.locator(".group")).to_contain_text(["App"])
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Theme")
+    menu.get_by_role("menuitem", name=re.compile("General")).click()
+    wait_until(lambda: _path(page) == "/admin/general", page, timeout=10000)
+    expect(trail.get_by_role("button", name="General")).to_be_visible()
 
 
 def test_a_report_sits_under_reports_whose_label_goes_there(page):
@@ -280,9 +381,7 @@ def test_kiosk_has_no_breadcrumb(page):
     _serve(page, store, f"/asset/{plant}?kiosk=1")
 
     expect(page.get_by_text("note tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    # The full screen layout covers the top bar, so nothing in the trail can be reached.
-    with pytest.raises(PlaywrightTimeoutError):
-        _trail(page).click(trial=True, timeout=2000)
+    expect(_trail(page)).to_be_hidden()
 
 
 def test_a_phone_shows_the_parent_and_opens_a_sheet(page):
@@ -333,3 +432,41 @@ def test_a_long_trail_gives_way_in_steps(page):
     expect(_current(page)).to_have_text("Tables")
     current = stable_box(_current(page), page)
     assert current["width"] >= 40
+
+
+def test_the_ladder_steps_back_up_when_a_sibling_shrinks(page):
+    store, _ = _store("Plant")
+    _serve(page, store, f"/data/{LONG_SOURCE}/{LONG_TABLE}", width=1440)
+
+    trail = _trail(page)
+    expect(trail).to_have_attribute("data-level", "0")
+
+    # Widen a sibling in the top bar without resizing the viewport so the trail folds.
+    trail.evaluate(
+        """(nav) => {
+          const host = nav.getRootNode().host
+          let row = host.parentElement
+          while (row && getComputedStyle(row).display === "contents") row = row.parentElement
+          let sibling = row.lastElementChild
+          while (sibling && getComputedStyle(sibling).display === "contents") sibling = sibling.firstElementChild
+          sibling.dataset.prevMinWidth = sibling.style.minWidth || ""
+          sibling.style.minWidth = "900px"
+        }"""
+    )
+    expect(trail.get_by_role("button", name="Path")).to_be_visible()
+    folded_level = int(trail.get_attribute("data-level"))
+    assert folded_level >= 3
+
+    # Narrow the sibling back at the same viewport: the trail must step back up.
+    trail.evaluate(
+        """(nav) => {
+          const host = nav.getRootNode().host
+          let row = host.parentElement
+          while (row && getComputedStyle(row).display === "contents") row = row.parentElement
+          let sibling = row.lastElementChild
+          while (sibling && getComputedStyle(sibling).display === "contents") sibling = sibling.firstElementChild
+          sibling.style.minWidth = sibling.dataset.prevMinWidth
+        }"""
+    )
+    expect(trail).to_have_attribute("data-level", "0")
+    expect(trail.get_by_role("link", name=LONG_SOURCE)).to_be_visible()
