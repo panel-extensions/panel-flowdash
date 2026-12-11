@@ -8,6 +8,7 @@ import importlib.util
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import panel as pn
@@ -28,7 +29,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, make_authorize_callback
+from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
@@ -290,6 +291,7 @@ class Serve(_PanelServe):
     _admin_link_prefix: str | None = None
     _ssl = False
     _schedule_params: dict | None = None
+    _current_auth_config: Callable[[], AuthConfig] | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
@@ -499,6 +501,7 @@ class Serve(_PanelServe):
             project_file,
             project_dir,
         )
+        self._current_auth_config = current_auth_config
 
         try:
             project = (
@@ -608,6 +611,10 @@ class Serve(_PanelServe):
 
     def customize_kwargs(self, args, server_kwargs):
         kwargs = super().customize_kwargs(args, server_kwargs)
+        if self._current_auth_config is not None and kwargs.get("auth_provider") is not None:
+            kwargs["auth_provider"] = wrap_auth_provider(
+                kwargs["auth_provider"], self._current_auth_config
+            )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
         # A dashboard opened from home requests some stylesheets relative to its

@@ -20,6 +20,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.port_types import convert_value, table_conversion
 from panel_flowdash.transforms import (
     TRANSFORMS,
     Filter,
@@ -345,6 +346,9 @@ class TransformEditor(Viewer):
         self._owner = owner
         self._edge_id = edge_id
         self._steps: list[Transform] = []
+        # The leading ``as`` step of an edge from a former output's form, kept
+        # but not shown; steps the user adds replace it, as they take a table.
+        self._form: list[dict[str, t.Any]] = []
         # Steps shown expanded, by identity, so expansion follows a moved step.
         self._expanded: set[int] = set()
         self._rejection: str | None = None
@@ -372,9 +376,14 @@ class TransformEditor(Viewer):
     # Loading
     # ------------------------------------------------------------------
 
-    def _applied(self) -> list[dict[str, t.Any]]:
+    def _stored(self) -> list[dict[str, t.Any]]:
         key = self._key
         return (self._owner.graph.get_edge_transform(*key) if key else None) or []
+
+    def _applied(self) -> list[dict[str, t.Any]]:
+        """Return the edge's steps without the ``as`` step of a former form."""
+        stored = self._stored()
+        return stored[1:] if stored and stored[0].get("op") == "as" else stored
 
     @property
     def has_draft(self) -> bool:
@@ -389,6 +398,8 @@ class TransformEditor(Viewer):
     def reset(self):
         """Show the transform applied to the edge, dropping any draft."""
         self._loaded = True
+        stored = self._stored()
+        self._form = stored[:1] if stored and stored[0].get("op") == "as" else []
         self._base = self._applied()
         self._steps = parse_transform(self._base)
         self._expanded = set()
@@ -444,9 +455,27 @@ class TransformEditor(Viewer):
         return failed
 
     def _source_value(self):
+        if self._form and self._steps:
+            return self._table_input()
         key = self._key
         expr = self._owner.graph.get_edge_expression(*key, stage=0) if key else None
         return None if expr is None else expr.rx.value
+
+    def _table_input(self):
+        """Return the source's output as the table steps receive, None where it is none."""
+        key = self._key
+        if key is None:
+            return None
+        state = self._owner.graph.get_state(key[0])
+        value = getattr(state, key[1], None) if state is not None else None
+        port = self._owner._port_spec(key[0], key[1], output=True)
+        chain = table_conversion(port.type if port is not None else None)
+        if not chain or value is None or is_failure(value):
+            return value
+        try:
+            return convert_value(value, chain, self._owner._component_instances.get(key[0]))
+        except Exception:
+            return None
 
     def _target_title(self) -> str:
         key = self._key
@@ -494,7 +523,10 @@ class TransformEditor(Viewer):
             )
         if self.issue:
             rows.append(self._consequence(rejected=failed is None))
-        last = checks[-1].after if checks else value
+        if checks:
+            last = checks[-1].after
+        else:
+            last = self._table_input() if self._form else value
         rows += self._add_section(last, blocked=failed is not None)
         self._body[:] = rows
 
@@ -790,8 +822,9 @@ class TransformEditor(Viewer):
             steps = [
                 s.to_dict() for s, c in zip(self._steps, checks, strict=True) if not c.missing
             ]
-            if steps != self._applied():
-                result = self._owner.set_edge_transform(*key, steps)
+            stored = steps or self._form
+            if stored != self._stored():
+                result = self._owner.set_edge_transform(*key, stored)
                 if result is not True:
                     self._rejection = self._explain(checks)
             if self._rejection is None and len(steps) == len(self._steps):

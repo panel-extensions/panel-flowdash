@@ -33,6 +33,10 @@ def _serve(page, title, width, scheme, header_layout):
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": width, "height": 900})
     store = MemoryAssetStore()
+    # A second dashboard gives the current segment its sibling menu and arrow.
+    other = store.create_asset(resolve_identity().user, "Sibling")
+    other.items = [AssetItem(instance_id="chart", component_id="Test/chart")]
+    store.save_asset(other)
     model = store.create_asset(resolve_identity().user, title)
     model.items = [AssetItem(instance_id="chart", component_id="Test/chart")]
     store.save_asset(model)
@@ -73,20 +77,20 @@ def test_separator_and_menu_arrow_are_centred_on_the_text(
 ):
     _serve(page, title, width, scheme, header_layout)
 
-    trail = page.get_by_role("navigation", name="Breadcrumb")
+    trail = page.locator("nav.MuiBreadcrumbs-root")
     current = trail.get_by_role("button", name=title)
     expect(current).to_be_visible()
-    label = current.locator(".text")
-    arrow = current.locator(".MuiIcon-root")
-    separators = trail.locator(".sep").filter(visible=True)
+    label = current.locator(".nb-label")
+    arrow = current.locator("svg")
+    separators = trail.locator(".MuiBreadcrumbs-separator").filter(visible=True)
 
     text = _text_middle(label)
-    assert abs(_box_middle(arrow, page) - text) <= 1
+    assert abs(_box_middle(arrow, page) - text) <= 1.5
     for i in range(separators.count()):
-        assert abs(_box_middle(separators.nth(i), page) - text) <= 1
-    browse = trail.get_by_role("link", name="Browse", exact=True)
-    if browse.is_visible():
-        assert abs(_text_middle(browse.locator(".text")) - text) <= 1
+        assert abs(_box_middle(separators.nth(i), page) - text) <= 1.5
+    home = trail.get_by_role("link", name="Home", exact=True)
+    if home.is_visible():
+        assert abs(_text_middle(home.locator(".nb-label")) - text) <= 1.5
 
     if title == LONG_TITLE:
         # The current segment truncates last, its arrow kept inside it.

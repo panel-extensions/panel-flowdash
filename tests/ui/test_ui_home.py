@@ -185,7 +185,7 @@ def test_the_home_switch_shows_browse_and_a_reload_keeps_it(page, ledger, width)
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
     wait_until(lambda: urlparse(page.url).query == "view=browse", page, timeout=10000)
     # Home stays the rail's destination and the breadcrumb's root: the switch is no segment.
-    expect(page.get_by_role("navigation", name="Breadcrumb")).not_to_contain_text("Browse")
+    expect(page.locator("nav.MuiBreadcrumbs-root")).not_to_contain_text("Browse")
     if width > 600:
         rail = page.get_by_role("navigation").get_by_role("button", name="Home", exact=True)
         expect(rail).to_have_attribute("aria-current", "page")

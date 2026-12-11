@@ -223,13 +223,13 @@ class BreadcrumbSegment:
     Attributes
     ----------
     label
-        The segment's label; its full text also shows in a tooltip and in the
-        narrow screen's sheet when the bar truncates it.
+        The segment's label; its full text also shows in tooltips and menus
+        when the bar truncates it.
     url
         The app route the label opens, or None for a segment that only names
         where you are.
     icon
-        Optional Material icon name, shown in the narrow screen's sheet.
+        Optional Material icon name, shown in fold and sibling menus.
     items
         The segment's siblings, listed in its menu in this order. Leave it
         empty for a segment without a menu.

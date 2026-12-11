@@ -19,7 +19,7 @@ import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.config_choices import columns_of
-from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
+from panel_flowdash.port_types import ANY, conversion, normalize_port_type
 from panel_flowdash.transforms import apply_transform, parse_transform
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.value_text import error_text, safe_repr
@@ -51,7 +51,8 @@ _NOTE_STYLE = {"color": "var(--mui-palette-text-secondary)"}
 
 
 def _is_subtype(source: str | None, of: str) -> bool:
-    return normalize_port_type(source) not in (None, ANY) and port_types_compatible(source, of)
+    """Whether *source* is *of*, a registered subtype of it, or converts to it."""
+    return normalize_port_type(source) not in (None, ANY) and conversion(source, of) is not None
 
 
 def bridge_kind(source_type: str | None, target_type: str | None) -> str | None:
@@ -158,7 +159,8 @@ class TransformOffer(Viewer):
                 f"{source} is a table and {target} takes a number. Pick a column "
                 "and how to reduce it to one value."
             )
-            columns = columns_of(value) or []
+            port = editor._port_spec(source_id, source_port, output=True)
+            columns = columns_of(value, port.type if port is not None else None) or []
             self._types = dict(columns)
             numeric = [name for name, kind_ in columns if kind_ in _NUMERIC_COLUMNS]
             ordered = numeric + [name for name, _ in columns if name not in numeric]
@@ -220,8 +222,11 @@ class TransformOffer(Viewer):
         if self._kind == "column" and not self.steps()[0]["column"]:
             self._refuse("Pick a column.")
             return
-        source_id, source_port = self._mapping[:2]
-        value = getattr(editor.graph.get_state(source_id), source_port, None)
+        try:
+            value = editor.graph.edge_input(*self._mapping, transform=self.steps())
+        except Exception as exc:
+            self._refuse(f"This gives no number: {error_text(exc)}")
+            return
         if value is not None:
             try:
                 result = apply_transform(parse_transform(self.steps()), value)

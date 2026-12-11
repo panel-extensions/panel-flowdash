@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import typing as t
 
-from .ops import DashboardOps, OperationError
+from .ops import DashboardOps, OperationError, _clean_title
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -51,10 +51,10 @@ class LiveDashboardOps(DashboardOps):
     def report_context(self):
         return self.app.agent_report_context
 
-    def _check_edit(self):
-        if self.app._current_dashboard is None:
-            raise OperationError("No dashboard is open; open one with open_dashboard first.")
-        super()._check_edit()
+    @property
+    def has_open_dashboard(self) -> bool:
+        """Whether the app currently has a dashboard open."""
+        return self.app._current_dashboard is not None
 
     def _require_edit(self):
         self._check_edit()
@@ -107,14 +107,7 @@ class LiveDashboardOps(DashboardOps):
         """Return the templates the app offers this user; none when the admins turned templates off."""
         return self.app._offered_templates()
 
-    async def new_dashboard_from_template_async(
-        self, template_id: str, bindings: dict[str, t.Any], title: str | None = None
-    ) -> str:
-        """Save a template filled in with *bindings* as a new dashboard of the user and open it.
-
-        Refused while the open dashboard has unsaved changes, which only the
-        user may save or discard.
-        """
+    def _check_can_create(self) -> None:
         app = self.app
         current = app._current_dashboard
         if current is not None and not app._can_edit_dashboard(current):
@@ -127,6 +120,33 @@ class LiveDashboardOps(DashboardOps):
                 "The open dashboard has unsaved changes. Ask the user to save or discard "
                 "them before starting a new dashboard."
             )
+
+    async def new_dashboard_async(self, title: str | None = None) -> str:
+        """Create a new blank dashboard for the user, store it and open it.
+
+        Refused while the open dashboard has unsaved changes, which only the
+        user may save or discard.
+        """
+        self._check_can_create()
+        app = self.app
+        from panel_flowdash.ui.launcher import unique_title
+
+        name = unique_title(app.store, app._user_id, _clean_title(title, default="Untitled"))
+        created = app.store.create_asset(app._user_id, name)
+        app._refresh_sidebar_dashboards()
+        await self.open_dashboard_async(created.asset_id)
+        return f"Created blank dashboard '{created.title}' and opened it."
+
+    async def new_dashboard_from_template_async(
+        self, template_id: str, bindings: dict[str, t.Any], title: str | None = None
+    ) -> str:
+        """Save a template filled in with *bindings* as a new dashboard of the user and open it.
+
+        Refused while the open dashboard has unsaved changes, which only the
+        user may save or discard.
+        """
+        self._check_can_create()
+        app = self.app
         template, doc = await self.template_document_async(template_id, bindings)
         name = self._checked_title(title, template)
         created = app._new_dashboard_from_document(doc, name, template_id)

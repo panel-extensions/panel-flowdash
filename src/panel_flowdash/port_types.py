@@ -14,8 +14,14 @@ Parameter still validates every value it receives at runtime.
 from __future__ import annotations
 
 import hashlib
+import inspect
+import math
+import numbers
 import threading
+from collections import deque
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Any
 
 ANY = "any"
 
@@ -31,6 +37,10 @@ _COLORS: dict[str, str] = {}
 # Canonical name -> built-in dark-theme handle color, used unless overridden.
 _BUILTIN_LIGHT_COLORS: dict[str, str] = {}
 _BUILTIN_DARK_COLORS: dict[str, str] = {}
+# Canonical name -> the spelling it was first registered under, e.g. "DataFrame".
+_NAMES: dict[str, str] = {}
+# Canonical source type -> canonical target type -> converter.
+_CONVERTERS: dict[str, dict[str, Converter]] = {}
 
 _KNOWN_CUSTOM_COLORS: dict[str, tuple[str, str]] = {
     "lumen.source": ("#6D4C41", "#BCAAA4"),
@@ -112,6 +122,7 @@ def register_port_type(
                     f"Port type alias {spelling!r} already names {existing!r}, not {canonical!r}."
                 )
             _ALIASES[key] = canonical
+        _NAMES.setdefault(canonical, name)
         supers = _SUPERTYPES.setdefault(canonical, set())
         for parent in subtype_of:
             parent_key = _ALIASES.setdefault(_key(parent), _key(parent))
@@ -202,6 +213,177 @@ def port_types_compatible(source: str | None, target: str | None) -> bool:
     if source_type in (None, ANY) or target_type in (None, ANY):
         return True
     return source_type == target_type or target_type in _supertypes(source_type)
+
+
+@dataclass(frozen=True)
+class Converter:
+    """Turns a value of one port type into another, see :func:`register_converter`."""
+
+    source: str
+    target: str
+    convert: Callable
+    describe: Callable | None = None
+    _takes_node: bool = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        """Read once whether ``convert`` takes the source ``node``."""
+        object.__setattr__(self, "_takes_node", _accepts_keyword(self.convert, "node"))
+
+    def __call__(self, value: Any, node: Any = None) -> Any:
+        if value is None:
+            return None
+        if self._takes_node:
+            return self.convert(value, node=node)
+        return self.convert(value)
+
+
+def _accepts_keyword(fn: Callable, name: str) -> bool:
+    try:
+        parameters = inspect.signature(fn).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(p.name == name or p.kind is p.VAR_KEYWORD for p in parameters)
+
+
+def register_converter(
+    source: str,
+    target: str,
+    convert: Callable,
+    *,
+    describe: Callable | None = None,
+) -> Converter:
+    """Register how an output of type *source* feeds an input of type *target*.
+
+    A node declares one output, its result in its richest form, and FlowDash
+    converts it to the type each input it is connected to requires, e.g. a
+    query's lazy result to the DataFrame a table shows and on to the number a
+    KPI shows. Converters chain, so registering ``A -> B`` lets an ``A``
+    output feed every input a ``B`` output can.
+
+    Parameters
+    ----------
+    source, target
+        The port types converted between; spellings normalize as for
+        :func:`register_port_type`.
+    convert
+        ``convert(value)`` returning the value in the target type. It may also
+        take ``node``, the source component instance, e.g. to read a setting
+        of its editor. Raise ``ValueError`` when the value does not fit the
+        target, e.g. a table of many rows for a number: the edge then fails
+        with that message instead of carrying nothing. It is not called with
+        None.
+    describe
+        Optional ``describe(value)`` returning how the converted value reads
+        to a person as plain text, e.g. ``"it as table `orders`"``, used in the
+        line saying what each consumer receives ("**orders_sql** gets it as
+        table `orders`"); a span in backticks is shown as code. Without one
+        the value is summarized.
+
+    Returns
+    -------
+    Converter
+    """
+    source_type, target_type = normalize_port_type(source), normalize_port_type(target)
+    if source_type in (None, ANY) or target_type in (None, ANY):
+        raise ValueError("Converters connect two named port types, not 'any'.")
+    converter = Converter(source_type, target_type, convert, describe)
+    with _LOCK:
+        _CONVERTERS.setdefault(source_type, {})[target_type] = converter
+    return converter
+
+
+def conversion(source: str | None, target: str | None) -> list[Converter] | None:
+    """Return the converters taking an output of type *source* to an input of type *target*.
+
+    An empty list when no conversion is needed, as the types are compatible
+    or one of them is untyped, and None when no chain of converters leads
+    from one to the other. The shortest chain wins; a converter registered
+    for a supertype of *source*, or to a subtype of *target*, applies too.
+    """
+    if port_types_compatible(source, target):
+        return []
+    start, goal = normalize_port_type(source), normalize_port_type(target)
+    with _LOCK:
+        queue: deque[tuple[str, list[Converter]]] = deque([(start, [])])
+        seen = {start}
+        while queue:
+            current, chain = queue.popleft()
+            for origin in (current, *sorted(_supertypes(current))):
+                for converter in _CONVERTERS.get(origin, {}).values():
+                    step = [*chain, converter]
+                    reached = converter.target
+                    if reached == goal or goal in _supertypes(reached):
+                        return step
+                    if reached not in seen:
+                        seen.add(reached)
+                        queue.append((reached, step))
+    return None
+
+
+def conversion_targets(source: str | None) -> list[str]:
+    """Return the types an output of type *source* converts to, nearest first, as registered."""
+    start = normalize_port_type(source)
+    if start in (None, ANY):
+        return []
+    found: list[str] = []
+    with _LOCK:
+        queue = deque([start])
+        seen = {start}
+        while queue:
+            current = queue.popleft()
+            for origin in (current, *sorted(_supertypes(current))):
+                for target in _CONVERTERS.get(origin, {}):
+                    if target not in seen:
+                        seen.add(target)
+                        found.append(_NAMES.get(target, target))
+                        queue.append(target)
+    return found
+
+
+def convert_value(value: Any, chain: Iterable[Converter], node: Any = None) -> Any:
+    """Run *value* through a chain of converters, as returned by :func:`conversion`."""
+    for converter in chain:
+        value = converter(value, node)
+    return value
+
+
+def table_conversion(port_type: str | None) -> list[Converter] | None:
+    """Return the converters reading an output of *port_type* as a table, or None if it is no table.
+
+    Empty for a DataFrame, or a type registered as one, and None for an
+    untyped output, which may hold anything.
+    """
+    if normalize_port_type(port_type) in (None, ANY):
+        return None
+    return conversion(port_type, "DataFrame")
+
+
+def single_number(frame: Any) -> Any:
+    """Return the one number of a one-row, one-column table, raising ``ValueError`` otherwise.
+
+    A finite real number only. FlowDash registers no ``DataFrame -> Number``
+    converter, so a plain table dropped on a number input offers to pick a
+    column and aggregate it; a component whose output is a query, e.g.
+    ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
+    "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
+    """
+    shape = getattr(frame, "shape", None)
+    if shape != (1, 1):
+        rows, columns = shape if isinstance(shape, tuple) and len(shape) == 2 else ("?", "?")
+        raise ValueError(
+            f"A number needs a result of one row of one number, got {rows} row"
+            f"{'' if rows == 1 else 's'} of {columns} column{'' if columns == 1 else 's'}."
+        )
+    value = frame.iat[0, 0]
+    item = getattr(value, "item", None)
+    value = item() if callable(item) and getattr(value, "ndim", None) == 0 else value
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, numbers.Real)
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(f"A number needs a finite numeric result, got {value!r}.")
+    return value
 
 
 def _register_builtin(
@@ -325,3 +507,5 @@ def _register_builtin_types():
 
 
 _register_builtin_types()
+# Shown as Python's and param's names are spelled.
+_NAMES.update({"number": "Number", "int": "Integer", "str": "String", "bool": "Boolean"})
