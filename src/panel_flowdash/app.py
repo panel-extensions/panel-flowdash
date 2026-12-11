@@ -157,6 +157,7 @@ from panel_flowdash.ui.shell import (
     HEADER_SX,
     RAIL_PREFERENCE,
     RAIL_TOGGLE,
+    TRAIL_HEADER_SX,
     AppShell,
     Crumb,
 )
@@ -1284,6 +1285,9 @@ class FlowDashApp(Viewer):
         self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # The asset id last refused, missing or not shared, which the breadcrumb names.
+        self._refused_asset: str | None = None
+        self._header_trail = False
         # Home with `home="explore"`, one per session, and the question a chat
         # started from it asks once open: (chat id, question, model id).
         self._home_page: HomePage | None = None
@@ -2460,7 +2464,16 @@ class FlowDashApp(Viewer):
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
         inert = _NAVIGATING_SX if self._pending_navigation else {}
-        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+        base = self._page_sx
+        if self._header_trail:
+            base = _merged(base, TRAIL_HEADER_SX)
+        return {**base, **header_sx[self._dashboard_header], **inert}
+
+    def _set_header_trail(self, trail: bool):
+        """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
+        if self._header_trail != trail:
+            self._header_trail = trail
+            self._sync_page_sx()
 
     def _sync_page_sx(self):
         if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
@@ -3498,6 +3511,7 @@ class FlowDashApp(Viewer):
         if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
+            self._refused_asset = None
             # View mode with the viewer's rights on *model*, as `_show_dashboard` then shows
             # it, so the dashboard bar shows the actions it keeps once loaded.
             _can_admin, can_edit = self._dashboard_rights(model)
@@ -3545,6 +3559,9 @@ class FlowDashApp(Viewer):
             edit = False
         if dashboard is None:
             self._leave_dashboard()
+            self._refused_asset = asset_id
+            if self._shell is not None:
+                self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
                 self._dialog,
@@ -3554,6 +3571,7 @@ class FlowDashApp(Viewer):
                 self._share_dialog,
             ]
             return None
+        self._refused_asset = None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)

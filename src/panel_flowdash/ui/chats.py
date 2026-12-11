@@ -10,7 +10,7 @@ from __future__ import annotations
 import typing as t
 
 from panel_flowdash.asset_store import CHAT_KIND, AssetModel
-from panel_flowdash.sidebar import SidebarSection
+from panel_flowdash.sidebar import BreadcrumbSegment, SidebarSection
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -29,6 +29,11 @@ def own_chats(app: FlowDashApp) -> list[AssetModel]:
     )
 
 
+def not_found_below(_ctx, subpath: str, _query: str) -> list[BreadcrumbSegment]:
+    """Name a path below a list page that shows no item: the page says it was not found."""
+    return [BreadcrumbSegment("Page not found")] if subpath else []
+
+
 def chats_section() -> SidebarSection:
     """Build the built-in Chats section, listed when `FlowDashApp.chats` is on.
 
@@ -41,5 +46,6 @@ def chats_section() -> SidebarSection:
         order=CHATS_ORDER,
         route=CHATS_ROUTE,
         view=lambda ctx, subpath: ctx.app._chats_page(subpath),
+        crumbs=not_found_below,
         visible=lambda ctx: ctx.app._chats_offered(),
     )

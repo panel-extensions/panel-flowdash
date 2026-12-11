@@ -50,6 +50,15 @@ if CDN_ENABLED:
     EXTENSION_CDN[DIST_PATH] = CDN_BASE
 
 
+def prefixed(path: str) -> str:
+    """Return *path* anchored under the server's ``--prefix`` and ``--root-path``."""
+    base = normalize_root_path(state.base_url)
+    root = normalize_root_path(state._base_url)
+    if root and base != root and not base.startswith(f"{root}/"):
+        base = f"{root}{base}"
+    return f"{base}{path if path.startswith('/') else '/' + path}"
+
+
 class CompiledComponent(MaterialUIComponent):
     """A MaterialUIComponent whose import map holds in any route it is first shown on.
 
@@ -118,8 +127,4 @@ class CompiledComponent(MaterialUIComponent):
         path = url.removeprefix("./")
         while path.startswith("../"):
             path = path[3:]
-        base = (state.base_url or "/").rstrip("/")
-        root = normalize_root_path(state._base_url)
-        if root and base != root and not base.startswith(f"{root}/"):
-            base = f"{root}{base}"
-        return f"{base}/{path}"
+        return prefixed(path)

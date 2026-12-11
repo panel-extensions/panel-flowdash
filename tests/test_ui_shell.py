@@ -3,17 +3,25 @@
 import asyncio
 import re
 import sys
+from datetime import UTC, datetime, timedelta
 
 import panel as pn
 import pytest
 from bokeh.document import Document
 from panel.io.state import set_curdoc
 
-from panel_flowdash import SidebarAction, SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash import (
+    BreadcrumbItem,
+    BreadcrumbSegment,
+    SidebarAction,
+    SidebarContext,
+    SidebarItem,
+    SidebarSection,
+)
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
-from panel_flowdash.auth import Identity
+from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
@@ -490,7 +498,11 @@ class TestAppShell:
         assert app._page.header_color == "paper"
         assert list(app._page.rail) == app._shell.rail_content
         for key, value in HEADER_SX.items():
-            assert app._page.sx[key] == value
+            if isinstance(value, dict):
+                # The trail's rules for phones are merged into the same media query.
+                assert value.items() <= app._page.sx[key].items()
+            else:
+                assert app._page.sx[key] == value
 
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
@@ -619,16 +631,28 @@ class TestAppShell:
         assert app._shell.rail.active is None
 
     async def test_dashboard_crumbs_and_switcher(self, app):
-        _open(app, "Depot")
+        depot = _open(app, "Depot")
         model = _open(app, "Plant")
+        # Most recently edited first, whatever order the store lists them in.
+        depot.updated_at = datetime.now(UTC) - timedelta(days=2)
+        model.updated_at = datetime.now(UTC)
+        app.store.list_accessible = lambda *_args, **_kwargs: [depot, model]
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         shell = app._shell
         assert shell._active() == "dashboards"
-        assert shell.crumbs() == [Crumb("Browse", "/"), Crumb("Plant")]
-        assert shell.dashboard_switcher in shell.breadcrumb.objects
-        labels = [i["label"] for i in shell.dashboard_switcher.items if i]
-        assert labels == ["Depot", "Plant", "All dashboards"]
-        assert model.asset_id in shell.dashboard_switcher.items[1]["path"]
-        assert shell.dashboard_switcher.items[-1]["path"] == "/"
+        assert shell.crumbs() == [Crumb("Plant")]
+        (current,) = shell.breadcrumb.segments
+        # A dashboard sits directly under Home and lists its siblings, newest first.
+        menu = current["menu"]
+        assert [i["label"] for i in menu["items"]] == ["Plant", "Depot"]
+        assert [i["current"] for i in menu["items"]] == [True, False]
+        assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        assert menu["items"][0]["href"].endswith(menu["items"][0]["path"])
+        # The NestedBreadcrumbs tree starts at Home so compact mode's back arrow reaches it.
+        (root_node,) = shell.breadcrumb.items
+        assert (root_node["label"], root_node["path"]) == ("Home", "/")
+        assert [i["label"] for i in root_node["items"]] == ["Plant", "Depot"]
+        assert shell.breadcrumb.active == (0, 0)
 
     async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
         chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
@@ -641,18 +665,17 @@ class TestAppShell:
         model = _open(app, "Plant")
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell._active() == "dashboards"
-        assert shell.crumbs()[0] == Crumb("Browse", "/")
+        assert shell.crumbs() == [Crumb("Plant")]
 
     async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(self, app):
         model = _open(app, "Plant")
         app.home_dashboard = "Plant"
         shell = app._shell
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-        assert shell.crumbs() == [Crumb("Browse", LAUNCHER_ROUTE), Crumb("Plant")]
-        assert shell.dashboard_switcher.items[-1]["path"] == LAUNCHER_ROUTE
+        assert shell.crumbs() == [Crumb("Plant")]
         shell.sync(LAUNCHER_ROUTE)
         assert shell._active() == "dashboards"
-        assert shell.crumbs() == [Crumb("Home", "/"), Crumb("Browse")]
+        assert shell.crumbs() == [Crumb("Browse")]
 
     async def test_crumb_waits_for_the_dashboard_to_load(self, app):
         _open(app, "Plant")
@@ -662,10 +685,12 @@ class TestAppShell:
     @pytest.mark.parametrize(
         ("path", "crumbs"),
         [
+            # Home is the root, so it has no trail.
             ("/", []),
-            (COMPONENTS_ROUTE, [Crumb("Home", "/"), Crumb("Components")]),
-            ("/Analytics/page", [Crumb("Home", "/"), Crumb("Analytics"), Crumb("Overview")]),
-            ("/nowhere", [Crumb("Home", "/")]),
+            (COMPONENTS_ROUTE, [Crumb("Components")]),
+            ("/Analytics/page", [Crumb("Pages"), Crumb("Overview")]),
+            ("/nowhere", [Crumb("Page not found")]),
+            ("/access-denied", [Crumb("No access")]),
         ],
     )
     async def test_route_crumbs(self, app, path, crumbs):
@@ -676,14 +701,22 @@ class TestAppShell:
         _open(app)
         calls = []
         app._request_navigation = lambda path, search="": calls.append(path)
-        app._shell._on_switch({"label": "All dashboards", "path": "/"})
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0], "path": [0]})
         assert calls == ["/"]
 
     async def test_rename_updates_the_breadcrumb_and_bar(self, app):
         model = _open(app)
         app._rename_dashboard(model.asset_id, "Renamed")
-        assert app._shell.dashboard_switcher.label == "Renamed"
+        assert app._shell.breadcrumb.segments[-1]["label"] == "Renamed"
         assert app._editor._dashboard_bar.title.object == "Renamed"
+
+    async def test_unsaved_title_change_updates_nested_breadcrumbs_label(self, app):
+        model = _open(app, "Untitled", edit=True)
+        app._editor.shown_asset.title = "Wind fleet"
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", "?edit=true")
+        (root_node,) = app._shell.breadcrumb.items
+        assert root_node["items"][0]["label"] == "Wind fleet"
+        assert app.store.load_asset(app._user_id, model.asset_id).title == "Untitled"
 
     async def test_page_content_is_not_wrapped(self, app):
         content = pn.pane.Markdown("x")
@@ -910,7 +943,6 @@ class TestSidebarSections:
                 title="Plant", url=f"{ASSET_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
             ),
         ]
-        assert [i["label"] for i in app._shell._dashboard_items()] == ["Depot", "Plant"]
 
     async def test_registering_second_section_orders_and_lists_items_per_user(self, tmp_path):
         _create_project(tmp_path)
@@ -1130,7 +1162,6 @@ class TestSidebarSections:
         assert app._shell._active() == "reports"
         assert app._shell._nav_list.active == (reports_idx, 1)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Q2 report"),
         ]
@@ -1138,7 +1169,6 @@ class TestSidebarSections:
         app._shell.sync("/reports/view", "?id=q1")
         assert app._shell._nav_list.active == (reports_idx, 0)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Q1 report"),
         ]
@@ -1147,7 +1177,6 @@ class TestSidebarSections:
         app._shell.sync("/reports/overview?tab=details")
         assert app._shell._nav_list.active == (reports_idx, 2)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Reports", "/reports"),
             Crumb("Overview"),
         ]
@@ -1156,7 +1185,7 @@ class TestSidebarSections:
         app._shell.sync("/reports/view?id=unknown")
         assert app._shell._active() == "reports"
         assert app._shell._nav_list.active is None
-        assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Reports")]
+        assert app._shell.crumbs() == [Crumb("Reports")]
 
     async def test_refresh_sections_updates_cache_without_requerying_on_navigation(self, app):
         store_items = [SidebarItem(title="Q1", url="/reports/q1")]
@@ -1249,7 +1278,6 @@ class TestSidebarSections:
         assert app._shell._active() == "sec_b"
         assert app._shell._nav_list.active == (b_idx, 0)
         assert app._shell.crumbs() == [
-            Crumb("Home", "/"),
             Crumb("Section B"),
             Crumb("Scoped view"),
         ]
@@ -1257,7 +1285,7 @@ class TestSidebarSections:
         app._shell.sync("/shared/view?scope=other")
         assert app._shell._active() == "sec_a"
         assert app._shell._nav_list.active == (a_idx, 0)
-        assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Section A"), Crumb("All views")]
+        assert app._shell.crumbs() == [Crumb("Section A"), Crumb("All views")]
 
     async def test_ctx_navigate_opens_external_urls_in_browser(self, app):
         internal: list[tuple[str, str]] = []
@@ -1395,7 +1423,6 @@ class TestSidebarSections:
             assert seen[-1] == (app._identity.user, "q4")
             assert app._shell._active() == "reports"
             assert app._shell.crumbs() == [
-                Crumb("Home", "/"),
                 Crumb("Reports", "/reports"),
                 Crumb("Q4 Report"),
             ]
@@ -1403,7 +1430,7 @@ class TestSidebarSections:
             pn.state.location.pathname = "/reports"
             await app._load_page_layout()
             assert seen[-1] == (app._identity.user, "")
-            assert app._shell.crumbs() == [Crumb("Home", "/"), Crumb("Reports")]
+            assert app._shell.crumbs() == [Crumb("Reports")]
 
             # Hidden section refuses direct route access.
             secret_called = []
@@ -1497,3 +1524,341 @@ class TestSidebarSections:
             )
         with pytest.raises(TypeError, match="SidebarSection"):
             app.add_section("not-a-section")  # type: ignore[arg-type]
+
+
+class TestBreadcrumbTrail:
+    async def test_admin_lists_its_sections_in_the_navs_groups(self, app):
+        app._is_admin = True
+        app._admin_view("/admin/theme")
+        app._shell.sync("/admin/theme")
+        admin, section = app._shell.segments()
+        assert (admin.label, admin.path, admin.items) == ("Admin", "/admin", None)
+        assert section.label == "Theme"
+        current = [i for i in section.items if i["current"]]
+        assert [i["label"] for i in current] == ["Theme"]
+        assert section.items[0]["group"] == "App"
+        assert all(i["path"].startswith("/admin/") for i in section.items)
+
+    async def test_admin_without_rights_is_no_access(self, app):
+        app._is_admin = False
+        app._shell.sync("/admin/theme")
+        assert app._shell.crumbs() == [Crumb("No access")]
+
+    async def test_a_refused_asset_says_no_access(self, app):
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}missing"
+        app._load_dashboard_sync("missing")
+        assert app._shell.crumbs() == [Crumb("No access")]
+
+    async def test_a_path_below_a_list_page_is_not_found(self, app):
+        app._shell.sync("/reports/nothing")
+        assert app._shell.crumbs() == [Crumb("Reports", "/reports"), Crumb("Page not found")]
+        app._shell.sync("/reports")
+        assert app._shell.crumbs() == [Crumb("Reports")]
+
+    async def test_a_section_names_the_places_inside_it(self, app):
+        seen = []
+
+        def crumbs(ctx, subpath, query):
+            seen.append((ctx.section.id, subpath, query))
+            metrics = [
+                BreadcrumbItem("CO2", "/data/metrics/co2", meta="t", group="Emissions"),
+                BreadcrumbItem("Renewables", "/data/metrics/renewables"),
+            ]
+            return [
+                BreadcrumbSegment("Metrics", "/data/metrics"),
+                BreadcrumbSegment("Renewables", "/data/metrics/renewables", items=metrics),
+            ]
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/metrics/renewables", "?unit=t")
+        assert seen[-1] == ("data", "metrics/renewables", "unit=t")
+        assert app._shell.crumbs() == [
+            Crumb("Data", "/data"),
+            Crumb("Metrics", "/data/metrics"),
+            Crumb("Renewables"),
+        ]
+        data, metrics, current = app._shell.breadcrumb.segments
+        assert data["menu"] is None and metrics["menu"] is None
+        rows = current["menu"]["items"]
+        assert [(r["label"], r["current"], r["meta"], r["group"]) for r in rows] == [
+            ("CO2", False, "t", "Emissions"),
+            ("Renewables", True, None, None),
+        ]
+
+    async def test_a_failing_section_hook_falls_back_to_the_section(self, app, caplog):
+        def crumbs(ctx, subpath, query):
+            raise RuntimeError("boom")
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/metrics")
+        assert app._shell.crumbs() == [Crumb("Data")]
+        assert "crumbs callable failed" in caplog.text
+
+    @pytest.mark.parametrize("search", ["", "?view=browse"])
+    async def test_the_ask_home_is_the_root_whichever_view_it_shows(self, app, search):
+        app.home = "explore"
+        app._shell.sync("/", search)
+        assert app._shell.crumbs() == []
+
+    async def test_edit_mode_makes_the_trail_compact(self, app):
+        _open(app, "Plant", edit=True)
+        assert app._shell.breadcrumb.compact
+        current = app._shell.breadcrumb.segments[-1]["menu"]["items"][0]
+        assert (current["label"], current["meta"], current["current"]) == (
+            "Plant",
+            "Editing",
+            True,
+        )
+
+    async def test_replacement_dashboards_section_controls_the_dashboard_menu(self, app):
+        first = _open(app, "First")
+        second = _open(app, "Second")
+        _open(app, "Hidden")
+        first.updated_at = datetime.now(UTC)
+        second.updated_at = datetime.now(UTC) - timedelta(days=2)
+        app.add_section(
+            SidebarSection(
+                id="dashboards",
+                label="Certified",
+                icon="verified",
+                order=0,
+                items=lambda _ctx: [
+                    SidebarItem(
+                        title="Curated Second",
+                        url=f"{ASSET_ROUTE_PREFIX}{second.asset_id}",
+                        subtitle="Approved",
+                        icon="verified",
+                    ),
+                    SidebarItem(
+                        title="Curated First",
+                        url=f"{ASSET_ROUTE_PREFIX}{first.asset_id}",
+                    ),
+                    SidebarItem(title="External docs", url="https://example.com/docs"),
+                ],
+            )
+        )
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{first.asset_id}"
+        app._load_dashboard_sync(first.asset_id)
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
+        menu = app._shell.breadcrumb.segments[-1]["menu"]
+        assert [(i["label"], i["current"], i["meta"], i["icon"]) for i in menu["items"]] == [
+            ("Curated Second", False, "Approved", "verified"),
+            ("Curated First", True, None, None),
+        ]
+        app._show_edit_mode()
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
+        edit_items = app._shell.breadcrumb.segments[-1]["menu"]["items"]
+        assert [i["meta"] for i in edit_items] == ["Approved", "Editing"]
+
+    async def test_asset_menus_hide_other_users_private_dashboards_and_chats(self, tmp_path):
+        _create_project(tmp_path)
+        sys.path.insert(0, str(tmp_path))
+        previous = pn.state._location
+        pn.state._location = FakeLocation()
+        try:
+            store = AssetStore(tmp_path / "access.db")
+            alice_private = store.create_asset("alice", "Alice Private")
+            alice_shared = store.create_asset("alice", "Alice Shared")
+            store.set_permission(alice_shared.asset_id, Permission(allow_users=frozenset({"bob"})))
+            alice_chat = store.create_asset("alice", "Alice Chat", kind=CHAT_KIND)
+            bob_dash = store.create_asset("bob", "Bob Dash")
+            bob_chat = store.create_asset("bob", "Bob Chat", kind=CHAT_KIND)
+
+            bob_id = Identity(user="bob", oauth_user="bob")
+            app = FlowDashApp(
+                project_dir=tmp_path,
+                store=store,
+                chats=True,
+                auth_config=AuthConfig(default_allow=False),
+            )
+            app._identity = bob_id
+
+            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}"
+            app._load_dashboard_sync(bob_dash.asset_id)
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}")
+            dash_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
+            assert dash_labels == {"Bob Dash", "Alice Shared"}
+            assert alice_private.title not in dash_labels
+            assert alice_chat.title not in dash_labels
+            assert bob_chat.title not in dash_labels
+
+            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}"
+            app._load_dashboard_sync(bob_chat.asset_id)
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}")
+            chat_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
+            assert chat_labels == {"Bob Chat"}
+            assert alice_chat.title not in chat_labels
+        finally:
+            pn.state._location = previous
+            sys.path.remove(str(tmp_path))
+
+    async def test_breadcrumb_hrefs_include_server_prefix_and_root_path(self, app, monkeypatch):
+        model = _open(app, "Plant")
+        doc = Document()
+        monkeypatch.setattr(pn.state.param._base_url, "readonly", False)
+        monkeypatch.setattr(pn.state.param._base_url, "constant", False)
+        with set_curdoc(doc):
+            monkeypatch.setattr(pn.state, "_base_url", "/proxy")
+            monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
+            assert app._shell.breadcrumb.root["href"] == "/proxy/dash/"
+            (current,) = app._shell.breadcrumb.segments
+            assert current["href"] == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            assert (
+                current["menu"]["items"][0]["href"]
+                == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            )
+            (root_node,) = app._shell.breadcrumb.items
+            assert root_node["href"] == "/proxy/dash/"
+            assert (
+                root_node["items"][0]["href"] == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            )
+
+            monkeypatch.setattr(pn.state, "_base_url", "/")
+            monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+            app._shell.sync(COMPONENTS_ROUTE)
+            assert app._shell.breadcrumb.root["href"] == "/dash/"
+            assert app._shell.breadcrumb.segments[0]["href"] == f"/dash{COMPONENTS_ROUTE}"
+
+    async def test_refused_asset_clears_when_opened_later(self, app):
+        app.auth_config = AuthConfig(default_allow=False)
+        model = app.store.create_asset("alice", "Secret")
+        app._identity = Identity(user="bob", oauth_user="bob")
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        app._load_dashboard_sync(model.asset_id)
+        assert app._refused_asset == model.asset_id
+        assert app._shell.crumbs() == [Crumb("No access")]
+
+        app.store.set_permission(model.asset_id, Permission(allow_users=frozenset({"bob"})))
+        app._load_dashboard_sync(model.asset_id)
+        assert app._refused_asset is None
+        assert app._shell.crumbs() == [Crumb("Secret")]
+
+    async def test_pathless_ancestor_navigates_up_and_pathless_current_is_noop(self, app):
+        calls = []
+        app._request_navigation = lambda path, search="": calls.append(path)
+
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        assert app._shell.breadcrumb.active == (0, 0, 0)
+        # Clicking pathless "Pages" ancestor falls back to Home ("/").
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0, 0], "path": [0, 0]})
+        assert calls == ["/"]
+        # Route did not change, so active/path stay reconciled on the real trail.
+        assert app._shell.breadcrumb.active == (0, 0, 0)
+        assert app._shell.breadcrumb.widget.path == (0, 0, 0)
+
+        calls.clear()
+        pn.state.location.pathname = "/nowhere"
+        app._shell.sync("/nowhere")
+        assert app._shell.breadcrumb.active == (0, 0)
+        # Clicking pathless current "Page not found" does nothing.
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0, 0], "path": [0, 0]})
+        assert calls == []
+        assert app._shell.breadcrumb.active == (0, 0)
+
+    async def test_hook_omitting_current_from_siblings_keeps_segment_label(self, app):
+        def crumbs(_ctx, _subpath, _query):
+            return [
+                BreadcrumbSegment(
+                    "Orphan",
+                    "/data/orphan",
+                    items=[BreadcrumbItem("Other", "/data/other")],
+                )
+            ]
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/orphan")
+        (root_node,) = app._shell.breadcrumb.items
+        (data_node,) = root_node["items"]
+        assert data_node["icon"] == "storage"
+        assert [i["label"] for i in data_node["items"]] == ["Orphan", "Other"]
+        assert app._shell.breadcrumb.active == (0, 0, 0)
+
+    async def test_batched_editor_editable_and_fullscreen_update_renders_breadcrumb(self, app):
+        _open(app, "Plant")
+        assert not app._shell.breadcrumb.compact
+        assert app._shell.breadcrumb.visible
+        app._editor.fullscreen = True
+        assert not app._shell.breadcrumb.visible
+        # Toggling both in one param.update passes two events to the watcher.
+        app._editor.param.update(editable=True, fullscreen=False)
+        assert app._shell.breadcrumb.compact
+        assert app._shell.breadcrumb.visible
+        app._editor.param.update(editable=False, fullscreen=True)
+        assert not app._shell.breadcrumb.compact
+        assert not app._shell.breadcrumb.visible
+
+    async def test_direct_widget_active_change_reconciles_to_expected_trail(self, app):
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        widget = app._shell.breadcrumb.widget
+        assert widget.active == (0, 0, 0)
+        widget.active = (0,)
+        assert widget.active == (0, 0, 0)
+        assert widget.path == (0, 0, 0)
+        widget.param.update(active=(0, 0), path=(0, 0))
+        assert widget.active == (0, 0, 0)
+        assert widget.path == (0, 0, 0)
+
+
+class TestBreadcrumbSpec:
+    def test_a_hook_needs_a_route(self):
+        with pytest.raises(ValueError, match="needs a route"):
+            SidebarSection(id="x", label="X", icon="star", crumbs=lambda c, p, q: [])
+
+    def test_a_hook_must_be_callable(self):
+        with pytest.raises(TypeError, match="crumbs must be callable"):
+            SidebarSection(
+                id="x", label="X", icon="star", route="x", view=lambda c, p: p, crumbs="nope"
+            )
+
+    def test_segments_and_items_are_checked(self):
+        with pytest.raises(ValueError, match="label"):
+            BreadcrumbSegment(" ")
+        with pytest.raises(ValueError, match="url"):
+            BreadcrumbItem("A", "")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "https://example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "//example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "javascript:alert(1)")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "mailto:a@b")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbSegment("A", "http://example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbSegment("A", "javascript:alert(1)")
+        with pytest.raises(TypeError, match="BreadcrumbItem"):
+            BreadcrumbSegment("A", items=["B"])
+        assert BreadcrumbSegment("A", items=[BreadcrumbItem("B", "/b")]).items == (
+            BreadcrumbItem("B", "/b"),
+        )

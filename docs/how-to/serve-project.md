@@ -557,11 +557,39 @@ with **Home**, **Browse** (the launcher), **Reports**, **Components**, **Pages**
 sections](#sidebar-sections) add more. Collapse the rail with its button,
 <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd> on macOS) or
 *Collapse navigation* in the command palette; FlowDash remembers the choice for
-the person's next visit. The top bar shows where you are as a breadcrumb, for
-example *Browse › Sales*, where the dashboard title opens a switcher listing
-every dashboard the user can see, or *Home › Components* on other routes. On
-screens narrower than 600 px the rail moves into the page's side drawer, which
-the menu button in the top bar opens, above any sidebar content of the page.
+the person's next visit. On screens narrower than 600 px the rail moves into
+the page's side drawer, which the menu button in the top bar opens, above any
+sidebar content of the page.
+
+### The breadcrumb
+
+The top bar shows where you are as a breadcrumb starting at *Home*: *Home ›
+Sales* for a dashboard, *Home › Reports › Board deck* for a report, *Home ›
+Admin › Permissions* in the admin view or *Home › Pages › About the Data* for a
+code page. Every routed label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click
+or a middle click opens it in a new tab. An item's segment also opens a menu of
+its siblings to switch between them in one step: a dashboard lists the
+dashboards, a report the reports and a chat the chats, each most recently
+edited first, and an admin section the admin sections in the side nav's groups.
+The current row is marked; a menu of more than 8 rows opens with a search
+field. Section segments such as *Chats* or *Reports* are plain links: the rail
+already lists the destinations.
+
+The breadcrumb is one tab stop. <kbd>←</kbd> and <kbd>→</kbd> move between its
+segments, <kbd>Enter</kbd> follows one and <kbd>↓</kbd> or <kbd>Space</kbd>
+opens its menu. In a menu <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd> and
+<kbd>End</kbd> move, typing searches (or jumps to the first match in a short
+menu), <kbd>Enter</kbd> opens the row, <kbd>Esc</kbd> closes it and
+<kbd>←</kbd>/<kbd>→</kbd> move to the neighbouring segment's menu.
+
+When the bar runs out of room the trail gives way in steps: middle segments
+shorten to 8 characters, then fold into one *…* segment whose menu lists them,
+then the current segment truncates, and finally the trail switches to its
+compact form *‹ current*. Full names stay in tooltips and menus. On
+screens narrower than 600 px, and in edit mode where the bar holds the editor's
+tools, the trail uses that compact form directly: *‹* goes up one level and the
+current segment opens its sibling menu. Full screen and kiosk links have no
+breadcrumb.
 
 With the default `header_layout="compact"` the top bar is the dashboard's
 header too, so there is a single row above the tiles. Next to the title it shows an info button holding the
@@ -723,7 +751,41 @@ swaps only what changed instead of drawing the whole page anew. Between its own
 paths a section gets no loading placeholder either, so a slow `view` should show
 its progress in the page. Section items are cached per refresh; call
 `app.refresh_sections(section_id=None)` (or `ctx.refresh()`) after changing
-them. Every field, the reserved ids and routes, and the
+them.
+
+The breadcrumb names a routed section by its `label`, linked to its landing
+route, and an item from `items` after it. A section with places of its own
+below its route, say a Data section with sources, tables and metrics, names
+them with `crumbs(ctx, path, query)`, which gets the path below `/<route>` and
+the query string and returns the segments that follow the section's, the
+current page last. Give a segment `items` to let it switch between its
+siblings:
+
+```python
+from panel_flowdash import BreadcrumbItem, BreadcrumbSegment
+
+
+def data_crumbs(ctx, path, query):
+    pages = [
+        BreadcrumbItem("Tables", "/data", icon="table_chart", meta="11"),
+        BreadcrumbItem("Metrics", "/data/metrics", icon="functions", meta="6"),
+    ]
+    if not path.startswith("metrics"):
+        return [BreadcrumbSegment("Tables", "/data", "table_chart", pages)]
+    trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages)]
+    if name := path.partition("/")[2]:
+        metrics = [BreadcrumbItem(m.title, f"/data/metrics/{m.name}") for m in list_metrics()]
+        trail.append(BreadcrumbSegment(name, f"/data/metrics/{name}", "functions", metrics))
+    return trail
+
+
+data = SidebarSection(
+    id="data", label="Data", icon="storage", route="data", view=data_view, crumbs=data_crumbs
+)
+```
+
+The row whose `url` is its segment's own is marked as the current one, and
+rows with a `group` are listed under that heading. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
 `FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
