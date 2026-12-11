@@ -47,6 +47,7 @@ from panel_flowdash.mcp import (
     resolve_stdio_executable,
     set_mcp_check,
 )
+from panel_flowdash.oauth import OAuthReauthRequired, OAuthStorageBlockedError, oauth_user_key
 from panel_flowdash.secret_store import SecretError
 from panel_flowdash.value_text import error_text
 
@@ -148,6 +149,15 @@ class ToolAuthorizeCapability(AbstractCapability[t.Any]):
         return _AuthorizedWrapperToolset(toolset, self.authorize)
 
 
+def _find_oauth_reauth(exc: BaseException) -> t.Any:
+    """Return the ``ReauthorizationRequired`` an OAuth server's requests failed with, or None."""
+    try:
+        from panel_agents.oauth import find_reauthorization
+    except ImportError:
+        return None
+    return find_reauthorization(exc)
+
+
 def _create_raw_toolset(
     config: MCPServerConfig,
     *,
@@ -155,6 +165,8 @@ def _create_raw_toolset(
     allowed_stdio_env: Iterable[str] = (),
     allowed_secret_env: Sequence[str] | None = None,
     directory: Path | None = None,
+    identity: Identity | None = None,
+    oauth_manager: t.Any = None,
 ) -> AbstractToolset[t.Any]:
     """Instantiate the underlying pydantic-ai ``MCPToolset`` for *config*."""
     if config.toolset is not None:
@@ -166,7 +178,7 @@ def _create_raw_toolset(
             raise ImportError(MCP_EXTRA_MISSING) from exc
         return MCPToolset(
             config.toolset,
-            id=f"mcp:{config.name}",
+            id=f"mcp_{config.name}",
             init_timeout=config.init_timeout,
             read_timeout=config.timeout,
             include_instructions=False,
@@ -181,10 +193,18 @@ def _create_raw_toolset(
         if not config.url:
             raise ValueError(f"MCP server {config.name!r} has no URL.")
         headers = resolve_http_headers(config, allowed_secret_env=allowed_secret_env)
-        transport = StreamableHttpTransport(config.url, headers=headers or None)
+        auth = None
+        if config.is_oauth:
+            user_key = oauth_user_key(identity)
+            if user_key is None or oauth_manager is None:
+                what = "Sign in and connect" if user_key is None else "Connect"
+                raise OAuthReauthRequired(f"{what} {config.name} to use its tools.")
+            headers = {k: v for k, v in headers.items() if k.lower() != "authorization"}
+            auth = oauth_manager.auth_for(config, user_key)
+        transport = StreamableHttpTransport(config.url, headers=headers or None, auth=auth)
         return MCPToolset(
             transport,
-            id=f"mcp:{config.name}",
+            id=f"mcp_{config.name}",
             init_timeout=config.init_timeout,
             read_timeout=config.timeout,
             include_instructions=False,
@@ -217,7 +237,7 @@ def _create_raw_toolset(
         )
         return MCPToolset(
             transport,
-            id=f"mcp:{config.name}",
+            id=f"mcp_{config.name}",
             init_timeout=config.init_timeout,
             read_timeout=config.timeout,
             include_instructions=False,
@@ -243,6 +263,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
         authorize: Callable[[str], bool] | None = None,
         record_check: bool = True,
         project_key: str = "",
+        oauth_reason: str | None = None,
     ):
         self.config = config
         self._wrapped = wrapped
@@ -252,29 +273,47 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
         self._project_key = project_key
         self._entered = False
         self._unavailable: str | None = init_error
+        #: Why the user has to connect this OAuth server (``not_connected``, ``revoked``, ...).
+        self.oauth_reason = oauth_reason
 
     @property
     def id(self) -> str | None:
-        return f"mcp:{self.config.name}"
+        return f"mcp_{self.config.name}"
 
     @property
     def unavailable(self) -> str | None:
         """Why this server is unavailable for the current run, if it failed."""
         return self._unavailable
 
-    async def get_instructions(self, ctx: RunContext[t.Any]) -> None:
-        # Never forward remote MCP server instructions into the agent's system prompt.
+    @property
+    def needs_oauth(self) -> bool:
+        """Whether the user has to connect (or reconnect) this OAuth server to use it."""
+        return self.oauth_reason is not None
+
+    async def get_instructions(self, ctx: RunContext[t.Any]) -> str | None:
+        # Never forward the remote server's own instructions into the agent's system
+        # prompt; only the configured ones, while the server is available.
+        if self._unavailable is None and self.config.instructions:
+            return self.config.instructions
         return None
 
-    def _note_failure(self, message: str) -> None:
+    def _note_failure(self, message: str, *, oauth_reason: str | None = None) -> None:
         self._unavailable = message
+        self.oauth_reason = oauth_reason or self.oauth_reason
         logger.warning("MCP server %r unavailable: %s", self.config.name, message)
-        if self._record_check:
+        # A user's missing connection says nothing about the server, so it isn't cached.
+        if self._record_check and self.oauth_reason is None:
             set_mcp_check(
                 self.config.name,
                 MCPServerCheck(False, message),
                 project_key=self._project_key,
             )
+
+    def _note_error(self, exc: Exception) -> None:
+        if (reauth := _find_oauth_reauth(exc)) is not None:
+            self._note_failure(str(reauth), oauth_reason=reauth.reason)
+        else:
+            self._note_failure(f"{type(exc).__name__}: {error_text(exc)}")
 
     async def __aenter__(self) -> ResilientMCPToolset:  # noqa: D105
         if self._init_error is not None or self._wrapped is None:
@@ -288,7 +327,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
         except TimeoutError:
             self._note_failure(f"Timed out connecting after {self.config.init_timeout:g}s.")
         except Exception as exc:
-            self._note_failure(f"{type(exc).__name__}: {error_text(exc)}")
+            self._note_error(exc)
         return self
 
     async def __aexit__(self, *args: t.Any) -> bool | None:  # noqa: D105
@@ -315,7 +354,7 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
             self._note_failure(f"Timed out listing tools after {self.config.timeout:g}s.")
             return {}
         except Exception as exc:
-            self._note_failure(f"{type(exc).__name__}: {error_text(exc)}")
+            self._note_error(exc)
             return {}
 
         valid_tools: list[tuple[str, ToolsetTool[t.Any]]] = []
@@ -390,6 +429,10 @@ class ResilientMCPToolset(AbstractToolset[t.Any]):
             logger.warning("%s", msg)
             return msg
         except Exception as exc:
+            reauth = _find_oauth_reauth(exc)
+            if reauth is not None:
+                self._note_failure(str(reauth), oauth_reason=reauth.reason)
+                return str(reauth)
             msg = f"MCP server {self.config.name!r} error calling {raw_name!r}: {error_text(exc)}"
             logger.warning("%s", msg)
             return msg
@@ -408,6 +451,7 @@ def build_mcp_toolset(
     project: t.Any = None,
     project_key: str | None = None,
     record_check: bool = True,
+    oauth_manager: t.Any = None,
 ) -> ResilientMCPToolset:
     """Build a :class:`ResilientMCPToolset` for *config* with auth, secrets and stdio policy."""
     scope = project_key if project_key is not None else project_check_key(project, directory)
@@ -432,6 +476,18 @@ def build_mcp_toolset(
             allowed_stdio_env=allowed_stdio_env,
             allowed_secret_env=allowed_secret_env,
             directory=directory,
+            identity=identity,
+            oauth_manager=oauth_manager,
+        )
+    except (OAuthReauthRequired, OAuthStorageBlockedError) as exc:
+        return ResilientMCPToolset(
+            config,
+            wrapped=None,
+            init_error=str(exc),
+            authorize=authorize,
+            record_check=record_check,
+            project_key=scope,
+            oauth_reason=getattr(exc, "reason", "blocked"),
         )
     except (ImportError, SecretError, PermissionError, FileNotFoundError, ValueError) as exc:
         return ResilientMCPToolset(
@@ -474,6 +530,7 @@ def build_mcp_toolsets(
     directory: Path | None = None,
     project: t.Any = None,
     project_key: str | None = None,
+    oauth_manager: t.Any = None,
 ) -> list[ResilientMCPToolset]:
     """Build resilient MCP toolsets for every server offered on *surface* and allowed for *identity*."""
     scope = project_key if project_key is not None else project_check_key(project, directory)
@@ -494,6 +551,7 @@ def build_mcp_toolsets(
                 allowed_secret_env=allowed_secret_env,
                 directory=directory,
                 project_key=scope,
+                oauth_manager=oauth_manager,
             )
         )
     return toolsets
@@ -506,6 +564,8 @@ async def probe_mcp_server(
     allowed_stdio_env: Iterable[str] = (),
     allowed_secret_env: Sequence[str] | None = None,
     directory: Path | None = None,
+    identity: Identity | None = None,
+    oauth_manager: t.Any = None,
 ) -> MCPServerCheck:
     """Connect to *config*, list its tools and close the connection cleanly."""
     if config.transport == "stdio" and not config.locked and config.toolset is None:
@@ -514,13 +574,18 @@ async def probe_mcp_server(
             problem = check_stdio_env(config.env, allowed_stdio_env)
         if problem is not None:
             return MCPServerCheck(False, problem)
-    raw = _create_raw_toolset(
-        config,
-        allowed_stdio=allowed_stdio,
-        allowed_stdio_env=allowed_stdio_env,
-        allowed_secret_env=allowed_secret_env,
-        directory=directory,
-    )
+    try:
+        raw = _create_raw_toolset(
+            config,
+            allowed_stdio=allowed_stdio,
+            allowed_stdio_env=allowed_stdio_env,
+            allowed_secret_env=allowed_secret_env,
+            directory=directory,
+            identity=identity,
+            oauth_manager=oauth_manager,
+        )
+    except (OAuthReauthRequired, OAuthStorageBlockedError, SecretError, PermissionError) as exc:
+        return MCPServerCheck(False, str(exc))
     entered = False
     try:
         await asyncio.wait_for(raw.__aenter__(), timeout=config.init_timeout)

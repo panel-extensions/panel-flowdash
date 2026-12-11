@@ -520,7 +520,12 @@ class AgentSession:
             if hasattr(app, "_authorize_admin")
             else bool(getattr(app, "is_admin", False))
         )
-        return build_mcp_toolsets(
+        oauth_manager = (
+            app._oauth_manager()
+            if any(c.is_oauth for c in configs) and hasattr(app, "_oauth_manager")
+            else None
+        )
+        toolsets = build_mcp_toolsets(
             configs,
             surface=surface,
             identity=app._identity,
@@ -531,7 +536,15 @@ class AgentSession:
             allowed_secret_env=app._allowed_secret_env_vars(),
             directory=directory,
             project_key=project_check_key(project, directory),
+            oauth_manager=oauth_manager,
         )
+        unconnected = [ts.config.name for ts in toolsets if ts.needs_oauth]
+        if unconnected and hasattr(app, "_notify"):
+            names = ", ".join(unconnected)
+            app._notify(
+                "info", f"Connect {names} in MCP settings to use its tools.", duration=8000
+            )
+        return toolsets
 
     def _extra_capabilities(self) -> list:
         """Return run-scoped capabilities, including dynamic `tool_authorize` when configured."""
