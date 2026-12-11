@@ -539,7 +539,7 @@ def test_every_admin_section_fits_a_phone(page, tmp_path, docked):
     content = page.locator(".flowdash-admin-content")
     expect(content).to_be_visible()
     # The section list gives way to the breadcrumb's menu, and a wide table scrolls inside its box.
-    trail = page.get_by_role("navigation", name="Breadcrumb")
+    trail = page.locator("nav.MuiBreadcrumbs-root")
     title = content.locator("h5").first
 
     for index, section in enumerate(admin_sections()):
@@ -573,14 +573,14 @@ def test_narrow_admin_switches_sections_through_the_breadcrumb(page, tmp_path):
     _serve(page, tmp_path, suffix="/admin/general", registry=REGISTRY)
     expect(page.locator(".flowdash-admin-nav")).to_be_hidden()
 
-    trail = page.get_by_role("navigation", name="Breadcrumb")
+    trail = page.locator("nav.MuiBreadcrumbs-root")
     current = trail.get_by_role("button", name="General")
     expect(current).to_be_visible()
     current.click()
 
-    menu = page.get_by_role("menu", name="Admin")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
-    expect(menu.locator(".group")).to_contain_text(["App"])
+    expect(menu.locator(".MuiListSubheader-root")).to_contain_text(["App"])
     expect(menu.locator('[aria-current="page"]')).to_contain_text("General")
 
     menu.get_by_role("menuitem", name=re.compile("Theme")).click()

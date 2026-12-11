@@ -42,7 +42,9 @@ _TOP_BAR_ITEMS = """() => {
   const bar = roots.map((r) => r.querySelector("header.MuiAppBar-root")).find(Boolean).getBoundingClientRect()
   const items = roots.flatMap((r) => [
     ...r.querySelectorAll("button"),
-    ...[...r.querySelectorAll(".MuiTypography-root")].filter((t) => !t.closest("button") && t.textContent.trim()),
+    ...[...r.querySelectorAll(".MuiTypography-root")].filter(
+      (t) => !t.closest("button") && !t.classList.contains("MuiBreadcrumbs-root") && t.textContent.trim()
+    ),
   ])
   return items.flatMap((el) => {
     const box = el.getBoundingClientRect()
@@ -213,12 +215,12 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
         )
 
     serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
-    title = page.get_by_role("button", name="Fleet Overview")
+    title = page.locator('nav.MuiBreadcrumbs-root [aria-current="page"]')
     expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     stable_box(title, page)
 
     # The trail gives way before the dashboard's title truncates.
-    text = title.locator(".text")
+    text = title.locator(".nb-label")
     assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 

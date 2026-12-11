@@ -102,13 +102,12 @@ def test_every_action_stays_on_screen_with_a_long_title(page, width, edit):
 def test_the_title_truncates_and_keeps_the_full_title_in_a_tooltip(page, edit):
     _serve(page, 1024, edit)
 
-    title = page.get_by_role("button", name=LONG_TITLE)
+    title = page.locator('nav.MuiBreadcrumbs-root [aria-current="page"]')
     expect(title).to_be_visible()
-    text = title.locator(".text")
+    text = title.locator(".nb-label")
     assert text.evaluate("el => el.scrollWidth > el.clientWidth")
     assert text.evaluate("el => getComputedStyle(el).textOverflow") == "ellipsis"
-    title.hover()
-    expect(page.get_by_role("tooltip").filter(has_text=LONG_TITLE)).to_be_visible()
+    expect(title).to_have_attribute("title", LONG_TITLE)
 
 
 @pytest.mark.parametrize("width", [1024, 1199, 1535])

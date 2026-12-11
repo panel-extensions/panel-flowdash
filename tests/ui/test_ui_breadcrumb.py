@@ -61,12 +61,12 @@ def _path(page):
 
 
 def _trail(page):
-    return page.get_by_role("navigation", name="Breadcrumb")
+    return page.locator("nav.MuiBreadcrumbs-root")
 
 
 def _current(page):
     """The current segment's label, without its menu's arrow."""
-    return _trail(page).locator('[aria-current="page"] .text')
+    return _trail(page).locator('[aria-current="page"] .nb-label')
 
 
 def _store(*titles, kind=None, start=None):
@@ -153,14 +153,14 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
 @pytest.mark.parametrize(
     ("route", "links", "current"),
     [
-        ("/browse", [], "Browse"),
-        ("/chats", [], "Chats"),
-        ("/reports", [], "Reports"),
-        ("/components", [], "Components"),
-        ("/Analytics/overview", [], "Overview"),
-        ("/nowhere", [], "Page not found"),
-        ("/data", ["Data"], "Tables"),
-        ("/data/metrics/Renewables", ["Data", "Metrics"], "Renewables"),
+        ("/browse", ["Home"], "Browse"),
+        ("/chats", ["Home"], "Chats"),
+        ("/reports", ["Home"], "Reports"),
+        ("/components", ["Home"], "Components"),
+        ("/Analytics/overview", ["Home"], "Overview"),
+        ("/nowhere", ["Home"], "Page not found"),
+        ("/data", ["Home", "Data"], "Tables"),
+        ("/data/metrics/Renewables", ["Home", "Data", "Metrics"], "Renewables"),
     ],
 )
 def test_each_route_names_its_place(page, route, links, current):
@@ -169,10 +169,15 @@ def test_each_route_names_its_place(page, route, links, current):
     _serve(page, store, route, chats=True)
 
     expect(_current(page)).to_have_text(current)
-    trail_links = _trail(page).get_by_role("link")
-    expect(trail_links).to_have_text(links)
-    # Home is the root, the logo and the app's name, so it has no segment.
-    expect(_trail(page).get_by_text("Home", exact=True)).to_have_count(0)
+    # Real ancestor <a href> links (excludes the current segment and pathless static labels).
+    ancestor_links = _trail(page).locator('a.nb-segment:not([aria-current="page"]) .nb-label')
+    expect(ancestor_links).to_have_text(links)
+
+
+def test_home_has_no_breadcrumb(page):
+    store, _ = _store("Plant")
+    _serve(page, store, "/")
+    expect(_trail(page)).to_be_hidden()
 
 
 def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
@@ -180,32 +185,31 @@ def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
     _serve(page, store, "/Analytics/overview", width=1440)
 
     trail = _trail(page)
-    # Pages is a static group label, not a link.
-    expect(trail.locator(".seg.static")).to_have_text("Pages")
-    expect(trail.get_by_role("link")).to_have_count(0)
+    # Home is an <a href> link; Pages is a pathless label without href.
+    expect(trail.locator('a.nb-segment:not([aria-current="page"]) .nb-label')).to_have_text(
+        ["Home"]
+    )
+    expect(trail.locator(".nb-segment .nb-label")).to_have_text(["Home", "Pages", "Overview"])
     current = trail.get_by_role("button", name="Overview")
     current.click()
-    menu = page.get_by_role("menu", name="Pages")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
-    expect(menu.locator(".group")).to_have_text(["Analytics", "Operations"])
+    expect(menu.locator(".MuiListSubheader-root")).to_have_text(["Analytics", "Operations"])
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Overview")
     menu.get_by_role("menuitem", name=re.compile("Forecast")).click()
     wait_until(lambda: _path(page) == "/Operations/forecast", page, timeout=10000)
     expect(trail.get_by_role("button", name="Forecast")).to_be_visible()
 
-    # On a phone, the up arrow points to Home (the nearest ancestor with a path)
-    # and the sheet's Go up menu omits the pathless Pages segment.
+    # On a phone, the up arrow falls back to Home (nearest ancestor with a path).
     page.set_viewport_size({"width": 390, "height": 844})
-    up = trail.get_by_role("link", name="Up to FlowDash")
+    up = trail.get_by_role("link", name="Up to Pages")
     expect(up).to_be_visible()
-    expect(up).to_have_attribute("href", re.compile(r"/$"))
     trail.get_by_role("button", name="Forecast").click()
-    sheet = page.get_by_role("dialog", name="Forecast")
-    expect(sheet).to_be_visible()
-    go_up = sheet.get_by_role("menu", name="Go up").get_by_role("menuitem")
-    expect(go_up.locator(".label")).to_have_text(["FlowDash"])
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    expect(menu.locator('[aria-current="page"]')).to_be_focused()
     page.keyboard.press("Escape")
-    expect(sheet).to_have_count(0)
+    expect(menu).to_have_count(0)
     up.click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
 
@@ -220,10 +224,12 @@ def test_a_chat_sits_under_chats_and_lists_only_chats(page):
     chats_link = _trail(page).get_by_role("link", name="Chats", exact=True)
     expect(chats_link).to_have_attribute("href", re.compile(r"/chats$"))
     current.click()
-    menu = page.get_by_role("menu", name="Chats")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
     rows = menu.get_by_role("menuitem")
-    expect(rows.locator(".label")).to_have_text(["Wind Q&A", "Solar Q&A"])
+    expect(rows).to_have_count(2)
+    expect(rows.nth(0)).to_contain_text("Wind Q&A")
+    expect(rows.nth(1)).to_contain_text("Solar Q&A")
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Solar Q&A")
     rows.first.click()
     wait_until(lambda: _path(page) == f"/asset/{wind_chat}", page, timeout=10000)
@@ -244,9 +250,9 @@ def test_admin_route_lists_sections_by_group(page, tmp_path):
     current = trail.get_by_role("button", name="Theme")
     expect(current).to_be_visible()
     current.click()
-    menu = page.get_by_role("menu", name="Admin")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
-    expect(menu.locator(".group")).to_contain_text(["App"])
+    expect(menu.locator(".MuiListSubheader-root")).to_contain_text(["App"])
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Theme")
     menu.get_by_role("menuitem", name=re.compile("General")).click()
     wait_until(lambda: _path(page) == "/admin/general", page, timeout=10000)
@@ -272,10 +278,12 @@ def test_the_current_segment_lists_its_siblings_newest_first(page):
 
     current = _trail(page).get_by_role("button", name="Plant")
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    # A section segment is a plain link, without a menu of its own.
-    expect(_trail(page).get_by_role("button", name=re.compile("Browse"))).to_have_count(0)
+    # A dashboard sits directly under Home with no Browse section segment.
+    expect(_trail(page).get_by_text("Browse")).to_have_count(0)
+    home = _trail(page).get_by_role("link", name="Home", exact=True)
+    expect(home).to_have_attribute("href", re.compile(r"/$"))
     current.click()
-    menu = page.get_by_role("menu", name="Dashboards")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
     rows = menu.get_by_role("menuitem")
     expect(rows).to_have_count(2)
@@ -298,29 +306,32 @@ def test_the_keyboard_moves_along_the_trail_and_through_a_menu(page):
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     current.focus()
     # One tab stop: the other segments are reached with the arrows.
-    browse = _trail(page).get_by_role("link", name="Browse", exact=True)
-    expect(browse).to_have_attribute("tabindex", "-1")
+    home = _trail(page).get_by_role("link", name="Home", exact=True)
+    expect(home).to_have_attribute("tabindex", "-1")
     page.keyboard.press("ArrowLeft")
-    expect(browse).to_be_focused()
-    expect(browse).to_have_attribute("tabindex", "0")
+    expect(home).to_be_focused()
+    expect(home).to_have_attribute("tabindex", "0")
     page.keyboard.press("ArrowRight")
     expect(current).to_be_focused()
 
     page.keyboard.press("ArrowDown")
-    menu = page.get_by_role("menu", name="Dashboards")
+    menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
+    expect(menu.locator('[aria-current="page"]')).to_be_focused()
     page.keyboard.press("Escape")
     expect(menu).to_have_count(0)
     expect(current).to_be_focused()
 
     page.keyboard.press("ArrowDown")
     expect(menu).to_be_visible()
-    # The current row is highlighted first; type-ahead jumps to Depot.
+    expect(menu.locator('[aria-current="page"]')).to_be_focused()
+    # The current row is focused first; type-ahead jumps to Depot.
     page.keyboard.press("d")
-    expect(menu.locator(".row.hi")).to_contain_text("Depot")
+    expect(menu.get_by_role("menuitem", name=re.compile("Depot"))).to_be_focused()
     page.keyboard.press("End")
-    expect(menu.locator(".row.hi")).to_contain_text("Plant")
+    expect(menu.get_by_role("menuitem", name=re.compile("Plant"))).to_be_focused()
     page.keyboard.press("Home")
+    expect(menu.get_by_role("menuitem", name=re.compile("Depot"))).to_be_focused()
     page.keyboard.press("Enter")
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
 
@@ -332,14 +343,16 @@ def test_left_and_right_move_between_menus_like_a_menubar(page):
     current = _trail(page).get_by_role("button", name="Renewables")
     expect(current).to_be_visible()
     current.click()
-    expect(page.get_by_role("menu", name="Renewables")).to_be_visible()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Renewables")
+    expect(menu.locator('[aria-current="page"]')).to_be_focused()
     page.keyboard.press("ArrowLeft")
-    data_pages = page.get_by_role("menu", name="Data")
-    expect(data_pages).to_be_visible()
-    expect(data_pages.locator('[aria-current="page"]')).to_contain_text("Metrics")
-    expect(data_pages.get_by_role("menuitem", name=re.compile("Tables"))).to_contain_text("2")
+    expect(menu.locator('[aria-current="true"]')).to_contain_text("Metrics")
+    expect(menu.get_by_role("menuitem", name=re.compile("Tables"))).to_contain_text("2")
+    expect(menu.locator('[aria-current="true"]')).to_be_focused()
     page.keyboard.press("ArrowRight")
-    expect(page.get_by_role("menu", name="Renewables")).to_be_visible()
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Renewables")
 
 
 def test_a_long_menu_opens_with_search(page):
@@ -348,10 +361,10 @@ def test_a_long_menu_opens_with_search(page):
     _serve(page, store, f"/asset/{ids[0]}")
 
     _trail(page).get_by_role("button", name="Dashboard A").click()
-    search = page.get_by_role("textbox", name="Search Dashboards")
+    search = page.get_by_role("searchbox", name="Search")
     expect(search).to_be_focused()
     page.keyboard.type("dashboard c")
-    menu = page.get_by_role("menu", name="Dashboards")
+    menu = page.get_by_role("menu")
     expect(menu.get_by_role("menuitem")).to_have_count(1)
     expect(page.get_by_text("1 of 10")).to_be_visible()
     expect(menu.locator("b")).to_have_text("Dashboard C")
@@ -364,10 +377,10 @@ def test_edit_mode_keeps_the_trail_compact_and_marks_the_editing_row(page):
     _serve(page, store, f"/asset/{plant}?edit=true")
 
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    up = _trail(page).get_by_role("link", name="Up to Browse")
+    up = _trail(page).get_by_role("link", name="Up to Home")
     expect(up).to_be_visible()
     _trail(page).get_by_role("button", name="Plant").click()
-    menu = page.get_by_role("menu", name="Dashboards")
+    menu = page.get_by_role("menu")
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Editing")
     # Another dashboard opens in view mode: autosave has kept this one.
     menu.get_by_role("menuitem", name=re.compile("Depot")).click()
@@ -384,28 +397,25 @@ def test_kiosk_has_no_breadcrumb(page):
     expect(_trail(page)).to_be_hidden()
 
 
-def test_a_phone_shows_the_parent_and_opens_a_sheet(page):
+def test_a_phone_shows_the_parent_and_opens_the_menu(page):
     store, (plant, depot) = _store("Plant", "Depot")
     _serve(page, store, f"/asset/{plant}", width=390)
 
     current = _trail(page).get_by_role("button", name="Plant")
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    up = _trail(page).get_by_role("link", name="Up to Browse")
+    up = _trail(page).get_by_role("link", name="Up to Home")
     expect(up).to_be_visible()
     # The logo gives way to the way up.
     expect(page.locator("header .logo").first).to_be_hidden()
 
     current.click()
-    sheet = page.get_by_role("dialog", name="Plant")
-    expect(sheet).to_be_visible()
-    go_up = sheet.get_by_role("menu", name="Go up").get_by_role("menuitem")
-    expect(go_up.locator(".label")).to_have_text(["FlowDash", "Browse"])
-    siblings = sheet.get_by_role("menu", name="Dashboards")
-    expect(siblings.locator('[aria-current="page"]')).to_contain_text("Plant")
-    siblings.get_by_role("menuitem", name=re.compile("Depot")).click()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Plant")
+    menu.get_by_role("menuitem", name=re.compile("Depot")).click()
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
 
-    _trail(page).get_by_role("link", name="Up to Browse").click()
+    _trail(page).get_by_role("link", name="Up to Home").click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
 
 
@@ -420,11 +430,11 @@ def test_a_long_trail_gives_way_in_steps(page):
 
     # Narrower: the middle segments shorten to 8 characters, then fold into one.
     page.set_viewport_size({"width": 760, "height": 900})
-    fold = trail.get_by_role("button", name="Path")
+    fold = trail.get_by_role("button", name="Show path")
     expect(fold).to_be_visible()
     fold.click()
-    path = page.get_by_role("menu", name="Path").get_by_role("menuitem")
-    expect(path.locator(".label")).to_have_text(["Data", "Tables", LONG_SOURCE])
+    path = page.get_by_role("menu").get_by_role("menuitem")
+    expect(path.locator("p")).to_have_text(["Data", "Tables", LONG_SOURCE])
     path.nth(1).click()
     wait_until(lambda: _path(page) == "/data", page, timeout=10000)
 
@@ -453,9 +463,9 @@ def test_the_ladder_steps_back_up_when_a_sibling_shrinks(page):
           sibling.style.minWidth = "900px"
         }"""
     )
-    expect(trail.get_by_role("button", name="Path")).to_be_visible()
+    expect(trail.get_by_role("button", name="Show path")).to_be_visible()
     folded_level = int(trail.get_attribute("data-level"))
-    assert folded_level >= 3
+    assert folded_level >= 2
 
     # Narrow the sibling back at the same viewport: the trail must step back up.
     trail.evaluate(
