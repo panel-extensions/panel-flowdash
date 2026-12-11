@@ -25,13 +25,13 @@ import typing as t
 import weakref
 from dataclasses import dataclass
 
-import numpy as np
 import pandas as pd
 import panel as pn
 import param
 from panel.viewable import Viewer
 
 from panel_flowdash.port_types import register_port_type
+from panel_flowdash.queryable import Predicate
 from panel_flowdash.registry import register
 from panel_flowdash.value_text import error_text
 
@@ -47,162 +47,6 @@ DEBOUNCE = 150
 # selections a drag sends meanwhile replace each other rather than queue.
 COALESCE = 10
 COALESCE_MAX = 200
-
-
-def _temporal_kind(value: t.Any) -> str | None:
-    if isinstance(value, (dt.datetime, pd.Timestamp, np.datetime64)):
-        return "datetime"
-    if isinstance(value, dt.date):
-        return "date"
-    return None
-
-
-def _as_datetime(value: t.Any) -> t.Any:
-    """Return a numpy or pandas datetime as a Python one; NaT as None."""
-    if isinstance(value, np.datetime64):
-        value = pd.Timestamp(value)
-    if value is pd.NaT:
-        return None
-    if isinstance(value, pd.Timestamp):
-        return value.to_pydatetime(warn=False)
-    return value
-
-
-def _plain(value: t.Any) -> t.Any:
-    """Return a numpy scalar as the Python value JSON can hold."""
-    item = getattr(value, "item", None)
-    return item() if callable(item) and getattr(value, "ndim", None) == 0 else value
-
-
-def _parse_temporal(value: t.Any, kind: str | None) -> t.Any:
-    if kind == "datetime" and isinstance(value, str):
-        return dt.datetime.fromisoformat(value)
-    if kind == "date" and isinstance(value, str):
-        return dt.date.fromisoformat(value)
-    return value
-
-
-def _short(value: t.Any) -> str:
-    if _temporal_kind(value) == "datetime":
-        stamp = pd.Timestamp(value)
-        if pd.isna(stamp):
-            return "NaT"
-        if stamp == stamp.normalize():
-            return stamp.strftime("%Y-%m-%d")
-        return stamp.strftime("%Y-%m-%d %H:%M:%S")
-    return str(value)
-
-
-def _comparable(value: t.Any, column: pd.Series) -> t.Any:
-    """Return *value* as a value of *column*'s type where they are temporal."""
-    if value is None or not pd.api.types.is_datetime64_any_dtype(column.dtype):
-        return value
-    if isinstance(value, (dt.date, np.datetime64)) and not pd.isna(value):
-        stamp = pd.Timestamp(value)
-        zone = getattr(column.dtype, "tz", None)
-        if zone is not None:
-            stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp
-            stamp = stamp.tz_convert(zone)
-        elif stamp.tzinfo is not None:
-            stamp = stamp.tz_convert("UTC").tz_localize(None)
-        return stamp
-    return value
-
-
-@dataclass(frozen=True)
-class Predicate:
-    """Rows whose ``field`` lies in a range or is one of a set of values.
-
-    ``op`` is ``"range"``, with ``values`` the ``(start, end)`` bounds, either
-    of which may be None, or ``"in"``, with ``values`` the values to keep.
-    ``closed`` says which bounds of a range are included: ``"both"``, or
-    ``"left"`` for ``start <= x < end``.
-    """
-
-    field: str
-    op: t.Literal["range", "in"]
-    values: tuple
-    closed: t.Literal["both", "left"] = "both"
-
-    def __post_init__(self):
-        """Store the values as a tuple and check the predicate."""
-        object.__setattr__(self, "values", tuple(self.values))
-        if self.op not in ("range", "in"):
-            raise ValueError(f"A predicate's op is 'range' or 'in', not {self.op!r}.")
-        if self.closed not in ("both", "left"):
-            raise ValueError(
-                f"A range is closed on 'both' ends or the 'left', not {self.closed!r}."
-            )
-        if self.op == "range" and len(self.values) != 2:
-            raise ValueError(f"A range predicate takes (start, end), got {self.values!r}.")
-
-    def mask(self, frame: pd.DataFrame) -> pd.Series:
-        """Return which rows of *frame* match.
-
-        Bounds and values are made comparable with the column: on a datetime
-        column dates become midnights, and naive datetimes, which charts
-        report in UTC, are converted to the column's timezone. A range on an
-        unordered categorical column raises ``ValueError``.
-        """
-        column = frame[self.field]
-        if self.op == "in":
-            return column.isin([_comparable(v, column) for v in self.values])
-        if isinstance(column.dtype, pd.CategoricalDtype) and not column.dtype.ordered:
-            raise ValueError(
-                f"The column {self.field!r} holds unordered categories, so it has no range to "
-                "select; select its values instead."
-            )
-        start, end = (_comparable(v, column) for v in self.values)
-        keep = pd.Series(True, index=frame.index)
-        if start is not None:
-            keep &= column >= start
-        if end is not None:
-            keep &= (column < end) if self.closed == "left" else (column <= end)
-        return keep
-
-    def to_dict(self) -> dict[str, t.Any]:
-        """Return the predicate as a dict JSON can hold.
-
-        Dates and datetimes are written in ISO format, and ``types`` names
-        the kind of each value that was one, e.g. ``[None, "datetime"]``.
-        """
-        values, types = [], []
-        for value in self.values:
-            kind = _temporal_kind(value)
-            types.append(kind)
-            if kind is not None:
-                value = _as_datetime(value)
-                kind = None if value is None else kind
-            types[-1] = kind
-            values.append(_plain(value) if kind is None else value.isoformat())
-        data = {"field": self.field, "op": self.op, "values": values, "closed": self.closed}
-        if any(types):
-            data["types"] = types
-        return data
-
-    @classmethod
-    def from_dict(cls, data: t.Mapping[str, t.Any]) -> Predicate:
-        """Return the predicate :meth:`to_dict` described."""
-        types = data.get("types") or [None] * len(data["values"])
-        values = tuple(
-            _parse_temporal(value, kind) for value, kind in zip(data["values"], types, strict=True)
-        )
-        return cls(data["field"], data["op"], values, data.get("closed", "both"))
-
-    def __str__(self) -> str:
-        """Describe the predicate, e.g. ``category in [A, B]`` or ``10 <= price < 20``.
-
-        Datetimes are shown to the second, and as dates when they are midnights.
-        """
-        if self.op == "in":
-            return f"{self.field} in [{', '.join(map(_short, self.values))}]"
-        start, end = (None if v is None else _short(v) for v in self.values)
-        upper = "<" if self.closed == "left" else "<="
-        if start is None:
-            return f"{self.field} {upper} {end}"
-        if end is None:
-            return f"{self.field} >= {start}"
-        return f"{start} <= {self.field} {upper} {end}"
 
 
 @dataclass(frozen=True)

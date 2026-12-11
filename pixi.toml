@@ -32,6 +32,7 @@ panel-material-ui = { version = ">=0.18.0rc7", channel = "pyviz/label/dev" }
 python = ">=3.12"
 python-gil = '*'
 markdown-it-py = "*"
+narwhals = ">=2.0"
 numpy = "*"
 pandas = ">=1.5"
 param = ">=2.5.0"

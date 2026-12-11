@@ -1,0 +1,928 @@
+"""Backend-neutral lazy push-down protocol and Narwhals adapter.
+
+:class:`Queryable` defines the small immutable interface that tabular and
+gridded data sources implement so FlowDash's global filter bar, view nodes,
+and data ports can inspect schemas, look up distinct values, and push down
+filters without knowing the backing engine (pandas, Polars, PyArrow, DuckDB,
+Ibis, xarray, or a SQL pipeline).
+
+:class:`NarwhalsQueryable` adapts any Narwhals-compatible eager or lazy frame,
+filtering natively in Narwhals. Additional adapters (such as xarray) can hook
+into :func:`as_queryable` via :func:`register_queryable_adapter`.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+import typing as t
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from zoneinfo import ZoneInfo
+
+import narwhals as nw
+
+if t.TYPE_CHECKING:
+    import pandas as pd
+
+PredicateOp = t.Literal[
+    "eq",
+    "ne",
+    "lt",
+    "le",
+    "gt",
+    "ge",
+    "in",
+    "not_in",
+    "range",
+    "is_null",
+    "is_not_null",
+    "contains",
+]
+
+RangeClosed = t.Literal["both", "left", "right", "neither"]
+
+ColumnKind = t.Literal[
+    "integer",
+    "number",
+    "boolean",
+    "datetime",
+    "date",
+    "categorical",
+    "string",
+    "other",
+]
+
+ColumnRole = t.Literal["column", "dimension", "coordinate", "variable"]
+
+_UNARY_OPS = frozenset({"eq", "ne", "lt", "le", "gt", "ge", "contains"})
+_NULLARY_OPS = frozenset({"is_null", "is_not_null"})
+_SET_OPS = frozenset({"in", "not_in"})
+_VALID_OPS = _UNARY_OPS | _NULLARY_OPS | _SET_OPS | frozenset({"range"})
+_VALID_CLOSED = frozenset({"both", "left", "right", "neither"})
+_NEAREST_OPS = frozenset({"eq", "in"})
+_OP_SYMBOLS = {
+    "eq": "==",
+    "ne": "!=",
+    "lt": "<",
+    "le": "<=",
+    "gt": ">",
+    "ge": ">=",
+}
+
+
+# ---------------------------------------------------------------------------
+# Scalar / temporal helpers (no mandatory pandas import)
+# ---------------------------------------------------------------------------
+
+
+def _is_na(value: t.Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, float) and math.isnan(value):
+        return True
+    # Avoid importing pandas just to check NaT; pd.NaT has __class__.__name__ == "NaTType".
+    cls_name = type(value).__name__
+    if cls_name in ("NaTType", "NAType"):
+        return True
+    return False
+
+
+def _unwrap_scalar(value: t.Any) -> t.Any:
+    """Return a plain Python scalar for numpy, pandas, or PyArrow scalar objects."""
+    if _is_na(value):
+        return None
+    if type(value).__name__ == "datetime64":
+        import pandas as pd
+
+        ts = pd.Timestamp(value)
+        return None if pd.isna(ts) else ts.to_pydatetime(warn=False)
+    if hasattr(value, "to_pydatetime") and callable(value.to_pydatetime):
+        try:
+            return value.to_pydatetime(warn=False)
+        except TypeError:
+            return value.to_pydatetime()
+    if hasattr(value, "as_py") and callable(value.as_py):
+        return value.as_py()
+    item = getattr(value, "item", None)
+    if callable(item) and getattr(value, "ndim", None) == 0:
+        unwrapped = item()
+        return None if _is_na(unwrapped) else unwrapped
+    return value
+
+
+def _temporal_kind(value: t.Any) -> str | None:
+    if isinstance(value, dt.datetime):
+        return "datetime"
+    cls_name = type(value).__name__
+    if cls_name in ("Timestamp", "datetime64"):
+        return "datetime"
+    if isinstance(value, dt.date):
+        return "date"
+    return None
+
+
+def _as_datetime(value: t.Any) -> t.Any:
+    """Return a numpy or pandas datetime as a Python datetime; NaT as None."""
+    return _unwrap_scalar(value)
+
+
+def _parse_temporal(value: t.Any, kind: str | None) -> t.Any:
+    if kind == "datetime" and isinstance(value, str):
+        return dt.datetime.fromisoformat(value)
+    if kind == "date" and isinstance(value, str):
+        return dt.date.fromisoformat(value)
+    return value
+
+
+def _short(value: t.Any) -> str:
+    if _temporal_kind(value) == "datetime":
+        py = _as_datetime(value)
+        if py is None:
+            return "NaT"
+        if isinstance(py, dt.datetime):
+            if py.hour == 0 and py.minute == 0 and py.second == 0 and py.microsecond == 0:
+                return py.strftime("%Y-%m-%d")
+            return py.strftime("%Y-%m-%d %H:%M:%S")
+        return py.isoformat()
+    return str(value)
+
+
+def _is_number(value: t.Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _zone(name: str) -> dt.tzinfo:
+    if name.upper() == "UTC":
+        return dt.UTC
+    return ZoneInfo(name)
+
+
+def _comparable_pandas(value: t.Any, column: pd.Series) -> t.Any:
+    """Return *value* aligned to a pandas datetime column's dtype/timezone."""
+    import pandas as pd
+
+    if value is None or not pd.api.types.is_datetime64_any_dtype(column.dtype):
+        return value
+    if (isinstance(value, dt.date) or type(value).__name__ == "datetime64") and not pd.isna(value):
+        stamp = pd.Timestamp(value)
+        zone = getattr(column.dtype, "tz", None)
+        if zone is not None:
+            stamp = stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp
+            stamp = stamp.tz_convert(zone)
+        elif stamp.tzinfo is not None:
+            stamp = stamp.tz_convert("UTC").tz_localize(None)
+        return stamp
+    return value
+
+
+# ---------------------------------------------------------------------------
+# Protocol and data types
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ColumnMeta:
+    """Metadata describing one column, coordinate, or variable of a :class:`Queryable`."""
+
+    name: str
+    dtype: str
+    label: str | None = None
+    kind: ColumnKind | None = None
+    units: str | None = None
+    role: ColumnRole = "column"
+    nullable: bool = True
+    attrs: Mapping[str, t.Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class UnappliedFilter:
+    """A predicate that a :class:`Queryable` could not apply, and why."""
+
+    column: str
+    reason: str
+
+
+@dataclass(frozen=True)
+class Predicate:
+    """Backend-neutral filter predicate on a single column or coordinate.
+
+    ``op`` names the comparison:
+
+    - ``"in"`` / ``"not_in"``: membership against ``values``.
+    - ``"range"``: interval ``(start, end)`` where either bound may be ``None``;
+      ``closed`` is ``"both"``, ``"left"``, ``"right"``, or ``"neither"``.
+    - ``"eq"`` / ``"ne"`` / ``"lt"`` / ``"le"`` / ``"gt"`` / ``"ge"``:
+      comparison against a single value (stored as a 1-tuple in ``values``;
+      a bare scalar is accepted and wrapped).
+    - ``"contains"``: literal substring match against a single string.
+    - ``"is_null"`` / ``"is_not_null"``: null checks (``values`` is ``()``).
+
+    ``nearest=True`` (only valid for ``"eq"`` and ``"in"``) asks gridded
+    backends to select the nearest coordinate value.
+    """
+
+    field: str
+    op: PredicateOp
+    values: tuple[t.Any, ...] = ()
+    closed: RangeClosed = "both"
+    nearest: bool = False
+
+    def __post_init__(self) -> None:
+        """Normalize ``values`` to a tuple and validate the predicate."""
+        if self.op not in _VALID_OPS:
+            allowed = ", ".join(repr(op) for op in sorted(_VALID_OPS))
+            raise ValueError(f"Unsupported predicate op {self.op!r}; expected one of {allowed}.")
+        if self.closed not in _VALID_CLOSED:
+            raise ValueError(
+                f"A range is closed on 'both', 'left', 'right' or 'neither', not {self.closed!r}."
+            )
+        if self.nearest and self.op not in _NEAREST_OPS:
+            raise ValueError(f"nearest=True is only supported for 'eq' and 'in', not {self.op!r}.")
+
+        raw = self.values
+        if self.op in _NULLARY_OPS:
+            vals = (
+                tuple(raw)
+                if isinstance(raw, (tuple, list))
+                else ((raw,) if raw is not None else ())
+            )
+            if vals:
+                raise ValueError(f"Predicate op {self.op!r} takes no values, got {vals!r}.")
+            object.__setattr__(self, "values", ())
+        elif self.op in _UNARY_OPS:
+            if isinstance(raw, tuple):
+                if len(raw) != 1:
+                    raise ValueError(
+                        f"Predicate op {self.op!r} takes a single value, got {raw!r}."
+                    )
+                object.__setattr__(self, "values", raw)
+            else:
+                object.__setattr__(self, "values", (raw,))
+        elif self.op == "range":
+            if isinstance(raw, (str, bytes)) or not isinstance(raw, Iterable):
+                raise ValueError(f"A range predicate takes (start, end), got {raw!r}.")
+            vals = tuple(raw)
+            if len(vals) != 2:
+                raise ValueError(f"A range predicate takes (start, end), got {vals!r}.")
+            object.__setattr__(self, "values", vals)
+        else:
+            if isinstance(raw, (str, bytes)) or not isinstance(raw, Iterable):
+                raise ValueError(
+                    f"Predicate op {self.op!r} takes an iterable of values, got {raw!r}."
+                )
+            object.__setattr__(self, "values", tuple(raw))
+
+    @property
+    def column(self) -> str:
+        """Alias for :attr:`field`, matching tabular column terminology."""
+        return self.field
+
+    @property
+    def value(self) -> t.Any:
+        """Single scalar value for unary ops, ``None`` for null checks, else ``values``."""
+        if self.op in _UNARY_OPS:
+            return self.values[0]
+        if self.op in _NULLARY_OPS:
+            return None
+        return self.values
+
+    def mask(self, frame: pd.DataFrame) -> pd.Series:
+        """Return a boolean pandas Series indicating which rows of *frame* match.
+
+        Bounds and values are made comparable with the column: on a datetime
+        column dates become midnights, and naive datetimes, which charts
+        report in UTC, are converted to the column's timezone. A range on an
+        unordered categorical column raises ``ValueError``.
+        """
+        import pandas as pd
+
+        column = frame[self.field]
+        if self.op == "in":
+            return column.isin([_comparable_pandas(v, column) for v in self.values])
+        if self.op == "not_in":
+            return (
+                ~column.isin([_comparable_pandas(v, column) for v in self.values])
+            ) & column.notna()
+        if self.op == "is_null":
+            return column.isna()
+        if self.op == "is_not_null":
+            return column.notna()
+        if self.op == "contains":
+            return column.astype("string").str.contains(str(self.values[0]), regex=False, na=False)
+        if self.op in ("eq", "ne", "lt", "le", "gt", "ge"):
+            target = _comparable_pandas(self.values[0], column)
+            if self.op == "eq":
+                return column.isna() if target is None else column == target
+            if self.op == "ne":
+                return column.notna() if target is None else column != target
+            if isinstance(column.dtype, pd.CategoricalDtype) and not column.dtype.ordered:
+                raise ValueError(
+                    f"The column {self.field!r} holds unordered categories, so it cannot be ordered."
+                )
+            if self.op == "lt":
+                return column < target
+            if self.op == "le":
+                return column <= target
+            if self.op == "gt":
+                return column > target
+            return column >= target
+        # range
+        if isinstance(column.dtype, pd.CategoricalDtype) and not column.dtype.ordered:
+            raise ValueError(
+                f"The column {self.field!r} holds unordered categories, so it has no range to "
+                "select; select its values instead."
+            )
+        start, end = (_comparable_pandas(v, column) for v in self.values)
+        keep = pd.Series(True, index=frame.index)
+        if start is not None:
+            keep &= (column > start) if self.closed in ("right", "neither") else (column >= start)
+        if end is not None:
+            keep &= (column < end) if self.closed in ("left", "neither") else (column <= end)
+        return keep
+
+    def to_dict(self) -> dict[str, t.Any]:
+        """Return the predicate as a dict JSON can hold.
+
+        Dates and datetimes are written in ISO format, and ``types`` names
+        the kind of each value that was one, e.g. ``[None, "datetime"]``.
+        """
+        values, types = [], []
+        for value in self.values:
+            kind = _temporal_kind(value)
+            types.append(kind)
+            if kind is not None:
+                value = _as_datetime(value)
+                kind = None if value is None else kind
+            types[-1] = kind
+            values.append(_unwrap_scalar(value) if kind is None else value.isoformat())
+        data: dict[str, t.Any] = {
+            "field": self.field,
+            "op": self.op,
+            "values": values,
+            "closed": self.closed,
+        }
+        if self.nearest:
+            data["nearest"] = True
+        if any(types):
+            data["types"] = types
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, t.Any]) -> Predicate:
+        """Return the predicate :meth:`to_dict` described."""
+        raw_values = data.get("values") or ()
+        types = data.get("types") or [None] * len(raw_values)
+        values = tuple(
+            _parse_temporal(value, kind) for value, kind in zip(raw_values, types, strict=True)
+        )
+        return cls(
+            data["field"],
+            data["op"],
+            values,
+            data.get("closed", "both"),
+            bool(data.get("nearest", False)),
+        )
+
+    def __str__(self) -> str:
+        """Describe the predicate, e.g. ``category in [A, B]`` or ``10 <= price < 20``."""
+        suffix = " (nearest)" if self.nearest else ""
+        if self.op == "in":
+            return f"{self.field} in [{', '.join(map(_short, self.values))}]{suffix}"
+        if self.op == "not_in":
+            return f"{self.field} not in [{', '.join(map(_short, self.values))}]"
+        if self.op == "is_null":
+            return f"{self.field} is null"
+        if self.op == "is_not_null":
+            return f"{self.field} is not null"
+        if self.op == "contains":
+            return f"{self.field} contains {_short(self.values[0])}"
+        if self.op in _OP_SYMBOLS:
+            return f"{self.field} {_OP_SYMBOLS[self.op]} {_short(self.values[0])}{suffix}"
+        start, end = (None if v is None else _short(v) for v in self.values)
+        lower_op = "<" if self.closed in ("right", "neither") else "<="
+        lower_single = ">" if self.closed in ("right", "neither") else ">="
+        upper_op = "<" if self.closed in ("left", "neither") else "<="
+        if start is None:
+            return f"{self.field} {upper_op} {end}"
+        if end is None:
+            return f"{self.field} {lower_single} {start}"
+        return f"{start} {lower_op} {self.field} {upper_op} {end}"
+
+
+@t.runtime_checkable
+class Queryable(t.Protocol):
+    """Backend-neutral lazy push-down protocol for tabular and gridded data.
+
+    Implementations must treat :meth:`apply_filters` as pure and immutable: it
+    returns a new ``Queryable`` and never mutates ``self`` or any upstream
+    source.
+
+    Gridded implementations (such as an xarray adapter or a gridded Lumen
+    pipeline) may also implement ``to_dataset() -> xr.Dataset | None``.
+    Implementations may optionally implement
+    ``column_span(col: str) -> tuple[Any, Any] | None`` to supply numeric or
+    temporal bounds for range filters without enumerating distinct values.
+    """
+
+    def schema(self) -> dict[str, ColumnMeta]:
+        """Return metadata for every column, keyed by name."""
+        ...
+
+    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
+        """Return up to *limit* distinct non-null values of *col*."""
+        ...
+
+    def apply_filters(
+        self, predicates: Sequence[Predicate]
+    ) -> tuple[Queryable, list[UnappliedFilter]]:
+        """Return ``(filtered, unapplied)`` without mutating ``self``."""
+        ...
+
+    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
+        """Materialize rows as an eager Narwhals :class:`~narwhals.DataFrame`."""
+        ...
+
+
+# ---------------------------------------------------------------------------
+# NarwhalsQueryable
+# ---------------------------------------------------------------------------
+
+
+class _FilterMismatch(ValueError):
+    """Raised internally when a predicate cannot be coerced to a column's type."""
+
+
+def _wrap_narwhals(obj: t.Any) -> nw.DataFrame[t.Any] | nw.LazyFrame[t.Any] | None:
+    """Return *obj* as a Narwhals DataFrame/LazyFrame, or None if not a supported frame."""
+    if isinstance(obj, (nw.DataFrame, nw.LazyFrame)):
+        return obj
+    if obj is None or isinstance(obj, (str, bytes, int, float, bool, list, tuple, dict, set)):
+        return None
+    try:
+        wrapped = nw.from_native(obj, pass_through=True)
+    except Exception:
+        return None
+    if isinstance(wrapped, (nw.DataFrame, nw.LazyFrame)):
+        return wrapped
+    return None
+
+
+def _is_unordered_categorical(
+    nw_frame: nw.DataFrame[t.Any] | nw.LazyFrame[t.Any], col: str, dtype: nw.DType
+) -> bool:
+    """Return whether *col* holds unordered categories (cannot be range-compared)."""
+    if dtype == nw.Categorical:
+        # In Narwhals 2.x, ordered pandas Categorical maps to nw.Enum, unordered to nw.Categorical.
+        # Double-check pandas native dtype in case an implementation maps ordered differently.
+        if isinstance(nw_frame, nw.DataFrame):
+            native = nw_frame.to_native()
+            if hasattr(native, "dtypes") and hasattr(native.dtypes, "__getitem__"):
+                try:
+                    native_dtype = native.dtypes[col]
+                    if hasattr(native_dtype, "ordered"):
+                        return not bool(native_dtype.ordered)
+                except Exception:
+                    pass
+        return True
+    return False
+
+
+def _dtype_kind(
+    nw_frame: nw.DataFrame[t.Any] | nw.LazyFrame[t.Any], col: str, dtype: nw.DType
+) -> ColumnKind:
+    """Return the semantic :data:`ColumnKind` of Narwhals *dtype*."""
+    if dtype == nw.Boolean:
+        return "boolean"
+    if dtype.is_integer():
+        return "integer"
+    if dtype.is_numeric():
+        return "number"
+    if isinstance(dtype, nw.Datetime) or dtype == nw.Datetime:
+        return "datetime"
+    if dtype == nw.Date:
+        return "date"
+    if isinstance(dtype, (nw.Categorical, nw.Enum)) or dtype in (nw.Categorical, nw.Enum):
+        return "categorical"
+    if dtype == nw.String:
+        return "string"
+    if dtype == nw.Object and isinstance(nw_frame, nw.DataFrame):
+        non_null = nw_frame.select(col).drop_nulls().head(1)[col].to_list()
+        if non_null:
+            first = _unwrap_scalar(non_null[0])
+            if isinstance(first, dt.datetime):
+                return "datetime"
+            if isinstance(first, dt.date):
+                return "date"
+            if isinstance(first, str):
+                return "string"
+            if isinstance(first, bool):
+                return "boolean"
+            if _is_number(first):
+                return "integer" if isinstance(first, int) else "number"
+    return "other"
+
+
+def _to_number(value: t.Any, integer: bool = False) -> t.Any:
+    value = _unwrap_scalar(value)
+    if value is None:
+        return None
+    if _is_number(value):
+        return value
+    if isinstance(value, str):
+        try:
+            num = float(value)
+        except ValueError:
+            pass
+        else:
+            if math.isfinite(num):
+                return int(num) if (integer or num.is_integer()) and num.is_integer() else num
+    raise _FilterMismatch(f"holds numbers, and {value!r} is not one")
+
+
+def _to_date(value: t.Any) -> dt.date | None:
+    value = _unwrap_scalar(value)
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = dt.datetime.fromisoformat(value)
+        except ValueError:
+            raise _FilterMismatch(f"holds dates, and {value!r} is not one") from None
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    raise _FilterMismatch(f"holds dates, and {value!r} is not one")
+
+
+def _to_datetime(value: t.Any, time_zone: str | None) -> dt.datetime | None:
+    value = _unwrap_scalar(value)
+    if value is None:
+        return None
+    if isinstance(value, str):
+        try:
+            value = dt.datetime.fromisoformat(value)
+        except ValueError:
+            raise _FilterMismatch(f"holds dates, and {value!r} is not one") from None
+    if isinstance(value, dt.date) and not isinstance(value, dt.datetime):
+        value = dt.datetime.combine(value, dt.time())
+    if not isinstance(value, dt.datetime):
+        raise _FilterMismatch(f"holds dates, and {value!r} is not one")
+    if time_zone is not None:
+        tz = _zone(time_zone)
+        if value.tzinfo is None:
+            return value.replace(tzinfo=dt.UTC).astimezone(tz)
+        return value.astimezone(tz)
+    if value.tzinfo is not None:
+        return value.astimezone(dt.UTC).replace(tzinfo=None)
+    return value
+
+
+def _to_text(value: t.Any) -> str | None:
+    value = _unwrap_scalar(value)
+    if value is None or isinstance(value, str):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    if isinstance(value, (dt.datetime, dt.date)):
+        return value.isoformat()
+    return str(value)
+
+
+def _to_bool(value: t.Any) -> bool | None:
+    value = _unwrap_scalar(value)
+    if value is None or isinstance(value, bool):
+        return value
+    raise _FilterMismatch(f"holds booleans, and {value!r} is not one")
+
+
+def _coerce_values(
+    p: Predicate,
+    kind: ColumnKind,
+    dtype: nw.DType,
+    unordered_cat: bool,
+) -> tuple[t.Any, ...]:
+    """Coerce *p.values* to match the column's semantic kind and Narwhals dtype."""
+    if p.op in _NULLARY_OPS:
+        return ()
+    if p.op == "contains":
+        if kind not in ("string", "categorical"):
+            raise _FilterMismatch(f"holds {kind} values, which cannot be searched as text")
+        val = _unwrap_scalar(p.values[0])
+        if not isinstance(val, str):
+            raise _FilterMismatch(f"contains expects a string, got {val!r}")
+        return (val,)
+
+    if kind == "categorical":
+        if p.op in ("range", "lt", "le", "gt", "ge") and unordered_cat:
+            raise _FilterMismatch("holds unordered categories, which have no range")
+        if p.op in ("in", "not_in", "eq", "ne"):
+            return tuple(_to_text(v) for v in p.values)
+        return tuple(_unwrap_scalar(v) for v in p.values)
+
+    if kind in ("integer", "number"):
+        return tuple(_to_number(v, integer=(kind == "integer")) for v in p.values)
+
+    if kind == "date":
+        return tuple(_to_date(v) for v in p.values)
+
+    if kind == "datetime":
+        tz = getattr(dtype, "time_zone", None)
+        return tuple(_to_datetime(v, tz) for v in p.values)
+
+    if kind == "boolean":
+        if p.op in ("range", "lt", "le", "gt", "ge"):
+            raise _FilterMismatch("holds booleans, which have no range")
+        return tuple(_to_bool(v) for v in p.values)
+
+    if kind == "string":
+        if p.op in ("range", "lt", "le", "gt", "ge"):
+            unwrapped = tuple(_unwrap_scalar(v) for v in p.values)
+            if not all(v is None or isinstance(v, str) for v in unwrapped):
+                raise _FilterMismatch(
+                    "holds text, which a range of numbers or dates cannot compare"
+                )
+            return unwrapped
+        return tuple(_to_text(v) for v in p.values)
+
+    return tuple(_unwrap_scalar(v) for v in p.values)
+
+
+def _predicate_expr(p: Predicate, values: tuple[t.Any, ...]) -> nw.Expr | None:
+    """Build a Narwhals filter expression for *p* using coerced *values*, or None for a no-op."""
+    col = nw.col(p.field)
+    if p.op == "is_null":
+        return col.is_null()
+    if p.op == "is_not_null":
+        return ~col.is_null()
+    if p.op == "in":
+        return col.is_in(list(values))
+    if p.op == "not_in":
+        if not values:
+            return None
+        return (~col.is_in(list(values))) & (~col.is_null())
+    if p.op == "contains":
+        return col.str.contains(values[0], literal=True)
+    if p.op == "eq":
+        return col.is_null() if values[0] is None else (col == values[0])
+    if p.op == "ne":
+        return (~col.is_null()) if values[0] is None else (col != values[0])
+    if p.op == "lt":
+        return col < values[0]
+    if p.op == "le":
+        return col <= values[0]
+    if p.op == "gt":
+        return col > values[0]
+    if p.op == "ge":
+        return col >= values[0]
+    # range
+    start, end = values
+    parts: list[nw.Expr] = []
+    if start is not None:
+        parts.append((col > start) if p.closed in ("right", "neither") else (col >= start))
+    if end is not None:
+        parts.append((col < end) if p.closed in ("left", "neither") else (col <= end))
+    if not parts:
+        return None
+    expr = parts[0]
+    for part in parts[1:]:
+        expr = expr & part
+    return expr
+
+
+class NarwhalsQueryable:
+    """Immutable :class:`Queryable` adapter over any Narwhals-compatible frame.
+
+    Accepts pandas DataFrames, Polars DataFrames and LazyFrames, PyArrow Tables,
+    DuckDB Relations, Ibis Tables, cuDF DataFrames, or already-wrapped
+    :class:`narwhals.DataFrame` / :class:`narwhals.LazyFrame` objects.
+    """
+
+    def __init__(self, frame: t.Any) -> None:
+        nw_frame = _wrap_narwhals(frame)
+        if nw_frame is None:
+            raise TypeError(
+                f"NarwhalsQueryable expects a Narwhals-compatible frame, got {type(frame).__name__}."
+            )
+        self._frame: nw.DataFrame[t.Any] | nw.LazyFrame[t.Any] = nw_frame
+        self._schema_cache: dict[str, ColumnMeta] | None = None
+
+    @property
+    def frame(self) -> nw.DataFrame[t.Any] | nw.LazyFrame[t.Any]:
+        """The underlying Narwhals DataFrame or LazyFrame."""
+        return self._frame
+
+    @property
+    def is_lazy(self) -> bool:
+        """Whether the wrapped frame is lazy (Polars LazyFrame, DuckDB, Ibis, ...)."""
+        return isinstance(self._frame, nw.LazyFrame)
+
+    def to_native(self) -> t.Any:
+        """Return the underlying native frame without collecting a lazy plan."""
+        return self._frame.to_native()
+
+    def schema(self) -> dict[str, ColumnMeta]:
+        """Return column metadata via ``collect_schema()`` without materializing lazy frames."""
+        if self._schema_cache is None:
+            nw_schema = self._frame.collect_schema()
+            self._schema_cache = {
+                str(name): ColumnMeta(
+                    name=str(name),
+                    dtype=str(dtype),
+                    kind=_dtype_kind(self._frame, name, dtype),
+                )
+                for name, dtype in nw_schema.items()
+            }
+        return dict(self._schema_cache)
+
+    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
+        """Return up to *limit* distinct non-null values of *col*."""
+        nw_schema = self._frame.collect_schema()
+        if col not in nw_schema:
+            raise KeyError(f"Unknown column {col!r}.")
+        if limit <= 0:
+            return []
+        sub = self._frame.select(col).drop_nulls().unique().head(limit)
+        if isinstance(sub, nw.LazyFrame):
+            sub = sub.collect()
+        values = [_unwrap_scalar(v) for v in sub[col].to_list()]
+        try:
+            return sorted(values)
+        except TypeError:
+            return sorted(values, key=str)
+
+    def column_span(self, col: str) -> tuple[t.Any, t.Any] | None:
+        """Return ``(min, max)`` for a numeric or temporal column, or ``None``."""
+        meta = self.schema().get(col)
+        if meta is None or meta.kind not in ("integer", "number", "datetime", "date"):
+            return None
+        try:
+            agg = self._frame.select(
+                nw.col(col).min().alias("__lo"),
+                nw.col(col).max().alias("__hi"),
+            )
+            if isinstance(agg, nw.LazyFrame):
+                agg = agg.collect()
+        except Exception:
+            return None
+        if len(agg) == 0:
+            return None
+        lo = _unwrap_scalar(agg["__lo"][0])
+        hi = _unwrap_scalar(agg["__hi"][0])
+        if lo is None or hi is None:
+            return None
+        return lo, hi
+
+    def apply_filters(
+        self, predicates: Sequence[Predicate]
+    ) -> tuple[NarwhalsQueryable, list[UnappliedFilter]]:
+        """Filter natively in Narwhals and return ``(new_queryable, unapplied)``."""
+        if not predicates:
+            return self, []
+        nw_schema = self._frame.collect_schema()
+        meta_map = self.schema()
+        current = self._frame
+        applied_any = False
+        unapplied: list[UnappliedFilter] = []
+        for p in predicates:
+            if p.nearest:
+                unapplied.append(
+                    UnappliedFilter(
+                        p.column,
+                        "nearest matching is only supported on gridded coordinates",
+                    )
+                )
+                continue
+            if p.column not in nw_schema:
+                unapplied.append(UnappliedFilter(p.column, f"no column {p.column!r}"))
+                continue
+            dtype = nw_schema[p.column]
+            meta = meta_map[p.column]
+            kind: ColumnKind = meta.kind or "other"
+            unordered_cat = _is_unordered_categorical(current, p.column, dtype)
+            try:
+                coerced = _coerce_values(p, kind, dtype, unordered_cat)
+                expr = _predicate_expr(p, coerced)
+                if expr is not None:
+                    current = current.filter(expr)
+                    applied_any = True
+            except _FilterMismatch as exc:
+                unapplied.append(UnappliedFilter(p.column, str(exc)))
+            except Exception as exc:
+                unapplied.append(
+                    UnappliedFilter(
+                        p.column,
+                        f"holds values the filter's cannot be compared with ({exc})",
+                    )
+                )
+        if not applied_any:
+            return self, unapplied
+        return NarwhalsQueryable(current), unapplied
+
+    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
+        """Materialize as an eager Narwhals DataFrame, applying *limit* before collecting."""
+        if limit is not None and limit < 0:
+            raise ValueError(f"limit must be non-negative, got {limit!r}.")
+        frame = self._frame if limit is None else self._frame.head(limit)
+        if isinstance(frame, nw.LazyFrame):
+            return frame.collect()
+        return frame
+
+    def to_dataset(self) -> None:
+        """Tabular frames have no gridded dataset representation."""
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Adapter registry and helpers
+# ---------------------------------------------------------------------------
+
+_ADAPTERS: list[Callable[[t.Any], Queryable | None]] = []
+
+
+def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> None:
+    """Register a factory ``adapter(obj) -> Queryable | None`` tried by :func:`as_queryable`."""
+    if adapter not in _ADAPTERS:
+        _ADAPTERS.append(adapter)
+
+
+def try_as_queryable(obj: t.Any) -> Queryable | None:
+    """Return *obj* as a :class:`Queryable` if supported, otherwise ``None``."""
+    if obj is None:
+        return None
+    if isinstance(obj, Queryable):
+        return obj
+    for adapter in _ADAPTERS:
+        adapted = adapter(obj)
+        if adapted is not None:
+            return adapted
+    if _wrap_narwhals(obj) is not None:
+        return NarwhalsQueryable(obj)
+    return None
+
+
+def is_queryable(obj: t.Any) -> bool:
+    """Return whether *obj* is a :class:`Queryable` or can be adapted to one."""
+    return try_as_queryable(obj) is not None
+
+
+def as_queryable(obj: t.Any) -> Queryable:
+    """Return *obj* unchanged if it is a :class:`Queryable`, else wrap it.
+
+    Raises
+    ------
+    TypeError
+        If *obj* is neither a :class:`Queryable` nor a supported frame/dataset.
+    """
+    adapted = try_as_queryable(obj)
+    if adapted is not None:
+        return adapted
+    raise TypeError(f"Cannot adapt {type(obj).__name__} to a Queryable.")
+
+
+def queryable_dataset(obj: t.Any) -> t.Any | None:
+    """Return ``obj.to_dataset()`` when *obj* provides one, otherwise ``None``."""
+    method = getattr(obj, "to_dataset", None)
+    return method() if callable(method) else None
+
+
+def queryable_span(q: Queryable, col: str) -> tuple[t.Any, t.Any] | None:
+    """Return ``(min, max)`` for *col* on *q*, using ``column_span`` if available."""
+    method = getattr(q, "column_span", None)
+    if callable(method):
+        return method(col)
+    meta = q.schema().get(col)
+    if meta is None or (
+        meta.kind is not None and meta.kind not in ("integer", "number", "datetime", "date")
+    ):
+        return None
+    try:
+        values = [v for v in (_unwrap_scalar(x) for x in q.distinct_values(col)) if v is not None]
+    except Exception:
+        return None
+    if not values:
+        return None
+    try:
+        return min(values), max(values)
+    except TypeError:
+        return None
+
+
+__all__ = [
+    "ColumnKind",
+    "ColumnMeta",
+    "ColumnRole",
+    "NarwhalsQueryable",
+    "Predicate",
+    "PredicateOp",
+    "Queryable",
+    "RangeClosed",
+    "UnappliedFilter",
+    "as_queryable",
+    "is_queryable",
+    "queryable_dataset",
+    "queryable_span",
+    "register_queryable_adapter",
+    "try_as_queryable",
+]
