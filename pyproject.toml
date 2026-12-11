@@ -102,8 +102,8 @@ agent = [
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    # 0.1.4 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
-    "panel-agents[pydantic-ai]>=0.1.4",
+    # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
+    "panel-agents[mcp,pydantic-ai]>=0.2.0rc0",
     "mcp >=2.3,<3",
     "pydantic-ai-slim[mcp]",
 ]
