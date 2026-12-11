@@ -162,7 +162,9 @@ def test_rail_groups_destinations_into_sections(page):
 
     rail = page.locator(".pmui-navigation-rail")
     assets = rail.get_by_role("group", name="Assets")
-    expect(assets.get_by_role("button", name="Reports")).to_be_visible()
+    expect(assets.get_by_role("button")).to_have_text(
+        [re.compile("Dashboards$"), re.compile("Reports$")]
+    )
     expect(assets.get_by_role("button", name="Browse")).to_have_count(0)
     data = rail.get_by_role("group", name="Data")
     expect(data.get_by_role("button", name="Components")).to_be_visible()
@@ -178,7 +180,7 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     # Open Browse through the command palette; /browse also redirects here.
     page.locator(".fd-cmdk-field").first.click()
     dialog = page.get_by_role("dialog")
-    dialog.get_by_role("combobox").fill("All dashboards")
+    dialog.get_by_role("combobox").fill("Browse")
     dialog.get_by_role("combobox").press("Enter")
 
     wait_until(
@@ -188,6 +190,13 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     )
     page.get_by_role("button", name="New", exact=True).wait_for()
     page.get_by_text("Depot").first.wait_for()
+    # Dashboards in the command palette opens the Dashboards asset page.
+    page.locator(".fd-cmdk-field").first.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("combobox").fill("Dashboards")
+    dialog.get_by_role("combobox").press("Enter")
+    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
     page.get_by_role("button", name="Home", exact=True).first.click()
     wait_until(lambda: _path(page) == "/" and urlparse(page.url).query == "", page, timeout=10000)
     page.get_by_text("note tile").wait_for()

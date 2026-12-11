@@ -114,7 +114,7 @@ class TestFirstVisit:
         (tmp_path / PROJECT_FILE).write_text("general:\n  admins: [ana]\n  autosave: false\n")
         assert not project_is_new(project)
 
-    @pytest.mark.parametrize("path", ["/", "/browse", "/dashboards"])
+    @pytest.mark.parametrize("path", ["/", "/browse"])
     def test_an_admin_s_first_visit_to_a_new_project_opens_the_wizard(
         self, tmp_path, sections, monkeypatch, path
     ):
@@ -123,11 +123,7 @@ class TestFirstVisit:
         visited = []
         app._navigate_to = visited.append
         _at(monkeypatch, path)
-        if path == "/dashboards":
-            with pytest.warns(FutureWarning, match="/dashboards route"):
-                asyncio.run(app._load_page_layout())
-        else:
-            asyncio.run(app._load_page_layout())
+        asyncio.run(app._load_page_layout())
         assert visited == ["/admin/setup"] and not app._wizard_due
 
     def test_the_wizard_opens_only_on_the_first_visit(self, tmp_path, sections):

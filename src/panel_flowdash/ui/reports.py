@@ -20,8 +20,8 @@ if t.TYPE_CHECKING:
 REPORTS_SECTION_ID = "reports"
 #: Browse with only reports listed.
 REPORTS_ROUTE = "reports"
-# After the built-in Dashboards section, which has order 0.
-REPORTS_ORDER = 1
+# After Dashboards (0) and Chats (1).
+REPORTS_ORDER = 2
 REPORT_ICON = "description"
 
 

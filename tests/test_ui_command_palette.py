@@ -102,7 +102,7 @@ class TestItems:
         assert {f"component:{SELECTOR}", f"component:{CHART}", "component:Widgets/Slider"} <= set(
             components
         )
-        assert _ids(controller, "Actions") == ["action:theme", "action:home"]
+        assert _ids(controller, "Actions") == ["action:theme", "action:dashboards", "action:home"]
         assert not _ids(controller, "On this dashboard")
 
     async def test_groups_come_in_order(self, app):
@@ -124,6 +124,7 @@ class TestItems:
             "action:fullscreen",
             "action:settings",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
         assert _item(controller, f"component:{SELECTOR}")["hint"] == "View"
@@ -140,6 +141,7 @@ class TestItems:
             "action:view",
             "action:settings",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
         component = _item(controller, f"component:{SELECTOR}")
@@ -185,6 +187,7 @@ class TestItems:
             "action:refresh",
             "action:fullscreen",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
 
@@ -248,7 +251,7 @@ class TestItems:
             raise RuntimeError("store down")
 
         monkeypatch.setattr(app.store, "list_accessible", fail)
-        assert _ids(app._command_palette) == ["action:theme", "action:home"]
+        assert _ids(app._command_palette) == ["action:theme", "action:dashboards", "action:home"]
 
 
 class TestRun:
@@ -356,14 +359,25 @@ class TestRun:
         assert not app._editor._tile_items
         assert not navigations
 
-    async def test_home(self, app, navigations):
+    async def test_dashboards_action_opens_dashboards_page(self, app, navigations):
         _open(app)
+        item = _item(app._command_palette, "action:dashboards")
+        assert (item["title"], item["subtitle"], item["icon"]) == (
+            "Dashboards",
+            "All dashboards",
+            "space_dashboard",
+        )
+        app._command_palette.run("action:dashboards")
+        assert navigations == ["/dashboards"]
+
+    async def test_browse_action_opens_home_browse(self, app, navigations):
+        _open(app)
+        item = _item(app._command_palette, "action:home")
+        assert item["title"] == "Browse"
         app._command_palette.run("action:home")
         assert navigations == [HOME_BROWSE_URL]
 
-    async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(
-        self, app, navigations
-    ):
+    async def test_browse_opens_the_launcher_route_with_a_home_dashboard(self, app, navigations):
         _open(app)
         app.home_dashboard = "Plant"
         app._command_palette.run("action:home")
@@ -618,6 +632,7 @@ class TestRailCommand:
             "action:settings",
             "action:rail",
             "action:theme",
+            "action:dashboards",
             "action:home",
         ]
 

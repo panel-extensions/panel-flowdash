@@ -18,8 +18,8 @@ if t.TYPE_CHECKING:
 CHATS_SECTION_ID = "chats"
 #: The page listing the signed-in person's chats: Browse with only chats.
 CHATS_ROUTE = "chats"
-# The built-in Dashboards section has order 0; Home is always first.
-CHATS_ORDER = -1
+# After Dashboards (0) and before Reports (2); Home is always first.
+CHATS_ORDER = 1
 
 
 def own_chats(app: FlowDashApp) -> list[AssetModel]:

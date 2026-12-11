@@ -25,6 +25,7 @@ from panel_flowdash.sidebar import (
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
 from panel_flowdash.ui.compiled import prefixed
+from panel_flowdash.ui.dashboards import DASHBOARDS_SECTION_ID
 from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
@@ -43,7 +44,7 @@ DOCS_URL = "https://panel-extensions.github.io/panel-flowdash/"
 
 # The rail's sections and the keys of the destinations they group, in order.
 _RAIL_SECTIONS = (
-    ("Assets", (CHATS_SECTION_ID, "dashboards", "reports")),
+    ("Assets", (DASHBOARDS_SECTION_ID, CHATS_SECTION_ID, REPORTS_SECTION_ID)),
     ("Data", ("data", "components")),
 )
 
@@ -907,7 +908,7 @@ class AppShell:
             icon, assets = REPORT_ICON, accessible_reports(app)
         else:
             section = self._section_by_id("dashboards")
-            if section is not None:
+            if section is not None and section.items is not None:
                 asset_path = f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}" if asset_id else ""
                 items = []
                 for item in self._fetch_section_items(section):

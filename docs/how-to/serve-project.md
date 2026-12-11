@@ -130,8 +130,8 @@ nobody can replace the homepage by creating a dashboard with the same title.
 Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
 launcher grid. With a home dashboard, Browse opens at `/?view=browse`, which the
-breadcrumb and command palette open. `/browse` and `/dashboards` (until 0.2.0)
-redirect there so older links keep working.
+breadcrumb and command palette open, and `/browse` redirects there so older
+links keep working. `/dashboards` opens the Dashboards asset page.
 
 ---
 
@@ -558,10 +558,11 @@ package="catalogue")`.
 ## Navigation
 
 By default (`nav_variant="rail"`) the app shows a navigation rail on the left
-with **Home**, **Reports**, **Components**, **Pages**
+with **Home**, **Dashboards**, **Reports**, **Components**, **Pages**
 (a menu of the code pages the user may open), **Admin** for project admins and
 **Help**, the item for the current route highlighted; [sidebar
-sections](#sidebar-sections) add more. Collapse the rail with its button,
+sections](#sidebar-sections) add more (and **Chats** sits between Dashboards
+and Reports when on). Collapse the rail with its button,
 <kbd>Ctrl</kbd>+<kbd>\</kbd> (<kbd>⌘</kbd>+<kbd>\</kbd> on macOS) or
 *Collapse navigation* in the command palette; FlowDash remembers the choice for
 the person's next visit. On screens narrower than 600 px the rail moves into
@@ -691,7 +692,7 @@ mode needs. <kbd>F</kbd> then switches to real full screen, and
 
 When `nav_variant="rail"` (the default), the navigation rail and narrow-screen
 drawer render registered `SidebarSection` entries in ascending `order`,
-alongside the built-in Reports section (and Chats when on).
+alongside the built-in Dashboards and Reports sections (and Chats when on).
 Sidebar sections do not appear in the legacy `left`, `right`, or `menubar`
 variants. Pass additional sections via `FlowDashApp(sections=[...])`, define
 `sections = [...]` in the project's `__init__.py`, or call `app.add_section(...)`
@@ -795,8 +796,14 @@ The row whose `url` is its segment's own is marked as the current one, and
 rows with a `group` are listed under that heading. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
-`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) in the
-rail. Clicking it opens `/chats`: the same page as Browse
+A built-in Dashboards section (`id="dashboards"`, `order=0`) appears in the rail
+right after Home. Clicking it opens `/dashboards`, the same page as Browse with
+only dashboards listed and no kind chips, where **New dashboard** makes a blank
+dashboard and its arrow offers **From a template** (when templates are enabled)
+and **Import a file**. A dashboard opens at `/asset/<id>`.
+
+`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`, `order=1`)
+in the rail after Dashboards. Clicking it opens `/chats`: the same page as Browse
 with only the signed-in person's chats and no kind chips or owner filter,
 each card showing its latest question, a glimpse of its latest answer, the
 data it is scoped to, how many answers it keeps and when it last changed,
@@ -805,8 +812,8 @@ with Rename and Delete in its menu. **New chat** goes to Home to ask. A chat ope
 shared, see [Chats](persist-dashboards.md#chats). The section is off by
 default, so plain FlowDash shows no Chats entry.
 
-A built-in Reports section (`id="reports"`) appears in the rail by default.
-Clicking it opens `/reports`, the same page with only the
+A built-in Reports section (`id="reports"`, `order=2`) appears in the rail by
+default after Dashboards and Chats. Clicking it opens `/reports`, the same page with only the
 [reports](persist-dashboards.md#reports) the person may open, where
 **New report** makes one and its arrow imports one from a file. A report opens at `/asset/<id>` on the report editor.
 

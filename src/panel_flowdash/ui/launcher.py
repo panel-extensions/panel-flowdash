@@ -1,4 +1,4 @@
-"""The asset pages: Browse, Chats and Reports, the assets a person may open, and the project's code pages."""
+"""The asset pages: Browse, Dashboards, Chats and Reports, the assets a person may open, and the project's code pages."""
 
 from __future__ import annotations
 
@@ -629,7 +629,7 @@ def chat_thumbnail(model: AssetModel, icons: dict[str, str | None] | None = None
 
 
 class Launcher(Viewer):
-    """An asset page: Browse with every kind, or Chats or Reports with `kind` fixed.
+    """An asset page: Browse with every kind, or Dashboards, Chats or Reports with `kind` fixed.
 
     The header names the page, counts its assets and holds New, which makes
     the page's kind (any kind on Browse), from a template or by importing a
