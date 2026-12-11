@@ -1614,6 +1614,8 @@ class FlowDashApp(Viewer):
         bar = editor._dashboard_bar
         bar.on_standalone_report = self._make_standalone_report if REPORT_KIND in kinds else None
         self._set_sections(self.sections)
+        if getattr(self, "_menu_list", None) is not None:
+            self._refresh_sidebar_dashboards()
 
     def _resolved_title(self) -> str:
         """Return the app's name when code gives none.
@@ -2784,7 +2786,7 @@ class FlowDashApp(Viewer):
 
     def _turned_off_at(self, pathname: str) -> str | None:
         """Return the kind of asset that is off and *pathname* shows: its page or one of its assets."""
-        if len(self._asset_kinds) == len(KINDS):
+        if self._permissions_error is not None or len(self._asset_kinds) == len(KINDS):
             return None
         pages = {f"/{CHATS_ROUTE}": CHAT_KIND, f"/{REPORTS_ROUTE}": REPORT_KIND}
         kind = pages.get("/" + pathname.strip("/").split("/", 1)[0])
@@ -2854,8 +2856,10 @@ class FlowDashApp(Viewer):
         owner = None if guessable else self.store.get_owner(asset_id)
         if owner is not None:
             return self._access_denied_view(owner=owner)
-        accessible = self.store.list_accessible(
-            self._identity, default_allow=self._default_allow()
+        accessible = (
+            self.store.list_accessible(self._identity, default_allow=self._default_allow())
+            if self._kind_on(DASHBOARD_KIND)
+            else []
         )
         return dashboard_not_found(
             asset_id,
@@ -3448,6 +3452,14 @@ class FlowDashApp(Viewer):
         dashboard = self.store.load_for_access(
             self._identity, asset_id, default_allow=self._default_allow()
         )
+        if dashboard is not None and not self._kind_on(dashboard.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[dashboard.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            self._navigate_to("/")
+            return
         if dashboard is not None:
             try:
                 await self._show_asset_loading(dashboard, edit=edit)
@@ -3585,6 +3597,14 @@ class FlowDashApp(Viewer):
             dashboard = self.store.load_for_access(
                 self._identity, asset_id, default_allow=self._default_allow()
             )
+        if dashboard is not None and not self._kind_on(dashboard.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[dashboard.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            self._navigate_to("/")
+            return None
         if edit and dashboard is not None and not self._can_edit_dashboard(asset_id):
             # A viewer with read access followed an edit link; downgrade to view.
             edit = False
@@ -3669,6 +3689,13 @@ class FlowDashApp(Viewer):
 
         With *ask* the assistant opens beside it with questions to start from.
         """
+        if not self._kind_on(DASHBOARD_KIND):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[DASHBOARD_KIND]} are turned off in this app.",
+                duration=4000,
+            )
+            return False
         title_str = title_str.strip()
         if not title_str:
             self._notify("warning", "Dashboard title cannot be empty.", duration=3000)
@@ -3710,6 +3737,13 @@ class FlowDashApp(Viewer):
 
     def _create_new_report(self, title: str) -> bool:
         """Create a blank report and open it for editing, returning whether it was created."""
+        if not self._kind_on(REPORT_KIND):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[REPORT_KIND]} are turned off in this app.",
+                duration=4000,
+            )
+            return False
         title = title.strip()
         if not title:
             self._notify("warning", "Report title cannot be empty.", duration=3000)
@@ -3781,7 +3815,7 @@ class FlowDashApp(Viewer):
 
     def _report_source_title(self, report: AssetModel) -> str | None:
         """Return the title of the dashboard *report* was made from, if the current identity may open it."""
-        if report.source is None:
+        if report.source is None or not self._kind_on(DASHBOARD_KIND):
             return None
         source = self.store.load_for_access(
             self._identity, report.source, default_allow=self._default_allow()
@@ -4149,12 +4183,6 @@ class FlowDashApp(Viewer):
             if pathname in ("/", *LAUNCHER_ROUTES):
                 self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
                 return
-        if (off := self._turned_off_at(pathname)) is not None:
-            self._notify(
-                "info", f"{_KIND_PLURALS[off]} are turned off in this app.", duration=4000
-            )
-            self._navigate_to("/")
-            return
         generation = self._begin_navigation()
         search = pn.state.location.search or ""
         # Importing pending pages awaits, so a newer navigation may have started.
@@ -4172,6 +4200,13 @@ class FlowDashApp(Viewer):
                 ),
                 self._overlay,
             ]
+            return
+
+        if (off := self._turned_off_at(pathname)) is not None:
+            self._notify(
+                "info", f"{_KIND_PLURALS[off]} are turned off in this app.", duration=4000
+            )
+            self._navigate_to("/")
             return
 
         if pathname in ("/", *LAUNCHER_ROUTES):
@@ -4566,6 +4601,13 @@ class FlowDashApp(Viewer):
         source = self._copyable_dashboard(asset_id)
         if source is None:
             return None
+        if not self._kind_on(source.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[source.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            return None
         title = unique_title(self.store, self._user_id, f"{source.title} copy", source.kind)
         try:
             model = copy_dashboard(self.store, source, self._user_id, title)
@@ -4869,6 +4911,8 @@ class FlowDashApp(Viewer):
         """
         from panel_flowdash.templates import document_model
 
+        if not self._kind_on(DASHBOARD_KIND):
+            raise PermissionError(f"{_KIND_PLURALS[DASHBOARD_KIND]} are turned off in this app.")
         title = unique_title(self.store, self._user_id, title)
         model = document_model(doc, self._user_id, title)
         self._editor._guard_restricted(model, None)
@@ -5549,6 +5593,10 @@ class FlowDashApp(Viewer):
                 }
             )
 
+        items: list[dict] = [{"label": "Navigate", "icon": "menu", "items": nav_items}]
+        if not self._kind_on(DASHBOARD_KIND):
+            return items
+
         dashboards = self.store.list_accessible(
             self._identity, default_allow=self._default_allow()
         )
@@ -5571,10 +5619,8 @@ class FlowDashApp(Viewer):
                 )
             dash_items.append({"label": d.title, "icon": "dashboard", "items": entries})
 
-        return [
-            {"label": "Navigate", "icon": "menu", "items": nav_items},
-            {"label": "Dashboards", "icon": "dashboard_customize", "items": dash_items},
-        ]
+        items.append({"label": "Dashboards", "icon": "dashboard_customize", "items": dash_items})
+        return items
 
     def _on_menu_bar_click(self, item):
         """Route a MenuBar click, dispatching dashboard management verbs."""

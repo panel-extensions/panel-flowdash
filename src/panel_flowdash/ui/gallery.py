@@ -534,6 +534,16 @@ class ComponentGallery(Viewer):
             if not app._create_new_dashboard(self._new_dashboard_title(entry), ask=False):
                 return None
         else:
+            model = app.store.load_for_access(
+                app._identity, asset_id, default_allow=app._default_allow()
+            )
+            if model is not None and not app._kind_on(model.kind):
+                app._notify(
+                    "info",
+                    f"{model.kind.capitalize()}s are turned off in this app.",
+                    duration=4000,
+                )
+                return None
             if pn.state.location is not None:
                 pn.state.location.param.update(
                     pathname=f"{_ASSET_ROUTE_PREFIX}{asset_id}", search="?edit=true"

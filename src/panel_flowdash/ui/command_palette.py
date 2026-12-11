@@ -10,6 +10,7 @@ import panel as pn
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.value_text import error_text
@@ -225,6 +226,8 @@ class CommandPaletteController:
 
     def _dashboard_items(self) -> list[dict]:
         app = self._app
+        if not app._kind_on(DASHBOARD_KIND):
+            return []
         current = self._dashboard()
         user_names = app._identity.user_names
         items = []

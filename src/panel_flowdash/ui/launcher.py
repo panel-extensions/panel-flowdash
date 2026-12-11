@@ -760,6 +760,8 @@ class Launcher(Viewer):
         """Reload the assets from the store and rebuild the page."""
         app = self._app
         kinds = self._kinds()
+        if not self.fixed_kind and self.kind != "all" and self.kind not in kinds:
+            self.kind = "all"
         self._assets = [
             model
             for model in app.store.list_accessible(
@@ -772,6 +774,7 @@ class Launcher(Viewer):
             self._browser.param.update(
                 items=self._items(),
                 title=self._TITLES[page],
+                kind=self.kind,
                 kinds=self._kind_chips(),
                 # One kind listed has nothing to pick between.
                 show_kinds=not self.fixed_kind and len(kinds) > 1,
@@ -920,7 +923,8 @@ class Launcher(Viewer):
         elif what == "template":
             app._open_create_dialog(template=template)
         elif what == "import":
-            self._import_dialog.open = True
+            if app._kind_on(DASHBOARD_KIND) or app._kind_on(REPORT_KIND):
+                self._import_dialog.open = True
 
     def _pages_section(self):
         # Components that are also pages are listed in the component catalog instead.

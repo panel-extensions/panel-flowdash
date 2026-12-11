@@ -1790,7 +1790,7 @@ LAYOUT_TOOLS = (
 async def _while_dashboards_on(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
-    """Offer a tool making a dashboard only while dashboards are turned on."""
+    """Offer a tool for dashboards only while dashboards are turned on."""
     kinds = getattr(ctx.deps.ops.editor, "asset_kinds", None)
     return tool_def if kinds is None or DASHBOARD_KIND in kinds else None
 
@@ -1798,6 +1798,7 @@ async def _while_dashboards_on(
 _PREPARE = {
     save_dashboard: _describe_save,
     view_dashboard: _offer_view,
+    list_dashboards: _while_dashboards_on,
     list_templates: _while_dashboards_on,
     new_dashboard_from_template: _while_dashboards_on,
 }

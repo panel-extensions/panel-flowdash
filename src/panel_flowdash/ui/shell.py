@@ -913,9 +913,11 @@ class AppShell:
             return Segment("No access")
         kind = current.kind if loaded else None
         if kind == CHAT_KIND:
-            title, icon, assets = "Chats", "forum", own_chats(app)
+            title, icon = "Chats", "forum"
+            assets = own_chats(app) if app._kind_on(CHAT_KIND) else []
         elif kind == REPORT_KIND:
-            title, icon, assets = "Reports", REPORT_ICON, accessible_reports(app)
+            title, icon = "Reports", REPORT_ICON
+            assets = accessible_reports(app) if app._kind_on(REPORT_KIND) else []
         else:
             title, icon = "Dashboards", "dashboard"
             assets = (

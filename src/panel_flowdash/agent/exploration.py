@@ -1394,7 +1394,11 @@ class ExplorationOps(DashboardOps):
         found = []
         for asset_id in chat.settings.get(MADE_SETTING) or []:
             model = store._load_any(asset_id)
-            if model is not None and editor._dashboard_authorized(model, "view"):
+            if (
+                model is not None
+                and editor._dashboard_authorized(model, "view")
+                and model.kind in editor.asset_kinds
+            ):
                 found.append(model)
         return found
 
@@ -1598,11 +1602,24 @@ class ExplorationOps(DashboardOps):
             )
         else:
             model = store._load_any(asset_id)
-            if model is not None and model.kind not in editor.asset_kinds:
-                raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
-            if model is None or not self._may_add_to(model):
-                noun = "report" if model is not None and model.kind == REPORT_KIND else "dashboard"
+            if model is None or not (
+                editor._dashboard_authorized(model, "view")
+                and editor._dashboard_authorized(model, "edit")
+            ):
+                noun = (
+                    "report"
+                    if model is not None
+                    and editor._dashboard_authorized(model, "view")
+                    and model.kind == REPORT_KIND
+                    else "dashboard"
+                )
                 raise PermissionError(f"You may not edit that {noun}, so nothing was added to it.")
+            if model.kind not in editor.asset_kinds:
+                raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
+            if model.kind not in TARGET_KINDS:
+                raise PermissionError(
+                    "You may not edit that dashboard, so nothing was added to it."
+                )
         scratch = self.dashboard._scratch_editor()
         scratch.store = store
         try:

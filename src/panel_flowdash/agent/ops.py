@@ -448,6 +448,8 @@ class DashboardOps:
         # A dashboard the user may not view is answered like a missing one.
         if model is None or not editor._dashboard_authorized(model, "view"):
             raise NotFound(f"No dashboard '{dashboard_id}'. Call list_dashboards to see yours.")
+        if model.kind not in editor.asset_kinds:
+            raise OperationError(f"{model.kind.capitalize()}s are turned off in this app.")
         return model
 
     def _can_read_source(self, model: AssetModel, current: bool = False) -> bool:
@@ -635,7 +637,7 @@ class DashboardOps:
             ``id``, ``title``, ``description`` and ``can_edit`` of each dashboard.
         """
         editor = self.editor
-        if editor.store is None:
+        if editor.store is None or DASHBOARD_KIND not in editor.asset_kinds:
             return []
         return [
             {
@@ -888,6 +890,8 @@ class DashboardOps:
 
     def templates(self) -> list:
         """Return the dashboard templates the user may start from, see :mod:`panel_flowdash.templates`."""
+        if DASHBOARD_KIND not in self.editor.asset_kinds:
+            return []
         from panel_flowdash.templates import offered_templates, package_templates
 
         return offered_templates(self.editor, package_templates())

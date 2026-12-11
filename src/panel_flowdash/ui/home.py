@@ -908,7 +908,7 @@ class HomePage(Viewer):
 
     @property
     def asking(self) -> bool:
-        """Whether there is a model to ask with, so Home offers Ask."""
+        """Whether there is a model to ask with and chats are on, so Home offers Ask."""
         return self._asking
 
     def _on_switch(self, event):

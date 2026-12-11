@@ -228,11 +228,14 @@ class AddTargetDialog(_ChatDialog):
         ops = self._ops()
         if ops is None:
             return
+        kinds = ops.target_kinds()
+        if not kinds:
+            return
         self._answer = (run, node)
         self._reset()
         targets = ops.add_targets()
         user = ops.dashboard.editor.user
-        groups = _target_groups(targets, user, ops.target_kinds())
+        groups = _target_groups(targets, user, kinds)
         last = ops.last_target(targets)
         first = next((choice for group in groups.values() for choice in group.values()), None)
         self.target.param.update(groups=groups, value=last or first)
@@ -300,6 +303,9 @@ class MakeDashboardDialog(_ChatDialog):
         ops = self._ops()
         if ops is None:
             return
+        kinds = ops.target_kinds()
+        if not kinds:
+            return
         self._reset()
         answers = ops.chat_answers()
         self._answers = {f"{a.run}:{a.node}": a for a in answers}
@@ -311,12 +317,13 @@ class MakeDashboardDialog(_ChatDialog):
             options[label] = key
         added = [key for key, a in self._answers.items() if a.added_to is not None]
         self.picked.param.update(options=options, value=added or list(self._answers))
-        kinds = ops.target_kinds()
-        self.kind.options = {_NOUNS[kind].capitalize(): kind for kind in kinds}
-        if self.kind.value not in kinds and kinds:
-            self.kind.value = kinds[0]
+        kind_options = {_NOUNS[kind].capitalize(): kind for kind in kinds}
+        kind_value = self.kind.value if self.kind.value in kinds else kinds[0]
+        self.kind.param.update(options=kind_options, value=kind_value)
         chat = ops.dashboard.editor.dashboard
         self.title.value = chat.title if chat is not None else ""
+        noun = _NOUNS[DASHBOARD_KIND] if DASHBOARD_KIND in kinds else _NOUNS[kinds[0]]
+        self.empty.object = f"This chat has no answers to make a {noun} from yet."
         self.empty.visible = not answers
         self.picked.visible = self.title.visible = bool(answers)
         # With one kind on there is nothing to pick.
