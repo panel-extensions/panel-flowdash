@@ -18,7 +18,13 @@ def real_request(request: t.Any) -> t.Any:
         from bokeh.server.contexts import _RequestProxy
     except ImportError:
         return request
-    return request._request if isinstance(request, _RequestProxy) else request
+    # Panel replaces bokeh.server.contexts._RequestProxy with a subclass
+    # (panel.io.server.RequestProxy) while generate_session still constructs
+    # the original Bokeh class, so unwrap any class in its MRO.
+    proxy_types = tuple(cls for cls in _RequestProxy.__mro__ if cls is not object)
+    while isinstance(request, proxy_types):
+        request = request._request
+    return request
 
 
 def request_header(headers: t.Mapping[str, t.Any], name: str) -> str | None:

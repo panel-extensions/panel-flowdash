@@ -16,7 +16,7 @@ from panel_flowdash.global_filters import (
 from panel_flowdash.groups import GROUP_ID_PATTERN, MAX_LABEL_LENGTH
 from panel_flowdash.input_literals import literal_schema
 from panel_flowdash.parameters import NAME_PATTERN as PARAMETER_NAME, PARAMETER_TYPES
-from panel_flowdash.port_types import ANY, normalize_port_type
+from panel_flowdash.port_types import ANY, conversion_targets, normalize_port_type
 from panel_flowdash.report import (
     HEADING_LEVELS,
     MAX_CAPTION_LENGTH,
@@ -130,6 +130,8 @@ def _port(port, kind: str) -> dict[str, t.Any]:
         entry["required"] = port.required
         if port.multiple:
             entry["multiple"] = True
+    elif converts := conversion_targets(port.type):
+        entry["converts_to"] = converts
     return entry
 
 
@@ -149,8 +151,10 @@ def component_schema(spec: ComponentSpec, *, control: bool = False) -> dict[str,
         ``component`` (its id), ``title``, ``description``, ``summary`` (the
         short form the agent's catalogue lists, empty without one), ``tags``,
         ``control``, ``inputs`` and ``outputs`` (each a list of ``name``,
-        ``type`` and, for inputs, ``required``) and ``config``, the JSON Schema
-        of its config mapping.
+        ``type`` and, for inputs, ``required``; an output lists the types
+        FlowDash converts it to for inputs of those types as
+        ``converts_to``) and ``config``, the JSON Schema of its config
+        mapping.
     """
     return {
         "component": spec.component_id,
