@@ -639,9 +639,16 @@ class SettingsForm(Viewer):
             inputs = [self._control(part) for part in parts]
             row = pn.Column(
                 text,
-                pn.Row(*inputs, margin=(8, 0, 0, 0), styles={"gap": "12px", "flex-wrap": "wrap"}),
+                pn.Row(
+                    *inputs,
+                    margin=(8, 0, 0, 0),
+                    sizing_mode="stretch_width",
+                    min_width=0,
+                    styles={"gap": "12px", "flex-wrap": "wrap"},
+                ),
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles={**_ROW_STYLES, "align-items": "stretch", "gap": "0"},
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
             )
@@ -652,6 +659,7 @@ class SettingsForm(Viewer):
                 control,
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles=_ROW_STYLES,
                 stylesheets=[CENTRED_CSS, _NARROW_ROW_CSS],
                 css_classes=["flowdash-setting", f"flowdash-setting-{setting.key}"],
@@ -800,7 +808,6 @@ class SettingsForm(Viewer):
         hex_input._flowdash_layout = toolbar(
             *(button for _, button in swatches),
             hex_input,
-            sizing_mode=None,
         )
         return hex_input
 
@@ -822,6 +829,7 @@ class SettingsForm(Viewer):
             sizing_mode="stretch_width",
             margin=0,
             placeholder="No one yet",
+            styles={"flex": "1 1 180px", "min-width": "180px"},
         )
         add = pmui.TextInput(
             placeholder=f"Add {setting.unit or 'a name'}, then Enter",

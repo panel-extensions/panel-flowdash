@@ -38,6 +38,7 @@ from panel_flowdash.config_check import (
     run_check,
     run_check_sync,
 )
+from panel_flowdash.dataflow_engine import connection_type
 from panel_flowdash.editor import (
     _SESSION_EDITORS,
     FILL_HEIGHT,
@@ -56,6 +57,7 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.input_literals import check_literal
 from panel_flowdash.parameters import ContractError, ParameterError
+from panel_flowdash.port_types import ANY, normalize_port_type, port_types_compatible
 from panel_flowdash.report import (
     PlaceholderHint,
     ReportError,
@@ -72,6 +74,7 @@ from panel_flowdash.report import (
 )
 from panel_flowdash.turns import _agent_source
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.roles import component_role
 
 from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
@@ -257,6 +260,30 @@ MAX_TITLE_LENGTH = 200
 # The longest column name add_filter accepts.
 MAX_COLUMN_LENGTH = 128
 
+# Refusal when an operation runs before any dashboard is open.
+_NO_OPEN_DASHBOARD = (
+    "No dashboard is open. Call new_dashboard to start a blank dashboard, "
+    "open_dashboard to open an existing one (call list_dashboards to see them), "
+    "or new_dashboard_from_template only when a template clearly fits."
+)
+
+
+def _clean_title(title: t.Any, *, default: str | None = None) -> str:
+    """Validate and normalise a dashboard title; return *default* when empty and one is given."""
+    if default is not None and (title is None or (isinstance(title, str) and not title.strip())):
+        return default
+    if not isinstance(title, str) or not title.strip():
+        raise OperationError("Give the dashboard a title, e.g. 'Wind fleet overview'.")
+    if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
+        raise OperationError(
+            "A title holds no control or formatting characters; write it as plain text."
+        )
+    cleaned = " ".join(title.split())
+    if len(cleaned) > MAX_TITLE_LENGTH:
+        raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
+    return cleaned
+
+
 # How long a preview or a bulk replace may take to import and start its components.
 DEFAULT_TIMEOUT = 30
 
@@ -417,6 +444,9 @@ class DashboardOps:
     #: Whether the edit tools publish the dashboard as a version after each edit.
     versioned: bool = True
 
+    #: Whether the latest add_node appended a standalone report block for the new node.
+    last_report_block: bool = False
+
     #: Called with a node's component id and instance for the
     #: :class:`~panel_flowdash.report.PlaceholderHint` of a component that
     #: declares none itself, see ``FlowDashApp.agent_placeholder_hint``.
@@ -432,6 +462,8 @@ class DashboardOps:
         # What the config check found on the latest add_node, set_config,
         # connect or disconnect, warnings included.
         self.last_check: CheckResult = CheckResult()
+        # Whether the latest add_node appended a block to a standalone report.
+        self.last_report_block: bool = False
         # The tile sizes place_tile set in the current request, by instance id,
         # which arrange_tiles keeps.
         self.sized_tiles: dict[str, dict[str, float]] = {}
@@ -473,8 +505,25 @@ class DashboardOps:
         )
 
     def _source_visible(self) -> bool:
+        if not self.has_open_dashboard:
+            return True
         current = self.editor.dashboard
         return current is None or self._can_read_source(self.editor.to_model(), current=True)
+
+    @property
+    def has_open_dashboard(self) -> bool:
+        """Whether a dashboard is open for editing.
+
+        A standalone :class:`~panel_flowdash.editor.FlowDash` canvas is always
+        open; :class:`~panel_flowdash.agent.live.LiveDashboardOps` overrides
+        this to require an open dashboard in the app.
+        """
+        return True
+
+    def _require_open_dashboard(self):
+        """Refuse an open-dashboard operation when no dashboard is open."""
+        if not self.has_open_dashboard:
+            raise OperationError(_NO_OPEN_DASHBOARD)
 
     def _require_edit(self):
         """Refuse an edit the user may not make; called right before an operation changes the dashboard."""
@@ -483,6 +532,7 @@ class DashboardOps:
     def _check_edit(self):
         """Refuse an edit the user may not make, without preparing the editor for it."""
         editor = self.editor
+        self._require_open_dashboard()
         if editor.read_only:
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         current = editor.dashboard
@@ -765,7 +815,11 @@ class DashboardOps:
         if (failed := output_failures(self.editor, instance_id).get(resolved)) is not None:
             raise OutputUnavailable(name, "failed", failed)
         state = self.editor.graph.get_state(instance_id)
-        return getattr(state, resolved, None) if state is not None else None
+        value = getattr(state, resolved, None) if state is not None else None
+        try:
+            return spec.read_output(port, value, self.editor._component_instances.get(instance_id))
+        except ValueError as exc:
+            raise OutputUnavailable(name, "failed", str(exc)) from exc
 
     async def settled(
         self,
@@ -865,8 +919,12 @@ class DashboardOps:
             If the user may view it but it hides its components from viewers,
             as Download does.
         """
+        if dashboard_id is None:
+            self._require_open_dashboard()
         if dashboard_id is None or (
-            self.editor.dashboard is not None and dashboard_id == self.editor.dashboard.asset_id
+            self.has_open_dashboard
+            and self.editor.dashboard is not None
+            and dashboard_id == self.editor.dashboard.asset_id
         ):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
@@ -1006,6 +1064,27 @@ class DashboardOps:
                 )
             )
 
+    def new_dashboard(self, title: str | None = None) -> str:
+        """Create a new blank dashboard, open it in the editor and return a confirmation."""
+        if self.editor.read_only:
+            raise PermissionError("You may only view dashboards here, so you cannot create one.")
+        if self.editor.dirty:
+            raise OperationError(
+                "The open dashboard has unsaved changes. Ask the user to save or discard "
+                "them before starting a new dashboard."
+            )
+        name = _clean_title(title, default="Untitled")
+        if self.editor.store is not None:
+            from panel_flowdash.ui.launcher import unique_title
+
+            name = unique_title(self.editor.store, self.editor.user, name)
+        model = self.editor.new_dashboard(name)
+        return f"Created blank dashboard '{model.title}' and opened it."
+
+    async def new_dashboard_async(self, title: str | None = None) -> str:
+        """Like :meth:`new_dashboard`, awaited by :class:`~panel_flowdash.agent.live.LiveDashboardOps`."""
+        return self.new_dashboard(title)
+
     async def new_dashboard_from_template_async(
         self, template_id: str, bindings: dict[str, t.Any], title: str | None = None
     ) -> str:
@@ -1132,6 +1211,9 @@ class DashboardOps:
         of the same name on the canvas, and its problems are errors at
         ``nodes.<name>.config``.
         """
+        if text is None:
+            self._require_open_dashboard()
+        standalone = standalone or not self.has_open_dashboard
         editor = self.editor
         entries = editor._component_entries
         restricted_nodes, restricted_edges = (
@@ -1306,6 +1388,7 @@ class DashboardOps:
             its definition from.
         """
         if text is None:
+            self._require_open_dashboard()
             return self._preview(self.editor, rows, self._canvas_problems(self.editor))
         data = self._preview_data(text)
         scratch = self._scratch_editor()
@@ -1328,6 +1411,7 @@ class DashboardOps:
         left of *timeout*.
         """
         if text is None:
+            self._require_open_dashboard()
             invalid = await self._canvas_problems_async(self.editor)
             return self._preview(self.editor, rows, invalid)
         data = self._preview_data(text)
@@ -1390,6 +1474,9 @@ class DashboardOps:
 
     def _preview_data(self, text: str) -> dict:
         doc = self._document(text)
+        if not self.has_open_dashboard:
+            self._refuse_invalid(doc, standalone=True)
+            return dashboard_from_dict(doc, base=None)
         canvas = self.editor.export_dashboard()
         # YAML that names none of the canvas's nodes is a new draft, previewed on its own.
         standalone = not set(doc.get("nodes") or {}) & set(node_names(canvas["items"]).values())
@@ -1421,7 +1508,7 @@ class DashboardOps:
                 for name, node in (doc.get("nodes") or {}).items()
             }
 
-        before = nodes(dashboard_to_dict(self.editor))
+        before = nodes(dashboard_to_dict(self.editor)) if self.has_open_dashboard else {}
         return {
             name
             for name, node in nodes(dashboard_to_dict(scratch)).items()
@@ -1471,7 +1558,7 @@ class DashboardOps:
         # The session's components keep finding the editor on screen, not this one.
         if session_editor is not None:
             _SESSION_EDITORS[doc] = session_editor
-        if editor.dashboard is not None:
+        if self.has_open_dashboard and editor.dashboard is not None:
             scratch.dashboard = copy.deepcopy(editor.dashboard)
         return scratch
 
@@ -1674,7 +1761,7 @@ class DashboardOps:
         _refuse_config(f"'{spec.title}' was not placed", problems)
         name = self._place_node(spec, config, position, name)
         self.last_check = problems
-        return name
+        return self._show_in_report(name)
 
     async def add_node_async(
         self,
@@ -1698,6 +1785,27 @@ class DashboardOps:
         self._require_edit()
         name = self._place_node(spec, config, position, name)
         self.last_check = problems
+        return self._show_in_report(name)
+
+    def _show_in_report(self, name: str) -> str:
+        """Append a block showing node *name* to a standalone report, as adding one in the app does.
+
+        A report has no tile grid, so without a block nothing the agent adds
+        to it is seen. Only what a dashboard shows as a tile gets one: data
+        sources and transforms, whose tiles start hidden, stay on the
+        Dataflow canvas.
+        """
+        from panel_flowdash.ui import tile_layout
+
+        self.last_report_block = False
+        editor = self.editor
+        if editor.is_report:
+            instance_id = self._instance(name)
+            on_grid = any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
+            if on_grid and not editor._plumbing([instance_id]):
+                self.last_report_block = editor.show_in_report(
+                    instance_id, label=f"Added {name} to the report"
+                )
         return name
 
     def _check_still_open(self, dashboard_id: str | None):
@@ -1927,10 +2035,68 @@ class DashboardOps:
             await recheck_node(self.editor, target_id, timeout=self.check_timeout)
         )
 
+    def _compatible_sources(self, source_id: str, target_id: str, target_port: str) -> list[str]:
+        """Return authorized placeable components whose output fits *target_id*.*target_port*."""
+        target_item = self._item(target_id)
+        target_spec = self.editor.component_specs.get(target_item["component_id"])
+        if target_spec is None:
+            return []
+        port = next((p for p in target_spec.inputs if p.name == target_port), None)
+        if port is None:
+            return []
+        expected = connection_type(port)
+        if normalize_port_type(expected) in (None, ANY):
+            return []
+        source_cid = self._item(source_id)["component_id"]
+        entries = self.editor._component_entries
+
+        def is_control(cid: str, spec: t.Any | None) -> bool:
+            entry = entries.get(cid)
+            if entry is None:
+                return False
+            if entry.metadata.sidebar:
+                return True
+            return (
+                component_role(
+                    entry,
+                    spec.inputs if spec is not None else (),
+                    spec.outputs if spec is not None else (),
+                    ports_known=spec is not None,
+                )
+                == "widget"
+            )
+
+        source_is_control = is_control(source_cid, self.editor.component_specs.get(source_cid))
+        controls: list[str] = []
+        others: list[str] = []
+        for cid, spec in sorted(self._authorized_specs().items()):
+            if cid == source_cid or self.editor._placement_refusal(cid) is not None:
+                continue
+            ports = [
+                out.name
+                for out in spec.outputs
+                if normalize_port_type(out.type) not in (None, ANY)
+                and port_types_compatible(out.type, expected)
+            ]
+            if not ports:
+                continue
+            label = f"{cid} ({', '.join(ports)})"
+            if is_control(cid, spec):
+                controls.append(label)
+            else:
+                others.append(label)
+        chosen = controls if (source_is_control and controls) else [*controls, *others]
+        if len(chosen) > 5:
+            return [*chosen[:5], "..."]
+        return chosen
+
     def _connect(self, source: str, target: str, transform) -> str:
         self._require_edit()
         source_ref = self._port(source, "source")
         target_id, target_port = self._port(target, "target")
+        transform = self.editor._form_transform(
+            source_ref[0], split_port(source, "source")[1], target_id, target_port, transform
+        )
         result = self.editor.connect(
             *source_ref, target_id, target_port, transform, adjust_target=True
         )
@@ -1943,6 +2109,18 @@ class DashboardOps:
                     f" Connect it with a transform reducing it to one value, e.g. "
                     f'[{column}{{"op": "aggregate", "how": "sum"}}].'
                 )
+            elif not transform and isinstance(result, str) and result.startswith("Type mismatch:"):
+                matches = self._compatible_sources(source_ref[0], target_id, target_port)
+                if matches:
+                    result += (
+                        f" Components with a compatible output: {', '.join(matches)}. "
+                        "Check output and input port types before calling add_node."
+                    )
+                else:
+                    result += (
+                        " Check output and input port types in the catalogue or "
+                        "list_components before calling add_node."
+                    )
             raise OperationError(result)
         return target_id
 
@@ -2452,15 +2630,7 @@ class DashboardOps:
         current = self.editor.dashboard
         if current is None:
             raise OperationError("No dashboard is open, so there is nothing to title.")
-        if not isinstance(title, str) or not title.strip():
-            raise OperationError("Give the dashboard a title, e.g. 'Wind fleet overview'.")
-        if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
-            raise OperationError(
-                "A title holds no control or formatting characters; write it as plain text."
-            )
-        title = " ".join(title.split())
-        if len(title) > MAX_TITLE_LENGTH:
-            raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
+        title = _clean_title(title)
         renamed = title != current.title
         if renamed and not self.editor.may_rename():
             raise PermissionError(
@@ -2677,6 +2847,7 @@ class DashboardOps:
         its groups and tile layout, with ``derived`` set; editing it makes it
         the dashboard's own.
         """
+        self._require_open_dashboard()
         self._require_source()
         editor = self.editor
         resolved = report_blocks(editor)
@@ -2754,6 +2925,7 @@ class DashboardOps:
         from panel_flowdash.report import fill_report_text, group_members, turn_outputs
         from panel_flowdash.ui.tile_layout import tile_title
 
+        self._require_open_dashboard()
         self._require_source()
         editor = self.editor
         resolved = report_blocks(editor)
@@ -3152,6 +3324,7 @@ class DashboardOps:
         """
         from panel_flowdash.export import check_format, export_report_async
 
+        self._require_open_dashboard()
         try:
             check_format(format)
         except ValueError as exc:

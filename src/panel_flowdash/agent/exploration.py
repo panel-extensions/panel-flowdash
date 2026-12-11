@@ -903,6 +903,11 @@ class ExplorationOps(DashboardOps):
             )
         return spec, resolved
 
+    def _show_in_report(self, name: str) -> str:
+        # Explore works on a scratch copy; the report is only touched when the user adds an answer.
+        self.last_report_block = False
+        return name
+
     def _config_patch(self, name: str, config: dict[str, t.Any]):
         self._require_edit()
         return super()._config_patch(self._editable(name), config)

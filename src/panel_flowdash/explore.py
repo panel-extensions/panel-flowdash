@@ -51,7 +51,7 @@ from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, Run
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.feedback import feedback_of, rate
-from panel_flowdash.port_types import port_types_compatible
+from panel_flowdash.port_types import convert_value, port_types_compatible, table_conversion
 from panel_flowdash.ui import tile_layout
 from panel_flowdash.ui.answer_card import (
     MENTION_PATTERN,
@@ -76,6 +76,7 @@ from panel_flowdash.ui.chat_page import (
 from panel_flowdash.ui.chat_steps import AnswerChat
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, m
+from panel_flowdash.util import is_failure
 
 if t.TYPE_CHECKING:
     from panel_agents import Artifact
@@ -245,14 +246,15 @@ def _card_key(answer: tuple[str, str]) -> str:
 
 
 def _data_port(spec) -> str | None:
-    """Name the first output a card's Data tab can show, which need not be the first output.
+    """Name the first output a card's Data tab can show: a table, or one that converts to a table.
 
-    Lumen's SQL node, for one, outputs its pipeline before its DataFrame.
+    It need not be the first output, and a query's lazy result, for one, is
+    shown as the table it converts to.
     """
     if spec is None:
         return None
     return next(
-        (port.name for port in spec.outputs if port_types_compatible(port.type, "DataFrame")),
+        (port.name for port in spec.outputs if table_conversion(port.type) is not None),
         None,
     )
 
@@ -1393,7 +1395,14 @@ class ExploreFeed(Viewer):
         port = _data_port(spec)
         if port is None or state is None:
             return None
-        return getattr(state, port, None)
+        value = getattr(state, port, None)
+        chain = table_conversion(next(p.type for p in spec.outputs if p.name == port))
+        if not chain or value is None or is_failure(value):
+            return value
+        try:
+            return convert_value(value, chain, editor._component_instances.get(instance_id))
+        except ValueError:
+            return None
 
     def _watch_data(self, key: str, editor, instance_id: str, card: AnswerCard):
         spec = editor._component_specs.get(self._items(editor)[instance_id]["component_id"])

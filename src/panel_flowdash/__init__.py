@@ -66,9 +66,13 @@ from panel_flowdash.parameters import (
     ParameterError,
 )
 from panel_flowdash.port_types import (
+    Converter,
+    conversion,
+    convert_value,
     normalize_port_type,
     port_type_color,
     port_types_compatible,
+    register_converter,
     register_port_type,
 )
 from panel_flowdash.registry import (
@@ -142,6 +146,7 @@ __all__: list[str] = [
     "ContractContext",
     "ContractError",
     "ContractProblem",
+    "Converter",
     "DashboardParameter",
     "DashboardSettings",
     "DataAction",
@@ -188,6 +193,8 @@ __all__: list[str] = [
     "can_edit",
     "check_requirements",
     "columns_of",
+    "conversion",
+    "convert_value",
     "current_dashboard",
     "current_node_id",
     "dashboard_context",
@@ -204,6 +211,7 @@ __all__: list[str] = [
     "preview_context",
     "preview_off_loop",
     "register",
+    "register_converter",
     "register_node_action",
     "register_port_type",
     "request_filters",

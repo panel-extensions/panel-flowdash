@@ -137,6 +137,7 @@ from panel_flowdash.placeholders import (
     placeholder_view,
     unresolved_summary,
 )
+from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.project import Project
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.report import (
@@ -150,7 +151,7 @@ from panel_flowdash.report import (
 from panel_flowdash.selection import release_links
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transform_editor import TransformEditor
-from panel_flowdash.transforms import parse_transform, summarize_transform
+from panel_flowdash.transforms import As, parse_transform, summarize_transform
 from panel_flowdash.turns import (
     AssetTurn,
     TurnLog,
@@ -1174,6 +1175,14 @@ class _ViewRuns:
         self._instance_id = instance_id
         self._wiring = wiring
         self._latest: list | None = None
+        # Drop held unwatch closures when the component's wiring is released, so
+        # a view reference kept alive outside the editor does not pin them.
+        wiring.append(self._clear)
+
+    def _clear(self):
+        if self._latest is not None:
+            self._latest.clear()
+            self._latest = None
 
     def __call__(self) -> t.Callable[[], t.ContextManager]:
         if self._latest is not None:
@@ -2184,6 +2193,7 @@ class FlowDash(Viewer):
             on_error=self._on_wiring_error,
             propagate_failures=self.propagate_failures,
             hold=pn.io.hold,
+            instance_of=self._instance_for_conversion,
         )
         graph = self._dataflow_graph
         self._pending = PendingOutputs(lambda: [(key[0], key[2]) for key in graph._edges])
@@ -7220,12 +7230,23 @@ class FlowDash(Viewer):
         return turn.id
 
     def report_shows(self, instance_id: str) -> bool:
-        """Whether a block of the report shows node *instance_id*, itself or with its group."""
+        """Whether a block of the report shows node *instance_id*, itself, with its group or in its turn."""
         group = self.group_of(instance_id)
-        return any(
-            block.get("node") == instance_id or (group is not None and block.get("group") == group)
-            for block in (self.report or {}).get("blocks") or []
-        )
+        origin = self.node_origin(instance_id)
+        outputs: list[str] | None = None
+        for block in (self.report or {}).get("blocks") or []:
+            if block.get("node") == instance_id or (
+                group is not None and block.get("group") == group
+            ):
+                return True
+            if origin is not None and block.get("turn") == origin:
+                if outputs is None:
+                    from panel_flowdash.report import turn_outputs
+
+                    outputs = turn_outputs(self, origin)
+                if instance_id in outputs:
+                    return True
+        return False
 
     def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
         """Append a block showing node *instance_id* to the report, unless a block shows it.
@@ -9476,6 +9497,7 @@ class FlowDash(Viewer):
             }
         )
         self._sync_card_connections(target_id)
+        self._consumers_changed(source_id)
         self._settle_nodes()
         self._record_edit(
             self._connect_label("Connected", *mapping),
@@ -9592,7 +9614,12 @@ class FlowDash(Viewer):
         e.g. "fx 3 steps". An edge whose transform failed, or whose edited
         transform cannot be applied, is drawn in the error colour.
         """
-        steps = parse_transform(self._dataflow_graph.get_edge_transform(*mapping))
+        # The step reading a former output's form converts, as typed edges do without a chip.
+        steps = [
+            step
+            for step in parse_transform(self._dataflow_graph.get_edge_transform(*mapping))
+            if not isinstance(step, As)
+        ]
         invalid = any(
             editor.issue
             for edge_id, editor in self._transform_editors.items()
@@ -9718,8 +9745,15 @@ class FlowDash(Viewer):
             args=self._edge_args(*mappings[0]),
         )
 
+    def _consumers_changed(self, instance_id: str):
+        """Update the lines saying what each consumer receives, if the code panel shows *instance_id*."""
+        panel = getattr(self, "_code_panel", None)
+        if panel is not None and panel.instance_id == instance_id:
+            panel.show_consumers()
+
     def _remove_edge(self, mapping: tuple[str, str, str, str]):
         self._dataflow_graph.remove_edge(*mapping)
+        self._consumers_changed(mapping[0])
         self._pending.refresh()
         for edge_id, existing in list(self._edge_id_map.items()):
             if existing == mapping:
@@ -10165,12 +10199,15 @@ class FlowDash(Viewer):
                     # The edge is checked against its source's outputs as they are now.
                     self._dataflow_graph.flush_pending_lists(edge.source)
                     self._apply_deferred_inputs(before=edge.source)
+                    target_port = self._resolve_port_name(edge.target, edge.target_port)
                     result = self.connect(
                         edge.source,
                         self._resolve_port_name(edge.source, edge.source_port),
                         edge.target,
-                        self._resolve_port_name(edge.target, edge.target_port),
-                        edge.transform,
+                        target_port,
+                        self._form_transform(
+                            edge.source, edge.source_port, edge.target, target_port, edge.transform
+                        ),
                     )
                 if result is not True:
                     logger.warning(
@@ -10209,10 +10246,36 @@ class FlowDash(Viewer):
         self._notify_unresolved()
         self._notify_turned_off()
 
+    def _instance_for_conversion(self, instance_id: str) -> t.Any:
+        return self._component_instances.get(instance_id)
+
     def _resolve_port_name(self, instance_id: str, port: str) -> str:
         """Return the current name of a port a saved edge may name by a former name."""
         spec = self._component_specs.get(self._component_id_for_instance(instance_id) or "")
         return spec.resolve_name(port) if spec is not None else port
+
+    def _form_transform(
+        self,
+        source_id: str,
+        source_port: str,
+        target_id: str,
+        target_port: str,
+        transform: list[dict] | None,
+    ) -> list[dict] | None:
+        """Return the transform of an edge from *source_port* as written, which may name a former form.
+
+        A typed input converts the output to its own type, which is the form
+        it was fed before. An untyped one gets an ``as`` step naming the
+        form, so it keeps receiving what it did.
+        """
+        spec = self._component_specs.get(self._component_id_for_instance(source_id) or "")
+        form = spec.output_form(source_port) if spec is not None else None
+        if form is None or transform:
+            return transform
+        target = self._port_spec(target_id, target_port, output=False)
+        if target is None or normalize_port_type(connection_type(target)) not in (None, ANY):
+            return transform
+        return [{"op": "as", "type": form}]
 
     def _item_placeholder(self, item: AssetItem, component_id: str) -> Placeholder | None:
         """Return the placeholder to show instead of placing a saved item, or None to place it.

@@ -175,7 +175,6 @@ HEADER_SX = {
     # can truncate, while the brand keeps its width.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
     "& .header .MuiToolbar-root > .MuiBox-root:has(.title)": {"flexShrink": 0},
-    "& .header .MuiToolbar-root.fd-breadcrumb-hide-title .title": {"display": "none"},
     f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .title": {"display": "none"}},
 }
 
@@ -203,10 +202,6 @@ TRAIL_HEADER_SX = {
         "& .header .MuiToolbar-root > .MuiIconButton-edgeStart": {"marginRight": 0},
     },
 }
-
-# The breadcrumb is the one part of the top bar that gives way when space
-# runs out: its current crumb truncates with an ellipsis.
-_SHRINK = ":host { flex: 0 1 auto !important; min-width: 0 !important; }"
 
 
 class Crumb(t.NamedTuple):
@@ -257,7 +252,7 @@ class AppShell:
         self._path = _normalize_pathname(location.pathname if location is not None else "")
         self._search = _normalize_search(location.search if location is not None else "")
 
-        self.breadcrumb = Breadcrumb(stylesheets=[_SHRINK], root=self._root())
+        self.breadcrumb = Breadcrumb(root=self._root())
         self.breadcrumb.on_navigate(self._navigate)
         # Filled by the command palette with its search field.
         self.search_slot = pn.Row(margin=0, align="center")
@@ -296,10 +291,11 @@ class AppShell:
         app._editor.param.watch(
             lambda _event: self._render_breadcrumb(), ["editable", "fullscreen"]
         )
+        self._header_spacer = pn.layout.HSpacer()
         self._header = [
-            self.breadcrumb,
+            self.breadcrumb.widget,
             self.dashboard_lead,
-            pn.layout.HSpacer(),
+            self._header_spacer,
             self.dashboard_actions,
             self.search_slot,
         ]
@@ -830,7 +826,7 @@ class AppShell:
                     Segment("Reports", f"/{REPORTS_ROUTE}", REPORT_ICON),
                     self._asset_segment(),
                 ]
-            return [self._browse_link(), self._asset_segment()]
+            return [self._asset_segment()]
         if path == "/":
             if self._app._current_dashboard is not None:
                 return [self._asset_segment()]
@@ -860,7 +856,7 @@ class AppShell:
         return path if _is_external_url(path) else prefixed(path)
 
     def _root(self) -> dict:
-        return {"label": self._app.title, "path": "/", "href": self._href("/"), "icon": "home"}
+        return {"label": "Home", "path": "/", "href": self._href("/")}
 
     def _menu_item(
         self,
@@ -884,9 +880,6 @@ class AppShell:
 
     def _is_current(self, url: str) -> bool:
         return _match_url([(url, True)], self._path, self._search) is not None
-
-    def _browse_link(self) -> Segment:
-        return Segment("Browse", self._app._launcher_path(), "space_dashboard")
 
     def _asset_segment(self) -> Segment:
         """Return the asset shown, with its kind's other assets, most recently edited first."""
@@ -1145,6 +1138,11 @@ class AppShell:
         editing = self._app._editor.editable
         mode = ("edit" if editing else "view") if showing else ("chat" if chat else None)
         self._app._set_dashboard_header(mode)
+        stretch = bool(self.breadcrumb.segments) and self.breadcrumb.visible and not showing
+        if self.breadcrumb.stretch != stretch:
+            self.breadcrumb.stretch = stretch
+        if self._header_spacer.visible != (not stretch):
+            self._header_spacer.visible = not stretch
 
     def _is_admin_route(self) -> bool:
         route = app_module.ADMIN_ROUTE

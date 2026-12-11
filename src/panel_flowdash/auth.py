@@ -20,6 +20,9 @@ future) components, so the semantics only ever live in one place.
 
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
+import functools
 import getpass
 import hashlib
 import json
@@ -30,12 +33,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import weakref
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
 
 import panel as pn
+from bokeh.server.auth_provider import AuthProvider
 
 from panel_flowdash._request import parse_ip, real_request, request_header, socket_peer
 from panel_flowdash.secret_store import SecretError, is_secret, resolve_secret
@@ -59,6 +64,7 @@ UNMAPPED_GROUPS_MODES: tuple[str, ...] = ("pass", "drop")
 DEFAULT_GRAPH_TIMEOUT = 5.0
 DEFAULT_GRAPH_CACHE_TTL = 3600.0
 _GRAPH_FAILURE_CACHE_TTL = 60.0
+_GRAPH_INFLIGHT_WAIT_GRACE = 1.0
 _MAX_GRAPH_PAGES = 20
 _MAX_GRAPH_RESPONSE_BYTES = 10 * 1024 * 1024
 _MAX_GROUP_CACHE_ENTRIES = 4096
@@ -92,15 +98,36 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 
 _GRAPH_HTTP_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+_GRAPH_EXECUTOR_WORKERS = 8
+
+
+@dataclass
+class _InflightGraphLookup:
+    event: threading.Event
+    result_box: list[frozenset[str]]
+    waiters: list[tuple[asyncio.AbstractEventLoop, asyncio.Future[frozenset[str]]]]
+
+
+_EntraCacheKey = tuple[str, str, str, tuple[Any, ...]]
 
 _GRAPH_CACHE_LOCK = threading.Lock()
 _GRAPH_TOKEN_CACHE: dict[tuple[str, str, str], tuple[float, str]] = {}
-_GRAPH_GROUP_CACHE: dict[tuple[str, str, str, tuple[Any, ...]], tuple[float, frozenset[str]]] = {}
-_GRAPH_INFLIGHT: dict[
-    tuple[str, str, str, tuple[Any, ...]], tuple[threading.Event, list[frozenset[str]]]
-] = {}
+_GRAPH_GROUP_CACHE: dict[_EntraCacheKey, tuple[float, frozenset[str]]] = {}
+_GRAPH_INFLIGHT: dict[_EntraCacheKey, _InflightGraphLookup] = {}
+_REQUEST_GRAPH_CACHE: weakref.WeakKeyDictionary[Any, dict[_EntraCacheKey, frozenset[str]]] = (
+    weakref.WeakKeyDictionary()
+)
 _WARNED_LOCK = threading.Lock()
 _WARNED_KEYS: dict[Any, None] = {}
+
+
+@functools.cache
+def _entra_graph_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """Return the dedicated bounded thread pool for Microsoft Graph lookups."""
+    return concurrent.futures.ThreadPoolExecutor(
+        max_workers=_GRAPH_EXECUTOR_WORKERS,
+        thread_name_prefix="flowdash-entra-graph",
+    )
 
 
 def _warn_once(key: Any, msg: str, *args: Any) -> None:
@@ -333,8 +360,10 @@ class EntraGraphConfig:
     groups in a JWT) or ``hasgroups: true`` (implicit flow) when groups exceed
     token limits. With this config set, FlowDash exchanges the app credentials
     for a Microsoft Graph token and fetches the user's transitive group object
-    IDs synchronously (cached in memory for ``cache_ttl`` seconds, with brief
-    failure caching and single-flight coalescing per login).
+    IDs, cached in memory for ``cache_ttl`` seconds, with brief failure caching
+    and single-flight coalescing per login. Under ``flowdash serve`` the lookup
+    runs on a background thread pool, off the Tornado IOLoop; served any other
+    way it runs synchronously on the IOLoop, bounded by ``timeout``.
 
     ``client_secret`` may be a plain string (in Python code) or a
     ``${VARIABLE}`` / Fernet-encrypted secret from ``panel_flowdash.secret_store``.
@@ -404,6 +433,7 @@ def clear_entra_graph_cache() -> None:
     with _GRAPH_CACHE_LOCK:
         _GRAPH_TOKEN_CACHE.clear()
         _GRAPH_GROUP_CACHE.clear()
+        _REQUEST_GRAPH_CACHE.clear()
 
 
 @dataclass(frozen=True)
@@ -696,85 +726,91 @@ def _graph_access_token(
     return token, False, cache_key
 
 
-def _fetch_entra_groups(
+def _resolve_graph_future(future: asyncio.Future[frozenset[str]], value: frozenset[str]) -> None:
+    if not future.done():
+        future.set_result(value)
+
+
+def _entra_lookup_key(
     user_info: Mapping[str, Any],
     config: EntraGraphConfig,
-) -> frozenset[str]:
-    """Fetch a user's transitive Entra ID group object IDs from Microsoft Graph.
-
-    Lookups key users exclusively by their immutable ``oid`` claim (and verify
-    that ``tid`` matches ``config.tenant_id`` when configured as a GUID).
-    Lookups run synchronously with single-flight coalescing per cache key,
-    share a single ``config.timeout`` deadline across token exchange and
-    pagination, cache successful results for ``config.cache_ttl`` seconds, and
-    cache failures briefly (``min(60, cache_ttl)`` seconds) as an empty set so
-    an outage does not stall every subsequent request.
-    """
+    *,
+    warn: bool = True,
+) -> tuple[str, _EntraCacheKey] | None:
+    """Validate ``oid`` and ``tid`` claims and return ``(oid, cache_key)`` or ``None``."""
     login_marker = _entra_login_marker(user_info)
     user_id = _entra_user_id(user_info)
     if not user_id:
-        _warn_once(
-            (
-                "entra_missing_oid",
-                _hashable_claim(user_info.get("sub")),
-                _hashable_claim(user_info.get("upn")),
-                _hashable_claim(user_info.get("email")),
-                login_marker,
-            ),
-            "Entra ID group overage detected, but user_info has no 'oid' claim "
-            "(ensure the 'profile' scope is requested); falling back to no overage groups.",
-        )
-        return frozenset()
+        if warn:
+            _warn_once(
+                (
+                    "entra_missing_oid",
+                    _hashable_claim(user_info.get("sub")),
+                    _hashable_claim(user_info.get("upn")),
+                    _hashable_claim(user_info.get("email")),
+                    login_marker,
+                ),
+                "Entra ID group overage detected, but user_info has no 'oid' claim "
+                "(ensure the 'profile' scope is requested); falling back to no overage groups.",
+            )
+        return None
 
     if _is_uuid(config.tenant_id):
         tid = user_info.get("tid")
         if not isinstance(tid, str) or tid.strip().lower() != config.tenant_id.lower():
-            _warn_once(
-                ("entra_tid_mismatch", user_id, _hashable_claim(tid), login_marker),
-                "Entra ID group overage detected for %r, but token 'tid' claim (%r) does not "
-                "match entra_graph.tenant_id (%r); falling back to no overage groups.",
-                user_id,
-                tid,
-                config.tenant_id,
-            )
-            return frozenset()
-
-    cache_key = (config.tenant_id, config.client_id, user_id, login_marker)
-    while True:
-        with _GRAPH_CACHE_LOCK:
-            now = time.monotonic()
-            if config.cache_ttl > 0:
-                cached = _GRAPH_GROUP_CACHE.get(cache_key)
-                if cached is not None and now < cached[0]:
-                    return cached[1]
-            inflight = _GRAPH_INFLIGHT.get(cache_key)
-            if inflight is None:
-                event = threading.Event()
-                result_box: list[frozenset[str]] = []
-                _GRAPH_INFLIGHT[cache_key] = (event, result_box)
-                is_leader = True
-            else:
-                event, result_box = inflight
-                is_leader = False
-
-        if not is_leader:
-            event.wait(timeout=config.timeout + 1.0)
-            if result_box:
-                return result_box[0]
-            if not event.is_set():
-                logger.warning(
-                    "Timed out waiting for in-flight Microsoft Graph group lookup for %r; "
-                    "falling back to no overage groups.",
+            if warn:
+                _warn_once(
+                    ("entra_tid_mismatch", user_id, _hashable_claim(tid), login_marker),
+                    "Entra ID group overage detected for %r, but token 'tid' claim (%r) does not "
+                    "match entra_graph.tenant_id (%r); falling back to no overage groups.",
                     user_id,
+                    tid,
+                    config.tenant_id,
                 )
-                return frozenset()
-            continue
-        break
+            return None
 
+    return user_id, (config.tenant_id, config.client_id, user_id, login_marker)
+
+
+def _finish_entra_inflight(
+    cache_key: _EntraCacheKey,
+    inflight: _InflightGraphLookup,
+    resolved: frozenset[str],
+    ttl: float,
+) -> None:
+    with _GRAPH_CACHE_LOCK:
+        if ttl > 0:
+            if (
+                cache_key not in _GRAPH_GROUP_CACHE
+                and len(_GRAPH_GROUP_CACHE) >= _MAX_GROUP_CACHE_ENTRIES
+            ):
+                _GRAPH_GROUP_CACHE.pop(next(iter(_GRAPH_GROUP_CACHE)))
+            _GRAPH_GROUP_CACHE[cache_key] = (time.monotonic() + ttl, resolved)
+        inflight.result_box.append(resolved)
+        _GRAPH_INFLIGHT.pop(cache_key, None)
+        inflight.event.set()
+        waiters = list(inflight.waiters)
+        inflight.waiters.clear()
+    for waiter_loop, future in waiters:
+        if not waiter_loop.is_closed():
+            try:
+                waiter_loop.call_soon_threadsafe(_resolve_graph_future, future, resolved)
+            except RuntimeError:
+                pass
+
+
+def _run_entra_graph_leader(
+    user_id: str,
+    config: EntraGraphConfig,
+    cache_key: _EntraCacheKey,
+    inflight: _InflightGraphLookup,
+    started_at: float,
+) -> frozenset[str]:
+    """Execute the Microsoft Graph token + pagination sequence as single-flight leader."""
     resolved: frozenset[str] = frozenset()
     ttl = 0.0
     try:
-        deadline = now + config.timeout
+        deadline = started_at + config.timeout
         token, token_from_cache, token_cache_key = _graph_access_token(
             config, timeout=_remaining_timeout(deadline), deadline=deadline
         )
@@ -854,23 +890,400 @@ def _fetch_entra_groups(
         resolved = frozenset()
         ttl = min(_GRAPH_FAILURE_CACHE_TTL, config.cache_ttl)
     finally:
-        with _GRAPH_CACHE_LOCK:
-            if ttl > 0:
-                if (
-                    cache_key not in _GRAPH_GROUP_CACHE
-                    and len(_GRAPH_GROUP_CACHE) >= _MAX_GROUP_CACHE_ENTRIES
-                ):
-                    _GRAPH_GROUP_CACHE.pop(next(iter(_GRAPH_GROUP_CACHE)))
-                _GRAPH_GROUP_CACHE[cache_key] = (time.monotonic() + ttl, resolved)
-            result_box.append(resolved)
-            _GRAPH_INFLIGHT.pop(cache_key, None)
-            event.set()
+        _finish_entra_inflight(cache_key, inflight, resolved, ttl)
     return resolved
+
+
+def _claim_entra_lookup(
+    cache_key: _EntraCacheKey,
+    ttl: float,
+    loop: asyncio.AbstractEventLoop | None = None,
+) -> tuple[
+    frozenset[str] | None,
+    _InflightGraphLookup | None,
+    bool,
+    asyncio.Future[frozenset[str]] | None,
+    float,
+]:
+    """Read the cache, then claim or join the in-flight lookup for *cache_key*.
+
+    Returns ``(cached, inflight, is_leader, waiter, now)``. On a cache hit only
+    ``cached`` is set. A follower that passes *loop* gets ``waiter``, a future
+    registered on the in-flight entry under the same lock that
+    :func:`_finish_entra_inflight` pops it with, so no wake-up is lost.
+    """
+    with _GRAPH_CACHE_LOCK:
+        now = time.monotonic()
+        if ttl > 0:
+            cached = _GRAPH_GROUP_CACHE.get(cache_key)
+            if cached is not None and now < cached[0]:
+                return cached[1], None, False, None, now
+        inflight = _GRAPH_INFLIGHT.get(cache_key)
+        if inflight is None:
+            inflight = _InflightGraphLookup(event=threading.Event(), result_box=[], waiters=[])
+            _GRAPH_INFLIGHT[cache_key] = inflight
+            return None, inflight, True, None, now
+        waiter = None
+        if loop is not None:
+            waiter = loop.create_future()
+            inflight.waiters.append((loop, waiter))
+        return None, inflight, False, waiter, now
+
+
+def _follower_timed_out(user_id: str) -> frozenset[str]:
+    logger.warning(
+        "Timed out waiting for in-flight Microsoft Graph group lookup for %r; "
+        "falling back to no overage groups.",
+        user_id,
+    )
+    return frozenset()
+
+
+def _fetch_entra_groups(
+    user_info: Mapping[str, Any],
+    config: EntraGraphConfig,
+) -> frozenset[str]:
+    """Fetch a user's transitive Entra ID group object IDs from Microsoft Graph.
+
+    Lookups key users exclusively by their immutable ``oid`` claim (and verify
+    that ``tid`` matches ``config.tenant_id`` when configured as a GUID).
+    Lookups coalesce via single-flight per cache key (shared with
+    :func:`_fetch_entra_groups_async`), share a single ``config.timeout``
+    deadline across token exchange and pagination, cache successful results for
+    ``config.cache_ttl`` seconds, and cache failures briefly
+    (``min(60, cache_ttl)`` seconds) as an empty set so an outage does not
+    stall subsequent requests.
+    """
+    lookup = _entra_lookup_key(user_info, config)
+    if lookup is None:
+        return frozenset()
+    user_id, cache_key = lookup
+    cached, inflight, is_leader, _, started_at = _claim_entra_lookup(cache_key, config.cache_ttl)
+    if cached is not None:
+        return cached
+    assert inflight is not None
+    if is_leader:
+        return _run_entra_graph_leader(user_id, config, cache_key, inflight, started_at)
+    inflight.event.wait(timeout=config.timeout + _GRAPH_INFLIGHT_WAIT_GRACE)
+    if inflight.result_box:
+        return inflight.result_box[0]
+    return _follower_timed_out(user_id)
+
+
+async def _fetch_entra_groups_async(
+    user_info: Mapping[str, Any],
+    config: EntraGraphConfig,
+    *,
+    lookup: tuple[str, _EntraCacheKey] | None = None,
+) -> frozenset[str]:
+    """Asynchronously fetch Entra ID overage groups off the Tornado IOLoop.
+
+    Uses the same ``oid``-only lookup, ``tid`` check, shared timeout deadline,
+    single-flight coalescing, and success/failure caches as
+    :func:`_fetch_entra_groups`, while running the blocking HTTP calls on a
+    dedicated bounded thread pool so concurrent requests are never blocked.
+    Async followers await a future rather than occupying extra pool threads.
+    *lookup* is a precomputed :func:`_entra_lookup_key` result.
+    """
+    if lookup is None:
+        lookup = _entra_lookup_key(user_info, config)
+        if lookup is None:
+            return frozenset()
+    user_id, cache_key = lookup
+    loop = asyncio.get_running_loop()
+    cached, inflight, is_leader, waiter, started_at = _claim_entra_lookup(
+        cache_key, config.cache_ttl, loop
+    )
+    if cached is not None:
+        return cached
+    assert inflight is not None
+
+    if not is_leader:
+        assert waiter is not None
+        try:
+            return await asyncio.wait_for(
+                waiter, timeout=config.timeout + _GRAPH_INFLIGHT_WAIT_GRACE
+            )
+        except TimeoutError:
+            pass
+        finally:
+            with _GRAPH_CACHE_LOCK:
+                try:
+                    inflight.waiters.remove((loop, waiter))
+                except ValueError:
+                    pass
+        if inflight.result_box:
+            return inflight.result_box[0]
+        return _follower_timed_out(user_id)
+
+    try:
+        work = loop.run_in_executor(
+            _entra_graph_executor(),
+            _run_entra_graph_leader,
+            user_id,
+            config,
+            cache_key,
+            inflight,
+            started_at,
+        )
+    except BaseException:
+        _finish_entra_inflight(cache_key, inflight, frozenset(), 0.0)
+        raise
+    # Shield so a cancelled caller (e.g. dropped HTTP request) lets the
+    # leader thread finish cleanly and wake any other waiting callers.
+    return await asyncio.shield(work)
+
+
+def _store_request_entra_groups(
+    request: Any,
+    cache_key: _EntraCacheKey,
+    groups: frozenset[str],
+) -> None:
+    real = real_request(request)
+    if real is None:
+        return
+    with _GRAPH_CACHE_LOCK:
+        try:
+            bucket = _REQUEST_GRAPH_CACHE.get(real)
+            if bucket is None:
+                bucket = {}
+                _REQUEST_GRAPH_CACHE[real] = bucket
+            bucket[cache_key] = groups
+        except TypeError:
+            pass
+
+
+def _get_request_entra_groups(
+    request: Any,
+    user_info: Mapping[str, Any],
+    config: EntraGraphConfig,
+) -> frozenset[str] | None:
+    real = _resolve_real_request(request)
+    if real is None:
+        return None
+    lookup = _entra_lookup_key(user_info, config, warn=False)
+    if lookup is None:
+        return None
+    _, cache_key = lookup
+    with _GRAPH_CACHE_LOCK:
+        try:
+            bucket = _REQUEST_GRAPH_CACHE.get(real)
+        except TypeError:
+            return None
+        if bucket is None:
+            return None
+        return bucket.get(cache_key)
+
+
+async def prefetch_entra_groups(
+    user_info: Mapping[str, Any] | None,
+    auth_config: AuthConfig | Callable[[], AuthConfig] | None,
+    *,
+    request: Any = None,
+) -> frozenset[str]:
+    """Pre-populate Entra ID overage groups off the Tornado IOLoop.
+
+    Safe to call from async Tornado handlers before Panel's synchronous
+    ``authorize_callback`` or session creation runs. Stores the resolved set on
+    *request* as well as in the process cache so even ``cache_ttl == 0`` avoids
+    a synchronous Graph lookup on the event loop for that request.
+    """
+    if not user_info:
+        return frozenset()
+    config = _resolve_auth_config(auth_config)
+    if (
+        config is None
+        or config.entra_graph is None
+        or "groups" not in config.group_claims
+        or not _has_entra_group_overage(user_info)
+    ):
+        return frozenset()
+    lookup = _entra_lookup_key(user_info, config.entra_graph)
+    if lookup is None:
+        return frozenset()
+    groups = await _fetch_entra_groups_async(user_info, config.entra_graph, lookup=lookup)
+    if request is not None:
+        _store_request_entra_groups(request, lookup[1], groups)
+    return groups
+
+
+def _raw_cookie_value(cookies: Any, name: str) -> str | None:
+    if not cookies:
+        return None
+    morsel = cookies.get(name)
+    if morsel is None:
+        return None
+    value = getattr(morsel, "value", morsel)
+    return value if isinstance(value, str) else None
+
+
+def _handler_user_info(handler: Any) -> dict[str, Any]:
+    """Decode Panel's signed (and optionally encrypted) ``id_token`` cookie on *handler*."""
+    from panel.auth import decode_token
+    from tornado.web import decode_signed_value
+
+    request = getattr(handler, "request", None)
+    cookies = getattr(request, "cookies", None)
+    if not cookies:
+        return {}
+    app = getattr(handler, "application", None)
+    settings = getattr(app, "settings", None)
+    cookie_secret = pn.config.cookie_secret or (
+        settings.get("cookie_secret") if isinstance(settings, Mapping) else None
+    )
+    if not cookie_secret:
+        return {}
+    max_age = max(31, pn.config.oauth_expiry)
+    guest_raw = _raw_cookie_value(cookies, "is_guest")
+    if guest_raw is not None:
+        try:
+            if decode_signed_value(cookie_secret, "is_guest", guest_raw, max_age_days=max_age):
+                return {}
+        except Exception:
+            pass
+    raw_id_token = _raw_cookie_value(cookies, "id_token")
+    if not raw_id_token:
+        return {}
+    try:
+        signed = decode_signed_value(cookie_secret, "id_token", raw_id_token, max_age_days=max_age)
+        if not signed:
+            return {}
+        if pn.state.encryption is not None:
+            token_str = pn.state.encryption.decrypt(signed).decode("utf-8")
+        else:
+            token_str = signed.decode("utf-8")
+        decoded = decode_token(token_str)
+    except Exception:
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
+
+
+@functools.cache
+def _prefetch_handler_types() -> tuple[type, ...]:
+    """Return the Bokeh handlers that run ``authorize_callback`` or create sessions."""
+    from bokeh.server.views.autoload_js_handler import AutoloadJsHandler
+    from bokeh.server.views.doc_handler import DocHandler
+    from bokeh.server.views.ws import WSHandler
+
+    return (DocHandler, AutoloadJsHandler, WSHandler)
+
+
+def _resolve_auth_config(
+    auth_config: AuthConfig | Callable[[], AuthConfig] | None,
+) -> AuthConfig | None:
+    try:
+        return auth_config() if callable(auth_config) else auth_config
+    except Exception:
+        return None
+
+
+class _EntraGraphAuthProvider(AuthProvider):
+    """Delegates to *inner* and prefetches Entra overage groups in ``get_user_async``."""
+
+    def __init__(self, inner: Any, cfg: AuthConfig | Callable[[], AuthConfig]) -> None:
+        self._inner = inner
+        self._auth_config = cfg
+        super().__init__()
+
+    @property
+    def get_user(self):
+        return None
+
+    @property
+    def get_user_async(self):
+        return self._get_user
+
+    async def _get_user(self, handler: Any) -> Any:
+        inner = self._inner
+        request = getattr(handler, "request", None)
+        if getattr(request, "method", None) == "OPTIONS":
+            if inner.get_user_async is not None:
+                return await inner.get_user_async(handler)
+            return None
+        if inner.get_user_async is not None:
+            user = await inner.get_user_async(handler)
+        elif inner.get_user is not None:
+            user = await asyncio.to_thread(inner.get_user, handler)
+        else:
+            return None
+        if not user or user == "guest" or not isinstance(handler, _prefetch_handler_types()):
+            return user
+        config = _resolve_auth_config(self._auth_config)
+        if config is None or config.entra_graph is None or "groups" not in config.group_claims:
+            return user
+        user_info = _handler_user_info(handler)
+        if user_info:
+            await prefetch_entra_groups(user_info, config, request=request)
+        return user
+
+    @property
+    def login_url(self):
+        return self._inner.login_url
+
+    @property
+    def get_login_url(self):
+        return self._inner.get_login_url
+
+    @property
+    def login_handler(self):
+        return self._inner.login_handler
+
+    @property
+    def logout_url(self):
+        return self._inner.logout_url
+
+    @property
+    def logout_handler(self):
+        return self._inner.logout_handler
+
+    @property
+    def endpoints(self):
+        return self._inner.endpoints
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+
+def wrap_auth_provider(
+    auth_provider: Any,
+    auth_config: AuthConfig | Callable[[], AuthConfig],
+) -> Any:
+    """Wrap a Bokeh/Panel ``AuthProvider`` to prefetch Entra overage groups off the IOLoop.
+
+    Bokeh's ``AuthRequestHandler.prepare()`` awaits ``auth_provider.get_user_async``
+    before Panel's synchronous ``authorize_callback`` runs on ``DocHandler``,
+    ``WSHandler``, and ``AutoloadJsHandler``. Wrapping the provider runs any
+    Microsoft Graph overage lookup for those handlers on a background thread
+    pool during ``prepare()`` so slow or failing Graph responses never stall
+    other requests.
+
+    Providers without authentication hooks (such as Bokeh's ``NullAuth``) are
+    returned unchanged.
+    """
+    if auth_provider is None:
+        return None
+    if auth_provider.get_user is None and auth_provider.get_user_async is None:
+        return auth_provider
+    return _EntraGraphAuthProvider(auth_provider, auth_config)
 
 
 def _parse_group_header_value(raw: str) -> set[str]:
     """Split a proxy groups header on commas or semicolons, keeping spaces inside names."""
     return {part.strip() for part in re.split(r"[,;]", raw) if part.strip()}
+
+
+def _resolve_real_request(request: Any = None) -> Any:
+    """Return the underlying HTTPServerRequest for *request* or the active Panel doc."""
+    if request is None:
+        doc = getattr(pn.state, "curdoc", None)
+        context = getattr(doc, "session_context", None) if doc is not None else None
+        if context is None:
+            return None
+        try:
+            request = context.request
+        except Exception:
+            return None
+    return real_request(request)
 
 
 def _groups_from_trusted_header(
@@ -894,16 +1307,9 @@ def _groups_from_trusted_header(
             header_name,
         )
         return set()
-    if request is None:
-        doc = getattr(pn.state, "curdoc", None)
-        context = getattr(doc, "session_context", None) if doc is not None else None
-        if context is None:
-            return set()
-        try:
-            request = context.request
-        except Exception:
-            return set()
-    real = real_request(request)
+    real = _resolve_real_request(request)
+    if real is None:
+        return set()
     peer = socket_peer(real)
     peer_ip = parse_ip(peer) if peer else None
     if peer_ip is None or peer_ip not in trusted:
@@ -949,7 +1355,11 @@ def resolve_identity(
     raw_idp_groups = _groups_from_claims(user_info, auth_config.group_claims)
     if "groups" in auth_config.group_claims and _has_entra_group_overage(user_info):
         if auth_config.entra_graph is not None:
-            raw_idp_groups |= _fetch_entra_groups(user_info, auth_config.entra_graph)
+            prefetched = _get_request_entra_groups(request, user_info, auth_config.entra_graph)
+            if prefetched is not None:
+                raw_idp_groups |= prefetched
+            else:
+                raw_idp_groups |= _fetch_entra_groups(user_info, auth_config.entra_graph)
         else:
             _warn_once(
                 ("entra_overage_unconfigured", user, _entra_login_marker(user_info)),

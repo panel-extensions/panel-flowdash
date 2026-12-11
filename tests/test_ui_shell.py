@@ -25,7 +25,6 @@ from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
-from panel_flowdash.ui.home import HOME_BROWSE_URL
 from panel_flowdash.ui.shell import DOCS_URL, HEADER_SX, RAIL_PREFERENCE, Crumb
 from tests.test_editor import COMPONENTS, SELECTOR
 from tests.test_navigation import FakeLocation, _create_project
@@ -641,17 +640,20 @@ class TestAppShell:
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         shell = app._shell
         assert shell._active() == "home"
-        assert shell.crumbs() == [Crumb("Browse", HOME_BROWSE_URL), Crumb("Plant")]
-        browse, current = shell.breadcrumb.segments
-        # Section segments are plain links; the dashboard's lists its siblings, newest first.
-        assert browse["menu"] is None
-        assert browse["path"] == HOME_BROWSE_URL
+        assert shell.crumbs() == [Crumb("Plant")]
+        (current,) = shell.breadcrumb.segments
+        # A dashboard sits directly under Home and lists its siblings, newest first.
         menu = current["menu"]
         assert menu["title"] == "Dashboards"
         assert [i["label"] for i in menu["items"]] == ["Plant", "Depot"]
         assert [i["current"] for i in menu["items"]] == [True, False]
         assert menu["items"][0]["path"] == f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         assert menu["items"][0]["href"].endswith(menu["items"][0]["path"])
+        # The NestedBreadcrumbs tree starts at Home so compact mode's back arrow reaches it.
+        (root_node,) = shell.breadcrumb.items
+        assert (root_node["label"], root_node["path"]) == ("Home", "/")
+        assert [i["label"] for i in root_node["items"]] == ["Plant", "Depot"]
+        assert shell.breadcrumb.active == (0, 0)
 
     async def test_an_open_chat_belongs_to_chats_not_browse(self, app):
         chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
@@ -664,14 +666,14 @@ class TestAppShell:
         model = _open(app, "Plant")
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         assert shell._active() == "home"
-        assert shell.crumbs()[0] == Crumb("Browse", HOME_BROWSE_URL)
+        assert shell.crumbs() == [Crumb("Plant")]
 
     async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(self, app):
         model = _open(app, "Plant")
         app.home_dashboard = "Plant"
         shell = app._shell
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-        assert shell.crumbs() == [Crumb("Browse", HOME_BROWSE_URL), Crumb("Plant")]
+        assert shell.crumbs() == [Crumb("Plant")]
         app._current_dashboard = None
         shell.sync("/", "?view=browse")
         assert shell._active() == "home"
@@ -685,6 +687,7 @@ class TestAppShell:
     @pytest.mark.parametrize(
         ("path", "crumbs"),
         [
+            # Home is the root, so it has no trail.
             ("/", []),
             (COMPONENTS_ROUTE, [Crumb("Components")]),
             ("/Analytics/page", [Crumb("Pages"), Crumb("Overview")]),
@@ -700,7 +703,7 @@ class TestAppShell:
         _open(app)
         calls = []
         app._request_navigation = lambda path, search="": calls.append(path)
-        app._shell.breadcrumb._handle_msg({"type": "navigate", "path": "/"})
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0], "path": [0]})
         assert calls == ["/"]
 
     async def test_rename_updates_the_breadcrumb_and_bar(self, app):
@@ -1521,10 +1524,10 @@ class TestBreadcrumbTrail:
         app._shell.sync("/admin/theme")
         assert app._shell.crumbs() == [Crumb("No access")]
 
-    async def test_a_refused_asset_says_no_access_under_browse(self, app):
+    async def test_a_refused_asset_says_no_access(self, app):
         pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}missing"
         app._load_dashboard_sync("missing")
-        assert app._shell.crumbs() == [Crumb("Browse", HOME_BROWSE_URL), Crumb("No access")]
+        assert app._shell.crumbs() == [Crumb("No access")]
 
     async def test_a_path_below_a_list_page_is_not_found(self, app):
         app._shell.sync("/reports/nothing")
@@ -1699,12 +1702,16 @@ class TestBreadcrumbTrail:
             monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
             app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
             assert app._shell.breadcrumb.root["href"] == "/proxy/dash/"
-            browse, current = app._shell.breadcrumb.segments
-            assert browse["href"] == f"/proxy/dash{HOME_BROWSE_URL}"
+            (current,) = app._shell.breadcrumb.segments
             assert current["href"] == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
             assert (
                 current["menu"]["items"][0]["href"]
                 == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            )
+            (root_node,) = app._shell.breadcrumb.items
+            assert root_node["href"] == "/proxy/dash/"
+            assert (
+                root_node["items"][0]["href"] == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
             )
 
             monkeypatch.setattr(pn.state, "_base_url", "/")
@@ -1720,12 +1727,61 @@ class TestBreadcrumbTrail:
         pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
         app._load_dashboard_sync(model.asset_id)
         assert app._refused_asset == model.asset_id
-        assert app._shell.crumbs() == [Crumb("Browse", HOME_BROWSE_URL), Crumb("No access")]
+        assert app._shell.crumbs() == [Crumb("No access")]
 
         app.store.set_permission(model.asset_id, Permission(allow_users=frozenset({"bob"})))
         app._load_dashboard_sync(model.asset_id)
         assert app._refused_asset is None
-        assert app._shell.crumbs() == [Crumb("Browse", HOME_BROWSE_URL), Crumb("Secret")]
+        assert app._shell.crumbs() == [Crumb("Secret")]
+
+    async def test_pathless_ancestor_navigates_up_and_pathless_current_is_noop(self, app):
+        calls = []
+        app._request_navigation = lambda path, search="": calls.append(path)
+
+        pn.state.location.pathname = "/Analytics/page"
+        app._shell.sync("/Analytics/page")
+        assert app._shell.breadcrumb.active == (0, 0, 0)
+        # Clicking pathless "Pages" ancestor falls back to Home ("/").
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0, 0], "path": [0, 0]})
+        assert calls == ["/"]
+        # Route did not change, so active/path stay reconciled on the real trail.
+        assert app._shell.breadcrumb.active == (0, 0, 0)
+        assert app._shell.breadcrumb.widget.path == (0, 0, 0)
+
+        calls.clear()
+        pn.state.location.pathname = "/nowhere"
+        app._shell.sync("/nowhere")
+        assert app._shell.breadcrumb.active == (0, 0)
+        # Clicking pathless current "Page not found" does nothing.
+        app._shell.breadcrumb.widget._handle_msg({"type": "click", "item": [0, 0], "path": [0, 0]})
+        assert calls == []
+        assert app._shell.breadcrumb.active == (0, 0)
+
+    async def test_hook_omitting_current_from_siblings_keeps_segment_label(self, app):
+        def crumbs(_ctx, _subpath, _query):
+            return [
+                BreadcrumbSegment(
+                    "Orphan",
+                    "/data/orphan",
+                    items=[BreadcrumbItem("Other", "/data/other")],
+                )
+            ]
+
+        app.add_section(
+            SidebarSection(
+                id="data",
+                label="Data",
+                icon="storage",
+                route="data",
+                view=lambda c, p: p,
+                crumbs=crumbs,
+            )
+        )
+        app._shell.sync("/data/orphan")
+        (root_node,) = app._shell.breadcrumb.items
+        (data_node,) = root_node["items"]
+        assert [i["label"] for i in data_node["items"]] == ["Orphan", "Other"]
+        assert app._shell.breadcrumb.active == (0, 0, 0)
 
 
 class TestBreadcrumbSpec:

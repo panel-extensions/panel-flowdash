@@ -113,7 +113,9 @@ def test_the_breadcrumb_is_the_only_title(page):
     store, dash = _store()
     _serve(page, store, dash)
 
-    expect(page.get_by_role("button", name="Plant")).to_be_visible()
+    expect(page.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')).to_have_text(
+        "Plant"
+    )
     expect(page.locator(".fd-dashboard-bar")).to_be_hidden()
     expect(page.get_by_text("Plant", exact=True).filter(visible=True)).to_have_count(1)
 

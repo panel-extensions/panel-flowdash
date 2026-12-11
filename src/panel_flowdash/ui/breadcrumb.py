@@ -1,11 +1,10 @@
-"""The top bar's breadcrumb: a trail of places whose labels navigate and whose menus switch.
+"""The top bar's breadcrumb, built on ``panel_material_ui.NestedBreadcrumbs``.
 
-The shell computes the trail, each segment with its link and its siblings,
-and the component lays it out in the browser: the truncation ladder when the
-bar runs out of room, the back-arrow ``parent / current`` form on narrow screens and
-in edit mode, the menus with their search and keyboard handling, and the
-bottom sheet a phone opens instead of a menu. Python hears only where the
-person asked to go.
+The shell computes the trail from FlowDash's route table and any section's
+``crumbs()`` hook, each segment with its link and its siblings. This module
+turns that trail into a ``NestedBreadcrumbs`` item tree (with the root as its
+first item so compact mode's back arrow reaches Home) and routes clicks back
+through the app's server-side router.
 """
 
 from __future__ import annotations
@@ -13,58 +12,296 @@ from __future__ import annotations
 import typing as t
 from collections.abc import Callable
 
+import panel as pn
+import panel_material_ui as pmui
 import param
 
-from .compiled import DIST_PATH, CompiledComponent
 from .tokens import BREAKPOINTS
 
+# Menus longer than this open with a search field, matching NestedBreadcrumbs.
+_SEARCH_ABOVE = 8
 
-class Breadcrumb(CompiledComponent):
-    """The breadcrumb trail after the app's logo and name, the current page last.
+# Middle segments shorten to this many characters on the collapse ladder's first step.
+_SHORT_CHARS = 8
 
-    Each segment is a dict with ``label``, ``path`` (the route its label
-    opens, or None), ``href`` (the same route as a link, for a new tab),
-    ``icon`` and ``menu``: None, or ``{"title", "items"}`` where each item is
+# On dashboard routes the dashboard lead sits right beside the trail, so the
+# breadcrumb shrinks without growing past its text; on other routes it fills
+# the free room so NestedBreadcrumbs' ResizeObserver sees siblings shrinking
+# back and steps the collapse ladder back up.
+_SHRINK = ":host { flex: 0 1 auto !important; min-width: 0 !important; }"
+_STRETCH = ":host { flex: 1 1 0 !important; min-width: 0 !important; }"
+
+_BREADCRUMB_SX: dict[str, t.Any] = {
+    "fontSize": "var(--fd-text-lg, 0.875rem)",
+    "lineHeight": 1.2,
+    "& .MuiBreadcrumbs-ol": {"alignItems": "center"},
+    "& .MuiBreadcrumbs-separator": {"color": "text.secondary", "mx": 0},
+    "& .nb-segment": {
+        "color": "text.secondary",
+        "fontSize": "inherit",
+        "px": 0.25,
+        "py": 0.5,
+        "borderRadius": 1,
+        "textDecoration": "none",
+        "&:hover": {
+            "backgroundColor": "action.hover",
+            "color": "text.primary",
+            "textDecoration": "none",
+        },
+    },
+    '& .nb-segment[aria-current="page"]': {
+        "color": "text.primary",
+        "fontWeight": 500,
+    },
+    "& .MuiIconButton-root": {"p": "2px", "ml": 0},
+    # Keep icons in sibling menus (rendered in a popover outside the nav) while
+    # keeping the top bar's segments compact.
+    "& .nb-segment .MuiIcon-root": {"display": "none"},
+    # In compact mode (phones and edit mode), show the back arrow right beside
+    # the current segment (keeping aria-label="Up to <parent>" and its tooltip)
+    # so the current title keeps its room on 390 px screens.
+    '&[data-compact="true"] .nb-up .nb-label': {"display": "none !important"},
+    '&[data-compact="true"] .MuiBreadcrumbs-li:first-of-type': {"minWidth": "auto"},
+    '&[data-compact="true"] .MuiBreadcrumbs-separator': {"display": "none"},
+    "& .nb-up .nb-segment": {"px": 0.25},
+}
+
+
+def build_items(
+    root: dict[str, t.Any], segments: t.Sequence[dict[str, t.Any]]
+) -> tuple[list[dict[str, t.Any]], tuple[int, ...] | None]:
+    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *root* and *segments*.
+
+    *root* becomes depth 0 so compact mode's back arrow reaches Home from a
+    top-level destination or dashboard. Ancestors without a route carry
+    ``fallback_path`` pointing to the nearest navigable ancestor so clicking
+    them (or the back arrow on a phone) still moves up rather than doing nothing.
+    """
+    if not segments:
+        return [], None
+
+    root_path = root.get("path") or "/"
+    fallbacks: list[str] = []
+    last_navigable = root_path
+    for seg in segments:
+        fallbacks.append(last_navigable)
+        if seg.get("path"):
+            last_navigable = seg["path"]
+
+    child_items: list[dict[str, t.Any]] | None = None
+    active_tail: list[int] = []
+
+    for i in range(len(segments) - 1, -1, -1):
+        seg = segments[i]
+        is_ancestor = i < len(segments) - 1
+        menu = seg.get("menu")
+        rows = menu.get("items") if isinstance(menu, dict) else None
+
+        if rows:
+            level_items: list[dict[str, t.Any]] = []
+            selected_idx: int | None = None
+            for idx, row in enumerate(rows):
+                entry: dict[str, t.Any] = {
+                    "label": row["label"],
+                    "path": row.get("path"),
+                }
+                if row.get("href"):
+                    entry["href"] = row["href"]
+                if row.get("icon"):
+                    entry["icon"] = row["icon"]
+                if row.get("meta"):
+                    entry["secondary"] = row["meta"]
+                if row.get("group"):
+                    entry["group"] = row["group"]
+                if row.get("current") and selected_idx is None:
+                    selected_idx = idx
+                level_items.append(entry)
+
+            if selected_idx is None:
+                # Keep the segment's own label visible even if a custom hook or
+                # section omitted the current route from its sibling list.
+                own: dict[str, t.Any] = {"label": seg["label"]}
+                if seg.get("path"):
+                    own["path"] = seg["path"]
+                elif is_ancestor:
+                    own["fallback_path"] = fallbacks[i]
+                if seg.get("href"):
+                    own["href"] = seg["href"]
+                if seg.get("icon"):
+                    own["icon"] = seg["icon"]
+                level_items.insert(0, own)
+                selected_idx = 0
+
+            if child_items:
+                level_items[selected_idx]["items"] = child_items
+            child_items = level_items
+            active_tail.append(selected_idx)
+        else:
+            node: dict[str, t.Any] = {"label": seg["label"]}
+            if seg.get("path"):
+                node["path"] = seg["path"]
+            elif is_ancestor:
+                node["fallback_path"] = fallbacks[i]
+            if seg.get("href"):
+                node["href"] = seg["href"]
+            if child_items:
+                node["items"] = child_items
+            child_items = [node]
+            active_tail.append(0)
+
+    root_node: dict[str, t.Any] = {
+        "label": root.get("label") or "Home",
+        "path": root_path,
+    }
+    if root.get("href"):
+        root_node["href"] = root["href"]
+    if child_items:
+        root_node["items"] = child_items
+
+    active = (0, *reversed(active_tail))
+    return [root_node], active
+
+
+class Breadcrumb(pn.viewable.Viewer):
+    """The top bar's breadcrumb trail, backed by ``pmui.NestedBreadcrumbs``.
+
+    Each segment is a dict with ``label``, ``path`` (the route its label opens,
+    or None), ``href`` (the same route as a link, for a new tab), ``icon`` and
+    ``menu``: None, or ``{"title", "items"}`` where each item is
     ``{"label", "path", "href", "icon", "meta", "group", "current"}``.
     """
 
     segments = param.List(default=[], doc="The trail after the root, the current page last.")
 
     root = param.Dict(
-        default={"label": "Home", "path": "/", "href": "/", "icon": "home"},
-        doc="The root the trail starts from: where the narrow form's back arrow goes from a section.",
+        default={"label": "Home", "path": "/", "href": "/"},
+        doc="The root the trail starts from, placed at depth 0 so compact mode's back arrow reaches Home.",
     )
 
     compact = param.Boolean(
         default=False,
-        doc="Whether the trail takes its narrow form at any width, e.g. in edit mode.",
+        doc="Whether the trail takes its compact form at any width, e.g. in edit mode.",
     )
 
     narrow_width = param.Integer(
         default=BREAKPOINTS["sm"],
-        doc="The width (px) below which the trail takes its narrow form.",
+        doc="The width (px) below which the trail takes its compact form.",
     )
 
-    _bundle = DIST_PATH / "Breadcrumb.bundle.js"
+    stretch = param.Boolean(
+        default=False,
+        doc="Whether the host stretches to fill free bar width so ResizeObserver tracks sibling shrinks.",
+    )
 
-    _esm = "breadcrumb.jsx"
+    visible = param.Boolean(default=True, doc="Whether the breadcrumb is shown.")
 
     def __init__(self, **params):
-        params.setdefault("margin", 0)
-        params.setdefault("min_width", 0)
-        params.setdefault("align", "center")
         super().__init__(**params)
         self._navigate_callbacks: list[Callable[[str], t.Any]] = []
+        self._expected_active: tuple[int, ...] | None = None
+        self._syncing_widget = False
+        self._widget = pmui.NestedBreadcrumbs(
+            items=[],
+            active=None,
+            auto_descend=False,
+            color="default",
+            compact=self.compact,
+            compact_below=self.narrow_width,
+            current_opens_menu=True,
+            intercept_links=True,
+            max_label_chars=_SHORT_CHARS,
+            menu_search_threshold=_SEARCH_ABOVE,
+            overflow="collapse",
+            margin=0,
+            min_width=0,
+            align="center",
+            sx=_BREADCRUMB_SX,
+            stylesheets=[_STRETCH if self.stretch else _SHRINK],
+            visible=False,
+        )
+        self._widget.on_click(self._on_click)
+        self._widget.param.watch(self._on_widget_path, "path")
+        self.param.watch(self._sync_tree, ["segments", "root"])
+        self.param.watch(self._sync_options, ["compact", "narrow_width", "visible", "stretch"])
+        self._sync_tree()
+        self._sync_options()
+
+    def __panel__(self):
+        """Return the underlying ``NestedBreadcrumbs`` widget."""
+        return self._widget
+
+    @property
+    def widget(self) -> pmui.NestedBreadcrumbs:
+        """The underlying ``pmui.NestedBreadcrumbs`` widget."""
+        return self._widget
+
+    @property
+    def items(self) -> list[dict[str, t.Any]]:
+        """The nested item tree passed to ``NestedBreadcrumbs``."""
+        return self._widget.items
+
+    @property
+    def active(self) -> tuple[int, ...] | None:
+        """The active index path in ``NestedBreadcrumbs``."""
+        return self._widget.active
 
     def on_navigate(self, callback: Callable[[str], t.Any]):
         """Call ``callback(path)`` when the person follows a segment or a menu row."""
         self._navigate_callbacks.append(callback)
 
-    def _handle_msg(self, msg: t.Any):
-        if not isinstance(msg, dict) or msg.get("type") != "navigate":
+    def _sync_tree(self, *_events):
+        items, active = build_items(self.root, self.segments)
+        self._expected_active = active
+        visible = self.visible and bool(items)
+        self._syncing_widget = True
+        try:
+            with pn.io.hold():
+                self._widget.param.update(items=items, active=active, path=active, visible=visible)
+        finally:
+            self._syncing_widget = False
+
+    def _sync_options(self, *_events):
+        sheet = [_STRETCH if self.stretch else _SHRINK]
+        visible = self.visible and bool(self._widget.items)
+        with pn.io.hold():
+            updates: dict[str, t.Any] = {
+                "compact": self.compact,
+                "compact_below": self.narrow_width,
+                "visible": visible,
+            }
+            if list(self._widget.stylesheets) != sheet:
+                updates["stylesheets"] = sheet
+            self._widget.param.update(**updates)
+
+    def _on_click(self, item: t.Any):
+        if isinstance(item, dict):
+            path = item.get("path") or item.get("fallback_path")
+            if isinstance(path, str) and path:
+                for callback in list(self._navigate_callbacks):
+                    callback(path)
+        self._schedule_reconcile()
+
+    def _on_widget_path(self, _event):
+        if self._syncing_widget:
             return
-        path = msg.get("path")
-        if not isinstance(path, str) or not path:
-            return
-        for callback in list(self._navigate_callbacks):
-            callback(path)
+        self._reconcile()
+
+    def _reconcile(self):
+        expected = self._expected_active
+        if self._widget.active != expected or self._widget.path != expected:
+            self._syncing_widget = True
+            try:
+                self._widget.param.update(active=expected, path=expected)
+            finally:
+                self._syncing_widget = False
+
+    def _schedule_reconcile(self):
+        # NestedBreadcrumbs updates active client-side before sending the click
+        # and assigns widget.path after on_click returns, so reconcile once the
+        # click finishes (holding back navigation on unsaved edits or clicking
+        # a pathless segment must leave the real trail intact).
+        doc = pn.state.curdoc
+        if doc is not None and doc.session_context is not None:
+            doc.add_next_tick_callback(self._reconcile)
+        else:
+            self._reconcile()

@@ -9,7 +9,7 @@ import typing as t
 
 from pydantic_ai import Agent, RunContext
 
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
 
 from .models import MODEL_ENV, default_model
@@ -28,6 +28,9 @@ each with a `component` id, optional `config`, `inputs` and `position`;
 `inputs` gives fixed values to inputs nothing is connected to, e.g. a filter
 value or a KPI reference, so they need no extra node; `edges` with
 `from: <node>.<port>` and `to: <node>.<port>` and optional `transform` steps;
+an output converts to what the input it feeds takes, as its `->` types in
+the catalogue list (a query's result feeds a table as rows, and a KPI as its
+number when it is one row of one number), so connect the output itself;
 `layout.tiles` listing `node`, `width` (percent of the row), `height`
 (pixels), an optional `framed` (true or false, whether the tile is drawn as
 a card; leave it out to follow the component and the dashboard) and an
@@ -42,9 +45,17 @@ the dashboard on other data or inputs. A parameter's `expects` is written by
 FlowDash; leave it as it is.
 
 How to work:
-- Start with get_dashboard to see the open dashboard. Use only component ids,
-  ports and config fields that exist; to look components up, describe all
-  you need in one list_components call.
+- Start with get_dashboard to see the open dashboard; if no dashboard is open,
+  create a blank one with new_dashboard or open an existing one with
+  open_dashboard before placing nodes. Use only component ids, ports and config
+  fields that exist; to look components up, describe all you need in one
+  list_components call.
+- When asked to build a new dashboard, start from a blank dashboard with
+  new_dashboard by default. Use list_templates and new_dashboard_from_template
+  only when the user names a template or a template clearly fits: its layout
+  matches the requested views and every required slot fits the requested data
+  and columns without substituting unrelated views or deleting most of its
+  tiles afterwards.
 - Build and change dashboards with add_node, connect, set_config, place_tile
   and the other operations, and fix problems with them too. Write the whole
   YAML (checked with validate_dashboard, loaded with replace_dashboard) only
@@ -63,8 +74,12 @@ How to work:
   arrange_tiles only when asked to tidy up or reorder the tiles.
 - Group nodes on the canvas (group_nodes, or `groups` and a node's `group` in
   YAML) only when the user asks to; grouping does not change the dataflow.
-- Connect an output only to an input of a compatible type; each input takes
-  one edge unless it accepts a list.
+- Before calling add_node, check each component's input and output port types
+  in the catalogue (or list_components) against the nodes it will connect to:
+  an output connects only to a compatible input type (e.g. int/Integer feeds
+  number/Number, not number into int). Prefer a project control or component
+  whose port types match over a generic widget whose output type does not. Each
+  input takes one edge unless it accepts a list.
 - After changing the dataflow, run preview_dashboard and fix nodes that failed
   or still wait for input.
 - To let a brush or click on a chart filter other views, feed the chart the
@@ -149,6 +164,25 @@ INSTRUCTIONS = (
 #: The report tools whose offer adds the rule about prose to an agent's own instructions.
 _REPORT_WRITERS = ("edit_report", "set_report")
 
+#: What an agent that writes reports is told while a standalone report is open.
+REPORT_OPEN = """\
+The open asset is the report {title!r}: a document of headings, prose and node
+outputs, with no tile grid. You are editing this report, not a dashboard. A
+chart or table you add gets a block at the end of the report; move it and write
+about it with {writer}. Data sources and transforms stay off the page. Never
+build a dashboard here: when the user asks for one, offer to start a new
+dashboard and start it only once they confirm.
+"""
+
+
+def asset_instructions(ops: DashboardOps, *, writer: str = "edit_report") -> str:
+    """Return what the agent is told about the kind of asset open in *ops*, ``""`` for a dashboard."""
+    current = open_model(ops)
+    if current is None or current.kind != REPORT_KIND:
+        return ""
+    return REPORT_OPEN.format(title=current.title, writer=writer)
+
+
 #: Added to the assistant's instructions when the Explore view has an agent of its own.
 EDITING = """\
 - Answer questions about the data in text; add nodes only when asked to
@@ -209,7 +243,10 @@ NO_MODEL = (
 def _signature(component: dict[str, t.Any]) -> str:
     def ports(entries):
         return ", ".join(
-            f"{p['name']}: {p['type']}" + ("" if p.get("required", True) else "?") for p in entries
+            f"{p['name']}: {p['type']}"
+            + ("" if p.get("required", True) else "?")
+            + (f" -> {', '.join(p['converts_to'])}" if p.get("converts_to") else "")
+            for p in entries
         )
 
     fields = component["config"]["properties"]
@@ -316,9 +353,10 @@ def create_agent(
         dashboard again once a replacement is refused as outdated, follows
         ``SAFETY``, which saves a refused call; when set_title or
         add_filter is, so does the rule to title dashboards or to filter
-        them with the filter bar; when edit_report or set_report is, so does
+        them with the filter bar; when edit_report or set_report is, so do
         the rule that prose about the dashboard goes in the report rather
-        than in text tiles. The line about the command
+        than in text tiles and, at each run, the note naming the open
+        standalone report. The line about the command
         palette is left out, since create_agent cannot tell whether a
         session adds those tools.
     catalogue
@@ -377,6 +415,13 @@ def create_agent(
         @agent.instructions
         def components(ctx: RunContext[FlowDashDeps]) -> str:
             return _describe_components(ctx.deps.ops, compact, lookup)
+
+    if tools is None or any(name in tools for name in _REPORT_WRITERS):
+        writer = "edit_report" if tools is None or "edit_report" in tools else "set_report"
+
+        @agent.instructions
+        def asset(ctx: RunContext[FlowDashDeps]) -> str:
+            return asset_instructions(ctx.deps.ops, writer=writer)
 
     @agent.instructions
     def failures(ctx: RunContext[FlowDashDeps]) -> str:

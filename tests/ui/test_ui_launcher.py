@@ -134,8 +134,12 @@ def test_card_opens_dashboard(page, tmp_path):
     wait_until(lambda: page.url.endswith(f"/asset/{model.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)
-    # The breadcrumb switcher is created by the click and renamed by the load.
-    expect(page.locator(".header").get_by_role("button", name="Sales")).to_be_visible()
+    # The breadcrumb is shown by the click and renamed by the load.
+    expect(
+        page.locator(
+            'header.MuiAppBar-root nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label'
+        )
+    ).to_have_text("Sales")
     assert errors == []
 
 

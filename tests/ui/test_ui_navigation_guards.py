@@ -98,9 +98,13 @@ def test_palette_current_dashboard_asks_and_keeps_editing(page):
 
 def test_breadcrumb_current_dashboard_asks_and_leaves_to_view_mode(page):
     store, plant = _store()
+    # A second dashboard gives the current segment its sibling menu.
+    depot = store.create_asset(resolve_identity().user, "Depot")
+    depot.items = [AssetItem(instance_id="n1", component_id="Test/note", x=0, y=0)]
+    store.save_asset(depot)
     app = _serve_dirty(page, store, plant)
 
-    page.get_by_role("button", name="Plant").click()
+    page.locator("nav.MuiBreadcrumbs-root").get_by_role("button", name="Plant").click()
     page.get_by_role("menuitem", name="Plant").click()
 
     _unsaved_dialog(page).get_by_role("button", name="Leave without saving").click()
@@ -119,7 +123,7 @@ def test_leaving_for_another_page_asks(page, entry):
     if entry == "rail":
         page.get_by_role("button", name="Components", exact=True).click()
     elif entry == "breadcrumb":
-        page.get_by_role("link", name="Up to Browse").click()
+        page.locator("nav.MuiBreadcrumbs-root").get_by_role("link", name="Up to Home").click()
     else:
         _palette(page, "All dashboards").press("Enter")
 

@@ -69,7 +69,7 @@ def test_launcher_view_edit_and_back(page):
     wait_until(lambda: "edit=true" not in page.url, page)
     expect(page.get_by_text("chart", exact=True)).to_be_visible()
 
-    page.locator(".header").get_by_role("link", name="Browse", exact=True).click()
+    page.locator(".header").get_by_role("link", name="Home", exact=True).click()
     wait_until(lambda: urlparse(page.url).path == "/", page)
     expect(page.locator(".flowdash-dashboard-card")).to_have_count(1)
     assert errors == []

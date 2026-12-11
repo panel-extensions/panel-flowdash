@@ -593,18 +593,17 @@ sidebar content of the page.
 
 ### The breadcrumb
 
-The top bar shows where you are as a breadcrumb after the logo and the app's
-name, which are its root and go Home: *Browse / Sales* for a dashboard,
-*Reports / Board deck* for a report, *Admin / Permissions* in the admin view or
-*Pages / About the Data* for a code page. An asset sits under the rail item the
-rail marks. Every label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click or a
-middle click opens it in a new tab. An item's segment also opens a menu of its
-siblings to switch between them in one step: a dashboard lists the dashboards,
-a report the reports and a chat the chats, each most recently edited first,
-and an admin section the admin sections in the side nav's groups. The current
-row is marked; a menu of more than 8 rows opens with a search field. Section
-segments such as *Browse* or *Reports* are plain links: the rail already lists
-the destinations.
+The top bar shows where you are as a breadcrumb starting at *Home*: *Home ›
+Sales* for a dashboard, *Home › Reports › Board deck* for a report, *Home ›
+Admin › Permissions* in the admin view or *Home › Pages › About the Data* for a
+code page. Every routed label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click
+or a middle click opens it in a new tab. An item's segment also opens a menu of
+its siblings to switch between them in one step: a dashboard lists the
+dashboards, a report the reports and a chat the chats, each most recently
+edited first, and an admin section the admin sections in the side nav's groups.
+The current row is marked; a menu of more than 8 rows opens with a search
+field. Section segments such as *Chats* or *Reports* are plain links: the rail
+already lists the destinations.
 
 The breadcrumb is one tab stop. <kbd>←</kbd> and <kbd>→</kbd> move between its
 segments, <kbd>Enter</kbd> follows one and <kbd>↓</kbd> or <kbd>Space</kbd>
@@ -613,14 +612,14 @@ opens its menu. In a menu <kbd>↑</kbd>, <kbd>↓</kbd>, <kbd>Home</kbd> and
 menu), <kbd>Enter</kbd> opens the row, <kbd>Esc</kbd> closes it and
 <kbd>←</kbd>/<kbd>→</kbd> move to the neighbouring segment's menu.
 
-When the bar runs out of room the trail gives way in steps: the app's name
-hides, the segments before the current one shorten to 8 characters, then fold
-into one *…* segment whose menu lists them, and last the current segment
-truncates. Full names stay in tooltips and menus. On screens narrower than
-600 px, and in edit mode where the bar holds the editor's tools, the trail
-takes the form *‹ parent / current*: the arrow goes up one level, and on a
-phone the current segment opens a sheet with the whole trail above its
-siblings. Full screen and kiosk links have no breadcrumb.
+When the bar runs out of room the trail gives way in steps: middle segments
+shorten to 8 characters, then fold into one *…* segment whose menu lists them,
+then the current segment truncates, and finally the trail switches to its
+compact form *‹ parent › current*. Full names stay in tooltips and menus. On
+screens narrower than 600 px, and in edit mode where the bar holds the editor's
+tools, the trail uses that compact form directly: *‹* goes up one level and the
+current segment opens its sibling menu. Full screen and kiosk links have no
+breadcrumb.
 
 With the default `header_layout="compact"` the top bar is the dashboard's
 header too, so there is a single row above the tiles. Next to the title it shows an info button holding the

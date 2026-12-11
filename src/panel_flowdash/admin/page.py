@@ -194,6 +194,7 @@ class AdminPage(Viewer):
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
             pn.Row(
@@ -202,17 +203,27 @@ class AdminPage(Viewer):
                 self._discard_button,
                 self._save_button,
                 margin=0,
-                styles={"align-items": "flex-start", "gap": "8px", "margin-left": "auto"},
+                min_width=0,
+                styles={
+                    "align-items": "flex-start",
+                    "gap": "8px",
+                    "margin-left": "auto",
+                    "flex-wrap": "wrap",
+                    "justify-content": "flex-end",
+                    "max-width": "100%",
+                },
             ),
             sizing_mode="stretch_width",
+            min_width=0,
             margin=(0, 0, 8, 0),
             styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
         )
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._body = pn.Column(sizing_mode="stretch_width", min_width=0, margin=0)
         self._content = pn.Column(
             header,
             self._body,
             sizing_mode="stretch_width",
+            min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
             stylesheets=[_CONTENT_CSS],
@@ -224,6 +235,7 @@ class AdminPage(Viewer):
             self._nav,
             self._content,
             sizing_mode="stretch_both",
+            min_width=0,
             margin=0,
             styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
             css_classes=["flowdash-admin"],
