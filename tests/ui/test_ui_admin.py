@@ -541,7 +541,7 @@ def test_an_admin_s_first_visit_to_a_new_project_opens_the_setup_wizard(page, tm
     expect(page.locator(".flowdash-wizard-content")).to_be_visible()
     page.goto(page.url.split("/admin")[0] + "/")
     expect(_rail(page, "Admin")).to_be_visible()
-    expect(page.get_by_text("Nothing here yet")).to_be_visible()
+    expect(page.get_by_text("No assets yet")).to_be_visible()
     assert urlparse(page.url).path == "/"
 
 

@@ -88,7 +88,8 @@ def _serve(page, width, scheme, **params):
 
 
 def _create(page, title="Fresh"):
-    page.get_by_role("button", name="New dashboard").filter(visible=True).first.click()
+    page.get_by_role("button", name="New", exact=True).filter(visible=True).first.click()
+    page.get_by_role("menuitem", name="Dashboard", exact=True).click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_label("Name", exact=True).fill(title)
     dialog.get_by_role("button", name="Create", exact=True).click()
