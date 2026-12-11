@@ -145,3 +145,19 @@ async def test_every_rerender_of_an_async_viewer_is_tracked(editor):
     editor.param.trigger("refresh")
 
     assert FIRED == []
+
+
+async def test_releasing_an_async_viewer_frees_its_subscriptions_even_while_the_view_is_held(
+    editor,
+):
+    editor.add_component("T/viewer")
+    await _settle()
+    held_view = editor._tile_objects[0]
+
+    editor.load_model(AssetModel(asset_id="next", user_id="alice", title="Next"))
+    editor.param.trigger("refresh")
+
+    assert FIRED == []
+    gc.collect()
+    assert [ref() for ref in MARKERS] == [None]
+    assert held_view is not None

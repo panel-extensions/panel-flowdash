@@ -13,7 +13,7 @@ import param
 from panel_flowdash.component_spec import ComponentSpec
 from panel_flowdash.dataflow_engine import _is_list_port, connection_type
 from panel_flowdash.input_literals import check_literal
-from panel_flowdash.port_types import port_types_compatible
+from panel_flowdash.port_types import conversion
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transforms import parse_transform
 from panel_flowdash.value_text import error_text
@@ -384,7 +384,7 @@ class _Checker:
                 continue
             incoming[(target, input_.name)].append(path)
             expected = connection_type(input_)
-            if not transform and not port_types_compatible(output.type, expected):
+            if not transform and conversion(output.type, expected) is None:
                 self.error(
                     path,
                     f"Type mismatch: output '{source_port}' of '{source}' produces "

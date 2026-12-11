@@ -321,6 +321,8 @@ class ProjectTransfer(Viewer):
             pn.Row(
                 *self._source_selects.values(),
                 margin=(4, 0, 12, 0),
+                sizing_mode="stretch_width",
+                min_width=0,
                 styles={"gap": "12px", "flex-wrap": "wrap"},
             ),
         ]

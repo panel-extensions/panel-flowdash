@@ -136,6 +136,7 @@ from panel_flowdash.placeholders import (
     placeholder_view,
     unresolved_summary,
 )
+from panel_flowdash.port_types import ANY, normalize_port_type
 from panel_flowdash.project import Project
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.report import (
@@ -149,7 +150,7 @@ from panel_flowdash.report import (
 from panel_flowdash.selection import release_links
 from panel_flowdash.settings import DashboardSettings
 from panel_flowdash.transform_editor import TransformEditor
-from panel_flowdash.transforms import parse_transform, summarize_transform
+from panel_flowdash.transforms import As, parse_transform, summarize_transform
 from panel_flowdash.turns import (
     AssetTurn,
     TurnLog,
@@ -1173,6 +1174,14 @@ class _ViewRuns:
         self._instance_id = instance_id
         self._wiring = wiring
         self._latest: list | None = None
+        # Drop held unwatch closures when the component's wiring is released, so
+        # a view reference kept alive outside the editor does not pin them.
+        wiring.append(self._clear)
+
+    def _clear(self):
+        if self._latest is not None:
+            self._latest.clear()
+            self._latest = None
 
     def __call__(self) -> t.Callable[[], t.ContextManager]:
         if self._latest is not None:
@@ -2125,6 +2134,7 @@ class FlowDash(Viewer):
         self._views_later: set[str] = set()
         # The views the grid's placeholders stand in for until they render, see `_render_views_later`.
         self._coming_views: dict[str, Viewable] = {}
+        self._coming_generation = 0
         # The inputs each component is due while a load wires its graph, see `_inputs_applied_once`.
         self._deferred_inputs: dict[str, _HeldInputs] | None = None
         # Whether a load leaves those inputs held for `settle_held_inputs`, see `holding_inputs`.
@@ -2172,6 +2182,7 @@ class FlowDash(Viewer):
             on_error=self._on_wiring_error,
             propagate_failures=self.propagate_failures,
             hold=pn.io.hold,
+            instance_of=self._instance_for_conversion,
         )
         graph = self._dataflow_graph
         self._pending = PendingOutputs(lambda: [(key[0], key[2]) for key in graph._edges])
@@ -5017,6 +5028,30 @@ class FlowDash(Viewer):
         """The settings of the asset on screen, see `shown_asset`: those it was saved with while it loads."""
         return self._loading_settings_shown or self.settings
 
+    @property
+    def loading_view(self) -> bool:
+        """Whether the asset on screen is still loading or rendering its first view.
+
+        True while `show_loading_view` shows placeholders for an incoming
+        asset, while a served load is still settling its components' held
+        inputs, or while deferred first-render views (grid tiles or report
+        blocks) are still swapping in.
+        """
+        report = self._report_view
+        return (
+            self._loading_asset is not None
+            or self._deferred_inputs is not None
+            or bool(self._coming_views)
+            or (report is not None and report.rendering_first_view)
+        )
+
+    def sync_loading_bar(self):
+        """Reflect `loading_view` in the dashboard bar's Edit controls."""
+        # `_reset_canvas` runs while the editor is built, before the bar exists.
+        bar = getattr(self, "_dashboard_bar", None)
+        if bar is not None:
+            bar.sync_loading()
+
     @param.depends("dashboard", "surface", "mode", "editable", watch=True)
     def _keep_report_surface(self):
         """Show a report's document in place of the tile grid it does not have.
@@ -5171,6 +5206,7 @@ class FlowDash(Viewer):
         self._loading_settings_shown = self._stored_settings(model.settings, quiet=True)
         # The bar shows the asset loading, so it is on screen with its outputs' placeholders.
         self._sync_bar_visible()
+        self._dashboard_bar.cancel_edit_when_ready()
         self._dashboard_bar.sync()
         return True
 
@@ -5184,6 +5220,7 @@ class FlowDash(Viewer):
         loading = self._loading_asset
         if loading is None or asset_id not in (None, loading.asset_id):
             return False
+        self._dashboard_bar.cancel_edit_when_ready()
         self._loading_asset = self._loading_settings_shown = None
         self._drop_loading_tiles()
         self._sync_bar_visible()
@@ -6611,6 +6648,7 @@ class FlowDash(Viewer):
         self._grid_areas, self._area_entries = {}, {}
         deferred = self.take_views_later("grid")
         swaps: list[tuple[bool, str, Viewable]] = []
+        self._coming_generation += 1
         self._coming_views = {}
         # The grid's objects follow the tiles' display order. TileGrid sorts its
         # tiles by object order when the objects change and only moves them to
@@ -6669,6 +6707,8 @@ class FlowDash(Viewer):
             # Hidden tiles last, as nobody waits for them.
             swaps.sort(key=lambda swap: swap[0])
             self._render_views_later([(iid, view) for _, iid, view in swaps])
+        else:
+            self.sync_loading_bar()
 
     def take_views_later(self, view: str) -> bool:
         """Return whether the next build of *view* ("grid" or "report") renders slow views later.
@@ -6699,20 +6739,31 @@ class FlowDash(Viewer):
 
     def _render_views_later(self, swaps: list[tuple[str, Viewable]]):
         """Replace the placeholders of the tiles *swaps* names with their views, one tile per tick."""
+        generation = self._coming_generation
+        self.sync_loading_bar()
 
         def swap(instance_id: str, tile: Tile, view: Viewable) -> bool:
+            if self._coming_generation == generation:
+                self._coming_views.pop(instance_id, None)
             # A tile the grid rebuilt since, or one showing another view, is left as it is.
             if self._inspect_tiles.get(instance_id) is not tile or not is_view_loading(tile.view):
                 return False
-            self._coming_views.pop(instance_id, None)
             self._offer_overlay_actions(instance_id, view)
             swap_in(tile.show_in_place, view, f"tile {instance_id!r}")
             return True
 
+        def done():
+            if self._coming_generation == generation:
+                self._coming_views.clear()
+                self.sync_loading_bar()
+
         render_in_turn(
-            partial(swap, instance_id, self._inspect_tiles[instance_id], view)
-            for instance_id, view in swaps
-            if instance_id in self._inspect_tiles
+            (
+                partial(swap, instance_id, self._inspect_tiles[instance_id], view)
+                for instance_id, view in swaps
+                if instance_id in self._inspect_tiles
+            ),
+            on_done=done,
         )
 
     def _unshown_view(self, instance_id: str) -> Viewable:
@@ -7168,12 +7219,23 @@ class FlowDash(Viewer):
         return turn.id
 
     def report_shows(self, instance_id: str) -> bool:
-        """Whether a block of the report shows node *instance_id*, itself or with its group."""
+        """Whether a block of the report shows node *instance_id*, itself, with its group or in its turn."""
         group = self.group_of(instance_id)
-        return any(
-            block.get("node") == instance_id or (group is not None and block.get("group") == group)
-            for block in (self.report or {}).get("blocks") or []
-        )
+        origin = self.node_origin(instance_id)
+        outputs: list[str] | None = None
+        for block in (self.report or {}).get("blocks") or []:
+            if block.get("node") == instance_id or (
+                group is not None and block.get("group") == group
+            ):
+                return True
+            if origin is not None and block.get("turn") == origin:
+                if outputs is None:
+                    from panel_flowdash.report import turn_outputs
+
+                    outputs = turn_outputs(self, origin)
+                if instance_id in outputs:
+                    return True
+        return False
 
     def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
         """Append a block showing node *instance_id* to the report, unless a block shows it.
@@ -9424,6 +9486,7 @@ class FlowDash(Viewer):
             }
         )
         self._sync_card_connections(target_id)
+        self._consumers_changed(source_id)
         self._settle_nodes()
         self._record_edit(
             self._connect_label("Connected", *mapping),
@@ -9540,7 +9603,12 @@ class FlowDash(Viewer):
         e.g. "fx 3 steps". An edge whose transform failed, or whose edited
         transform cannot be applied, is drawn in the error colour.
         """
-        steps = parse_transform(self._dataflow_graph.get_edge_transform(*mapping))
+        # The step reading a former output's form converts, as typed edges do without a chip.
+        steps = [
+            step
+            for step in parse_transform(self._dataflow_graph.get_edge_transform(*mapping))
+            if not isinstance(step, As)
+        ]
         invalid = any(
             editor.issue
             for edge_id, editor in self._transform_editors.items()
@@ -9666,8 +9734,15 @@ class FlowDash(Viewer):
             args=self._edge_args(*mappings[0]),
         )
 
+    def _consumers_changed(self, instance_id: str):
+        """Update the lines saying what each consumer receives, if the code panel shows *instance_id*."""
+        panel = getattr(self, "_code_panel", None)
+        if panel is not None and panel.instance_id == instance_id:
+            panel.show_consumers()
+
     def _remove_edge(self, mapping: tuple[str, str, str, str]):
         self._dataflow_graph.remove_edge(*mapping)
+        self._consumers_changed(mapping[0])
         self._pending.refresh()
         for edge_id, existing in list(self._edge_id_map.items()):
             if existing == mapping:
@@ -9719,9 +9794,12 @@ class FlowDash(Viewer):
         self._rebuild_sidebar()
         with self._muted_canvas():
             self._flow.param.update(nodes=[], edges=[])
+        self._coming_generation += 1
+        self._coming_views = {}
         if not (self._hydrating or self._hold_loaded_inputs):
             # Not to load the dashboard shown loading, which so is not loaded.
             self.drop_loading_view()
+        self.sync_loading_bar()
         # The tiles of a dashboard loading stay on the grid, for it to show its views in.
         if self._grid_populated and not self._loading_tiles:
             self._tile_grid[:] = []
@@ -9900,6 +9978,7 @@ class FlowDash(Viewer):
             self._hydrating = False
             # Loading that fails before the grid is built leaves the grid to the editor's tiles.
             self._drop_loading_tiles()
+            self.sync_loading_bar()
             raise
         finally:
             self._hydrating = False
@@ -9915,6 +9994,7 @@ class FlowDash(Viewer):
             self._explore_feed.sync()
         if self._report_view is not None:
             self._report_view.schedule()
+        self.sync_loading_bar()
 
     @contextmanager
     def _quiet_history(self):
@@ -9991,6 +10071,7 @@ class FlowDash(Viewer):
                     # The thread cannot be stopped, so the component finishes before the rest is dropped.
                     await run
                     self._deferred_inputs = None
+                    self.sync_loading_bar()
                     raise
         finally:
             if self._deferred_inputs is not None:
@@ -9998,10 +10079,13 @@ class FlowDash(Viewer):
                     self._apply_deferred_inputs()
                 finally:
                     self._deferred_inputs = None
+                    self.sync_loading_bar()
 
     def drop_held_inputs(self):
         """Forget the inputs a load in `holding_inputs` held, as its page is not shown after all."""
-        self._deferred_inputs = None
+        if self._deferred_inputs is not None:
+            self._deferred_inputs = None
+            self.sync_loading_bar()
 
     def _defer_inputs(
         self, node_id: str, names: list[str], apply: t.Callable[[list[str]], None]
@@ -10104,12 +10188,15 @@ class FlowDash(Viewer):
                     # The edge is checked against its source's outputs as they are now.
                     self._dataflow_graph.flush_pending_lists(edge.source)
                     self._apply_deferred_inputs(before=edge.source)
+                    target_port = self._resolve_port_name(edge.target, edge.target_port)
                     result = self.connect(
                         edge.source,
                         self._resolve_port_name(edge.source, edge.source_port),
                         edge.target,
-                        self._resolve_port_name(edge.target, edge.target_port),
-                        edge.transform,
+                        target_port,
+                        self._form_transform(
+                            edge.source, edge.source_port, edge.target, target_port, edge.transform
+                        ),
                     )
                 if result is not True:
                     logger.warning(
@@ -10148,10 +10235,36 @@ class FlowDash(Viewer):
         self._notify_unresolved()
         self._notify_turned_off()
 
+    def _instance_for_conversion(self, instance_id: str) -> t.Any:
+        return self._component_instances.get(instance_id)
+
     def _resolve_port_name(self, instance_id: str, port: str) -> str:
         """Return the current name of a port a saved edge may name by a former name."""
         spec = self._component_specs.get(self._component_id_for_instance(instance_id) or "")
         return spec.resolve_name(port) if spec is not None else port
+
+    def _form_transform(
+        self,
+        source_id: str,
+        source_port: str,
+        target_id: str,
+        target_port: str,
+        transform: list[dict] | None,
+    ) -> list[dict] | None:
+        """Return the transform of an edge from *source_port* as written, which may name a former form.
+
+        A typed input converts the output to its own type, which is the form
+        it was fed before. An untyped one gets an ``as`` step naming the
+        form, so it keeps receiving what it did.
+        """
+        spec = self._component_specs.get(self._component_id_for_instance(source_id) or "")
+        form = spec.output_form(source_port) if spec is not None else None
+        if form is None or transform:
+            return transform
+        target = self._port_spec(target_id, target_port, output=False)
+        if target is None or normalize_port_type(connection_type(target)) not in (None, ANY):
+            return transform
+        return [{"op": "as", "type": form}]
 
     def _item_placeholder(self, item: AssetItem, component_id: str) -> Placeholder | None:
         """Return the placeholder to show instead of placing a saved item, or None to place it.
