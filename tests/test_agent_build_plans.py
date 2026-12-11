@@ -1,5 +1,7 @@
 """Predictable assistant build plans: blank dashboards by default, open-dashboard guards and port-type fit."""
 
+import logging
+
 import pytest
 
 pytest.importorskip("pydantic_ai")
@@ -24,11 +26,12 @@ from panel_flowdash.agent.tools import (
     FlowDashDeps,
     approval_policy,
     dashboard_toolset,
+    unsaved_changes,
     unsaved_instructions,
 )
 from panel_flowdash.asset_store import Permission
 
-from .test_agent_tools import _app, _resolve, scripted
+from .test_agent_tools import _app, _resolve, responses, scripted
 
 
 @register(
@@ -543,3 +546,56 @@ def test_type_mismatch_without_matching_component_and_valid_subtype():
         assert "before calling add_node" in text
     finally:
         editor.dispose()
+
+
+async def test_save_prepare_without_open_dashboard_logs_no_error_and_guards_save(
+    monkeypatch, caplog
+):
+    store = MemoryAssetStore()
+    existing = store.create_asset("alice", "Existing")
+    app, ops = _live_app(store, monkeypatch)
+    assert not ops.has_open_dashboard
+    assert unsaved_changes(ops) == []
+
+    def make_runner(model):
+        agent = Agent(model, deps_type=FlowDashDeps, toolsets=[dashboard_toolset()])
+        return AgentRunner(
+            agent,
+            RunState(flush_interval=0),
+            deps=FlowDashDeps(ops),
+            approval_policy=approval_policy(),
+        )
+
+    # Calling save_dashboard without an open dashboard refuses cleanly and logs no prepare error.
+    runner = make_runner(responses([("save_dashboard", {})]))
+    _resolve(runner.state, True)
+    with caplog.at_level(logging.ERROR):
+        await runner.run("Save")
+    assert [r for r in caplog.records if r.exc_info] == []
+    (failed,) = [c for c in runner.state.tool_calls.values() if c.status == "failed"]
+    assert "No dashboard is open" in str(failed.error)
+
+    # Opening, editing and saving in the same response asks for approval again with the diff.
+    runner2 = make_runner(
+        responses(
+            [
+                ("open_dashboard", {"dashboard_id": existing.asset_id}),
+                ("add_node", {"component": "T/number", "name": "num"}),
+                ("save_dashboard", {}),
+            ],
+            [("save_dashboard", {})],
+        )
+    )
+    _resolve(runner2.state, True)
+    with caplog.at_level(logging.ERROR):
+        output = await runner2.run("Open, edit and save")
+    assert [r for r in caplog.records if r.exc_info] == []
+    assert f"Saved dashboard '{existing.asset_id}'" in output
+    save_approvals = [
+        req for req in runner2.state.approvals.values() if req.tool_name == "save_dashboard"
+    ]
+    assert len(save_approvals) == 2
+    assert "It stores:" not in save_approvals[0].description
+    assert "It stores:" in save_approvals[1].description
+    assert "num" in save_approvals[1].description
+    assert not app._has_unsaved_changes()

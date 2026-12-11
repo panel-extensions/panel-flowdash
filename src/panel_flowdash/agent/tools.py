@@ -1496,6 +1496,7 @@ async def export_report(
 def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
     """Save the open dashboard. The user approves each save."""
     deps = ctx.deps
+    deps.ops._require_open_dashboard()
     if deps._save_revision is not None and deps._save_revision != deps.ops.revision():
         raise OperationError(
             "The dashboard changed after the user was shown what saving stores. Call "
@@ -1506,6 +1507,8 @@ def save_dashboard(ctx: RunContext[FlowDashDeps]) -> str:
 
 def unsaved_changes(ops: DashboardOps) -> list[str]:
     """Describe what saving the open dashboard would store, flagging changes of who sees what."""
+    if not ops.has_open_dashboard:
+        return []
     editor = ops.editor
     current = editor.dashboard
     stored = None
@@ -1536,6 +1539,8 @@ def unsaved_instructions(deps: FlowDashDeps) -> str:
     Creating a new dashboard (blank or from a template) stores only its initial
     state; edits made afterwards are unsaved changes, as on any dashboard.
     """
+    if not deps.ops.has_open_dashboard:
+        return ""
     current = deps.ops.editor.dashboard
     if current is None or current.asset_id not in deps._created:
         return ""
@@ -1555,6 +1560,9 @@ async def _describe_save(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition:
     deps = ctx.deps
+    if not deps.ops.has_open_dashboard:
+        deps._save_revision = ""
+        return tool_def
     try:
         changes = unsaved_changes(deps.ops)
         deps._save_revision = deps.ops.revision()
