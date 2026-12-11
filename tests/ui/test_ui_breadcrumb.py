@@ -136,6 +136,7 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
     routes = {
         "/": factory,
         "/browse": factory,
+        "/dashboards": factory,
         "/chats": factory,
         "/reports": factory,
         "/components": factory,
@@ -148,11 +149,19 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
         "/asset/[^/]+": factory,
     }
     serve_component(page, routes, suffix=suffix)
+    # Wait for bundled fonts and a layout pass so Roboto finishing later does
+    # not resize the header mid-test and close an open folded menu.
+    page.evaluate(
+        "() => document.fonts.ready.then(() => "
+        "new Promise((resolve) => requestAnimationFrame(() => "
+        "document.fonts.ready.then(() => resolve(true)))))"
+    )
 
 
 @pytest.mark.parametrize(
     ("route", "links", "current"),
     [
+        ("/dashboards", ["Home"], "Dashboards"),
         ("/chats", ["Home"], "Chats"),
         ("/reports", ["Home"], "Reports"),
         ("/components", ["Home"], "Components"),

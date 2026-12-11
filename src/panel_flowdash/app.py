@@ -758,6 +758,14 @@ class FlowDashApp(Viewer):
         defaults to ``["FLOWDASH_MCP_*"]``.""",
     )
 
+    oauth_manager = param.Parameter(
+        default=None,
+        doc="""
+        Optional :class:`panel_flowdash.oauth.OAuthTokenManager` used for OAuth 2.1
+        HTTP MCP servers. When None, FlowDash builds one backed by the configured
+        database or ``<project_dir>/.flowdash/oauth.db``.""",
+    )
+
     agent_sensitive_components = param.List(
         default=[],
         item_type=str,
@@ -2197,6 +2205,24 @@ class FlowDashApp(Viewer):
         from panel_flowdash.mcp import configured_servers
 
         return list(configured_servers(self._settings_project(), self).values())
+
+    def _oauth_manager(self):
+        """Return the process-shared :class:`OAuthTokenManager` for this app, or None."""
+        if self.oauth_manager is not None:
+            return self.oauth_manager
+        from panel_flowdash.database import database_config, oauth_store
+        from panel_flowdash.oauth import OAuthError, oauth_manager_for
+
+        project = self._settings_project()
+        db_cfg = database_config(self.database_url, project)
+        directory = project.directory if project.path else self.project_dir
+        try:
+            if db_cfg is not None:
+                return oauth_manager_for(None, store=oauth_store(db_cfg))
+            return oauth_manager_for(directory) if directory is not None else None
+        except (ImportError, OAuthError) as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
 
     def _agent_tools(self) -> list:
         """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
@@ -5834,3 +5860,49 @@ class FlowDashApp(Viewer):
             if v.metadata.page:
                 routes[f"/{app_id}"] = factory
         return routes
+
+    @classmethod
+    def oauth_patterns(
+        cls,
+        project_dir: str | pathlib.Path,
+        *,
+        project_file: str | pathlib.Path | None = None,
+        database_url: str | None = None,
+        mcp_servers: t.Mapping[str, t.Any] | None = None,
+        auth_config: AuthConfig | t.Callable[[], AuthConfig] | None = None,
+        trusted_proxies: t.Iterable[str] = (),
+        url_prefix: str = "",
+        client_name: str = "FlowDash",
+        oauth_manager: t.Any = None,
+    ) -> list[tuple]:
+        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes."""
+        from panel_flowdash.admin.sections import project_admins
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        resolved_dir = pathlib.Path(project_dir).resolve()
+        resolved_file = (
+            pathlib.Path(project_file).resolve()
+            if project_file is not None
+            else resolved_dir / PROJECT_FILE
+        )
+        default_auth = AuthConfig() if auth_config is None else auth_config
+        get_auth = default_auth if callable(default_auth) else (lambda: default_auth)
+
+        def get_admins():
+            if not resolved_file.is_file():
+                return []
+            return project_admins(_unloaded_project(resolved_file, {}))
+
+        ctx = build_project_oauth_context(
+            project_dir=resolved_dir,
+            project_file=resolved_file,
+            database_url=database_url,
+            mcp_servers=mcp_servers,
+            get_auth_config=get_auth,
+            get_project_admins=get_admins,
+            trusted_proxies=trusted_proxies,
+            url_prefix=url_prefix,
+            client_name=client_name,
+            oauth_manager=oauth_manager,
+        )
+        return oauth_extra_patterns(ctx)
