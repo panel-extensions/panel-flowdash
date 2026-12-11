@@ -19,7 +19,7 @@ from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.home import chat_scope
@@ -128,7 +128,7 @@ def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
-    expect(page.locator(".flowdash-home-switch")).to_have_count(0)
+    expect(page.locator(".flowdash-home-switch")).to_be_visible()
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards).to_have_count(0)
 
@@ -145,6 +145,41 @@ def test_home_is_ask_and_browse_is_its_own_destination(page, ledger):
     page.goto(urlparse(page.url)._replace(path="/dashboards").geturl())
     wait_for_page(page)
     expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_the_home_switch_shows_browse_and_a_reload_keeps_it(page, ledger, width):
+    store = MemoryAssetStore()
+    store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(resolve_identity().user, "Board deck", kind=REPORT_KIND)
+    _serve(page, store)
+    page.set_viewport_size({"width": width, "height": 844})
+    switch = page.locator(".flowdash-home-switch")
+    cards = page.locator(".flowdash-dashboard-card")
+
+    switch.get_by_role("button", name="Browse").click()
+    expect(cards).to_have_count(2)
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
+    expect(page.locator(".flowdash-browse-kind-report")).to_be_visible()
+    expect(page.locator(".flowdash-home-composer")).to_have_count(0)
+    wait_until(lambda: urlparse(page.url).query == "view=browse", page, timeout=10000)
+    # Home stays the rail's destination and the breadcrumb's root: the switch is no segment.
+    expect(page.get_by_role("navigation", name="Breadcrumb")).not_to_contain_text("Browse")
+    if width > 600:
+        rail = page.get_by_role("navigation").get_by_role("button", name="Home", exact=True)
+        expect(rail).to_have_attribute("aria-current", "page")
+
+    page.reload()
+    wait_for_page(page)
+    expect(cards).to_have_count(2)
+    expect(switch.get_by_role("button", name="Browse")).to_have_attribute("aria-pressed", "true")
+
+    switch.get_by_role("button", name="Ask").click()
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
+    wait_until(lambda: urlparse(page.url).query == "", page, timeout=10000)
+    page.reload()
+    wait_for_page(page)
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
 
 
 async def _suggest_slowly(chips):
