@@ -367,6 +367,10 @@ def single_number(frame: Any) -> Any:
     ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
     "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
     """
+    from panel_flowdash.queryable import is_queryable, to_pandas_frame
+
+    if is_queryable(frame):
+        frame = to_pandas_frame(frame)
     shape = getattr(frame, "shape", None)
     if shape != (1, 1):
         rows, columns = shape if isinstance(shape, tuple) and len(shape) == 2 else ("?", "?")
@@ -386,15 +390,27 @@ def single_number(frame: Any) -> Any:
     return value
 
 
+def _queryable_columns(value: Any) -> dict[str, str | None] | None:
+    from panel_flowdash.queryable import try_as_queryable
+
+    q = try_as_queryable(value)
+    if q is None:
+        return None
+    return {name: meta.kind or meta.dtype for name, meta in q.schema().items()}
+
+
 def _register_builtin(
     name: str,
     *,
     aliases: Iterable[str] = (),
     subtype_of: Iterable[str] = (),
+    columns: Callable | None = None,
     light: str,
     dark: str,
 ):
-    canonical = register_port_type(name, aliases=aliases, subtype_of=subtype_of, color=light)
+    canonical = register_port_type(
+        name, aliases=aliases, subtype_of=subtype_of, columns=columns, color=light
+    )
     _BUILTIN_LIGHT_COLORS[canonical] = light
     _BUILTIN_DARK_COLORS[canonical] = dark
 
@@ -485,8 +501,37 @@ def _register_builtin_types():
     )
     _register_builtin("callable", aliases=["Callable", "Action"], light="#059669", dark="#34D399")
     _register_builtin(
+        "Queryable",
+        aliases=[
+            "panel_flowdash.Queryable",
+            "panel_flowdash.queryable.Queryable",
+            "NarwhalsQueryable",
+            "nw.DataFrame",
+            "nw.LazyFrame",
+            "narwhals.DataFrame",
+            "narwhals.LazyFrame",
+            "pl.DataFrame",
+            "polars.DataFrame",
+            "pl.LazyFrame",
+            "polars.LazyFrame",
+            "pa.Table",
+            "pyarrow.Table",
+        ],
+        subtype_of=["DataFrame"],
+        columns=_queryable_columns,
+        light="#2A9D8F",
+        dark="#3FB8A9",
+    )
+    _register_builtin(
         "DataFrame",
-        aliases=["pd.DataFrame", "pandas.DataFrame", "pandas.core.frame.DataFrame"],
+        aliases=[
+            "pd.DataFrame",
+            "pandas.DataFrame",
+            "pandas.core.frame.DataFrame",
+            "DataFrameLike",
+        ],
+        subtype_of=["Queryable"],
+        columns=_queryable_columns,
         light="#2A9D8F",
         dark="#3FB8A9",
     )

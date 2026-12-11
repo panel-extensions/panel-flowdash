@@ -67,10 +67,20 @@ import math
 import typing as t
 from collections.abc import Collection, Iterable, Mapping
 
+import narwhals as nw
 import numpy as np
 import pandas as pd
 
-from panel_flowdash.selection import Predicate
+from panel_flowdash.queryable import (
+    ColumnMeta,
+    NarwhalsQueryable,
+    Predicate,
+    Queryable,
+    UnappliedFilter,
+    queryable_dataset,
+    queryable_span,
+    try_as_queryable,
+)
 
 FILTER_KEYS = ("column", "label", "widget", "value", "exclude")
 WIDGETS = ("select", "range")
@@ -138,7 +148,9 @@ def skipped_filters(result: t.Any, filters: Collection[str]) -> dict[str, str]:
     elif isinstance(result, Iterable) and not isinstance(result, (str, bytes)):
         items = []
         for item in result:
-            if isinstance(item, str):
+            if isinstance(item, UnappliedFilter):
+                items.append((item.column, item.reason))
+            elif isinstance(item, str):
                 items.append((item, ""))
             else:
                 column, reason = item
@@ -294,10 +306,14 @@ def filter_label(entry: Mapping) -> str:
 # --------------------------------------------------------------------------
 
 
-def widget_for(entry: Mapping, sample: pd.Series | None = None) -> str:
+def widget_for(entry: Mapping, sample: t.Any = None) -> str:
     """Return a filter's widget: its own, else ``range`` for numbers and dates, else ``select``."""
     if entry.get("widget"):
         return entry["widget"]
+    if isinstance(sample, ColumnMeta):
+        if sample.kind in ("integer", "number", "datetime", "date"):
+            return "range"
+        return "select"
     if sample is not None and (
         pd.api.types.is_datetime64_any_dtype(sample.dtype)
         or (
@@ -350,11 +366,12 @@ def _looks_like_range(value: t.Any) -> bool:
 
 
 def frame_columns(values: Iterable[t.Any]) -> set[str]:
-    """Return the columns of the DataFrames among *values*."""
+    """Return the columns of the Queryables and DataFrames among *values*."""
     columns: set[str] = set()
     for value in values:
-        if isinstance(value, pd.DataFrame):
-            columns.update(str(c) for c in value.columns)
+        q = try_as_queryable(value)
+        if q is not None:
+            columns.update(str(c) for c in q.schema())
     return columns
 
 
@@ -478,31 +495,38 @@ def coerce_predicate(p: Predicate, series: pd.Series) -> Predicate:
 def filter_frame_checked(
     frame: t.Any, predicates: Mapping[str, Predicate]
 ) -> tuple[t.Any, dict[str, str]]:
-    """Return the rows of *frame* matching every predicate it can apply, and why it could not apply the others.
+    """Return *frame* filtered by every predicate it can apply, and why it could not apply the others.
 
+    Works on any :class:`~panel_flowdash.queryable.Queryable` or
+    Narwhals-compatible frame (pandas, Polars eager/lazy, PyArrow, DuckDB, ...).
     Like :func:`filter_frame`, and the reasons are by column, e.g.
     ``{"year": "holds numbers, and 'n/a' is not one"}``. A predicate that
-    cannot be compared with its column is left out rather than failing the
-    whole frame.
+    cannot be applied is left out rather than failing the whole frame.
     """
-    if not isinstance(frame, pd.DataFrame) or not predicates:
+    if not predicates:
         return frame, {}
-    keep = None
-    mismatched: dict[str, str] = {}
-    for column, p in predicates.items():
-        if column not in frame.columns:
-            continue
-        try:
-            coerced = coerce_predicate(p, frame[column])
-            mask = coerced.mask(frame).fillna(False).astype(bool)
-        except FilterMismatch as exc:
-            mismatched[column] = str(exc)
-            continue
-        except (TypeError, ValueError) as exc:
-            mismatched[column] = f"holds values the filter's cannot be compared with ({exc})"
-            continue
-        keep = mask if keep is None else keep & mask
-    return (frame if keep is None else frame[keep]), mismatched
+    q = try_as_queryable(frame)
+    if q is None:
+        return frame, {}
+    schema = q.schema()
+    applicable = [p for column, p in predicates.items() if column in schema]
+    if not applicable:
+        return frame, {}
+    filtered_q, unapplied = q.apply_filters(applicable)
+    problems = {u.column: u.reason for u in unapplied}
+    if isinstance(frame, Queryable):
+        return filtered_q, problems
+    if filtered_q is q:
+        return frame, problems
+    if isinstance(frame, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+        filtered_q, NarwhalsQueryable
+    ):
+        return filtered_q.frame, problems
+    if isinstance(filtered_q, NarwhalsQueryable):
+        return filtered_q.to_native(), problems
+    if (dataset := queryable_dataset(filtered_q)) is not None:
+        return dataset, problems
+    return filtered_q, problems
 
 
 def filter_frame(frame: t.Any, predicates: Mapping[str, Predicate]) -> t.Any:
@@ -528,13 +552,14 @@ def plain_value(value: t.Any) -> t.Any:
     return value.item() if hasattr(value, "item") else value
 
 
-def column_options(frames: Iterable[pd.DataFrame], column: str) -> list[t.Any]:
-    """Return the distinct values of *column* across *frames*, sorted, as plain values."""
+def column_options(frames: Iterable[t.Any], column: str) -> list[t.Any]:
+    """Return the distinct values of *column* across *frames* / Queryables, sorted, as plain values."""
     values: dict[t.Any, None] = {}
     for frame in frames:
-        if column not in frame.columns:
+        q = try_as_queryable(frame)
+        if q is None or column not in q.schema():
             continue
-        for value in frame[column].dropna().unique():
+        for value in q.distinct_values(column, limit=MAX_OPTIONS):
             values[plain_value(value)] = None
             if len(values) >= MAX_OPTIONS:
                 break
@@ -591,23 +616,20 @@ def comparable_span(spans: Iterable[tuple[t.Any, t.Any] | None]) -> tuple[t.Any,
     return min(s[0] for s in chosen), max(s[1] for s in chosen)
 
 
-def column_span(frames: Iterable[pd.DataFrame], column: str) -> tuple[t.Any, t.Any] | None:
-    """Return the smallest and largest value of *column* across *frames*, or None if it has none.
+def column_span(frames: Iterable[t.Any], column: str) -> tuple[t.Any, t.Any] | None:
+    """Return the smallest and largest value of *column* across *frames* / Queryables, or None.
 
     Frames whose column cannot be compared with the others' are left out, see
     :func:`comparable_span`.
     """
     spans = []
     for frame in frames:
-        if column not in frame.columns:
+        q = try_as_queryable(frame)
+        if q is None or column not in q.schema():
             continue
-        series = frame[column].dropna()
-        if series.empty:
-            continue
-        try:
-            spans.append((series.min(), series.max()))
-        except TypeError:
-            continue
+        span = queryable_span(q, column)
+        if span is not None:
+            spans.append(span)
     return comparable_span(spans)
 
 
@@ -690,7 +712,10 @@ def hint_detail(
             reasons.append(f"{filter_label(entry)}: its data has no column {entry['column']!r}")
         elif reason == MISMATCHED:
             why = (mismatched or {}).get(entry["column"], "cannot be compared with the filter")
-            reasons.append(f"{filter_label(entry)}: its column {entry['column']!r} {why}")
+            if why.startswith("holds "):
+                reasons.append(f"{filter_label(entry)}: its column {entry['column']!r} {why}")
+            else:
+                reasons.append(f"{filter_label(entry)}: {why}")
         elif reason == SKIPPED:
             why = (reported or {}).get(entry["column"], "could not be applied")
             reasons.append(f"{filter_label(entry)}: {why}")

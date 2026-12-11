@@ -94,27 +94,73 @@ class Selection:
                 "'fields' or a HoloViews element with a key column."
             )
 
-    def filter(self, frame: pd.DataFrame) -> pd.DataFrame:
-        """Return the rows of *frame* matching every predicate; an empty selection keeps them all."""
+    def filter(self, frame: t.Any) -> t.Any:
+        """Return the rows of *frame* matching every predicate; an empty selection keeps them all.
+
+        Accepts a pandas DataFrame, any Narwhals-compatible frame, or a
+        :class:`~panel_flowdash.queryable.Queryable`.
+        """
+        import narwhals as nw
+
+        from panel_flowdash.queryable import (
+            NarwhalsQueryable,
+            Queryable,
+            as_queryable,
+            is_queryable,
+            queryable_dataset,
+        )
+
         self.check_filterable()
-        missing = [f for f in self.fields if f not in frame.columns]
-        if missing:
-            raise ValueError(
-                f"The data has no column {missing[0]!r} to apply the selection to. "
-                f"Its columns are: {', '.join(map(str, frame.columns))}."
-            )
-        if not self.predicates:
-            return frame
-        keep = pd.Series(True, index=frame.index)
-        for predicate in self.predicates:
-            try:
-                keep &= predicate.mask(frame)
-            except TypeError as exc:
+        if isinstance(frame, pd.DataFrame):
+            missing = [f for f in self.fields if f not in frame.columns]
+            if missing:
                 raise ValueError(
-                    f"The selection on {predicate.field!r} cannot be compared with the column's "
-                    f"values of type {frame[predicate.field].dtype}: {exc}"
-                ) from exc
-        return frame[keep]
+                    f"The data has no column {missing[0]!r} to apply the selection to. "
+                    f"Its columns are: {', '.join(map(str, frame.columns))}."
+                )
+            if not self.predicates:
+                return frame
+            keep = pd.Series(True, index=frame.index)
+            for predicate in self.predicates:
+                try:
+                    keep &= predicate.mask(frame)
+                except TypeError as exc:
+                    raise ValueError(
+                        f"The selection on {predicate.field!r} cannot be compared with the column's "
+                        f"values of type {frame[predicate.field].dtype}: {exc}"
+                    ) from exc
+            return frame[keep]
+        if is_queryable(frame):
+            q = as_queryable(frame)
+            schema = q.schema()
+            missing = [f for f in self.fields if f not in schema]
+            if missing:
+                raise ValueError(
+                    f"The data has no column {missing[0]!r} to apply the selection to. "
+                    f"Its columns are: {', '.join(schema)}."
+                )
+            if not self.predicates:
+                return frame
+            filtered_q, unapplied = q.apply_filters(self.predicates)
+            if unapplied:
+                first = unapplied[0]
+                raise ValueError(
+                    f"The selection on {first.column!r} could not be applied: {first.reason}"
+                )
+            if isinstance(frame, Queryable):
+                return filtered_q
+            if isinstance(frame, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+                filtered_q, NarwhalsQueryable
+            ):
+                return filtered_q.frame
+            if isinstance(filtered_q, NarwhalsQueryable):
+                return filtered_q.to_native()
+            if (dataset := queryable_dataset(filtered_q)) is not None:
+                return dataset
+            return filtered_q
+        raise TypeError(
+            f"Selection.filter expects a DataFrame or Queryable, got {type(frame).__name__}."
+        )
 
     def to_dict(self) -> dict[str, t.Any]:
         """Return the selection as a dict of plain values, e.g. to store it."""

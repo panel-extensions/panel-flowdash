@@ -3261,6 +3261,19 @@ class FlowDash(Viewer):
                 )
         except ImportError:
             pass
+        from panel_flowdash.queryable import try_as_queryable
+
+        if (queryable := try_as_queryable(value)) is not None:
+            head_pd = queryable.to_frame(limit=10).to_pandas()
+            cols = len(queryable.schema())
+            return pn.Column(
+                markdown_pane(
+                    f"{type(value).__name__} · {cols} cols (first {len(head_pd)} rows)",
+                    margin=m(b=3),
+                ),
+                pn.pane.DataFrame(safe_frame(head_pd), sizing_mode="stretch_width"),
+                sizing_mode="stretch_width",
+            )
         if isinstance(value, (pn.viewable.Viewable, Viewer)):
             return value
         if (chart := holoviews_pane(value, height=320)) is not None:
@@ -4510,6 +4523,9 @@ class FlowDash(Viewer):
                 except Exception as exc:
                     # A global filter must never keep a view from its data.
                     logger.error("Global filters of %r failed: %s", node_id, exc)
+            from panel_flowdash.queryable import deliver_inputs
+
+            values = deliver_inputs(instance, values, spec)
             try:
                 instance.param.update(values)
                 if (owner := editor()) is not None:
