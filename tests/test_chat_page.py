@@ -618,7 +618,11 @@ def test_model_host_and_user_text_render_as_text():
     assert notice["title"] == notice["text"] == _HOSTILE
     (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]
     assert failed.__panel__().notices[0]["details"] == _HOSTILE
-    assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
+    assert "dangerouslySetInnerHTML" not in pa_step_list.StepList._bundle.read_text(
+        encoding="utf-8"
+    )
+    if STEP_LIST_SOURCE.exists():
+        assert "dangerouslySetInnerHTML" not in STEP_LIST_SOURCE.read_text(encoding="utf-8")
     answer = chat._messages[id(state.messages["r1-a"])].object
     _assert_inert(answer._transform_object(answer.object)["object"].replace("&amp;", "&"))
     chat.queued = _HOSTILE

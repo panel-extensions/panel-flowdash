@@ -149,13 +149,10 @@ def card_time(timestamp: float | None) -> str:
 
 
 # Placed is a status chip that also takes you to where the answer is.
-_PLACED_SX = {
-    **chip_sx("status", tone="success"),
-    "cursor": "pointer",
-    "&.MuiChip-clickable:hover, &.Mui-focusVisible": {
-        "bgcolor": f"rgba(var(--mui-palette-success-mainChannel) / {TINT['selected'] + TINT['hover']})"
-    },
-}
+_PLACED_STATUS = chip_sx("status", tone="success")
+_PLACED_HOVER_BG = (
+    f"rgba(var(--mui-palette-success-mainChannel) / {TINT['selected'] + TINT['hover']})"
+)
 
 # ArtifactCell already frames the card with a border, radius and paper background,
 # so drop the inner frame; match FlowDash's 22 px tonal status chip on Placed.
@@ -168,16 +165,16 @@ _FD_CARD_CSS = f"""
   overflow: visible;
 }}
 .pa-answer-card-status.MuiChip-root {{
-  height: {_PLACED_SX["height"]};
-  font-size: {_PLACED_SX["fontSize"]};
-  border-radius: {_PLACED_SX["borderRadius"]};
-  border: {_PLACED_SX["border"]};
-  background-color: {_PLACED_SX["bgcolor"]};
+  height: {_PLACED_STATUS["height"]};
+  font-size: {_PLACED_STATUS["fontSize"]};
+  border-radius: {_PLACED_STATUS["borderRadius"]};
+  border: {_PLACED_STATUS["border"]};
+  background-color: {_PLACED_STATUS["bgcolor"]};
   color: var(--mui-palette-success-text, var(--mui-palette-success-main));
 }}
 .pa-answer-card-status.MuiChip-root:hover,
 .pa-answer-card-status.MuiChip-root.Mui-focusVisible {{
-  background-color: rgba(var(--mui-palette-success-mainChannel) / {TINT["selected"] + TINT["hover"]});
+  background-color: {_PLACED_HOVER_BG};
 }}
 """
 
@@ -228,20 +225,26 @@ class SlotBridge(JSComponent):
         }
       }
       let observer = null
+      let observed = null
       const sync = () => {
         const root = findRoot()
-        if (root && !observer) {
+        const target = root ? (root.querySelector(".pa-answer-card-footer") ?? root) : null
+        if (target && target !== observed) {
+          observer?.disconnect()
           observer = new MutationObserver(bind)
-          observer.observe(root, {childList: true, subtree: true})
+          observer.observe(target, {childList: true, subtree: true})
+          observed = target
         }
         bind()
         if (!model.text) dispatch(false)
       }
       queueMicrotask(sync)
+      model.on("after_layout", sync)
       model.on("text", sync)
       model.on("remove", () => {
         observer?.disconnect()
         observer = null
+        observed = null
         detach()
         dispatch(false)
       })
@@ -314,6 +317,7 @@ class AnswerCard(_BaseAnswerCard):
         self._add_menu_view: Viewable | None = None
         self._scroller: pmui.Reveal | None = None
         self._slot_bridge: SlotBridge | None = None
+        self._overlay_row: pn.Row | None = None
         self._busy = False
         self.key = key
 
@@ -394,7 +398,11 @@ class AnswerCard(_BaseAnswerCard):
         elif len(children) == 1:
             target = children[0]
         else:
-            target = pn.Row(*children, margin=0, width=0, height=0)
+            if self._overlay_row is None:
+                self._overlay_row = pn.Row(*children, margin=0, width=0, height=0)
+            elif list(self._overlay_row.objects) != children:
+                self._overlay_row.objects = children
+            target = self._overlay_row
         if self.overlay is not target:
             self.overlay = target
 

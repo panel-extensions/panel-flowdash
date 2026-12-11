@@ -14,6 +14,7 @@ from panel_flowdash.ui.answer_card import (
     derive_title,
     find_sql,
     format_value,
+    frame_text,
     humanize,
     sql_html,
     table_html,
@@ -404,13 +405,109 @@ def test_the_card_only_runs_the_actions_it_offers():
 
 
 def test_the_card_gates_its_actions_on_what_the_browser_cannot_write():
-    card = _card()
-    card.param.update(
-        primary_action="Add", primary_menu=True, busy=False, status_label="On X", builds_on="Y"
+    calls = []
+    card = _card(
+        placed=lambda: None,
+        on_placed=lambda: calls.append("status"),
+        comment=lambda: calls.append("comment"),
+        may_comment=lambda: False,
     )
-    for msg in ({"type": "primary"}, {"type": "primary_menu"}, {"type": "builds_on"}):
+    card.param.update(
+        primary_action="Add",
+        primary_menu=True,
+        busy=False,
+        status_label="On X",
+        builds_on="Y",
+        sql_action_label="Open SQL",
+        actions=[
+            {"id": "refine", "label": "Refine"},
+            {"id": "menu", "label": "Add to…"},
+            {"id": "comment", "label": "Comment"},
+        ],
+        _more_items=[
+            {"label": "Add to…", "action": "menu"},
+            {"label": "Comment", "action": "comment"},
+        ],
+    )
+    for msg in (
+        {"type": "primary"},
+        {"type": "primary_menu"},
+        {"type": "status"},
+        {"type": "builds_on"},
+        {"type": "sql_action"},
+        {"type": "action", "action": "refine"},
+        {"type": "action", "action": "menu"},
+        {"type": "action", "action": "comment"},
+        {"type": "more", "index": 0},
+        {"type": "more", "index": 1},
+    ):
         card._handle_msg(msg)
-    assert card.overlay is None and card._add_menu is None and card._scroller is None
+    assert (
+        calls == [] and card.overlay is None and card._add_menu is None and card._scroller is None
+    )
+
+
+def test_non_plain_objects_carrying_secrets_are_redacted(monkeypatch):
+    import panel as pn
+    import param
+
+    from panel_flowdash.ui.answer_card import AnswerCard
+
+    class _SecretSource(param.Parameterized):
+        dsn = param.String(default="postgres://user:super-secret-pw@db/prod")
+
+        def __str__(self):
+            return repr(self)
+
+    secret = "super-secret-pw"
+    source = _SecretSource(name="prod_db")
+    assert secret in repr(source) and secret in str(source)
+
+    assert secret not in format_value(source)
+    assert "_SecretSource" in format_value(source)
+    assert secret not in humanize(source)
+
+    frame = pd.DataFrame({source: [source]})
+    for rendered in (table_html(frame), frame_text(frame)):
+        assert secret not in rendered
+        assert "_SecretSource" in rendered
+
+    card = AnswerCard(
+        title="Secrets",
+        kind="chart",
+        main=pn.pane.HTML("chart"),
+        data=lambda: frame,
+        filename="secrets",
+    )
+    card.show_tab("data")
+    assert secret not in card._data_html and "_SecretSource" in card._data_html
+
+    sent = []
+    monkeypatch.setattr(card, "_send_msg", sent.append)
+    card._handle_msg({"type": "copy"})
+    card._handle_msg({"type": "download"})
+    copied, downloaded = sent
+    assert secret not in copied["text"] and "_SecretSource" in copied["text"]
+    assert secret not in downloaded["text"] and "_SecretSource" in downloaded["text"]
+
+
+def test_overlay_row_is_reused_in_place_across_multiple_overlays():
+    target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
+    card = _card(
+        slot=lambda: "Capacity",
+        targets=lambda: [target],
+        add=lambda target: None,
+        builds_on="Earlier",
+        builds_on_key="earlier-card",
+    )
+    assert card.overlay is card._slot_bridge
+    card._handle_msg({"type": "primary_menu"})
+    row = card.overlay
+    assert row is card._overlay_row
+    assert list(row.objects) == [card._add_menu_view, card._slot_bridge]
+    card._handle_msg({"type": "builds_on"})
+    assert card.overlay is row
+    assert list(row.objects) == [card._add_menu_view, card._scroller, card._slot_bridge]
 
 
 async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_adding():

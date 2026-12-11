@@ -225,6 +225,8 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     fleet = store.create_asset(user, "Fleet Overview")
     store.create_asset(user, "Turbine health")
     apps = []
+    warnings = []
+    page.on("console", lambda msg: warnings.append(msg.text) if msg.type == "warning" else None)
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{fleet.asset_id}", apps,
@@ -251,8 +253,24 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     expect(slot).to_contain_text("New capacity by year online goes here")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
-    card.get_by_role("button", name="Other dashboards and reports").click()
+    caret = card.get_by_role("button", name="Other dashboards and reports")
+    caret.click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    expect(menu).to_be_visible()
+    box, button = menu.bounding_box(), caret.bounding_box()
+    assert box["y"] < button["y"] and box["y"] + box["height"] <= button["y"] + button["height"]
+    assert box["x"] <= button["x"] + button["width"] and button["x"] <= box["x"] + box["width"]
+    assert not any("no trigger button found" in w for w in warnings)
+    menu.locator(".fd-add-to-search input").press("Escape")
+    expect(menu).to_be_hidden()
+    expect(caret).to_be_focused()
+    # Hover preview still works once SlotBridge shares the overlay row with AddToPicker.
+    add.hover()
+    expect(slot).to_contain_text("New capacity by year online goes here")
+    page.mouse.move(5, 5)
+    expect(slot).to_have_count(0)
+    caret.click()
+    expect(menu).to_be_visible()
     menu.get_by_text("Turbine health", exact=True).click()
     expect(page.locator(".pa-snackbar")).to_contain_text(
         "Added “New capacity by year online” to Turbine health"
