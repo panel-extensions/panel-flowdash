@@ -96,7 +96,10 @@ class TestCurrentDashboardWhileEditing:
         if entry == "palette":
             app._command_palette.run(f"dashboard:{model.asset_id}")
         elif entry == "switcher":
-            app._shell._on_switch({"label": "Plant", "path": path})
+            # Clicking the current dashboard in the breadcrumb's NestedBreadcrumbs.
+            app._shell.breadcrumb.widget._handle_msg(
+                {"type": "click", "item": [0, 0], "path": [0, 0]}
+            )
         else:
             app._on_nav_click({"path": path})
 

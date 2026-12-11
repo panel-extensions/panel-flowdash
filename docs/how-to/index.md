@@ -57,14 +57,20 @@ For the [admin path](../paths/admin.md). Background:
   project's `__init__.py`, the admin view and the homepage
 - [Enable the AI Agent](enable-the-agent.md): models, the assistant, Explore,
   rights and the audit log
+- [Connect an OAuth MCP Server](connect-oauth-mcp.md): per-user OAuth 2.1,
+  CIMD hosting and a Kilo Pages example
 - [Manage Permissions](manage-permissions.md): sign-in, groups, sharing and
   who may administer a dashboard
+- [Use Your Identity Provider's Groups](identity-provider-groups.md): mapping
+  Okta and Microsoft Entra ID groups, Entra overage lookups and SAML routes
 - [Let Admins Connect Data Sources](connect-sources.md): the Sources section
   of the admin view
 - [Deploy for Many Users](deploy-for-many-users.md): processes, sticky
   sessions, shared state and load testing
 - [Promote a Project from Dev to Prod](promote-a-project.md): exporting a
   project to one archive and importing it into another environment
+- [Upgrade panel-flowdash](upgrade.md): what each release asks of an
+  upgrade, and how to skip several pre-releases at once
 - [See What Uses a Source, Table or Asset](lineage.md): the Used by
   column, an asset's info button and the confirmations before deleting
 - [Review Feedback on Answers](answer-feedback.md): rating answers in a

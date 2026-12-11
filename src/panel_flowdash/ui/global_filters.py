@@ -53,7 +53,7 @@ from panel_flowdash.global_filters import (
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.selection import Predicate
 from panel_flowdash.ui.chips import chip as role_chip
-from panel_flowdash.ui.controls_bar import _INLINE, compact_inputs
+from panel_flowdash.ui.controls_bar import _INLINE, _full_row_on_phone, compact_inputs
 
 logger = logging.getLogger(__name__)
 
@@ -728,6 +728,8 @@ class FilterBar(Viewer):
                     width=_FILTER_WIDTH + 20,
                     styles={"position": "relative"},
                     css_classes=["fd-filter"],
+                    # On a phone a filter takes the row, as the controls beside it do.
+                    stylesheets=[_full_row_on_phone(0)],
                 )
                 cached = self._widgets[column] = (widget, wrapper)
             widget, wrapper = cached
@@ -782,14 +784,17 @@ class FilterBar(Viewer):
             cls = pmui.DateRangeSlider if dates else pmui.RangeSlider
             # A date slider needs its bounds from the start.
             bounds = {"start": span[0], "end": span[1], "value": span} if dates else {}
-            widget = cls(label=label, width=_FILTER_WIDTH, margin=(10, 10), size="small", **bounds)
+            widget = cls(
+                label=label, sizing_mode="stretch_width", margin=(10, 10), size="small", **bounds
+            )
             widget.param.watch(lambda event: self._on_widget(column, event), "value_throttled")
         else:
             widget = pmui.MultiChoice(
                 label=label,
                 placeholder="All",
                 max_items=MAX_OPTIONS,
-                width=_FILTER_WIDTH,
+                # As wide as its wrapper: a select's width, or the row on a phone.
+                sizing_mode="stretch_width",
                 # Material UI's own margin, as the selects among the controls have.
                 margin=(5, 10),
                 visual_size="small",

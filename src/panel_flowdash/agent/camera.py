@@ -34,16 +34,17 @@ if t.TYPE_CHECKING:
 #: here on the first capture.
 MODERN_SCREENSHOT = "https://esm.sh/modern-screenshot@4.6.0"
 
-#: The camera compiled with modern-screenshot. Its name keeps Panel from
-#: loading it by itself, on a Panel where it is not used.
-BUNDLE = pathlib.Path(__file__).parent / "camera.bundle.js"
+#: The camera compiled with modern-screenshot. Sitting in ``dist/`` keeps Panel
+#: from loading it by itself on a Panel where it is not used, and lets Panel
+#: serve it on the ``panel-flowdash`` extensions endpoint.
+BUNDLE = pathlib.Path(__file__).parents[1] / "dist" / "DashboardCamera.bundle.js"
 
 #: The first Panel on which loading the camera from its bundle leaves the rest
 #: of the page alone. On older ones, a ReactComponent connects the child views
 #: it builds only once all of them are built, and the bundle's import keeps
 #: the main area from hearing the server replace its loading skeleton, so the
 #: dashboard never shows (holoviz/panel#9281).
-BUNDLE_PANEL = Version("1.12.0rc1")
+BUNDLE_PANEL = Version("1.12.0rc0")
 
 #: The longest edge of a picture, in pixels; models scale larger images down anyway.
 MAX_EDGE = 1568

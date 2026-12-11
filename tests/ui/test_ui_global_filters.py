@@ -244,7 +244,9 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     page.get_by_text("Done: Titled the dashboard 'Wind fleet'.").wait_for(timeout=20000)
 
     # The title is an unsaved change, stored with the filter when the user saves.
-    expect(page.get_by_role("banner").get_by_role("button", name="Wind fleet")).to_be_visible()
+    expect(page.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')).to_have_text(
+        "Wind fleet"
+    )
     assert store._load_any(created.asset_id).title == "Untitled"
     page.get_by_role("banner").get_by_role("button", name="Save", exact=True).click()
     wait_until(lambda: store._load_any(created.asset_id).title == "Wind fleet", page)
@@ -260,3 +262,18 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     expect(page.get_by_text("Whole fleet: 2 rows")).to_be_visible()
     expect(page.get_by_text("Regional: 2 rows")).to_be_visible()
     expect(page.locator(".flowdash-tile-filter-hint")).to_contain_text("Not filtered by State")
+
+
+def test_a_phone_gives_a_filter_the_whole_row(page):
+    page.set_viewport_size({"width": 390, "height": 844})
+    serve_component(page, _editor(editable=False))
+    outline = page.locator(".fd-filter-bar .MuiInputBase-root")
+    expect(outline).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    tile = page.locator(".flowdash-tile").filter(visible=True).first
+    expect(tile).to_be_visible()
+
+    wait_until(
+        lambda: abs(outline.bounding_box()["width"] - tile.bounding_box()["width"]) <= 2, page
+    )
+    assert abs(outline.bounding_box()["x"] - tile.bounding_box()["x"]) <= 2
+    assert page.evaluate("document.documentElement.scrollWidth") == 390

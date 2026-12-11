@@ -21,11 +21,12 @@ backend = { name = "pixi-build-python", version = ">=0.4.4" }
 hatchling = "*"
 hatch-vcs = "*"
 # hatch_build.py compiles the component bundles against panel-material-ui with esbuild,
+# pinned to ESBUILD_VERSION in scripts/compile_components.py so the bundles are reproducible,
 # and the camera's with the library on its import map from npm.
-esbuild = "*"
+esbuild = "==0.28.1"
 nodejs = "*"
-panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
-panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
+panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
+panel-material-ui = { version = ">=0.18.0rc7", channel = "pyviz/label/dev" }
 
 [package.run-dependencies]
 python = ">=3.12"
@@ -39,18 +40,19 @@ pyyaml = "*"
 
 [dependencies]
 panel_flowdash = { path = "." }
-# The compile task.
-esbuild = "*"
+# The compile task; the same pin as in [package.host-dependencies].
+esbuild = "==0.28.1"
 nodejs = "*"
 # The rail needs panel-material-ui 0.18's NavigationRail, and Panel 1.11.3a0 is the first to
 # allow 0.18; both are only on the pyviz dev label so far. They have to come from conda, as
 # conda packages depending on Panel (such as holoviews) would otherwise pull a Panel that
 # pins panel-material-ui below 0.18.
 # TODO: Move them to the pyviz channel once Panel 1.11.3 and panel-material-ui 0.18.0 are out.
-panel = { version = ">=1.11.3a0", channel = "pyviz/label/dev" }
+panel = { version = ">=1.12.0rc0", channel = "pyviz/label/dev" }
 # 0.18.0rc3 has Table, which fd's tables subclass; 0.18.0rc5 drops Table messages for actions
-# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on.
-panel-material-ui = { version = ">=0.18.0rc5", channel = "pyviz/label/dev" }
+# and edits a row doesn't offer or has disabled, which fd's admin handlers rely on; 0.18.0rc7
+# adds NestedBreadcrumbs navigation options for fd's top-bar breadcrumb.
+panel-material-ui = { version = ">=0.18.0rc7", channel = "pyviz/label/dev" }
 
 [tasks]
 # Installing the package compiles the bundles; this recompiles the ones whose source changed since.
@@ -94,7 +96,8 @@ test = { cmd = "pytest", depends-on = ["compile"] }
 test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml --cov-report=term-missing", depends-on = ["compile"] }
 
 [feature.agent.pypi-dependencies]
-panel-agents = { version = ">=0.1.3", extras = ["pydantic-ai"] }
+# 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
+panel-agents = { version = ">=0.2.0rc0", extras = ["mcp", "pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }
@@ -160,14 +163,20 @@ cmd = 'pytest tests/ui/test_ui_visual.py --ui --visual --update-visual --browser
 depends-on = ["compile", "_install-ui"]
 description = "Write the main pages' screenshot baselines (run on Linux)"
 
+[feature.test-ui.tasks.docs-thumbnails]
+cmd = 'python scripts/gallery_thumbnails.py'
+depends-on = ["compile", "_install-ui"]
+description = "Take the examples gallery's thumbnails by serving each example"
+
 [feature.docs.dependencies]
 zensical = "*"
 mkdocstrings-python = "*"
 
 [feature.docs.tasks]
 docs-reference = "python scripts/generate_reference.py"
-docs = { cmd = "zensical serve", depends-on = ["docs-reference"] }
-docs-build = { cmd = "zensical build", depends-on = ["docs-reference"] }
+docs-upgrade = "python scripts/generate_upgrade_guide.py"
+docs = { cmd = "zensical serve", depends-on = ["docs-reference", "docs-upgrade"] }
+docs-build = { cmd = "zensical build", depends-on = ["docs-reference", "docs-upgrade"] }
 
 [environments]
 default = ["test", "agent"]

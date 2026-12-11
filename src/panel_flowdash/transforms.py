@@ -116,6 +116,37 @@ class Transform(param.Parameterized):
         return {"op": self.op, **{name: getattr(self, name) for name in self.arguments()}}
 
 
+class As(Transform):
+    """Convert the output to a port type, for an input that does not say which type it takes.
+
+    Only meaningful as the first step of an edge: the dataflow graph turns
+    it into the converters from the output's type, see
+    :func:`~panel_flowdash.port_types.register_converter`. An edge into a
+    typed input converts without it. A dashboard saved when the output had
+    a port of that type, e.g. a SQL node's ``value``, loads with this step
+    on edges into untyped inputs, so they keep receiving that form.
+    """
+
+    op = "as"
+    label = "As"
+
+    type = param.String(default="", doc="The port type the output is converted to.")
+
+    @classmethod
+    def accepts(cls, value) -> bool:
+        # Never offered as a step to add; the graph applies it.
+        return False
+
+    def __call__(self, value):
+        return value
+
+    def apply(self, value):
+        return value
+
+    def summary(self) -> str:
+        return f"as {self.type}"
+
+
 class Column(Transform):
     """Select a single column of a DataFrame."""
 
@@ -399,8 +430,9 @@ def apply_transform(steps: t.Iterable[Transform], value):
 
 
 def summarize_transform(steps: t.Iterable[Transform], max_length: int = 40) -> str | None:
-    """Describe *steps* in a few words, or return None for an empty transform."""
-    text = " › ".join(step.summary() for step in steps)  # noqa: RUF001
+    """Describe *steps* in a few words, or return None for an empty transform or only an ``as`` step."""
+    # The ``as`` step of a former output's form converts, as typed edges do unsaid.
+    text = " › ".join(step.summary() for step in steps if not isinstance(step, As))  # noqa: RUF001
     if not text:
         return None
     return text if len(text) <= max_length else text[: max_length - 1] + "…"

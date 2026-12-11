@@ -17,7 +17,7 @@ from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.ui.chips import chip_sx as role_chip_sx
-from panel_flowdash.ui.compiled import CompiledComponent
+from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.launcher import unique_title
 from panel_flowdash.ui.roles import ROLE_ICONS, ROLES, component_role, is_builtin
 from panel_flowdash.value_text import error_text
@@ -26,7 +26,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
     from panel_flowdash.registry import RegistryEntry
 
-_HERE = pathlib.Path(__file__).parent
 
 DESCRIPTION = "Building blocks for dashboards. Outputs of one connect to inputs of another."
 
@@ -294,7 +293,7 @@ class GalleryBrowser(CompiledComponent):
 
     selected = param.String(default=None, allow_None=True, doc="Component shown in the details.")
 
-    _bundle = _HERE / "GalleryBrowser.bundle.js"
+    _bundle = DIST_PATH / "GalleryBrowser.bundle.js"
 
     _esm = "gallery_browser.jsx"
 

@@ -49,6 +49,7 @@ EXTENSION_POINTS: dict[str, tuple[str, ...]] = {
     "Components and pages": (
         "panel_flowdash.registry.register",
         "panel_flowdash.port_types.register_port_type",
+        "panel_flowdash.port_types.register_converter",
     ),
     "Node actions": (
         "panel_flowdash.node_actions.register_node_action",
@@ -92,6 +93,8 @@ EXTENSION_POINTS: dict[str, tuple[str, ...]] = {
         "panel_flowdash.sidebar.SidebarItem",
         "panel_flowdash.sidebar.SidebarAction",
         "panel_flowdash.sidebar.SidebarContext",
+        "panel_flowdash.sidebar.BreadcrumbSegment",
+        "panel_flowdash.sidebar.BreadcrumbItem",
     ),
 }
 

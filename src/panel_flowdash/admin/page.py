@@ -38,14 +38,11 @@ logger = logging.getLogger(__name__)
 
 ADMIN_ROUTE = "/admin"
 
-# Below this width the section list gives way to a select above the section.
+# Below this width the section list gives way to the breadcrumb's menu of sections.
 NARROW_WIDTH = BREAKPOINTS["lg"]
 
 _HIDE_WHEN_NARROW = (
     f"@media (max-width: {NARROW_WIDTH - 0.05}px) {{ :host {{ display: none !important; }} }}"
-)
-_HIDE_WHEN_WIDE = (
-    f"@media (min-width: {NARROW_WIDTH}px) {{ :host {{ display: none !important; }} }}"
 )
 
 # On a phone the section gets narrower margins.
@@ -191,20 +188,13 @@ class AdminPage(Viewer):
         self._wizard_button.on_click(lambda _event: self.select(SETUP_SECTION))
         self._discard_button.on_click(lambda _event: self.discard())
         self._save_button.on_click(lambda _event: self.save())
-        self._narrow_select = pmui.Select(
-            options={s.label: s.name for s in self._sections.values()},
-            label="Section",
-            width=240,
-            margin=(0, 0, 16, 0),
-            stylesheets=[_HIDE_WHEN_WIDE],
-        )
-        self._narrow_select.param.watch(self._on_narrow_select, "value")
         header = pn.Row(
             pn.Column(
                 self._title,
                 self._description,
                 margin=0,
                 sizing_mode="stretch_width",
+                min_width=0,
                 styles={"min-width": "0", "flex": "1 1 240px"},
             ),
             pn.Row(
@@ -213,18 +203,27 @@ class AdminPage(Viewer):
                 self._discard_button,
                 self._save_button,
                 margin=0,
-                styles={"align-items": "flex-start", "gap": "8px", "margin-left": "auto"},
+                min_width=0,
+                styles={
+                    "align-items": "flex-start",
+                    "gap": "8px",
+                    "margin-left": "auto",
+                    "flex-wrap": "wrap",
+                    "justify-content": "flex-end",
+                    "max-width": "100%",
+                },
             ),
             sizing_mode="stretch_width",
+            min_width=0,
             margin=(0, 0, 8, 0),
             styles={"align-items": "flex-start", "gap": "8px", "flex-wrap": "wrap"},
         )
-        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._body = pn.Column(sizing_mode="stretch_width", min_width=0, margin=0)
         self._content = pn.Column(
-            self._narrow_select,
             header,
             self._body,
             sizing_mode="stretch_width",
+            min_width=0,
             margin=0,
             styles=self._content_styles("reading"),
             stylesheets=[_CONTENT_CSS],
@@ -236,6 +235,7 @@ class AdminPage(Viewer):
             self._nav,
             self._content,
             sizing_mode="stretch_both",
+            min_width=0,
             margin=0,
             styles={"min-height": "100%", "min-width": "0", "align-items": "stretch"},
             css_classes=["flowdash-admin"],
@@ -262,12 +262,24 @@ class AdminPage(Viewer):
             return f"Signed in as {identity.user} · {', '.join(groups)}"
         return f"Signed in as {identity.user}"
 
-    def _build_nav(self):
+    def _groups(self) -> dict[str, list[ProjectSection]]:
+        """Return the sections listed, by group in the nav's order."""
         groups: dict[str, list[ProjectSection]] = {}
         for section in self._sections.values():
             groups.setdefault(section.group or "Extensions", []).append(section)
         order = {"App": 0, "Extensions": 2}
-        groups = dict(sorted(groups.items(), key=lambda item: (order.get(item[0], 1), item[0])))
+        return dict(sorted(groups.items(), key=lambda item: (order.get(item[0], 1), item[0])))
+
+    def nav_entries(self) -> list[tuple[str, str, str, str]]:
+        """Return ``(group, name, label, icon)`` for each section, in the nav's order."""
+        return [
+            (group, s.name, s.label, s.icon or "settings")
+            for group, members in self._groups().items()
+            for s in members
+        ]
+
+    def _build_nav(self):
+        groups = self._groups()
         items: list = [
             pmui.Typography("Admin", variant="h6", margin=m(t=6, x=6), sx={"fontWeight": 400}),
             pmui.Typography(
@@ -341,10 +353,6 @@ class AdminPage(Viewer):
         if name and name != self.section:
             self.select(name)
 
-    def _on_narrow_select(self, event):
-        if event.new and event.new != self.section:
-            self.select(event.new)
-
     def select(self, name: str):
         """Show section *name*, through the app's routing when it has one."""
         if self._on_select is not None:
@@ -408,8 +416,6 @@ class AdminPage(Viewer):
                 active = None if index is None else (index,)
                 if menu.active != active:
                     menu.active = active
-            if self._narrow_select.value != name:
-                self._narrow_select.value = name
             self._sync_actions()
 
     @staticmethod

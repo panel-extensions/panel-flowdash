@@ -9,16 +9,13 @@ as children, so typing into one keeps its text while the rows change.
 
 from __future__ import annotations
 
-import pathlib
 import typing as t
 from collections.abc import Callable
 
 import param
 from panel.custom import Children
 
-from .compiled import CompiledComponent
-
-_HERE = pathlib.Path(__file__).parent
+from .compiled import DIST_PATH, CompiledComponent
 
 #: Styles the one-line value summaries of :func:`panel_flowdash.ui.inspector.summarize_input_html`.
 INPUT_DATA_CSS = """
@@ -115,7 +112,7 @@ class InputRows(CompiledComponent):
 
     top = param.Integer(default=16, doc="The room above the heading in px.")
 
-    _bundle = _HERE / "InputRows.bundle.js"
+    _bundle = DIST_PATH / "InputRows.bundle.js"
 
     _esm = "input_rows.jsx"
 
@@ -166,7 +163,7 @@ class IssueList(CompiledComponent):
 
     more = param.Integer(default=0, doc="How many issues are left out.")
 
-    _bundle = _HERE / "IssueList.bundle.js"
+    _bundle = DIST_PATH / "IssueList.bundle.js"
 
     _esm = "issue_list.jsx"
 

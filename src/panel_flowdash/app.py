@@ -125,6 +125,7 @@ from panel_flowdash.ui.dashboard_bar import (
     COMPACT_BREAKPOINT,
     EDIT_COMPACT_BREAKPOINT,
     HIDE_BELOW_VIEW_MENU,
+    HIDE_ON_PHONE,
     ICON_ONLY_WHEN_COMPACT,
     LABEL_LINE_HEIGHT,
     PASSIVE_TOOLTIP_CSS,
@@ -156,6 +157,7 @@ from panel_flowdash.ui.shell import (
     HEADER_SX,
     RAIL_PREFERENCE,
     RAIL_TOGGLE,
+    TRAIL_HEADER_SX,
     AppShell,
     Crumb,
 )
@@ -181,7 +183,6 @@ from panel_flowdash.ui.text import (
 )
 from panel_flowdash.ui.tile import tile_code_loader
 from panel_flowdash.ui.tokens import BAR_CONTAINER, TOKEN_CSS, m
-from panel_flowdash.ui.vega_resize import VegaResize
 from panel_flowdash.util import notify, page_dialog, panel_call, panel_viewer, watch_models
 from panel_flowdash.value_text import error_text, redact_secrets
 from panel_flowdash.widgets import BUILTIN_COMPONENTS
@@ -393,7 +394,9 @@ class FlowDashApp(Viewer):
         a proxy, i.e. has forwarding headers, is never local. List the proxy
         here to have the address it forwards checked instead; it must set
         or append ``X-Forwarded-For``, e.g. nginx's
-        ``$proxy_add_x_forwarded_for``.""",
+        ``$proxy_add_x_forwarded_for``. When ``AuthConfig.group_header`` is
+        configured, only requests from these proxy addresses have that header
+        read for group membership.""",
     )
 
     agent = param.Parameter(
@@ -738,6 +741,14 @@ class FlowDashApp(Viewer):
         secret references inside ``flowdash.yaml``'s ``mcp:`` section. When
         None, reads ``FLOWDASH_MCP_SECRET_ENV_VARS`` (comma-separated) or
         defaults to ``["FLOWDASH_MCP_*"]``.""",
+    )
+
+    oauth_manager = param.Parameter(
+        default=None,
+        doc="""
+        Optional :class:`panel_flowdash.oauth.OAuthTokenManager` used for OAuth 2.1
+        HTTP MCP servers. When None, FlowDash builds one backed by the configured
+        database or ``<project_dir>/.flowdash/oauth.db``.""",
     )
 
     agent_sensitive_components = param.List(
@@ -1157,7 +1168,14 @@ class FlowDashApp(Viewer):
 
         self._session_state = self._session_state_class()
         self._apply_project_permissions()
-        self._identity = resolve_identity(self.auth_config)
+        # Pass trusted_proxies only when group_header is set so callers/tests
+        # stubbing resolve_identity(config) with a single argument stay compatible.
+        if self.auth_config is not None and self.auth_config.group_header:
+            self._identity = resolve_identity(
+                self.auth_config, trusted_proxies=self.trusted_proxies
+            )
+        else:
+            self._identity = resolve_identity(self.auth_config)
         # Without sign-in every visitor is the server's account, and with one shared
         # password any name is accepted, so admin rights then need a browser on the
         # server's machine.
@@ -1200,7 +1218,8 @@ class FlowDashApp(Viewer):
             margin=m(2, 1),
             description="Share",
             visible=False,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT],
+            # On a phone the overflow menu offers it, so the title keeps its room.
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self._share_button.on_click(lambda _event: self._share_current_dashboard())
         self._build_comments()
@@ -1220,6 +1239,7 @@ class FlowDashApp(Viewer):
         bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
         bar.on_open_source = self._open_report_source
+        self._share_button.param.watch(self._sync_share_entry, "visible")
         self._editor.show_in_editor = self._show_in_editor
         self._editor.explore_feed.page_actions = {
             "rename": self._rename_open_chat,
@@ -1265,6 +1285,9 @@ class FlowDashApp(Viewer):
         self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # The asset id last refused, missing or not shared, which the breadcrumb names.
+        self._refused_asset: str | None = None
+        self._header_trail = False
         # Home with `home="explore"`, one per session, and the question a chat
         # started from it asks once open: (chat id, question, model id).
         self._home_page: HomePage | None = None
@@ -1324,8 +1347,6 @@ class FlowDashApp(Viewer):
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
         )
         self._page_dialogs.append(self._leave_page_guard)
-        # TODO: remove once the Panel floor includes holoviz/panel#9283
-        self._page_dialogs.append(VegaResize(width=0, height=0, margin=0))
         if self._agent_session is not None:
             self._page_dialogs.append(self._agent_session.camera)
         page_kwargs = {
@@ -2144,6 +2165,24 @@ class FlowDashApp(Viewer):
 
         return list(configured_servers(self._settings_project(), self).values())
 
+    def _oauth_manager(self):
+        """Return the process-shared :class:`OAuthTokenManager` for this app, or None."""
+        if self.oauth_manager is not None:
+            return self.oauth_manager
+        from panel_flowdash.database import database_config, oauth_store
+        from panel_flowdash.oauth import OAuthError, oauth_manager_for
+
+        project = self._settings_project()
+        db_cfg = database_config(self.database_url, project)
+        directory = project.directory if project.path else self.project_dir
+        try:
+            if db_cfg is not None:
+                return oauth_manager_for(None, store=oauth_store(db_cfg))
+            return oauth_manager_for(directory) if directory is not None else None
+        except (ImportError, OAuthError) as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
+
     def _agent_tools(self) -> list:
         """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
         from panel_flowdash.agent.extensions import AgentTools, library_agent_tools
@@ -2425,7 +2464,16 @@ class FlowDashApp(Viewer):
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
         inert = _NAVIGATING_SX if self._pending_navigation else {}
-        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+        base = self._page_sx
+        if self._header_trail:
+            base = _merged(base, TRAIL_HEADER_SX)
+        return {**base, **header_sx[self._dashboard_header], **inert}
+
+    def _set_header_trail(self, trail: bool):
+        """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
+        if self._header_trail != trail:
+            self._header_trail = trail
+            self._sync_page_sx()
 
     def _sync_page_sx(self):
         if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
@@ -3463,6 +3511,7 @@ class FlowDashApp(Viewer):
         if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
+            self._refused_asset = None
             # View mode with the viewer's rights on *model*, as `_show_dashboard` then shows
             # it, so the dashboard bar shows the actions it keeps once loaded.
             _can_admin, can_edit = self._dashboard_rights(model)
@@ -3510,6 +3559,9 @@ class FlowDashApp(Viewer):
             edit = False
         if dashboard is None:
             self._leave_dashboard()
+            self._refused_asset = asset_id
+            if self._shell is not None:
+                self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
                 self._dialog,
@@ -3519,6 +3571,7 @@ class FlowDashApp(Viewer):
                 self._share_dialog,
             ]
             return None
+        self._refused_asset = None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
@@ -4250,6 +4303,11 @@ class FlowDashApp(Viewer):
         finally:
             self._preset_loading -= component_ids
         self._editor._palette_panel.refresh()
+
+    def _sync_share_entry(self, event):
+        """Let a phone's overflow menu share the dashboard while the Share button shows."""
+        bar = self._editor._dashboard_bar
+        bar.on_share = self._share_current_dashboard if event.new else None
 
     @pn.io.hold()
     def _show_edit_mode(self):
@@ -5079,6 +5137,8 @@ class FlowDashApp(Viewer):
             groups |= set(self.auth_config.admin_groups)
             for member_groups in self.auth_config.user_groups.values():
                 groups |= set(member_groups)
+            for mapped_groups in self.auth_config.group_map.values():
+                groups |= set(mapped_groups)
         return sorted(groups)
 
     def _known_users(self) -> list[str]:
@@ -5641,3 +5701,49 @@ class FlowDashApp(Viewer):
             if v.metadata.page:
                 routes[f"/{app_id}"] = factory
         return routes
+
+    @classmethod
+    def oauth_patterns(
+        cls,
+        project_dir: str | pathlib.Path,
+        *,
+        project_file: str | pathlib.Path | None = None,
+        database_url: str | None = None,
+        mcp_servers: t.Mapping[str, t.Any] | None = None,
+        auth_config: AuthConfig | t.Callable[[], AuthConfig] | None = None,
+        trusted_proxies: t.Iterable[str] = (),
+        url_prefix: str = "",
+        client_name: str = "FlowDash",
+        oauth_manager: t.Any = None,
+    ) -> list[tuple]:
+        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes."""
+        from panel_flowdash.admin.sections import project_admins
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        resolved_dir = pathlib.Path(project_dir).resolve()
+        resolved_file = (
+            pathlib.Path(project_file).resolve()
+            if project_file is not None
+            else resolved_dir / PROJECT_FILE
+        )
+        default_auth = AuthConfig() if auth_config is None else auth_config
+        get_auth = default_auth if callable(default_auth) else (lambda: default_auth)
+
+        def get_admins():
+            if not resolved_file.is_file():
+                return []
+            return project_admins(_unloaded_project(resolved_file, {}))
+
+        ctx = build_project_oauth_context(
+            project_dir=resolved_dir,
+            project_file=resolved_file,
+            database_url=database_url,
+            mcp_servers=mcp_servers,
+            get_auth_config=get_auth,
+            get_project_admins=get_admins,
+            trusted_proxies=trusted_proxies,
+            url_prefix=url_prefix,
+            client_name=client_name,
+            oauth_manager=oauth_manager,
+        )
+        return oauth_extra_patterns(ctx)

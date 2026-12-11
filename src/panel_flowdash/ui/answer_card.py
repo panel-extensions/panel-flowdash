@@ -17,7 +17,6 @@ from __future__ import annotations
 import datetime as dt
 import html
 import math
-import pathlib
 import re
 import typing as t
 
@@ -29,7 +28,7 @@ from panel.viewable import Viewable, Viewer
 
 from panel_flowdash.ui.add_to_menu import AddTarget, AddToMenu
 from panel_flowdash.ui.chips import chip_sx
-from panel_flowdash.ui.compiled import CompiledComponent
+from panel_flowdash.ui.compiled import DIST_PATH, CompiledComponent
 from panel_flowdash.ui.settled_scroll import SettledScroll
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.ui.tokens import TINT, m
@@ -72,7 +71,6 @@ _UNITS = {
     "kg": "kg",
 }
 
-_HERE = pathlib.Path(__file__).parent
 
 _CARD_CSS = """
 :host { container-type: inline-size; }
@@ -526,7 +524,7 @@ class AnswerCard(CompiledComponent):
 
     slot = param.String(default="", doc="The hover slot's text, or empty for none.")
 
-    _bundle = _HERE / "AnswerCard.bundle.js"
+    _bundle = DIST_PATH / "AnswerCard.bundle.js"
 
     _esm = "answer_card.jsx"
 

@@ -8,6 +8,7 @@ import importlib.util
 import logging
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import panel as pn
@@ -28,7 +29,7 @@ from panel_flowdash.asset_store import (
     AssetStoreError,
     BaseAssetStore,
 )
-from panel_flowdash.auth import AuthConfig, make_authorize_callback
+from panel_flowdash.auth import AuthConfig, make_authorize_callback, wrap_auth_provider
 from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
@@ -290,6 +291,8 @@ class Serve(_PanelServe):
     _admin_link_prefix: str | None = None
     _ssl = False
     _schedule_params: dict | None = None
+    _oauth_patterns: list | None = None
+    _current_auth_config: Callable[[], AuthConfig] | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."
@@ -481,7 +484,16 @@ class Serve(_PanelServe):
         auth_config = AuthConfig.from_module(init_mod)
         # The admin view shows the fields the project's __init__.py sets as locked.
         sources["auth_config"] = "__init__.py"
-        for name in ("default_allow", "admin_groups", "user_groups"):
+        for name in (
+            "default_allow",
+            "admin_groups",
+            "user_groups",
+            "group_claims",
+            "group_map",
+            "unmapped_groups",
+            "entra_graph",
+            "group_header",
+        ):
             if hasattr(init_mod, name):
                 sources[f"auth_config.{name}"] = "__init__.py"
         current_auth_config = _project_auth_config(
@@ -490,6 +502,7 @@ class Serve(_PanelServe):
             project_file,
             project_dir,
         )
+        self._current_auth_config = current_auth_config
 
         try:
             project = (
@@ -510,7 +523,11 @@ class Serve(_PanelServe):
         # Refused pages redirect to the app's own access-denied view.
         url_prefix = "/" + args.prefix.strip("/") if getattr(args, "prefix", None) else ""
         pn.config.authorize_callback = make_authorize_callback(
-            registry, current_auth_config, denied_route=ACCESS_DENIED_ROUTE, url_prefix=url_prefix
+            registry,
+            current_auth_config,
+            denied_route=ACCESS_DENIED_ROUTE,
+            url_prefix=url_prefix,
+            trusted_proxies=options.get("trusted_proxies", ()),
         )
 
         # Pages whose permissions are not literals in the source are imported now
@@ -563,6 +580,21 @@ class Serve(_PanelServe):
         if project_dir.is_dir():
             self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        self._oauth_patterns = oauth_extra_patterns(
+            build_project_oauth_context(
+                project_dir=project_dir,
+                project_file=project_file,
+                database_url=options.get("database_url"),
+                mcp_servers=options.get("mcp_servers"),
+                get_auth_config=current_auth_config,
+                get_project_admins=lambda: _project_admins(project_file, project_dir),
+                trusted_proxies=options.get("trusted_proxies") or (),
+                url_prefix=url_prefix,
+                client_name=title or "FlowDash",
+            )
+        )
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
         if options.get("admin_link", True) and (
@@ -595,6 +627,10 @@ class Serve(_PanelServe):
 
     def customize_kwargs(self, args, server_kwargs):
         kwargs = super().customize_kwargs(args, server_kwargs)
+        if self._current_auth_config is not None and kwargs.get("auth_provider") is not None:
+            kwargs["auth_provider"] = wrap_auth_provider(
+                kwargs["auth_provider"], self._current_auth_config
+            )
         # Resolved by Bokeh from --ssl-certfile or BOKEH_SSL_CERTFILE.
         self._ssl = bool(kwargs.get("ssl_certfile"))
         # A dashboard opened from home requests some stylesheets relative to its
@@ -604,6 +640,8 @@ class Serve(_PanelServe):
         kwargs["extra_patterns"].append(
             (r"/.+/static/extensions/(.*)", MultiRootStaticHandler, dict(root=extension_dirs))
         )
+        if self._oauth_patterns:
+            kwargs["extra_patterns"].extend(self._oauth_patterns)
         # Only requests no route matches reach the default handler, so unlike a
         # catch-all route it cannot shadow static files or login endpoints.
         kwargs.setdefault("default_handler_class", _NotFoundHandler)

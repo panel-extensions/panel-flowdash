@@ -2,10 +2,8 @@
 
 import asyncio
 import base64
-import hashlib
 import io
 import os
-import pathlib
 import types
 
 import pytest
@@ -40,7 +38,9 @@ from panel_flowdash.agent.camera import (
 )
 from panel_flowdash.agent.tools import FlowDashDeps, _is_picture, dashboard_toolset, render_picture
 from panel_flowdash.asset_store import REPORT_KIND, AssetItem
+from panel_flowdash.ui.compiled import DIST_PATH
 
+from ._components import compiler
 from .test_agent_ops import _editor
 
 
@@ -443,11 +443,12 @@ def test_a_picture_that_is_not_a_png_is_not_cut():
 
 
 def test_the_camera_bundle_was_compiled_from_the_current_source():
-    source = pathlib.Path(DashboardCamera._module_path) / DashboardCamera._esm
     first = BUNDLE.read_text(encoding="utf-8").partition("\n")[0]
-    digest = hashlib.sha256(source.read_bytes().replace(b"\r\n", b"\n")).hexdigest()[:16]
 
-    assert first == f"// source {digest}", "Recompile with `python scripts/compile_components.py`"
+    assert BUNDLE == DIST_PATH / "DashboardCamera.bundle.js"
+    assert first == compiler.header("DashboardCamera"), (
+        "Recompile with `python scripts/compile_components.py`"
+    )
 
 
 def test_the_camera_bundle_holds_the_library_rather_than_loading_it():
@@ -455,6 +456,14 @@ def test_the_camera_bundle_holds_the_library_rather_than_loading_it():
 
     assert "domToPng" in bundle
     assert "esm.sh" not in bundle and "https://" not in bundle
+
+
+def test_a_served_camera_loads_its_bundle_from_the_extensions_endpoint():
+    if not bundled():
+        pytest.skip(f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
+
+    esm = DashboardCamera._render_esm(True, server=True)
+    assert esm.removeprefix("./") == "static/extensions/panel-flowdash/DashboardCamera.bundle.js"
 
 
 @pytest.mark.parametrize(

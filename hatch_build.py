@@ -21,6 +21,12 @@ def load_compiler():
     return module
 
 
+def skip_compile() -> bool:
+    """Whether ``PANEL_FLOWDASH_SKIP_COMPILE`` asks to package the bundles as they are."""
+    value = os.environ.get("PANEL_FLOWDASH_SKIP_COMPILE", "")
+    return value.strip().lower() not in ("", "0", "false", "no")
+
+
 class BuildHook(BuildHookInterface):
     """Compiles the bundles whose source changed before hatch collects the files."""
 
@@ -29,11 +35,17 @@ class BuildHook(BuildHookInterface):
     def initialize(self, version: str, build_data: dict[str, t.Any]) -> None:
         if self.target_name not in ("wheel", "sdist"):
             return
-        if os.environ.get("PANEL_FLOWDASH_SKIP_COMPILE"):
-            # For rebuilds from an sdist, which ships the bundles, in an
-            # environment without esbuild, such as a conda recipe.
-            return
         compiler = load_compiler()
-        if compiler.stale():
+        # Skipping is for rebuilds from an sdist, which ships the bundles, in an
+        # environment without esbuild, such as a conda recipe.
+        if not skip_compile() and compiler.stale():
             self.app.display_info("[panel-flowdash] Compiling component bundles")
             compiler.main()
+        # hatch packages an artifact pattern that matches nothing without complaint,
+        # which would make a package whose components never render.
+        if missing := compiler.missing():
+            raise RuntimeError(
+                f"panel-flowdash's component bundles are missing ({', '.join(missing)}). "
+                "PANEL_FLOWDASH_SKIP_COMPILE only works for a build from an sdist, which ships "
+                "them; otherwise build with esbuild and npm on the PATH and without it."
+            )

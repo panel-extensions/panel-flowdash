@@ -86,6 +86,11 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
     "save_dashboard": "Save the dashboard",
     "delete_dashboard": lambda a: f"Delete {a['title']}",
     "share_dashboard": "Change who can see the dashboard",
+    "new_dashboard": lambda a: (
+        f"Start a blank dashboard {title}"
+        if (title := str(a.get("title") or "").strip())
+        else "Start a blank dashboard"
+    ),
     "list_templates": "Look up dashboard templates",
     "new_dashboard_from_template": lambda a: (
         "Start a dashboard from the "

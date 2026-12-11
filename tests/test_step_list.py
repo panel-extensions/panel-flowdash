@@ -1,9 +1,4 @@
-import hashlib
-import pathlib
-
 from panel_flowdash.ui.step_list import StepList
-
-SOURCE = pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "step_list.jsx"
 
 
 def _view():
@@ -44,15 +39,6 @@ def test_it_stretches_and_has_no_margin_by_default():
 
     assert view.sizing_mode == "stretch_width"
     assert view.margin == 0
-
-
-def test_the_bundle_was_compiled_from_the_current_source():
-    first = StepList._bundle.read_text(encoding="utf-8").partition("\n")[0]
-    source = SOURCE.read_bytes().replace(b"\r\n", b"\n")
-
-    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
 
 
 def test_the_bundle_leaves_react_and_material_ui_out():

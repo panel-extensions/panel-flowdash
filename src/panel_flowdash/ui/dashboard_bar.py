@@ -53,7 +53,7 @@ EDIT_COMPACT_BREAKPOINT = BREAKPOINTS["xl"]
 # has room for the title, the health chip or save state, Save, the toolbar
 # extras and the overflow menu, so the other actions move into that menu.
 PHONE_BREAKPOINT = BREAKPOINTS["sm"]
-_HIDE_ON_PHONE = (
+HIDE_ON_PHONE = (
     f"@media (max-width: {PHONE_BREAKPOINT - 0.05}px) {{ :host {{ display: none !important; }} }}"
 )
 
@@ -406,6 +406,15 @@ class DashboardBar(Viewer):
         only when it returns True. When unset, every dashboard may.""",
     )
 
+    on_share = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user asks to share the dashboard
+        from a phone's overflow menu, which offers it in edit mode while this
+        is set. A host sets it while it shows a Share button, which it hides
+        on phones with `HIDE_ON_PHONE`.""",
+    )
+
     report_source = param.Callable(
         default=None,
         doc="""
@@ -457,6 +466,8 @@ class DashboardBar(Viewer):
         editor = self.editor
         self._saved_at: str | None = None
         self._source_title: str | None = None
+        # An Edit click the server got while the asset on screen was still loading, see `_edit`.
+        self._edit_when_ready = False
 
         self.title = pmui.Typography(
             variant="subtitle1",
@@ -482,6 +493,8 @@ class DashboardBar(Viewer):
             description="About this dashboard",
             css_classes=["fd-description"],
             sx={"color": "text.secondary"},
+            # On a phone the overflow menu opens the popup, so the title keeps its room.
+            stylesheets=[HIDE_ON_PHONE],
         )
         self.info_button.on_click(self._on_info_click)
         self._about = pmui.Typography(
@@ -536,7 +549,7 @@ class DashboardBar(Viewer):
             margin=(0, 0, 0, 4),
             description="Refresh now",
             sx={"borderTopRightRadius": 0, "borderBottomRightRadius": 0},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self.refresh_button.on_click(lambda _event: editor.trigger_refresh())
         self.refresh_period = pmui.MenuButton(
@@ -553,7 +566,7 @@ class DashboardBar(Viewer):
                 "whiteSpace": "nowrap",
                 "color": "text.secondary",
             },
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE],
         )
         self.refresh_period.on_click(self._on_period_chosen)
         # The browser handles the click, as full screen needs the user's gesture.
@@ -572,7 +585,7 @@ class DashboardBar(Viewer):
             editor,
             margin=(0, 4),
             sx=_TOGGLE_SX,
-            stylesheets=[ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self.output_toggle = self.output_switch.toggle
         self.ask_button = pmui.Toggle(
@@ -584,7 +597,7 @@ class DashboardBar(Viewer):
             description="Ask about this dashboard",
             css_classes=["fd-ask-toggle"],
             sx=_ASK_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self.ask_button.param.watch(self._on_ask_toggled, "value")
         self.edit_button = pmui.Button(
@@ -595,7 +608,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             description="Edit",
             css_classes=["fd-edit-button"],
-            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
         )
         self.edit_button.on_click(lambda _event: self._edit())
 
@@ -605,7 +618,7 @@ class DashboardBar(Viewer):
             size="small",
             margin=(0, 12, 0, 4),
             sx=_TOGGLE_SX,
-            stylesheets=[_ICON_ONLY_WHEN_NARROW, _HIDE_ON_PHONE],
+            stylesheets=[_ICON_ONLY_WHEN_NARROW, HIDE_ON_PHONE],
         )
         self.mode_tabs.param.watch(self._on_tab, "value")
         editor.param.watch(self._sync_switchers, ["surface", "mode", "read_only", "ask"])
@@ -621,7 +634,7 @@ class DashboardBar(Viewer):
             color="primary",
             description="Settings",
             sx=_ICON_BUTTON_SX,
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _HIDE_ON_PHONE, _SETTINGS_IN_MENU],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE, _SETTINGS_IN_MENU],
         )
         # Discard and Save are quiet icons and Done a text action, so the edit actions stay compact.
         self.discard_button = pmui.Button(
@@ -633,7 +646,7 @@ class DashboardBar(Viewer):
             margin=(0, 2),
             description="Discard",
             sx={"color": "text.secondary"},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Discard"), _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _icon_only("Discard"), HIDE_ON_PHONE],
         )
         self.discard_button.on_click(lambda _event: self._confirm_discard())
         self.save_button = pmui.Button(
@@ -653,7 +666,7 @@ class DashboardBar(Viewer):
             margin=(0, 4, 0, 2),
             description="Done",
             sx={"fontWeight": 600},
-            stylesheets=[PASSIVE_TOOLTIP_CSS, _DONE_ICON_ONLY, _HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, _DONE_ICON_ONLY, HIDE_ON_PHONE],
         )
         self.done_button.on_click(lambda _event: self.request_mode("view"))
 
@@ -675,7 +688,7 @@ class DashboardBar(Viewer):
             height=24,
             margin=(0, 8),
             align="center",
-            stylesheets=[_HIDE_ON_PHONE],
+            stylesheets=[HIDE_ON_PHONE],
         )
         # The menu cannot start a browser download itself, so a hidden button
         # receives the file and saves it as soon as its data arrives.
@@ -763,7 +776,7 @@ class DashboardBar(Viewer):
                 (self.done_button, None),
             ]
         }
-        self.param.watch(lambda *_events: self.sync(), ["layout", "placement"])
+        self.param.watch(lambda *_events: self.sync(), ["layout", "placement", "on_share"])
         # In a host header the lead and actions hide with the bar, e.g. in full screen.
         self.param.watch(lambda _event: self._sync_lead(), "visible")
         editor.param.watch(self._on_dashboard_changed, "dashboard")
@@ -805,13 +818,17 @@ class DashboardBar(Viewer):
             items.append(self.save_state)
         if full and self._about.object:
             items.append(self.description)
-        if (self._about.object and not full) or self._offers_lineage():
+        if self._offers_info():
             items.append(self.info)
         if self.health.tiles:
             items.append(self.health_popover.__panel__())
         if full and self.refresh_label.object:
             items.append(self.refresh_label)
         return items
+
+    def _offers_info(self) -> bool:
+        """Whether view mode offers the info popup, behind its button or a phone's menu entry."""
+        return (bool(self._about.object) and self.layout != "full") or self._offers_lineage()
 
     def _offers_lineage(self) -> bool:
         return self.lineage is not None and self.editor.shown_asset is not None
@@ -828,6 +845,8 @@ class DashboardBar(Viewer):
         if self.info_popup.open:
             self.info_popup.open = False
             return
+        # On a phone its button is hidden, so it opens under the top bar.
+        self.info_popup.anchor_position = _PHONE_INFO_AT if self._phone_query.phone else None
         markup = ""
         dashboard = self.editor.shown_asset
         if self._offers_lineage():
@@ -916,6 +935,8 @@ class DashboardBar(Viewer):
                 items.append(_PHONE_CLOSE_ASSISTANT if shown else _PHONE_ASSISTANT)
             if not editor.read_only:
                 items.append(_SETTINGS)
+            if self.on_share is not None:
+                items.append(_PHONE_SHARE)
             if editor.dirty:
                 items.append(_PHONE_DISCARD)
             return [*items, _PHONE_DONE]
@@ -924,10 +945,12 @@ class DashboardBar(Viewer):
             {"label": label, "icon": icon, "action": f"mode:{mode}"}
             for mode, label, icon in _PHONE_MODES
             if mode != current
-            and not (mode == "edit" and editor.read_only)
+            # The menu has no disabled entries, so Edit leaves it while the desktop button is disabled.
+            and not (mode == "edit" and (editor.read_only or editor.loading_view))
             and not (mode == "view" and editor.shows_report)
         ]
-        return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN]
+        about = [_PHONE_ABOUT] if self._offers_info() else []
+        return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN, *about]
 
     def _comments_items(self) -> list[dict]:
         """Return the Comments entry when the host offers comments on the open asset."""
@@ -977,6 +1000,10 @@ class DashboardBar(Viewer):
             self._show_assistant(value == "open")
         elif action == "refresh":
             self.editor.trigger_refresh()
+        elif action == "share" and self.on_share is not None:
+            self.on_share()
+        elif action == "about":
+            param.parameterized.async_executor(self.toggle_info)
         elif action == "fullscreen":
             self.editor.fullscreen = True
         elif action == "comments":
@@ -1062,17 +1089,43 @@ class DashboardBar(Viewer):
         ]
         if list(self._actions) != actions:
             self._actions[:] = actions
-        items = self._overflow_items()
-        self.overflow.param.update(
-            items=items,
-            stylesheets=[_DANGER_LAST_ITEM] if items and items[-1] is _CLEAR else [],
-        )
+        self._sync_overflow()
+        self.edit_button.disabled = editor.loading_view
         self.save_button.disabled = editor.read_only or not (
             editor.dirty or editor._has_unsent_edits()
         )
         self.discard_button.disabled = not editor.dirty
         self.settings_button.disabled = editor.read_only
         self._sync_switchers()
+
+    def sync_loading(self):
+        """Keep Edit disabled while the asset on screen is still loading or rendering its first view.
+
+        Once it is ready, an Edit click deferred by `_edit` enters edit mode.
+        """
+        loading = self.editor.loading_view
+        if self.edit_button.disabled != loading:
+            self.edit_button.disabled = loading
+            self._sync_overflow()
+        if self._edit_when_ready and not loading:
+            self._edit_when_ready = False
+            # On the next tick, as the load that just finished may still be on the stack.
+            doc = pn.state.curdoc
+            if doc is not None and doc.session_context is not None:
+                doc.add_next_tick_callback(self._edit)
+            else:
+                self._edit()
+
+    def cancel_edit_when_ready(self):
+        """Forget an Edit click deferred by `_edit`, as the asset it was meant for is not shown after all."""
+        self._edit_when_ready = False
+
+    def _sync_overflow(self):
+        items = self._overflow_items()
+        self.overflow.param.update(
+            items=items,
+            stylesheets=[_DANGER_LAST_ITEM] if items and items[-1] is _CLEAR else [],
+        )
 
     def _sync_switchers(self, *_events):
         """Show the open output in the switch, the open tab in the tabs and whether Ask is open."""
@@ -1165,6 +1218,8 @@ class DashboardBar(Viewer):
             return
         self._update_view_meta()
         self._sync_lead()
+        # A phone's menu offers the info popup while there is a description.
+        self._sync_overflow()
 
     def stamp_refresh(self):
         """Record that the dashboard was refreshed now."""
@@ -1217,6 +1272,11 @@ class DashboardBar(Viewer):
     def _edit(self):
         """Edit the output on screen: the report's blocks, or the dashboard."""
         editor = self.editor
+        if editor.loading_view:
+            # The browser sent the click before it got Edit disabled, so it
+            # takes effect once the asset is ready, see `sync_loading`.
+            self._edit_when_ready = True
+            return
         if editor.surface == "explore":
             editor.surface = "workspace"
         self.output_switch.edit()
@@ -1384,6 +1444,11 @@ _PHONE_TABS = [
 ]
 _PHONE_REFRESH = {"label": "Refresh now", "icon": "refresh", "action": "refresh"}
 _PHONE_FULLSCREEN = {"label": "Full screen", "icon": "fullscreen", "action": "fullscreen"}
+_PHONE_SHARE = {"label": "Share", "icon": "share", "action": "share"}
+_PHONE_ABOUT = {"label": "About this dashboard", "icon": "info_outline", "action": "about"}
+# Where the info popup opens on a phone, (top, left) in px: under the top bar,
+# at the page's gutter. 64 is the app bar's height, so change it with the header.
+_PHONE_INFO_AT = (64, 16)
 _COMMENTS = {"label": "Comments", "icon": "chat_bubble_outline", "action": "comments"}
 _PHONE_ASSISTANT = {"label": "Assistant", "icon": "smart_toy", "action": "assistant:open"}
 _PHONE_CLOSE_ASSISTANT = {

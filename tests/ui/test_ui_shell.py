@@ -49,6 +49,11 @@ def _path(page):
     return urlparse(page.url).path
 
 
+def _current_crumb(scope):
+    """The breadcrumb's current page label."""
+    return scope.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')
+
+
 def _store_with(*titles):
     store = MemoryAssetStore()
     user = resolve_identity().user
@@ -127,8 +132,10 @@ def test_breadcrumb_switches_dashboards(page):
 
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
     # Checked on the server: slow runners can take long to repaint the header.
-    wait_until(lambda: apps[0]._shell.dashboard_switcher.label == "Depot", page, timeout=20000)
-    # The switcher names Depot while it loads, so it is loaded a while later.
+    wait_until(
+        lambda: apps[0]._shell.breadcrumb.segments[-1]["label"] == "Depot", page, timeout=20000
+    )
+    # The breadcrumb names Depot while it loads, so it is loaded a while later.
     wait_until(lambda: apps[0]._current_dashboard.asset_id == depot, page, timeout=20000)
 
 
@@ -142,7 +149,8 @@ def test_rail_navigates_and_marks_the_route(page):
 
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     # The rail item and the breadcrumb's current page.
-    expect(page.get_by_role("button", name="Components", exact=True)).to_have_count(2)
+    expect(page.get_by_role("button", name="Components", exact=True)).to_have_count(1)
+    expect(_current_crumb(page)).to_have_text("Components")
     page.get_by_text("Building blocks for dashboards").wait_for()
     page.get_by_role("button", name="Home", exact=True).last.click()
     wait_until(lambda: _path(page) == "/", page, timeout=10000)
@@ -221,7 +229,7 @@ def test_the_rail_collapses_from_its_button_and_stays_collapsed(page, monkeypatc
     show = header.get_by_role("button", name="Show navigation")
     expect(show).to_have_attribute("aria-expanded", "false")
     # The breadcrumb and the search stay in the top bar.
-    expect(header.get_by_role("button", name="Components", exact=True)).to_be_visible()
+    expect(_current_crumb(header)).to_have_text("Components")
     expect(header.get_by_role("button", name="Search", exact=True)).to_be_visible()
     wait_until(
         lambda: (
@@ -445,7 +453,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     page.get_by_role("menuitem", name="Weekly Summary").click()
     wait_until(lambda: _path(page) == "/reports/weekly", page, timeout=10000)
     page.get_by_text("Weekly Summary body").wait_for()
-    expect(header.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    expect(header.get_by_role("link", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
     # The active rail destination is marked and gets the tinted pill behind its icon.
     expect(reports_button).to_have_attribute("aria-current", "page")
@@ -465,7 +473,7 @@ def test_custom_sidebar_section_in_rail_and_narrow_drawer(page):
     )
     page.locator("#loader").wait_for(state="hidden", timeout=30000)
     page.get_by_text("Weekly Summary body").wait_for(timeout=15000)
-    expect(header.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    expect(header.get_by_role("link", name="Reports", exact=True)).to_be_visible()
     expect(header.get_by_role("button", name="Weekly Summary", exact=True)).to_be_visible()
 
     # An item added outside this session appears when the rail menu opens.

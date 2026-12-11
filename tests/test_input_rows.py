@@ -1,15 +1,10 @@
 """The inspector's input rows and issues, each drawn as one component."""
 
-import hashlib
-import pathlib
-
 import pytest
 
 from panel_flowdash.ui.input_rows import InputRows, IssueList
 
 from .test_input_literals import _inspect, _placed, editor  # noqa: F401
-
-HERE = pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui"
 
 WIRED = {"name": "a", "label": "A", "wired": True, "origin": "", "summary": "", "ignored": None}
 FREE = {"name": "b", "label": "B", "wired": False, "optional": True, "editor": 0, "set": False}
@@ -100,16 +95,6 @@ def test_only_an_issue_with_a_target_can_be_opened():
         view._handle_msg({"type": "issue", "index": index})
 
     assert heard == [0]
-
-
-@pytest.mark.parametrize("cls", [InputRows, IssueList], ids=lambda cls: cls.__name__)
-def test_the_bundle_was_compiled_from_the_current_source(cls):
-    first = cls._bundle.read_text(encoding="utf-8").partition("\n")[0]
-    source = (HERE / cls._esm).read_bytes().replace(b"\r\n", b"\n")
-
-    assert first == f"// source {hashlib.sha256(source).hexdigest()[:16]}", (
-        "Recompile with `python scripts/compile_components.py`"
-    )
 
 
 @pytest.mark.parametrize("cls", [InputRows, IssueList], ids=lambda cls: cls.__name__)

@@ -11,6 +11,7 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
+from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.registry import build_registry
 
 from .util import serve_component, stable_box, tile_sizes_match
@@ -119,9 +120,9 @@ def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example
     assert bar["y"] <= select["y"]
     assert select["y"] + select["height"] <= bar["y"] + bar["height"]
     assert bar["y"] + bar["height"] <= tile["y"]
-    # The top bar and one row of small inputs leave the tiles close to the top.
+    # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
     tiles = page.locator(".flowdash-tile").filter(visible=True)
-    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= 130
+    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= 130 + TILE_GUTTER
 
 
 def _bar_button(page, label):
@@ -198,6 +199,17 @@ def _tile_by_id(page, editor, instance_id):
     return page.locator(".muuri-grid-item").filter(has=page.locator(f".{key}"))
 
 
+def _edit_layout(page, editor):
+    # Edit stays disabled while the dashboard loads and renders its first view,
+    # so clicking it waits for the first render and enters edit mode right away.
+    page.get_by_role("button", name="Edit", exact=True).click(timeout=EXAMPLE_LOAD_TIMEOUT)
+    wait_until(lambda: editor.editable, page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(
+        lambda: editor.mode == "dashboard" and editor._tile_grid.editable, page, timeout=8000
+    )
+
+
 def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(
     page, serve_example, monkeypatch
 ):
@@ -212,12 +224,7 @@ def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(
     page.set_viewport_size({"width": 1600, "height": 1000})
     serve_example("wind-overview")
     editor = apps[0]._editor
-    page.get_by_role("button", name="Edit", exact=True).click(timeout=EXAMPLE_LOAD_TIMEOUT)
-    wait_until(lambda: editor.editable, page, timeout=8000)
-    page.get_by_role("button", name="Layout").click()
-    wait_until(
-        lambda: editor.mode == "dashboard" and editor._tile_grid.editable, page, timeout=8000
-    )
+    _edit_layout(page, editor)
     expect(page.locator(".muuri-grid-item").filter(visible=True).first).to_be_visible(
         timeout=EXAMPLE_LOAD_TIMEOUT
     )
@@ -305,12 +312,7 @@ def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(
     page.set_viewport_size({"width": 1600, "height": 1000})
     serve_example("wind-data-quality")
     editor = apps[0]._editor
-    page.get_by_role("button", name="Edit", exact=True).click(timeout=EXAMPLE_LOAD_TIMEOUT)
-    wait_until(lambda: editor.editable, page, timeout=8000)
-    page.get_by_role("button", name="Layout").click()
-    wait_until(
-        lambda: editor.mode == "dashboard" and editor._tile_grid.editable, page, timeout=8000
-    )
+    _edit_layout(page, editor)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=EXAMPLE_LOAD_TIMEOUT)
     page.wait_for_timeout(1000)
     assert not _tiles_overlap(page)
