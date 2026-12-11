@@ -876,7 +876,12 @@ async def add_node(
     ops = ctx.deps.ops
     name = await ops.add_node_async(component, config, name=name)
     checked = ops.last_check
-    message = await _settle(ops, _checked(f"Added node '{name}'.", name, checked), name)
+    message = _checked(f"Added node '{name}'.", name, checked)
+    if getattr(ops, "last_report_block", False):
+        if not message.endswith((".", "!", "?")):
+            message += "."
+        message += " The report shows it in a new last block; move it with edit_report."
+    message = await _settle(ops, message, name)
     return _artifact(ops, message)
 
 
@@ -1786,7 +1791,19 @@ LAYOUT_TOOLS = (
 )
 
 
-_PREPARE = {save_dashboard: _describe_save, view_dashboard: _offer_view}
+async def _offer_tiles(
+    ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
+) -> ToolDefinition | None:
+    """Offer the tools that lay out tiles only where there are tiles: a standalone report has none."""
+    return None if ctx.deps.ops.editor.is_report else tool_def
+
+
+_PREPARE = {
+    save_dashboard: _describe_save,
+    view_dashboard: _offer_view,
+    place_tile: _offer_tiles,
+    arrange_tiles: _offer_tiles,
+}
 
 #: Former names of tools, still accepted by `dashboard_toolset`.
 _RENAMED = {"arrange_layout": "arrange_tiles"}

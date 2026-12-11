@@ -417,6 +417,9 @@ class DashboardOps:
     #: Whether the edit tools publish the dashboard as a version after each edit.
     versioned: bool = True
 
+    #: Whether the latest add_node appended a standalone report block for the new node.
+    last_report_block: bool = False
+
     #: Called with a node's component id and instance for the
     #: :class:`~panel_flowdash.report.PlaceholderHint` of a component that
     #: declares none itself, see ``FlowDashApp.agent_placeholder_hint``.
@@ -432,6 +435,8 @@ class DashboardOps:
         # What the config check found on the latest add_node, set_config,
         # connect or disconnect, warnings included.
         self.last_check: CheckResult = CheckResult()
+        # Whether the latest add_node appended a block to a standalone report.
+        self.last_report_block: bool = False
         # The tile sizes place_tile set in the current request, by instance id,
         # which arrange_tiles keeps.
         self.sized_tiles: dict[str, dict[str, float]] = {}
@@ -1674,7 +1679,7 @@ class DashboardOps:
         _refuse_config(f"'{spec.title}' was not placed", problems)
         name = self._place_node(spec, config, position, name)
         self.last_check = problems
-        return name
+        return self._show_in_report(name)
 
     async def add_node_async(
         self,
@@ -1698,6 +1703,27 @@ class DashboardOps:
         self._require_edit()
         name = self._place_node(spec, config, position, name)
         self.last_check = problems
+        return self._show_in_report(name)
+
+    def _show_in_report(self, name: str) -> str:
+        """Append a block showing node *name* to a standalone report, as adding one in the app does.
+
+        A report has no tile grid, so without a block nothing the agent adds
+        to it is seen. Only what a dashboard shows as a tile gets one: data
+        sources and transforms, whose tiles start hidden, stay on the
+        Dataflow canvas.
+        """
+        from panel_flowdash.ui import tile_layout
+
+        self.last_report_block = False
+        editor = self.editor
+        if editor.is_report:
+            instance_id = self._instance(name)
+            on_grid = any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
+            if on_grid and not editor._plumbing([instance_id]):
+                self.last_report_block = editor.show_in_report(
+                    instance_id, label=f"Added {name} to the report"
+                )
         return name
 
     def _check_still_open(self, dashboard_id: str | None):
