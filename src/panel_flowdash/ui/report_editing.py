@@ -92,10 +92,18 @@ class BlockDrag(JSComponent):
         + """
 
     export function render({ model }) {
+      const orderOf = (el) => {
+        const value = parseInt(getComputedStyle(el).order, 10)
+        return Number.isNaN(value) ? 0 : value
+      }
       const blocks = () => {
         const list = find(document, `.${model.list_class}`)
         const root = list?.shadowRoot
-        return root ? [...root.children].filter((el) => el.classList.contains(model.block_class)) : []
+        return root
+          ? [...root.children]
+              .filter((el) => el.classList.contains(model.block_class))
+              .sort((a, b) => orderOf(a) - orderOf(b))
+          : []
       }
       const handleOf = (event) => event.composedPath().find(
         (el) => el.classList?.contains(model.handle_class)
@@ -297,10 +305,18 @@ class BlockResize(JSComponent):
         _FIND_JS
         + """
     export function render({ model }) {
+      const orderOf = (el) => {
+        const value = parseInt(getComputedStyle(el).order, 10)
+        return Number.isNaN(value) ? 0 : value
+      }
       const blocks = () => {
         const list = find(document, `.${model.list_class}`)
         const root = list?.shadowRoot
-        return root ? [...root.children].filter((el) => el.classList.contains(model.block_class)) : []
+        return root
+          ? [...root.children]
+              .filter((el) => el.classList.contains(model.block_class))
+              .sort((a, b) => orderOf(a) - orderOf(b))
+          : []
       }
       const has = (cls) => (el) => el.classList?.contains(cls)
       // The block a handle belongs to, its index and the part of it that takes the height,

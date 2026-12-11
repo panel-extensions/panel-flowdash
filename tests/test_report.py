@@ -895,6 +895,64 @@ class TestAuthoringView:
         turn_id = _blocks(author)[0]["turn"]
         assert next(t for t in author.turns if t.id == turn_id).status == "pending"
 
+    def test_reordering_keeps_edit_blocks_stable_and_reuses_group_and_turn_sections(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-1", "Show extra"):
+            author.add_component("R/chart", {"label": "Turn chart"}, instance_id="turn_chart")
+        author.end_agent_turns("run-1")
+        turn_id = author.turns[-1].id
+        author.set_report(
+            {
+                "title": "Q3 review",
+                "blocks": [
+                    {"heading": "Summary"},
+                    {"node": "solo"},
+                    {"group": "regional"},
+                    {"turn": turn_id},
+                ],
+            }
+        )
+        view = author.report_view
+        view.sync()
+
+        objects_before = list(view._edit_blocks.objects)
+        group_item = next(item for item in view._edit_items if item.kind == "group")
+        turn_item = next(item for item in view._edit_items if item.kind == "turn")
+        node_item = next(item for item in view._edit_items if item.kind == "node")
+        group_section_before = group_item.body.objects[0]
+        turn_section_before = turn_item.body.objects[0]
+        node_wrapper_before = node_item.body.objects[0]
+
+        # Reordering must not mutate _edit_blocks.objects (so Panel's ColumnView never
+        # detaches and re-inserts DOM nodes), and must reuse group/turn/node sections.
+        view._move(0, 2)
+        assert list(view._edit_blocks.objects) == objects_before
+        assert group_item.body.objects[0] is group_section_before
+        assert turn_item.body.objects[0] is turn_section_before
+        assert node_item.body.objects[0] is node_wrapper_before
+
+        # Visual order is driven by CSS flex order matching the report's block order.
+        visual_blocks = sorted(
+            (item.layout for item in view._edit_items),
+            key=lambda obj: int(obj.styles["order"]),
+        )
+        assert visual_blocks == [item.layout for item in view._edit_items]
+
+        # Opening and closing the insert bar keeps surviving blocks in their existing order.
+        block_layouts = [item.layout for item in view._edit_items]
+        before_block_order = [o for o in view._edit_blocks.objects if o in block_layouts]
+        view._open_insert(1)
+        assert [o for o in view._edit_blocks.objects if o in block_layouts] == before_block_order
+        view._close_insert()
+        assert [o for o in view._edit_blocks.objects if o in block_layouts] == before_block_order
+
+        # Removing the group and turn prunes their cached sections.
+        author.set_report({"title": "Q3 review", "blocks": [{"node": "solo"}]})
+        view.sync()
+        assert view._group_sections == {}
+        assert view._turn_sections == {}
+
 
 class TestBlockResize:
     def test_messages_are_checked_and_clamped(self):
