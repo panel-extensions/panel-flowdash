@@ -21,7 +21,7 @@ from panel_flowdash import (
 from panel_flowdash.ai import UsageLedger
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, COMPONENTS_ROUTE, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import CHAT_KIND, AssetStore, MemoryAssetStore
-from panel_flowdash.auth import Identity
+from panel_flowdash.auth import AuthConfig, Identity, Permission
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.sidebar import RESERVED_SECTION_IDS
 from panel_flowdash.ui.dashboard_bar import _PHONE_INFO_AT
@@ -933,7 +933,6 @@ class TestSidebarSections:
                 title="Plant", url=f"{ASSET_ROUTE_PREFIX}{plant.asset_id}", icon="dashboard"
             ),
         ]
-        assert [i["label"] for i in app._shell._dashboard_items()] == ["Depot", "Plant"]
 
     async def test_registering_second_section_orders_and_lists_items_per_user(self, tmp_path):
         _create_project(tmp_path)
@@ -1621,6 +1620,127 @@ class TestBreadcrumbTrail:
             True,
         )
 
+    async def test_replacement_dashboards_section_controls_the_dashboard_menu(self, app):
+        first = _open(app, "First")
+        second = _open(app, "Second")
+        _open(app, "Hidden")
+        first.updated_at = datetime.now(UTC)
+        second.updated_at = datetime.now(UTC) - timedelta(days=2)
+        app.add_section(
+            SidebarSection(
+                id="dashboards",
+                label="Certified",
+                icon="verified",
+                order=0,
+                items=lambda _ctx: [
+                    SidebarItem(
+                        title="Curated Second",
+                        url=f"{ASSET_ROUTE_PREFIX}{second.asset_id}",
+                        subtitle="Approved",
+                        icon="verified",
+                    ),
+                    SidebarItem(
+                        title="Curated First",
+                        url=f"{ASSET_ROUTE_PREFIX}{first.asset_id}",
+                    ),
+                    SidebarItem(title="External docs", url="https://example.com/docs"),
+                ],
+            )
+        )
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{first.asset_id}"
+        app._load_dashboard_sync(first.asset_id)
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
+        menu = app._shell.breadcrumb.segments[-1]["menu"]
+        assert menu["title"] == "Certified"
+        assert [(i["label"], i["current"], i["meta"], i["icon"]) for i in menu["items"]] == [
+            ("Curated Second", False, "Approved", "verified"),
+            ("Curated First", True, None, None),
+        ]
+        app._show_edit_mode()
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{first.asset_id}")
+        edit_items = app._shell.breadcrumb.segments[-1]["menu"]["items"]
+        assert [i["meta"] for i in edit_items] == ["Approved", "Editing"]
+
+    async def test_asset_menus_hide_other_users_private_dashboards_and_chats(self, tmp_path):
+        _create_project(tmp_path)
+        sys.path.insert(0, str(tmp_path))
+        previous = pn.state._location
+        pn.state._location = FakeLocation()
+        try:
+            store = AssetStore(tmp_path / "access.db")
+            alice_private = store.create_asset("alice", "Alice Private")
+            alice_shared = store.create_asset("alice", "Alice Shared")
+            store.set_permission(alice_shared.asset_id, Permission(allow_users=frozenset({"bob"})))
+            alice_chat = store.create_asset("alice", "Alice Chat", kind=CHAT_KIND)
+            bob_dash = store.create_asset("bob", "Bob Dash")
+            bob_chat = store.create_asset("bob", "Bob Chat", kind=CHAT_KIND)
+
+            bob_id = Identity(user="bob", oauth_user="bob")
+            app = FlowDashApp(
+                project_dir=tmp_path,
+                store=store,
+                chats=True,
+                auth_config=AuthConfig(default_allow=False),
+            )
+            app._identity = bob_id
+
+            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}"
+            app._load_dashboard_sync(bob_dash.asset_id)
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_dash.asset_id}")
+            dash_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
+            assert dash_labels == {"Bob Dash", "Alice Shared"}
+            assert alice_private.title not in dash_labels
+            assert alice_chat.title not in dash_labels
+            assert bob_chat.title not in dash_labels
+
+            pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}"
+            app._load_dashboard_sync(bob_chat.asset_id)
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{bob_chat.asset_id}")
+            chat_labels = {i["label"] for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]}
+            assert chat_labels == {"Bob Chat"}
+            assert alice_chat.title not in chat_labels
+        finally:
+            pn.state._location = previous
+            sys.path.remove(str(tmp_path))
+
+    async def test_breadcrumb_hrefs_include_server_prefix_and_root_path(self, app, monkeypatch):
+        model = _open(app, "Plant")
+        doc = Document()
+        monkeypatch.setattr(pn.state.param._base_url, "readonly", False)
+        monkeypatch.setattr(pn.state.param._base_url, "constant", False)
+        with set_curdoc(doc):
+            monkeypatch.setattr(pn.state, "_base_url", "/proxy")
+            monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+            app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
+            assert app._shell.breadcrumb.root["href"] == "/proxy/dash/"
+            browse, current = app._shell.breadcrumb.segments
+            assert browse["href"] == "/proxy/dash/"
+            assert current["href"] == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            assert (
+                current["menu"]["items"][0]["href"]
+                == f"/proxy/dash{ASSET_ROUTE_PREFIX}{model.asset_id}"
+            )
+
+            monkeypatch.setattr(pn.state, "_base_url", "/")
+            monkeypatch.setitem(pn.state._base_urls, doc, "/dash/")
+            app._shell.sync(COMPONENTS_ROUTE)
+            assert app._shell.breadcrumb.root["href"] == "/dash/"
+            assert app._shell.breadcrumb.segments[0]["href"] == f"/dash{COMPONENTS_ROUTE}"
+
+    async def test_refused_asset_clears_when_opened_later(self, app):
+        app.auth_config = AuthConfig(default_allow=False)
+        model = app.store.create_asset("alice", "Secret")
+        app._identity = Identity(user="bob", oauth_user="bob")
+        pn.state.location.pathname = f"{ASSET_ROUTE_PREFIX}{model.asset_id}"
+        app._load_dashboard_sync(model.asset_id)
+        assert app._refused_asset == model.asset_id
+        assert app._shell.crumbs() == [Crumb("Browse", "/"), Crumb("No access")]
+
+        app.store.set_permission(model.asset_id, Permission(allow_users=frozenset({"bob"})))
+        app._load_dashboard_sync(model.asset_id)
+        assert app._refused_asset is None
+        assert app._shell.crumbs() == [Crumb("Browse", "/"), Crumb("Secret")]
+
 
 class TestBreadcrumbSpec:
     def test_a_hook_needs_a_route(self):
@@ -1638,6 +1758,12 @@ class TestBreadcrumbSpec:
             BreadcrumbSegment(" ")
         with pytest.raises(ValueError, match="url"):
             BreadcrumbItem("A", "")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "https://example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbItem("A", "//example.com")
+        with pytest.raises(ValueError, match="external URL"):
+            BreadcrumbSegment("A", "http://example.com")
         with pytest.raises(TypeError, match="BreadcrumbItem"):
             BreadcrumbSegment("A", items=["B"])
         assert BreadcrumbSegment("A", items=[BreadcrumbItem("B", "/b")]).items == (

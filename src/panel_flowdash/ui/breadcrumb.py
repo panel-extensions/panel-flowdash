@@ -2,7 +2,7 @@
 
 The shell computes the trail, each segment with its link and its siblings,
 and the component lays it out in the browser: the truncation ladder when the
-bar runs out of room, the back-arrow ``parent / current`` form form on narrow screens and
+bar runs out of room, the back-arrow ``parent / current`` form on narrow screens and
 in edit mode, the menus with their search and keyboard handling, and the
 bottom sheet a phone opens instead of a menu. Python hears only where the
 person asked to go.

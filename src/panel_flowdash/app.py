@@ -1279,6 +1279,7 @@ class FlowDashApp(Viewer):
         self._chat_opened = False
         # The asset id last refused, missing or not shared, which the breadcrumb names.
         self._refused_asset: str | None = None
+        self._header_trail = False
         # Home with `home="explore"`, one per session, and the question a chat
         # started from it asks once open: (chat id, question, model id).
         self._home_page: HomePage | None = None
@@ -2438,13 +2439,13 @@ class FlowDashApp(Viewer):
         }
         inert = _NAVIGATING_SX if self._pending_navigation else {}
         base = self._page_sx
-        if getattr(self, "_header_trail", False):
+        if self._header_trail:
             base = _merged(base, TRAIL_HEADER_SX)
         return {**base, **header_sx[self._dashboard_header], **inert}
 
     def _set_header_trail(self, trail: bool):
         """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
-        if getattr(self, "_header_trail", False) != trail:
+        if self._header_trail != trail:
             self._header_trail = trail
             self._sync_page_sx()
 
@@ -3484,6 +3485,7 @@ class FlowDashApp(Viewer):
         if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
+            self._refused_asset = None
             # View mode with the viewer's rights on *model*, as `_show_dashboard` then shows
             # it, so the dashboard bar shows the actions it keeps once loaded.
             _can_admin, can_edit = self._dashboard_rights(model)
@@ -3543,6 +3545,7 @@ class FlowDashApp(Viewer):
                 self._share_dialog,
             ]
             return None
+        self._refused_asset = None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)

@@ -11,7 +11,6 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
-from panel.io.proxy import normalize_root_path
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
@@ -25,6 +24,7 @@ from panel_flowdash.sidebar import (
 )
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
+from panel_flowdash.ui.compiled import prefixed
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
     REPORTS_ROUTE,
@@ -174,6 +174,7 @@ HEADER_SX = {
     # can truncate, while the brand keeps its width.
     "& .header .MuiToolbar-root > .MuiBox-root": {"minWidth": 0},
     "& .header .MuiToolbar-root > .MuiBox-root:has(.title)": {"flexShrink": 0},
+    "& .header .MuiToolbar-root.fd-breadcrumb-hide-title .title": {"display": "none"},
     f"@media (max-width: {NARROW_BREAKPOINT - 0.05}px)": {"& .header .title": {"display": "none"}},
 }
 
@@ -291,7 +292,9 @@ class AppShell:
         )
         self._viewport = ViewportObserver()
         app._editor._dashboard_bar.param.watch(lambda _event: self._render_breadcrumb(), "layout")
-        app._editor.param.watch(lambda _event: self._render_breadcrumb(), "editable")
+        app._editor.param.watch(
+            lambda _event: self._render_breadcrumb(), ["editable", "fullscreen"]
+        )
         self._header = [
             self.breadcrumb,
             self.dashboard_lead,
@@ -606,12 +609,6 @@ class AppShell:
         entries = self._app._accessible_page_entries().values()
         return sorted(entries, key=lambda e: (e.section, e.name))
 
-    def _dashboard_items(self) -> list[dict]:
-        section = self._section_by_id("dashboards")
-        if section is None:
-            return []
-        return [self._item_dict(item) for item in self._fetch_section_items(section)]
-
     def _page_items(self) -> list[dict]:
         items: list = []
         section = None
@@ -822,12 +819,12 @@ class AppShell:
         if path.startswith(app_module.ASSET_ROUTE_PREFIX):
             if self._on_chat():
                 return [
-                    self._section_link("Chats", f"/{CHATS_ROUTE}", "forum"),
+                    Segment("Chats", f"/{CHATS_ROUTE}", "forum"),
                     self._asset_segment(),
                 ]
             if self._on_report():
                 return [
-                    self._section_link("Reports", f"/{REPORTS_ROUTE}", REPORT_ICON),
+                    Segment("Reports", f"/{REPORTS_ROUTE}", REPORT_ICON),
                     self._asset_segment(),
                 ]
             return [self._browse_link(), self._asset_segment()]
@@ -855,14 +852,7 @@ class AppShell:
 
     def _href(self, path: str) -> str:
         """Return *path* as a link the browser can open in a new tab, under the server's prefix."""
-        if _is_external_url(path):
-            return path
-        state = pn.state
-        base = (state.base_url or "/").rstrip("/")
-        root = normalize_root_path(state._base_url) if state.curdoc is not None else ""
-        if root and base != root and not base.startswith(f"{root}/"):
-            base = f"{root}{base}"
-        return f"{base}{path if path.startswith('/') else '/' + path}"
+        return path if _is_external_url(path) else prefixed(path)
 
     def _root(self) -> dict:
         return {"label": self._app.title, "path": "/", "href": self._href("/"), "icon": "home"}
@@ -890,10 +880,6 @@ class AppShell:
     def _is_current(self, url: str) -> bool:
         return _match_url([(url, True)], self._path, self._search) is not None
 
-    @staticmethod
-    def _section_link(label: str, path: str, icon: str) -> Segment:
-        return Segment(label, path, icon)
-
     def _browse_link(self) -> Segment:
         return Segment("Browse", self._app._launcher_path(), "space_dashboard")
 
@@ -912,14 +898,42 @@ class AppShell:
         if not loaded and asset_id and app._refused_asset == asset_id:
             return Segment("No access")
         kind = current.kind if loaded else None
+        editing = loaded and app._editor.editable
+        path = (
+            f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}"
+            if self._path.startswith(app_module.ASSET_ROUTE_PREFIX)
+            else "/"
+        )
         if kind == CHAT_KIND:
             title, icon, assets = "Chats", "forum", own_chats(app)
         elif kind == REPORT_KIND:
             title, icon, assets = "Reports", REPORT_ICON, accessible_reports(app)
         else:
+            section = self._section_by_id("dashboards")
+            if section is not None and section is not app._dashboards_section:
+                asset_path = f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}" if asset_id else ""
+                items = []
+                for item in self._fetch_section_items(section):
+                    if _is_external_url(item.url):
+                        continue
+                    item_path, _ = _split_route(item.url)
+                    is_current = bool(
+                        (asset_path and item_path == asset_path) or self._is_current(item.url)
+                    )
+                    items.append(
+                        self._menu_item(
+                            item.title,
+                            item.url,
+                            current=is_current,
+                            icon=item.icon,
+                            meta="Editing" if is_current and editing else item.subtitle,
+                        )
+                    )
+                return Segment(
+                    self._dashboard_title(), path, "dashboard", items or None, section.label
+                )
             title, icon = "Dashboards", "dashboard"
             assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
-        editing = loaded and app._editor.editable
         # Timestamps, as a custom store may return naive times.
         ordered = sorted(
             assets,
@@ -939,11 +953,6 @@ class AppShell:
                     meta=meta,
                 )
             )
-        path = (
-            f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}"
-            if self._path.startswith(app_module.ASSET_ROUTE_PREFIX)
-            else "/"
-        )
         return Segment(self._dashboard_title(), path, icon, items, title)
 
     def _admin_segments(self) -> list[Segment]:
@@ -1035,6 +1044,7 @@ class AppShell:
                     group=item.group,
                 )
                 for item in seg.items
+                if not _is_external_url(item.url)
             ]
             segments.append(
                 Segment(seg.label, seg.url, seg.icon, items or None, seg.menu_title or seg.label)
@@ -1081,7 +1091,9 @@ class AppShell:
     def _render_breadcrumb(self):
         segments = self.segments()
         self._app._sync_document_title(_crumbs(segments))
-        editing = self._showing_dashboard() and self._app._editor.editable
+        showing = self._showing_dashboard()
+        editing = showing and self._app._editor.editable
+        fullscreen = showing and self._app._editor.fullscreen
         trail = [self._segment_dict(seg) for seg in segments]
         root = self._root()
         with pn.io.hold():
@@ -1091,6 +1103,8 @@ class AppShell:
                 self.breadcrumb.segments = trail
             if self.breadcrumb.compact != editing:
                 self.breadcrumb.compact = editing
+            if self.breadcrumb.visible != (not fullscreen):
+                self.breadcrumb.visible = not fullscreen
             self._app._set_header_trail(bool(segments))
         self._render_dashboard_slots()
 
