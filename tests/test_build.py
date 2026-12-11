@@ -97,7 +97,7 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
     compiler.bundle_path("Tile").unlink()
     compiler.bundle_path("DashboardCamera").unlink()
     source = compiler.source_path("AssetBrowser")
-    source.write_text(source.read_text() + "\n// changed\n")
+    source.write_text(source.read_text(encoding="utf-8") + "\n// changed\n", encoding="utf-8")
 
     assert compiler.stale() == ["AssetBrowser", "Tile", "DashboardCamera"]
 
