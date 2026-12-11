@@ -16,7 +16,9 @@ import asyncio
 import base64
 import binascii
 import io
+import logging
 import math
+import os
 import pathlib
 import typing as t
 import uuid
@@ -28,6 +30,8 @@ from panel.custom import JSComponent
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
+
+logger = logging.getLogger(__name__)
 
 #: The library that draws the picture. Building the package compiles this
 #: version into :data:`BUNDLE`; without the bundle the browser loads it from
@@ -112,12 +116,27 @@ class DashboardCamera(JSComponent):
 
     _importmap: t.ClassVar[dict] = {"imports": {"modern-screenshot": MODERN_SCREENSHOT}}
 
+    _warned_missing: t.ClassVar[bool] = False
+
     def __init__(self, **params):
         params.setdefault("height", 0)
         params.setdefault("width", 0)
         params.setdefault("margin", 0)
         params.setdefault("styles", {"display": "none"})
         super().__init__(**params)
+        bundle = self._bundle
+        if (
+            isinstance(bundle, os.PathLike)
+            and not os.path.isfile(bundle)
+            and not DashboardCamera._warned_missing
+        ):
+            DashboardCamera._warned_missing = True
+            logger.warning(
+                "DashboardCamera's compiled bundle is missing (%s). "
+                "Run `pixi run compile` or `python scripts/compile_components.py` "
+                "in the checkout, or reinstall the package.",
+                os.fspath(bundle),
+            )
         self._waiting: dict[str, asyncio.Future] = {}
         #: The last picture taken and what it shows, from which later parts of a tall view are cut.
         self.last: tuple[t.Hashable, Snapshot] | None = None

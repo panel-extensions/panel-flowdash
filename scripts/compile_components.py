@@ -12,9 +12,10 @@ this for every wheel, sdist and editable install, and only recompiles the
 bundles whose source changed. It renders each MaterialUIComponent from a
 stand-in class rather than the real one, and loads the camera's module on
 its own, so a build needs panel-material-ui, esbuild and npm but none of
-fd's other dependencies. Needs ``esbuild`` (or ``npx``, which runs the
-pinned ``ESBUILD_VERSION``) and ``npm`` on the PATH and a panel-material-ui
-whose MaterialUIComponent has ``_esm_externals``.
+fd's other dependencies. Needs ``esbuild`` and ``npm`` on the PATH
+(MaterialUIComponents alone can fall back to ``npx``, which runs the pinned
+``ESBUILD_VERSION``; ``DashboardCamera`` needs ``esbuild`` directly) and a
+panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
     python scripts/compile_components.py          # the bundles whose source changed
     python scripts/compile_components.py --force  # every bundle
@@ -169,23 +170,24 @@ def compile_js_component(name: str) -> pathlib.Path:
             f"Compiling {name} needs npm on the PATH. "
             "Install nodejs, or build from an sdist, which ships the bundles."
         )
+    with tempfile.TemporaryDirectory() as tmp:
+        built = pathlib.Path(tmp) / f"{name}.bundle.js"
+        try:
+            ret = compile_components([load_class(name)], outfile=built, minify=True)
+        finally:
+            if sys.platform != "win32":
+                # npm can leave the stdout it shares non-blocking, and a later write then fails.
+                import fcntl
+
+                with contextlib.suppress(OSError, ValueError):
+                    flags = fcntl.fcntl(sys.stdout, fcntl.F_GETFL)
+                    fcntl.fcntl(sys.stdout, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+        if ret != 0 or not built.is_file():
+            raise RuntimeError(f"Could not compile {name}")
+        bundle = built.read_text(encoding="utf-8")
     out = bundle_path(name)
     out.parent.mkdir(parents=True, exist_ok=True)
-    ret = compile_components([load_class(name)], outfile=out, minify=True)
-    if sys.platform != "win32":
-        # npm can leave the stdout it shares non-blocking, and a later write then fails.
-        import fcntl
-
-        with contextlib.suppress(OSError, ValueError):
-            flags = fcntl.fcntl(sys.stdout, fcntl.F_GETFL)
-            fcntl.fcntl(sys.stdout, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
-    if ret != 0:
-        raise RuntimeError(f"Could not compile {name}")
-    out.write_text(
-        f"{header(name)}\n{out.read_text(encoding='utf-8')}",
-        encoding="utf-8",
-        newline="\n",
-    )
+    out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8", newline="\n")
     return out
 
 

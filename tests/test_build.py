@@ -1,5 +1,6 @@
 """The build hook compiles the component bundles the same way the components render."""
 
+import builtins
 import pathlib
 import sys
 from types import SimpleNamespace
@@ -57,8 +58,17 @@ def test_the_camera_is_compiled_from_its_module():
     assert compiler.PACKAGE / compiler.JS_COMPONENTS[cls.__name__] == pathlib.Path(camera.__file__)
 
 
-def test_the_camera_module_loads_on_its_own():
-    cls = compiler.load_class("DashboardCamera")
+def test_the_camera_module_loads_on_its_own(monkeypatch):
+    real_import = builtins.__import__
+
+    def no_fd(name, globals=None, locals=None, fromlist=(), level=0):
+        if name == "panel_flowdash" or name.startswith("panel_flowdash."):
+            raise ModuleNotFoundError(f"No module named {name!r}", name=name)
+        return real_import(name, globals, locals, fromlist, level)
+
+    with monkeypatch.context() as mp:
+        mp.setattr(builtins, "__import__", no_fd)
+        cls = compiler.load_class("DashboardCamera")
 
     assert cls is not camera.DashboardCamera
     assert cls._importmap == camera.DashboardCamera._importmap
@@ -148,6 +158,42 @@ def test_without_npm_compiling_a_js_component_says_what_to_do(monkeypatch):
 
     with pytest.raises(RuntimeError, match="needs npm"):
         compiler.compile_js_component("DashboardCamera")
+
+
+def test_compiling_a_js_component_stages_the_output_before_replacing_it(package, monkeypatch):
+    import panel.io.compile as panel_compile
+
+    out = compiler.bundle_path("DashboardCamera")
+    out.write_text("// old bundle\n", encoding="utf-8")
+    monkeypatch.setattr(compiler.shutil, "which", lambda cmd: "/bin/npm" if cmd == "npm" else None)
+
+    # A compile that returns 0 without producing outfile must fail without touching the old bundle.
+    seen_outfiles = []
+
+    def fake_noop(classes, *, outfile, minify):
+        seen_outfiles.append(outfile)
+        return 0
+
+    monkeypatch.setattr(panel_compile, "compile_components", fake_noop)
+    with pytest.raises(RuntimeError, match="Could not compile DashboardCamera"):
+        compiler.compile_js_component("DashboardCamera")
+
+    assert seen_outfiles == [seen_outfiles[0]] and seen_outfiles[0] != out
+    assert out.read_text(encoding="utf-8") == "// old bundle\n"
+
+    # Once compile_components writes outfile, compile_js_component prepends the header and writes LF.
+    def fake_build(classes, *, outfile, minify):
+        outfile.write_bytes(b"export default {};\r\n")
+        return 0
+
+    monkeypatch.setattr(panel_compile, "compile_components", fake_build)
+    result = compiler.compile_js_component("DashboardCamera")
+
+    assert result == out
+    assert (
+        out.read_bytes()
+        == f"{compiler.header('DashboardCamera')}\nexport default {{}};\n".encode()
+    )
 
 
 def _hook(target_name):

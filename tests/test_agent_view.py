@@ -488,3 +488,18 @@ def test_panel_does_not_pick_up_the_bundle_by_itself(monkeypatch):
     monkeypatch.setattr(DashboardCamera, "_bundle", None)
 
     assert DashboardCamera._resolve_bundle_path() is None
+
+
+def test_a_missing_camera_bundle_warns_once_when_instantiated(tmp_path, monkeypatch, caplog):
+    missing = tmp_path / "DashboardCamera.bundle.js"
+    monkeypatch.setattr(DashboardCamera, "_bundle", missing)
+    monkeypatch.setattr(DashboardCamera, "_warned_missing", False)
+
+    with caplog.at_level("WARNING", logger="panel_flowdash.agent.camera"):
+        DashboardCamera()
+        DashboardCamera()
+
+    warnings = [r.getMessage() for r in caplog.records if "DashboardCamera" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "pixi run compile" in warnings[0]
+    assert str(missing) in warnings[0]

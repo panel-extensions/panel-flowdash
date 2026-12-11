@@ -123,8 +123,10 @@ def test_a_tile_is_pictured_on_its_own(page):
 @pytest.mark.skipif(not bundled(), reason=f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
 def test_with_its_bundle_the_camera_shows_the_dashboard_and_needs_no_cdn(page):
     fetched = []
+    # Block any modern-screenshot or unexpected esm.sh fetch while letting
+    # panel-material-ui's own font stylesheets load so the document settles.
     page.route(
-        re.compile("modern-screenshot"),
+        re.compile(r"esm\.sh/(?!@fontsource/|material-icons@)|modern-screenshot"),
         lambda route: (fetched.append(route.request.url), route.abort()),
     )
     store, (dash,) = _store_with("Plant")
