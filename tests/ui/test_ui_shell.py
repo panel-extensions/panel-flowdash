@@ -50,8 +50,8 @@ def _path(page):
 
 
 def _current_crumb(scope):
-    """The breadcrumb's current page."""
-    return scope.locator('nav.MuiBreadcrumbs-root [aria-current="page"]')
+    """The breadcrumb's current page label."""
+    return scope.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')
 
 
 def _store_with(*titles):
