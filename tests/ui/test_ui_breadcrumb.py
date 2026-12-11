@@ -96,7 +96,7 @@ def _data_section():
             BreadcrumbItem("Metrics", "/data/metrics", icon="functions", meta=str(len(METRICS))),
         ]
         if subpath.startswith("metrics"):
-            trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages, "Data")]
+            trail = [BreadcrumbSegment("Metrics", "/data/metrics", "functions", pages)]
             name = subpath.partition("/")[2]
             if name:
                 items = [
@@ -104,7 +104,7 @@ def _data_section():
                 ]
                 trail.append(BreadcrumbSegment(name, f"/data/metrics/{name}", "functions", items))
             return trail
-        trail = [BreadcrumbSegment("Tables", "/data", "table_chart", pages, "Data")]
+        trail = [BreadcrumbSegment("Tables", "/data", "table_chart", pages)]
         source = subpath.partition("/")[0]
         if source:
             trail.append(BreadcrumbSegment(source, f"/data/{source}", "storage"))

@@ -442,7 +442,9 @@ class TestChatPage:
         chats, current = app._shell.breadcrumb.segments
         assert (chats["label"], chats["path"], chats["menu"]) == ("Chats", "/chats", None)
         assert current["label"] == "Turbine growth"
-        assert current["menu"]["title"] == "Chats"
+        assert [(i["label"], i["path"]) for i in current["menu"]["items"]] == [
+            ("Turbine growth", f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
+        ]
         assert list(app._shell.dashboard_actions) == [] and app._dashboard_header == "chat"
         feed = app._editor.explore_feed
         feed.shown = True
@@ -457,7 +459,9 @@ class TestChatPage:
         # A dashboard's Explore keeps its cards' full width.
         feed.sync()
         assert "max_width" not in feed.chat.message_params and feed.chat.column_width is None
-        assert app._shell.breadcrumb.segments[-1]["menu"]["title"] == "Dashboards"
+        assert [
+            (i["label"], i["path"]) for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]
+        ] == [("Fleet", f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")]
 
     async def test_the_chat_bar_renames_and_the_scope_chip_changes_the_scope(self, chats_app):
         from panel_flowdash.agent.step_text import NoticeAction
