@@ -24,7 +24,7 @@ from panel_flowdash.app import (
     LAUNCHER_ROUTES,
     FlowDashApp,
 )
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import (
     SCOPE_SETTING,
     chat_scope,
@@ -35,8 +35,18 @@ from panel_flowdash.home import (
     set_chat_scope,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
-from panel_flowdash.ui.home import SUGGEST_THREADS, AskLanding, HomePage
+from panel_flowdash.ui.home import (
+    HOME_ASK,
+    HOME_BROWSE,
+    HOME_BROWSE_URL,
+    SUGGEST_THREADS,
+    AskLanding,
+    HomePage,
+    home_view,
+    home_view_search,
+)
 from panel_flowdash.ui.launcher import Launcher
+from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from panel_flowdash.ui.source_chip import SourceChip, source_label
 from tests.test_agent_tools import _app
 from tests.test_navigation import FakeLocation
@@ -230,52 +240,79 @@ class TestOption:
     def test_launcher_is_the_default_and_leaves_chats_off(self, store, monkeypatch):
         app = _app(store, monkeypatch)
         assert app.home == "launcher" and not app.chats
-        assert app._launcher_path() == "/"
+        assert app._launcher_path() == HOME_BROWSE_URL
 
-    def test_explore_turns_chats_on_and_moves_browse_off_home(self, store, monkeypatch):
+    def test_explore_turns_chats_on_and_keeps_browse_on_home(self, store, monkeypatch):
         app = _home_app(store, monkeypatch)
         assert app.chats
-        assert CHATS_SECTION_ID in [s.id for s in app.sections]
-        assert app._launcher_path() == LAUNCHER_ROUTE
+        assert [s.id for s in app.sections][:3] == [
+            "dashboards",
+            CHATS_SECTION_ID,
+            REPORTS_SECTION_ID,
+        ]
+        assert app._launcher_path() == HOME_BROWSE_URL
 
-    def test_explore_routes_serve_chats_and_both_launcher_routes(self):
+    def test_explore_routes_serve_chats_dashboards_and_browse(self):
         routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")
         assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
 
-    def test_the_rail_entry_is_called_browse(self, store, monkeypatch):
+    def test_the_rail_has_dashboards_instead_of_browse(self, store, monkeypatch):
         app = _app(store, monkeypatch)
-        dashboards = next(s for s in app.sections if s.id == "dashboards")
-        assert dashboards.label == "Browse"
+        assert [s.id for s in app.sections] == ["dashboards", REPORTS_SECTION_ID]
+        items = {item["key"]: item for item in app._shell.rail_items()}
+        assert items["dashboards"]["label"] == "Dashboards"
+        assert items["dashboards"]["path"] == "/dashboards"
+        assert all(item["label"] != "Browse" for item in app._shell.rail_items())
 
 
 class TestRoutes:
-    def test_browse_is_served_with_dashboards_as_an_alias(self):
+    def test_browse_and_dashboards_are_served(self):
         assert LAUNCHER_ROUTE == "/browse"
-        assert LAUNCHER_ROUTES == ("/browse", "/dashboards")
+        assert LAUNCHER_ROUTES == ("/browse",)
         routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore())
         assert {"/browse", "/dashboards"} <= set(routes)
 
-    @pytest.mark.parametrize("route", ["browse", "dashboards", "browse/x"])
-    def test_a_section_route_may_not_take_either_launcher_route(self, route):
+    @pytest.mark.parametrize(
+        ("route", "pattern"),
+        [
+            ("browse", "clashes with the launcher"),
+            ("browse/x", "clashes with the launcher"),
+            ("dashboards", "overlaps with section"),
+        ],
+    )
+    def test_a_section_route_may_not_take_browse_or_dashboards(self, route, pattern):
         from panel_flowdash.sidebar import SidebarSection
 
         section = SidebarSection(
             id="mine", label="Mine", icon="x", route=route, view=lambda c, p: "x"
         )
-        with pytest.raises(ValueError, match="clashes with the launcher"):
+        with pytest.raises(ValueError, match=pattern):
             FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), sections=[section])
 
-    @pytest.mark.parametrize("path", ["/browse", "/dashboards"])
-    async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
+    async def test_browse_redirects_to_home_browse(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
-        location.pathname = path
-        if path == "/dashboards":
-            with pytest.warns(FutureWarning, match=r"/dashboards route.*0\.2\.0.*/browse"):
-                await app._load_page_layout()
-        else:
-            await app._load_page_layout()
-        assert app._launcher is not None and app._home_page is None
-        assert app._on_launcher()
+        location.pathname = "/browse"
+        await app._load_page_layout()
+        assert location.pathname == "/" and location.search == "?view=browse"
+        assert app._home_page is not None and app._home_page.choice == HOME_BROWSE
+        assert app._launcher is not None and app._on_launcher()
+
+    async def test_dashboards_route_opens_the_dashboards_asset_page(
+        self, store, monkeypatch, location
+    ):
+        store.create_asset("alice", "Fleet")
+        store.create_asset("alice", "Board deck", kind=REPORT_KIND)
+        location.pathname = "/dashboards"
+        app = _home_app(store, monkeypatch)
+        await app._load_page_layout()
+        assert location.pathname == "/dashboards" and location.search == ""
+        page = app._dashboards_launcher
+        assert isinstance(page, Launcher)
+        assert page.kind == "dashboard" and page.fixed_kind
+        assert page._browser.title == "Dashboards"
+        assert page._browser.show_kinds is False
+        assert [m.title for m in page.assets] == ["Fleet"]
+        assert [c.label for c in app._shell.crumbs()] == ["Dashboards"]
 
     async def test_plain_home_shows_the_launcher(self, store, monkeypatch, location):
         app = _app(store, monkeypatch)
@@ -292,13 +329,72 @@ class TestRoutes:
 
 
 class TestHome:
-    async def test_home_is_the_ask_landing_with_no_switch(self, store, monkeypatch, location):
+    async def test_home_opens_on_ask_under_the_switch(self, store, monkeypatch, location):
         app = _home_app(store, monkeypatch)
         home = HomePage(app)
         assert home.asking and isinstance(home.ask, AskLanding)
-        assert home._layout.objects == [home.ask.__panel__()]
+        assert home.choice == HOME_ASK and home.switch.value == HOME_ASK
+        assert home.switch.visible
+        assert home._layout.objects == [home.switch, home._body]
+        assert home._body.objects == [home.ask.__panel__()]
         assert app._launcher is None
-        assert not hasattr(home, "switch")
+
+    async def test_the_switch_shows_browse_and_names_it_in_the_url(
+        self, store, monkeypatch, location
+    ):
+        app = _home_app(store, monkeypatch)
+        location.search = "?utm=1"
+        home = HomePage(app)
+        home.switch.value = HOME_BROWSE
+        assert home.choice == HOME_BROWSE
+        assert home._body.objects == [app._launcher.__panel__()]
+        assert app._launcher.kind == "all" and not app._launcher.fixed_kind
+        assert location.search == "?utm=1&view=browse"
+        # Ask is the default, so it leaves the parameter out.
+        home.switch.value = HOME_ASK
+        assert home._body.objects == [home.ask.__panel__()]
+        assert location.search == "?utm=1"
+
+    async def test_a_url_naming_browse_opens_home_on_browse(self, store, monkeypatch, location):
+        app = _home_app(store, monkeypatch)
+        location.pathname, location.search = "/", "?view=browse"
+        await app._load_page_layout()
+        home = app._home_page
+        assert home.choice == HOME_BROWSE and home.switch.value == HOME_BROWSE
+        assert home._body.objects == [app._launcher.__panel__()]
+        assert home.ask is None
+        # The rail keeps Home, and the breadcrumb stays at the root: the switch is no segment.
+        assert app._shell.rail.active == app._shell._rail_index("home")
+        assert app._shell.segments() == []
+
+    async def test_showing_home_again_follows_the_url(self, store, monkeypatch, location):
+        app = _home_app(store, monkeypatch)
+        home = HomePage(app)
+        location.search = "?view=browse"
+        home.refresh()
+        assert home.choice == HOME_BROWSE
+        assert home._body.objects == [app._launcher.__panel__()]
+        location.search = ""
+        home.refresh()
+        assert home.choice == HOME_ASK
+        assert home._body.objects == [home.ask.__panel__()]
+
+    @pytest.mark.parametrize(
+        ("search", "view"),
+        [
+            ("", HOME_ASK),
+            ("?view=browse", HOME_BROWSE),
+            ("?view=ask", HOME_ASK),
+            ("?a=1&view=browse", HOME_BROWSE),
+        ],
+    )
+    def test_home_view_reads_the_query(self, search, view):
+        assert home_view(search) == view
+
+    def test_home_view_search_keeps_the_other_parameters(self):
+        assert home_view_search("?kiosk=1", HOME_BROWSE) == "?kiosk=1&view=browse"
+        assert home_view_search("?view=browse&kiosk=1", HOME_ASK) == "?kiosk=1"
+        assert home_view_search("", HOME_ASK) == ""
 
     async def test_an_earlier_browse_preference_is_ignored(
         self, store, monkeypatch, location, ledger
@@ -307,13 +403,17 @@ class TestHome:
         home = HomePage(_home_app(store, monkeypatch))
         assert home.asking and isinstance(home.ask, AskLanding)
 
-    async def test_the_rail_lists_home_and_browse_apart(self, store, monkeypatch, location):
+    async def test_the_rail_lists_home_dashboards_chats_and_reports(
+        self, store, monkeypatch, location
+    ):
         app = _home_app(store, monkeypatch)
         app._shell.refresh()
         items = {item["key"]: item for item in app._shell.rail_items()}
+        assert list(items)[:4] == ["home", "dashboards", CHATS_SECTION_ID, REPORTS_SECTION_ID]
         assert items["home"]["path"] == "/"
-        assert items["dashboards"]["path"] == "/browse"
+        assert items["dashboards"]["path"] == "/dashboards"
         assert items[CHATS_SECTION_ID]["path"] == "/chats"
+        assert items[REPORTS_SECTION_ID]["path"] == "/reports"
 
     def test_a_visit_keeps_the_preferences(self, tmp_path):
         ledger = UsageLedger(tmp_path / "usage.json")
@@ -756,14 +856,16 @@ class TestNoModel:
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
         assert not home.asking and home.ask is None and home.setup is None
-        assert home._layout.objects == [app._launcher.__panel__()]
+        # There is nothing to ask, so there is no switch either.
+        assert not home.switch.visible
+        assert home._body.objects == [app._launcher.__panel__()]
         assert not app._chats_offered()
 
     async def test_earlier_chats_stay_readable_under_chats(self, store, monkeypatch, location):
         store.create_asset("alice", "Which manufacturers built the most turbines?", kind=CHAT_KIND)
         app = _no_model_home(store, monkeypatch)
         home = HomePage(app)
-        assert home._layout.objects == [app._launcher.__panel__()]
+        assert home._body.objects == [app._launcher.__panel__()]
         assert app._chats_offered()
         titles = [m.title for m in app._chats_page().assets]
         assert titles == ["Which manufacturers built the most turbines?"]
@@ -773,7 +875,7 @@ class TestNoModel:
         shown = []
         monkeypatch.setattr(app, "_show_admin_section", shown.append)
         home = HomePage(app)
-        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
+        assert home._body.objects == [home.setup, app._launcher.__panel__()]
         button = home.setup.objects[-1]
         button.clicks += 1
         assert shown == ["ai"]
@@ -789,12 +891,14 @@ class TestNoModel:
         feed.runner = None
         home.refresh()
         assert not home.asking and home.ask is None
-        assert home._layout.objects == [home.setup, app._launcher.__panel__()]
+        assert not home.switch.visible
+        assert home._body.objects == [home.setup, app._launcher.__panel__()]
 
         feed.runner = runner
         home.refresh()
         assert home.asking and isinstance(home.ask, AskLanding)
-        assert home._layout.objects == [home.ask.__panel__()]
+        assert home.switch.visible
+        assert home._body.objects == [home.ask.__panel__()]
 
 
 class TestAsking:

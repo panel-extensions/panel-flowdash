@@ -1,11 +1,12 @@
-"""Home with ``FlowDashApp(home="explore")``: the Ask landing.
+"""Home with ``FlowDashApp(home="explore")``: an Ask | Browse switch.
 
 Ask is a composer holding the project's data as chips, one per source, and
 the Explore view's model picker, with suggested questions as cards, the
 person's recent chats and a "Your data" card from the host. Asking makes a
 chat and continues on its Explore view, see
-:meth:`FlowDashApp._ask_from_home`. Browse, the launcher, is its own rail
-destination at ``/browse``.
+:meth:`FlowDashApp._ask_from_home`. Browse is the asset page with every
+kind. The switch's choice is in the URL (``/?view=browse``), so a reload
+keeps it.
 
 Without a model there are no chat features: Home opens on Browse, with a way
 to set up a model for admins. Earlier chats stay readable under Chats.
@@ -20,6 +21,7 @@ import logging
 import typing as t
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from urllib.parse import parse_qsl, urlencode
 
 import panel as pn
 import panel_material_ui as pmui
@@ -28,6 +30,7 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.sections import AI_SECTION
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
     DataAction,
     DataChip,
@@ -57,6 +60,61 @@ SUGGEST_TIMEOUT = 15
 
 #: What a failed call to the suggested questions hook delivers, so the last questions stay.
 _FAILED = object()
+
+#: Home's two views, Ask and Browse.
+HOME_ASK = "ask"
+HOME_BROWSE = "browse"
+
+#: The query parameter holding Home's view; Ask leaves it out.
+HOME_VIEW_QUERY = "view"
+
+#: The URL that opens Home directly on its Browse view.
+HOME_BROWSE_URL = f"/?{HOME_VIEW_QUERY}={HOME_BROWSE}"
+
+_SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
+
+_SWITCH_SX = {
+    "bgcolor": "action.hover",
+    "borderRadius": "999px",
+    "p": "4px",
+    "gap": "4px",
+    "& .MuiToggleButton-root, & .MuiToggleButtonGroup-grouped": {
+        "border": "0 !important",
+        "borderRadius": "999px !important",
+        "m": "0 !important",
+        "px": 3,
+        "py": 0.5,
+        "minWidth": "110px",
+        "textTransform": "none",
+        "fontSize": "var(--fd-text-lg, 0.875rem)",
+        "fontWeight": 500,
+        "color": "text.secondary",
+    },
+    "& .MuiToggleButton-root.Mui-selected, & .MuiToggleButton-root.Mui-selected:hover": {
+        "bgcolor": "var(--mui-palette-background-paper) !important",
+        "color": "var(--mui-palette-primary-main) !important",
+        "boxShadow": 1,
+    },
+}
+
+
+def home_view(search: str | None) -> str:
+    """Return the Home view the URL query *search* names: Browse with ``view=browse``, else Ask."""
+    pairs = parse_qsl((search or "").lstrip("?"))
+    return HOME_BROWSE if (HOME_VIEW_QUERY, HOME_BROWSE) in pairs else HOME_ASK
+
+
+def home_view_search(search: str | None, view: str) -> str:
+    """Return the URL query *search* with Home's *view* in it, keeping every other parameter."""
+    kept = [
+        (k, v)
+        for k, v in parse_qsl((search or "").lstrip("?"), keep_blank_values=True)
+        if k != HOME_VIEW_QUERY
+    ]
+    if view == HOME_BROWSE:
+        kept.append((HOME_VIEW_QUERY, HOME_BROWSE))
+    return f"?{urlencode(kept)}" if kept else ""
+
 
 #: Threads a plain suggested questions or data overview hook runs on. A hook that hangs keeps its thread
 #: after the landing stops waiting, so it gets its own pool rather than the loop's
@@ -811,19 +869,41 @@ def setup_model_card(app: FlowDashApp) -> pmui.Paper:
 
 
 class HomePage(Viewer):
-    """Home with ``home="explore"``: the Ask landing, or Browse when there is no model to ask.
+    """Home with ``home="explore"``: the Ask | Browse switch over the Ask landing or Browse.
 
-    Without a model an admin also gets a card pointing at the AI section of Admin.
-    Browse has its own rail destination either way.
+    Ask shows the Ask landing and Browse the asset page with every kind. The
+    choice is the URL's ``view`` parameter, so it survives a reload and a
+    link to ``/?view=browse`` opens on Browse. Without a model there is
+    nothing to ask: Home shows Browse without the switch, and an admin also
+    gets a card pointing at the AI section of Admin. Asking starts a chat,
+    so with chats turned off in Admin Home shows Browse alone.
     """
 
+    choice = param.Selector(
+        default=HOME_ASK, objects=[HOME_ASK, HOME_BROWSE], doc="The view shown: Ask or Browse."
+    )
+
     def __init__(self, app: FlowDashApp, **params):
+        params.setdefault("choice", home_view(_location_search()))
         super().__init__(**params)
         self._app = app
-        self._asking = app._can_ask()
+        self._asking = _asks(app)
         self.ask: AskLanding | None = None
         self.setup: pmui.Paper | None = None
-        self._layout = pn.Column(sizing_mode="stretch_width", css_classes=["flowdash-home"])
+        self.switch = pmui.RadioButtonGroup(
+            options=_SWITCH_OPTIONS,
+            value=self.choice,
+            variant="outlined",
+            align="center",
+            sx=_SWITCH_SX,
+            margin=m(t=6),
+            css_classes=["flowdash-home-switch"],
+        )
+        self.switch.param.watch(self._on_switch, "value")
+        self._body = pn.Column(sizing_mode="stretch_width", margin=0)
+        self._layout = pn.Column(
+            self.switch, self._body, sizing_mode="stretch_width", css_classes=["flowdash-home"]
+        )
         self._show()
 
     def __panel__(self):  # noqa: D105
@@ -831,21 +911,36 @@ class HomePage(Viewer):
 
     @property
     def asking(self) -> bool:
-        """Whether Home shows the Ask landing, rather than Browse for want of a model."""
+        """Whether there is a model to ask with and chats are on, so Home offers Ask."""
         return self._asking
 
+    def _on_switch(self, event):
+        if event.new == self.choice:
+            return
+        self.choice = event.new
+        location = pn.state.location
+        if location is not None:
+            search = home_view_search(location.search, self.choice)
+            if search != (location.search or ""):
+                location.search = search
+                self._app._sync_menu_active("/", search)
+
+    @param.depends("choice", watch=True)
     def _show(self):
-        if self._asking:
+        if self.switch.value != self.choice:
+            self.switch.value = self.choice
+        self.switch.visible = self._asking
+        if self._asking and self.choice == HOME_ASK:
             if self.ask is None:
                 self.ask = AskLanding(self._app)
-            self._layout.objects = [self.ask]
+            self._body.objects = [self.ask]
             return
         objects: list = []
-        if self._app.is_admin:
+        if not self._asking and self._app.is_admin and self._app._kind_on(CHAT_KIND):
             if self.setup is None:
                 self.setup = setup_model_card(self._app)
             objects.append(self.setup)
-        self._layout.objects = [*objects, self._app._build_launcher()]
+        self._body.objects = [*objects, self._app._build_launcher()]
 
     def _refresh_ask(self):
         self.ask.reset()
@@ -854,13 +949,26 @@ class HomePage(Viewer):
         self.ask.refresh_chats()
 
     def refresh(self):
-        """Bring the page shown up to date with the store, and with whether there is a model."""
-        asking = self._app._can_ask()
+        """Bring the page up to date with the URL's view, the store and whether there is a model."""
+        asking = _asks(self._app)
+        choice = home_view(_location_search())
         if asking != self._asking:
             self._asking = asking
             self.ask = None
-            self._show()
-        elif asking:
+        elif asking and choice == HOME_ASK and self.ask is not None:
             self._refresh_ask()
+        if choice != self.choice:
+            # Showing the new choice also brings it up to date.
+            self.choice = choice
         else:
             self._show()
+
+
+def _asks(app: FlowDashApp) -> bool:
+    """Whether Home offers Ask: there is a model, and chats, which asking starts, are on."""
+    return app._can_ask() and app._kind_on(CHAT_KIND)
+
+
+def _location_search() -> str:
+    location = pn.state.location
+    return (location.search or "") if location is not None else ""

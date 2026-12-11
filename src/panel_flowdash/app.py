@@ -34,6 +34,7 @@ from panel_flowdash.admin.page import ADMIN_ROUTE, AdminPage
 from panel_flowdash.admin.sections import (
     AI_SECTION,
     FontLoader,
+    asset_kinds,
     claim_admin,
     font_href,
     project_admins,
@@ -44,6 +45,7 @@ from panel_flowdash.ai import UsageLedger, ledger_for
 from panel_flowdash.asset_store import (
     CHAT_KIND,
     DASHBOARD_KIND,
+    KINDS,
     REPORT_KIND,
     AssetModel,
     AssetStoreError,
@@ -109,7 +111,7 @@ from panel_flowdash.schedules import (
 )
 from panel_flowdash.session_state import build_session_state_class, check_requirements
 from panel_flowdash.settings import DashboardSettings
-from panel_flowdash.sidebar import SidebarContext, SidebarItem, SidebarSection
+from panel_flowdash.sidebar import SidebarContext, SidebarSection
 from panel_flowdash.tool_node import CONTEXT_KEY as TOOLS_CONTEXT_KEY, app_tool_service
 from panel_flowdash.ui.chats import (
     CHATS_ROUTE,
@@ -131,8 +133,19 @@ from panel_flowdash.ui.dashboard_bar import (
     TOOLTIP_KEYFRAMES,
     tooltip_css,
 )
+from panel_flowdash.ui.dashboards import (
+    DASHBOARDS_ROUTE,
+    DASHBOARDS_SECTION_ID,
+    dashboards_section,
+)
 from panel_flowdash.ui.gallery import ComponentGallery
-from panel_flowdash.ui.home import HomePage
+from panel_flowdash.ui.home import (
+    HOME_BROWSE,
+    HOME_BROWSE_URL,
+    HomePage,
+    home_view,
+    home_view_search,
+)
 from panel_flowdash.ui.launcher import (
     Launcher,
     build_downloader,
@@ -156,6 +169,7 @@ from panel_flowdash.ui.shell import (
     HEADER_SX,
     RAIL_PREFERENCE,
     RAIL_TOGGLE,
+    TRAIL_HEADER_SX,
     AppShell,
     Crumb,
 )
@@ -200,21 +214,23 @@ COMPONENTS_ROUTE = "/components"
 ASSET_ROUTE_PREFIX = "/asset/"
 #: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
 DASH_ROUTE_PREFIX = "/dash/"
-#: The launcher, Browse, with every dashboard, New dashboard and Import. ``/`` shows it
-#: too, unless the app has a home dashboard or the Ask home (``home="explore"``).
+#: Legacy Browse route kept as a bookmark redirect to ``/?view=browse``.
 LAUNCHER_ROUTE = "/browse"
-#: Older routes of the launcher, which still show it until 0.2.0 so existing links keep working.
-LAUNCHER_ALIASES = ("/dashboards",)
-#: Every route that shows the launcher.
+#: Older routes of the launcher, kept empty now that ``/dashboards`` is its own asset page.
+LAUNCHER_ALIASES: tuple[str, ...] = ()
+#: Every legacy route that redirects to Home's Browse view.
 LAUNCHER_ROUTES = (LAUNCHER_ROUTE, *LAUNCHER_ALIASES)
 #: The tab title's page label for built-in routes when there is no rail
 #: breadcrumb to take it from.
 _ROUTE_LABELS = {
     **dict.fromkeys(LAUNCHER_ROUTES, "Browse"),
+    f"/{DASHBOARDS_ROUTE}": "Dashboards",
     f"/{CHATS_ROUTE}": "Chats",
     f"/{REPORTS_ROUTE}": "Reports",
     COMPONENTS_ROUTE: "Components",
 }
+#: What the notice on opening a kind of asset Admin turned off calls the kind.
+_KIND_PLURALS = {CHAT_KIND: "Chats", DASHBOARD_KIND: "Dashboards", REPORT_KIND: "Reports"}
 #: Opens a dashboard in the full screen layout, e.g. for a wall display.
 KIOSK_QUERY = "kiosk=1"
 
@@ -466,11 +482,11 @@ class FlowDashApp(Viewer):
         default="launcher",
         objects=["launcher", "explore"],
         doc="""
-        What ``/`` shows. ``"launcher"`` shows the launcher, Browse, which is
-        also at ``/browse``. ``"explore"`` shows the Ask landing, a composer
-        that starts a chat about the project's data, with Browse at
-        ``/browse``; without a model it shows Browse. ``"explore"`` turns
-        `chats` on. A `home_dashboard` is shown on ``/`` instead of either.""",
+        What ``/`` shows. ``"launcher"`` shows Browse. ``"explore"`` shows the
+        Ask landing with an Ask | Browse switch (``/?view=browse`` opens Browse
+        directly); without a model it shows Browse with no switch.
+        ``"explore"`` turns `chats` on. A `home_dashboard` is shown on ``/``
+        instead of either, while ``/?view=browse`` still opens Browse.""",
     )
 
     data_chips = param.Callable(
@@ -738,6 +754,14 @@ class FlowDashApp(Viewer):
         secret references inside ``flowdash.yaml``'s ``mcp:`` section. When
         None, reads ``FLOWDASH_MCP_SECRET_ENV_VARS`` (comma-separated) or
         defaults to ``["FLOWDASH_MCP_*"]``.""",
+    )
+
+    oauth_manager = param.Parameter(
+        default=None,
+        doc="""
+        Optional :class:`panel_flowdash.oauth.OAuthTokenManager` used for OAuth 2.1
+        HTTP MCP servers. When None, FlowDash builds one backed by the configured
+        database or ``<project_dir>/.flowdash/oauth.db``.""",
     )
 
     agent_sensitive_components = param.List(
@@ -1037,13 +1061,12 @@ class FlowDashApp(Viewer):
         doc="""
         Navigation sections shown in the rail and narrow-screen drawer (when
         ``nav_variant="rail"``), each a :class:`~panel_flowdash.SidebarSection`.
-        The built-in Dashboards section (``id="dashboards"``, ``order=0``) is
-        registered automatically unless a section with ``id="dashboards"`` is
-        supplied here. Assigning ``app.sections = [...]`` keeps the built-in
-        Dashboards section, deduplicates by ``id`` and sorts in ascending
-        ``order`` (custom sections default to ``100``). Use :meth:`add_section`,
-        :meth:`remove_section` and :meth:`refresh_sections` to manage sections
-        at runtime.""",
+        The built-in Dashboards and Reports sections (and Chats when
+        ``chats=True``) are registered automatically unless replaced here. Assigning
+        ``app.sections = [...]`` keeps the built-in sections, deduplicates by
+        ``id`` and sorts in ascending ``order`` (custom sections default to
+        ``100``). Use :meth:`add_section`, :meth:`remove_section` and
+        :meth:`refresh_sections` to manage sections at runtime.""",
     )
 
     settings_sources = param.Dict(
@@ -1223,7 +1246,8 @@ class FlowDashApp(Viewer):
         self._start_scheduler()
         self._editor._dashboard_bar.on_mode = self._on_dashboard_bar_mode
         bar = self._editor._dashboard_bar
-        bar.on_standalone_report = self._make_standalone_report
+        if self._kind_on(REPORT_KIND):
+            bar.on_standalone_report = self._make_standalone_report
         bar.may_make_standalone_report = self._can_copy_dashboard
         bar.report_source = self._report_source_title
         bar.lineage = self._asset_lineage
@@ -1268,12 +1292,17 @@ class FlowDashApp(Viewer):
         if self.nav_variant == "rail":
             # The top bar shows the dashboard's title (the breadcrumb) and actions.
             self._editor._dashboard_bar.placement = "header"
+        # Browse with only dashboards, the Dashboards section's page, one per session.
+        self._dashboards_launcher: Launcher | None = None
         # Browse with only reports, the Reports section's page, one per session.
         self._reports_launcher: Launcher | None = None
         # Browse with only chats, the Chats section's page, one per session.
         self._chats_launcher: Launcher | None = None
         # Whether the open dashboard is a chat, which opens on the Explore view.
         self._chat_opened = False
+        # The asset id last refused, missing or not shared, which the breadcrumb names.
+        self._refused_asset: str | None = None
+        self._header_trail = False
         # Home with `home="explore"`, one per session, and the question a chat
         # started from it asks once open: (chat id, question, model id).
         self._home_page: HomePage | None = None
@@ -1284,6 +1313,8 @@ class FlowDashApp(Viewer):
         self.param.watch(self._on_home_dashboard_changed, "home_dashboard")
         self._command_palette = CommandPaletteController.install(self)
         self._agent_session = self._build_agent_session()
+        if self._agent_session is not None and self._shell is not None and self.chats:
+            self._shell.refresh(CHATS_SECTION_ID)
         if self._agent_session is not None and _served():
             project = self.project if isinstance(self.project, Project) else None
             watch_models(
@@ -1565,10 +1596,13 @@ class FlowDashApp(Viewer):
             overrides = project_overrides(
                 project, lambda target: self._code_setting_source(target) is not None
             )
+            kinds = asset_kinds(project)
         except (ProjectError, OSError) as exc:
             logger.warning("Not using the project file's settings: %s", exc)
+            self._use_asset_kinds(frozenset(KINDS))
             self._apply_title()
             return
+        self._use_asset_kinds(kinds)
         title = overrides.pop("title", None)
         self._project_title = title if isinstance(title, str) and title.strip() else None
         updates = {}
@@ -1593,6 +1627,20 @@ class FlowDashApp(Viewer):
         if updates:
             self.param.update(updates)
         self._apply_title()
+
+    def _use_asset_kinds(self, kinds: frozenset[str]):
+        """Leave only *kinds* of asset on, in the rail, the editor and its dashboard bar once they exist."""
+        changed = kinds != getattr(self, "_asset_kinds", None)
+        self._asset_kinds = kinds
+        editor = getattr(self, "_editor", None)
+        if not changed or editor is None:
+            return
+        editor.asset_kinds = [kind for kind in KINDS if kind in kinds]
+        bar = editor._dashboard_bar
+        bar.on_standalone_report = self._make_standalone_report if REPORT_KIND in kinds else None
+        self._set_sections(self.sections)
+        if getattr(self, "_menu_list", None) is not None:
+            self._refresh_sidebar_dashboards()
 
     def _resolved_title(self) -> str:
         """Return the app's name when code gives none.
@@ -2096,6 +2144,11 @@ class FlowDashApp(Viewer):
     def _on_admin_saved(self, section: str):
         if section == "theme":
             self._apply_theme()
+        elif section == "general":
+            try:
+                self._use_asset_kinds(asset_kinds(self._settings_project()))
+            except (ProjectError, OSError):
+                logger.debug("Could not read the kinds of asset turned on", exc_info=True)
 
     def _show_admin_section(self, section: str):
         self._navigate_to(f"{ADMIN_ROUTE}/{section}")
@@ -2148,6 +2201,24 @@ class FlowDashApp(Viewer):
         from panel_flowdash.mcp import configured_servers
 
         return list(configured_servers(self._settings_project(), self).values())
+
+    def _oauth_manager(self):
+        """Return the process-shared :class:`OAuthTokenManager` for this app, or None."""
+        if self.oauth_manager is not None:
+            return self.oauth_manager
+        from panel_flowdash.database import database_config, oauth_store
+        from panel_flowdash.oauth import OAuthError, oauth_manager_for
+
+        project = self._settings_project()
+        db_cfg = database_config(self.database_url, project)
+        directory = project.directory if project.path else self.project_dir
+        try:
+            if db_cfg is not None:
+                return oauth_manager_for(None, store=oauth_store(db_cfg))
+            return oauth_manager_for(directory) if directory is not None else None
+        except (ImportError, OAuthError) as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
 
     def _agent_tools(self) -> list:
         """Return the `AgentTools` of `agent_toolsets`, `agent_instructions` and the component libraries."""
@@ -2209,29 +2280,6 @@ class FlowDashApp(Viewer):
         """Build the :class:`SidebarContext` passed to *section*'s callbacks."""
         return SidebarContext(app=self, user=self._identity, section=section)
 
-    def _list_dashboard_items(self, ctx: SidebarContext) -> list[SidebarItem]:
-        """List accessible dashboards for ``ctx.user`` as :class:`SidebarItem` entries."""
-        dashboards = self.store.list_accessible(ctx.user, default_allow=self._default_allow())
-        return [
-            SidebarItem(
-                title=d.title,
-                url=f"{ASSET_ROUTE_PREFIX}{d.asset_id}",
-                icon="dashboard",
-            )
-            for d in sorted(dashboards, key=lambda d: d.title.lower())
-        ]
-
-    def _build_dashboards_section(self) -> SidebarSection:
-        """Build the built-in Dashboards navigation section."""
-        return SidebarSection(
-            id="dashboards",
-            label="Browse",
-            icon="space_dashboard",
-            order=0,
-            items=self._list_dashboard_items,
-            path=lambda ctx: ctx.app._launcher_path(),
-        )
-
     @staticmethod
     def _validate_section_routes(
         sections: t.Iterable[SidebarSection],
@@ -2271,15 +2319,22 @@ class FlowDashApp(Viewer):
             seen_routes[section.route] = section.id
 
     def _normalize_sections(self, sections: t.Iterable[SidebarSection]) -> list[SidebarSection]:
-        """Keep the built-in Dashboards section, dedupe by id (last wins) and sort by ``order``."""
+        """Keep the built-in sections, dedupe by id (last wins) and sort by ``order``."""
         by_id: dict[str, SidebarSection] = {}
         if self._include_dashboards_section:
-            by_id[self._dashboards_section.id] = self._dashboards_section
+            by_id[DASHBOARDS_SECTION_ID] = dashboards_section()
+        if self._include_reports_section:
             by_id[REPORTS_SECTION_ID] = reports_section()
-        if self.chats:
-            by_id[CHATS_SECTION_ID] = chats_section()
+        by_id[CHATS_SECTION_ID] = chats_section()
         for section in sections:
             by_id[section.id] = section
+        # The built-in sections of kinds turned off, also when `sections` still holds them.
+        if not self._kind_on(DASHBOARD_KIND):
+            by_id.pop(DASHBOARDS_SECTION_ID, None)
+        if not self._kind_on(REPORT_KIND):
+            by_id.pop(REPORTS_SECTION_ID, None)
+        if not self._lists_chats():
+            by_id.pop(CHATS_SECTION_ID, None)
         ordered = sorted(by_id.values(), key=lambda s: s.order)
         self._validate_section_routes(ordered, self._page_entries)
         return ordered
@@ -2295,10 +2350,10 @@ class FlowDashApp(Viewer):
             self._shell.refresh()
 
     def _init_sections(self):
-        """Register the built-in Dashboards section alongside any user-supplied sections."""
+        """Register the built-in navigation sections alongside any user-supplied sections."""
         self._normalizing_sections = False
         self._include_dashboards_section = True
-        self._dashboards_section = self._build_dashboards_section()
+        self._include_reports_section = True
         self._set_sections(self.sections)
 
     def _on_sections_changed(self, event):
@@ -2329,8 +2384,10 @@ class FlowDashApp(Viewer):
         """
         if not isinstance(section, SidebarSection):
             raise TypeError(f"section must be a SidebarSection, got {type(section).__name__}.")
-        if section.id == "dashboards":
+        if section.id == DASHBOARDS_SECTION_ID:
             self._include_dashboards_section = True
+        if section.id == REPORTS_SECTION_ID:
+            self._include_reports_section = True
         self._set_sections([*self.sections, section])
         return section
 
@@ -2338,8 +2395,10 @@ class FlowDashApp(Viewer):
         """Remove the section with id *section_id*, returning it or ``None`` if absent."""
         removed = next((s for s in self.sections if s.id == section_id), None)
         if removed is not None:
-            if section_id == "dashboards":
+            if section_id == DASHBOARDS_SECTION_ID:
                 self._include_dashboards_section = False
+            if section_id == REPORTS_SECTION_ID:
+                self._include_reports_section = False
             self._set_sections([s for s in self.sections if s.id != section_id])
         return removed
 
@@ -2430,7 +2489,16 @@ class FlowDashApp(Viewer):
             "edit": DASHBOARD_EDIT_HEADER_SX,
         }
         inert = _NAVIGATING_SX if self._pending_navigation else {}
-        return {**self._page_sx, **header_sx[self._dashboard_header], **inert}
+        base = self._page_sx
+        if self._header_trail:
+            base = _merged(base, TRAIL_HEADER_SX)
+        return {**base, **header_sx[self._dashboard_header], **inert}
+
+    def _set_header_trail(self, trail: bool):
+        """Let the breadcrumb take the logo's place on a phone while it shows a trail."""
+        if self._header_trail != trail:
+            self._header_trail = trail
+            self._sync_page_sx()
 
     def _sync_page_sx(self):
         if getattr(self, "_page", None) is not None and self._page.sx != (sx := self._header_sx()):
@@ -2730,6 +2798,50 @@ class FlowDashApp(Viewer):
     def _is_chat(self, asset_id: str) -> bool:
         return self._kind_of(asset_id) == CHAT_KIND
 
+    def _kind_on(self, kind: str) -> bool:
+        """Whether Admin > General leaves *kind* of asset on, so people may open and make one."""
+        return kind in self._asset_kinds
+
+    def _lists_chats(self) -> bool:
+        """Whether the app lists people's chats: `chats` or the Ask home is on, and Admin leaves chats on."""
+        return (self.chats or self.home == "explore") and self._kind_on(CHAT_KIND)
+
+    def _turned_off_at(self, pathname: str) -> str | None:
+        """Return the kind of asset that is off and *pathname* shows: its page or one of its assets."""
+        if self._permissions_error is not None or len(self._asset_kinds) == len(KINDS):
+            return None
+        pages = {
+            f"/{DASHBOARDS_ROUTE}": DASHBOARD_KIND,
+            f"/{CHATS_ROUTE}": CHAT_KIND,
+            f"/{REPORTS_ROUTE}": REPORT_KIND,
+        }
+        kind = pages.get("/" + pathname.strip("/").split("/", 1)[0])
+        asset_id = (
+            pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
+            if pathname.startswith(ASSET_ROUTE_PREFIX)
+            else ""
+        )
+        if asset_id:
+            model = self.store._load_any(asset_id)
+            # An asset the person may not open gets the usual page, which says nothing of its kind.
+            if model is None or not self._authorize_dashboard(model, "view"):
+                return None
+            kind = model.kind
+        return None if kind is None or self._kind_on(kind) else kind
+
+    def _dashboards_page(self, subpath: str = ""):
+        """Build the ``/dashboards`` page: Browse with only dashboards listed. Paths below it do not exist."""
+        if subpath.strip("/"):
+            return page_not_found(
+                f"/{DASHBOARDS_ROUTE}/{subpath.strip('/')}",
+                on_home=partial(self._request_navigation, "/"),
+            )
+        if self._dashboards_launcher is None:
+            self._dashboards_launcher = Launcher(app=self, kind=DASHBOARD_KIND, fixed_kind=True)
+        else:
+            self._dashboards_launcher.refresh()
+        return self._dashboards_launcher
+
     def _reports_page(self, subpath: str = ""):
         """Build the ``/reports`` page: Browse with only reports listed. Paths below it do not exist."""
         if subpath.strip("/"):
@@ -2783,14 +2895,19 @@ class FlowDashApp(Viewer):
         owner = None if guessable else self.store.get_owner(asset_id)
         if owner is not None:
             return self._access_denied_view(owner=owner)
-        accessible = self.store.list_accessible(
-            self._identity, default_allow=self._default_allow()
+        accessible = (
+            self.store.list_accessible(self._identity, default_allow=self._default_allow())
+            if self._kind_on(DASHBOARD_KIND)
+            else []
         )
         return dashboard_not_found(
             asset_id,
             similar_dashboards(asset_id, accessible),
             on_open=lambda did: self._request_navigation(f"{ASSET_ROUTE_PREFIX}{did}"),
-            on_all=partial(self._request_navigation, self._launcher_path()),
+            on_all=partial(
+                self._navigate_url,
+                f"/{DASHBOARDS_ROUTE}" if self._kind_on(DASHBOARD_KIND) else self._launcher_path(),
+            ),
         )
 
     def _route_state_view(self, pathname: str):
@@ -2917,6 +3034,7 @@ class FlowDashApp(Viewer):
                 "header_layout": self.header_layout,
                 "propagate_failures": self.propagate_failures,
                 "settings_class": self.settings_class,
+                "asset_kinds": [kind for kind in KINDS if self._kind_on(kind)],
                 **self._project_editor_options,
                 **options,
                 "toolbar_extra": toolbar_extra,
@@ -3386,6 +3504,14 @@ class FlowDashApp(Viewer):
         dashboard = self.store.load_for_access(
             self._identity, asset_id, default_allow=self._default_allow()
         )
+        if dashboard is not None and not self._kind_on(dashboard.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[dashboard.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            self._navigate_to("/")
+            return
         if dashboard is not None:
             try:
                 await self._show_asset_loading(dashboard, edit=edit)
@@ -3481,6 +3607,7 @@ class FlowDashApp(Viewer):
         if not self._editor.can_show_loading_view(model):
             return False
         with pn.io.hold():
+            self._refused_asset = None
             # View mode with the viewer's rights on *model*, as `_show_dashboard` then shows
             # it, so the dashboard bar shows the actions it keeps once loaded.
             _can_admin, can_edit = self._dashboard_rights(model)
@@ -3523,11 +3650,22 @@ class FlowDashApp(Viewer):
             dashboard = self.store.load_for_access(
                 self._identity, asset_id, default_allow=self._default_allow()
             )
+        if dashboard is not None and not self._kind_on(dashboard.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[dashboard.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            self._navigate_to("/")
+            return None
         if edit and dashboard is not None and not self._can_edit_dashboard(asset_id):
             # A viewer with read access followed an edit link; downgrade to view.
             edit = False
         if dashboard is None:
             self._leave_dashboard()
+            self._refused_asset = asset_id
+            if self._shell is not None:
+                self._shell.sync(f"{ASSET_ROUTE_PREFIX}{asset_id}")
             self._page.main = [
                 self._nav_content(self._missing_dashboard_view(asset_id)),
                 self._dialog,
@@ -3537,6 +3675,7 @@ class FlowDashApp(Viewer):
                 self._share_dialog,
             ]
             return None
+        self._refused_asset = None
         # Before loading, so only someone who may save it is told about items it
         # could not restore.
         self._editor.read_only = not self._can_edit_dashboard(asset_id)
@@ -3604,6 +3743,13 @@ class FlowDashApp(Viewer):
 
         With *ask* the assistant opens beside it with questions to start from.
         """
+        if not self._kind_on(DASHBOARD_KIND):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[DASHBOARD_KIND]} are turned off in this app.",
+                duration=4000,
+            )
+            return False
         title_str = title_str.strip()
         if not title_str:
             self._notify("warning", "Dashboard title cannot be empty.", duration=3000)
@@ -3645,6 +3791,13 @@ class FlowDashApp(Viewer):
 
     def _create_new_report(self, title: str) -> bool:
         """Create a blank report and open it for editing, returning whether it was created."""
+        if not self._kind_on(REPORT_KIND):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[REPORT_KIND]} are turned off in this app.",
+                duration=4000,
+            )
+            return False
         title = title.strip()
         if not title:
             self._notify("warning", "Report title cannot be empty.", duration=3000)
@@ -3670,7 +3823,7 @@ class FlowDashApp(Viewer):
         from panel_flowdash.standalone_report import standalone_report
 
         current = self._current_dashboard
-        if current is None or current.kind != DASHBOARD_KIND:
+        if current is None or current.kind != DASHBOARD_KIND or not self._kind_on(REPORT_KIND):
             return None
         source = self._copyable_dashboard(current.asset_id)
         if source is None:
@@ -3716,7 +3869,7 @@ class FlowDashApp(Viewer):
 
     def _report_source_title(self, report: AssetModel) -> str | None:
         """Return the title of the dashboard *report* was made from, if the current identity may open it."""
-        if report.source is None:
+        if report.source is None or not self._kind_on(DASHBOARD_KIND):
             return None
         source = self.store.load_for_access(
             self._identity, report.source, default_allow=self._default_allow()
@@ -3849,10 +4002,14 @@ class FlowDashApp(Viewer):
         self._menu_list.items = items
         self._refresh_menu_bar()
         if self._shell is not None:
-            self._shell.refresh("dashboards")
-            if self.chats:
+            if self._kind_on(DASHBOARD_KIND):
+                self._shell.refresh(DASHBOARDS_SECTION_ID)
+            if self._lists_chats():
                 self._shell.refresh(CHATS_SECTION_ID)
-            self._shell.refresh(REPORTS_SECTION_ID)
+            if self._kind_on(REPORT_KIND):
+                self._shell.refresh(REPORTS_SECTION_ID)
+        if self._dashboards_launcher is not None:
+            self._dashboards_launcher.refresh()
         if self._chats_launcher is not None:
             self._chats_launcher.refresh()
         if self._reports_launcher is not None:
@@ -3864,8 +4021,8 @@ class FlowDashApp(Viewer):
             self._home_page.ask.refresh_chats()
 
     def _launcher_path(self) -> str:
-        """Return where the launcher is: ``/``, unless that shows the home dashboard."""
-        return LAUNCHER_ROUTE if self.home_dashboard or self.home == "explore" else "/"
+        """Return where Browse opens: ``/?view=browse``."""
+        return HOME_BROWSE_URL
 
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
@@ -3934,7 +4091,7 @@ class FlowDashApp(Viewer):
         opens on its Explore view, which asks the question with *model_id*.
         """
         question = question.strip()
-        if not question:
+        if not question or not self._kind_on(CHAT_KIND):
             return False
         try:
             chat = self.store.create_asset(self._user_id, chat_title(question), kind=CHAT_KIND)
@@ -4030,6 +4187,8 @@ class FlowDashApp(Viewer):
         if model is None:
             logger.warning("Configured home dashboard not found: '%s'", self.home_dashboard)
             return False
+        if not self._kind_on(model.kind):
+            return False
         if (
             self.store.load_for_access(
                 self._identity, model.asset_id, default_allow=self._default_allow()
@@ -4072,8 +4231,13 @@ class FlowDashApp(Viewer):
             )
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
             pn.state.location.param.update(pathname=pathname)
-        elif pathname in LAUNCHER_ALIASES:
-            warn_deprecated(f"The {pathname} route", LAUNCHER_ROUTE, category=FutureWarning)
+        elif pathname in LAUNCHER_ROUTES:
+            if pathname in LAUNCHER_ALIASES:
+                warn_deprecated(f"The {pathname} route", HOME_BROWSE_URL, category=FutureWarning)
+            pathname = "/"
+            search = home_view_search(pn.state.location.search, HOME_BROWSE)
+            pn.state.location.param.update(pathname=pathname, search=search)
+            self._sync_menu_active(pathname, search)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
@@ -4100,10 +4264,18 @@ class FlowDashApp(Viewer):
             ]
             return
 
+        if (off := self._turned_off_at(pathname)) is not None:
+            self._notify(
+                "info", f"{_KIND_PLURALS[off]} are turned off in this app.", duration=4000
+            )
+            self._navigate_to("/")
+            return
+
         if pathname in ("/", *LAUNCHER_ROUTES):
             if (
                 pathname == "/"
                 and self.home_dashboard
+                and home_view(search) != HOME_BROWSE
                 and await self._show_home_dashboard(generation)
             ):
                 return
@@ -4211,6 +4383,7 @@ class FlowDashApp(Viewer):
                 self._unsaved_dialog,
                 *self._page_dialogs,
                 self._overlay,
+                *([self._share_dialog] if isinstance(content, Launcher) else []),
             ]
             self._shown_page = (
                 section.id if matched_section is not None else None,
@@ -4403,6 +4576,8 @@ class FlowDashApp(Viewer):
 
     def _get_dashboard_menu_items(self) -> list[dict]:
         items = []
+        if not self._kind_on(DASHBOARD_KIND):
+            return items
         dashboards = self.store.list_accessible(
             self._identity, default_allow=self._default_allow()
         )
@@ -4490,6 +4665,13 @@ class FlowDashApp(Viewer):
         source = self._copyable_dashboard(asset_id)
         if source is None:
             return None
+        if not self._kind_on(source.kind):
+            self._notify(
+                "info",
+                f"{_KIND_PLURALS[source.kind]} are turned off in this app.",
+                duration=4000,
+            )
+            return None
         title = unique_title(self.store, self._user_id, f"{source.title} copy", source.kind)
         try:
             model = copy_dashboard(self.store, source, self._user_id, title)
@@ -4524,6 +4706,12 @@ class FlowDashApp(Viewer):
             self._editor._guard_restricted(parsed, None)
         except PermissionError as exc:
             self._notify("error", f"Could not import {filename}: {error_text(exc)}", duration=8000)
+            return None
+        if not self._kind_on(parsed.kind):
+            plural = _KIND_PLURALS[parsed.kind].lower()
+            self._notify(
+                "error", f"Could not import {filename}: {plural} are turned off.", duration=5000
+            )
             return None
         title = unique_title(self.store, self._user_id, parsed.title, parsed.kind)
         try:
@@ -4655,6 +4843,8 @@ class FlowDashApp(Viewer):
         picked first if given; pass *templates* False to start it blank. A
         report always starts blank.
         """
+        if not self._kind_on(kind):
+            return
         report = kind == REPORT_KIND
         offered = [] if report else self._offered_templates()
         self._reset_dialog({"action": "create", **({"kind": kind} if report else {})}, "")
@@ -4667,8 +4857,8 @@ class FlowDashApp(Viewer):
         self._nav_drawer.open = False
 
     def _offered_templates(self) -> list:
-        """Return the templates this session may start a dashboard from, none when `templates` is off."""
-        if not self.templates:
+        """Return the templates this session may start a dashboard from, none when `templates` or dashboards are off."""
+        if not self.templates or not self._kind_on(DASHBOARD_KIND):
             return []
         from panel_flowdash.templates import find_templates, offered_templates
 
@@ -4785,6 +4975,8 @@ class FlowDashApp(Viewer):
         """
         from panel_flowdash.templates import document_model
 
+        if not self._kind_on(DASHBOARD_KIND):
+            raise PermissionError(f"{_KIND_PLURALS[DASHBOARD_KIND]} are turned off in this app.")
         title = unique_title(self.store, self._user_id, title)
         model = document_model(doc, self._user_id, title)
         self._editor._guard_restricted(model, None)
@@ -5405,15 +5597,21 @@ class FlowDashApp(Viewer):
         if path == "__new_dashboard__":
             self._open_create_dialog()
             return
+        if "?" in path:
+            self._navigate_url(path)
+            return
+        current_search = pn.state.location.search or ""
         if path == pn.state.location.pathname:
-            if "edit=true" in (pn.state.location.search or ""):
+            if "edit=true" in current_search:
                 # Back to view mode, asking about unsaved changes first like Done.
                 if self._has_unsaved_changes():
                     self._request_navigation(path)
                     return
                 pn.state.location.param.update(search="")
                 self._show_view_mode()
-            return
+                return
+            if not current_search:
+                return
         self._request_navigation(path)
 
     def _build_nav_menu(self):
@@ -5465,6 +5663,10 @@ class FlowDashApp(Viewer):
                 }
             )
 
+        items: list[dict] = [{"label": "Navigate", "icon": "menu", "items": nav_items}]
+        if not self._kind_on(DASHBOARD_KIND):
+            return items
+
         dashboards = self.store.list_accessible(
             self._identity, default_allow=self._default_allow()
         )
@@ -5487,10 +5689,8 @@ class FlowDashApp(Viewer):
                 )
             dash_items.append({"label": d.title, "icon": "dashboard", "items": entries})
 
-        return [
-            {"label": "Navigate", "icon": "menu", "items": nav_items},
-            {"label": "Dashboards", "icon": "dashboard_customize", "items": dash_items},
-        ]
+        items.append({"label": "Dashboards", "icon": "dashboard_customize", "items": dash_items})
+        return items
 
     def _on_menu_bar_click(self, item):
         """Route a MenuBar click, dispatching dashboard management verbs."""
@@ -5635,6 +5835,13 @@ class FlowDashApp(Viewer):
             configured_sections = cls.param.sections.default
         page_entries = {k: v for k, v in registry.items() if v.metadata.page}
         section_list = [s for s in (configured_sections or ()) if isinstance(s, SidebarSection)]
+        if not any(s.id == DASHBOARDS_SECTION_ID for s in section_list):
+            section_list.append(dashboards_section())
+        if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
+            if not any(s.id == CHATS_SECTION_ID for s in section_list):
+                section_list.append(chats_section())
+        if not any(s.id == REPORTS_SECTION_ID for s in section_list):
+            section_list.append(reports_section())
         cls._validate_section_routes(section_list, page_entries)
 
         def factory():
@@ -5650,10 +5857,6 @@ class FlowDashApp(Viewer):
             f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
             f"{DASH_ROUTE_PREFIX}[^/]+": factory,
         }
-        if params.get("chats", cls.param.chats.default) or params.get("home") == "explore":
-            section_list.append(chats_section())
-        if not any(s.id == REPORTS_SECTION_ID for s in section_list):
-            section_list.append(reports_section())
         for section in section_list:
             if section.route:
                 prefix = f"/{section.route}"
@@ -5666,3 +5869,49 @@ class FlowDashApp(Viewer):
             if v.metadata.page:
                 routes[f"/{app_id}"] = factory
         return routes
+
+    @classmethod
+    def oauth_patterns(
+        cls,
+        project_dir: str | pathlib.Path,
+        *,
+        project_file: str | pathlib.Path | None = None,
+        database_url: str | None = None,
+        mcp_servers: t.Mapping[str, t.Any] | None = None,
+        auth_config: AuthConfig | t.Callable[[], AuthConfig] | None = None,
+        trusted_proxies: t.Iterable[str] = (),
+        url_prefix: str = "",
+        client_name: str = "FlowDash",
+        oauth_manager: t.Any = None,
+    ) -> list[tuple]:
+        """Return Tornado ``extra_patterns`` serving FlowDash's OAuth 2.1 MCP routes."""
+        from panel_flowdash.admin.sections import project_admins
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        resolved_dir = pathlib.Path(project_dir).resolve()
+        resolved_file = (
+            pathlib.Path(project_file).resolve()
+            if project_file is not None
+            else resolved_dir / PROJECT_FILE
+        )
+        default_auth = AuthConfig() if auth_config is None else auth_config
+        get_auth = default_auth if callable(default_auth) else (lambda: default_auth)
+
+        def get_admins():
+            if not resolved_file.is_file():
+                return []
+            return project_admins(_unloaded_project(resolved_file, {}))
+
+        ctx = build_project_oauth_context(
+            project_dir=resolved_dir,
+            project_file=resolved_file,
+            database_url=database_url,
+            mcp_servers=mcp_servers,
+            get_auth_config=get_auth,
+            get_project_admins=get_admins,
+            trusted_proxies=trusted_proxies,
+            url_prefix=url_prefix,
+            client_name=client_name,
+            oauth_manager=oauth_manager,
+        )
+        return oauth_extra_patterns(ctx)

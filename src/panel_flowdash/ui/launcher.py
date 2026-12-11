@@ -1,4 +1,4 @@
-"""Browse: the dashboards, reports and chats a person may open, and the project's code pages."""
+"""The asset pages: Browse, Dashboards, Chats and Reports, the assets a person may open, and the project's code pages."""
 
 from __future__ import annotations
 
@@ -27,9 +27,9 @@ from panel_flowdash.component_spec import _ports_from_metadata
 from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
-from panel_flowdash.ui.asset_browser import AssetBrowser
+from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
 from panel_flowdash.ui.settings_dialog import entries_from_permission
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, WIDTH, below, m, page_column, px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, m, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -39,9 +39,7 @@ if t.TYPE_CHECKING:
 # The app's component catalog route; not imported from the app, which imports this module.
 COMPONENTS_ROUTE = "/components"
 
-OPEN_ACTION = {"label": "Open", "icon": "visibility"}
-
-# Height of a grid card's thumbnail; the actions menu sits just below it.
+# Height of a template preview's thumbnail in the template picker.
 _THUMB_HEIGHT = 148
 
 # Tile sizes TileGrid falls back to for a tile without a saved layout entry.
@@ -120,6 +118,11 @@ _LAYOUT_CSS = f"""
 :host {{ padding-top: {px(6)}; padding-bottom: {px(8)}; }}
 /* Auto margins on a stretched flex item shrink it to its content. */
 :host {{ width: 100% !important; }}
+/* Bokeh caps a child at its parent's height (max-height: 100%), and the page
+   column is as tall as the window: cards taller than that overflowed their
+   box, under the Pages section below. Every part keeps its full height. */
+:host {{ max-height: none !important; }}
+.flowdash-browse, .flowdash-launcher-pages {{ flex: none; max-height: none !important; }}
 @media {below("sm")} {{
   :host {{ padding-top: 16px; padding-bottom: 48px; }}
 }}
@@ -542,37 +545,6 @@ KIND_LABELS = {
 # Blocks a report's thumbnail draws, from the top of its page.
 _PAGE_BLOCKS = 4
 
-_TEMPLATE_CSS = """
-.template .caption { margin: 0; padding: var(--fd-space-2, 4px) var(--fd-space-5, 16px) var(--fd-space-5, 16px); font-size: var(--fd-text-sm, 0.75rem); line-height: 17px; color: var(--mui-palette-text-secondary); }
-.template .name { padding: var(--fd-space-4, 12px) var(--fd-space-5, 16px) 0; font-size: var(--fd-text-lg, 0.875rem); font-weight: 500; }
-"""
-
-
-def _row_css(count: int) -> str:
-    """Lay *count* first-run cards out as one row that fills the width, a column on phones."""
-    return f"""
-:host {{
-  display: grid !important;
-  grid-template-columns: repeat({max(count, 1)}, minmax(0, 1fr));
-  gap: 16px;
-}}
-@media (max-width: 600px) {{
-  :host {{ grid-template-columns: minmax(0, 1fr); }}
-}}
-"""
-
-
-_EMPTY_CARD_CSS = (
-    _ICON_CSS
-    + """
-:host { display: block; width: 100%; height: 100%; }
-.step { padding: var(--fd-space-5, 16px) var(--fd-space-5, 16px) var(--fd-space-2, 4px); color: var(--mui-palette-text-primary); }
-.step .mi { font-size: 1.75rem; color: var(--mui-palette-primary-main); }
-.step .name { margin-top: var(--fd-space-3, 8px); font-size: var(--fd-title-sm, 1rem); font-weight: 500; }
-.step .text { margin-top: var(--fd-space-2, 4px); font-size: var(--fd-text-md, 0.8125rem); line-height: 19px; color: var(--mui-palette-text-secondary); }
-"""
-)
-
 
 def initials(name: str) -> str:
     """Return up to two initials of *name*, e.g. ``"SK"`` for ``"sam.kim"`` or ``"Sam Kim"``."""
@@ -657,14 +629,15 @@ def chat_thumbnail(model: AssetModel, icons: dict[str, str | None] | None = None
 
 
 class Launcher(Viewer):
-    """Browse: the person's dashboards, reports and chats, with filters, sorting and New.
+    """An asset page: Browse with every kind, or Dashboards, Chats or Reports with `kind` fixed.
 
-    The kind chips pick which assets are listed, with how many there are of
-    each. The owner menu keeps those of anyone, the person's own or those
-    shared with them, and a search keeps those whose title has the text.
-    Cards draw each kind as it looks: a dashboard's tiles, a report's page
-    and a chat's question over its answer. New makes a dashboard, a report
-    or a dashboard from a template, or imports a file.
+    The header names the page, counts its assets and holds New, which makes
+    the page's kind (any kind on Browse), from a template or by importing a
+    file. On Browse the kind chips pick which assets are listed, with how
+    many there are of each. The owner menu keeps those of anyone, the
+    person's own or those shared with them, and a search keeps those whose
+    title has the text. Cards draw each kind as it looks: a dashboard's
+    tiles, a report's page and a chat's question over its answer.
 
     Card actions are dispatched through :meth:`FlowDashApp._on_dashboard_action`,
     so actions a subclass adds to the app's action tuples appear here as well.
@@ -712,6 +685,21 @@ class Launcher(Viewer):
 
     _SORT_LABELS: t.ClassVar[dict[str, str]] = {"edited": "Last edited", "name": "Name"}
 
+    _TITLES: t.ClassVar[dict[str, str]] = {
+        "all": "Browse",
+        DASHBOARD_KIND: "Dashboards",
+        REPORT_KIND: "Reports",
+        CHAT_KIND: "Chats",
+    }
+
+    #: The list view's columns after the name, by the kind the page lists.
+    _COLUMNS: t.ClassVar[dict[str, list[str]]] = {
+        "all": ["kind", "owner", "edited", "sharing"],
+        DASHBOARD_KIND: ["owner", "edited", "sharing"],
+        REPORT_KIND: ["owner", "edited", "sharing"],
+        CHAT_KIND: ["answers", "edited"],
+    }
+
     def __init__(self, app: FlowDashApp, **params):
         super().__init__(**params)
         self._app = app
@@ -723,18 +711,17 @@ class Launcher(Viewer):
             sort=self.sort,
             view_mode=self.view_mode,
             sort_labels=dict(self._SORT_LABELS),
-            thumb_height=_THUMB_HEIGHT,
             css_classes=["flowdash-browse"],
         )
-        self._browser.link(
-            self,
-            kind="kind",
-            owner="filter",
-            search="search",
-            sort="sort",
-            view_mode="view_mode",
-            bidirectional=True,
-        )
+        links = {
+            "owner": "filter",
+            "search": "search",
+            "sort": "sort",
+            "view_mode": "view_mode",
+        }
+        if not self.fixed_kind:
+            links["kind"] = "kind"
+        self._browser.link(self, **links, bidirectional=True)
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
@@ -755,10 +742,7 @@ class Launcher(Viewer):
         self._layout = pn.Column(
             sizing_mode="stretch_width",
             margin=0,
-            # The Chats page lists one person's chats, a reading column; Browse is wide.
-            styles=page_column(
-                "reading" if self.fixed_kind and self.kind == CHAT_KIND else "wide"
-            ),
+            styles=page_column("wide"),
             stylesheets=[_LAYOUT_CSS],
             css_classes=["flowdash-launcher", PAGE_COLUMN_CLASS],
         )
@@ -776,6 +760,8 @@ class Launcher(Viewer):
         """Reload the assets from the store and rebuild the page."""
         app = self._app
         kinds = self._kinds()
+        if not self.fixed_kind and self.kind != "all" and self.kind not in kinds:
+            self.kind = "all"
         self._assets = [
             model
             for model in app.store.list_accessible(
@@ -783,23 +769,34 @@ class Launcher(Viewer):
             )
             if model.kind in kinds
         ]
+        page = self.kind if self.fixed_kind else "all"
         with pn.io.hold():
             self._browser.param.update(
+                kind=self.kind,
                 items=self._items(),
+                title=self._TITLES[page],
                 kinds=self._kind_chips(),
-                show_kinds=not self.fixed_kind,
+                # One kind listed has nothing to pick between.
+                show_kinds=not self.fixed_kind and len(kinds) > 1,
                 owner_labels={}
                 if self.fixed_kind and self.kind == CHAT_KIND
                 else dict(self._FILTER_LABELS),
                 new_items=self._new_items(),
-                show_cards=self._has_cards(),
+                new_label=f"New {KIND_LABELS[self.kind][0].lower()}" if self.fixed_kind else "New",
+                new_primary=self.kind if self.fixed_kind else "",
+                columns=list(self._COLUMNS[page]),
+                empty=self._empty(),
             )
             self._layout.objects = self._page_sections()
 
     def _kinds(self) -> tuple[str, ...]:
-        """Return the kinds Browse lists: chats only when the app lists people's chats."""
-        chats = self._app.chats or self._app.home == "explore"
-        return (DASHBOARD_KIND, REPORT_KIND, *((CHAT_KIND,) if chats else ()))
+        """Return the kinds Browse lists: those Admin leaves on, chats only when the app lists them."""
+        app = self._app
+        return tuple(
+            kind
+            for kind in (DASHBOARD_KIND, REPORT_KIND, CHAT_KIND)
+            if app._kind_on(kind) and (kind != CHAT_KIND or app._lists_chats())
+        )
 
     @property
     def assets(self) -> list[AssetModel]:
@@ -838,42 +835,59 @@ class Launcher(Viewer):
     # Page structure
     # ------------------------------------------------------------------
 
-    def _has_cards(self) -> bool:
-        # A page of one kind starts empty until it has one of that kind,
-        # whatever else the project holds.
-        return any(not self.fixed_kind or m.kind == self.kind for m in self._assets)
-
     def _page_sections(self) -> list:
-        # The toolbar stays above the empty state, so New is in the same place before and after.
-        sections = [self._browser]
-        if not self._has_cards():
-            sections.append(self._empty_state())
-        pages = self._pages_section()
+        sections: list = [self._browser]
+        pages = None if self.fixed_kind else self._pages_section()
         if pages is not None:
             sections.append(pages)
         sections.append(self._import_dialog)
         return sections
 
-    def _new_items(self) -> list[dict | None]:
-        items: list[dict | None] = [
-            {
-                "label": "Dashboard",
+    def _empty(self) -> dict[str, str]:
+        """Return what the page shows before it has any asset: an icon, a title and a sentence."""
+        if not self.fixed_kind:
+            kinds = ", ".join(self._TITLES[kind].lower() for kind in self._kinds())
+            kinds = " and ".join(kinds.rsplit(", ", 1)).capitalize()
+            return {
                 "icon": KIND_LABELS[DASHBOARD_KIND][1],
-                "new": DASHBOARD_KIND,
-            },
-            {
-                "label": "Report",
-                "icon": KIND_LABELS[REPORT_KIND][1],
-                "new": REPORT_KIND,
-            },
-            None,
-        ]
-        if self._app.home == "explore" and self._app._can_ask():
-            items.insert(0, {"label": "Chat", "icon": KIND_LABELS[CHAT_KIND][1], "new": CHAT_KIND})
+                "title": "No assets yet",
+                "text": f"{kinds} you and your team make show up here."
+                if kinds
+                else "Every kind of asset this app lists is turned off in Admin.",
+            }
+        noun = self._TITLES[self.kind]
+        text = (
+            "Questions you ask on Home are kept here as chats."
+            if self.kind == CHAT_KIND
+            else f"{noun} you and your team make show up here."
+        )
+        return {"icon": KIND_LABELS[self.kind][1], "title": f"No {noun.lower()} yet", "text": text}
+
+    def _new_items(self) -> list[dict | None]:
+        """Return New's items: on a page of one kind, that kind first and what else makes one."""
+        app = self._app
+        can_chat = app.home == "explore" and app._can_ask()
+        made = {
+            CHAT_KIND: can_chat,
+            DASHBOARD_KIND: not self.fixed_kind or self.kind == DASHBOARD_KIND,
+            REPORT_KIND: not self.fixed_kind or self.kind == REPORT_KIND,
+        }
         if self.fixed_kind:
-            own = [item for item in items if item and item["new"] == self.kind]
-            items = own + [item for item in items if item not in own]
-        templates = self._app._offered_templates()
+            made = {kind: made[kind] and kind == self.kind for kind in made}
+        made = {kind: made[kind] and app._kind_on(kind) for kind in made}
+        items: list[dict | None] = [
+            {"label": KIND_LABELS[kind][0], "icon": KIND_LABELS[kind][1], "new": kind}
+            for kind in (CHAT_KIND, DASHBOARD_KIND, REPORT_KIND)
+            if made[kind]
+        ]
+        if self.fixed_kind and self.kind == CHAT_KIND:
+            # A chat starts on Home; there is nothing to import or start from.
+            return items
+        items.append(None)
+        # Templates make dashboards, so a page of reports leaves them out.
+        templates = (
+            [] if self.fixed_kind and self.kind == REPORT_KIND else self._app._offered_templates()
+        )
         if templates:
             items.append(
                 {
@@ -882,18 +896,24 @@ class Launcher(Viewer):
                     "new": "template",
                 }
             )
-        items.append(
-            {
-                "label": "Import a file",
-                "icon": "upload_file",
-                "new": "import",
-            }
-        )
+        # A file holds a dashboard or a report.
+        if made[DASHBOARD_KIND] or made[REPORT_KIND]:
+            items.append(
+                {
+                    "label": "Import a file",
+                    "icon": "upload_file",
+                    "new": "import",
+                }
+            )
+        while items and items[-1] is None:
+            items.pop()
         return items
 
     def new(self, what: str, template: str | None = None):
         """Start a new asset: a ``"chat"`` on Home, a ``"dashboard"``, a ``"report"``, one from a ``"template"``, or ``"import"`` a file."""
         app = self._app
+        if what in KIND_LABELS and not app._kind_on(what):
+            return
         if what == CHAT_KIND:
             app._show_ask_home()
         elif what == DASHBOARD_KIND:
@@ -903,7 +923,8 @@ class Launcher(Viewer):
         elif what == "template":
             app._open_create_dialog(template=template)
         elif what == "import":
-            self._import_dialog.open = True
+            if app._kind_on(DASHBOARD_KIND) or app._kind_on(REPORT_KIND):
+                self._import_dialog.open = True
 
     def _pages_section(self):
         # Components that are also pages are listed in the component catalog instead.
@@ -998,154 +1019,6 @@ class Launcher(Viewer):
         self._app._import_dashboard_file(filename, content)
 
     # ------------------------------------------------------------------
-    # First run
-    # ------------------------------------------------------------------
-
-    def _first_steps(self) -> list[tuple[str, str, str, str, t.Callable[[], None], bool]]:
-        """Return the first steps of an empty project: (icon, name, text, button, action, primary)."""
-        app = self._app
-        steps = []
-        if app.home == "explore":
-            steps.append(
-                (
-                    "forum",
-                    "Ask a question",
-                    "Start with a question about your data. Your chats are kept here.",
-                    "Go to Ask",
-                    app._show_ask_home,
-                    True,
-                )
-            )
-        steps += [
-            (
-                KIND_LABELS[DASHBOARD_KIND][1],
-                "New dashboard",
-                "A grid of charts, tables and controls you lay out.",
-                "New dashboard",
-                partial(self.new, DASHBOARD_KIND),
-                not steps,
-            ),
-            (
-                KIND_LABELS[REPORT_KIND][1],
-                "New report",
-                "A document of text and live charts to share or export.",
-                "New report",
-                partial(self.new, REPORT_KIND),
-                False,
-            ),
-        ]
-        return steps
-
-    def _step_card(self, icon, name, text, button, action, primary):
-        html = pn.pane.HTML(
-            f'<div class="step">{_icon(icon)}<div class="name">{escape(name)}</div>'
-            f'<div class="text">{escape(text)}</div></div>',
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_EMPTY_CARD_CSS],
-        )
-        return pmui.Paper(
-            html,
-            pmui.Button(
-                label=button,
-                variant="contained" if primary else "outlined",
-                size="small",
-                margin=m(3, 5, 5),
-                on_click=lambda _event: action(),
-            ),
-            variant="outlined",
-            sizing_mode="stretch_width",
-            margin=0,
-            css_classes=["flowdash-first-step"],
-        )
-
-    def _template_card(self, template) -> pmui.Paper:
-        from panel_flowdash.ui.template_picker import preview_html
-
-        html = pn.pane.HTML(
-            '<div class="card template">'
-            + preview_html(template, self._component_icons()).replace(
-                '<div class="caption">',
-                f'<div class="name">{escape(template.name)}</div><div class="caption">',
-                1,
-            )
-            + "</div>",
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_CARD_CSS, _TEMPLATE_CSS],
-        )
-        clickable = pmui.Clickable(object=html, sizing_mode="stretch_width", margin=0)
-        clickable.on_click(lambda *_: self.new("template", template.id))
-        return pmui.Paper(
-            clickable,
-            variant="outlined",
-            sizing_mode="stretch_width",
-            margin=0,
-            stylesheets=[_PAPER_CSS],
-            css_classes=["flowdash-template-card"],
-        )
-
-    def _empty_state(self):
-        first_steps = self._first_steps()
-        text = "Dashboards, reports and chats you and your team make show up here."
-        if self.fixed_kind:
-            icon = KIND_LABELS[self.kind][1]
-            first_steps = [
-                (*step[:5], i == 0)
-                for i, step in enumerate(step for step in first_steps if step[0] == icon)
-            ]
-            text = (
-                "Your chats show up here."
-                if self.kind == CHAT_KIND
-                else f"{KIND_LABELS[self.kind][0]}s you and your team make show up here."
-            )
-        steps = [self._step_card(*step) for step in first_steps]
-        objects = [
-            pmui.Typography(
-                "Nothing here yet", variant="h5", margin=(24, 0, 0, 0), align="center"
-            ),
-            pmui.Typography(
-                text,
-                variant="body2",
-                sx={"color": "text.secondary"},
-                margin=(4, 0, 0, 0),
-                align="center",
-                styles={"text-align": "center", "max-width": "520px"},
-            ),
-            pn.Column(
-                *steps,
-                margin=(24, 0, 0, 0),
-                sizing_mode="stretch_width",
-                stylesheets=[_row_css(len(steps))],
-            ),
-        ]
-        templates = self._app._offered_templates() if self.kind != CHAT_KIND else []
-        if templates:
-            objects += [
-                pmui.Typography(
-                    "Or start from a template", variant="subtitle1", margin=(32, 0, 12, 0)
-                ),
-                pn.Column(
-                    *[self._template_card(template) for template in templates],
-                    margin=0,
-                    sizing_mode="stretch_width",
-                    stylesheets=[_row_css(min(len(templates), 3))],
-                ),
-            ]
-        return pn.Column(
-            *objects,
-            margin=(16, 0, 8, 0),
-            sizing_mode="stretch_width",
-            styles={
-                "max-width": f"var(--fd-width-reading, {WIDTH['reading']}px)",
-                "margin": "0 auto",
-            },
-            # Auto margins on a stretched flex item shrink it to its content.
-            stylesheets=[":host { width: 100% !important; }"],
-            css_classes=["flowdash-launcher-empty"],
-        )
-
-    # ------------------------------------------------------------------
     # Asset cards
     # ------------------------------------------------------------------
 
@@ -1179,6 +1052,7 @@ class Launcher(Viewer):
             "initials": initials(model.owner),
             "owned": self._owned(model),
             "meta": self._meta_text(model),
+            **({"answers": str(len(chat_answers(model)))} if model.kind == CHAT_KIND else {}),
             "updated": model.updated_at.timestamp() * 1000 if model.updated_at else None,
             "updated_text": relative_time(model.updated_at) or "",
             "sharing": {"icon": sharing_icon, "text": sharing_text, "title": sharing_title},
@@ -1202,9 +1076,9 @@ class Launcher(Viewer):
     def _meta_text(self, model: AssetModel) -> str:
         if model.kind == CHAT_KIND:
             return chat_meta(model)
+        # Who owns it has its own row and column; the meta line says what and when.
         when = relative_time(model.updated_at)
-        owner = "you" if self._owned(model) else model.owner
-        return f"Edited {when} by {owner}" if when else f"Owned by {owner}"
+        return f"Edited {when}" if when else KIND_LABELS[model.kind][0]
 
     def _sharing(self, model: AssetModel) -> tuple[str, str, str]:
         """Return the icon, text and tooltip saying who else may open *model*."""
@@ -1231,9 +1105,9 @@ class Launcher(Viewer):
         return {"type": "tiles", "tiles": tiles}
 
     def _menu_items(self, model: AssetModel) -> list[dict | None]:
-        """Open, then the app's actions with a divider before destructive ones."""
+        """Return the app's actions, a divider before destructive ones; the card itself opens."""
         app = self._app
-        items: list[dict | None] = [OPEN_ACTION]
+        items: list[dict | None] = []
         if model.kind == CHAT_KIND:
             actions = [
                 a
@@ -1243,7 +1117,7 @@ class Launcher(Viewer):
         else:
             actions = list(app._dashboard_menu_actions(model))
         for action in actions:
-            if action.get("color") == "error" and items[-1] is not None:
+            if action.get("color") == "error" and items and items[-1] is not None:
                 items.append(None)
             items.append(dict(action))
         return items
@@ -1252,6 +1126,9 @@ class Launcher(Viewer):
         # The browser names the action, so run only one this asset's menu offers.
         model = next((m for m in self._assets if m.asset_id == asset_id), None)
         if model is None:
+            return
+        if action == OPEN:
+            self._app._on_dashboard_action(OPEN, asset_id, model.title)
             return
         offered = {
             self._app._action_key(item)

@@ -291,6 +291,7 @@ class Serve(_PanelServe):
     _admin_link_prefix: str | None = None
     _ssl = False
     _schedule_params: dict | None = None
+    _oauth_patterns: list | None = None
     _current_auth_config: Callable[[], AuthConfig] | None = None
 
     name = "serve"
@@ -579,6 +580,21 @@ class Serve(_PanelServe):
         if project_dir.is_dir():
             self._schedule_params["project_dir"] = project_dir
         self._apps = build_applications(routes, title=title, location=True)
+        from panel_flowdash.oauth_routes import build_project_oauth_context, oauth_extra_patterns
+
+        self._oauth_patterns = oauth_extra_patterns(
+            build_project_oauth_context(
+                project_dir=project_dir,
+                project_file=project_file,
+                database_url=options.get("database_url"),
+                mcp_servers=options.get("mcp_servers"),
+                get_auth_config=current_auth_config,
+                get_project_admins=lambda: _project_admins(project_file, project_dir),
+                trusted_proxies=options.get("trusted_proxies") or (),
+                url_prefix=url_prefix,
+                client_name=title or "FlowDash",
+            )
+        )
         if options.get("admin_link", True) and args.admin_link:
             allow_adding_admins()
         if options.get("admin_link", True) and (
@@ -624,6 +640,8 @@ class Serve(_PanelServe):
         kwargs["extra_patterns"].append(
             (r"/.+/static/extensions/(.*)", MultiRootStaticHandler, dict(root=extension_dirs))
         )
+        if self._oauth_patterns:
+            kwargs["extra_patterns"].extend(self._oauth_patterns)
         # Only requests no route matches reach the default handler, so unlike a
         # catch-all route it cannot shadow static files or login endpoints.
         kwargs.setdefault("default_handler_class", _NotFoundHandler)

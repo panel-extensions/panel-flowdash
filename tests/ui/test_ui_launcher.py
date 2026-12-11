@@ -71,9 +71,8 @@ def test_card_menu_lists_actions(page, tmp_path):
 
     menu = _open_menu(page, "Sales")
 
-    # Each item's text starts with its icon's ligature name.
+    # Each item's text starts with its icon's ligature name. The card opens, so there is no Open.
     labels = [
-        "Open",
         "Edit",
         "Rename",
         "Duplicate",
@@ -87,10 +86,10 @@ def test_card_menu_lists_actions(page, tmp_path):
     )
     expect(menu.get_by_role("separator")).to_have_count(1)
     color = menu.get_by_role("menuitem", name="Delete").evaluate("e => getComputedStyle(e).color")
-    open_color = menu.get_by_role("menuitem", name="Open").evaluate(
+    edit_color = menu.get_by_role("menuitem", name="Edit").evaluate(
         "e => getComputedStyle(e).color"
     )
-    assert color != open_color
+    assert color != edit_color
 
 
 def test_duplicate_adds_a_card(page, tmp_path):
@@ -135,8 +134,12 @@ def test_card_opens_dashboard(page, tmp_path):
     wait_until(lambda: page.url.endswith(f"/asset/{model.asset_id}"), page)
     expect(page.get_by_text("gauge", exact=True)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(_cards(page)).to_have_count(0)
-    # The breadcrumb switcher is created by the click and renamed by the load.
-    expect(page.locator(".header").get_by_role("button", name="Sales")).to_be_visible()
+    # The breadcrumb is shown by the click and renamed by the load.
+    expect(
+        page.locator(
+            'header.MuiAppBar-root nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label'
+        )
+    ).to_have_text("Sales")
     assert errors == []
 
 
@@ -158,7 +161,10 @@ def test_filters_and_sort(page, tmp_path):
     page.get_by_role("button", name="Me", exact=True).click()
     page.get_by_role("menuitem", name="Shared with me", exact=True).click()
     expect(titles).to_have_text(["Alpha"])
-    expect(page.get_by_text("Edited 1 minute ago by maya")).to_be_visible()
+    card = page.locator(".flowdash-dashboard-card")
+    expect(card.locator(".meta")).to_have_text("Edited 1 minute ago")
+    # Owners differ between the cards, so each card names its owner.
+    expect(card.locator(".who")).to_contain_text("maya")
 
 
 def _chip_boxes(page):
@@ -197,9 +203,18 @@ def test_list_view(page, tmp_path):
 
     page.get_by_role("button", name="List view").click()
 
-    expect(page.locator(".flowdash-dashboard-card .card.row")).to_have_count(1)
+    row = page.locator(".flowdash-dashboard-card .card.row")
+    expect(row).to_have_count(1)
+    head = page.locator(".flowdash-browse-list-head")
+    expect(head).to_have_text(re.compile("Name.*Kind.*Owner.*Last edited.*Sharing"))
+    # One list with dividers: a rule under each row and no outline around it.
+    assert row.evaluate("e => getComputedStyle(e.parentElement).borderTopWidth") == "0px"
+    assert row.evaluate("e => getComputedStyle(e).borderBottomWidth") == "1px"
+    # The list starts at the column's edge, as the header does.
+    title = page.locator(".flowdash-browse-header h1").bounding_box()
+    assert abs(row.bounding_box()["x"] - title["x"]) <= 1
     _open_menu(page, "Sales")
-    expect(page.get_by_role("menuitem", name="Open")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="Edit")).to_be_visible()
 
 
 def test_long_title_does_not_reach_the_menu(page, tmp_path):
@@ -215,10 +230,15 @@ def test_long_title_does_not_reach_the_menu(page, tmp_path):
 def test_empty_state(page, tmp_path):
     _serve(page, tmp_path)
 
-    expect(page.get_by_text("Nothing here yet")).to_be_visible()
-    expect(page.get_by_text("Or start from a template")).to_be_visible()
+    empty = page.locator(".flowdash-launcher-empty")
+    expect(empty).to_contain_text("No assets yet")
+    # Nothing to filter yet, and New stays in the header, so the empty state has no buttons.
+    expect(empty.get_by_role("button")).to_have_count(0)
+    expect(page.locator(".flowdash-browse-search")).to_have_count(0)
+    expect(page.locator(".flowdash-browse-count")).to_have_text("0")
 
-    page.get_by_role("button", name="New dashboard").click()
+    page.locator(".flowdash-browse-header").get_by_role("button", name="New").click()
+    page.get_by_role("menuitem", name="Dashboard").click()
 
     expect(page.get_by_role("dialog")).to_be_visible()
     expect(page.get_by_role("dialog")).to_contain_text("Create dashboard")
@@ -269,11 +289,14 @@ def test_search_sort_and_toggle_add_no_models(page, tmp_path):
     search.fill("ALP")
     expect(titles).to_have_text(["Alpha"])
     page.locator(".flowdash-browse-search input").fill("nothing")
-    expect(page.locator(".flowdash-launcher-no-match")).to_have_text(
-        "No assets match this filter."
-    )
+    no_match = page.locator(".flowdash-launcher-no-match")
+    expect(no_match).to_contain_text("Nothing matches \u201cnothing\u201d")
     search.press("Escape")
     expect(titles).to_have_count(3)
+    search.fill("nothing")
+    no_match.get_by_role("button", name="Clear search").click()
+    expect(titles).to_have_count(3)
+    expect(search).to_have_value("")
 
     page.locator(".flowdash-browse-sort").click()
     page.get_by_role("menuitem", name="Name", exact=True).click()
@@ -318,7 +341,7 @@ def test_arrow_keys_move_between_cards_and_enter_opens_one(page, tmp_path):
 
     cards.nth(1).focus()
     page.keyboard.press("Shift+F10")
-    expect(page.get_by_role("menuitem", name="Open")).to_be_visible()
+    expect(page.get_by_role("menuitem", name="Edit")).to_be_visible()
     page.keyboard.press("Escape")
     expect(page.get_by_role("menu")).to_have_count(0)
 

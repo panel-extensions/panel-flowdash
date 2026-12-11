@@ -11,6 +11,8 @@ import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
+from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
 
@@ -453,6 +455,8 @@ class CommandPaletteController:
 
     def _dashboard_items(self) -> list[dict]:
         app = self._app
+        if not app._kind_on(DASHBOARD_KIND):
+            return []
         current = self._dashboard()
         user_names = app._identity.user_names
         items = []
@@ -701,13 +705,23 @@ class CommandPaletteController:
                 "keywords": "toggle theme dark light mode",
             }
         )
+        if self._app._kind_on(DASHBOARD_KIND):
+            actions.append(
+                {
+                    "id": "action:dashboards",
+                    "label": "Dashboards",
+                    "description": "All dashboards",
+                    "icon": "space_dashboard",
+                    "keywords": "all dashboards",
+                }
+            )
         actions.append(
             {
                 "id": "action:home",
-                "label": "All dashboards",
-                "description": "Open the dashboard launcher",
+                "label": "Browse",
+                "description": "Open all assets on Home",
                 "icon": "home",
-                "keywords": "home launcher",
+                "keywords": "home browse launcher",
             }
         )
         return [{**action, "group": "Actions"} for action in actions]
@@ -905,6 +919,9 @@ class CommandPaletteController:
         dashboard = self._dashboard()
         if action == "theme":
             app._page.dark_theme = not app._page.dark_theme
+        elif action == "dashboards":
+            if app._kind_on(DASHBOARD_KIND):
+                self._navigate(f"/{DASHBOARDS_ROUTE}")
         elif action == "home":
             self._navigate(app._launcher_path())
         elif action == "rail" and self._has_rail_toggle():

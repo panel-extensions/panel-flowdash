@@ -36,6 +36,7 @@ from panel_flowdash.admin.form import (
     settings_schema,
 )
 from panel_flowdash.admin.kit import toolbar
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, KINDS, REPORT_KIND
 from panel_flowdash.document_title import APP_TITLE
 from panel_flowdash.favicon import (
     given_icon,
@@ -72,6 +73,39 @@ def _home_options() -> dict[str, t.Any]:
     return options
 
 
+#: The kinds of asset Admin can turn off, by their key in ``general``.
+ASSET_KIND_KEYS = {"chats": CHAT_KIND, "dashboards": DASHBOARD_KIND, "reports": REPORT_KIND}
+
+
+def _keep_a_kind(key: str) -> Callable[[bool, t.Any], str | None]:
+    def check(value: bool, section) -> str | None:
+        values = section.value or {}
+        if any(values.get(name, True) is not False for name in ASSET_KIND_KEYS):
+            return None
+        # Said once, at the first kind turned off.
+        first = next(name for name in ASSET_KIND_KEYS if name in values)
+        return "Keep at least one kind of asset on." if key == first else None
+
+    return check
+
+
+def _kind_setting(key: str, label: str, description: str) -> Setting:
+    return Setting(key, label, description, default=True, validate=_keep_a_kind(key))
+
+
+def asset_kinds(project: Project | None) -> frozenset[str]:
+    """Return the kinds of asset the project file's ``general`` section leaves on, by default all.
+
+    A kind that is off is hidden everywhere: its pages, menus and the
+    assistant's ways of making one. Its assets are kept.
+    """
+    general = (project.get("general") if project is not None else None) or {}
+    kinds = frozenset(
+        kind for key, kind in ASSET_KIND_KEYS.items() if general.get(key, True) is not False
+    )
+    return kinds or frozenset(KINDS)
+
+
 GENERAL_GROUPS = (
     Group(
         "Administrators",
@@ -88,6 +122,18 @@ GENERAL_GROUPS = (
                 default=[],
                 normalize=_admin_entry,
             ),
+        ),
+    ),
+    Group(
+        "Assets",
+        (
+            _kind_setting("chats", "Chats", "Questions asked on Home, kept to reread."),
+            _kind_setting("dashboards", "Dashboards", "Tiles wired from components."),
+            _kind_setting("reports", "Reports", "Documents of text and outputs."),
+        ),
+        description=(
+            "What people can make and open. Turning a kind off hides it everywhere and "
+            "keeps its assets, so turning it on again brings them back."
         ),
     ),
     Group(
@@ -662,7 +708,7 @@ def preview_html(
         apps.append(
             f'<div class="app {scheme}" style="{html.escape(style)}">'
             f'<div class="top"><b>{html.escape(title)}</b>'
-            '<span class="crumb">Dashboards \u203a Fleet Overview</span><span class="search"></span></div>'
+            '<span class="crumb">Home \u203a Fleet Overview</span><span class="search"></span></div>'
             '<div class="body"><div class="rail"><i></i><span class="on"><i></i></span><i></i></div>'
             '<div class="main"><div class="kpis">'
             '<div class="card kpi"><small>Turbines</small><span>71,790</span></div>'

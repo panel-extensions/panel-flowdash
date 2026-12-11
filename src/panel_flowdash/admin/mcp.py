@@ -23,13 +23,14 @@ import typing as t
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from pathlib import Path
+from urllib.parse import urlencode
 
 import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
-from panel_flowdash.admin.access import has_sign_in
+from panel_flowdash.admin.access import has_sign_in, session_is_local
 from panel_flowdash.admin.form import current_app
 from panel_flowdash.admin.kit import (
     DRAWER_SX,
@@ -77,6 +78,16 @@ from panel_flowdash.mcp import (
     split_command,
     url_origin,
     validate_server_name,
+)
+from panel_flowdash.oauth import (
+    OAuthConnectionInfo,
+    OAuthError,
+    OAuthTokenManager,
+    oauth_manager_for,
+    oauth_storage_blocked,
+    oauth_user_key,
+    safe_return_to,
+    session_url_prefix,
 )
 from panel_flowdash.project import (
     _FILE_LOCK,
@@ -187,6 +198,8 @@ def server_status(
     allowed_secret_env: Sequence[str] | None = None,
     project: t.Any = None,
     project_key: str | None = None,
+    oauth_info: OAuthConnectionInfo | None = None,
+    oauth_blocked: str | None = None,
 ) -> ServerStatus:
     """Return the status chip, tone and detail message for *config*."""
     if not config.enabled:
@@ -200,6 +213,24 @@ def server_status(
     secret_issues = config.secret_problems(allowed_secret_env=allowed_secret_env)
     if secret_issues:
         return ServerStatus("Needs secret", "error", secret_issues[0], error=True)
+    if config.is_oauth and config.auth is not None:
+        if oauth_blocked:
+            return ServerStatus("Needs setup", "warning", oauth_blocked, error=True)
+        if oauth_info is None:
+            detail = "Not connected. Connect your account to use this server."
+            return ServerStatus("Not connected", "outlined", detail)
+        if oauth_info.status == "revoked":
+            return ServerStatus(
+                "Revoked",
+                "error",
+                "Authorization was revoked. Reconnect to use this server.",
+                error=True,
+            )
+        if oauth_info.status == "expired":
+            return ServerStatus(
+                "Expired", "warning", "Authorization expired. Reconnect to use this server.", True
+            )
+        return ServerStatus("Connected", "success", "")
     check = get_mcp_check(config.name, project=project, project_key=project_key)
     if check is None:
         return ServerStatus("Not tested", "", "")
@@ -260,6 +291,8 @@ class MCPSettings(Viewer):
         show_access: bool = True,
         show_add: bool = True,
         on_change: Callable[[], None] | None = None,
+        oauth_manager: OAuthTokenManager | None = None,
+        identity: t.Any = None,
         **params,
     ):
         super().__init__(editable=editable, **params)
@@ -271,6 +304,8 @@ class MCPSettings(Viewer):
         self._show_access = show_access
         self._show_add = show_add
         self._on_change = on_change
+        self._explicit_oauth_manager = oauth_manager
+        self._explicit_identity = identity
 
         self._alert = pmui.Alert(
             object="",
@@ -365,10 +400,54 @@ class MCPSettings(Viewer):
         return bool(self._app._still_admin())
 
     def _identity(self):
+        if self._explicit_identity is not None:
+            return self._explicit_identity
         return getattr(self._app, "_identity", None) if self._app is not None else None
 
     def _signed_in(self) -> bool:
         return has_sign_in(self._identity())
+
+    def _oauth_manager(self) -> OAuthTokenManager | None:
+        if self._explicit_oauth_manager is not None:
+            return self._explicit_oauth_manager
+        if self._app is not None and hasattr(self._app, "_oauth_manager"):
+            return self._app._oauth_manager()
+        directory = self._project_directory()
+        try:
+            return oauth_manager_for(directory) if directory is not None else None
+        except OAuthError as exc:
+            logger.warning("OAuth MCP servers are unavailable: %s", exc)
+            return None
+
+    def _oauth_storage_blocked(self) -> str | None:
+        trusted = getattr(self._app, "trusted_proxies", ()) if self._app is not None else ()
+        is_local = session_is_local(pn.state.curdoc, trusted)
+        return oauth_storage_blocked(signed_in=self._signed_in(), is_local=is_local)
+
+    def _oauth_connect_url(self, server_name: str) -> str:
+        prefix = session_url_prefix()
+        loc = getattr(pn.state, "location", None)
+        pathname = getattr(loc, "pathname", None) if loc is not None else None
+        default_next = f"{prefix}/admin/mcp"
+        next_path = safe_return_to(pathname, default_next)
+        return f"{prefix}/oauth/start?{urlencode({'server': server_name, 'next': next_path})}"
+
+    def _oauth_connection_info(self, server: MCPServerConfig) -> OAuthConnectionInfo | None:
+        if not server.is_oauth:
+            return None
+        manager = self._oauth_manager()
+        user_key = oauth_user_key(self._identity())
+        if manager is None or user_key is None:
+            return None
+        try:
+            info = manager.connection_info(server.name, user_key)
+        except Exception as exc:
+            logger.warning("Could not read OAuth status for %r: %s", server.name, error_text(exc))
+            return None
+        if info is not None and server.url:
+            if info.resource is None or url_origin(info.resource) != url_origin(server.url):
+                return None
+        return info
 
     def _is_admin(self) -> bool:
         if self._app is None:
@@ -504,16 +583,23 @@ class MCPSettings(Viewer):
         allowed_env: frozenset[str],
         allowed_secret_env: tuple[str, ...],
     ):
+        oauth_info = self._oauth_connection_info(server) if server.is_oauth else None
+        oauth_blocked = self._oauth_storage_blocked() if server.is_oauth else None
         status = server_status(
             server,
             allowed_stdio=allowed,
             allowed_stdio_env=allowed_env,
             allowed_secret_env=allowed_secret_env,
             project=self.project,
+            oauth_info=oauth_info,
+            oauth_blocked=oauth_blocked,
         )
         color = _TRANSPORT_COLORS.get(server.transport, "#455a64")
         badge_text = "HTTP" if server.transport == "http" else "STDIO"
-        chips_html = chip(badge_text, "outlined") + chip(status.chip, status.tone)
+        chips_html = chip(badge_text, "outlined")
+        if server.is_oauth:
+            chips_html += chip("OAuth", "outlined")
+        chips_html += chip(status.chip, status.tone)
         if server.locked:
             chips_html += chip("In code", "outlined")
         if self.editable and self._show_access and not server.access.is_empty:
@@ -527,7 +613,10 @@ class MCPSettings(Viewer):
         if self.editable:
             if server.transport == "http" and server.url:
                 parts = [f"{LINK_SVG}<code>{esc(redact_secrets(server.url))}</code>"]
-                if server.token is not None:
+                if server.is_oauth and server.auth is not None:
+                    scope_str = ", ".join(server.auth.scopes) if server.auth.scopes else "default"
+                    parts.append(f"{LOCK_SVG}<span>OAuth (scopes: {esc(scope_str)})</span>")
+                elif server.token is not None:
                     parts.append(
                         f"{KEY_SVG}<span>token: {esc(_secret_summary(server.token))}</span>"
                     )
@@ -546,7 +635,7 @@ class MCPSettings(Viewer):
                         f"{'' if len(server.env) == 1 else 's'}</span>"
                     )
                 detail_html = f'<div class="detail">{" · ".join(parts)}</div>'
-        if status.detail and (self.editable or not status.error):
+        if status.detail and (self.editable or server.is_oauth or not status.error):
             detail_html += (
                 f'<div class="detail"><span class="small muted">{esc(status.detail)}</span></div>'
             )
@@ -595,6 +684,43 @@ class MCPSettings(Viewer):
         )
 
         card_items: list[t.Any] = [body]
+        if server.is_oauth and server.enabled:
+            needs_connect = oauth_info is None or oauth_info.status != "active"
+            buttons: list[t.Any] = []
+            if needs_connect:
+                buttons.append(
+                    pmui.Button(
+                        label="Connect" if oauth_info is None else "Reconnect",
+                        icon="link",
+                        variant="contained",
+                        color="primary" if oauth_info is None else "warning",
+                        size="small",
+                        margin=0,
+                        href="" if oauth_blocked else self._oauth_connect_url(server.name),
+                        disabled=bool(oauth_blocked),
+                        css_classes=["flowdash-mcp-oauth-connect"],
+                    )
+                )
+            if not needs_connect:
+                disconnect = pmui.Button(
+                    label="Disconnect",
+                    icon="link_off",
+                    variant="text",
+                    color="error",
+                    size="small",
+                    margin=0,
+                    css_classes=["flowdash-mcp-oauth-disconnect"],
+                )
+                disconnect.on_click(
+                    lambda _event, name=server.name: pn.state.execute(
+                        partial(self.disconnect_oauth, name)
+                    )
+                )
+                buttons.append(disconnect)
+            card_items.append(
+                toolbar(*buttons, margin=m(4, 0, 0, 0), styles={"flex-wrap": "wrap", "gap": "8px"})
+            )
+
         if self._server_extra is not None:
             try:
                 extra = self._server_extra(server, self.editable)
@@ -683,6 +809,21 @@ class MCPSettings(Viewer):
             data["servers"] = servers
             return self.write(data)
 
+    async def disconnect_oauth(self, name: str) -> bool:
+        """Disconnect the current user's OAuth connection to server *name*."""
+        server = next((s for s in self.servers() if s.name == name), None)
+        if server is None or not server.is_oauth:
+            return False
+        manager = self._oauth_manager()
+        user_key = oauth_user_key(self._identity())
+        if manager is None or user_key is None:
+            return False
+        removed = await manager.disconnect(server.name, user_key)
+        self.refresh()
+        if removed:
+            self._notify("info", f"Disconnected {name}.")
+        return removed
+
     async def test_server(self, name: str) -> MCPServerCheck:
         """Test connection to server *name*, cache its tools and refresh the card."""
         if not self._still_admin():
@@ -691,14 +832,17 @@ class MCPSettings(Viewer):
         server = next((s for s in self.servers() if s.name == name), None)
         if server is None:
             return MCPServerCheck(False, f"MCP server {name!r} was not found.")
-        result = await check_mcp_server(
-            server,
-            allowed_stdio=self._allowed_stdio(),
-            allowed_stdio_env=self._allowed_stdio_env(),
-            allowed_secret_env=self._allowed_secret_env_vars(),
-            directory=self._project_directory(),
-            project=self.project,
-        )
+        check_kwargs: dict[str, t.Any] = {
+            "allowed_stdio": self._allowed_stdio(),
+            "allowed_stdio_env": self._allowed_stdio_env(),
+            "allowed_secret_env": self._allowed_secret_env_vars(),
+            "directory": self._project_directory(),
+            "project": self.project,
+        }
+        if server.is_oauth:
+            check_kwargs["identity"] = self._identity()
+            check_kwargs["oauth_manager"] = self._oauth_manager()
+        result = await check_mcp_server(server, **check_kwargs)
         self.refresh()
         self._notify("success" if result.ok else "error", f"{name}: {result.message}")
         return result
@@ -711,6 +855,7 @@ class MCPSettings(Viewer):
         self._editing: str | None = None
         self._editing_locked: bool = False
         self._editing_url: str | None = None
+        self._editing_oauth = False
         self._loading_drawer: bool = False
         self._reentered_token: bool = False
         self._reentered_headers: set[str] = set()
@@ -785,6 +930,10 @@ class MCPSettings(Viewer):
             margin=0,
         )
         self._token_mode.param.watch(lambda _e: self._sync_drawer(), "value")
+        self._oauth_note = caption(
+            "Each user connects their own account with OAuth; edit `auth` in flowdash.yaml.",
+            visible=False,
+        )
         self._token_env = pmui.TextInput(
             label="Token environment variable",
             placeholder="e.g. FLOWDASH_MCP_GITHUB_TOKEN",
@@ -844,6 +993,7 @@ class MCPSettings(Viewer):
             self._url,
             self._url_origin_warn,
             self._token_status,
+            self._oauth_note,
             self._token_mode,
             self._token_env,
             self._token_secret,
@@ -1304,9 +1454,14 @@ class MCPSettings(Viewer):
         mode = self._token_mode.value
         if mode == "encrypted" and not can_encrypt and not kept_token:
             mode = "env"
-        self._token_env.visible = is_http and mode == "env"
-        self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt
-        if is_http and kept_token and mode == "encrypted":
+        oauth = self._editing_oauth
+        self._oauth_note.visible = is_http and oauth
+        self._token_mode.visible = not oauth
+        self._token_env.visible = is_http and mode == "env" and not oauth
+        self._token_secret.visible = is_http and mode == "encrypted" and can_encrypt and not oauth
+        if oauth:
+            self._token_hint.visible = False
+        elif is_http and kept_token and mode == "encrypted":
             self._token_hint.object = (
                 "The current token stays stored encrypted and keeps working when you save, "
                 "unless the URL's scheme, host or port changes. "
@@ -1370,6 +1525,7 @@ class MCPSettings(Viewer):
         self._editing = server.name if server is not None else None
         self._editing_locked = bool(server and server.locked)
         self._editing_url = server.url if server is not None else None
+        self._editing_oauth = bool(server and server.is_oauth)
         self._reentered_token = False
         self._reentered_headers = set()
         self._existing_token = server.token if server is not None else None
@@ -1494,6 +1650,7 @@ class MCPSettings(Viewer):
         self._editing = None
         self._editing_locked = False
         self._editing_url = None
+        self._editing_oauth = False
         self._reentered_token = False
         self._reentered_headers = set()
         self._clear_secret_inputs()
@@ -1516,7 +1673,7 @@ class MCPSettings(Viewer):
             else:
                 entry["url"] = url
             origin_changed = self._origin_changed(url)
-            mode = self._token_mode.value
+            mode = "none" if self._editing_oauth else self._token_mode.value
             if mode == "env":
                 if not origin_changed or self._reentered_token:
                     var_name = _text(self._token_env)
@@ -1649,6 +1806,12 @@ class MCPSettings(Viewer):
                     object=f"An MCP server named {name!r} already exists.", visible=True
                 )
                 return False
+            kept = servers.get(name) if self._editing is not None else None
+            if isinstance(kept, Mapping):
+                # Keys the drawer doesn't edit, so saving keeps them.
+                for key in ("auth", "instructions"):
+                    if key in kept and (key != "auth" or entry["transport"] == "http"):
+                        entry.setdefault(key, kept[key])
             servers[name] = entry
             data["servers"] = servers
             if not self.write(data):

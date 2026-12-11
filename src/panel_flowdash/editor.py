@@ -46,6 +46,7 @@ from panel_flowdash import auto_layout, freshness
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    KINDS,
     REPORT_KIND,
     AssetConflictError,
     AssetEdge,
@@ -1470,6 +1471,16 @@ class FlowDash(Viewer):
         edit, and run only if it says so with ``fresh=True``, which should
         check again, e.g. with the project file read afresh. `FlowDashApp`
         supplies one. None makes no one an admin.""",
+    )
+
+    asset_kinds = param.ListSelector(
+        default=list(KINDS),
+        objects=list(KINDS),
+        doc="""
+        The kinds of asset people may open and make: ``"dashboard"``,
+        ``"chat"`` and ``"report"``. The assistant and the Explore view offer
+        to add answers only to the kinds listed. `FlowDashApp` sets it from
+        Admin > General.""",
     )
 
     breakpoints = param.List(default=[768, 1200], doc="Responsive breakpoints for the tile grid.")

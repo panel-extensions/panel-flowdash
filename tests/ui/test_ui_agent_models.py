@@ -250,7 +250,7 @@ def test_a_model_added_in_admin_is_offered_in_the_picker_without_a_reload(page, 
     ai = load_project(tmp_path / PROJECT_FILE).get("ai")
     assert ai["models"] == [{"id": "openai:gpt-6.2-sol", "label": "Sol"}]
 
-    page.get_by_role("button", name="Browse", exact=True).first.click()
+    page.get_by_role("button", name="Home", exact=True).first.click()
     page.get_by_text("Plant").first.click()
     page.get_by_text("note tile").first.wait_for()
     assert page.evaluate("window.__not_reloaded") is True

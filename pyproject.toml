@@ -66,8 +66,10 @@ dependencies = [
     # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
     # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
     # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
-    # handlers rely on; 0.18.0rc7 adds live Page.title/favicon/apple_touch_icon/leave_confirmation/
-    # breakpoint, Reveal settled scrolling, RadioBoxGroup variant="card", and CommandPalette.
+    # handlers rely on; 0.18.0rc7 adds NestedBreadcrumbs navigation options (menus, search,
+    # keyboard menubar, href/modified clicks, collapse ladder, compact mode), live
+    # Page.title/favicon/apple_touch_icon/leave_confirmation/breakpoint, Reveal settled
+    # scrolling, RadioBoxGroup variant="card", and CommandPalette.
     "panel-material-ui >=0.18.0rc7",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
@@ -103,7 +105,9 @@ agent = [
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    "panel-agents[pydantic-ai]>=0.1.3",
+    # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
+    "panel-agents[mcp,pydantic-ai]>=0.2.0rc0",
+    "mcp >=2.3,<3",
     "pydantic-ai-slim[mcp]",
 ]
 # Provider keys entered in the admin view, stored encrypted; the key can live in the OS keyring.

@@ -150,8 +150,11 @@ def test_the_tab_title_follows_navigation_without_the_rail(page, tmp_path):
     dialog.get_by_role("button", name="Save settings").click()
     expect(page).to_have_title("Lung atlas · FlowDash")
 
-    page.goto(page.url.split("/asset/")[0] + "/browse")
-    expect(page).to_have_title("Browse · FlowDash", timeout=10000)
+    page.goto(page.url.split("/asset/")[0] + "/reports")
+    expect(page).to_have_title("Reports · FlowDash", timeout=10000)
+
+    page.goto(page.url.split("/reports")[0] + "/browse")
+    expect(page).to_have_title("FlowDash", timeout=10000)
 
 
 def test_a_chat_titles_the_tab_after_the_chat(page, tmp_path):

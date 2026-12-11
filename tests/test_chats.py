@@ -245,12 +245,16 @@ class TestApp:
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         assert CHATS_SECTION_ID not in [s.id for s in app.sections]
 
-    async def test_the_chats_section_sits_before_dashboards(self, chats_app):
+    async def test_the_chats_section_sits_after_dashboards_and_before_reports(self, chats_app):
         chats_app.store.create_asset(chats_app._user_id, "Earlier", kind=CHAT_KIND)
         chats_app._shell.refresh(CHATS_SECTION_ID)
-        assert [s.id for s in chats_app.sections][:2] == [CHATS_SECTION_ID, "dashboards"]
+        assert [s.id for s in chats_app.sections][:3] == [
+            "dashboards",
+            CHATS_SECTION_ID,
+            "reports",
+        ]
         keys = [item["key"] for item in chats_app._shell.rail_items()]
-        assert keys[:3] == ["home", CHATS_SECTION_ID, "dashboards"]
+        assert keys[:4] == ["home", "dashboards", CHATS_SECTION_ID, "reports"]
 
     async def test_without_a_model_chats_are_left_out_for_someone_with_none(self, chats_app):
         assert not chats_app._can_ask() and not chats_app.is_admin
@@ -278,9 +282,18 @@ class TestApp:
         assert page.kind == CHAT_KIND and page.fixed_kind
         assert [m.title for m in page.assets] == ["Newer", "Older"]
         assert page._browser.owner_labels == {}
-        dashboards = next(s for s in app.sections if s.id == "dashboards")
-        titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
-        assert titles == ["Fleet"]
+
+    async def test_the_chats_page_keeps_its_kind_if_the_browser_sends_all(self, chats_app):
+        app = chats_app
+        app.store.create_asset(app._user_id, "Fleet")
+        app.store.create_asset(app._user_id, "Q", kind=CHAT_KIND)
+        page = app._chats_page()
+        page._browser.kind = "all"
+        assert page.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
+        page.refresh()
+        assert page.kind == CHAT_KIND and page._browser.kind == CHAT_KIND
+        assert [m.title for m in page.assets] == ["Q"]
 
     async def test_clicking_chats_in_the_rail_opens_the_chats_page(self, chats_app):
         app = chats_app
@@ -392,15 +405,34 @@ class TestAdmin:
 def test_the_chats_page_is_empty_without_chats(chats_app):
     page = chats_app._chats_page()
     assert page.assets == []
-    assert any("flowdash-launcher-empty" in o.css_classes for o in page._layout)
+    assert page._browser.items == []
+    assert page._browser.empty["title"] == "No chats yet"
 
 
 def test_the_chats_page_starts_empty_beside_other_assets(chats_app):
     chats_app.store.create_asset(chats_app._user_id, "Sales")
     page = chats_app._chats_page()
-    (empty,) = [o for o in page._layout if "flowdash-launcher-empty" in o.css_classes]
-    assert empty[1].object == "Your chats show up here."
-    assert list(empty[2]) == []
+    browser = page._browser
+    assert browser.items == []
+    assert browser.empty == {
+        "icon": "forum",
+        "title": "No chats yet",
+        "text": "Questions you ask on Home are kept here as chats.",
+    }
+
+
+def test_the_chats_page_is_the_asset_page_with_the_kind_fixed(chats_app):
+    app = chats_app
+    chat = app.store.create_asset(app._user_id, "Turbine growth", kind=CHAT_KIND)
+    app.store.create_asset(app._user_id, "Sales")
+    browser = app._chats_page()._browser
+    assert (browser.title, browser.show_kinds, browser.owner_labels) == ("Chats", False, {})
+    assert browser.columns == ["answers", "edited"]
+    (item,) = browser.items
+    assert (item["id"], item["answers"]) == (chat.asset_id, "0")
+    # New makes a chat on Home and nothing else; without a model there is no New at all.
+    assert [i["new"] for i in browser.new_items if i] == (["chat"] if app._can_ask() else [])
+    assert browser.new_label == "New chat" and browser.new_primary == "chat"
 
 
 class TestChatPage:
@@ -410,10 +442,13 @@ class TestChatPage:
         app._load_dashboard_sync(chat.asset_id)
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert app._editor.is_chat and not app._editor._dashboard_bar.visible
-        # Chats, then the title, with no dashboard switcher and none of a dashboard's actions.
-        crumbs = [getattr(o, "label", None) for o in app._shell.breadcrumb]
-        assert crumbs == ["Chats", None, "Turbine growth"]
-        assert app._shell.dashboard_switcher not in list(app._shell.breadcrumb)
+        # Chats, then the title, whose menu lists the chats, and none of a dashboard's actions.
+        chats, current = app._shell.breadcrumb.segments
+        assert (chats["label"], chats["path"], chats["menu"]) == ("Chats", "/chats", None)
+        assert current["label"] == "Turbine growth"
+        assert [(i["label"], i["path"]) for i in current["menu"]["items"]] == [
+            ("Turbine growth", f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
+        ]
         assert list(app._shell.dashboard_actions) == [] and app._dashboard_header == "chat"
         feed = app._editor.explore_feed
         feed.shown = True
@@ -428,7 +463,9 @@ class TestChatPage:
         # A dashboard's Explore keeps its cards' full width.
         feed.sync()
         assert "max_width" not in feed.chat.message_params and feed.chat.column_width is None
-        assert app._shell.dashboard_switcher in list(app._shell.breadcrumb)
+        assert [
+            (i["label"], i["path"]) for i in app._shell.breadcrumb.segments[-1]["menu"]["items"]
+        ] == [("Fleet", f"{ASSET_ROUTE_PREFIX}{dash.asset_id}")]
 
     async def test_the_chat_bar_renames_and_the_scope_chip_changes_the_scope(self, chats_app):
         from panel_flowdash.agent.step_text import NoticeAction

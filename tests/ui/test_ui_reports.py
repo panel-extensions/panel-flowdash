@@ -73,7 +73,7 @@ def test_browse_filters_by_kind_and_lists_each_kind(page, tmp_path):
     rows = page.locator(".flowdash-dashboard-card .card.row")
     expect(rows).to_have_count(2)
     expect(rows.filter(has_text="Board deck")).to_contain_text("Report")
-    expect(page.locator(".flowdash-browse-list-head")).to_contain_text("Shared with")
+    expect(page.locator(".flowdash-browse-list-head")).to_contain_text("Sharing")
 
     page.get_by_placeholder("Search").fill("plant")
     page.get_by_role("button", name="Me", exact=True).click()

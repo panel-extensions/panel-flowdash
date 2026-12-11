@@ -429,7 +429,7 @@ def test_the_top_bar_shows_the_bar_of_a_dashboard_loading_until_dropped(location
         assert app._current_dashboard is None
         assert app._show_loading_view(model)
         assert list(shell.dashboard_actions) == [bar.actions]
-        assert shell.dashboard_switcher.label == "Plant"
+        assert shell.breadcrumb.segments[-1]["label"] == "Plant"
         # The actions the owner has once it has loaded, with Edit disabled until ready.
         assert bar.edit_button in bar.actions
         assert bar.edit_button.disabled
