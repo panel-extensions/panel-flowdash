@@ -162,6 +162,17 @@ def _tables(prefix: str) -> tuple[sa.MetaData, dict[str, sa.Table]]:
             sa.Column("person", _KEY),
             sa.Column("entry_json", _LONG_TEXT, nullable=False),
         ),
+        # OAuth connections to MCP servers, their pending authorizations and
+        # refresh leases, keyed by kind, server and user (see panel_flowdash.oauth).
+        "oauth": sa.Table(
+            f"{prefix}oauth",
+            metadata,
+            sa.Column("kind", sa.String(16), primary_key=True),
+            sa.Column("server", _KEY, primary_key=True),
+            sa.Column("user", _KEY, primary_key=True),
+            sa.Column("data_json", _LONG_TEXT, nullable=False),
+            sa.Column("expires_at", _TIME),
+        ),
     }
     return metadata, tables
 
@@ -1047,6 +1058,124 @@ class SQLAuditTrail(AuditTrail):
         return len(rows)
 
 
+class SQLOAuthStore:
+    """OAuth records for MCP servers, one JSON document per kind, server and user.
+
+    ``panel_flowdash.oauth`` keeps three kinds: ``conn`` (a connection with its
+    encrypted tokens), ``state`` (a pending authorization, keyed by its state's
+    hash) and ``lease`` (who refreshes a connection's tokens until when).
+    """
+
+    def __init__(self, db: Database | str | URL, *, prefix: str = DEFAULT_PREFIX):
+        self.db = _as_database(db, prefix)
+        self._table = self.db.tables["oauth"]
+
+    def __repr__(self) -> str:  # noqa: D105
+        return f"SQLOAuthStore({self.db})"
+
+    def _key(self, kind: str, server: str, user: str) -> tuple[t.Any, ...]:
+        table = self._table
+        return (table.c.kind == kind, table.c.server == server, table.c.user == user)
+
+    def get(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Return the document stored for *kind*, *server* and *user*, or None."""
+        row = self.db.run(
+            lambda conn: conn.execute(
+                sa.select(self._table.c.data_json).where(*self._key(kind, server, user))
+            ).first(),
+            write=False,
+        )
+        return json.loads(row.data_json) if row is not None else None
+
+    def update(
+        self,
+        kind: str,
+        server: str,
+        user: str,
+        change: Callable[[dict[str, t.Any] | None], dict[str, t.Any] | None],
+        expires_at: dt.datetime | None = None,
+    ) -> dict[str, t.Any] | None:
+        """Replace the document with what *change* makes of it (None deletes it), atomically."""
+        table, key = self._table, self._key(kind, server, user)
+
+        def work(conn: Connection) -> dict[str, t.Any] | None:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            data = change(json.loads(row.data_json) if row is not None else None)
+            if data is None:
+                if row is not None:
+                    conn.execute(sa.delete(table).where(*key))
+                return None
+            values = {"data_json": json.dumps(data), "expires_at": expires_at}
+            if row is None:
+                conn.execute(
+                    sa.insert(table).values(kind=kind, server=server, user=user, **values)
+                )
+            else:
+                conn.execute(sa.update(table).where(*key).values(**values))
+            return data
+
+        return self.db.run(work)
+
+    def put(
+        self,
+        kind: str,
+        server: str,
+        user: str,
+        data: dict[str, t.Any],
+        expires_at: dt.datetime | None = None,
+    ) -> None:
+        """Store *data* for *kind*, *server* and *user*, dropping documents of *kind* that expired."""
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(self._table).where(
+                    self._table.c.kind == kind, self._table.c.expires_at < _now()
+                )
+            )
+        )
+        self.update(kind, server, user, lambda _old: data, expires_at)
+
+    def take(self, kind: str, server: str, user: str = "") -> dict[str, t.Any] | None:
+        """Delete and return the document stored for *kind*, *server* and *user*."""
+        taken: list[dict[str, t.Any] | None] = [None]
+
+        def change(old: dict[str, t.Any] | None) -> None:
+            taken[0] = old
+
+        self.update(kind, server, user, change)
+        return taken[0]
+
+    def try_lease(self, server: str, user: str, owner: str, seconds: float) -> bool:
+        """Take the lease on *server* and *user* for *owner*, unless someone else holds it."""
+        now, table, key = _now(), self._table, self._key("lease", server, user)
+
+        def work(conn: Connection) -> bool:
+            row = conn.execute(self.db.lock(table, *key)).first()
+            until = now + dt.timedelta(seconds=seconds)
+            values = {"data_json": json.dumps(owner), "expires_at": until}
+            if row is None:
+                conn.execute(
+                    sa.insert(table).values(kind="lease", server=server, user=user, **values)
+                )
+                return True
+            if json.loads(row.data_json) != owner and (_utc(row.expires_at) or now) > now:
+                return False
+            conn.execute(sa.update(table).where(*key).values(**values))
+            return True
+
+        return self.db.run(work)
+
+    def release_lease(self, server: str, user: str, owner: str) -> None:
+        """Give up *owner*'s lease on *server* and *user*."""
+        table = self._table
+        self.db.run(
+            lambda conn: conn.execute(
+                sa.delete(table).where(
+                    *self._key("lease", server, user), table.c.data_json == json.dumps(owner)
+                )
+            )
+        )
+
+
 def _empty(db: Database, *names: str) -> bool:
     with db.begin() as conn:
         return all(
@@ -1106,6 +1235,7 @@ __all__ = [
     "Database",
     "SQLAssetStore",
     "SQLAuditTrail",
+    "SQLOAuthStore",
     "SQLUsageLedger",
     "database",
     "migrate",
