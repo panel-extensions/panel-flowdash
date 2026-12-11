@@ -36,10 +36,13 @@ from panel_flowdash.admin.permissions import PermissionsForm
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.asset_store import MemoryAssetStore
 from panel_flowdash.auth import (
+    _fetch_entra_groups_async,
     _http_json,
     clear_entra_graph_cache,
     make_authorize_callback,
+    prefetch_entra_groups,
     resolve_identity,
+    wrap_auth_provider,
 )
 from panel_flowdash.command.serve import Serve
 from panel_flowdash.permissions import effective_auth_config
@@ -1057,6 +1060,753 @@ class TestRealServerTrustedHeaderGroups:
                 assert allowed.code == 200
             finally:
                 server.stop()
+
+
+class TestEntraGraphOffIOLoop:
+    """Tests that Microsoft Graph overage lookups run off the Tornado IOLoop."""
+
+    TENANT_GUID = "11111111-2222-3333-4444-555555555555"
+    COOKIE_SECRET = "test-cookie-secret-for-entra-graph"
+
+    def _graph_cfg(self, **overrides):
+        defaults = {
+            "tenant_id": self.TENANT_GUID,
+            "client_id": "client-123",
+            "client_secret": "graph-secret",
+            "timeout": 4.0,
+            "cache_ttl": 3600.0,
+        }
+        defaults.update(overrides)
+        return EntraGraphConfig(**defaults)
+
+    def _signed_cookie_header(self, user: str, claims: dict, *, encrypt: bool = False) -> str:
+        from panel.auth import base64url_encode
+        from tornado.web import create_signed_value
+
+        header = base64url_encode(json.dumps({"alg": "none", "typ": "JWT"}))
+        payload = base64url_encode(json.dumps(claims))
+        raw_jwt = f"{header}.{payload}."
+        id_token_val: str | bytes = (
+            pn.state.encryption.encrypt(raw_jwt.encode("utf-8"))
+            if encrypt and pn.state.encryption is not None
+            else raw_jwt
+        )
+        signed_user = create_signed_value(self.COOKIE_SECRET, "user", user).decode("ascii")
+        signed_id = create_signed_value(self.COOKIE_SECRET, "id_token", id_token_val).decode(
+            "ascii"
+        )
+        return f"user={signed_user}; id_token={signed_id}"
+
+    def _signed_cookie_provider(self):
+        from bokeh.server.auth_provider import AuthProvider
+
+        secret = self.COOKIE_SECRET
+
+        class _SignedCookieAuthProvider(AuthProvider):
+            @property
+            def login_url(self):
+                return "/login"
+
+            @property
+            def get_user_async(self):
+                async def _get_user(handler):
+                    from tornado.web import decode_signed_value
+
+                    morsel = handler.request.cookies.get("user")
+                    if morsel is None:
+                        return None
+                    raw = decode_signed_value(secret, "user", morsel.value)
+                    return raw.decode("utf-8") if raw else None
+
+                return _get_user
+
+        return _SignedCookieAuthProvider()
+
+    async def test_slow_graph_lookup_does_not_block_other_http_requests(self, monkeypatch):
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(),
+        )
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["analysts"])}
+        cb = make_authorize_callback(registry, cfg)
+        provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
+
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+        seen_groups: list[frozenset[str]] = []
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        def report_app():
+            seen_groups.append(resolve_identity(cfg).groups)
+            return pn.pane.Markdown("secret report")
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        alice_cookie = self._signed_cookie_header(
+            "alice@contoso.com",
+            {
+                "oid": "alice-oid",
+                "tid": self.TENANT_GUID,
+                "uti": "login-1",
+                "hasgroups": True,
+            },
+        )
+        bob_cookie = self._signed_cookie_header(
+            "bob@contoso.com",
+            {"oid": "bob-oid", "tid": self.TENANT_GUID, "groups": ["viewers"]},
+        )
+
+        monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
+        with (
+            pn.config.set(authorize_callback=cb),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+        ):
+            server = pn.serve(
+                {
+                    "/Sec/report": report_app,
+                    "/ping": lambda: pn.pane.Markdown("pong"),
+                },
+                port=port,
+                address="127.0.0.1",
+                show=False,
+                start=False,
+                sign_sessions=False,
+                auth_provider=provider,
+            )
+            server.start()
+            try:
+                client = AsyncHTTPClient()
+                slow_req = asyncio.ensure_future(
+                    client.fetch(
+                        HTTPRequest(
+                            f"http://127.0.0.1:{port}/Sec/report",
+                            headers={"Cookie": alice_cookie},
+                        ),
+                        raise_error=False,
+                    )
+                )
+
+                # Wait until Alice's Graph lookup is actively in flight on the thread pool.
+                for _ in range(100):
+                    if entered_graph.is_set():
+                        break
+                    await asyncio.sleep(0.02)
+                assert entered_graph.is_set(), "Expected Alice's request to enter Microsoft Graph"
+                assert not slow_req.done()
+
+                # While Alice's lookup is blocked on Graph, Bob's request must complete promptly.
+                bob_resp = await asyncio.wait_for(
+                    client.fetch(
+                        HTTPRequest(
+                            f"http://127.0.0.1:{port}/ping",
+                            headers={"Cookie": bob_cookie},
+                        ),
+                        raise_error=False,
+                    ),
+                    timeout=2.0,
+                )
+                assert bob_resp.code == 200
+                assert not slow_req.done()
+
+                # Release Graph; Alice's request should now succeed without a second Graph call.
+                release_graph.set()
+                alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
+                assert alice_resp.code == 200
+                assert graph_calls[0] == 1
+                assert seen_groups == [frozenset({"analysts"})]
+            finally:
+                release_graph.set()
+                server.stop()
+
+    async def test_slow_graph_lookup_zero_cache_ttl_still_non_blocking_and_single_call_per_request(
+        self, monkeypatch
+    ):
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(cache_ttl=0.0),
+        )
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["analysts"])}
+        cb = make_authorize_callback(registry, cfg)
+        provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
+
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        alice_cookie = self._signed_cookie_header(
+            "alice@contoso.com",
+            {"oid": "alice-oid", "tid": self.TENANT_GUID, "uti": "login-zero", "hasgroups": True},
+        )
+        bob_cookie = self._signed_cookie_header(
+            "bob@contoso.com",
+            {"oid": "bob-oid", "tid": self.TENANT_GUID, "groups": ["viewers"]},
+        )
+
+        monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
+        with (
+            pn.config.set(authorize_callback=cb),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+        ):
+            server = pn.serve(
+                {
+                    "/Sec/report": lambda: (
+                        resolve_identity(cfg),
+                        pn.pane.Markdown("secret report"),
+                    )[1],
+                    "/ping": lambda: pn.pane.Markdown("pong"),
+                },
+                port=port,
+                address="127.0.0.1",
+                show=False,
+                start=False,
+                sign_sessions=False,
+                auth_provider=provider,
+            )
+            server.start()
+            try:
+                client = AsyncHTTPClient()
+                slow_req = asyncio.ensure_future(
+                    client.fetch(
+                        HTTPRequest(
+                            f"http://127.0.0.1:{port}/Sec/report",
+                            headers={"Cookie": alice_cookie},
+                        ),
+                        raise_error=False,
+                    )
+                )
+                for _ in range(100):
+                    if entered_graph.is_set():
+                        break
+                    await asyncio.sleep(0.02)
+                assert entered_graph.is_set()
+
+                bob_resp = await asyncio.wait_for(
+                    client.fetch(
+                        HTTPRequest(
+                            f"http://127.0.0.1:{port}/ping",
+                            headers={"Cookie": bob_cookie},
+                        ),
+                        raise_error=False,
+                    ),
+                    timeout=2.0,
+                )
+                assert bob_resp.code == 200
+
+                release_graph.set()
+                alice_resp = await asyncio.wait_for(slow_req, timeout=5.0)
+                assert alice_resp.code == 200
+                # Prefetch in prepare() was reused by authorize_callback and session init.
+                assert graph_calls[0] == 1
+            finally:
+                release_graph.set()
+                server.stop()
+
+    async def test_slow_graph_lookup_on_websocket_does_not_block_http(self, monkeypatch):
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+        from tornado.websocket import websocket_connect
+
+        cfg = AuthConfig(
+            group_map={"guid-1": "analysts"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(),
+        )
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["analysts"])}
+        cb = make_authorize_callback(registry, cfg)
+        provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
+
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        alice_cookie = self._signed_cookie_header(
+            "alice@contoso.com",
+            {"oid": "alice-oid", "tid": self.TENANT_GUID, "uti": "ws-login", "hasgroups": True},
+        )
+        bob_cookie = self._signed_cookie_header(
+            "bob@contoso.com",
+            {"oid": "bob-oid", "tid": self.TENANT_GUID, "groups": ["viewers"]},
+        )
+
+        monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
+        with (
+            pn.config.set(authorize_callback=cb),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph),
+        ):
+            server = pn.serve(
+                {
+                    "/Sec/report": lambda: pn.pane.Markdown("secret report"),
+                    "/ping": lambda: pn.pane.Markdown("pong"),
+                },
+                port=port,
+                address="127.0.0.1",
+                show=False,
+                start=False,
+                sign_sessions=False,
+                auth_provider=provider,
+            )
+            server.start()
+            try:
+                token = generate_jwt_token("ws-overage-session", signed=False)
+                ws_req = HTTPRequest(
+                    f"ws://127.0.0.1:{port}/Sec/report/ws",
+                    headers={
+                        "Origin": f"http://127.0.0.1:{port}",
+                        "Cookie": alice_cookie,
+                    },
+                )
+                ws_task = asyncio.ensure_future(
+                    websocket_connect(ws_req, subprotocols=["bokeh", token])
+                )
+
+                for _ in range(100):
+                    if entered_graph.is_set():
+                        break
+                    await asyncio.sleep(0.02)
+                assert entered_graph.is_set()
+
+                client = AsyncHTTPClient()
+                bob_resp = await asyncio.wait_for(
+                    client.fetch(
+                        HTTPRequest(
+                            f"http://127.0.0.1:{port}/ping",
+                            headers={"Cookie": bob_cookie},
+                        ),
+                        raise_error=False,
+                    ),
+                    timeout=2.0,
+                )
+                assert bob_resp.code == 200
+
+                release_graph.set()
+                conn = await asyncio.wait_for(ws_task, timeout=5.0)
+                await conn.read_message()
+                conn.close()
+                assert graph_calls[0] == 1
+            finally:
+                release_graph.set()
+                server.stop()
+
+    async def test_encrypted_id_token_cookie_and_denied_user(self, monkeypatch):
+        pytest.importorskip("cryptography")
+        from cryptography.fernet import Fernet
+        from tornado.httpclient import AsyncHTTPClient, HTTPRequest
+
+        monkeypatch.setattr(pn.state, "encryption", Fernet(Fernet.generate_key()))
+
+        cfg = AuthConfig(
+            group_map={"guid-admin": "admins"},
+            unmapped_groups="drop",
+            entra_graph=self._graph_cfg(),
+        )
+        registry = {"Sec/report": _page_entry("Sec/report", allow_groups=["admins"])}
+        cb = make_authorize_callback(registry, cfg)
+        provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
+
+        def fake_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            if "/users/admin-oid/" in req.full_url:
+                return _FakeHTTPResponse({"value": [{"id": "guid-admin"}]})
+            return _FakeHTTPResponse({"value": [{"id": "guid-other"}]})
+
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+
+        admin_cookie = self._signed_cookie_header(
+            "admin@contoso.com",
+            {"oid": "admin-oid", "tid": self.TENANT_GUID, "uti": "enc-1", "hasgroups": True},
+            encrypt=True,
+        )
+        viewer_cookie = self._signed_cookie_header(
+            "viewer@contoso.com",
+            {"oid": "viewer-oid", "tid": self.TENANT_GUID, "uti": "enc-2", "hasgroups": True},
+            encrypt=True,
+        )
+
+        monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
+        with (
+            pn.config.set(authorize_callback=cb),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=fake_graph),
+        ):
+            server = pn.serve(
+                {"/Sec/report": lambda: pn.pane.Markdown("secret")},
+                port=port,
+                address="127.0.0.1",
+                show=False,
+                start=False,
+                sign_sessions=False,
+                auth_provider=provider,
+            )
+            server.start()
+            try:
+                client = AsyncHTTPClient()
+                allowed = await client.fetch(
+                    HTTPRequest(
+                        f"http://127.0.0.1:{port}/Sec/report",
+                        headers={"Cookie": admin_cookie},
+                    ),
+                    raise_error=False,
+                )
+                denied = await client.fetch(
+                    HTTPRequest(
+                        f"http://127.0.0.1:{port}/Sec/report",
+                        headers={"Cookie": viewer_cookie},
+                    ),
+                    raise_error=False,
+                )
+                assert allowed.code == 200
+                assert denied.code == 403
+            finally:
+                server.stop()
+
+    async def test_async_single_flight_coalesces_concurrent_coroutines_and_threads(self):
+        graph_cfg = self._graph_cfg()
+        claims = {
+            "oid": "user-1",
+            "tid": self.TENANT_GUID,
+            "uti": "shared-async",
+            "hasgroups": True,
+        }
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        sync_results: list[frozenset[str]] = []
+
+        def sync_follower():
+            sync_results.append(auth_module._fetch_entra_groups(claims, graph_cfg))
+
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
+            tasks = [
+                asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg)) for _ in range(5)
+            ]
+            for _ in range(100):
+                if entered_graph.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert entered_graph.is_set()
+
+            # Let followers register on the in-flight entry, and add a sync thread follower too.
+            await asyncio.sleep(0.05)
+            sync_thread = threading.Thread(target=sync_follower)
+            sync_thread.start()
+            await asyncio.sleep(0.05)
+
+            # Event loop remains responsive while Graph is blocked.
+            ticks = 0
+            for _ in range(3):
+                await asyncio.sleep(0)
+                ticks += 1
+            assert ticks == 3
+
+            release_graph.set()
+            async_results = await asyncio.wait_for(asyncio.gather(*tasks), timeout=5.0)
+            sync_thread.join(timeout=5.0)
+
+        assert graph_calls[0] == 1
+        assert async_results == [frozenset({"guid-1"})] * 5
+        assert sync_results == [frozenset({"guid-1"})]
+
+    async def test_async_follower_joins_sync_leader_and_handles_follower_timeout(
+        self, monkeypatch, caplog
+    ):
+        # 1. Sync leader + async follower coalesce into a single Graph call.
+        graph_cfg = self._graph_cfg()
+        claims = {
+            "oid": "user-sync-lead",
+            "tid": self.TENANT_GUID,
+            "uti": "sync-lead-1",
+            "hasgroups": True,
+        }
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+        graph_calls = [0]
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            graph_calls[0] += 1
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        sync_out: list[frozenset[str]] = []
+
+        def sync_leader():
+            sync_out.append(auth_module._fetch_entra_groups(claims, graph_cfg))
+
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
+            t = threading.Thread(target=sync_leader)
+            t.start()
+            for _ in range(100):
+                if entered_graph.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert entered_graph.is_set()
+
+            async_task = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
+            await asyncio.sleep(0.02)
+            release_graph.set()
+            assert await asyncio.wait_for(async_task, timeout=5.0) == frozenset({"guid-1"})
+            t.join(timeout=5.0)
+        assert sync_out == [frozenset({"guid-1"})]
+        assert graph_calls[0] == 1
+
+        # 2. An async follower that outwaits a stalled leader times out safely and falls back.
+        monkeypatch.setattr(auth_module, "_GRAPH_INFLIGHT_WAIT_GRACE", 0.05)
+        short_cfg = self._graph_cfg(timeout=0.05)
+        stalled_claims = {
+            "oid": "user-stalled",
+            "tid": self.TENANT_GUID,
+            "uti": "stalled-1",
+            "hasgroups": True,
+        }
+        entered_stall = threading.Event()
+        release_stall = threading.Event()
+
+        def stalled_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            entered_stall.set()
+            release_stall.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=stalled_graph),
+        ):
+            leader = asyncio.create_task(_fetch_entra_groups_async(stalled_claims, short_cfg))
+            for _ in range(100):
+                if entered_stall.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert entered_stall.is_set()
+            follower_res = await _fetch_entra_groups_async(stalled_claims, short_cfg)
+            release_stall.set()
+            await asyncio.wait_for(leader, timeout=5.0)
+
+        assert follower_res == frozenset()
+        assert "Timed out waiting for in-flight Microsoft Graph group lookup" in caplog.text
+
+    async def test_async_leader_cancellation_does_not_strand_followers(self):
+        graph_cfg = self._graph_cfg()
+        claims = {
+            "oid": "user-1",
+            "tid": self.TENANT_GUID,
+            "uti": "cancel-test",
+            "hasgroups": True,
+        }
+        entered_graph = threading.Event()
+        release_graph = threading.Event()
+
+        def slow_graph(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            entered_graph.set()
+            assert release_graph.wait(timeout=5.0)
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=slow_graph):
+            leader = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
+            for _ in range(100):
+                if entered_graph.is_set():
+                    break
+                await asyncio.sleep(0.01)
+            assert entered_graph.is_set()
+
+            follower = asyncio.create_task(_fetch_entra_groups_async(claims, graph_cfg))
+            await asyncio.sleep(0.02)
+
+            leader.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await leader
+
+            release_graph.set()
+            assert await asyncio.wait_for(follower, timeout=5.0) == frozenset({"guid-1"})
+            assert not auth_module._GRAPH_INFLIGHT
+
+    async def test_async_failure_cache_oid_only_tid_check_and_timeout(self, monkeypatch, caplog):
+        now = [1000.0]
+        monkeypatch.setattr("panel_flowdash.auth.time.monotonic", lambda: now[0])
+        graph_cfg = self._graph_cfg(timeout=2.0)
+
+        # Missing oid or mismatched tid must never hit Graph asynchronously either.
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            patch.object(auth_module._GRAPH_HTTP_OPENER, "open") as mock_open,
+        ):
+            assert (
+                await _fetch_entra_groups_async(
+                    {"email": "alice@contoso.com", "tid": self.TENANT_GUID, "hasgroups": True},
+                    graph_cfg,
+                )
+                == frozenset()
+            )
+            assert (
+                await _fetch_entra_groups_async(
+                    {
+                        "oid": "user-1",
+                        "tid": "ffffffff-ffff-ffff-ffff-ffffffffffff",
+                        "hasgroups": True,
+                    },
+                    graph_cfg,
+                )
+                == frozenset()
+            )
+            mock_open.assert_not_called()
+
+        # Failures are cached briefly and recover after the 60s window expires.
+        claims = {"oid": "user-1", "tid": self.TENANT_GUID, "uti": "fail-async", "hasgroups": True}
+        with (
+            caplog.at_level(logging.WARNING, logger="panel_flowdash"),
+            patch.object(
+                auth_module._GRAPH_HTTP_OPENER,
+                "open",
+                side_effect=TimeoutError("simulated graph timeout"),
+            ) as mock_fail,
+        ):
+            assert await _fetch_entra_groups_async(claims, graph_cfg) == frozenset()
+            now[0] += 30.0
+            assert await _fetch_entra_groups_async(claims, graph_cfg) == frozenset()
+            assert mock_fail.call_count == 1
+
+        now[0] += 35.0
+
+        def recover(req, timeout=None):
+            if "login.microsoftonline.com" in req.full_url:
+                return _FakeHTTPResponse({"access_token": "tok", "expires_in": 3600})
+            return _FakeHTTPResponse({"value": [{"id": "guid-1"}]})
+
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open", side_effect=recover):
+            assert await _fetch_entra_groups_async(claims, graph_cfg) == frozenset({"guid-1"})
+
+    async def test_wrap_auth_provider_leaves_null_auth_unchanged_and_skips_unauthenticated(
+        self, monkeypatch
+    ):
+        from bokeh.server.auth_provider import NullAuth
+
+        cfg = AuthConfig(entra_graph=self._graph_cfg())
+        null_auth = NullAuth()
+        assert wrap_auth_provider(null_auth, cfg) is null_auth
+        assert wrap_auth_provider(None, cfg) is None
+
+        # Unauthenticated requests and OPTIONS preflight must never trigger Graph calls.
+        provider = wrap_auth_provider(self._signed_cookie_provider(), cfg)
+        req = SimpleNamespace(method="GET", cookies={})
+        handler = SimpleNamespace(request=req, application=SimpleNamespace(settings={}))
+        monkeypatch.setenv("PANEL_COOKIE_SECRET", self.COOKIE_SECRET)
+        with patch.object(auth_module._GRAPH_HTTP_OPENER, "open") as mock_open:
+            assert await provider.get_user_async(handler) is None
+            assert (
+                await prefetch_entra_groups(
+                    {"oid": "u1", "tid": self.TENANT_GUID, "hasgroups": True},
+                    AuthConfig(group_claims=("roles",), entra_graph=self._graph_cfg()),
+                )
+                == frozenset()
+            )
+            mock_open.assert_not_called()
+
+    def test_real_request_unwraps_panel_generate_session_proxy(self):
+        from panel.io.application import build_applications
+        from panel.io.server import generate_session
+        from tornado.httputil import HTTPHeaders, HTTPServerRequest, RequestStartLine
+
+        from panel_flowdash._request import real_request
+
+        req = HTTPServerRequest(
+            start_line=RequestStartLine("GET", "/Sec/report", "HTTP/1.1"),
+            headers=HTTPHeaders({"Host": "127.0.0.1"}),
+        )
+        app = build_applications({"/Sec/report": lambda: None})["/Sec/report"]
+        temp_session = generate_session(app, req, {}, initialize=False)
+        assert real_request(temp_session.document.session_context.request) is req
+
+    def test_serve_wraps_auth_provider_for_entra_prefetch(self, tmp_path, monkeypatch):
+        from panel.auth import BasicAuthProvider
+
+        project_dir = tmp_path / "proj"
+        project_dir.mkdir()
+        (project_dir / "__init__.py").write_text(
+            "entra_graph = {\n"
+            "    'tenant_id': 'contoso.onmicrosoft.com',\n"
+            "    'client_id': 'client-123',\n"
+            "    'client_secret': '${ENTRA_SECRET}',\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        parser = argparse.ArgumentParser()
+        serve = Serve(parser)
+        serve._current_auth_config = lambda: AuthConfig(entra_graph=self._graph_cfg())
+        inner = BasicAuthProvider(login_endpoint="/login")
+        monkeypatch.setattr(
+            PanelServe,
+            "customize_kwargs",
+            lambda self, args, kw: {**kw, "extra_patterns": [], "auth_provider": inner},
+        )
+        kwargs = serve.customize_kwargs(parser.parse_args([str(project_dir)]), {})
+        wrapped = kwargs["auth_provider"]
+        assert wrapped is not inner
+        assert wrapped.get_user is None
+        assert wrapped.get_user_async is not None
+        assert wrapped.login_url == inner.login_url
+
+        # Without an auth_provider configured, customize_kwargs does not add one.
+        monkeypatch.setattr(
+            PanelServe,
+            "customize_kwargs",
+            lambda self, args, kw: {**kw, "extra_patterns": []},
+        )
+        kwargs_no_auth = serve.customize_kwargs(parser.parse_args([str(project_dir)]), {})
+        assert "auth_provider" not in kwargs_no_auth
 
 
 def test_serve_locks_sso_auth_fields_and_forwards_trusted_proxies(tmp_path, monkeypatch):
