@@ -96,10 +96,10 @@ def test_a_missing_or_outdated_bundle_is_stale(package):
 
     compiler.bundle_path("Tile").unlink()
     compiler.bundle_path("DashboardCamera").unlink()
-    source = compiler.source_path("StepList")
+    source = compiler.source_path("AssetBrowser")
     source.write_text(source.read_text() + "\n// changed\n")
 
-    assert compiler.stale() == ["StepList", "Tile", "DashboardCamera"]
+    assert compiler.stale() == ["AssetBrowser", "Tile", "DashboardCamera"]
 
 
 def test_line_endings_do_not_make_a_bundle_stale(package):

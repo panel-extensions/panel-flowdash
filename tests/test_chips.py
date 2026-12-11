@@ -1,7 +1,7 @@
 import panel_material_ui as pmui
 import pytest
 
-from panel_flowdash.ui.answer_card import AnswerCard
+from panel_flowdash.ui.answer_card import _PLACED_SX
 from panel_flowdash.ui.asset_browser import AssetBrowser
 from panel_flowdash.ui.chat_page import ScopeChip
 from panel_flowdash.ui.chips import (
@@ -125,7 +125,7 @@ def test_a_browse_kind_chip_keeps_its_width_when_selected():
 
 
 def test_placed_is_a_success_status_chip():
-    sx = AnswerCard.param.placed_sx.default
+    sx = _PLACED_SX
     status = chip_sx("status", tone="success")
     assert (sx["height"], sx["bgcolor"], sx["color"]) == (
         status["height"],

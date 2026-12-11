@@ -158,7 +158,7 @@ def test_add_to_dashboard_puts_an_answer_on_the_dashboard(page):
     page.get_by_role("button", name="Save and leave").click()
     page.get_by_role("button", name="Edit", exact=True).wait_for()
     expect(ask_button(page)).to_have_attribute("aria-pressed", "true")
-    placed = card.locator(".answer-card-placed")
+    placed = card.locator(".pa-answer-card-status")
     expect(placed).to_contain_text("On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT)
     assert editor.ask_docked and not session.drawer.open
     # A click on it marks the answer's tile on the dashboard beside the feed, which stays.

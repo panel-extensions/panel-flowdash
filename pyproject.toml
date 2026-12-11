@@ -65,7 +65,7 @@ dependencies = [
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
     # and sections, which the rail is built on, and the floating label's reserved room arrived
-    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as StepList; 0.18.0rc3
+    # in 0.18.0rc0; 0.18.0rc2 renders compiled MaterialUIComponents such as Tile; 0.18.0rc3
     # has Table, which fd's tables subclass, and the native Tabulator theme; 0.18.0rc5 drops
     # Table messages for actions and edits a row doesn't offer or has disabled, which fd's admin
     # handlers rely on; 0.18.0rc7 adds NestedBreadcrumbs navigation options (menus, search,

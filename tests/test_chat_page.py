@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 import panel_material_ui as pmui
 import pytest
 from panel_agents import RunState, events as ev
+from panel_agents.components import step_list as pa_step_list
 
 from panel_flowdash.agent.step_text import (
     NOTICE_ACTIONS,
@@ -24,9 +25,7 @@ from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
 from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
 
-STEP_LIST_SOURCE = (
-    pathlib.Path(__file__).parents[1] / "src" / "panel_flowdash" / "ui" / "step_list.jsx"
-)
+STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
 
 @pytest.fixture(autouse=True)
@@ -209,7 +208,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
     (group,) = _groups(chat)
     view = group.view
     assert group._label == "Looked at turbines · drew a chart · 3.6 s"
-    assert (view.summary, view.seconds, view.status) == (
+    assert (view.summary, view.duration, view.status) == (
         "Looked at turbines · drew a chart",
         3.6,
         "success",
@@ -221,7 +220,7 @@ def test_a_runs_steps_fold_into_one_sentence_without_tokens_or_cost():
 
     view._handle_msg({"type": "toggle", "open": True})
     assert group.open and view.open
-    assert [(s["title"], s.get("detail")) for s in view.steps] == [
+    assert [(s["label"], s.get("detail")) for s in view.steps] == [
         ("Looked at turbines", "as t"),
         ("Drew capacity timeline", "as v"),
     ]
@@ -299,7 +298,7 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     assert group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
-    assert failed["title"] == "Tried to connect a to b"
+    assert failed["label"] == "Tried to connect a to b"
     assert failed["error"].startswith("Refused: no port x.")
 
 
@@ -317,9 +316,9 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     assert view.summary == "Working · step 2" and group._label.startswith("Working · step 2 · ")
     assert group.open and view.placeholder and view.status == "running"
     # The browser counts the time up from when the run started.
-    assert view.started == 0.0 and view.seconds is None
+    assert view.started == 0.0 and view.duration is None
     running = view.steps[-1]
-    assert running["title"] == "Add kpi…" and running["started"] == 0.0
+    assert running["label"] == "Add kpi…" and running["started"] == 0.0
     # Send is Stop, and a question typed meanwhile can be sent.
     widget = chat.feed._widget
     assert widget.loading and not widget.disabled_enter
@@ -334,7 +333,7 @@ def test_while_running_the_steps_show_live_with_a_placeholder_for_the_answer():
     )
     assert not view.placeholder and not group.open
     assert group._label == "Looked at turbines · drew a chart · 2.0 s"
-    assert view.started is None and view.seconds == 2.0
+    assert view.started is None and view.duration == 2.0
     assert not widget.loading and widget.placeholder == "Ask the agent…"
 
 
@@ -614,7 +613,7 @@ def test_model_host_and_user_text_render_as_text():
     group.toggle()
     # The steps and notices travel as data, which the component renders as text.
     (step,) = group.view.steps
-    assert step["title"] == _HOSTILE and step["detail"] == _HOSTILE
+    assert step["label"] == _HOSTILE and step["detail"] == _HOSTILE
     (notice,) = group.view.notices
     assert notice["title"] == notice["text"] == _HOSTILE
     (failed,) = [v for v in chat._views.values() if isinstance(v, Notice)]

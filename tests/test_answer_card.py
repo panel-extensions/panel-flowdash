@@ -131,6 +131,11 @@ async def _asked(store, monkeypatch, calls=CHART_CALLS, kind=CHAT_KIND, question
     return app, feed, feed.answer_card(run, node), run
 
 
+def _click_snackbar(snackbar, label):
+    button = next(b for b in snackbar._actions_row.objects if b.label == label)
+    button.clicks += 1
+
+
 async def test_a_chart_answers_card(store, monkeypatch):
     _app, feed, card, _run = await _asked(store, monkeypatch)
     assert card.title == "New capacity by year online"
@@ -141,7 +146,7 @@ async def test_a_chart_answers_card(store, monkeypatch):
         "capacity_by_year",
     )
     card.show_tab("sql")
-    assert card.tab == "sql" and "GROUP" in card.sql_html
+    assert card.tab == "sql" and "GROUP" in card._sql_html
     card.show_tab("number")
     assert card.tab == "chart"
     card.show_tab("nonsense")
@@ -149,7 +154,7 @@ async def test_a_chart_answers_card(store, monkeypatch):
     # No header actions on an answer's cell: the card has its own.
     (artifact,) = [a for a in feed.state.artifacts if a.artifact_id.startswith("explore:")]
     assert feed._placement_in(CHAT_KIND, artifact) is None
-    assert card.add_label == "Add to…" and card.add_menu
+    assert card.primary_action == "Add to…" and card.primary_menu
 
 
 async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, monkeypatch):
@@ -158,7 +163,7 @@ async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, mon
     )
     assert card.kind == "data" and card.tabs == ["data", "sql"]
     assert card.title == "Turbines since 2010 by year"
-    assert "<div>Year online</div>" in card.data_html
+    assert "<div>Year online</div>" in card._data_html
 
 
 async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(store, monkeypatch):
@@ -176,15 +181,15 @@ async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(stor
     stored = store._load_any(fleet.asset_id)
     assert "capacity_chart" in [i.instance_id for i in stored.items]
     card.refresh()
-    assert card.placed == "On Fleet Overview"
-    assert card.add_label == "Add to Fleet Overview"
-    assert feed.snackbar.paper.visible
-    assert "Added “New capacity by year online” to Fleet Overview" in feed.snackbar.text.object
+    assert card.status_label == "On Fleet Overview"
+    assert card.primary_action == "Add to Fleet Overview"
+    assert feed.snackbar.visible
+    assert "Added “New capacity by year online” to Fleet Overview" in feed.snackbar._text.object
 
-    feed.snackbar._on_undo()
+    _click_snackbar(feed.snackbar, "Undo")
     assert store._load_any(fleet.asset_id).items == []
     card.refresh()
-    assert not card.placed
+    assert not card.status_label
 
 
 async def test_a_new_dashboard_from_the_card_is_named_after_it_and_undo_deletes_it(
@@ -194,7 +199,7 @@ async def test_a_new_dashboard_from_the_card_is_named_after_it_and_undo_deletes_
     await feed._add_answer((run, "capacity_chart"), AddTarget(None, "dashboard", "New dashboard"))
     (made,) = [m for m in store.all_assets("dashboard")]
     assert made.title == "New capacity by year online"
-    feed.snackbar._on_undo()
+    _click_snackbar(feed.snackbar, "Undo")
     assert store.all_assets("dashboard") == []
 
 
@@ -206,8 +211,8 @@ async def test_undo_leaves_a_dashboard_changed_since(store, monkeypatch):
     changed = store._load_any(fleet.asset_id)
     changed.title = "Fleet"
     store.save_asset(changed)
-    feed.snackbar._on_undo()
-    assert "changed since" in feed.snackbar.text.object
+    _click_snackbar(feed.snackbar, "Undo")
+    assert "changed since" in feed.snackbar._text.object
     assert store._load_any(fleet.asset_id).items
 
 
@@ -233,8 +238,8 @@ async def test_refine_puts_the_card_in_the_composer(store, monkeypatch):
 async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch):
     other = store.create_asset("alice", "Turbine health")
     app, feed, card, run = await _asked(store, monkeypatch, kind="dashboard")
-    assert card.add_label == "Add to this dashboard" and card.add_menu
-    assert not card.placed
+    assert card.primary_action == "Add to this dashboard" and card.primary_menu
+    assert not card.status_label
     targets = feed._add_targets()
     assert [t.title for t in targets] == ["Turbine health"]
     await feed._add_answer((run, "capacity_chart"), targets[0])
@@ -242,8 +247,8 @@ async def test_on_a_dashboard_the_card_adds_here_or_elsewhere(store, monkeypatch
     # The open dashboard is unchanged, and the card says where the answer went.
     assert "capacity_chart" not in [i["instance_id"] for i in app._editor._tile_items]
     card.refresh()
-    assert card.placed == "On Turbine health"
-    feed.snackbar._on_undo()
+    assert card.status_label == "On Turbine health"
+    _click_snackbar(feed.snackbar, "Undo")
     assert store._load_any(other.asset_id).items == []
 
 
@@ -331,16 +336,16 @@ async def test_the_add_button_loads_from_the_pick_until_the_add_settles(fails):
 
     card = AnswerCard(title="Capacity", kind="data", main=None, add=add)
     card._pick(AddTarget("a", "dashboard", "Fleet Overview", "Yours"))
-    assert card.adding
+    assert card.busy
 
     await asyncio.wait_for(started.wait(), 5)
-    assert card.adding
+    assert card.busy
     finish.set()
     for _ in range(50):
-        if not card.adding:
+        if not card.busy:
             break
         await asyncio.sleep(0.01)
-    assert not card.adding
+    assert not card.busy
 
 
 def _card(**params):
@@ -362,12 +367,12 @@ def _card(**params):
 
 def test_the_data_and_sql_tabs_are_filled_when_first_shown():
     card = _card()
-    assert card.tabs == ["chart", "data", "sql"] and card.has_data
-    assert card.data_html == "" and card.sql_html == "" and card.sql == ""
+    assert card.tabs == ["chart", "data", "sql"] and card._has_data
+    assert card._data_html == "" and card._sql_html == ""
     card.show_tab("data")
-    assert "<div>Year online</div>" in card.data_html and card.sql_html == ""
+    assert "<div>Year online</div>" in card._data_html and card._sql_html == ""
     card.tab = "sql"
-    assert "SELECT" in card.sql_html and card.sql == "SELECT 1"
+    assert "SELECT" in card._sql_html and card.sql == "SELECT 1"
 
 
 def test_copy_and_download_send_the_rows_when_asked(monkeypatch):
@@ -388,20 +393,24 @@ def test_copy_and_download_send_the_rows_when_asked(monkeypatch):
 def test_the_card_only_runs_the_actions_it_offers():
     calls = []
     card = _card(refine=lambda: calls.append("refine"))
-    for msg in ({"type": "add"}, {"type": "menu"}, {"type": "placed"}, {"type": "open_sql"},
-                {"type": "builds_on"}, {"type": "more", "index": 99}, "add"):  # fmt: skip
+    for msg in ({"type": "primary"}, {"type": "primary_menu"}, {"type": "status"}, {"type": "sql_action"},
+                {"type": "builds_on"}, {"type": "more", "index": 99}, "primary"):  # fmt: skip
         card._handle_msg(msg)
-    assert calls == [] and card.menu is None and card.scroller is None
-    card._handle_msg({"type": "refine"})
+    assert (
+        calls == [] and card.overlay is None and card._add_menu is None and card._scroller is None
+    )
+    card._handle_msg({"type": "action", "action": "refine"})
     assert calls == ["refine"]
 
 
 def test_the_card_gates_its_actions_on_what_the_browser_cannot_write():
     card = _card()
-    card.param.update(can_add=True, add_menu=True, adding=False, placed="On X", builds_on="Y")
-    for msg in ({"type": "add"}, {"type": "menu"}, {"type": "builds_on"}):
+    card.param.update(
+        primary_action="Add", primary_menu=True, busy=False, status_label="On X", builds_on="Y"
+    )
+    for msg in ({"type": "primary"}, {"type": "primary_menu"}, {"type": "builds_on"}):
         card._handle_msg(msg)
-    assert card.menu is None and card.scroller is None
+    assert card.overlay is None and card._add_menu is None and card._scroller is None
 
 
 async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_adding():
@@ -416,10 +425,10 @@ async def test_an_add_under_way_is_not_started_again_when_the_browser_clears_add
         await release.wait()
 
     card = _card(primary=lambda: target, add=add)
-    card._handle_msg({"type": "add"})
+    card._handle_msg({"type": "primary"})
     await asyncio.sleep(0.01)
-    card.adding = False
-    card._handle_msg({"type": "add"})
+    card.busy = False
+    card._handle_msg({"type": "primary"})
     await asyncio.sleep(0.01)
     assert started == [target]
     release.set()
@@ -442,9 +451,9 @@ def test_copy_is_answered_even_without_rows(monkeypatch):
 def test_add_to_is_made_when_first_opened_and_opens_from_the_split_button():
     target = AddTarget("a", "dashboard", "Fleet Overview", "Yours")
     card = _card(targets=lambda: [target], add=lambda target: None)
-    assert card.menu is None and card.add_menu
-    card._handle_msg({"type": "menu"})
-    assert card.menu is card._add_menu.picker
+    assert card.overlay is None and card.primary_menu
+    card._handle_msg({"type": "primary_menu"})
+    assert card.overlay is card._add_menu.picker
     assert card._add_menu.picker.open
     assert card._add_menu.shown[-1] == target
 
@@ -483,9 +492,12 @@ async def test_the_docked_slot_is_only_offered_on_the_workspace(store, monkeypat
     assert feed._slot not in app._editor._workspace_area.objects
 
 
-def test_the_card_bundle_leaves_material_ui_out():
+def test_the_card_uses_panel_agents_bundle():
+    import panel_agents as pa
+
     from panel_flowdash.ui.answer_card import AnswerCard
 
+    assert AnswerCard._bundle == pa.AnswerCard._bundle
     bundle = AnswerCard._bundle.read_text(encoding="utf-8")
     assert len(bundle) < 40_000 and "createTheme" not in bundle
 
@@ -517,12 +529,12 @@ async def test_an_add_picked_on_the_card_changes_the_page_and_editor_under_the_l
     target = next(t for t in feed._add_targets() if t.title == "Fleet Overview")
     with set_curdoc(doc):
         card._pick(target)
-    assert card.adding
+    assert card.busy
     for _ in range(200):
-        if not card.adding:
+        if not card.busy:
             break
         await asyncio.sleep(0.01)
-    assert not card.adding
+    assert not card.busy
 
     assert "capacity_chart" in [i.instance_id for i in store._load_any(fleet.asset_id).items]
     assert ("save_asset", True) in seen and ("show", True) in seen

@@ -84,15 +84,15 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     expect(question.locator(".chat-message-meta")).to_have_css("opacity", "1")
 
     # One sentence for the steps, opening to a row per step in plain words.
-    summary = page.locator(".fd-what-i-did-summary button")
+    summary = page.locator(".pa-step-list-summary button")
     expect(summary).to_contain_text("Added note")
     expect(page.get_by_text("Model", exact=True)).to_have_count(0)
     summary.click()
-    steps = page.get_by_role("list", name="What I did")
+    steps = page.locator(".pa-step-list [role='list']")
     expect(steps.get_by_role("listitem", name="Added note. as memo")).to_be_visible()
     expect(page.get_by_role("button", name="Show model calls")).to_be_visible()
     page.get_by_role("button", name="Show model calls").click()
-    expect(page.locator(".fd-model-call-list")).to_contain_text("in ·")
+    expect(page.locator(".pa-model-call-list")).to_contain_text("in ·")
     page.get_by_role("button", name="Open the trace").click()
     expect(
         page.locator(".fd-answer-trace").get_by_text("The trace of this answer")
@@ -100,7 +100,7 @@ def test_a_chat_reads_as_a_column_with_its_own_bar_and_what_i_did(page):
     page.keyboard.press("Escape")
 
     # The reading column and the composer share one centred width.
-    box = page.locator(".fd-what-i-did").bounding_box()
+    box = page.locator(".pa-step-list").bounding_box()
     composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
     assert box["width"] <= READING_WIDTH + 1
     assert abs((box["x"] + box["width"] / 2) - (composer["x"] + composer["width"] / 2)) < 40
@@ -170,7 +170,7 @@ def test_a_follow_up_stacks_as_a_turn_and_the_outline_lists_the_answers(page):
     expect(outline.get_by_text("note_2", exact=True)).to_be_visible()
 
     # The outline sits beside the reading column, clear of it.
-    column = page.locator(".fd-what-i-did").first.bounding_box()
+    column = page.locator(".pa-step-list").first.bounding_box()
     composer = explore.locator(".chat-interface-input-container textarea").first.bounding_box()
     left = outline.bounding_box()["x"]
     assert column["x"] + column["width"] <= left
@@ -184,7 +184,7 @@ def test_below_the_outline_breakpoint_the_column_keeps_its_width(page, width):
     _ask(page, explore, apps, "And another one")
     expect(page.locator(".fd-follow-up", has_text="And another one")).to_be_visible()
     expect(page.locator(".fd-chat-outline")).to_be_hidden()
-    column = page.locator(".fd-what-i-did").first.bounding_box()
+    column = page.locator(".pa-step-list").first.bounding_box()
     assert column["width"] > READING_WIDTH - 40
     assert column["x"] + column["width"] <= width
 
@@ -207,11 +207,11 @@ def test_a_failed_run_offers_retry_and_says_nothing_changed(page):
     )
     explore, apps = _serve_chat(page, agent)
     _ask(page, explore, apps, "Write me a note")
-    notice = page.locator(".fd-chat-notice.error")
+    notice = page.locator(".pa-notice.error")
     expect(notice.get_by_text("The model didn't answer in time")).to_be_visible()
     expect(notice).to_contain_text("Nothing in this chat was changed.")
     notice.get_by_role("button", name="Show details").click()
-    expect(notice.locator(".fd-notice-details")).to_contain_text("timed out")
+    expect(notice.locator(".pa-notice-details")).to_contain_text("timed out")
     asked = len(calls)
     notice.get_by_role("button", name="Retry").click()
     wait_until(lambda: len(calls) > asked, page, timeout=AGENT_RUN_TIMEOUT)
@@ -224,7 +224,7 @@ def test_on_a_phone_the_chat_bar_has_back_title_and_menu(page):
     expect(bar.get_by_text("Notes", exact=True)).to_be_visible()
     expect(bar.get_by_role("button", name="Make a dashboard")).to_be_hidden()
     _ask(page, explore, apps, "Write me a note")
-    expect(page.locator(".fd-what-i-did-summary button")).to_be_visible()
+    expect(page.locator(".pa-step-list-summary button")).to_be_visible()
     width = page.evaluate("() => document.documentElement.scrollWidth")
     assert width <= 390
     bar.locator(".fd-chat-menu button").click()
