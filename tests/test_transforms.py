@@ -189,7 +189,7 @@ class TestGraphTransforms:
         assert graph.get_state("k").total == 30
 
     async def test_transform_replaces_the_static_type_check(self, graph):
-        assert "one row of one number" in graph.add_edge("p", "frame", "k", "total")
+        assert "Type mismatch" in graph.add_edge("p", "frame", "k", "total")
         assert graph.add_edge("p", "frame", "k", "total", TOTAL_MW) is True
 
     async def test_transformed_value_is_checked_against_the_target(self, graph):

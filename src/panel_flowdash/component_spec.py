@@ -819,6 +819,16 @@ def build_component_spec(entry: RegistryEntry) -> ComponentSpec:
         inputs = _mark_failure_handlers(entry.app_id, inputs, metadata.handles_failures)
 
     port_aliases = {**(_parameter_aliases(app) if is_viewer else {}), **metadata.port_aliases}
+    output_names = {port.name for port in outputs}
+    for old, new in list(port_aliases.items()):
+        if isinstance(new, tuple) and new[0] not in output_names:
+            logger.warning(
+                "%s: port alias %r names %r with a type, which is no output; ignoring it.",
+                entry.app_id,
+                old,
+                new[0],
+            )
+            del port_aliases[old]
     port_forms = {old: new[1] for old, new in port_aliases.items() if isinstance(new, tuple)}
     port_aliases = {
         old: new[0] if isinstance(new, tuple) else new for old, new in port_aliases.items()

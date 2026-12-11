@@ -118,7 +118,7 @@ class Edge:
             pass
 
 
-class ConversionError(ValueError):
+class _ConversionError(ValueError):
     """Raised when an output's value does not convert to the type an input requires."""
 
 
@@ -135,7 +135,7 @@ class _Conversion:
         try:
             return convert_value(value, self.chain, self.node)
         except ValueError as exc:
-            raise ConversionError(str(exc)) from exc
+            raise _ConversionError(str(exc)) from exc
 
 
 def failure_text(error: param.ReactiveError) -> str:
@@ -1144,9 +1144,9 @@ class DataflowGraph:
             # A list input fails as a whole, so an edge whose transform fails
             # on this value is wired and the failure reaches the input like any
             # later one. A step that cannot take this kind of value never will.
-            if is_list and not isinstance(exc, (StepInputError, ConversionError)):
+            if is_list and not isinstance(exc, (StepInputError, _ConversionError)):
                 return None
-            if isinstance(exc, ConversionError):
+            if isinstance(exc, _ConversionError):
                 return f"Input '{target_port}' cannot take the current value of '{source_port}': {exc}"
             return f"Transform fails on the current value of '{source_port}': {error_text(exc)}"
         port = next(p for p in target_spec.inputs if p.name == target_port)

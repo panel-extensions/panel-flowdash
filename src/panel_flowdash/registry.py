@@ -33,26 +33,25 @@ def _port_aliases(value: Any) -> dict[str, str | tuple[str, str]]:
     """Validate a mapping of former port names to current ones, or to a current output and a type."""
     if value is None:
         return {}
-    if isinstance(value, dict):
-        aliases: dict[str, str | tuple[str, str]] = {}
-        for old, new in value.items():
-            if isinstance(old, str) and isinstance(new, str):
-                aliases[old] = new
-            elif (
-                isinstance(old, str)
-                and isinstance(new, (list, tuple))
-                and len(new) == 2
-                and all(isinstance(part, str) for part in new)
-            ):
-                aliases[old] = (new[0], new[1])
-            else:
-                break
+    if not isinstance(value, dict):
+        raise TypeError(f"port_aliases must be a dict, got {value!r}.")
+    aliases: dict[str, str | tuple[str, str]] = {}
+    for old, new in value.items():
+        if isinstance(old, str) and isinstance(new, str):
+            aliases[old] = new
+        elif (
+            isinstance(old, str)
+            and isinstance(new, (list, tuple))
+            and len(new) == 2
+            and all(isinstance(part, str) for part in new)
+        ):
+            aliases[old] = (new[0], new[1])
         else:
-            return aliases
-    raise TypeError(
-        "port_aliases must map old port names to new ones, or to (output, type) pairs, "
-        f"got {value!r}."
-    )
+            raise TypeError(
+                "port_aliases must map old port names to new ones, or to (output, type) "
+                f"pairs, got {old!r}: {new!r}."
+            )
+    return aliases
 
 
 def _framed(value: Any) -> bool | None:

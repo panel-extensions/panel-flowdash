@@ -314,21 +314,25 @@ how with `register_converter`, next to the port type:
 
 ```python
 from panel_flowdash import register_converter, register_port_type
+from panel_flowdash.port_types import single_number
 
 register_port_type("crm.Query", columns=query_columns)
 register_converter("crm.Query", "DataFrame", lambda query: query.fetch())
+register_converter("crm.Query", "Number", lambda query: single_number(query.fetch()))
 register_converter("crm.Query", "crm.Source", as_source, describe=lambda s: f"it as table `{s.table}`")
 ```
 
-A `crm.Query` output now feeds a DataFrame input with its rows, and, through
-FlowDash's own `DataFrame -> Number` converter for a table of one row of one
-number, a KPI with its number. Converters chain, the shortest chain wins, and
-transform steps on an edge receive the output as a table. A converter that
-does not fit the value raises `ValueError`, e.g. a table of many rows for a
-number: the connection is refused with that message, or, once wired, the input
-fails with it. An input that does not say what it takes receives the output as
-it is. The code panel shows the output as its table and says in one line per
-connected node what it receives, using `describe` where given.
+A `crm.Query` output now feeds a DataFrame input with its rows and, when it is
+one row of one number, a KPI with its number. Converters chain, the shortest
+chain wins, and transform steps on an edge receive the output as a table.
+FlowDash registers no converters of its own: a plain DataFrame output dropped
+on a number input still offers to pick a column and aggregate it. A converter
+that does not fit the value raises `ValueError`, e.g. a table of many rows for
+a number: the connection is refused with that message, or, once wired, the
+input fails with it. An input that does not say what it takes receives the
+output as it is. The code panel shows the output as its table and says in one
+line per connected node what it receives, using `describe` where given; it
+returns plain text, and a span in backticks is shown as code.
 
 A component that used to declare one output per form keeps its saved
 dashboards loading by mapping each former output to the current one and the

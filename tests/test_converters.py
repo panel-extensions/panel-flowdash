@@ -18,6 +18,7 @@ from panel_flowdash import (
 from panel_flowdash.asset_store import AssetEdge, AssetItem, AssetModel
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.port_types import _CONVERTERS, conversion_targets, single_number
+from panel_flowdash.transforms import parse_transform, summarize_transform
 
 
 class Lazy:
@@ -35,6 +36,7 @@ class Source:
 
 register_port_type("test.Lazy", color="#0072B5")
 register_port_type("test.Source")
+register_port_type("test.Raw")
 
 
 def _frame(lazy, node=None):
@@ -43,13 +45,19 @@ def _frame(lazy, node=None):
     return frame.head(limit) if limit else frame
 
 
+def _number(lazy, node=None):
+    return single_number(_frame(lazy, node))
+
+
 register_converter("test.Lazy", "DataFrame", _frame)
+register_converter("test.Lazy", "Number", _number)
 register_converter(
     "test.Lazy",
     "test.Source",
     Source,
-    describe=lambda source: f"as table `{next(iter(source.tables))}`",
+    describe=lambda source: f"it as table `{next(iter(source.tables))}`",
 )
+register_converter("test.Raw", "test.Lazy", Lazy)
 
 
 def make_spec(component_id, inputs=None, outputs=None):
@@ -84,17 +92,27 @@ class TestConversion:
         assert conversion("test.Lazy", None) == []
 
     def test_converters_chain(self):
-        chain = conversion("test.Lazy", "Number")
+        chain = conversion("test.Raw", "Number")
         assert [(c.source, c.target) for c in chain] == [
-            ("test.lazy", "dataframe"),
-            ("dataframe", "number"),
+            ("test.raw", "test.lazy"),
+            ("test.lazy", "number"),
         ]
+
+    def test_a_plain_table_does_not_convert_to_a_number(self):
+        assert conversion("DataFrame", "Number") is None
+        assert conversion_targets("DataFrame") == []
 
     def test_no_chain_is_none(self):
         assert conversion("test.Source", "Number") is None
 
     def test_targets_are_listed_nearest_first(self):
-        assert conversion_targets("test.Lazy") == ["DataFrame", "test.Source", "Number"]
+        assert conversion_targets("test.Lazy") == ["DataFrame", "Number", "test.Source"]
+        assert conversion_targets("test.Raw") == [
+            "test.Lazy",
+            "DataFrame",
+            "Number",
+            "test.Source",
+        ]
 
     def test_single_number_takes_one_cell(self):
         assert single_number(pd.DataFrame({"x": [42]})) == 42
@@ -102,6 +120,24 @@ class TestConversion:
     def test_single_number_refuses_many_rows(self):
         with pytest.raises(ValueError, match="one row of one number, got 3 rows of 1 column"):
             single_number(pd.DataFrame({"x": [1, 2, 3]}))
+
+    @pytest.mark.parametrize("cell", [complex(1, 2), float("nan"), float("inf"), True, "7"])
+    def test_single_number_refuses_what_is_no_finite_number(self, cell):
+        with pytest.raises(ValueError, match="finite numeric result"):
+            single_number(pd.DataFrame({"x": [cell]}))
+
+    def test_converter_inspects_its_signature_once(self, monkeypatch):
+        import panel_flowdash.port_types as port_types
+
+        converter = register_converter("test.Raw", "test.Other", lambda v, node=None: node)
+        try:
+            calls = []
+            monkeypatch.setattr(port_types, "_accepts_keyword", lambda *a: calls.append(a))
+            assert converter(1, node="n") == "n"
+            assert converter(2, node="m") == "m"
+            assert calls == []
+        finally:
+            del _CONVERTERS["test.raw"]["test.other"]
 
     def test_any_is_not_convertible(self):
         with pytest.raises(ValueError):
@@ -123,7 +159,7 @@ class TestEdges:
         graph.get_state("q1").result = Lazy(pd.DataFrame({"x": [1, 2]}))
         assert list(graph.get_state("t1").inp["x"]) == [1, 2]
 
-    def test_output_converts_to_a_number_through_a_table(self):
+    def test_output_converts_to_a_number(self):
         graph = _graph("Number")
         assert graph.add_edge("q1", "result", "t1", "inp") is True
         graph.get_state("q1").result = Lazy(pd.DataFrame({"total": [42]}))
@@ -304,3 +340,178 @@ class TestFormerForms:
         editor.load_model(_old_model())
         chip = editor._edge_chip(("q1", "result", "a1", "value"))
         assert chip == {"label": None, "style": None}
+
+    async def test_a_former_forms_step_is_not_listed_as_a_transform(self):
+        editor = _editor()
+        editor.load_model(_old_model())
+        mapping = ("q1", "result", "a1", "value")
+        assert summarize_transform(parse_transform([{"op": "as", "type": "Number"}])) is None
+        assert "transform" not in editor._inspector._origin_text(mapping)
+        _feeds, comes_from = editor._output_lineage("a1", "value")
+        assert comes_from == [editor._instance_title("q1")]
+
+    async def test_steps_added_to_a_former_form_replace_its_as_step(self):
+        editor = _editor()
+        editor.load_model(_old_model())
+        mapping = ("q1", "result", "a1", "value")
+        edge_id = next(key for key, value in editor._edge_id_map.items() if value == mapping)
+        view = editor._transform_editor(edge_id)
+        view.reset()
+        assert view._steps == []
+        assert isinstance(view._table_input(), pd.DataFrame)
+
+        steps = [{"op": "column", "column": "total"}, {"op": "aggregate", "how": "sum"}]
+        view._steps = parse_transform(steps)
+        view._commit()
+        assert editor.graph.get_edge_transform(*mapping) == steps
+        assert editor.graph.get_state("a1").value == 42
+
+        view._steps = []
+        view._commit()
+        assert editor.graph.get_edge_transform(*mapping) == [{"op": "as", "type": "Number"}]
+        assert editor.graph.get_state("a1").value == 42
+
+
+class Misnamed(Viewer):
+    @param.output(param.Parameter)
+    def result(self):
+        return None
+
+    def __panel__(self):
+        return "misnamed"
+
+
+def test_a_form_alias_naming_no_output_is_ignored(caplog):
+    entry = register(
+        page=False,
+        component=True,
+        provides=[{"key": "result", "type": "test.Lazy"}],
+        port_aliases={"value": ("total", "Number"), "data": ("result", "DataFrame")},
+    )(Misnamed)
+    spec = FlowDash(
+        {"T/misnamed": entry}, notifications=False, include_builtin_components=False
+    ).component_specs["T/misnamed"]
+    assert spec.port_forms == {"data": "DataFrame"}
+    assert "value" not in spec.port_aliases
+    assert "'value' names 'total'" in caplog.text
+
+
+class OneCell(Viewer):
+    @param.output(param.DataFrame)
+    def rows(self):
+        return pd.DataFrame({"total": [35]})
+
+    def __panel__(self):
+        return "one cell"
+
+
+register(page=False, component=True, provides=[{"key": "rows", "type": "DataFrame"}])(OneCell)
+
+
+def _readers():
+    from panel_flowdash.agent import DashboardOps
+
+    editor = FlowDash(
+        {
+            "T/query": Query,
+            "T/number": Number,
+            "T/table": Table,
+            "T/anything": Anything,
+            "T/cell": OneCell,
+        },
+        notifications=False,
+        include_builtin_components=False,
+    )
+    editor.load_model(_old_model())
+    editor.add_component("T/cell", instance_id="c1", position=(0, 400))
+    return editor, DashboardOps(editor)
+
+
+class TestReaders:
+    async def test_report_reads_a_converting_output_as_its_number_and_a_table_as_a_table(self):
+        from panel_flowdash.report import _node_ids, output_value
+
+        editor, _ops = _readers()
+        ids = _node_ids(editor)
+        query = next(name for name, iid in ids.items() if iid == "q1")
+        cell = next(name for name, iid in ids.items() if iid == "c1")
+        assert output_value(editor, query, "result", ids) == 42
+        assert output_value(editor, query, "value", ids) == 42
+        rows = output_value(editor, cell, "rows", ids)
+        assert isinstance(rows, pd.DataFrame) and list(rows["total"]) == [35]
+
+    async def test_report_data_lists_a_converting_output_as_its_table(self):
+        from panel_flowdash.agent.report_data import data_outputs
+        from panel_flowdash.report import _node_ids
+
+        editor, ops = _readers()
+        ids = _node_ids(editor)
+        query = next(name for name, iid in ids.items() if iid == "q1")
+        cell = next(name for name, iid in ids.items() if iid == "c1")
+        assert [port for port, _ in data_outputs(ops, query)] == ["result"]
+        [(port, rows)] = data_outputs(ops, cell)
+        assert port == "rows" and isinstance(rows, pd.DataFrame)
+
+    async def test_the_agent_reads_and_connects_a_former_form(self):
+        from panel_flowdash.report import _node_ids
+
+        editor, ops = _readers()
+        names = {iid: name for name, iid in _node_ids(editor).items()}
+        assert ops.node_output(f"{names['q1']}.value") == 42
+        assert isinstance(ops.node_output(f"{names['q1']}.data"), pd.DataFrame)
+        editor.disconnect("q1", "result", "a1", "value")
+        ops.connect(f"{names['q1']}.value", f"{names['a1']}.value")
+        assert editor.graph.get_edge_transform("q1", "result", "a1", "value") == [
+            {"op": "as", "type": "Number"}
+        ]
+        assert editor.graph.get_state("a1").value == 42
+
+    async def test_the_preview_samples_a_converting_output_as_its_table(self):
+        from panel_flowdash.agent.preview import preview_editor
+        from panel_flowdash.report import _node_ids
+
+        editor, _ops = _readers()
+        names = {iid: name for name, iid in _node_ids(editor).items()}
+        sample = preview_editor(editor, names)["nodes"][names["q1"]]["outputs"]["result"]
+        assert "total" in str(sample)
+
+
+class TestCatalogue:
+    def test_an_output_lists_what_it_converts_to(self):
+        from panel_flowdash.agent.assistant import _signature
+        from panel_flowdash.agent.schema import component_schema
+
+        editor = _editor()
+        schema = component_schema(editor.component_specs["T/query"])
+        assert schema["outputs"][0]["converts_to"] == ["DataFrame", "Number", "test.Source"]
+        assert "result: test.Lazy -> DataFrame, Number, test.Source" in _signature(schema)
+        table = component_schema(editor.component_specs["T/table"])
+        assert all("converts_to" not in port for port in table["inputs"])
+
+    def test_the_yaml_check_accepts_a_converting_edge_and_refuses_a_plain_table_into_a_number(
+        self,
+    ):
+        from panel_flowdash.agent.validation import validate_dashboard
+
+        editor, _ops = _readers()
+        specs = editor.component_specs
+
+        def issues(source, port):
+            document = {
+                "flowdash": 1,
+                "nodes": {"src": {"component": source}, "kpi": {"component": "T/number"}},
+                "edges": [{"from": f"src.{port}", "to": "kpi.value"}],
+            }
+            return [i.message for i in validate_dashboard(document, specs)]
+
+        assert issues("T/query", "result") == []
+        assert any("Type mismatch" in message for message in issues("T/cell", "rows"))
+
+
+async def test_explore_shows_a_converting_output_as_its_table():
+    from panel_flowdash.explore import ExploreFeed, _data_port
+
+    editor, _ops = _readers()
+    assert _data_port(editor.component_specs["T/query"]) == "result"
+    frame = ExploreFeed._node_value(editor, "q1")
+    assert isinstance(frame, pd.DataFrame) and list(frame["total"]) == [42]

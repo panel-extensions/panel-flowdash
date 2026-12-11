@@ -50,7 +50,7 @@ from panel_splitjs import HSplit, VSplit
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.config_choices import node_choices, node_completions, spec_fields
 from panel_flowdash.dataflow_engine import exception_text, failure_text
-from panel_flowdash.port_types import Converter, convert_value, table_conversion
+from panel_flowdash.port_types import Converter, convert_value, single_number, table_conversion
 from panel_flowdash.spec_settings import (
     SpecPathError,
     declared_settings,
@@ -244,8 +244,6 @@ def _is_frame(value: t.Any) -> bool:
 
 def _one_number(frame: t.Any) -> t.Any:
     """Return the number of a one-row, one-column table, or None for any other table."""
-    from panel_flowdash.port_types import single_number
-
     try:
         return single_number(frame)
     except ValueError:
@@ -273,7 +271,7 @@ def _received(value: t.Any, chain: list[Converter], failed: bool = False) -> str
         return f'<span class="fd-cp-error">nothing, {html.escape(message[0] if message else "it failed")}</span>'
     if chain and chain[-1].describe is not None:
         try:
-            return chain[-1].describe(value)
+            return _described(str(chain[-1].describe(value)))
         except Exception:
             logger.exception("Describing a %s failed", type(value).__name__)
     if _is_frame(value):
@@ -282,6 +280,16 @@ def _received(value: t.Any, chain: list[Converter], failed: bool = False) -> str
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return html.escape(_show_number(value))
     return html.escape(summarize_value(value))
+
+
+def _described(text: str) -> str:
+    """Return a converter's plain-text description as HTML, a span in backticks shown as code."""
+    parts = html.escape(text, quote=False).split("`")
+    if len(parts) % 2 == 0:
+        return "`".join(parts)
+    return "".join(
+        f"<code>{part}</code>" if index % 2 else part for index, part in enumerate(parts)
+    )
 
 
 def _shows_index(frame: t.Any) -> bool:
@@ -2064,8 +2072,11 @@ class CodePanel(Viewer):
             except Exception:
                 value = None
             target = html.escape(editor.node_name(edge["target"]))
+            # Steps after the conversion change the value, so the converter no longer describes it.
+            steps = [step for step in edge["transform"] if step.get("op") != "as"]
+            chain = [] if steps else graph.edge_conversion(*key)
             lines.append(
-                f"<div><b>{target}</b> gets {_received(value, graph.edge_conversion(*key), self._failed)}</div>"
+                f"<div><b>{target}</b> gets {_received(value, chain, self._failed)}</div>"
             )
         if len(lines) > MAX_CONSUMERS:
             more = len(lines) - MAX_CONSUMERS + 1

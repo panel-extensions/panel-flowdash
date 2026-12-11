@@ -22,6 +22,7 @@ from panel_flowdash import (
     register_converter,
     register_port_type,
 )
+from panel_flowdash.port_types import single_number
 from panel_flowdash.ui.code_field import CodeField
 from panel_flowdash.ui.status_bar import select_on_canvas
 
@@ -169,8 +170,18 @@ class Fetched:
         self.frame = frame
 
 
+class Named:
+    def __init__(self, fetched):
+        self.fetched = fetched
+
+
 register_port_type("test.Fetched")
+register_port_type("test.Named")
 register_converter("test.Fetched", "DataFrame", lambda fetched: fetched.frame)
+register_converter("test.Fetched", "Number", lambda fetched: single_number(fetched.frame))
+register_converter(
+    "test.Fetched", "test.Named", Named, describe=lambda _: "it as table `<i>by_category</i>`"
+)
 
 
 @register(
@@ -212,6 +223,19 @@ class Total(Viewer):
         return str(self.value)
 
 
+@register(
+    page=False,
+    component=True,
+    title="Named",
+    requires=[{"key": "source", "type": "test.Named"}],
+)
+class NamedSource(Viewer):
+    source = param.Parameter(default=None)
+
+    def __panel__(self):
+        return "named"
+
+
 @register(page=False, component=True, title="Rows")
 class Rows(Viewer):
     data = param.DataFrame(default=None, allow_None=True)
@@ -229,6 +253,7 @@ COMPONENTS = {
     "D/one": OneResult,
     "D/total": Total,
     "D/rows": Rows,
+    "D/named": NamedSource,
 }
 
 
@@ -242,7 +267,7 @@ def make_one_result_editor(expr="p_year > 2014", consumers=("D/rows",), **params
         target = editor.add_component(
             component, instance_id=component.split("/")[1], position=(640, index * 160)
         )
-        port = "value" if component == "D/total" else "data"
+        port = {"D/total": "value", "D/named": "source"}.get(component, "data")
         assert editor.connect(query, "result", target, port) is True
     return editor, query
 
@@ -1397,6 +1422,31 @@ class TestOneResult:
         assert "<b>total</b> gets " in consumers.object
         assert f"{total:g}" in consumers.object or f"{total:,}" in consumers.object
         assert "<b>rows</b> gets 1 row" in consumers.object
+
+    def test_a_described_form_is_escaped_with_its_table_name_as_code(self):
+        editor, query = make_one_result_editor(consumers=("D/named",))
+        editor.open_code_panel(query, "expr")
+        line = editor.code_panel._consumers.object
+        assert "<b>named</b> gets it as table <code>&lt;i&gt;by_category&lt;/i&gt;</code>" in line
+        assert "<i>" not in line
+
+    def test_a_form_changed_by_steps_is_not_described(self):
+        def fetched_rows(fetched):
+            return fetched.frame
+
+        register_converter(
+            "test.Fetched", "DataFrame", fetched_rows, describe=lambda _: "its fetched rows"
+        )
+        try:
+            editor, query = make_one_result_editor(consumers=("D/rows",))
+            head = editor.add_component("D/rows", instance_id="head", position=(640, 320))
+            assert editor.connect(query, "result", head, "data", [{"op": "head", "n": 2}]) is True
+            editor.open_code_panel(query, "expr")
+            line = editor.code_panel._consumers.object
+            assert "<b>rows</b> gets its fetched rows" in line
+            assert "<b>head</b> gets 2 rows" in line
+        finally:
+            register_converter("test.Fetched", "DataFrame", lambda fetched: fetched.frame)
 
     def test_the_lines_follow_connecting_and_disconnecting(self):
         editor, query = make_one_result_editor(consumers=("D/rows",))

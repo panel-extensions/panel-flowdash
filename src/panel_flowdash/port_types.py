@@ -15,11 +15,12 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import math
 import numbers
 import threading
 from collections import deque
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 ANY = "any"
@@ -222,6 +223,11 @@ class Converter:
     target: str
     convert: Callable
     describe: Callable | None = None
+    _takes_node: bool = field(init=False, repr=False, compare=False)
+
+    def __post_init__(self):
+        """Read once whether ``convert`` takes the source ``node``."""
+        object.__setattr__(self, "_takes_node", _accepts_keyword(self.convert, "node"))
 
     def __call__(self, value: Any, node: Any = None) -> Any:
         if value is None:
@@ -229,10 +235,6 @@ class Converter:
         if self._takes_node:
             return self.convert(value, node=node)
         return self.convert(value)
-
-    @property
-    def _takes_node(self) -> bool:
-        return _accepts_keyword(self.convert, "node")
 
 
 def _accepts_keyword(fn: Callable, name: str) -> bool:
@@ -272,8 +274,10 @@ def register_converter(
         None.
     describe
         Optional ``describe(value)`` returning how the converted value reads
-        to a person, e.g. ``"as table `orders`"``, used in the line saying
-        what each consumer receives. Without one the value is summarized.
+        to a person as plain text, e.g. ``"it as table `orders`"``, used in the
+        line saying what each consumer receives ("**orders_sql** gets it as
+        table `orders`"); a span in backticks is shown as code. Without one
+        the value is summarized.
 
     Returns
     -------
@@ -357,8 +361,11 @@ def table_conversion(port_type: str | None) -> list[Converter] | None:
 def single_number(frame: Any) -> Any:
     """Return the one number of a one-row, one-column table, raising ``ValueError`` otherwise.
 
-    The built-in ``DataFrame -> Number`` converter, so a query such as
-    ``SELECT SUM(x) FROM t`` feeds a KPI.
+    A finite real number only. FlowDash registers no ``DataFrame -> Number``
+    converter, so a plain table dropped on a number input offers to pick a
+    column and aggregate it; a component whose output is a query, e.g.
+    ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
+    "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
     """
     shape = getattr(frame, "shape", None)
     if shape != (1, 1):
@@ -370,8 +377,12 @@ def single_number(frame: Any) -> Any:
     value = frame.iat[0, 0]
     item = getattr(value, "item", None)
     value = item() if callable(item) and getattr(value, "ndim", None) == 0 else value
-    if isinstance(value, bool) or not isinstance(value, numbers.Number):
-        raise ValueError(f"A number needs a numeric result, got {value!r}.")
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, numbers.Real)
+        or not math.isfinite(float(value))
+    ):
+        raise ValueError(f"A number needs a finite numeric result, got {value!r}.")
     return value
 
 
@@ -498,4 +509,3 @@ def _register_builtin_types():
 _register_builtin_types()
 # Shown as Python's and param's names are spelled.
 _NAMES.update({"number": "Number", "int": "Integer", "str": "String", "bool": "Boolean"})
-register_converter("DataFrame", "Number", single_number)

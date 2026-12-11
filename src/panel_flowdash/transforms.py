@@ -430,8 +430,9 @@ def apply_transform(steps: t.Iterable[Transform], value):
 
 
 def summarize_transform(steps: t.Iterable[Transform], max_length: int = 40) -> str | None:
-    """Describe *steps* in a few words, or return None for an empty transform."""
-    text = " › ".join(step.summary() for step in steps)  # noqa: RUF001
+    """Describe *steps* in a few words, or return None for an empty transform or only an ``as`` step."""
+    # The ``as`` step of a former output's form converts, as typed edges do unsaid.
+    text = " › ".join(step.summary() for step in steps if not isinstance(step, As))  # noqa: RUF001
     if not text:
         return None
     return text if len(text) <= max_length else text[: max_length - 1] + "…"

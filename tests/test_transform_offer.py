@@ -210,14 +210,18 @@ class TestOffer:
         assert offer.confirm() is True
         assert editor._component_instances[total].value == 12
 
-    def test_a_table_without_a_value_yet_connects_and_converts_once_it_has_one(self, editor):
+    def test_a_table_without_a_value_yet_takes_a_typed_column(self, editor):
         rows, total = _placed(editor)
         editor.graph.get_state(rows).rows = None
         _drop(editor, rows, "rows", total, "value")
-        assert editor._transform_offer.mapping is None
-        assert editor.graph.edges[0]["transform"] == []
-        editor.graph.get_state(rows).rows = pd.DataFrame({"capacity": [42]})
-        assert editor.graph.get_state(total).value == 42
+        offer = editor._transform_offer
+        assert offer._column_text.visible and not offer._column.visible
+        assert offer._confirm.disabled
+        offer._column_text.value = "capacity"
+        assert offer._result.object.startswith("The table has no value yet")
+        assert not offer._confirm.disabled
+        assert offer.confirm() is True
+        assert editor.graph.edges[0]["transform"] == bridge_steps("capacity", "sum")
 
     def test_dropping_a_component_on_a_number_input_offers_steps(self, editor):
         total = editor.add_component("D/total", instance_id="total")

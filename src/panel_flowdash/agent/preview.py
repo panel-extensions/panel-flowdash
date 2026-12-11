@@ -7,6 +7,7 @@ import math
 import typing as t
 
 from panel_flowdash.dataflow_engine import exception_text, failure_text
+from panel_flowdash.port_types import convert_value, table_conversion
 from panel_flowdash.util import ReactiveError, is_failure, missing_inputs
 from panel_flowdash.value_text import held_table_names, safe_repr, safe_str
 
@@ -97,8 +98,6 @@ def _as_table(value: t.Any, port_type: str | None, node: t.Any) -> t.Any:
 
     A conversion that fails is sampled as the failure it is.
     """
-    from panel_flowdash.port_types import convert_value, table_conversion
-
     chain = table_conversion(port_type)
     if not chain or value is None or is_failure(value):
         return value

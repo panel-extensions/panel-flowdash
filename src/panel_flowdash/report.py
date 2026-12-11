@@ -37,6 +37,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 
 from panel_flowdash.groups import GroupError, check_group_id
+from panel_flowdash.port_types import conversion, convert_value, table_conversion
 from panel_flowdash.text_fill import (
     UNAVAILABLE,
     Filled,
@@ -684,15 +685,17 @@ def output_value(
 
 
 def _as_number(spec: t.Any, port: str, value: t.Any, node: t.Any) -> t.Any:
-    """Return an output that converts to a number, e.g. a query of one row of one number, as that number.
+    """Return an output that is no table but converts to a number, e.g. a query's lazy result of one row of one number, as that number.
 
-    Any other value, and one that does not fit, is returned as it is.
+    A table output stays a table, so ``{{ node.rows.total }}`` keeps reading
+    its column. Any other value, and one that does not fit, is returned as
+    it is.
     """
-    from panel_flowdash.port_types import conversion, convert_value
-
     output = next((p for p in spec.outputs if p.name == port), None)
-    chain = conversion(output.type, "Number") if output is not None and output.type else None
-    if not chain or value is None or _plain(value):
+    if output is None or value is None or _plain(value) or not table_conversion(output.type):
+        return value
+    chain = conversion(output.type, "Number")
+    if not chain:
         return value
     try:
         return convert_value(value, chain, node)
