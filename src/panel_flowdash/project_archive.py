@@ -671,6 +671,10 @@ def _content(model: AssetModel) -> dict[str, t.Any]:
     data = model.to_dict()
     for key in ("revision", "asset_id", "dashboard_id", "user_id", "permission"):
         data.pop(key, None)
+    data["items"] = [
+        {k: v for k, v in item.items() if k not in ("uid", "copied_from")}
+        for item in data.get("items") or []
+    ]
     return data
 
 
@@ -1289,6 +1293,15 @@ def apply_import(
                     incoming.revision = target.revision
                     store.save_asset(incoming)
                 else:
+                    from panel_flowdash.graph_ops import copy_nodes
+
+                    copied = copy_nodes(
+                        incoming,
+                        [item.instance_id for item in incoming.items],
+                        source_asset_id=model.asset_id,
+                    )
+                    incoming.items = copied.items
+                    incoming.edges = copied.edges
                     incoming.asset_id = uuid.uuid4().hex[:12]
                     incoming.title = _unique_title(incoming.title, titles)
                     incoming.revision = None

@@ -22,6 +22,7 @@ from collections.abc import Collection, Iterable, Mapping
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.auth import Permission
+from panel_flowdash.graph_ops import copy_nodes
 from panel_flowdash.report import block_kind, map_report, placeholder_refs, report_turns
 
 
@@ -92,11 +93,10 @@ def standalone_report(
     It is owned by *user_id*, not shared, and links back to *source*.
     """
     blocks = [dict(block) for block in blocks]
-    kept = with_upstream(source, used_nodes(source, blocks))
-    items = [copy.deepcopy(item) for item in source.items if item.instance_id in kept]
-    edges = [
-        copy.deepcopy(edge) for edge in source.edges if edge.source in kept and edge.target in kept
-    ]
+    copied = copy_nodes(source, used_nodes(source, blocks))
+    kept = set(copied.id_map)
+    items = copied.items
+    edges = copied.edges
     groups = []
     for group in source.groups:
         members = [iid for iid in group.nodes if iid in kept]

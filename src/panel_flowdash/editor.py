@@ -55,6 +55,7 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    new_node_uid,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -916,7 +917,7 @@ def export_model(
         }
         data["items"] = [
             {
-                **{k: v for k, v in item.items() if k != "inputs"},
+                **{k: v for k, v in item.items() if k not in ("inputs", "uid", "copied_from")},
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -8522,6 +8523,8 @@ class FlowDash(Viewer):
         instance_id: str | None = None,
         *,
         arrange: bool = False,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Place a component on the canvas and return its instance id.
 
@@ -8587,6 +8590,8 @@ class FlowDash(Viewer):
             instance_id or self._new_instance_id(component_id),
             config or {},
             position,
+            uid=uid,
+            copied_from=copied_from,
         )
         if automatic:
             self._floating_nodes.add(instance_id)
@@ -8761,6 +8766,8 @@ class FlowDash(Viewer):
         *,
         preview_output: str | None = None,
         collapsed: bool = False,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Instantiate a component and add it to the graph, canvas and tile list.
 
@@ -8865,13 +8872,15 @@ class FlowDash(Viewer):
         self._card_heights[instance_id] = card.height
         self._sync_card_bridge()
 
-        self._tile_items.append(
-            {
-                "instance_id": instance_id,
-                "component_id": component_id,
-                "config": dict(config),
-            }
-        )
+        tile_item: dict[str, t.Any] = {
+            "instance_id": instance_id,
+            "component_id": component_id,
+            "config": dict(config),
+            "uid": uid or new_node_uid(),
+        }
+        if copied_from is not None:
+            tile_item["copied_from"] = copy.deepcopy(copied_from)
+        self._tile_items.append(tile_item)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
         if self.propagate_failures:
@@ -8883,6 +8892,22 @@ class FlowDash(Viewer):
             )
         self._sync_toolbar_state()
         return instance_id
+
+    def _set_item_identity(
+        self,
+        instance_id: str,
+        *,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
+    ) -> None:
+        """Update the stored uid and copy provenance of a placed tile item."""
+        for item in self._tile_items:
+            if item["instance_id"] == instance_id:
+                if uid:
+                    item["uid"] = uid
+                if copied_from is not None:
+                    item["copied_from"] = copy.deepcopy(copied_from)
+                return
 
     def _default_position(self) -> dict:
         """Pick a free spot near the top-left of the visible canvas."""
@@ -9885,6 +9910,8 @@ class FlowDash(Viewer):
                     if item["instance_id"] in cards and "placeholder" not in item
                     else bool(item.get("collapsed", False))
                 ),
+                uid=item.get("uid") or new_node_uid(),
+                copied_from=copy.deepcopy(item.get("copied_from")),
             )
             for item in self._tile_items
         ]
@@ -10186,6 +10213,8 @@ class FlowDash(Viewer):
                             {"x": item.x, "y": item.y},
                             preview_output=item.preview_output,
                             collapsed=item.collapsed,
+                            uid=item.uid,
+                            copied_from=item.copied_from,
                         )
                         self._set_inputs(item.instance_id, item.inputs)
                         self._sync_card_connections(item.instance_id)
@@ -10333,17 +10362,19 @@ class FlowDash(Viewer):
         ).to_dict()
         node["view"] = placeholder_card(placeholder)
         self._add_canvas_node(node)
-        self._tile_items.append(
-            {
-                "instance_id": item.instance_id,
-                "component_id": item.component_id,
-                "config": copy.deepcopy(item.config),
-                "inputs": copy.deepcopy(item.inputs),
-                "preview_output": item.preview_output,
-                "collapsed": item.collapsed,
-                "placeholder": placeholder,
-            }
-        )
+        placeholder_item: dict[str, t.Any] = {
+            "instance_id": item.instance_id,
+            "component_id": item.component_id,
+            "config": copy.deepcopy(item.config),
+            "inputs": copy.deepcopy(item.inputs),
+            "preview_output": item.preview_output,
+            "collapsed": item.collapsed,
+            "uid": item.uid,
+            "placeholder": placeholder,
+        }
+        if item.copied_from is not None:
+            placeholder_item["copied_from"] = copy.deepcopy(item.copied_from)
+        self._tile_items.append(placeholder_item)
         self._tile_objects.append(view)
         self._sync_toolbar_state()
         return item.instance_id
@@ -10564,6 +10595,21 @@ class FlowDash(Viewer):
         self._record_defaults()
         model = self.to_model(title=title)
         model.permission = Permission()
+        source_id = self.dashboard.asset_id if self.dashboard is not None else None
+        if source_id is not None and model.items:
+            from panel_flowdash.graph_ops import copy_nodes
+
+            copied = copy_nodes(
+                model,
+                [item.instance_id for item in model.items],
+                source_asset_id=source_id,
+            )
+            model.items = copied.items
+            model.edges = copied.edges
+            for item in model.items:
+                self._set_item_identity(
+                    item.instance_id, uid=item.uid, copied_from=item.copied_from
+                )
         if self.store is not None:
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
@@ -10741,11 +10787,18 @@ class FlowDash(Viewer):
                     {"x": item.x, "y": item.y},
                     preview_output=item.preview_output,
                     collapsed=item.collapsed,
+                    uid=item.uid,
+                    copied_from=item.copied_from,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
+                tile = next(i for i in self._tile_items if i["instance_id"] == iid)
+                tile["uid"] = after[iid].uid
+                if after[iid].copied_from is not None:
+                    tile["copied_from"] = copy.deepcopy(after[iid].copied_from)
+                else:
+                    tile.pop("copied_from", None)
                 if iid in placeholders:
-                    tile = next(i for i in self._tile_items if i["instance_id"] == iid)
                     tile["preview_output"] = after[iid].preview_output
                 else:
                     self._set_config(iid, after[iid].config)

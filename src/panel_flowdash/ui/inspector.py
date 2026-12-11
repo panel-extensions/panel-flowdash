@@ -1437,20 +1437,35 @@ class Inspector(Viewer):
 
     def _duplicate_component(self, instance_id: str):
         """Place a copy of a component with its config, input values and tile size."""
+        from panel_flowdash.graph_ops import copy_nodes
+
         editor = self.editor
         item = self._item(instance_id)
         if item is None or "placeholder" in item:
             return
-        config = copy.deepcopy(item.get("config") or {})
+        model = editor.to_model()
+        copy_name = self._copy_name(instance_id)
+        copied = copy_nodes(
+            model,
+            [instance_id],
+            model,
+            include_upstream=False,
+            preferred_names={instance_id: copy_name} if copy_name is not None else None,
+            source_asset_id=editor.dashboard.asset_id if editor.dashboard is not None else None,
+            record_provenance=editor.dashboard is not None,
+        )
+        new_item = copied.items[0]
         node = next((n for n in self._flow.nodes if n["id"] == instance_id), None)
         pos = node.get("position") if node else None
         new_pos = {"x": pos["x"] + 32, "y": pos["y"] + 32} if isinstance(pos, dict) else None
         try:
             new_id = editor.add_component(
-                item["component_id"],
-                config=config or None,
+                new_item.component_id,
+                config=copy.deepcopy(new_item.config) or None,
                 position=new_pos,
-                instance_id=self._copy_name(instance_id),
+                instance_id=copy_name,
+                uid=new_item.uid,
+                copied_from=new_item.copied_from,
             )
         except PermissionError:
             return

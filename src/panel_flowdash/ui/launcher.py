@@ -220,12 +220,28 @@ def unique_title(store: BaseAssetStore, user: str, title: str, kind: str = DASHB
     return candidate
 
 
-def copy_dashboard(store: BaseAssetStore, source: AssetModel, user: str, title: str) -> AssetModel:
+def copy_dashboard(
+    store: BaseAssetStore,
+    source: AssetModel,
+    user: str,
+    title: str,
+    *,
+    record_provenance: bool = True,
+) -> AssetModel:
     """Save the contents of *source* as a new, unshared asset of *user*, of the same kind."""
+    from panel_flowdash.graph_ops import copy_nodes
+
     # Stores written before reports took no kind, and a copy is mostly a dashboard.
     kinded = {} if source.kind == DASHBOARD_KIND else {"kind": source.kind}
     created = store.create_asset(user, title, **kinded)
     model = copy.deepcopy(source)
+    copied = copy_nodes(
+        source,
+        [item.instance_id for item in source.items],
+        record_provenance=record_provenance,
+    )
+    model.items = copied.items
+    model.edges = copied.edges
     model.asset_id, model.user_id = created.asset_id, created.user_id
     model.title, model.revision = created.title, created.revision
     model.kind = created.kind
