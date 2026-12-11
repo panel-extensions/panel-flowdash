@@ -148,7 +148,7 @@ def test_dashboards_is_the_same_page_with_the_kind_fixed(page, ledger, width):
     expect(_cards(page).locator(".badge")).to_have_count(0)
     if width > 600:
         trail = page.locator("nav.MuiBreadcrumbs-root")
-        expect(trail).to_contain_text("Home")
+        expect(trail).not_to_contain_text("Home")
         expect(trail).to_contain_text("Dashboards")
         nav = page.get_by_role("navigation")
         assets = nav.get_by_role("group", name="Assets")
@@ -187,15 +187,15 @@ def test_dashboards_is_the_same_page_with_the_kind_fixed(page, ledger, width):
     expect(page.get_by_role("dialog")).to_contain_text("Create dashboard")
     page.keyboard.press("Escape")
 
-    # Opening a dashboard from Dashboards keeps the existing Home > <dashboard> breadcrumb.
+    # Opening a dashboard from Dashboards shows Dashboards > <dashboard>, not Home.
     page.get_by_role("button", name="Grid view").click()
     _cards(page).filter(has_text="Fleet overview").locator(".card").click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
     if width > 600:
         trail = page.locator("nav.MuiBreadcrumbs-root")
-        expect(trail).to_contain_text("Home")
+        expect(trail).not_to_contain_text("Home")
+        expect(trail).to_contain_text("Dashboards")
         expect(trail).to_contain_text("Fleet overview")
-        expect(trail).not_to_contain_text("Dashboards")
 
 
 @pytest.mark.parametrize("width", WIDTHS)

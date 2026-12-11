@@ -161,14 +161,14 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
 @pytest.mark.parametrize(
     ("route", "links", "current"),
     [
-        ("/dashboards", ["Home"], "Dashboards"),
-        ("/chats", ["Home"], "Chats"),
-        ("/reports", ["Home"], "Reports"),
-        ("/components", ["Home"], "Components"),
-        ("/Analytics/overview", ["Home"], "Overview"),
-        ("/nowhere", ["Home"], "Page not found"),
-        ("/data", ["Home", "Data"], "Tables"),
-        ("/data/metrics/Renewables", ["Home", "Data", "Metrics"], "Renewables"),
+        ("/dashboards", [], "Dashboards"),
+        ("/chats", [], "Chats"),
+        ("/reports", [], "Reports"),
+        ("/components", [], "Components"),
+        ("/Analytics/overview", [], "Overview"),
+        ("/nowhere", [], "Page not found"),
+        ("/data", ["Data"], "Tables"),
+        ("/data/metrics/Renewables", ["Data", "Metrics"], "Renewables"),
     ],
 )
 def test_each_route_names_its_place(page, route, links, current):
@@ -177,9 +177,51 @@ def test_each_route_names_its_place(page, route, links, current):
     _serve(page, store, route, chats=True)
 
     expect(_current(page)).to_have_text(current)
+    # Home is not part of the trail; top-level pages start at their own segment.
+    expect(_trail(page).get_by_role("link", name="Home", exact=True)).to_have_count(0)
     # Real ancestor <a href> links (excludes the current segment and pathless static labels).
     ancestor_links = _trail(page).locator('a.nb-segment:not([aria-current="page"]) .nb-label')
     expect(ancestor_links).to_have_text(links)
+
+
+def test_top_level_menu_switches_between_destinations(page):
+    store, (plant,) = _store("Plant")
+    store, _ = _store("Wind Q&A", kind=CHAT_KIND, start=store)
+    store, _ = _store("Board deck", kind=REPORT_KIND, start=store)
+    _serve(page, store, "/dashboards", chats=True)
+
+    trail = _trail(page)
+    dashboards = trail.get_by_role("button", name="Dashboards")
+    expect(dashboards).to_be_visible()
+    dashboards.click()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    rows = menu.get_by_role("menuitem")
+    expect(rows).to_have_text(
+        [
+            re.compile("Dashboards$"),
+            re.compile("Chats$"),
+            re.compile("Reports$"),
+            re.compile("Data$"),
+            re.compile("Components$"),
+            re.compile("Pages$"),
+        ]
+    )
+    expect(menu.locator('[aria-current="page"]')).to_contain_text("Dashboards")
+    menu.get_by_role("menuitem", name=re.compile("Reports$")).click()
+    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+    expect(_current(page)).to_have_text("Reports")
+
+    # From a nested asset route, the first segment's chevron switches top-level destinations.
+    _serve(page, store, f"/asset/{plant}", chats=True)
+    expect(_current(page)).to_have_text("Plant", timeout=DASHBOARD_LOAD_TIMEOUT)
+    trail.get_by_role("button", name="Change selection").click()
+    menu = page.get_by_role("menu")
+    expect(menu).to_be_visible()
+    expect(menu.locator('[aria-current="true"]')).to_contain_text("Dashboards")
+    menu.get_by_role("menuitem", name=re.compile("Components$")).click()
+    wait_until(lambda: _path(page) == "/components", page, timeout=10000)
+    expect(_current(page)).to_have_text("Components")
 
 
 def test_home_has_no_breadcrumb(page):
@@ -193,11 +235,9 @@ def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
     _serve(page, store, "/Analytics/overview", width=1440)
 
     trail = _trail(page)
-    # Home is an <a href> link; Pages is a pathless label without href.
-    expect(trail.locator('a.nb-segment:not([aria-current="page"]) .nb-label')).to_have_text(
-        ["Home"]
-    )
-    expect(trail.locator(".nb-segment .nb-label")).to_have_text(["Home", "Pages", "Overview"])
+    # Pages is a pathless top-level segment without href; no Home prefix precedes it.
+    expect(trail.locator('a.nb-segment:not([aria-current="page"]) .nb-label')).to_have_text([])
+    expect(trail.locator(".nb-segment .nb-label")).to_have_text(["Pages", "Overview"])
     current = trail.get_by_role("button", name="Overview")
     current.click()
     menu = page.get_by_role("menu")
@@ -208,7 +248,7 @@ def test_project_pages_group_siblings_and_navigate_up_on_a_phone(page):
     wait_until(lambda: _path(page) == "/Operations/forecast", page, timeout=10000)
     expect(trail.get_by_role("button", name="Forecast")).to_be_visible()
 
-    # On a phone, the up arrow falls back to Home (nearest ancestor with a path).
+    # On a phone, the up arrow falls back to Home (Pages has no landing route).
     page.set_viewport_size({"width": 390, "height": 844})
     up = trail.get_by_role("link", name="Up to Pages")
     expect(up).to_be_visible()
@@ -286,10 +326,11 @@ def test_the_current_segment_lists_its_siblings_newest_first(page):
 
     current = _trail(page).get_by_role("button", name="Plant")
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    # A dashboard sits directly under Home with no Browse section segment.
+    # A dashboard sits under Dashboards, not Home or Browse.
+    expect(_trail(page).get_by_text("Home")).to_have_count(0)
     expect(_trail(page).get_by_text("Browse")).to_have_count(0)
-    home = _trail(page).get_by_role("link", name="Home", exact=True)
-    expect(home).to_have_attribute("href", re.compile(r"/$"))
+    dashboards = _trail(page).get_by_role("link", name="Dashboards", exact=True)
+    expect(dashboards).to_have_attribute("href", re.compile(r"/dashboards$"))
     current.click()
     menu = page.get_by_role("menu")
     expect(menu).to_be_visible()
@@ -314,11 +355,11 @@ def test_the_keyboard_moves_along_the_trail_and_through_a_menu(page):
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     current.focus()
     # One tab stop: the other segments are reached with the arrows.
-    home = _trail(page).get_by_role("link", name="Home", exact=True)
-    expect(home).to_have_attribute("tabindex", "-1")
+    dashboards = _trail(page).get_by_role("link", name="Dashboards", exact=True)
+    expect(dashboards).to_have_attribute("tabindex", "-1")
     page.keyboard.press("ArrowLeft")
-    expect(home).to_be_focused()
-    expect(home).to_have_attribute("tabindex", "0")
+    expect(dashboards).to_be_focused()
+    expect(dashboards).to_have_attribute("tabindex", "0")
     page.keyboard.press("ArrowRight")
     expect(current).to_be_focused()
 
@@ -385,8 +426,9 @@ def test_edit_mode_keeps_the_trail_compact_and_marks_the_editing_row(page):
     _serve(page, store, f"/asset/{plant}?edit=true")
 
     expect(page.get_by_role("button", name="Done")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    up = _trail(page).get_by_role("link", name="Up to Home")
+    up = _trail(page).get_by_role("link", name="Up to Dashboards")
     expect(up).to_be_visible()
+    expect(up).to_have_attribute("href", re.compile(r"/dashboards$"))
     _trail(page).get_by_role("button", name="Plant").click()
     menu = page.get_by_role("menu")
     expect(menu.locator('[aria-current="page"]')).to_contain_text("Editing")
@@ -411,7 +453,7 @@ def test_a_phone_shows_the_parent_and_opens_the_menu(page):
 
     current = _trail(page).get_by_role("button", name="Plant")
     expect(current).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    up = _trail(page).get_by_role("link", name="Up to Home")
+    up = _trail(page).get_by_role("link", name="Up to Dashboards")
     expect(up).to_be_visible()
     # The logo gives way to the way up.
     expect(page.locator("header .logo").first).to_be_hidden()
@@ -423,8 +465,30 @@ def test_a_phone_shows_the_parent_and_opens_the_menu(page):
     menu.get_by_role("menuitem", name=re.compile("Depot")).click()
     wait_until(lambda: _path(page) == f"/asset/{depot}", page, timeout=10000)
 
-    _trail(page).get_by_role("link", name="Up to Home").click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    _trail(page).get_by_role("link", name="Up to Dashboards").click()
+    wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
+    # On the top-level page itself, there is no back arrow; the segment opens the top-level menu.
+    expect(_trail(page).locator(".nb-up")).to_have_count(0)
+    expect(_trail(page).get_by_role("button", name="Dashboards")).to_be_visible()
+
+
+def test_a_phone_back_arrow_goes_to_kind_page_for_reports_and_chats(page):
+    store, (_q3, board) = _store("Q3 Review", "Board deck", kind=REPORT_KIND)
+    store, (_wind, solar) = _store("Wind Q&A", "Solar Q&A", kind=CHAT_KIND, start=store)
+
+    _serve(page, store, f"/asset/{board}", width=390, chats=True)
+    expect(_trail(page).get_by_role("button", name="Board deck")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    _trail(page).get_by_role("link", name="Up to Reports").click()
+    wait_until(lambda: _path(page) == "/reports", page, timeout=10000)
+
+    _serve(page, store, f"/asset/{solar}", width=390, chats=True)
+    expect(_trail(page).get_by_role("button", name="Solar Q&A")).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    _trail(page).get_by_role("link", name="Up to Chats").click()
+    wait_until(lambda: _path(page) == "/chats", page, timeout=10000)
 
 
 def test_a_long_trail_gives_way_in_steps(page):
@@ -442,8 +506,8 @@ def test_a_long_trail_gives_way_in_steps(page):
     expect(fold).to_be_visible()
     fold.click()
     path = page.get_by_role("menu").get_by_role("menuitem")
-    expect(path.locator("p")).to_have_text(["Data", "Tables", LONG_SOURCE])
-    path.nth(1).click()
+    expect(path.locator("p")).to_have_text(["Tables", LONG_SOURCE])
+    path.nth(0).click()
     wait_until(lambda: _path(page) == "/data", page, timeout=10000)
 
     page.set_viewport_size({"width": 1440, "height": 900})
