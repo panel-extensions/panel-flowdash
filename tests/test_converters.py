@@ -478,15 +478,21 @@ class TestReaders:
 
 class TestCatalogue:
     def test_an_output_lists_what_it_converts_to(self):
-        from panel_flowdash.agent.assistant import _signature
         from panel_flowdash.agent.schema import component_schema
 
         editor = _editor()
         schema = component_schema(editor.component_specs["T/query"])
         assert schema["outputs"][0]["converts_to"] == ["DataFrame", "Number", "test.Source"]
-        assert "result: test.Lazy -> DataFrame, Number, test.Source" in _signature(schema)
         table = component_schema(editor.component_specs["T/table"])
         assert all("converts_to" not in port for port in table["inputs"])
+
+    def test_the_catalogue_signature_lists_the_conversions(self):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.assistant import _signature
+        from panel_flowdash.agent.schema import component_schema
+
+        schema = component_schema(_editor().component_specs["T/query"])
+        assert "result: test.Lazy -> DataFrame, Number, test.Source" in _signature(schema)
 
     def test_the_yaml_check_accepts_a_converting_edge_and_refuses_a_plain_table_into_a_number(
         self,
