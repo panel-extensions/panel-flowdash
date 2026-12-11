@@ -211,7 +211,7 @@ permissions:
     client_id: 11111111-2222-3333-4444-555555555555
     client_secret: ${ENTRA_GRAPH_CLIENT_SECRET}
     timeout: 5        # total seconds for a Graph lookup (default: 5)
-    cache_ttl: 3600   # seconds to cache per login (default: 3600; 0 disables caching and runs two lookups per page load)
+    cache_ttl: 3600   # seconds to cache per login (default: 3600; 0 disables cross-request caching)
 ```
 
 You can also pass `entra_graph` as a `panel_flowdash.EntraGraphConfig` (or
@@ -231,19 +231,23 @@ How overage lookups behave at runtime:
   so Entra ID emits `oid`. When `entra_graph.tenant_id` is set to your tenant
   GUID, FlowDash also requires the token's `tid` claim to match it
   (case-insensitively) before calling Graph.
-- **Synchronous, single-flight and cached per login**: the lookup runs
-  synchronously during request authorization and session startup (blocking the
-  Tornado event loop while waiting on Graph, bounded by `timeout`), follows
-  `@odata.nextLink` pages on `graph.microsoft.com`, runs the IDs through
-  `group_map` and `unmapped_groups`, and coalesces concurrent requests for the
+- **Off the event loop, single-flight and cached per login**: under
+  `flowdash serve`, the lookup runs on a dedicated background thread pool while
+  the server prepares the request, before page authorization and session
+  startup, so a slow or failing Graph response does not block other requests.
+  If you serve FlowDash's authorization callback some other way (`panel serve`
+  or `pn.serve`), the lookup still runs synchronously on the Tornado event
+  loop, bounded by `timeout`. Lookups follow
+  `@odata.nextLink` pages on `graph.microsoft.com`, run the IDs through
+  `group_map` and `unmapped_groups`, and coalesce concurrent requests for the
   same login into one in-flight call. Results stay cached for `cache_ttl`
   seconds. Signing out and back in fetches fresh memberships whenever
   `user_info` carries token login claims (`uti`, `jti`, `iat` or `exp`, which
   Entra ID v2.0 ID tokens include); if `user_info` comes from a userinfo
   endpoint without those claims, the cached membership is reused for up to
-  `cache_ttl` seconds. Setting `cache_ttl: 0` disables caching, which triggers
-  two Graph lookups per page load (one at the HTTP authorization gate and one
-  when the session starts).
+  `cache_ttl` seconds. Setting `cache_ttl: 0` disables cross-request caching;
+  under `flowdash serve`, page authorization and session startup still share
+  the one lookup prefetched for their request.
 - **Fail-safe on errors**: all HTTP requests for a lookup (token exchange plus
   pagination) share the `timeout` budget, HTTP redirects are refused so bearer
   tokens never leave Microsoft's endpoints, and timeouts, HTTP errors or missing

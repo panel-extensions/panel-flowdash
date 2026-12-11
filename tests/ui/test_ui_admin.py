@@ -11,12 +11,14 @@ from panel.tests.util import wait_until
 from panel_flowdash import MemoryAssetStore, register
 from panel_flowdash.admin import access
 from panel_flowdash.admin.ai import AISettings
+from panel_flowdash.admin.page import admin_sections
 from panel_flowdash.ai import ledger_for
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE, load_project
 
-from .util import past_right_edge, serve_component
+from ..fake_sources import FakeRegistry
+from .util import past_right_edge, select_option, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -481,23 +483,85 @@ def _fits(page):
     assert past_right_edge(page, TABLES) == []
 
 
-@pytest.mark.parametrize(
-    "section", ["general", "theme", "ai", "permissions", "mcp", "assets", "components"]
-)
-def test_every_admin_section_fits_a_phone(page, tmp_path, section):
+_HORIZONTAL_SCROLL = """() => {
+  const walk = (root, pred) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (pred(el)) return el;
+      if (el.shadowRoot) {
+        const hit = walk(el.shadowRoot, pred);
+        if (hit) return hit;
+      }
+    }
+    return null;
+  };
+  const content = walk(document, (el) => el.classList?.contains("flowdash-admin-content"));
+  const mainScroll = walk(document, (el) => el.classList?.contains("main-scroll"));
+  const rect = content ? content.getBoundingClientRect() : null;
+  return {
+    docScrollWidth: document.documentElement.scrollWidth,
+    mainScrollWidth: mainScroll ? mainScroll.scrollWidth : null,
+    mainClientWidth: mainScroll ? mainScroll.clientWidth : null,
+    contentWidth: rect ? rect.width : null,
+    contentScrollWidth: content ? content.scrollWidth : null,
+    contentClientWidth: content ? content.clientWidth : null,
+  };
+}"""
+
+
+def _assert_fits_phone(page, section_name):
+    _fits(page)
+    metrics = page.evaluate(_HORIZONTAL_SCROLL)
+    assert metrics["docScrollWidth"] <= PHONE, f"{section_name}: {metrics}"
+    assert metrics["mainScrollWidth"] <= metrics["mainClientWidth"], f"{section_name}: {metrics}"
+    assert metrics["contentWidth"] <= PHONE + 1, f"{section_name}: {metrics}"
+    assert metrics["contentScrollWidth"] <= PHONE, f"{section_name}: {metrics}"
+    assert metrics["contentScrollWidth"] <= metrics["contentClientWidth"], (
+        f"{section_name}: {metrics}"
+    )
+
+
+@pytest.mark.parametrize("docked", [False, True], ids=["page", "docked"])
+def test_every_admin_section_fits_a_phone(page, tmp_path, docked):
     page.set_viewport_size({"width": PHONE, "height": 844})
     store, _models = _dashboards(("ana", "Fleet overview across every site"), ("bo", "Old ops"))
-    _serve(page, tmp_path, suffix=f"/admin/{section}", registry=REGISTRY, store=store)
+    # With a model, Admin is docked inside AgentDrawer; the source registry mounts Sources too.
+    _serve(
+        page,
+        tmp_path,
+        suffix="/admin/general",
+        registry=REGISTRY,
+        store=store,
+        source_registry=FakeRegistry(used=["Sales overview"]),
+        **({"agent_models": ["test"]} if docked else {}),
+    )
     content = page.locator(".flowdash-admin-content")
     expect(content).to_be_visible()
-    # The section list gives way to a select, and a wide table scrolls inside its box.
-    expect(page.get_by_label("Section")).to_be_visible()
-    _fits(page)
-    assert content.evaluate("el => el.scrollWidth <= el.clientWidth")
-    if section == "permissions":
-        page.get_by_role("tab", name="Agent").click()
-        expect(page.get_by_placeholder("Tool, e.g. run_sql")).to_be_visible()
-        _fits(page)
+    section_select = page.get_by_role("combobox", name="Section")
+    expect(section_select).to_be_visible()
+    title = content.locator("h5").first
+
+    for index, section in enumerate(admin_sections()):
+        if index > 0:
+            section_select.click()
+            select_option(page, section.label).click()
+            wait_until(lambda name=section.name: urlparse(page.url).path == f"/admin/{name}", page)
+        expect(title).to_have_text(section.label)
+        _assert_fits_phone(page, section.name)
+        if section.name == "general":
+            save = page.get_by_role("button", name="Save")
+            expect(save).to_be_visible()
+            save_box = save.bounding_box()
+            assert save_box["x"] + save_box["width"] <= PHONE + 1
+            # Showing "Unsaved changes" beside Setup wizard, Discard and Save must still fit.
+            page.locator(".flowdash-setting-tile_titles .MuiSwitch-root").click()
+            expect(page.get_by_text("Unsaved changes")).to_be_visible()
+            _assert_fits_phone(page, "general (dirty)")
+            page.get_by_role("button", name="Discard").click()
+            expect(page.get_by_text("Unsaved changes")).to_have_count(0)
+        elif section.name == "permissions":
+            page.get_by_role("tab", name="Agent").click()
+            expect(page.get_by_placeholder("Tool, e.g. run_sql")).to_be_visible()
+            _assert_fits_phone(page, "permissions (agent)")
 
 
 def _open_component_drawer(page):

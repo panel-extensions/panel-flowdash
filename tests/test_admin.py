@@ -697,5 +697,49 @@ def test_a_toolbar_centres_its_items_and_keeps_its_own_styles():
     assert row.styles == {"align-items": "center", "flex-wrap": "wrap", "gap": "8px"}
     assert row.margin == (0, 0, 16, 0)
     assert row.sizing_mode == "stretch_width"
+    assert row.min_width == 0
     # A heading's aside, such as a caption or a button, sits on the heading's line.
     assert CENTRED_CSS in heading("Models", pn.pane.HTML("note")).stylesheets
+
+
+def test_admin_page_and_toolbars_do_not_inherit_child_min_widths(tmp_path):
+    from bokeh.document import Document
+
+    from panel_flowdash.admin.kit import toolbar
+    from panel_flowdash.admin.page import AdminPage, admin_sections
+
+    from .fake_sources import FakeRegistry
+
+    # Wrapping toolbars must not sum fixed-width children into a Bokeh min_width floor.
+    filters = toolbar(*(pmui.Select(options=["a"], width=170) for _ in range(5)))
+    assert filters.get_root(Document()).min_width == 0
+
+    # No section's content sets a min-width floor wider than a phone.
+    app = _app(tmp_path, source_registry=FakeRegistry())
+    admin_page = AdminPage(app, app._settings_project())
+    for section in admin_sections():
+        admin_page.show(section.name)
+        root = admin_page._body.get_root(Document())
+        floors = {
+            type(model).__name__: model.min_width
+            for model in root.references()
+            if (getattr(model, "min_width", None) or 0) > 390
+        }
+        assert floors == {}, section.name
+
+
+def test_docked_admin_page_keeps_zero_min_width_for_every_section(tmp_path):
+    pytest.importorskip("pydantic_ai")
+    from bokeh.document import Document
+
+    from panel_flowdash.admin.page import admin_sections
+
+    from .fake_sources import FakeRegistry
+
+    app = _app(tmp_path, agent_models=["test"], source_registry=FakeRegistry())
+    admin_page = app._admin_view(f"{ADMIN_ROUTE}/general")
+    docked = app._nav_content(admin_page)
+    for section in admin_sections():
+        admin_page.show(section.name)
+        root = pn.panel(docked).get_root(Document())
+        assert root.min_width == 0, section.name

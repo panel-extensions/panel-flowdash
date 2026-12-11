@@ -11,9 +11,11 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import EXPLORE_TOOLS, create_agent, create_explore_agent
 from panel_flowdash.agent.tools import LAYOUT_TOOLS, REPORT_TOOLS, TOOLS
+from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.editor import FlowDash
 
 # Added by an AgentSession beside the dashboard tools, see panel_flowdash.agent.actions.
@@ -59,7 +61,7 @@ def instruction_problems(text: str, offered) -> list[str]:
     return problems
 
 
-async def _seen(role):
+async def _seen(role, *, kind=None):
     seen = {}
 
     def respond(messages, info):
@@ -67,8 +69,12 @@ async def _seen(role):
         seen["instructions"] = info.instructions or ""
         return ModelResponse(parts=[TextPart("ok")])
 
-    editor = FlowDash()
+    store = MemoryAssetStore() if kind is not None else None
+    editor = FlowDash(store=store, user="alice", notifications=False)
     try:
+        if store is not None:
+            model = store.create_asset("alice", "Notes", kind=kind)
+            editor.load_model(model)
         await ROLES[role](FunctionModel(respond)).run(
             "Hi", deps=FlowDashDeps(DashboardOps(editor))
         )
@@ -84,6 +90,15 @@ async def test_every_tool_the_instructions_name_is_offered(role):
     problems = instruction_problems(seen["instructions"], offered)
     listed = "\n".join(f"- {p}" for p in problems)
     assert not problems, f"The {role!r} instructions name tools it cannot call:\n{listed}"
+
+
+@pytest.mark.parametrize("role", ["layout", "report"])
+async def test_every_tool_the_report_instructions_name_is_offered(role):
+    seen = await _seen(role, kind=REPORT_KIND)
+    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    problems = instruction_problems(seen["instructions"], set(seen["tools"]))
+    listed = "\n".join(f"- {p}" for p in problems)
+    assert not problems, f"The {role!r} report instructions name tools it cannot call:\n{listed}"
 
 
 @pytest.mark.parametrize(
