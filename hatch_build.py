@@ -47,5 +47,5 @@ class BuildHook(BuildHookInterface):
             raise RuntimeError(
                 f"panel-flowdash's component bundles are missing ({', '.join(missing)}). "
                 "PANEL_FLOWDASH_SKIP_COMPILE only works for a build from an sdist, which ships "
-                "them; otherwise build with esbuild on the PATH and without it."
+                "them; otherwise build with esbuild and npm on the PATH and without it."
             )

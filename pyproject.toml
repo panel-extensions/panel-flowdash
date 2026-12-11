@@ -49,9 +49,11 @@ dependencies = [
     # Imported directly, as panel stops depending on it in 1.11; the
     # copy_on_write option read by transforms arrived in 1.5.
     "pandas >=1.5",
-    # 1.12.0rc0 redraws a Vega pane when its container resizes (holoviz/panel#9283) and keeps
-    # a change made while a worker thread holds the document from echoing back as a browser
-    # change (holoviz/panel#9282). Naming the pre-release lets pip pick it.
+    # 1.12.0rc0 connects each child view of a ReactComponent as soon as it is built
+    # (holoviz/panel#9281, needed for DashboardCamera's bundle), redraws a Vega pane when its
+    # container resizes (holoviz/panel#9283) and keeps a change made while a worker thread holds
+    # the document from echoing back as a browser change (holoviz/panel#9282). Naming the
+    # pre-release lets pip pick it.
     "panel >=1.12.0rc0",
     # RunState undo and redo and drop_artifact_versions, which the edit history builds on;
     # 0.1.0b8 shows a version's metadata["detail"] as the history row's tooltip; 0.1.0b9 has SpanView;

@@ -25,17 +25,22 @@ from pydantic_ai.profiles import ModelProfile
 from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent import DashboardOps, OperationError
 from panel_flowdash.agent.camera import (
+    BUNDLE,
+    BUNDLE_PANEL,
     MAX_EDGE,
     MAX_PARTS,
     CaptureUnavailable,
     DashboardCamera,
     Snapshot,
+    bundled,
     look,
     picture,
 )
 from panel_flowdash.agent.tools import FlowDashDeps, _is_picture, dashboard_toolset, render_picture
 from panel_flowdash.asset_store import REPORT_KIND, AssetItem
+from panel_flowdash.ui.compiled import DIST_PATH
 
+from ._components import compiler
 from .test_agent_ops import _editor
 
 
@@ -435,3 +440,66 @@ def test_the_camera_decodes_only_a_png_of_the_size_it_asked_for(data):
 def test_a_picture_that_is_not_a_png_is_not_cut():
     with pytest.raises(Exception, match="cannot identify"):
         picture(_eps())
+
+
+def test_the_camera_bundle_was_compiled_from_the_current_source():
+    first = BUNDLE.read_text(encoding="utf-8").partition("\n")[0]
+
+    assert BUNDLE == DIST_PATH / "DashboardCamera.bundle.js"
+    assert first == compiler.header("DashboardCamera"), (
+        "Recompile with `python scripts/compile_components.py`"
+    )
+
+
+def test_the_camera_bundle_holds_the_library_rather_than_loading_it():
+    bundle = BUNDLE.read_text(encoding="utf-8")
+
+    assert "domToPng" in bundle
+    assert "esm.sh" not in bundle and "https://" not in bundle
+
+
+def test_a_served_camera_loads_its_bundle_from_the_extensions_endpoint():
+    if not bundled():
+        pytest.skip(f"the camera loads its bundle from Panel {BUNDLE_PANEL}")
+
+    esm = DashboardCamera._render_esm(True, server=True)
+    assert esm.removeprefix("./") == "static/extensions/panel-flowdash/DashboardCamera.bundle.js"
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [("1.11.3a0", False), ("1.12.0b0", False), (str(BUNDLE_PANEL), True), ("1.13.0", True)],
+)
+def test_the_camera_uses_its_bundle_from_the_first_panel_it_is_safe_on(
+    monkeypatch, version, expected
+):
+    import panel as pn
+
+    monkeypatch.setattr(pn, "__version__", version)
+
+    assert bundled() is expected
+
+
+def test_the_camera_class_follows_the_panel_it_runs_on():
+    assert DashboardCamera._bundle == (BUNDLE if bundled() else None)
+
+
+def test_panel_does_not_pick_up_the_bundle_by_itself(monkeypatch):
+    monkeypatch.setattr(DashboardCamera, "_bundle", None)
+
+    assert DashboardCamera._resolve_bundle_path() is None
+
+
+def test_a_missing_camera_bundle_warns_once_when_instantiated(tmp_path, monkeypatch, caplog):
+    missing = tmp_path / "DashboardCamera.bundle.js"
+    monkeypatch.setattr(DashboardCamera, "_bundle", missing)
+    monkeypatch.setattr(DashboardCamera, "_warned_missing", False)
+
+    with caplog.at_level("WARNING", logger="panel_flowdash.agent.camera"):
+        DashboardCamera()
+        DashboardCamera()
+
+    warnings = [r.getMessage() for r in caplog.records if "DashboardCamera" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "pixi run compile" in warnings[0]
+    assert str(missing) in warnings[0]

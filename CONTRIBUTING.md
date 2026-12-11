@@ -7,8 +7,8 @@ branch, and open a pull request.
 
 The compiled components' bundles (`src/panel_flowdash/dist/`) are
 not in git: installing or building the package compiles them with esbuild
-(`hatch_build.py`). After editing a component's `.jsx` source, recompile the
-bundles whose source changed with:
+and npm (`hatch_build.py`). After editing a component's `.jsx` or `.js`
+source, recompile the bundles whose source changed with:
 
 ```bash
 pixi run compile

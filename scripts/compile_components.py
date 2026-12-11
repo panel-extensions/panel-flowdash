@@ -1,16 +1,20 @@
-"""Compile fd's MaterialUIComponents into bundles that hold none of React or Material UI.
+"""Compile fd's components into bundles in ``dist``.
 
-Each bundle imports React and Material UI through the import map from the
-panel-material-ui bundle the rest of the page loads, so it is a few
-kilobytes and follows the page's theme. Until ``panel compile`` honors
-``_esm_externals``, this runs esbuild directly.
+Each MaterialUIComponent bundle imports React and Material UI through the
+import map from the panel-material-ui bundle the rest of the page loads, so
+it is a few kilobytes and follows the page's theme. Until ``panel compile``
+honors ``_esm_externals``, this runs esbuild directly. The camera, a plain
+JSComponent, is compiled by ``panel compile`` with the library on its import
+map installed from npm.
 
 The bundles are not checked in: the build hook in ``hatch_build.py`` runs
 this for every wheel, sdist and editable install, and only recompiles the
-bundles whose source changed. It renders each component from a stand-in
-class rather than the real one, so a build needs panel-material-ui and
-esbuild but none of fd's other dependencies. Needs ``esbuild`` (or ``npx``,
-which runs the pinned ``ESBUILD_VERSION``) on the PATH and a
+bundles whose source changed. It renders each MaterialUIComponent from a
+stand-in class rather than the real one, and loads the camera's module on
+its own, so a build needs panel-material-ui, esbuild and npm but none of
+fd's other dependencies. Needs ``esbuild`` and ``npm`` on the PATH
+(MaterialUIComponents alone can fall back to ``npx``, which runs the pinned
+``ESBUILD_VERSION``; ``DashboardCamera`` needs ``esbuild`` directly) and a
 panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
     python scripts/compile_components.py          # the bundles whose source changed
@@ -19,7 +23,10 @@ panel-material-ui whose MaterialUIComponent has ``_esm_externals``.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -47,7 +54,12 @@ COMPONENTS = {
     "IssueList": "ui/issue_list.jsx",
     "StepList": "ui/step_list.jsx",
     "Tile": "ui/tile.jsx",
+    "DashboardCamera": "agent/camera.js",
 }
+
+#: The plain JSComponents, compiled by ``panel compile`` from the real class,
+#: and their modules, which import nothing of panel_flowdash.
+JS_COMPONENTS = {"DashboardCamera": "agent/camera.py"}
 
 
 def source_path(name: str) -> pathlib.Path:
@@ -67,22 +79,37 @@ def externals() -> list[str]:
     return list(MaterialUIComponent._esm_externals)
 
 
-def source_hash(path: pathlib.Path) -> str:
+def load_class(name: str):
+    """Return the JSComponent *name*, from its module loaded on its own."""
+    path = PACKAGE / JS_COMPONENTS[name]
+    module = types.ModuleType(f"_panel_flowdash_build.{path.stem}")
+    module.__file__ = str(path)
+    sys.modules[module.__name__] = module
+    exec(compile(path.read_text(encoding="utf-8"), str(path), "exec"), module.__dict__)
+    return getattr(module, name)
+
+
+def source_hash(path: pathlib.Path, extra: str = "") -> str:
     """Return the hash a bundle compiled from *path* records.
 
-    It covers panel-material-ui's externals too, as a bundle compiled before
-    one was added would carry its own copy of that module. Line endings are
-    normalized first, so a checkout that converts them (git on Windows with
-    ``core.autocrlf``) hashes the same as the source in git.
+    *extra* covers build inputs outside *path* itself (panel-material-ui's
+    externals for MUI components, or a JSComponent's ``_importmap``). Line
+    endings are normalized first, so a checkout that converts them (git on
+    Windows with ``core.autocrlf``) hashes the same as the source in git.
     """
     digest = hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n"))
-    digest.update("\n".join(externals()).encode())
+    if extra:
+        digest.update(extra.encode())
     return digest.hexdigest()[:16]
 
 
 def header(name: str) -> str:
     """Return the first line of *name*'s bundle when it is current."""
-    return f"// source {source_hash(source_path(name))}"
+    if name in JS_COMPONENTS:
+        extra = json.dumps(load_class(name)._importmap, sort_keys=True)
+    else:
+        extra = "\n".join(externals())
+    return f"// source {source_hash(source_path(name), extra)}"
 
 
 def missing() -> list[str]:
@@ -134,12 +161,45 @@ def esbuild() -> list[str]:
     )
 
 
+def compile_js_component(name: str) -> pathlib.Path:
+    """Compile the JSComponent *name* into ``dist`` with the libraries on its import map."""
+    from panel.io.compile import compile_components
+
+    if shutil.which("npm") is None:
+        raise RuntimeError(
+            f"Compiling {name} needs npm on the PATH. "
+            "Install nodejs, or build from an sdist, which ships the bundles."
+        )
+    with tempfile.TemporaryDirectory() as tmp:
+        built = pathlib.Path(tmp) / f"{name}.bundle.js"
+        try:
+            ret = compile_components([load_class(name)], outfile=built, minify=True)
+        finally:
+            if sys.platform != "win32":
+                # npm can leave the stdout it shares non-blocking, and a later write then fails.
+                import fcntl
+
+                with contextlib.suppress(OSError, ValueError):
+                    flags = fcntl.fcntl(sys.stdout, fcntl.F_GETFL)
+                    fcntl.fcntl(sys.stdout, fcntl.F_SETFL, flags & ~os.O_NONBLOCK)
+        if ret != 0 or not built.is_file():
+            raise RuntimeError(f"Could not compile {name}")
+        bundle = built.read_text(encoding="utf-8")
+    out = bundle_path(name)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(f"{header(name)}\n{bundle}", encoding="utf-8", newline="\n")
+    return out
+
+
 def compile_component(name: str) -> pathlib.Path:
     """Compile *name* into ``dist`` and return the bundle's path."""
     from panel.io.compile import generate_index
 
+    if name in JS_COMPONENTS:
+        return compile_js_component(name)
+
     cls = stand_in(name)
-    externals = [
+    externals_args = [
         f"--external:{e}*" if e.endswith("/") else f"--external:{e}" for e in cls._esm_externals
     ]
     command = esbuild()
@@ -157,7 +217,7 @@ def compile_component(name: str) -> pathlib.Path:
                 "--minify",
                 "--loader:.js=jsx",
                 f"--outfile={name}.bundle.js",
-                *externals,
+                *externals_args,
             ],
             cwd=build,
             check=True,
