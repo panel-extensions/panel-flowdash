@@ -5,8 +5,8 @@ the Explore view's model picker, with suggested questions as cards, the
 person's recent chats and a "Your data" card from the host. Asking makes a
 chat and continues on its Explore view, see
 :meth:`FlowDashApp._ask_from_home`. Browse is the asset page with every
-kind, the same page as the Browse rail destination at ``/browse``. The
-switch's choice is in the URL (``/?view=browse``), so a reload keeps it.
+kind. The switch's choice is in the URL (``/?view=browse``), so a reload
+keeps it.
 
 Without a model there are no chat features: Home opens on Browse, with a way
 to set up a model for admins. Earlier chats stay readable under Chats.
@@ -66,6 +66,9 @@ HOME_BROWSE = "browse"
 
 #: The query parameter holding Home's view; Ask leaves it out.
 HOME_VIEW_QUERY = "view"
+
+#: The URL that opens Home directly on its Browse view.
+HOME_BROWSE_URL = f"/?{HOME_VIEW_QUERY}={HOME_BROWSE}"
 
 _SWITCH_OPTIONS = {"Ask": HOME_ASK, "Browse": HOME_BROWSE}
 
@@ -918,6 +921,7 @@ class HomePage(Viewer):
             search = home_view_search(location.search, self.choice)
             if search != (location.search or ""):
                 location.search = search
+                self._app._sync_menu_active("/", search)
 
     @param.depends("choice", watch=True)
     def _show(self):

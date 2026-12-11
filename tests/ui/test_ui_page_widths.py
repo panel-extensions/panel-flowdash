@@ -78,7 +78,7 @@ def _goto(page, base, path):
 # Each page's one column, the width it has and what sits beside it: Admin's section list.
 PAGES = [
     ("/", ".flowdash-home-ask", "reading", 0),
-    ("/browse", ".flowdash-launcher", "wide", 0),
+    ("/?view=browse", ".flowdash-launcher", "wide", 0),
     # The asset pages share the wide column.
     ("/chats", ".flowdash-launcher", "wide", 0),
     ("/reports", ".flowdash-launcher", "wide", 0),
@@ -212,7 +212,7 @@ def test_header_dashboard_bar_and_controls_bar_switch_at_the_same_breakpoint(
     assert _sidebar_overlays(page) is narrow
 
     # The header's search field narrows, on a page without a dashboard's actions beside it.
-    _goto(page, base, "/browse")
+    _goto(page, base, "/?view=browse")
     field = page.locator(".fd-cmdk-field").first
     expect(field).to_be_visible()
     field_width = field.bounding_box()["width"]

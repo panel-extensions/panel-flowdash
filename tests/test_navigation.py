@@ -20,6 +20,7 @@ from panel.io.state import set_curdoc
 
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, LAUNCHER_ROUTE, FlowDashApp
 from panel_flowdash.asset_store import AssetItem, AssetStore
+from panel_flowdash.ui.home import HOME_BROWSE_URL
 
 
 class FakeLocation(param.Parameterized):
@@ -238,7 +239,10 @@ def _dashboard(app, title, component_id, **settings):
 
 
 def _goto(app, path):
-    pn.state.location.param.update(pathname=path, search="")
+    route, sep, query = path.partition("?")
+    pn.state.location.param.update(
+        pathname=route or "/", search=f"?{query}" if sep and query else ""
+    )
     return asyncio.create_task(app._load_page_layout())
 
 
@@ -259,14 +263,17 @@ class TestLauncherRoute:
         app.home_dashboard = "Plant"
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
-        assert app._launcher_path() == LAUNCHER_ROUTE
+        assert app._launcher_path() == HOME_BROWSE_URL
         await _goto(app, LAUNCHER_ROUTE)
+        assert pn.state.location.pathname == "/" and pn.state.location.search == "?view=browse"
         assert app._current_dashboard is None
         assert app._on_launcher()
         assert app._launcher is not None
         await _goto(app, "/")
         assert app._current_dashboard.asset_id == home.asset_id
         assert not app._on_launcher()
+        await _goto(app, HOME_BROWSE_URL)
+        assert app._current_dashboard is None and app._on_launcher()
 
     async def test_deleting_another_dashboard_keeps_the_home_dashboard_shown(self, app):
         home = _dashboard(app, "Plant", "Analytics/chart")
@@ -279,10 +286,13 @@ class TestLauncherRoute:
         assert list(app._page.main) == shown
 
     async def test_without_a_home_dashboard_both_show_the_launcher(self, app):
-        assert app._launcher_path() == "/"
-        for path in ("/", LAUNCHER_ROUTE):
+        assert app._launcher_path() == HOME_BROWSE_URL
+        for path in ("/", LAUNCHER_ROUTE, HOME_BROWSE_URL):
             await _goto(app, path)
             assert app._current_dashboard is None and app._on_launcher()
+            if path == LAUNCHER_ROUTE:
+                assert pn.state.location.pathname == "/"
+                assert pn.state.location.search == "?view=browse"
 
     def test_the_route_is_served_and_reserved(self, tmp_path):
         from panel_flowdash import SidebarSection

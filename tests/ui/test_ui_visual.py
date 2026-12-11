@@ -173,7 +173,7 @@ def _chat(page, base):
 
 
 def _browse(page, base):
-    _goto(page, base, "/browse", ".flowdash-launcher")
+    _goto(page, base, "/?view=browse", ".flowdash-launcher")
 
 
 def _data(page, base):

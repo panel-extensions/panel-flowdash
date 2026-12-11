@@ -25,6 +25,7 @@ from panel_flowdash.sidebar import (
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
 from panel_flowdash.ui.compiled import prefixed
+from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
     REPORTS_ROUTE,
@@ -502,8 +503,10 @@ class AppShell:
             return CHATS_SECTION_ID
         if path.startswith(app_module.ASSET_ROUTE_PREFIX) and self._on_report():
             return REPORTS_SECTION_ID
-        if path.startswith(app_module.ASSET_ROUTE_PREFIX) or path in app_module.LAUNCHER_ROUTES:
-            return "dashboards"
+        if path.startswith(app_module.ASSET_ROUTE_PREFIX):
+            return "dashboards" if self._section_by_id("dashboards") is not None else "home"
+        if path in app_module.LAUNCHER_ROUTES:
+            return "home"
         if path == app_module.COMPONENTS_ROUTE:
             return "components"
         if self._is_admin_route():
@@ -831,11 +834,13 @@ class AppShell:
         if path == "/":
             if self._app._current_dashboard is not None:
                 return [self._asset_segment()]
-            if self._app._launcher_path() == "/":
-                return [Segment("Browse", "/", "space_dashboard")]
+            if self._app.home_dashboard and home_view(self._search) == HOME_BROWSE:
+                return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
             return []
         if path in app_module.LAUNCHER_ROUTES:
-            return [Segment("Browse", path, "space_dashboard")]
+            if self._app.home_dashboard:
+                return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
+            return []
         if path == app_module.COMPONENTS_ROUTE:
             return [Segment("Components", path, "widgets")]
         if path.rstrip("/") == app_module.ACCESS_DENIED_ROUTE:
@@ -910,7 +915,7 @@ class AppShell:
             title, icon, assets = "Reports", REPORT_ICON, accessible_reports(app)
         else:
             section = self._section_by_id("dashboards")
-            if section is not None and section is not app._dashboards_section:
+            if section is not None:
                 asset_path = f"{app_module.ASSET_ROUTE_PREFIX}{asset_id}" if asset_id else ""
                 items = []
                 for item in self._fetch_section_items(section):

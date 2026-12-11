@@ -245,12 +245,12 @@ class TestApp:
         app = FlowDashApp(project_dir=tmp_path, store=MemoryAssetStore())
         assert CHATS_SECTION_ID not in [s.id for s in app.sections]
 
-    async def test_the_chats_section_sits_before_dashboards(self, chats_app):
+    async def test_the_chats_section_sits_before_reports(self, chats_app):
         chats_app.store.create_asset(chats_app._user_id, "Earlier", kind=CHAT_KIND)
         chats_app._shell.refresh(CHATS_SECTION_ID)
-        assert [s.id for s in chats_app.sections][:2] == [CHATS_SECTION_ID, "dashboards"]
+        assert [s.id for s in chats_app.sections][:2] == [CHATS_SECTION_ID, "reports"]
         keys = [item["key"] for item in chats_app._shell.rail_items()]
-        assert keys[:3] == ["home", CHATS_SECTION_ID, "dashboards"]
+        assert keys[:3] == ["home", CHATS_SECTION_ID, "reports"]
 
     async def test_without_a_model_chats_are_left_out_for_someone_with_none(self, chats_app):
         assert not chats_app._can_ask() and not chats_app.is_admin
@@ -278,9 +278,6 @@ class TestApp:
         assert page.kind == CHAT_KIND and page.fixed_kind
         assert [m.title for m in page.assets] == ["Newer", "Older"]
         assert page._browser.owner_labels == {}
-        dashboards = next(s for s in app.sections if s.id == "dashboards")
-        titles = [i.title for i in dashboards.items(app._sidebar_context(dashboards))]
-        assert titles == ["Fleet"]
 
     async def test_the_chats_page_keeps_its_kind_if_the_browser_sends_all(self, chats_app):
         app = chats_app

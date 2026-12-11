@@ -10,11 +10,11 @@ write code or edit a dashboard for any of it. This path walks through the
 
 ## 1. Find your way around
 
-The navigation rail on the left has **Home**, **Browse** with every dashboard
-you may open, and **Pages** for the project's code pages. The breadcrumb in
-the top bar switches between dashboards, and <kbd>Ctrl</kbd>+<kbd>K</kbd>
+The navigation rail on the left has **Home** (with every dashboard you may open
+under Browse), **Reports**, and **Pages** for the project's code pages. The
+breadcrumb in the top bar switches between dashboards, and <kbd>Ctrl</kbd>+<kbd>K</kbd>
 (<kbd>⌘</kbd>+<kbd>K</kbd>) searches dashboards and actions from anywhere.
-Open **Fleet Overview** from Browse.
+Open **Fleet Overview** from Home.
 
 See [Navigation](../how-to/serve-project.md#navigation) for the rail, the top
 bar and the keyboard shortcuts.

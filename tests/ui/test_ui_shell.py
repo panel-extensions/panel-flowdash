@@ -162,7 +162,8 @@ def test_rail_groups_destinations_into_sections(page):
 
     rail = page.locator(".pmui-navigation-rail")
     assets = rail.get_by_role("group", name="Assets")
-    expect(assets.get_by_role("button", name="Browse")).to_be_visible()
+    expect(assets.get_by_role("button", name="Reports")).to_be_visible()
+    expect(assets.get_by_role("button", name="Browse")).to_have_count(0)
     data = rail.get_by_role("group", name="Data")
     expect(data.get_by_role("button", name="Components")).to_be_visible()
     expect(rail.get_by_role("group").get_by_role("link", name="Help")).to_have_count(0)
@@ -174,13 +175,21 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     _serve_app(page, store, "/", home_dashboard="Plant")
 
     page.get_by_text("note tile").wait_for()
-    page.get_by_role("button", name="Browse", exact=True).first.click()
+    # Open Browse through the command palette; /browse also redirects here.
+    page.locator(".fd-cmdk-field").first.click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_role("combobox").fill("All dashboards")
+    dialog.get_by_role("combobox").press("Enter")
 
-    wait_until(lambda: _path(page) == "/browse", page, timeout=10000)
+    wait_until(
+        lambda: _path(page) == "/" and urlparse(page.url).query == "view=browse",
+        page,
+        timeout=10000,
+    )
     page.get_by_role("button", name="New", exact=True).wait_for()
     page.get_by_text("Depot").first.wait_for()
     page.get_by_role("button", name="Home", exact=True).first.click()
-    wait_until(lambda: _path(page) == "/", page, timeout=10000)
+    wait_until(lambda: _path(page) == "/" and urlparse(page.url).query == "", page, timeout=10000)
     page.get_by_text("note tile").wait_for()
 
 

@@ -153,7 +153,6 @@ def _serve(page, store, suffix, width=1440, apps=None, **params):
 @pytest.mark.parametrize(
     ("route", "links", "current"),
     [
-        ("/browse", [], "Browse"),
         ("/chats", [], "Chats"),
         ("/reports", [], "Reports"),
         ("/components", [], "Components"),

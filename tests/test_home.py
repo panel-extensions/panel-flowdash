@@ -38,6 +38,7 @@ from panel_flowdash.ui.chats import CHATS_SECTION_ID
 from panel_flowdash.ui.home import (
     HOME_ASK,
     HOME_BROWSE,
+    HOME_BROWSE_URL,
     SUGGEST_THREADS,
     AskLanding,
     HomePage,
@@ -45,6 +46,7 @@ from panel_flowdash.ui.home import (
     home_view_search,
 )
 from panel_flowdash.ui.launcher import Launcher
+from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from panel_flowdash.ui.source_chip import SourceChip, source_label
 from tests.test_agent_tools import _app
 from tests.test_navigation import FakeLocation
@@ -238,22 +240,23 @@ class TestOption:
     def test_launcher_is_the_default_and_leaves_chats_off(self, store, monkeypatch):
         app = _app(store, monkeypatch)
         assert app.home == "launcher" and not app.chats
-        assert app._launcher_path() == "/"
+        assert app._launcher_path() == HOME_BROWSE_URL
 
-    def test_explore_turns_chats_on_and_moves_browse_off_home(self, store, monkeypatch):
+    def test_explore_turns_chats_on_and_keeps_browse_on_home(self, store, monkeypatch):
         app = _home_app(store, monkeypatch)
         assert app.chats
         assert CHATS_SECTION_ID in [s.id for s in app.sections]
-        assert app._launcher_path() == LAUNCHER_ROUTE
+        assert "dashboards" not in [s.id for s in app.sections]
+        assert app._launcher_path() == HOME_BROWSE_URL
 
     def test_explore_routes_serve_chats_and_both_launcher_routes(self):
         routes = FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), home="explore")
         assert {"/", "/browse", "/dashboards", "/chats"} <= set(routes)
 
-    def test_the_rail_entry_is_called_browse(self, store, monkeypatch):
+    def test_the_rail_has_no_browse_destination(self, store, monkeypatch):
         app = _app(store, monkeypatch)
-        dashboards = next(s for s in app.sections if s.id == "dashboards")
-        assert dashboards.label == "Browse"
+        assert "dashboards" not in [s.id for s in app.sections]
+        assert "dashboards" not in [item["key"] for item in app._shell.rail_items()]
 
 
 class TestRoutes:
@@ -274,16 +277,17 @@ class TestRoutes:
             FlowDashApp.build_routes(registry={}, store=MemoryAssetStore(), sections=[section])
 
     @pytest.mark.parametrize("path", ["/browse", "/dashboards"])
-    async def test_both_routes_show_the_launcher(self, store, monkeypatch, location, path):
+    async def test_both_routes_redirect_to_home_browse(self, store, monkeypatch, location, path):
         app = _home_app(store, monkeypatch)
         location.pathname = path
         if path == "/dashboards":
-            with pytest.warns(FutureWarning, match=r"/dashboards route.*0\.2\.0.*/browse"):
+            with pytest.warns(FutureWarning, match=r"/dashboards route.*0\.2\.0.*/\?view=browse"):
                 await app._load_page_layout()
         else:
             await app._load_page_layout()
-        assert app._launcher is not None and app._home_page is None
-        assert app._on_launcher()
+        assert location.pathname == "/" and location.search == "?view=browse"
+        assert app._home_page is not None and app._home_page.choice == HOME_BROWSE
+        assert app._launcher is not None and app._on_launcher()
 
     async def test_plain_home_shows_the_launcher(self, store, monkeypatch, location):
         app = _app(store, monkeypatch)
@@ -374,13 +378,16 @@ class TestHome:
         home = HomePage(_home_app(store, monkeypatch))
         assert home.asking and isinstance(home.ask, AskLanding)
 
-    async def test_the_rail_lists_home_and_browse_apart(self, store, monkeypatch, location):
+    async def test_the_rail_lists_home_chats_and_reports_without_browse(
+        self, store, monkeypatch, location
+    ):
         app = _home_app(store, monkeypatch)
         app._shell.refresh()
         items = {item["key"]: item for item in app._shell.rail_items()}
         assert items["home"]["path"] == "/"
-        assert items["dashboards"]["path"] == "/browse"
+        assert "dashboards" not in items
         assert items[CHATS_SECTION_ID]["path"] == "/chats"
+        assert items[REPORTS_SECTION_ID]["path"] == "/reports"
 
     def test_a_visit_keeps_the_preferences(self, tmp_path):
         ledger = UsageLedger(tmp_path / "usage.json")

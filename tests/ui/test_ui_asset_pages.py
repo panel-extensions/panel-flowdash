@@ -6,8 +6,10 @@ from urllib.parse import urlparse
 import pytest
 from panel.tests.util import wait_until
 
+pytest.importorskip("playwright")
 pytest.importorskip("pydantic_ai")
 
+from playwright.sync_api import expect
 from pydantic_ai import Agent
 from pydantic_ai.models.function import FunctionModel
 
@@ -22,9 +24,6 @@ from panel_flowdash.component_library import normalize_components
 from panel_flowdash.turns import AssetTurn
 
 from .util import serve_component, wait_for_page
-
-pytest.importorskip("playwright")
-expect = pytest.importorskip("playwright.sync_api").expect
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -71,7 +70,7 @@ def _store(reports=True):
     return store
 
 
-def _serve(page, store, width, path="/browse"):
+def _serve(page, store, width, path="/?view=browse"):
     page.set_viewport_size({"width": width, "height": 900 if width > 600 else 844})
     routes = FlowDashApp.build_routes(
         registry=normalize_components({"Test/note": note, "Pages/about": about}),
@@ -83,7 +82,8 @@ def _serve(page, store, width, path="/browse"):
     )
     serve_component(page, routes)
     if path != "/":
-        page.goto(urlparse(page.url)._replace(path=path).geturl())
+        route, _, query = path.partition("?")
+        page.goto(urlparse(page.url)._replace(path=route or "/", query=query).geturl())
         wait_for_page(page)
 
 
@@ -146,6 +146,7 @@ def test_chats_is_the_same_page_with_the_kind_fixed(page, ledger, width):
     # No kind chips, no owner filter (chats are always yours) and no kind badge or owner row.
     expect(page.locator(".flowdash-browse-kind")).to_have_count(0)
     expect(page.locator(".flowdash-browse-owner")).to_have_count(0)
+    expect(page.locator(".flowdash-launcher-pages")).to_have_count(0)
     expect(_cards(page).locator(".badge")).to_have_count(0)
     expect(_cards(page).locator(".who")).to_have_count(0)
     expect(_cards(page).first.locator(".meta")).to_have_text("1 answer · just now")
@@ -184,6 +185,7 @@ def test_reports_new_makes_a_report_and_its_arrow_imports(page, ledger, width):
     expect(header.locator("h1")).to_have_text("Reports")
     expect(header.locator(".flowdash-browse-count")).to_have_text("2")
     expect(page.locator(".flowdash-browse-kind")).to_have_count(0)
+    expect(page.locator(".flowdash-launcher-pages")).to_have_count(0)
     # Shown because Audit is someone else's, so it can change what is listed.
     expect(page.locator(".flowdash-browse-owner")).to_be_visible()
     expect(_cards(page).locator(".badge")).to_have_count(0)
@@ -295,8 +297,8 @@ def test_clearing_a_no_match_search_on_a_fixed_kind_page_keeps_its_kind(
 
     # Revisit through the rail so the cached Launcher runs refresh().
     nav = page.get_by_role("navigation")
-    nav.get_by_role("button", name="Browse", exact=True).click()
-    expect(_header(page).locator("h1")).to_have_text("Browse")
+    nav.get_by_role("button", name="Home", exact=True).click()
+    expect(page.locator(".flowdash-home-composer")).to_be_visible()
     nav.get_by_role("button", name=title, exact=True).click()
     expect(_header(page).locator("h1")).to_have_text(title)
     expect(_header(page).locator(".flowdash-browse-count")).to_have_text("2")

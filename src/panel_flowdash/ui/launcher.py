@@ -830,7 +830,7 @@ class Launcher(Viewer):
 
     def _page_sections(self) -> list:
         sections: list = [self._browser]
-        pages = self._pages_section()
+        pages = None if self.fixed_kind else self._pages_section()
         if pages is not None:
             sections.append(pages)
         sections.append(self._import_dialog)

@@ -22,7 +22,8 @@ This:
 
 The homepage (`/`) shows Browse, the launcher, unless the project sets a
 [home dashboard](#homepage-dashboard) or [Ask on the homepage](#ask-on-the-homepage),
-in which case Browse moves to `/browse`. Browse lists every asset the person
+in which case Browse opens at `/?view=browse` (and `/browse` redirects there).
+Browse lists every asset the person
 may open, dashboards, [reports](persist-dashboards.md#reports) and, with
 [chats](#sidebar-sections) on, their chats. Its header names the page, counts
 the assets and holds **New**: a blank dashboard, a blank report, a chat, a
@@ -128,9 +129,9 @@ and an error is logged asking you to configure the dashboard by id, so that
 nobody can replace the homepage by creating a dashboard with the same title.
 Prefer an id whenever users can create dashboards. If it cannot be found, or
 the current user is not authorized to view it, the homepage falls back to the
-launcher grid. With a home dashboard, Browse moves to `/browse`, which the
-Browse rail entry and the breadcrumb open. `/dashboards` shows it too until
-0.2.0, so older links keep working meanwhile.
+launcher grid. With a home dashboard, Browse opens at `/?view=browse`, which the
+breadcrumb and command palette open. `/browse` and `/dashboards` (until 0.2.0)
+redirect there so older links keep working.
 
 ---
 
@@ -142,8 +143,8 @@ holding the data as chips and the Explore view's model picker, suggested
 questions as cards, the person's recent chats and a "Your data" card. An
 **Ask | Browse** switch at the top of Home shows Browse, every asset with the
 kind chips, in place of Ask; the choice is in the URL (`/?view=browse`), so a
-reload or a shared link keeps it. Browse is also its own rail destination at
-`/browse`. Without a model Home shows Browse with no switch.
+reload or a shared link keeps it, and `/browse` redirects there. Without a
+model Home shows Browse with no switch.
 `home="explore"` turns on [chats](#sidebar-sections).
 
 Asking makes a chat named after the question and continues on its Explore view
@@ -557,7 +558,7 @@ package="catalogue")`.
 ## Navigation
 
 By default (`nav_variant="rail"`) the app shows a navigation rail on the left
-with **Home**, **Browse** (the launcher), **Reports**, **Components**, **Pages**
+with **Home**, **Reports**, **Components**, **Pages**
 (a menu of the code pages the user may open), **Admin** for project admins and
 **Help**, the item for the current route highlighted; [sidebar
 sections](#sidebar-sections) add more. Collapse the rail with its button,
@@ -691,7 +692,7 @@ mode needs. <kbd>F</kbd> then switches to real full screen, and
 
 When `nav_variant="rail"` (the default), the navigation rail and narrow-screen
 drawer render registered `SidebarSection` entries in ascending `order`,
-starting with the built-in Browse section (`id="dashboards"`, `order=0`).
+alongside the built-in Reports section (and Chats when on).
 Sidebar sections do not appear in the legacy `left`, `right`, or `menubar`
 variants. Pass additional sections via `FlowDashApp(sections=[...])`, define
 `sections = [...]` in the project's `__init__.py`, or call `app.add_section(...)`
@@ -795,8 +796,8 @@ The row whose `url` is its segment's own is marked as the current one, and
 rows with a `group` are listed under that heading. Every field, the reserved ids and routes, and the
 `SidebarContext` members are in the [Host Hooks reference](../reference/generated/hooks.md#sidebar).
 
-`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) after
-Home and before Browse. Clicking it opens `/chats`: the same page as Browse
+`FlowDashApp(chats=True)` adds a built-in Chats section (`id="chats"`) in the
+rail. Clicking it opens `/chats`: the same page as Browse
 with only the signed-in person's chats and no kind chips or owner filter,
 each card showing its latest question, a glimpse of its latest answer, the
 data it is scoped to, how many answers it keeps and when it last changed,
@@ -805,8 +806,8 @@ with Rename and Delete in its menu. **New chat** goes to Home to ask. A chat ope
 shared, see [Chats](persist-dashboards.md#chats). The section is off by
 default, so plain FlowDash shows no Chats entry.
 
-A built-in Reports section (`id="reports"`) follows Browse whenever Browse is
-in the rail. Clicking it opens `/reports`, the same page with only the
+A built-in Reports section (`id="reports"`) appears in the rail by default.
+Clicking it opens `/reports`, the same page with only the
 [reports](persist-dashboards.md#reports) the person may open, where
 **New report** makes one and its arrow imports one from a file. A report opens at `/asset/<id>` on the report editor.
 
@@ -853,7 +854,7 @@ in the contextbar is there when the user wants it rather than taking space on
 every page. Set `app.contextbar_open` in the hook only to open it deliberately.
 
 The `route` argument distinguishes the built-in routes (`/` for the homepage,
-`/browse` for the launcher when the homepage is something else, `/components` for the component gallery,
+including `/?view=browse`, `/components` for the component gallery,
 `/asset/<id>` for a saved dashboard, report or chat) from page routes
 (`/<Section>/<name>`). Use `content` when the sidebar needs to reach into
 the rendered view itself.

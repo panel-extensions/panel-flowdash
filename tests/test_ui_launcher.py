@@ -684,6 +684,12 @@ class TestLauncher:
         assert "Overview" in html
         assert "Chart" not in html
 
+    async def test_pages_section_appears_only_on_browse_not_reports_or_chats(self, app):
+        _dashboard(app, "Mine")
+        assert _section(app._build_launcher(), "flowdash-launcher-pages") is not None
+        assert _section(app._reports_page(), "flowdash-launcher-pages") is None
+        assert _section(app._chats_page(), "flowdash-launcher-pages") is None
+
     async def test_components_are_not_on_browse(self, app):
         _dashboard(app, "One", items=["Analytics/chart"])
         launcher = app._build_launcher()
