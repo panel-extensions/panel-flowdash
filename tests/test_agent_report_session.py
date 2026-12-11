@@ -7,11 +7,37 @@ pytest.importorskip("pydantic_ai")
 from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
-from panel_flowdash import MemoryAssetStore
+from panel_flowdash import FlowDash, MemoryAssetStore, register
+from panel_flowdash.agent import DashboardOps, FlowDashDeps
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.config_check import CheckWarning
+from panel_flowdash.report import turn_outputs
 
-from .test_agent_tools import WITH_FETCH, _app, scripted
+from .test_agent_tools import WITH_FETCH, _app, _resolve, scripted
+
+
+@register(page=False, component=True, sidebar=True, title="Sidebar control")
+def _sidebar_control(config):
+    return "control"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Warn sink",
+    requires=[{"key": "table", "type": "str", "required": False}],
+    check_config=lambda _cfg, _in: [CheckWarning("missing title")],
+)
+def _warn_sink(config):
+    return "warn"
+
+
+REPORT_COMPONENTS = {
+    **WITH_FETCH,
+    "P/control": _sidebar_control,
+    "P/warn_sink": _warn_sink,
+}
 
 
 @pytest.fixture(autouse=True)
@@ -37,7 +63,7 @@ def _seeing(seen):
 def _open(monkeypatch, kind, **agents):
     store = MemoryAssetStore()
     model = store.create_asset("alice", "Notes", kind=kind)
-    app = _app(store, monkeypatch, components=WITH_FETCH, **agents)
+    app = _app(store, monkeypatch, components=REPORT_COMPONENTS, **agents)
     app._load_dashboard_sync(model.asset_id)
     return store, app, app._agent_session
 
@@ -89,3 +115,134 @@ async def test_an_explore_agent_is_not_told_about_the_report(monkeypatch):
     await session.explore_runner.run("How many rows?")
     assert "The open dashboard is 'Notes'" in seen["instructions"]
     assert "The open asset is the report" not in seen["instructions"]
+
+
+async def test_answering_a_pending_question_in_a_report_does_not_duplicate_blocks(monkeypatch):
+    pending = []
+    agent = create_agent(
+        scripted(
+            ("run_pending", lambda _results: {"turn": pending[0]}),
+            ("add_node", {"component": "P/srca", "name": "rows"}),
+            ("add_node", {"component": "P/sink", "name": "table"}),
+            ("connect", {"source": "rows.text", "target": "table.table"}),
+        )
+    )
+    _, app, session = _open(monkeypatch, REPORT_KIND, agent=agent)
+    turn = app._editor.ask_in_report("Show me the table?")
+    pending.append(turn)
+
+    _resolve(session.runner.state, True)
+    await session.runner.run("Answer the pending question")
+    calls = list(session.runner.state.tool_calls.values())
+    assert [c.error for c in calls] == [None, None, None, None]
+    editor = app._editor
+    ids = {node: iid for iid, node in session.ops._names().items()}
+    assert editor.report["blocks"] == [{"turn": turn}]
+    assert turn_outputs(editor, turn) == [ids["table"]]
+    assert "new last block" not in str(calls[2].result)
+
+
+def test_plain_dashboard_ops_sync_add_node_shows_only_views_in_report():
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
+    editor = FlowDash(
+        components=REPORT_COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        store=store,
+        user="alice",
+    )
+    try:
+        editor.load_model(model)
+        ops = DashboardOps(editor)
+        ops.add_node("P/srca", name="rows")
+        assert not ops.last_report_block
+        ops.add_node("T/query", name="filtered")
+        assert not ops.last_report_block
+        ops.add_node("P/control", name="picker")
+        assert not ops.last_report_block
+        ops.add_node("P/sink", name="table")
+        assert ops.last_report_block
+        ids = {node: iid for iid, node in ops._names().items()}
+        assert [block.get("node") for block in editor.report["blocks"]] == [ids["table"]]
+    finally:
+        editor.dispose()
+
+
+async def test_plain_dashboard_ops_agent_adds_view_block_in_report():
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
+    editor = FlowDash(
+        components=REPORT_COMPONENTS,
+        include_builtin_components=False,
+        notifications=False,
+        store=store,
+        user="alice",
+    )
+    try:
+        editor.load_model(model)
+        ops = DashboardOps(editor)
+        agent = create_agent(
+            scripted(
+                ("add_node", {"component": "P/srca", "name": "rows"}),
+                ("add_node", {"component": "T/query", "name": "filtered"}),
+                ("add_node", {"component": "P/sink", "name": "table"}),
+            )
+        )
+        await agent.run("Show the rows", deps=FlowDashDeps(ops))
+        ids = {node: iid for iid, node in ops._names().items()}
+        assert [block.get("node") for block in editor.report["blocks"]] == [ids["table"]]
+    finally:
+        editor.dispose()
+
+
+async def test_explore_ops_leaves_its_scratch_report_untouched(monkeypatch):
+    explore_agent = create_explore_agent(
+        scripted(("add_node", {"component": "P/sink", "name": "table"}))
+    )
+    _, app, session = _open(
+        monkeypatch,
+        REPORT_KIND,
+        agent=create_agent("test"),
+        explore_agent=explore_agent,
+    )
+    await session.explore_runner.run("Show the table")
+    calls = list(session.explore_runner.state.tool_calls.values())
+    assert [c.error for c in calls] == [None]
+    assert session.explorations.editor.is_report
+    assert (session.explorations.editor.report or {}).get("blocks", []) == []
+    assert (app._editor.report or {}).get("blocks", []) == []
+    assert "The report shows it" not in str(calls[0].result)
+
+
+async def test_set_report_only_agent_names_set_report_not_edit_report():
+    seen = {}
+    store = MemoryAssetStore()
+    model = store.create_asset("alice", "Notes", kind=REPORT_KIND)
+    editor = FlowDash(store=store, user="alice", notifications=False)
+    try:
+        editor.load_model(model)
+        agent = create_agent(
+            _seeing(seen),
+            tools=("set_report",),
+            default_instructions=False,
+            catalogue="none",
+        )
+        await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
+    finally:
+        editor.dispose()
+    assert "The open asset is the report 'Notes'" in seen["instructions"]
+    assert "write\nabout it with set_report." in seen["instructions"]
+    assert "add_node" not in seen["instructions"]
+
+
+async def test_warning_without_trailing_period_punctuates_report_block_note(monkeypatch):
+    agent = create_agent(scripted(("add_node", {"component": "P/warn_sink", "name": "table"})))
+    _, _, session = _open(monkeypatch, REPORT_KIND, agent=agent)
+    await session.runner.run("Add a table")
+    (call,) = session.runner.state.tool_calls.values()
+    assert call.error is None
+    assert (
+        "missing title. The report shows it in a new last block; move it with edit_report."
+        in str(call.result)
+    )

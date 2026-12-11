@@ -153,19 +153,19 @@ _REPORT_WRITERS = ("edit_report", "set_report")
 REPORT_OPEN = """\
 The open asset is the report {title!r}: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
-chart or table you add with add_node gets a block at the end of the report, as
-its result says; move it and write about it with edit_report. Data sources and
-transforms stay off the page. Never build a dashboard here: when the user asks
-for one, offer to start a new dashboard and start it only once they confirm.
+chart or table you add gets a block at the end of the report; move it and write
+about it with {writer}. Data sources and transforms stay off the page. Never
+build a dashboard here: when the user asks for one, offer to start a new
+dashboard and start it only once they confirm.
 """
 
 
-def asset_instructions(ops: DashboardOps) -> str:
+def asset_instructions(ops: DashboardOps, *, writer: str = "edit_report") -> str:
     """Return what the agent is told about the kind of asset open in *ops*, ``""`` for a dashboard."""
     current = open_model(ops)
     if current is None or current.kind != REPORT_KIND:
         return ""
-    return REPORT_OPEN.format(title=current.title)
+    return REPORT_OPEN.format(title=current.title, writer=writer)
 
 
 #: Added to the assistant's instructions when the Explore view has an agent of its own.
@@ -335,9 +335,10 @@ def create_agent(
         dashboard again once a replacement is refused as outdated, follows
         ``SAFETY``, which saves a refused call; when set_title or
         add_filter is, so does the rule to title dashboards or to filter
-        them with the filter bar; when edit_report or set_report is, so does
+        them with the filter bar; when edit_report or set_report is, so do
         the rule that prose about the dashboard goes in the report rather
-        than in text tiles. The line about the command
+        than in text tiles and, at each run, the note naming the open
+        standalone report. The line about the command
         palette is left out, since create_agent cannot tell whether a
         session adds those tools.
     catalogue
@@ -398,10 +399,11 @@ def create_agent(
             return _describe_components(ctx.deps.ops, compact, lookup)
 
     if tools is None or any(name in tools for name in _REPORT_WRITERS):
+        writer = "edit_report" if tools is None or "edit_report" in tools else "set_report"
 
         @agent.instructions
         def asset(ctx: RunContext[FlowDashDeps]) -> str:
-            return asset_instructions(ctx.deps.ops)
+            return asset_instructions(ctx.deps.ops, writer=writer)
 
     @agent.instructions
     def failures(ctx: RunContext[FlowDashDeps]) -> str:

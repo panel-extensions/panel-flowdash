@@ -877,7 +877,9 @@ async def add_node(
     name = await ops.add_node_async(component, config, name=name)
     checked = ops.last_check
     message = _checked(f"Added node '{name}'.", name, checked)
-    if ops.editor.is_report and ops.editor.report_shows(ops.instance_id(name)):
+    if getattr(ops, "last_report_block", False):
+        if not message.endswith((".", "!", "?")):
+            message += "."
         message += " The report shows it in a new last block; move it with edit_report."
     message = await _settle(ops, message, name)
     return _artifact(ops, message)

@@ -7209,12 +7209,23 @@ class FlowDash(Viewer):
         return turn.id
 
     def report_shows(self, instance_id: str) -> bool:
-        """Whether a block of the report shows node *instance_id*, itself or with its group."""
+        """Whether a block of the report shows node *instance_id*, itself, with its group or in its turn."""
         group = self.group_of(instance_id)
-        return any(
-            block.get("node") == instance_id or (group is not None and block.get("group") == group)
-            for block in (self.report or {}).get("blocks") or []
-        )
+        origin = self.node_origin(instance_id)
+        outputs: list[str] | None = None
+        for block in (self.report or {}).get("blocks") or []:
+            if block.get("node") == instance_id or (
+                group is not None and block.get("group") == group
+            ):
+                return True
+            if origin is not None and block.get("turn") == origin:
+                if outputs is None:
+                    from panel_flowdash.report import turn_outputs
+
+                    outputs = turn_outputs(self, origin)
+                if instance_id in outputs:
+                    return True
+        return False
 
     def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
         """Append a block showing node *instance_id* to the report, unless a block shows it.
