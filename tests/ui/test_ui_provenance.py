@@ -229,12 +229,8 @@ def test_the_title_lines_up_with_the_request_in_the_side_sheet(page, width):
     wait_until(lambda: _left_edges_match(caption, title, content), page, timeout=5000)
 
 
-def _report_editor():
-    from panel_flowdash import FlowDash
-
-    editor = FlowDash({}, notifications=False, editable=False)
-    editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
-    editor.agent_state = RunState.from_events(
+def _report_run_state():
+    return RunState.from_events(
         [
             ev.RunStarted(run_id="r1", input="How much does the plant make?", timestamp=0),
             ev.ToolCallStart(tool_call_id="c1", tool_name="add_node", run_id="r1", timestamp=1),
@@ -242,13 +238,33 @@ def _report_editor():
             ev.RunFinished(run_id="r1", timestamp=3),
         ]
     )
+
+
+def _report_editor():
+    from panel_flowdash import FlowDash
+
+    editor = FlowDash({}, notifications=False, editable=False)
+    editor.import_dashboard(REPORT_DOC + REPORT_BLOCK)
+    editor.agent_state = _report_run_state()
     return editor
 
 
 def test_how_was_this_made_opens_the_sheet_in_report_view(page):
-    editor = _report_editor()
+    from panel_flowdash.auth import resolve_identity
+
+    source = _report_editor()
+    store = MemoryAssetStore()
+    model = source.to_model()
+    model.user_id = resolve_identity().user
+    store.save_asset(model)
+    source.dispose()
+
+    apps = []
     page.set_viewport_size({"width": 1280, "height": 900})
-    serve_component(page, editor)
+    _serve_app(page, store, f"/asset/{model.asset_id}", apps)
+    expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    editor = apps[0]._editor
+    in_session(page, editor, lambda: setattr(editor, "agent_state", _report_run_state()))
 
     # Open the Report surface and click "How was this made?" under "Answered by the assistant".
     page.get_by_role("button", name="Report", exact=True).click()

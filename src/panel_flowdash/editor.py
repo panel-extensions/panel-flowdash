@@ -11762,4 +11762,5 @@ class FlowDash(Viewer):
 
     def __panel__(self):
         """Render the editor."""
+        self._sync_dialogs()
         return self._fullscreen

@@ -482,6 +482,18 @@ class TestLayout:
             editor._transform_offer.dialog,
         ]
 
+    def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
+        editor = FlowDash({}, notifications=False)
+        assert len([o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]) == 4
+
+        doc = Document()
+        token = pn.state._curdoc.set(doc)
+        try:
+            editor.__panel__()
+            assert editor._dialogs.objects.count(page_dialog()) == 1
+        finally:
+            pn.state._curdoc.reset(token)
+
     @pytest.mark.parametrize("pathname", ["/", "/asset/{asset_id}", "/nowhere"])
     async def test_app_lays_out_the_dialog_once_on_every_route(self, doc, tmp_path, pathname):
         store = MemoryAssetStore()
