@@ -35,24 +35,34 @@ from .test_agent_tools import _app, _resolve, scripted
     page=False,
     component=True,
     sidebar=True,
-    title="Generic Slider",
-    provides=[{"key": "selected", "type": "Number"}],
-)
-def generic_slider(config):
-    config.selected = 2023.0
-    return "slider"
-
-
-@register(
-    page=False,
-    component=True,
-    sidebar=True,
     title="Year Control",
     provides=[{"key": "year", "type": "Integer"}],
 )
 def year_control(config):
     config.year = 2023
     return "year"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Year Calculator",
+    provides=[{"key": "year", "type": "Integer"}],
+)
+def year_calculator(config):
+    config.year = 2023
+    return "calc"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Metric Source",
+    provides=[{"key": "value", "type": "Number"}],
+)
+def metric_source(config):
+    config.value = 2023.0
+    return "metric"
 
 
 @register(
@@ -99,8 +109,9 @@ def custom_sink(config):
 
 
 TYPED_COMPONENTS = {
-    "P/slider": generic_slider,
     "P/year": year_control,
+    "P/year_calc": year_calculator,
+    "P/metric": metric_source,
     "P/secret_year": secret_year,
     "P/snapshot": year_snapshot,
     "P/threshold": threshold_view,
@@ -158,6 +169,10 @@ async def test_instructions_and_tool_docs_define_blank_default_and_port_fit():
     assert TOOL_LABELS["new_dashboard"]({"title": "Clean Electricity"}) == (
         "Start a blank dashboard Clean Electricity"
     )
+    assert TOOL_LABELS["new_dashboard"]({"title": " Clean Electricity "}) == (
+        "Start a blank dashboard Clean Electricity"
+    )
+    assert TOOL_LABELS["new_dashboard"]({"title": "   "}) == "Start a blank dashboard"
     assert TOOL_LABELS["new_dashboard"]({}) == "Start a blank dashboard"
     assert "new_dashboard" in INSTRUCTIONS
 
@@ -232,6 +247,57 @@ async def test_get_dashboard_without_open_dashboard_guides_without_retry(monkeyp
     assert "No dashboard is open" in str(returns[0].content)
 
 
+async def test_open_dashboard_read_and_check_tools_guard_when_none_open(monkeypatch):
+    store = MemoryAssetStore()
+    app, ops = _live_app(store, monkeypatch)
+
+    # Open a dashboard with a node, then leave it so the hidden editor still holds stale state.
+    existing = store.create_asset("alice", "Existing")
+    app._load_dashboard_sync(existing.asset_id, edit=True)
+    ops.add_node("T/number", name="stale")
+    app._leave_dashboard()
+    assert not ops.has_open_dashboard
+
+    # Direct ops calls refuse open-dashboard reads/checks without inspecting the stale canvas.
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        ops.get_dashboard()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        ops.validate()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        ops.preview()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        await ops.preview_async()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        ops.get_report()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        ops.report_text()
+    with pytest.raises(OperationError, match="No dashboard is open"):
+        await ops.export_report()
+
+    # Explicit YAML validation and preview still work standalone when no dashboard is open.
+    standalone_yaml = "flowdash: 1\nnodes:\n  n:\n    component: T/number\n"
+    assert ops.validate(standalone_yaml) == []
+    previewed = await ops.preview_async(standalone_yaml)
+    assert previewed["status"] == "ok" and "n" in previewed["nodes"]
+    assert "stale" not in previewed["nodes"]
+
+    # Through the agent toolset, each open-dashboard read/check tool reports _NO_OPEN_DASHBOARD.
+    for tool_name in ("validate_dashboard", "preview_dashboard", "get_report", "report_text"):
+        agent = Agent(
+            scripted((tool_name, {}), ("get_dashboard", {})),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        )
+        runner = AgentRunner(
+            agent, RunState(), deps=FlowDashDeps(ops), approval_policy=approval_policy()
+        )
+        await runner.run(f"Check {tool_name}")
+        failed = [c for c in runner.state.tool_calls.values() if c.status == "failed"]
+        assert len(failed) == 1 and failed[0].tool_name == tool_name
+        assert "No dashboard is open" in str(failed[0].error)
+        assert "new_dashboard" in str(failed[0].error)
+
+
 async def test_new_dashboard_guards_approval_limit_unsaved_viewer_and_titles(monkeypatch):
     store = MemoryAssetStore()
     app, ops = _live_app(store, monkeypatch)
@@ -254,7 +320,10 @@ async def test_new_dashboard_guards_approval_limit_unsaved_viewer_and_titles(mon
     agent2 = Agent(
         scripted(
             ("new_dashboard", {"title": "First"}),
-            ("new_dashboard", {"title": "Second"}),
+            (
+                "new_dashboard_from_template",
+                {"template": "package:table-explorer", "bindings": {}, "title": "Second"},
+            ),
         ),
         deps_type=FlowDashDeps,
         toolsets=[dashboard_toolset()],
@@ -271,6 +340,28 @@ async def test_new_dashboard_guards_approval_limit_unsaved_viewer_and_titles(mon
         deps.end_request()
     assert "Refused: a request makes at most one new dashboard" in output
     assert len(list(store._all_assets())) == 1
+
+    # Also refuses two new_dashboard calls in one request.
+    agent3 = Agent(
+        scripted(
+            ("new_dashboard", {"title": "Third"}),
+            ("new_dashboard", {"title": "Fourth"}),
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    deps3 = FlowDashDeps(ops)
+    runner3 = AgentRunner(
+        agent3, app._editor.edit_history.state, deps=deps3, approval_policy=approval_policy()
+    )
+    _resolve(runner3.state, True)
+    deps3.start_request("Make two blank")
+    try:
+        output3 = await runner3.run("Make two blank")
+    finally:
+        deps3.end_request()
+    assert "Refused: a request makes at most one new dashboard" in output3
+    assert len(list(store._all_assets())) == 2
 
     # Refused when the open dashboard has unsaved changes.
     ops.add_node("T/number")
@@ -294,11 +385,80 @@ async def test_new_dashboard_guards_approval_limit_unsaved_viewer_and_titles(mon
         await ops.new_dashboard_async("Mine")
 
 
+def test_standalone_new_dashboard_guards_and_store():
+    # Without a store: creates a blank canvas, guards read_only and dirty.
+    editor = FlowDash(TYPED_COMPONENTS, notifications=False, include_builtin_components=False)
+    ops = DashboardOps(editor)
+    try:
+        assert ops.new_dashboard() == "Created blank dashboard 'Untitled' and opened it."
+        assert editor.dashboard is not None and editor.dashboard.title == "Untitled"
+
+        editor.read_only = True
+        with pytest.raises(PermissionError, match="only view"):
+            ops.new_dashboard("Blocked")
+        editor.read_only = False
+
+        ops.add_node("P/year")
+        assert editor.dirty
+        with pytest.raises(OperationError, match="unsaved changes"):
+            ops.new_dashboard("Blocked")
+    finally:
+        editor.dispose()
+
+    # With a store: persists and deduplicates titles.
+    store = MemoryAssetStore()
+    stored_editor = FlowDash(
+        TYPED_COMPONENTS,
+        store=store,
+        user="alice",
+        notifications=False,
+        include_builtin_components=False,
+    )
+    stored_ops = DashboardOps(stored_editor)
+    try:
+        assert stored_ops.new_dashboard("Overview") == (
+            "Created blank dashboard 'Overview' and opened it."
+        )
+        assert stored_ops.new_dashboard("Overview") == (
+            "Created blank dashboard 'Overview 2' and opened it."
+        )
+        assert sorted(a.title for a in store._all_assets()) == ["Overview", "Overview 2"]
+    finally:
+        stored_editor.dispose()
+
+
+async def test_standalone_template_does_not_wipe_canvas_or_leak_asset():
+    from .test_templates import COMPONENTS
+
+    store = MemoryAssetStore()
+    editor = FlowDash(
+        COMPONENTS,
+        store=store,
+        user="alice",
+        notifications=False,
+    )
+    ops = DashboardOps(editor)
+    try:
+        ops.add_node("Data/sales", name="existing_sales")
+        assert editor.dashboard is None
+        assert [i["instance_id"] for i in editor._tile_items] == ["existing_sales"]
+
+        with pytest.raises(OperationError, match="not empty"):
+            await ops.new_dashboard_from_template_async(
+                "package:table-explorer", {"data": "Data/sales"}, title="Should Not Create"
+            )
+
+        assert [i["instance_id"] for i in editor._tile_items] == ["existing_sales"]
+        assert list(store._all_assets()) == []
+    finally:
+        editor.dispose()
+
+
 async def test_type_mismatch_suggests_compatible_control_and_recovers():
     editor = FlowDash(
         TYPED_COMPONENTS,
         notifications=False,
-        include_builtin_components=False,
+        include_builtin_components=True,
         authorize_component=lambda entry: entry.app_id != "P/secret_year",
     )
     editor.new_dashboard("Clean Electricity")
@@ -308,7 +468,7 @@ async def test_type_mismatch_suggests_compatible_control_and_recovers():
         agent = Agent(
             scripted(
                 ("add_node", {"component": "P/snapshot", "name": "snapshot"}),
-                ("add_node", {"component": "P/slider", "name": "slider"}),
+                ("add_node", {"component": "Widgets/Slider", "name": "slider"}),
                 ("connect", {"source": "slider.selected", "target": "snapshot.year"}),
                 ("remove_node", {"name": "slider"}),
                 ("add_node", {"component": "P/year", "name": "year"}),
@@ -332,6 +492,7 @@ async def test_type_mismatch_suggests_compatible_control_and_recovers():
         assert "Type mismatch" in message
         assert "P/year (year)" in message
         assert "P/secret_year" not in message
+        assert "P/year_calc" not in message
         assert "before calling add_node" in message
 
         assert {i["instance_id"] for i in editor._tile_items} == {"snapshot", "year"}
@@ -343,6 +504,16 @@ async def test_type_mismatch_suggests_compatible_control_and_recovers():
             "snapshot",
             "year",
         )
+
+        # When a non-control source mismatches, non-control producers are suggested too.
+        ops.disconnect("year.year", "snapshot.year")
+        ops.add_node("P/metric", name="metric")
+        with pytest.raises(OperationError) as info:
+            ops.connect("metric.value", "snapshot.year")
+        non_control_msg = str(info.value)
+        assert "P/year (year)" in non_control_msg
+        assert "P/year_calc (year)" in non_control_msg
+        assert "P/secret_year" not in non_control_msg
     finally:
         editor.dispose()
 

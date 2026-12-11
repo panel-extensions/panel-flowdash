@@ -197,9 +197,9 @@ class FlowDashDeps:
     # The revision the save approval's summary was written for, set at each model step.
     _save_revision: str | None = field(default=None, repr=False)
     _question: str | None = field(default=None, repr=False)
-    # Whether this request already made a dashboard from a template; one per request.
+    # Whether this request already created a new dashboard (blank or from a template); one per request.
     _templated: bool = field(default=False, repr=False)
-    # The dashboards this agent made from a template, kept across requests.
+    # The dashboards this agent created (blank or from a template), kept across requests.
     _created: set[str] = field(default_factory=set, repr=False)
     #: Shared with the session's other agent, so only one request at a time edits a dashboard.
     edit_lock: AgentEditLock | None = field(default=None, repr=False)
@@ -741,6 +741,8 @@ async def preview_dashboard(
     """
     ops = ctx.deps.ops
     if dashboard_yaml is None:
+        if not ops.has_open_dashboard:
+            raise OperationError(_NO_OPEN_DASHBOARD)
         await _settle(ops)
     return _text(await ops.preview_async(dashboard_yaml))
 

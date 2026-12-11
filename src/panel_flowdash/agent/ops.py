@@ -74,6 +74,7 @@ from panel_flowdash.report import (
 )
 from panel_flowdash.turns import _agent_source
 from panel_flowdash.ui import tile_layout
+from panel_flowdash.ui.roles import component_role
 
 from .extensions import placement_refusal, running_tool
 from .preview import node_health, output_failures, preview_editor
@@ -259,12 +260,29 @@ MAX_TITLE_LENGTH = 200
 # The longest column name add_filter accepts.
 MAX_COLUMN_LENGTH = 128
 
-# Refusal when an edit runs before any dashboard is open.
+# Refusal when an operation runs before any dashboard is open.
 _NO_OPEN_DASHBOARD = (
     "No dashboard is open. Call new_dashboard to start a blank dashboard, "
     "open_dashboard to open an existing one (call list_dashboards to see them), "
     "or new_dashboard_from_template only when a template clearly fits."
 )
+
+
+def _clean_title(title: t.Any, *, default: str | None = None) -> str:
+    """Validate and normalise a dashboard title; return *default* when empty and one is given."""
+    if default is not None and (title is None or (isinstance(title, str) and not title.strip())):
+        return default
+    if not isinstance(title, str) or not title.strip():
+        raise OperationError("Give the dashboard a title, e.g. 'Wind fleet overview'.")
+    if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
+        raise OperationError(
+            "A title holds no control or formatting characters; write it as plain text."
+        )
+    cleaned = " ".join(title.split())
+    if len(cleaned) > MAX_TITLE_LENGTH:
+        raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
+    return cleaned
+
 
 # How long a preview or a bulk replace may take to import and start its components.
 DEFAULT_TIMEOUT = 30
@@ -480,6 +498,8 @@ class DashboardOps:
         )
 
     def _source_visible(self) -> bool:
+        if not self.has_open_dashboard:
+            return True
         current = self.editor.dashboard
         return current is None or self._can_read_source(self.editor.to_model(), current=True)
 
@@ -493,6 +513,11 @@ class DashboardOps:
         """
         return True
 
+    def _require_open_dashboard(self):
+        """Refuse an open-dashboard operation when no dashboard is open."""
+        if not self.has_open_dashboard:
+            raise OperationError(_NO_OPEN_DASHBOARD)
+
     def _require_edit(self):
         """Refuse an edit the user may not make; called right before an operation changes the dashboard."""
         self._check_edit()
@@ -500,8 +525,7 @@ class DashboardOps:
     def _check_edit(self):
         """Refuse an edit the user may not make, without preparing the editor for it."""
         editor = self.editor
-        if not self.has_open_dashboard:
-            raise OperationError(_NO_OPEN_DASHBOARD)
+        self._require_open_dashboard()
         if editor.read_only:
             raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         current = editor.dashboard
@@ -884,8 +908,12 @@ class DashboardOps:
             If the user may view it but it hides its components from viewers,
             as Download does.
         """
+        if dashboard_id is None:
+            self._require_open_dashboard()
         if dashboard_id is None or (
-            self.editor.dashboard is not None and dashboard_id == self.editor.dashboard.asset_id
+            self.has_open_dashboard
+            and self.editor.dashboard is not None
+            and dashboard_id == self.editor.dashboard.asset_id
         ):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
@@ -1023,22 +1051,6 @@ class DashboardOps:
                 )
             )
 
-    def _checked_new_title(self, title: t.Any, default: str = "Untitled") -> str:
-        if title is None or (isinstance(title, str) and not title.strip()):
-            return default
-        if not isinstance(title, str):
-            raise OperationError(
-                "Give the dashboard a plain-text title, e.g. 'Wind fleet overview'."
-            )
-        if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
-            raise OperationError(
-                "A title holds no control or formatting characters; write it as plain text."
-            )
-        cleaned = " ".join(title.split())
-        if len(cleaned) > MAX_TITLE_LENGTH:
-            raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
-        return cleaned
-
     def new_dashboard(self, title: str | None = None) -> str:
         """Create a new blank dashboard, open it in the editor and return a confirmation."""
         if self.editor.read_only:
@@ -1048,7 +1060,7 @@ class DashboardOps:
                 "The open dashboard has unsaved changes. Ask the user to save or discard "
                 "them before starting a new dashboard."
             )
-        name = self._checked_new_title(title)
+        name = _clean_title(title, default="Untitled")
         if self.editor.store is not None:
             from panel_flowdash.ui.launcher import unique_title
 
@@ -1071,11 +1083,7 @@ class DashboardOps:
         if self.editor.read_only:
             raise PermissionError("You may only view dashboards here, so you cannot create one.")
         template, doc = await self.template_document_async(template_id, bindings)
-        name = self._checked_title(title, template)
-        if self.editor.store is not None and self.editor.dashboard is None:
-            from panel_flowdash.ui.launcher import unique_title
-
-            self.editor.new_dashboard(unique_title(self.editor.store, self.editor.user, name))
+        self._checked_title(title, template)
         self._require_edit()
         if self.editor._tile_items:
             raise OperationError(
@@ -1190,6 +1198,9 @@ class DashboardOps:
         of the same name on the canvas, and its problems are errors at
         ``nodes.<name>.config``.
         """
+        if text is None:
+            self._require_open_dashboard()
+        standalone = standalone or not self.has_open_dashboard
         editor = self.editor
         entries = editor._component_entries
         restricted_nodes, restricted_edges = (
@@ -1364,6 +1375,7 @@ class DashboardOps:
             its definition from.
         """
         if text is None:
+            self._require_open_dashboard()
             return self._preview(self.editor, rows, self._canvas_problems(self.editor))
         data = self._preview_data(text)
         scratch = self._scratch_editor()
@@ -1386,6 +1398,7 @@ class DashboardOps:
         left of *timeout*.
         """
         if text is None:
+            self._require_open_dashboard()
             invalid = await self._canvas_problems_async(self.editor)
             return self._preview(self.editor, rows, invalid)
         data = self._preview_data(text)
@@ -1448,6 +1461,9 @@ class DashboardOps:
 
     def _preview_data(self, text: str) -> dict:
         doc = self._document(text)
+        if not self.has_open_dashboard:
+            self._refuse_invalid(doc, standalone=True)
+            return dashboard_from_dict(doc, base=None)
         canvas = self.editor.export_dashboard()
         # YAML that names none of the canvas's nodes is a new draft, previewed on its own.
         standalone = not set(doc.get("nodes") or {}) & set(node_names(canvas["items"]).values())
@@ -1479,7 +1495,7 @@ class DashboardOps:
                 for name, node in (doc.get("nodes") or {}).items()
             }
 
-        before = nodes(dashboard_to_dict(self.editor))
+        before = nodes(dashboard_to_dict(self.editor)) if self.has_open_dashboard else {}
         return {
             name
             for name, node in nodes(dashboard_to_dict(scratch)).items()
@@ -1529,7 +1545,7 @@ class DashboardOps:
         # The session's components keep finding the editor on screen, not this one.
         if session_editor is not None:
             _SESSION_EDITORS[doc] = session_editor
-        if editor.dashboard is not None:
+        if self.has_open_dashboard and editor.dashboard is not None:
             scratch.dashboard = copy.deepcopy(editor.dashboard)
         return scratch
 
@@ -1999,7 +2015,24 @@ class DashboardOps:
             return []
         source_cid = self._item(source_id)["component_id"]
         entries = self.editor._component_entries
-        source_is_control = bool(entries.get(source_cid) and entries[source_cid].metadata.sidebar)
+
+        def is_control(cid: str, spec: t.Any | None) -> bool:
+            entry = entries.get(cid)
+            if entry is None:
+                return False
+            if entry.metadata.sidebar:
+                return True
+            return (
+                component_role(
+                    entry,
+                    spec.inputs if spec is not None else (),
+                    spec.outputs if spec is not None else (),
+                    ports_known=spec is not None,
+                )
+                == "widget"
+            )
+
+        source_is_control = is_control(source_cid, self.editor.component_specs.get(source_cid))
         controls: list[str] = []
         others: list[str] = []
         for cid, spec in sorted(self._authorized_specs().items()):
@@ -2014,7 +2047,7 @@ class DashboardOps:
             if not ports:
                 continue
             label = f"{cid} ({', '.join(ports)})"
-            if entries.get(cid) and entries[cid].metadata.sidebar:
+            if is_control(cid, spec):
                 controls.append(label)
             else:
                 others.append(label)
@@ -2560,15 +2593,7 @@ class DashboardOps:
         current = self.editor.dashboard
         if current is None:
             raise OperationError("No dashboard is open, so there is nothing to title.")
-        if not isinstance(title, str) or not title.strip():
-            raise OperationError("Give the dashboard a title, e.g. 'Wind fleet overview'.")
-        if any(unicodedata.category(c) in ("Cc", "Cf") and not c.isspace() for c in title):
-            raise OperationError(
-                "A title holds no control or formatting characters; write it as plain text."
-            )
-        title = " ".join(title.split())
-        if len(title) > MAX_TITLE_LENGTH:
-            raise OperationError(f"A title has at most {MAX_TITLE_LENGTH} characters.")
+        title = _clean_title(title)
         renamed = title != current.title
         if renamed and not self.editor.may_rename():
             raise PermissionError(
@@ -2785,6 +2810,7 @@ class DashboardOps:
         its groups and tile layout, with ``derived`` set; editing it makes it
         the dashboard's own.
         """
+        self._require_open_dashboard()
         self._require_source()
         editor = self.editor
         resolved = report_blocks(editor)
@@ -2862,6 +2888,7 @@ class DashboardOps:
         from panel_flowdash.report import fill_report_text, group_members, turn_outputs
         from panel_flowdash.ui.tile_layout import tile_title
 
+        self._require_open_dashboard()
         self._require_source()
         editor = self.editor
         resolved = report_blocks(editor)
@@ -3260,6 +3287,7 @@ class DashboardOps:
         """
         from panel_flowdash.export import check_format, export_report_async
 
+        self._require_open_dashboard()
         try:
             check_format(format)
         except ValueError as exc:
