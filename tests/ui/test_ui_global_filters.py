@@ -244,7 +244,9 @@ def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     page.get_by_text("Done: Titled the dashboard 'Wind fleet'.").wait_for(timeout=20000)
 
     # The title is an unsaved change, stored with the filter when the user saves.
-    expect(page.get_by_role("banner").get_by_role("button", name="Wind fleet")).to_be_visible()
+    expect(page.locator('nav.MuiBreadcrumbs-root [aria-current="page"] .nb-label')).to_have_text(
+        "Wind fleet"
+    )
     assert store._load_any(created.asset_id).title == "Untitled"
     page.get_by_role("banner").get_by_role("button", name="Save", exact=True).click()
     wait_until(lambda: store._load_any(created.asset_id).title == "Wind fleet", page)
