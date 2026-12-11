@@ -9,7 +9,7 @@ import typing as t
 
 from pydantic_ai import Agent, RunContext
 
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
 
 from .models import MODEL_ENV, default_model
@@ -148,6 +148,25 @@ INSTRUCTIONS = (
 
 #: The report tools whose offer adds the rule about prose to an agent's own instructions.
 _REPORT_WRITERS = ("edit_report", "set_report")
+
+#: What an agent that writes reports is told while a standalone report is open.
+REPORT_OPEN = """\
+The open asset is the report {title!r}: a document of headings, prose and node
+outputs, with no tile grid. You are editing this report, not a dashboard. A
+chart or table you add with add_node gets a block at the end of the report, as
+its result says; move it and write about it with edit_report. Data sources and
+transforms stay off the page. Never build a dashboard here: when the user asks
+for one, offer to start a new dashboard and start it only once they confirm.
+"""
+
+
+def asset_instructions(ops: DashboardOps) -> str:
+    """Return what the agent is told about the kind of asset open in *ops*, ``""`` for a dashboard."""
+    current = open_model(ops)
+    if current is None or current.kind != REPORT_KIND:
+        return ""
+    return REPORT_OPEN.format(title=current.title)
+
 
 #: Added to the assistant's instructions when the Explore view has an agent of its own.
 EDITING = """\
@@ -377,6 +396,12 @@ def create_agent(
         @agent.instructions
         def components(ctx: RunContext[FlowDashDeps]) -> str:
             return _describe_components(ctx.deps.ops, compact, lookup)
+
+    if tools is None or any(name in tools for name in _REPORT_WRITERS):
+
+        @agent.instructions
+        def asset(ctx: RunContext[FlowDashDeps]) -> str:
+            return asset_instructions(ctx.deps.ops)
 
     @agent.instructions
     def failures(ctx: RunContext[FlowDashDeps]) -> str:

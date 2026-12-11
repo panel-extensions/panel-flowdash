@@ -92,6 +92,32 @@ class LiveDashboardOps(DashboardOps):
             return f"Opened '{model.title}' read-only; its definition is hidden from viewers."
         return self.get_dashboard()
 
+    def add_node(self, *args, **kwargs) -> str:
+        """Place a component, see :meth:`DashboardOps.add_node`; in a standalone report, show it there."""
+        return self._show_in_report(super().add_node(*args, **kwargs))
+
+    async def add_node_async(self, *args, **kwargs) -> str:
+        """Like :meth:`add_node`, running the component's config check off the event loop."""
+        return self._show_in_report(await super().add_node_async(*args, **kwargs))
+
+    def _show_in_report(self, name: str) -> str:
+        """Append a block showing node *name* to a standalone report, as adding one in the app does.
+
+        A report has no tile grid, so without a block nothing the agent adds
+        to it is seen. Only what a dashboard shows as a tile gets one: data
+        sources and transforms, whose tiles start hidden, stay on the
+        Dataflow canvas.
+        """
+        from panel_flowdash.ui import tile_layout
+
+        editor = self.editor
+        if editor.is_report:
+            instance_id = self._instance(name)
+            on_grid = any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
+            if on_grid and not editor._plumbing([instance_id]):
+                editor.show_in_report(instance_id, label=f"Added {name} to the report")
+        return name
+
     def open_dashboard(self, dashboard_id: str, *, discard: bool = False) -> str:
         """Load a stored dashboard into the app's editor without navigating; see :meth:`open_dashboard_async`."""
         if self.app._has_unsaved_changes() and not discard:
