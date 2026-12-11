@@ -151,6 +151,9 @@ def test_dashboards_off_hides_dashboards_everywhere_and_admin_keeps_one_kind(
     store, dashboard, _chat, _report = _store()
     _serve(page, tmp_path, store, general="  dashboards: false\n", path="/?view=browse")
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Browse")
+    expect(_rail(page, "Dashboards")).to_have_count(0)
+    expect(_rail(page, "Chats")).to_be_visible()
+    expect(_rail(page, "Reports")).to_be_visible()
     expect(page.locator(".flowdash-browse-kind")).to_have_text(
         [re.compile("All 2$"), re.compile("Reports 1$"), re.compile("Chats 1$")]
     )
@@ -162,17 +165,19 @@ def test_dashboards_off_hides_dashboards_everywhere_and_admin_keeps_one_kind(
     assert not any(label.endswith("Dashboard") for label in labels), labels
     page.keyboard.press("Escape")
 
-    # Command palette does not list the disabled dashboard.
+    # Command palette does not list the disabled dashboard or the Dashboards page entry.
     page.keyboard.press("Control+k")
     palette_dialog = page.get_by_role("dialog", name="Command palette")
     expect(palette_dialog).to_be_visible()
     expect(palette_dialog.get_by_text("Fleet overview")).to_have_count(0)
+    expect(palette_dialog.get_by_text("All dashboards")).to_have_count(0)
     page.keyboard.press("Escape")
 
-    # Opening the dashboard's URL goes Home with a notice.
-    _goto(page, f"/asset/{dashboard.asset_id}")
-    wait_until(lambda: urlparse(page.url).path == "/", page, timeout=10000)
-    expect(page.get_by_text("Dashboards are turned off in this app.").first).to_be_visible()
+    # Opening /dashboards or a dashboard's URL goes Home with a notice.
+    for path in ("/dashboards", f"/asset/{dashboard.asset_id}"):
+        _goto(page, path)
+        wait_until(lambda: urlparse(page.url).path == "/", page, timeout=10000)
+        expect(page.get_by_text("Dashboards are turned off in this app.").first).to_be_visible()
 
     # Admin refuses to turn off the remaining two kinds at once.
     _rail(page, "Admin").click()
@@ -194,6 +199,7 @@ def test_without_chats_home_is_browse_without_the_switch(page, tmp_path, ledger,
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
     expect(page.locator(".flowdash-browse-header .flowdash-browse-count")).to_have_text("2")
     if width > 600:
+        expect(_rail(page, "Dashboards")).to_be_visible()
         expect(_rail(page, "Reports")).to_be_visible()
         expect(_rail(page, "Chats")).to_have_count(0)
 

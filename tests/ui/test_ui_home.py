@@ -121,10 +121,10 @@ def test_asking_on_home_starts_a_chat_listed_under_chats(page, ledger):
     expect(card.get_by_text(re.compile(r"^turbines · just now"))).to_be_visible()
 
 
-@pytest.mark.filterwarnings("ignore:The /dashboards route:FutureWarning")
-def test_home_is_ask_and_legacy_browse_routes_redirect(page, ledger):
+def test_home_is_ask_browse_redirects_and_dashboards_opens_its_page(page, ledger):
     store = MemoryAssetStore()
     store.create_asset(resolve_identity().user, "Fleet overview")
+    store.create_asset(resolve_identity().user, "Board deck", kind=REPORT_KIND)
     _serve(page, store)
 
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
@@ -132,14 +132,16 @@ def test_home_is_ask_and_legacy_browse_routes_redirect(page, ledger):
     cards = page.locator(".flowdash-dashboard-card")
     expect(cards).to_have_count(0)
 
-    # Browse is not a rail destination of its own: it lives in Home's Ask | Browse switch.
+    # Browse lives in Home's Ask | Browse switch; the rail has Dashboards, Chats and Reports.
     nav = page.get_by_role("navigation")
     expect(nav.get_by_role("button", name="Browse", exact=True)).to_have_count(0)
     expect(nav.get_by_role("button", name="Home", exact=True)).to_be_visible()
-    expect(nav.get_by_role("button", name="Chats", exact=True)).to_be_visible()
-    expect(nav.get_by_role("button", name="Reports", exact=True)).to_be_visible()
+    assets = nav.get_by_role("group", name="Assets")
+    expect(assets.get_by_role("button")).to_have_text(
+        [re.compile("Dashboards$"), re.compile("Chats$"), re.compile("Reports$")]
+    )
 
-    # Legacy /browse and /dashboards bookmarks redirect to /?view=browse.
+    # Legacy /browse bookmark redirects to /?view=browse.
     page.goto(urlparse(page.url)._replace(path="/browse").geturl())
     wait_for_page(page)
     wait_until(
@@ -147,7 +149,8 @@ def test_home_is_ask_and_legacy_browse_routes_redirect(page, ledger):
         page,
         timeout=10000,
     )
-    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.locator(".title").get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.locator(".title").get_by_text("Board deck", exact=True)).to_be_visible()
     expect(page.locator(".flowdash-home-composer")).to_have_count(0)
 
     nav.get_by_role("button", name="Home", exact=True).click()
@@ -158,14 +161,17 @@ def test_home_is_ask_and_legacy_browse_routes_redirect(page, ledger):
     )
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
 
+    # /dashboards opens the Dashboards asset page directly (only dashboards, no redirect).
     page.goto(urlparse(page.url)._replace(path="/dashboards").geturl())
     wait_for_page(page)
     wait_until(
-        lambda: urlparse(page.url).path == "/" and urlparse(page.url).query == "view=browse",
+        lambda: urlparse(page.url).path == "/dashboards" and urlparse(page.url).query == "",
         page,
         timeout=10000,
     )
-    expect(cards.get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
+    expect(cards.locator(".title").get_by_text("Fleet overview", exact=True)).to_be_visible()
+    expect(cards.locator(".title").get_by_text("Board deck", exact=True)).to_have_count(0)
 
 
 @pytest.mark.parametrize("width", [1440, 390])

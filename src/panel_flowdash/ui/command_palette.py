@@ -11,6 +11,7 @@ import param
 from panel.custom import JSComponent
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.ui.shell import RAIL_TOGGLE
 from panel_flowdash.value_text import error_text
@@ -476,11 +477,21 @@ class CommandPaletteController:
                 "keywords": "toggle theme dark light mode",
             }
         )
+        if self._app._kind_on(DASHBOARD_KIND):
+            actions.append(
+                {
+                    "id": "action:dashboards",
+                    "title": "Dashboards",
+                    "subtitle": "All dashboards",
+                    "icon": "space_dashboard",
+                    "keywords": "all dashboards",
+                }
+            )
         actions.append(
             {
                 "id": "action:home",
-                "title": "All dashboards",
-                "subtitle": "Open the dashboard launcher",
+                "title": "Browse",
+                "subtitle": "Open all assets on Home",
                 "icon": "home",
                 "keywords": "home browse launcher",
             }
@@ -680,6 +691,9 @@ class CommandPaletteController:
         dashboard = self._dashboard()
         if action == "theme":
             app._page.dark_theme = not app._page.dark_theme
+        elif action == "dashboards":
+            if app._kind_on(DASHBOARD_KIND):
+                self._navigate(f"/{DASHBOARDS_ROUTE}")
         elif action == "home":
             self._navigate(app._launcher_path())
         elif action == "rail" and self._has_rail_toggle():

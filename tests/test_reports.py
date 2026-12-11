@@ -296,8 +296,8 @@ def _save_fleet(app) -> AssetModel:
 
 class TestApp:
     async def test_the_reports_section_opens_reports(self, app):
-        assert [s.id for s in app.sections] == [REPORTS_SECTION_ID]
-        section = app.sections[0]
+        assert [s.id for s in app.sections] == ["dashboards", REPORTS_SECTION_ID]
+        section = app.sections[1]
         assert (section.label, section.icon, section.route) == (
             "Reports",
             "description",
@@ -305,7 +305,7 @@ class TestApp:
         )
         items = {item["key"]: item for item in app._shell.rail_items()}
         keys = list(items)
-        assert keys.index(REPORTS_SECTION_ID) == keys.index("home") + 1
+        assert keys.index(REPORTS_SECTION_ID) == keys.index("dashboards") + 1
         # A plain click goes to the Reports page rather than opening a menu.
         assert items[REPORTS_SECTION_ID]["path"] == "/reports"
         assert "items" not in items[REPORTS_SECTION_ID]

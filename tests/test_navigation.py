@@ -297,13 +297,26 @@ class TestLauncherRoute:
     def test_the_route_is_served_and_reserved(self, tmp_path):
         from panel_flowdash import SidebarSection
 
-        assert LAUNCHER_ROUTE in FlowDashApp.build_routes(project_dir=tmp_path)
-        for route in ("browse", "dashboards"):
-            section = SidebarSection(
-                id="d", label="D", icon="x", route=route, view=lambda ctx, path: None
-            )
-            with pytest.raises(ValueError, match="clashes with the launcher"):
-                FlowDashApp._validate_section_routes([section], {})
+        routes = FlowDashApp.build_routes(project_dir=tmp_path)
+        assert {LAUNCHER_ROUTE, "/dashboards"} <= set(routes)
+        section = SidebarSection(
+            id="d", label="D", icon="x", route="browse", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="clashes with the launcher"):
+            FlowDashApp._validate_section_routes([section], {})
+        dash_section = SidebarSection(
+            id="d", label="D", icon="x", route="dashboards", view=lambda ctx, path: None
+        )
+        with pytest.raises(ValueError, match="overlaps with section"):
+            FlowDashApp.build_routes(project_dir=tmp_path, sections=[dash_section])
+
+    async def test_missing_dashboard_all_dashboards_opens_dashboards_page(self, app):
+        navigated = []
+        app._navigate_url = navigated.append
+        view = app._missing_dashboard_view("missing")
+        all_dash = next(b for b in view.actions if b.label == "All dashboards")
+        all_dash.clicks += 1
+        assert navigated == ["/dashboards"]
 
 
 class TestStaleNavigation:

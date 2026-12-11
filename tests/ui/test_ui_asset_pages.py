@@ -1,4 +1,4 @@
-"""UI tests for the asset pages, Browse, Chats and Reports: one page with its kind fixed by the route."""
+"""UI tests for the asset pages, Browse, Dashboards, Chats and Reports: one page with its kind fixed by the route."""
 
 import re
 from urllib.parse import urlparse
@@ -137,6 +137,68 @@ def test_browse_has_the_header_toolbar_and_kind_badges(page, ledger, width):
 
 
 @pytest.mark.parametrize("width", WIDTHS)
+def test_dashboards_is_the_same_page_with_the_kind_fixed(page, ledger, width):
+    _serve(page, _store(), width, "/dashboards")
+    header = _header(page)
+    expect(header.locator("h1")).to_have_text("Dashboards")
+    expect(header.locator(".flowdash-browse-count")).to_have_text("4")
+    expect(_cards(page)).to_have_count(4)
+    expect(page.locator(".flowdash-browse-kind")).to_have_count(0)
+    expect(page.locator(".flowdash-launcher-pages")).to_have_count(0)
+    expect(_cards(page).locator(".badge")).to_have_count(0)
+    if width > 600:
+        trail = page.locator("nav.MuiBreadcrumbs-root")
+        expect(trail).to_contain_text("Home")
+        expect(trail).to_contain_text("Dashboards")
+        nav = page.get_by_role("navigation")
+        assets = nav.get_by_role("group", name="Assets")
+        expect(assets.get_by_role("button")).to_have_text(
+            [re.compile("Dashboards$"), re.compile("Chats$"), re.compile("Reports$")]
+        )
+        expect(header.locator(".flowdash-browse-new")).to_have_text(re.compile("New dashboard$"))
+
+    page.get_by_role("button", name="List view").click()
+    rows = page.locator(".flowdash-dashboard-card .card.row")
+    expect(rows).to_have_count(4)
+    head = page.locator(".flowdash-browse-list-head")
+    if width > 600:
+        expect(head).to_have_text(re.compile("^NameOwnerLast editedSharing$"))
+    else:
+        expect(head).to_be_hidden()
+
+    if width > 600:
+        header.locator(".flowdash-browse-new-more").click()
+        expect(page.get_by_role("menu").get_by_role("menuitem")).to_have_text(
+            [re.compile("From a template$"), re.compile("Import a file$")]
+        )
+        page.keyboard.press("Escape")
+        header.locator(".flowdash-browse-new").click()
+    else:
+        header.locator(".flowdash-browse-new-round").click()
+        menu = page.get_by_role("menu")
+        expect(menu.get_by_role("menuitem")).to_have_text(
+            [
+                re.compile("Dashboard$"),
+                re.compile("From a template$"),
+                re.compile("Import a file$"),
+            ]
+        )
+        menu.get_by_role("menuitem", name="Dashboard").click()
+    expect(page.get_by_role("dialog")).to_contain_text("Create dashboard")
+    page.keyboard.press("Escape")
+
+    # Opening a dashboard from Dashboards keeps the existing Home > <dashboard> breadcrumb.
+    page.get_by_role("button", name="Grid view").click()
+    _cards(page).filter(has_text="Fleet overview").locator(".card").click()
+    wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
+    if width > 600:
+        trail = page.locator("nav.MuiBreadcrumbs-root")
+        expect(trail).to_contain_text("Home")
+        expect(trail).to_contain_text("Fleet overview")
+        expect(trail).not_to_contain_text("Dashboards")
+
+
+@pytest.mark.parametrize("width", WIDTHS)
 def test_chats_is_the_same_page_with_the_kind_fixed(page, ledger, width):
     _serve(page, _store(), width, "/chats")
     header = _header(page)
@@ -272,18 +334,19 @@ def test_the_pages_section_stays_below_the_last_row_of_cards(page, ledger):
 
 
 @pytest.mark.parametrize(
-    ("path", "title", "sample"),
+    ("path", "title", "sample", "count"),
     [
-        ("/chats", "Chats", "How many turbines are there?"),
-        ("/reports", "Reports", "Board deck"),
+        ("/dashboards", "Dashboards", "Fleet overview", 4),
+        ("/chats", "Chats", "How many turbines are there?", 2),
+        ("/reports", "Reports", "Board deck", 2),
     ],
 )
 def test_clearing_a_no_match_search_on_a_fixed_kind_page_keeps_its_kind(
-    page, ledger, path, title, sample
+    page, ledger, path, title, sample, count
 ):
     _serve(page, _store(), 1440, path)
     expect(_header(page).locator("h1")).to_have_text(title)
-    expect(_cards(page)).to_have_count(2)
+    expect(_cards(page)).to_have_count(count)
 
     search = page.locator(".flowdash-browse-search input")
     search.fill("zzz-no-match")
@@ -292,7 +355,7 @@ def test_clearing_a_no_match_search_on_a_fixed_kind_page_keeps_its_kind(
     expect(_cards(page)).to_have_count(0)
 
     clear.click()
-    expect(_cards(page)).to_have_count(2)
+    expect(_cards(page)).to_have_count(count)
     expect(_cards(page).filter(has_text=sample)).to_have_count(1)
 
     # Revisit through the rail so the cached Launcher runs refresh().
@@ -301,6 +364,6 @@ def test_clearing_a_no_match_search_on_a_fixed_kind_page_keeps_its_kind(
     expect(page.locator(".flowdash-home-composer")).to_be_visible()
     nav.get_by_role("button", name=title, exact=True).click()
     expect(_header(page).locator("h1")).to_have_text(title)
-    expect(_header(page).locator(".flowdash-browse-count")).to_have_text("2")
-    expect(_cards(page)).to_have_count(2)
+    expect(_header(page).locator(".flowdash-browse-count")).to_have_text(str(count))
+    expect(_cards(page)).to_have_count(count)
     expect(page.locator(".flowdash-browse-kind")).to_have_count(0)

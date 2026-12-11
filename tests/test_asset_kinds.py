@@ -35,6 +35,7 @@ from panel_flowdash.ui.chat_dashboards import (
     _target_groups,
 )
 from panel_flowdash.ui.chats import CHATS_SECTION_ID
+from panel_flowdash.ui.dashboards import DASHBOARDS_SECTION_ID
 from panel_flowdash.ui.gallery import ComponentGallery
 from panel_flowdash.ui.home import HomePage
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
@@ -115,9 +116,10 @@ class TestSetting:
         assert app._editor.asset_kinds == [DASHBOARD_KIND, CHAT_KIND]
         assert app._editor._dashboard_bar.on_standalone_report is None
 
-        # Turning dashboards off also refreshes the legacy drawer and header menu bar at once.
+        # Turning dashboards off also hides the Dashboards rail destination and refreshes the drawer and menu bar.
         form._widgets["dashboards"].value = False
         assert page.save("general")
+        assert DASHBOARDS_SECTION_ID not in {s.id for s in app.sections}
         assert app._menu_list.items[-1]["items"] == []
         assert [i["label"] for i in app._build_menu_bar_items()] == ["Navigate"]
 
@@ -138,9 +140,15 @@ class TestSetting:
 class TestNavigation:
     async def test_the_rail_leaves_out_a_kind_turned_off(self, make_app):
         app = await make_app(home="explore")
-        assert {CHATS_SECTION_ID, REPORTS_SECTION_ID} <= {s.id for s in app.sections}
+        assert [s.id for s in app.sections] == [
+            DASHBOARDS_SECTION_ID,
+            CHATS_SECTION_ID,
+            REPORTS_SECTION_ID,
+        ]
         app = await make_app("  chats: false\n  reports: false\n", home="explore")
-        assert [s.id for s in app.sections] == []
+        assert [s.id for s in app.sections] == [DASHBOARDS_SECTION_ID]
+        app = await make_app("  dashboards: false\n", home="explore")
+        assert [s.id for s in app.sections] == [CHATS_SECTION_ID, REPORTS_SECTION_ID]
 
     async def test_without_dashboards_the_drawer_lists_no_dashboards(self, make_app):
         app = await make_app("  dashboards: false\n")
@@ -151,10 +159,12 @@ class TestNavigation:
         app = await make_app("  dashboards: false\n")
         app.store.create_asset(app._user_id, "Fleet")
         assert app._command_palette._dashboard_items() == []
+        assert "action:dashboards" not in [i["id"] for i in app._command_palette.items()]
         assert [i["label"] for i in app._build_menu_bar_items()] == ["Navigate"]
 
         app_on = await make_app("")
         assert [i["title"] for i in app_on._command_palette._dashboard_items()] == ["Fleet"]
+        assert "action:dashboards" in [i["id"] for i in app_on._command_palette.items()]
         assert [i["label"] for i in app_on._build_menu_bar_items()] == ["Navigate", "Dashboards"]
 
     async def test_its_pages_and_assets_go_home_with_a_notice(self, make_app, monkeypatch):
@@ -173,6 +183,15 @@ class TestNavigation:
         await app._show_route()
         assert pn.state.location.pathname == "/"
         assert notices == [("info", "Reports are turned off in this app.")]
+
+        dash_off = await make_app("  dashboards: false\n", home="explore")
+        assert dash_off._turned_off_at("/dashboards") == DASHBOARD_KIND
+        dash_notices = []
+        monkeypatch.setattr(dash_off, "_notify", lambda *args, **kwargs: dash_notices.append(args))
+        pn.state.location.pathname = "/dashboards"
+        await dash_off._show_route()
+        assert pn.state.location.pathname == "/"
+        assert dash_notices == [("info", "Dashboards are turned off in this app.")]
 
     async def test_unauthorized_disabled_asset_does_not_reveal_kind(self, make_app, monkeypatch):
         owner_app = await make_app("  reports: false\n", home="explore")

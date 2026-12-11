@@ -506,7 +506,9 @@ class TestAppShell:
 
     async def test_rail_items(self, app):
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert list(items) == ["home", "reports", "components", "pages", "help"]
+        assert list(items) == ["home", "dashboards", "reports", "components", "pages", "help"]
+        assert items["dashboards"]["label"] == "Dashboards"
+        assert items["dashboards"]["path"] == "/dashboards"
         assert items["components"]["path"] == COMPONENTS_ROUTE
         assert [i["label"] for i in items["pages"]["items"]] == ["Overview"]
         assert items["help"]["href"] == DOCS_URL
@@ -515,7 +517,7 @@ class TestAppShell:
         _open(app)
         app.home_dashboard = "Plant"
         items = {item["key"]: item for item in app._shell.rail_items()}
-        assert "dashboards" not in items
+        assert items["dashboards"]["path"] == "/dashboards"
         assert items["home"]["path"] == "/"
 
     async def test_refresh_keeps_the_rail_items(self, app):
@@ -597,6 +599,7 @@ class TestAppShell:
             "catalog",
             "pages",
             "Assets",
+            "dashboards",
             "reports",
             "Data",
             "components",
@@ -617,7 +620,12 @@ class TestAppShell:
 
     @pytest.mark.parametrize(
         ("path", "active"),
-        [("/", "home"), (COMPONENTS_ROUTE, "components"), ("/Analytics/page", "pages")],
+        [
+            ("/", "home"),
+            ("/dashboards", "dashboards"),
+            (COMPONENTS_ROUTE, "components"),
+            ("/Analytics/page", "pages"),
+        ],
     )
     async def test_active_rail_item(self, app, path, active):
         app._shell.sync(path)
@@ -639,7 +647,7 @@ class TestAppShell:
         app.store.list_accessible = lambda *_args, **_kwargs: [depot, model]
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
         shell = app._shell
-        assert shell._active() == "home"
+        assert shell._active() == "dashboards"
         assert shell.crumbs() == [Crumb("Plant")]
         (current,) = shell.breadcrumb.segments
         # A dashboard sits directly under Home and lists its siblings, newest first.
@@ -664,7 +672,7 @@ class TestAppShell:
         assert shell.crumbs() == [Crumb("Chats", "/chats"), Crumb("Turbine growth")]
         model = _open(app, "Plant")
         shell.sync(f"{ASSET_ROUTE_PREFIX}{model.asset_id}")
-        assert shell._active() == "home"
+        assert shell._active() == "dashboards"
         assert shell.crumbs() == [Crumb("Plant")]
 
     async def test_all_dashboards_opens_the_launcher_route_with_a_home_dashboard(self, app):
@@ -688,6 +696,8 @@ class TestAppShell:
         [
             # Home is the root, so it has no trail.
             ("/", []),
+            ("/dashboards", [Crumb("Dashboards")]),
+            ("/dashboards/missing", [Crumb("Dashboards", "/dashboards"), Crumb("Page not found")]),
             (COMPONENTS_ROUTE, [Crumb("Components")]),
             ("/Analytics/page", [Crumb("Pages"), Crumb("Overview")]),
             ("/nowhere", [Crumb("Page not found")]),
@@ -925,12 +935,19 @@ class TestAppModes:
 
 
 class TestSidebarSections:
-    async def test_default_sections_has_reports_without_browse(self, app):
-        assert [section.id for section in app.sections] == ["reports"]
-        reports = app.sections[0]
-        assert reports.label == "Reports"
-        assert reports.icon == "description"
-        assert reports.route == "reports"
+    async def test_default_sections_has_dashboards_and_reports(self, app):
+        assert [section.id for section in app.sections] == ["dashboards", "reports"]
+        dashboards, reports = app.sections
+        assert (dashboards.label, dashboards.icon, dashboards.route) == (
+            "Dashboards",
+            "space_dashboard",
+            "dashboards",
+        )
+        assert (reports.label, reports.icon, reports.route) == (
+            "Reports",
+            "description",
+            "reports",
+        )
 
     async def test_registering_second_section_orders_and_lists_items_per_user(self, tmp_path):
         _create_project(tmp_path)
@@ -970,9 +987,9 @@ class TestSidebarSections:
             assert seen_contexts and seen_contexts[-1].app is app
             assert seen_contexts[-1].user == app._identity
             assert seen_contexts[-1].section == reports
-            assert [s.id for s in app.sections] == ["reports", "data"]
+            assert [s.id for s in app.sections] == ["dashboards", "reports", "data"]
             keys = [item["key"] for item in app._shell.rail_items()]
-            assert keys == ["home", "reports", "data", "components", "pages", "help"]
+            assert keys == ["home", "dashboards", "reports", "data", "components", "pages", "help"]
 
             pinned = SidebarSection(
                 id="pinned",
@@ -982,10 +999,11 @@ class TestSidebarSections:
                 path="/pinned",
             )
             app.add_section(pinned)
-            assert [s.id for s in app.sections] == ["pinned", "reports", "data"]
-            assert [item["key"] for item in app._shell.rail_items()][:4] == [
+            assert [s.id for s in app.sections] == ["pinned", "dashboards", "reports", "data"]
+            assert [item["key"] for item in app._shell.rail_items()][:5] == [
                 "home",
                 "pinned",
+                "dashboards",
                 "reports",
                 "data",
             ]
@@ -1018,17 +1036,18 @@ class TestSidebarSections:
             pn.state._location = previous
             sys.path.remove(str(tmp_path))
 
-    async def test_assigning_sections_normalizes_dedupes_and_keeps_reports(self, app):
+    async def test_assigning_sections_normalizes_dedupes_and_keeps_builtins(self, app):
         first = SidebarSection(id="reports", label="Old Reports", icon="assessment", order=20)
         second = SidebarSection(id="reports", label="Reports", icon="assessment", order=10)
         data = SidebarSection(id="data", label="Data", icon="storage", order=30, path="/data")
 
         app.sections = [data, first, second]
 
-        assert [s.id for s in app.sections] == ["reports", "data"]
-        assert app.sections[0].label == "Reports"
-        assert [i["key"] for i in app._shell.rail_items()][:3] == [
+        assert [s.id for s in app.sections] == ["dashboards", "reports", "data"]
+        assert app.sections[1].label == "Reports"
+        assert [i["key"] for i in app._shell.rail_items()][:4] == [
             "home",
+            "dashboards",
             "reports",
             "data",
         ]
