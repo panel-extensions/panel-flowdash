@@ -503,6 +503,29 @@ sign-in. Basic auth with a JSON file of users and passwords does count. The
 link works from wherever it is opened, so it is also safe behind a proxy;
 treat it like a password until it has been used.
 
+### Turning kinds of asset off
+
+Under Admin, General, **Assets** has a switch for each kind of asset:
+chats, dashboards and reports, all on by default. At least one stays on.
+Turning a kind off hides it everywhere for pages opened afterwards, and at
+once for the admin who saved it: its rail destination, its chip on Browse,
+its entry in New menus and the breadcrumb's menus, and the assistant's ways
+of making one, such as the chat's Dashboard or Report choice, **New
+report** under an answer's Add to, **Make a standalone report** and the
+template tools. Without chats Home has nothing to ask with, so it shows
+Browse without the Ask | Browse switch. A link to the kind's page, such as
+`/reports`, or to one of its assets goes to Home, which says the kind is
+turned off.
+
+The assets themselves are kept: turning the kind on again lists them as
+before. The switches are stored in the project file, so they can also be
+set there:
+
+```yaml
+general:
+  reports: false
+```
+
 ---
 
 ## Serving a package
