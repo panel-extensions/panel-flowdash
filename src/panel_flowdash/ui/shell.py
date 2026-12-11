@@ -15,7 +15,7 @@ from panel.io.proxy import normalize_root_path
 
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
-from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.sidebar import (
     BreadcrumbSegment,
     SidebarAction,
@@ -918,7 +918,11 @@ class AppShell:
             title, icon, assets = "Reports", REPORT_ICON, accessible_reports(app)
         else:
             title, icon = "Dashboards", "dashboard"
-            assets = app.store.list_accessible(app._identity, default_allow=app._default_allow())
+            assets = (
+                app.store.list_accessible(app._identity, default_allow=app._default_allow())
+                if app._kind_on(DASHBOARD_KIND)
+                else []
+            )
         editing = loaded and app._editor.editable
         # Timestamps, as a custom store may return naive times.
         ordered = sorted(

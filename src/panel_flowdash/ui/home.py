@@ -30,6 +30,7 @@ from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
 from panel_flowdash.admin.sections import AI_SECTION
+from panel_flowdash.asset_store import CHAT_KIND
 from panel_flowdash.home import (
     DataAction,
     DataChip,
@@ -871,7 +872,8 @@ class HomePage(Viewer):
     choice is the URL's ``view`` parameter, so it survives a reload and a
     link to ``/?view=browse`` opens on Browse. Without a model there is
     nothing to ask: Home shows Browse without the switch, and an admin also
-    gets a card pointing at the AI section of Admin.
+    gets a card pointing at the AI section of Admin. Asking starts a chat,
+    so with chats turned off in Admin Home shows Browse alone.
     """
 
     choice = param.Selector(
@@ -882,7 +884,7 @@ class HomePage(Viewer):
         params.setdefault("choice", home_view(_location_search()))
         super().__init__(**params)
         self._app = app
-        self._asking = app._can_ask()
+        self._asking = _asks(app)
         self.ask: AskLanding | None = None
         self.setup: pmui.Paper | None = None
         self.switch = pmui.RadioButtonGroup(
@@ -930,7 +932,7 @@ class HomePage(Viewer):
             self._body.objects = [self.ask]
             return
         objects: list = []
-        if not self._asking and self._app.is_admin:
+        if not self._asking and self._app.is_admin and self._app._kind_on(CHAT_KIND):
             if self.setup is None:
                 self.setup = setup_model_card(self._app)
             objects.append(self.setup)
@@ -944,7 +946,7 @@ class HomePage(Viewer):
 
     def refresh(self):
         """Bring the page up to date with the URL's view, the store and whether there is a model."""
-        asking = self._app._can_ask()
+        asking = _asks(self._app)
         choice = home_view(_location_search())
         if asking != self._asking:
             self._asking = asking
@@ -956,6 +958,11 @@ class HomePage(Viewer):
             self.choice = choice
         else:
             self._show()
+
+
+def _asks(app: FlowDashApp) -> bool:
+    """Whether Home offers Ask: there is a model, and chats, which asking starts, are on."""
+    return app._can_ask() and app._kind_on(CHAT_KIND)
 
 
 def _location_search() -> str:

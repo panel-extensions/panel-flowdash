@@ -404,7 +404,7 @@ class ComponentGallery(Viewer):
             for d in app.store.list_accessible(
                 app._identity, default_allow=app._default_allow(), kind=None
             )
-            if d.kind in (DASHBOARD_KIND, REPORT_KIND)
+            if d.kind in (DASHBOARD_KIND, REPORT_KIND) and app._kind_on(d.kind)
         ]
         self._editable = [d for d in dashboards if app._can_edit_dashboard(d)]
         usage = usage_index(dashboards, usable)
@@ -449,14 +449,17 @@ class ComponentGallery(Viewer):
         """Return the Add to menu: editable dashboards, then reports, then New, with dividers."""
         dashboards = [d for d in self._editable if d.kind != REPORT_KIND]
         reports = [d for d in self._editable if d.kind == REPORT_KIND]
-        return [
+        items = [
             *({"label": d.title, "icon": "dashboard", "asset_id": d.asset_id} for d in dashboards),
             *([None] if dashboards else []),
             *({"label": d.title, "icon": "article", "asset_id": d.asset_id} for d in reports),
             *([None] if reports else []),
-            dict(_NEW_DASHBOARD),
-            dict(_NEW_REPORT),
+            *([dict(_NEW_DASHBOARD)] if self._app._kind_on(DASHBOARD_KIND) else []),
+            *([dict(_NEW_REPORT)] if self._app._kind_on(REPORT_KIND) else []),
         ]
+        while items and items[-1] is None:
+            items.pop()
+        return items
 
     # ------------------------------------------------------------------
     # Actions
@@ -514,7 +517,7 @@ class ComponentGallery(Viewer):
         """
         app = self._app
         entry = self._entries.get(component_id)
-        if entry is None:
+        if entry is None or (asset_id is None and not app._kind_on(kind)):
             return None
         if asset_id is None and kind == REPORT_KIND:
             try:
