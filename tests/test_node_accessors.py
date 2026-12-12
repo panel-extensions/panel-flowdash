@@ -84,6 +84,15 @@ def _is_graph_edges(node: ast.Attribute) -> bool:
     return receiver in _GRAPH_EDGE_NAMES or receiver.endswith(_GRAPH_EDGE_SUFFIXES)
 
 
+def _is_replace_call(node: ast.Call) -> bool:
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id == "replace"
+    if isinstance(func, ast.Attribute):
+        return func.attr == "replace"
+    return False
+
+
 def _scan_source(text: str, rel_path: str) -> tuple[list[tuple[int, str]], set[str]]:
     """Return ``(violations, matched_allowlist_exprs)`` for *text* at *rel_path*."""
     tree = ast.parse(text, filename=rel_path)
@@ -96,17 +105,27 @@ def _scan_source(text: str, rel_path: str) -> tuple[list[tuple[int, str]], set[s
     violations: list[tuple[int, str]] = []
     matched: set[str] = set()
     for node in ast.walk(tree):
-        if not isinstance(node, ast.Attribute) or node.attr not in ("items", "edges"):
-            continue
-        if node.attr == "items" and id(node) in call_funcs:
-            continue
-        if _is_graph_edges(node):
-            continue
-        expr = ast.unparse(node)
-        if expr in allowed:
-            matched.add(expr)
-        else:
-            violations.append((node.lineno, expr))
+        if isinstance(node, ast.Attribute) and node.attr in ("items", "edges"):
+            if node.attr == "items" and id(node) in call_funcs:
+                continue
+            if _is_graph_edges(node):
+                continue
+            expr = ast.unparse(node)
+            if expr in allowed:
+                matched.add(expr)
+            else:
+                violations.append((node.lineno, expr))
+        elif isinstance(node, ast.Call) and _is_replace_call(node):
+            target = ast.unparse(node.args[0]) if node.args else "..."
+            func_expr = ast.unparse(node.func)
+            for kw in node.keywords:
+                if kw.arg not in ("items", "edges"):
+                    continue
+                expr = f"{func_expr}({target}, {kw.arg}=...)"
+                if expr in allowed:
+                    matched.add(expr)
+                else:
+                    violations.append((node.lineno, expr))
     violations.sort()
     return violations, matched
 
@@ -246,11 +265,15 @@ class TestAssetModelAccessors:
     def test_add_and_remove_edge(self):
         model = _sample_model()
         edge = AssetEdge("src", "data", "note", "text")
+        other = AssetEdge("src", "meta", "note", "subtitle")
         assert model.add_edge(edge) is edge
-        assert edge in model.edges_into("note")
+        assert model.add_edge(other) is other
+        assert model.edges_into("note") == [edge, other]
         assert model.remove_edge("src", "data", "note", "text") is True
-        assert model.edges_into("note") == []
+        assert model.edges_into("note") == [other]
         assert model.remove_edge("src", "data", "note", "text") is False
+        assert model.remove_edge("src", "meta", "note", "subtitle") is True
+        assert model.edges_into("note") == []
 
     def test_items_and_edges_attributes_remain_for_serialization(self):
         model = _sample_model()
@@ -305,6 +328,23 @@ class TestNoDirectModelAccessGuard:
             ("def f(editor): return editor._dataflow_graph.edges\n", []),
             ("def f(editor): return editor.graph.edges\n", []),
             ("def f(editor): return editor._flow.edges\n", []),
+            (
+                "def f(model): return dataclasses.replace(model, items=[])\n",
+                [(1, "dataclasses.replace(model, items=...)")],
+            ),
+            (
+                "def f(model): return dataclasses.replace(model, items=[], edges=[])\n",
+                [
+                    (1, "dataclasses.replace(model, edges=...)"),
+                    (1, "dataclasses.replace(model, items=...)"),
+                ],
+            ),
+            (
+                "def f(model): return replace(model, edges=[])\n",
+                [(1, "replace(model, edges=...)")],
+            ),
+            ("def f(model): return dataclasses.replace(model, title='New')\n", []),
+            ("def f(admin): return admin._replace(path=None, items=None)\n", []),
         ],
     )
     def test_guard_scanner_flags_direct_access_and_allows_dict_and_graph(self, snippet, expected):

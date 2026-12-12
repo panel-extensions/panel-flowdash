@@ -4814,10 +4814,12 @@ class FlowDashApp(Viewer):
         except Exception:
             logger.exception("Failed to load dashboard %s for the delete dialog", asset_id)
             model = None
-        if model is None or not (model.nodes() or model.all_edges()):
+        nodes = model.nodes() if model is not None else []
+        edges = model.all_edges() if model is not None else []
+        if not (nodes or edges):
             subject = "It is"
         else:
-            n_items, n_edges = len(model.nodes()), len(model.all_edges())
+            n_items, n_edges = len(nodes), len(edges)
             subject = (
                 f"Its {n_items} component{'s' * (n_items != 1)} and "
                 f"{n_edges} connection{'s' * (n_edges != 1)} are"
