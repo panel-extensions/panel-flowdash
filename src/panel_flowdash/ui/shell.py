@@ -830,35 +830,13 @@ class AppShell:
             loaded = current is not None and current.asset_id == asset_id
             if not loaded and asset_id and self._app._refused_asset == asset_id:
                 return [Segment("No access")]
-            if self._on_chat():
-                return [
-                    self._kind_segment(CHATS_SECTION_ID, "Chats", f"/{CHATS_ROUTE}", "forum"),
-                    self._asset_segment(),
-                ]
-            if self._on_report():
-                return [
-                    self._kind_segment(
-                        REPORTS_SECTION_ID, "Reports", f"/{REPORTS_ROUTE}", REPORT_ICON
-                    ),
-                    self._asset_segment(),
-                ]
-            return [
-                self._kind_segment(
-                    DASHBOARDS_SECTION_ID, "Dashboards", f"/{DASHBOARDS_ROUTE}", DASHBOARD_ICON
-                ),
-                self._asset_segment(),
-            ]
+            kind = current.kind if loaded else None
+            return [self._asset_kind_segment(kind), self._asset_segment()]
         if path == "/":
             if self._app._current_dashboard is not None:
-                return [
-                    self._kind_segment(
-                        DASHBOARDS_SECTION_ID,
-                        "Dashboards",
-                        f"/{DASHBOARDS_ROUTE}",
-                        DASHBOARD_ICON,
-                    ),
-                    self._asset_segment(),
-                ]
+                current = self._app._editor.shown_asset
+                kind = current.kind if current is not None else None
+                return [self._asset_kind_segment(kind), self._asset_segment()]
             if self._app.home_dashboard and home_view(self._search) == HOME_BROWSE:
                 return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
             return []
@@ -941,6 +919,17 @@ class AppShell:
                 )
             )
         return items or None
+
+    def _asset_kind_segment(self, kind: str | None) -> Segment:
+        if kind == CHAT_KIND:
+            return self._kind_segment(CHATS_SECTION_ID, "Chats", f"/{CHATS_ROUTE}", "forum")
+        if kind == REPORT_KIND:
+            return self._kind_segment(
+                REPORTS_SECTION_ID, "Reports", f"/{REPORTS_ROUTE}", REPORT_ICON
+            )
+        return self._kind_segment(
+            DASHBOARDS_SECTION_ID, "Dashboards", f"/{DASHBOARDS_ROUTE}", DASHBOARD_ICON
+        )
 
     def _kind_segment(
         self,
@@ -1065,7 +1054,11 @@ class AppShell:
             self._top_level_items("admin"),
         )
         if section is None:
-            return [admin._replace(path=None)]
+            items = [
+                {**item, "path": None, "href": None} if item.get("current") else item
+                for item in (admin.items or ())
+            ]
+            return [admin._replace(path=None, items=items or None)]
         items = [
             self._menu_item(
                 label,

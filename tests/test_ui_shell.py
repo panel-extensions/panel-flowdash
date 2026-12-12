@@ -1925,6 +1925,70 @@ class TestBreadcrumbTrail:
         assert pages_item["path"] == "/Analytics/page"
         assert pages_item["href"].endswith("/Analytics/page")
 
+    async def test_top_level_menu_handles_menu_only_and_external_only_sections(self, app):
+        app.add_section(
+            SidebarSection(
+                id="guides",
+                label="Guides",
+                icon="menu_book",
+                order=50,
+                items=lambda _ctx: [
+                    SidebarItem(title="External docs", url="https://example.com/docs"),
+                    SidebarItem(title="Getting started", url="/Analytics/page"),
+                ],
+            )
+        )
+        app.add_section(
+            SidebarSection(
+                id="links",
+                label="Links",
+                icon="open_in_new",
+                order=55,
+                items=lambda _ctx: [
+                    SidebarItem(title="Status", url="https://status.example.com"),
+                ],
+            )
+        )
+        app.add_section(
+            SidebarSection(
+                id="empty_menu",
+                label="Empty",
+                icon="folder",
+                order=56,
+                items=lambda _ctx: [],
+            )
+        )
+        app._shell.sync("/dashboards")
+        (head,) = app._shell.breadcrumb.segments
+        by_label = {item["label"]: item for item in head["menu"]["items"]}
+        assert "Guides" in by_label
+        assert by_label["Guides"]["path"] == "/Analytics/page"
+        assert by_label["Guides"]["href"].endswith("/Analytics/page")
+        assert "Links" not in by_label
+        assert "Empty" not in by_label
+
+    async def test_home_route_matches_shown_asset_kind(self, app):
+        report = app.store.create_asset("local", "Board deck", kind="report")
+        app._load_dashboard_sync(report.asset_id)
+        app._shell.sync("/")
+        assert app._shell.crumbs() == [Crumb("Reports", "/reports"), Crumb("Board deck")]
+
+    async def test_admin_without_active_section_clears_current_row_path(self, app):
+        app._is_admin = True
+        app._admin_page = None
+        app._shell.sync("/admin")
+        (admin,) = app._shell.segments()
+        assert admin.path is None
+        current_rows = [item for item in admin.items if item["current"]]
+        assert len(current_rows) == 1
+        assert current_rows[0]["path"] is None
+        assert current_rows[0]["href"] is None
+        (active_idx,) = app._shell.breadcrumb.active
+        admin_node = app._shell.breadcrumb.items[active_idx]
+        assert admin_node["label"] == "Admin"
+        assert admin_node["path"] is None
+        assert "href" not in admin_node
+
     def test_deprecated_root_param_still_prepends_when_set(self):
         from panel_flowdash.ui.breadcrumb import Breadcrumb
 
