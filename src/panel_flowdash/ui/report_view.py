@@ -109,8 +109,8 @@ BLOCK_HEIGHT = 320
 SIZED_CLASS = "fd-report-sized"
 
 DERIVED_NOTICE = "Built from this dashboard's groups and tile layout."
-CUSTOMIZE_HINT = "Customize it to reorder, write prose or ask questions."
-EDIT_HINT = "Edit the dashboard to customize it."
+CUSTOMIZE_HINT = "Drag, insert, or edit any block to customize it."
+EDIT_HINT = "Click Edit report to customize it."
 PENDING_NOTE = "Not answered yet. Running it asks the assistant to build the answer here."
 RUN_UNAVAILABLE = "Only editors can run a question, in an app with an assistant."
 EMPTY_TEXT = "This dashboard has nothing to show in a report yet."
@@ -382,6 +382,19 @@ def _icon(name: str, color: str) -> pn.pane.HTML:
         margin=(2, 0, 0, 0),
         stylesheets=[_ICON_CSS],
     )
+
+
+@dataclass
+class _InlineAsk:
+    """State of an inline Ask AI prompt running or failed at a slot in the report."""
+
+    index: int
+    prompt: str
+    model_id: str | None = None
+    status: str = "running"
+    step: str = "Asking AI…"
+    error: str = ""
+    cancel: t.Callable[[], None] | None = None
 
 
 @dataclass(eq=False)
@@ -661,15 +674,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-title-input"],
         )
         self._title_input.param.watch(self._on_title, "value")
-        self._customize = pmui.Button(
-            label="Customize",
-            variant="text",
-            size="small",
-            margin=0,
-            align="center",
-            css_classes=["fd-report-customize"],
-        )
-        self._customize.on_click(lambda _event: self._customize_report())
+        self._syncing_title = False
         self._notice_text = pmui.Typography(
             "",
             variant="body2",
@@ -681,7 +686,6 @@ class ReportView(Viewer):
             pn.FlexBox(
                 _notice_icon("info", "info"),
                 self._notice_text,
-                self._customize,
                 flex_wrap="nowrap",
                 align_items="center",
                 gap="12px",
@@ -719,14 +723,128 @@ class ReportView(Viewer):
         )
         self._slots: list[tuple[pn.FlexBox, pmui.IconButton]] = []
         self._insert_index: int | None = None
+        self._ask_state: _InlineAsk | None = None
+        self._ask_dashboard_id: str | None = None
+        self._ask_picker_key: tuple | None = None
+        self._ask_progress_text = text_typography(
+            "Asking AI…",
+            variant="body2",
+            margin=0,
+            sx={"color": "inherit"},
+            styles={"flex": "1 1 auto", "min-width": "0"},
+        )
+        self._ask_cancel_btn = pmui.Button(
+            label="Cancel",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-cancel"],
+        )
+        self._ask_cancel_btn.on_click(lambda _event: self._cancel_ask())
+        self._ask_progress_card = pmui.Paper(
+            pn.FlexBox(
+                pmui.CircularProgress(size=18, margin=0),
+                self._ask_progress_text,
+                self._ask_cancel_btn,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="12px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            elevation=0,
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={**notice_sx("info"), "p": px(4)},
+            css_classes=["fd-report-ask-progress"],
+        )
+        self._ask_error_text = text_typography(
+            "",
+            variant="body2",
+            margin=0,
+            sx={"color": "inherit"},
+            styles={"flex": "1 1 auto", "min-width": "0"},
+        )
+        self._ask_retry_input = pmui.TextInput(
+            placeholder="Describe what to add to the report…",
+            size="small",
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={"& .MuiInputBase-root": {"backgroundColor": "background.paper"}},
+            css_classes=["fd-report-ask-retry-input"],
+        )
+        self._ask_retry_input.param.watch(lambda _event: self._retry_ask(), "enter_pressed")
+        self._ask_retry_btn = pmui.Button(
+            label="Retry",
+            icon="refresh",
+            variant="contained",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-retry"],
+        )
+        self._ask_retry_btn.on_click(lambda _event: self._retry_ask())
+        self._ask_dismiss_btn = pmui.Button(
+            label="Dismiss",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-report-ask-dismiss"],
+        )
+        self._ask_dismiss_btn.on_click(lambda _event: self._dismiss_ask())
+        self._ask_error_card = pmui.Paper(
+            pn.FlexBox(
+                _notice_icon("error_outline", "error"),
+                self._ask_error_text,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="8px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            self._ask_retry_input,
+            pn.FlexBox(
+                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+                self._ask_dismiss_btn,
+                self._ask_retry_btn,
+                flex_wrap="nowrap",
+                align_items="center",
+                gap="8px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
+            elevation=0,
+            margin=0,
+            sizing_mode="stretch_width",
+            sx={**notice_sx("error"), "p": px(4), "gap": "8px"},
+            css_classes=["fd-report-ask-error"],
+        )
         self._drag = BlockDrag(on_move=self._move)
         self._resize = BlockResize(on_resize=self._resize_block, sized_class=SIZED_CLASS)
         self._open_text: int | None = None
         self._authoring = False
         self._export = editor._report_export
+        self._edit_button = pmui.Button(
+            label="Edit report",
+            icon="edit",
+            variant="outlined",
+            size="small",
+            margin=0,
+            sx={
+                "textTransform": "none",
+                "whiteSpace": "nowrap",
+                "&.MuiButton-sizeSmall": {"py": 0.5},
+            },
+            css_classes=["fd-report-edit"],
+            visible=False,
+        )
+        self._edit_button.on_click(lambda _event: self._enter_edit())
         self._header = pn.Column(
             pn.FlexBox(
                 self._meta,
+                self._edit_button,
                 self._export.button,
                 flex_wrap="nowrap",
                 align_items="center",
@@ -783,6 +901,7 @@ class ReportView(Viewer):
                 self._body,
                 self._drag,
                 self._resize,
+                self._insert_bar.ask_keys,
                 self._selection,
                 margin=0,
                 scroll="y-auto",
@@ -799,6 +918,11 @@ class ReportView(Viewer):
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
+        editor.param.watch(
+            self._sync_ask_controls,
+            ["ask_report", "ask_report_models", "read_only"],
+        )
+        self._sync_ask_controls()
         editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
@@ -954,6 +1078,7 @@ class ReportView(Viewer):
         self._title.object = escape_markdown(report.get("title") or model.title or "")
         self._title.visible = True
         self._title_input.visible = False
+        self._edit_button.visible = False
         self._notice.visible = False
         self._meta.object = ""
         self._clear_editing()
@@ -1051,16 +1176,23 @@ class ReportView(Viewer):
         self._sync_controls()
 
         editing = self._editing()
-        authoring = self._authoring = editing and not resolved.derived
+        dashboard_id = getattr(editor.dashboard, "asset_id", None)
+        if self._ask_state is not None and self._ask_dashboard_id != dashboard_id:
+            self._cancel_ask(relayout=False)
+        authoring = self._authoring = editing
+        self._edit_button.visible = not editing and not editor.read_only
         self._title.object = escape_markdown(resolved.title)
         self._title.visible = not authoring
         self._title_input.visible = authoring
         if authoring and self._title_input.value != resolved.title:
-            self._title_input.value = resolved.title
+            self._syncing_title = True
+            try:
+                self._title_input.value = resolved.title
+            finally:
+                self._syncing_title = False
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
-        self._customize.visible = editing
 
         if authoring:
             if self._blocks.objects:
@@ -1070,9 +1202,25 @@ class ReportView(Viewer):
         else:
             self._clear_editing()
             objects: list[Viewable] = []
-            for block in resolved.blocks:
+            total = len(resolved.blocks)
+            for idx, block in enumerate(resolved.blocks):
                 try:
-                    objects += self._block(block)
+                    rendered = self._block(block)
+                    objects += rendered
+                    if (
+                        rendered
+                        and editor.provenance
+                        and block_kind(block) != "turn"
+                        and (origin := block.get("origin"))
+                    ):
+                        next_origin = (
+                            resolved.blocks[idx + 1].get("origin") if idx + 1 < total else None
+                        )
+                        if (
+                            next_origin != origin
+                            and (turn := self._agent_turn(origin)) is not None
+                        ):
+                            objects.append(self._block_how_made_row(block, turn))
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
             objects = self._row_kpis(objects, list(self._blocks.objects))
@@ -1764,6 +1912,57 @@ class ReportView(Viewer):
     def _how_made(self, instance_id: str):
         self.editor.show_how_made(instance_id)
 
+    def _agent_turn(self, turn_id: str | None) -> AssetTurn | None:
+        if not self.editor.provenance or not turn_id:
+            return None
+        turn = next((t for t in self.editor.turns if t.id == turn_id), None)
+        return turn if turn is not None and turn.actor == "agent" else None
+
+    def _block_agent_turn(self, block: dict) -> AssetTurn | None:
+        """Return the agent turn that created *block* (or its node), or None."""
+        turn = self._agent_turn(block.get("origin"))
+        if turn is not None:
+            return turn
+        if block_kind(block) == "node" and self.editor.made_by_agent(block["node"]):
+            return self.editor.origin_turn(block["node"])
+        return None
+
+    def _show_block_how_made(self, block: dict):
+        if block_kind(block) == "node" and self.editor.made_by_agent(block["node"]):
+            self.editor.show_how_made(block["node"])
+            return
+        turn = self._block_agent_turn(block)
+        if turn is not None:
+            self.editor.show_turn_how_made(turn.id, title=self._block_label(block))
+
+    def _block_how_made_row(self, block: dict, turn: AssetTurn) -> Viewable:
+        button = pmui.Button(
+            label="How was this made?",
+            icon="auto_awesome",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
+            css_classes=["fd-report-how-made"],
+        )
+        button.on_click(lambda _event, block=dict(block): self._show_block_how_made(block))
+        return pn.FlexBox(
+            button,
+            align_items="center",
+            margin=0,
+            css_classes=["fd-report-block-provenance"],
+        )
+
+    def _enter_edit(self):
+        editor = self.editor
+        if editor.read_only or editor.editable:
+            return
+        bar = getattr(editor, "_dashboard_bar", None)
+        if bar is not None:
+            bar._edit()
+        else:
+            editor.editable = True
+
     def _pending_turn(self, turn: AssetTurn) -> Viewable:
         question = turn.question or "A planned question"
         anchor = self._next_anchor(question, "Not run")
@@ -1844,25 +2043,24 @@ class ReportView(Viewer):
             return False
         return True
 
-    def _customize_report(self):
-        if self._editing():
-            self.editor.customize_report()
+    def _current_report(self) -> dict[str, t.Any]:
+        """Return the dashboard's report, or its derived blocks ready for an implicit first edit."""
+        return self.editor.report or {"blocks": report_blocks(self.editor).blocks}
 
     def _on_title(self, event):
-        if not self._title_input.visible or not self._editing():
+        if self._syncing_title or not self._title_input.visible or not self._editing():
             return
-        report = self.editor.report
-        if report is None:
-            return
+        report = self._current_report()
         title = (event.new or "").strip()
         current = report.get("title")
         dashboard = self.editor.dashboard
-        own = dashboard.title if dashboard is not None else None
+        own = dashboard.title if dashboard is not None else "Untitled"
         wanted = None if not title or title == own else title
         if wanted != current:
             self._edit(set_title(report, wanted), "Renamed the report", coalesce=True)
 
     def _clear_editing(self):
+        self._cancel_ask(relayout=False)
         self._edit_items = []
         self._drag.enabled = False
         self._resize.enabled = False
@@ -1911,6 +2109,8 @@ class ReportView(Viewer):
         self._resize.enabled = True
         if self._insert_index is not None and self._insert_index > len(blocks):
             self._insert_index = None
+        if self._ask_state is not None and self._ask_state.index > len(blocks):
+            self._ask_state.index = len(blocks)
         if self._insert_index is not None:
             self._sync_insert_choices()
         self._lay_out_blocks(labels)
@@ -1939,8 +2139,13 @@ class ReportView(Viewer):
         if labels is None:
             labels = [item.handle.description.removeprefix("Drag to reorder: ") for item in items]
         objects: list[Viewable] = []
+        ask = self._ask_state
         for index in range(len(items) + 1):
-            if index == self._insert_index:
+            if ask is not None and index == ask.index:
+                objects.append(
+                    self._ask_progress_card if ask.status == "running" else self._ask_error_card
+                )
+            elif index == self._insert_index:
                 objects.append(self._insert_bar.__panel__())
             else:
                 objects.append(self._slot(index, labels[index - 1] if index else None, len(items)))
@@ -2286,6 +2491,27 @@ class ReportView(Viewer):
         if list(item.heading.css_classes) != classes:
             item.heading.css_classes = classes
 
+    @staticmethod
+    def _question_heading(question: str | None) -> str:
+        return " ".join((question or "").split())
+
+    def _block_question_shown(self, index: int, question: str) -> bool:
+        """Whether the block immediately above *index* already shows *question* as a heading."""
+        heading = self._question_heading(question)
+        blocks = self._current_report().get("blocks") or []
+        return (
+            bool(heading)
+            and index > 0
+            and index <= len(blocks)
+            and blocks[index - 1].get("heading") == heading
+        )
+
+    def _turn_is_redacted(self, turn: AssetTurn, block: dict) -> bool:
+        editor = self.editor
+        if block_kind(block) == "node":
+            return editor._turn_redacted(turn, block["node"])
+        return editor.run_redacted(turn.run)
+
     def _menu_items(self, item: _EditItem, index: int, block: dict, count: int) -> list[dict]:
         kind = item.kind
         items: list[dict] = []
@@ -2305,6 +2531,27 @@ class ReportView(Viewer):
                 items.append({"label": "Add caption", "icon": "subtitles", "action": "caption"})
             if block.get("height"):
                 items.append({"label": "Reset height", "icon": "height", "action": "reset_height"})
+        if kind != "turn" and (turn := self._block_agent_turn(block)) is not None:
+            items.append(
+                {"label": "How was this made?", "icon": "manage_search", "action": "how_made"}
+            )
+            if self._question_heading(turn.question) and not self._turn_is_redacted(turn, block):
+                if self._block_question_shown(index, turn.question):
+                    items.append(
+                        {
+                            "label": "Hide the question",
+                            "icon": "help_outline",
+                            "action": "hide_question",
+                        }
+                    )
+                else:
+                    items.append(
+                        {
+                            "label": "Show the question",
+                            "icon": "help_outline",
+                            "action": "show_question",
+                        }
+                    )
         if block.get("page_break"):
             items.append(
                 {"label": "Remove page break", "icon": "insert_page_break", "action": "unbreak"}
@@ -2335,10 +2582,13 @@ class ReportView(Viewer):
 
     def _on_menu(self, item: _EditItem, choice: t.Any):
         action = choice.get("action") if isinstance(choice, dict) else None
-        report = self.editor.report
-        if report is None or not self._editing() or item.index >= len(report["blocks"]):
+        if not self._editing():
+            return
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         index = item.index
+        block = report["blocks"][index]
         if action == "remove":
             self._edit(remove_block(report, index), "Removed a block from the report")
         elif action in ("up", "down"):
@@ -2353,6 +2603,25 @@ class ReportView(Viewer):
         elif action == "uncaption":
             item.caption_open = False
             self._edit(update_block(report, index, caption=None), "Removed a caption")
+        elif action == "how_made":
+            self._show_block_how_made(block)
+        elif action == "show_question":
+            turn = self._block_agent_turn(block)
+            if turn is not None and not self._turn_is_redacted(turn, block):
+                heading = self._question_heading(turn.question)
+                if heading:
+                    self._edit(
+                        insert_block(report, index, {"heading": heading, "level": 2}),
+                        "Showed the question",
+                    )
+        elif action == "hide_question":
+            turn = self._block_agent_turn(block)
+            if (
+                turn is not None
+                and turn.question
+                and self._block_question_shown(index, turn.question)
+            ):
+                self._edit(remove_block(report, index - 1), "Hid the question")
         elif action in ("break", "unbreak"):
             self._edit(
                 update_block(report, index, page_break=True if action == "break" else None),
@@ -2374,9 +2643,9 @@ class ReportView(Viewer):
                 editor.surface = "workspace"
 
     def _move(self, index: int, to: int):
-        report = self.editor.report
-        if report is None or not self._editing():
+        if not self._editing():
             return
+        report = self._current_report()
         blocks = report["blocks"]
         if not (0 <= index < len(blocks) and 0 <= to < len(blocks)):
             return
@@ -2390,9 +2659,9 @@ class ReportView(Viewer):
         A drag or a reset is a version of its own; a run of arrow key presses
         (*key*) is batched into one.
         """
-        report = self.editor.report
-        if report is None or not self._editing():
+        if not self._editing():
             return
+        report = self._current_report()
         blocks = report["blocks"]
         if not 0 <= index < len(blocks) or "node" not in blocks[index]:
             return
@@ -2423,9 +2692,9 @@ class ReportView(Viewer):
     def _on_heading(self, item: _EditItem, event):
         if item.updating or not self._editing():
             return
-        report = self.editor.report
+        report = self._current_report()
         text = (event.new or "").strip()
-        if report is None or item.index >= len(report["blocks"]):
+        if item.index >= len(report["blocks"]):
             return
         if not text:
             # A heading needs words; an empty one goes back to what it said.
@@ -2441,8 +2710,10 @@ class ReportView(Viewer):
             )
 
     def _on_text(self, item: _EditItem, text: str):
-        report = self.editor.report
-        if report is None or item.index >= len(report["blocks"]) or not self._editing():
+        if not self._editing():
+            return
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         if report["blocks"][item.index].get("text") != text:
             self._edit(
@@ -2460,8 +2731,8 @@ class ReportView(Viewer):
     def _on_caption(self, item: _EditItem, event):
         if item.updating or not self._editing():
             return
-        report = self.editor.report
-        if report is None or item.index >= len(report["blocks"]):
+        report = self._current_report()
+        if item.index >= len(report["blocks"]):
             return
         caption = (event.new or "").strip() or None
         if report["blocks"][item.index].get("caption") != caption:
@@ -2498,6 +2769,8 @@ class ReportView(Viewer):
     def _open_insert(self, index: int):
         if not self._editing():
             return
+        if self._ask_state is not None and self._ask_state.status == "error":
+            self._ask_state = None
         self._insert_bar.reset()
         self._sync_insert_choices()
         self._insert_index = index
@@ -2506,13 +2779,56 @@ class ReportView(Viewer):
     def _close_insert(self):
         if self._insert_index is not None:
             self._insert_index = None
+            self._insert_bar.reset()
             self._lay_out_blocks()
+
+    def _sync_ask_controls(self, *_events):
+        editor = self.editor
+        self._insert_bar.ask_enabled = editor.ask_report is not None and not editor.read_only
+        provider = editor.ask_report_models
+        info = provider() if provider is not None else None
+        if not info:
+            if self._ask_picker_key is not None:
+                self._ask_picker_key = None
+                self._insert_bar.set_model_picker(None)
+            return
+        models, model_id, runner, remember, actions = info
+        if len(models) <= 1 or runner is None:
+            if self._ask_picker_key is not None:
+                self._ask_picker_key = None
+                self._insert_bar.set_model_picker(None)
+            return
+        key = (
+            tuple((m.id, getattr(m, "label", None)) for m in models),
+            model_id,
+            id(runner),
+            remember,
+            list(actions),
+        )
+        if key == self._ask_picker_key:
+            return
+        self._ask_picker_key = key
+        from panel_agents.components.model_picker import ModelPicker
+
+        from panel_flowdash.ui.chips import MODEL_PILL_CSS
+
+        picker = ModelPicker(
+            models=models,
+            value=model_id,
+            runner=runner,
+            remember=remember,
+            actions=actions,
+        )
+        view = picker.__panel__()
+        view.margin = 0
+        view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
+        self._insert_bar.set_model_picker(picker)
 
     def _sync_insert_choices(self):
         from panel_flowdash.agent.yaml_format import node_names
 
         editor = self.editor
-        report = editor.report or {"blocks": []}
+        report = self._current_report()
         used_nodes = {b["node"] for b in report["blocks"] if "node" in b}
         used_groups = {b["group"] for b in report["blocks"] if "group" in b}
         for group_id in used_groups:
@@ -2544,9 +2860,9 @@ class ReportView(Viewer):
 
     def _insert(self, block: dict):
         index = self._insert_index
-        report = self.editor.report
-        if index is None or report is None or not self._editing():
+        if index is None or not self._editing():
             return
+        report = self._current_report()
         self._close_insert()
         if "text" in block:
             self._open_text = index
@@ -2559,17 +2875,99 @@ class ReportView(Viewer):
         if not self._edit(insert_block(report, index, block), labels[block_kind(block)]):
             self._open_text = None
 
-    def _ask(self, question: str):
+    def _ask(self, prompt: str, model_id: str | None = None):
         index = self._insert_index
-        if index is None or not self._editing():
+        if index is None or not self._editing() or self.editor.ask_report is None:
             return
-        self._close_insert()
+        self._insert_index = None
+        self._insert_bar.reset()
+        self._start_ask(prompt, index, model_id)
+
+    def _start_ask(self, prompt: str, index: int, model_id: str | None):
+        editor = self.editor
+        if editor.ask_report is None:
+            return
+        if self._ask_state is not None and self._ask_state.status == "running":
+            self._cancel_ask(relayout=False)
+        state = _InlineAsk(index=index, prompt=prompt, model_id=model_id)
+        self._ask_state = state
+        self._ask_dashboard_id = getattr(editor.dashboard, "asset_id", None)
+        self._ask_progress_text.object = escape_markdown(state.step)
+        self._lay_out_blocks()
+
+        def on_progress(text: str):
+            if self._ask_state is not state or state.status != "running":
+                return
+            state.step = text
+            self._ask_progress_text.object = escape_markdown(text)
+
+        def on_done():
+            if self._ask_state is not state:
+                return
+            self._ask_state = None
+            self._lay_out_blocks()
+            self.schedule()
+
+        def on_cancel():
+            if self._ask_state is not state:
+                return
+            self._ask_state = None
+            self._lay_out_blocks()
+            self.schedule()
+
+        def on_error(message: str):
+            if self._ask_state is not state:
+                return
+            state.status = "error"
+            state.error = message or "The request failed."
+            self._ask_error_text.object = escape_markdown(state.error)
+            self._ask_retry_input.value = state.prompt
+            self._ask_retry_input.param.trigger("value")
+            self._lay_out_blocks()
+
         try:
-            self.editor.ask_in_report(question, index)
-        except ValueError as exc:
-            self.editor._notify(
-                "warning", f"The question could not be added: {exc}", duration=5000
+            state.cancel = editor.ask_report(
+                prompt,
+                index,
+                model_id=model_id,
+                on_progress=on_progress,
+                on_done=on_done,
+                on_error=on_error,
+                on_cancel=on_cancel,
             )
+        except Exception as exc:
+            logger.exception("Inline Ask AI in the report failed to start")
+            on_error(str(exc) or "The request could not be started.")
+
+    def _cancel_ask(self, *, relayout: bool = True):
+        state = self._ask_state
+        if state is None:
+            return
+        cancel = state.cancel if state.status == "running" else None
+        self._ask_state = None
+        if relayout:
+            self._lay_out_blocks()
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                logger.exception("Could not cancel inline Ask AI request")
+
+    def _retry_ask(self):
+        state = self._ask_state
+        if state is None or state.status != "error" or not self._editing():
+            return
+        prompt = (
+            self._ask_retry_input.value_input or self._ask_retry_input.value or state.prompt
+        ).strip()
+        if not prompt:
+            return
+        self._start_ask(prompt, state.index, state.model_id)
+
+    def _dismiss_ask(self):
+        if self._ask_state is not None:
+            self._ask_state = None
+            self._lay_out_blocks()
 
 
 __all__ = ["ReportContents", "ReportView"]

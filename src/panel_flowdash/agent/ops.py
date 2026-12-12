@@ -17,7 +17,7 @@ import re
 import time
 import typing as t
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import panel as pn
 import param
@@ -408,6 +408,25 @@ def _block_label(verb: str, block: t.Any) -> str:
     return f"{verb} {noun} {where} the report"
 
 
+@dataclass
+class ReportInsertion:
+    """Insertion cursor for an inline Ask AI request in the Report view.
+
+    While active on :attr:`DashboardOps.report_insert`, nodes added by the
+    agent and ``edit_report`` inserts without an explicit index land at
+    :attr:`cursor` in order instead of at the end of the report.
+    """
+
+    index: int
+    inserted: int = 0
+    explicit_blocks: bool = False
+    auto_nodes: list[str] = field(default_factory=list)
+
+    @property
+    def cursor(self) -> int:
+        return self.index + self.inserted
+
+
 class DashboardOps:
     """Read and edit dashboards through an editor, with its user's rights.
 
@@ -464,6 +483,10 @@ class DashboardOps:
         self.last_check: CheckResult = CheckResult()
         # Whether the latest add_node appended a block to a standalone report.
         self.last_report_block: bool = False
+        # Block index of the latest auto-inserted report block, when inserting inline.
+        self.last_report_block_index: int | None = None
+        # Active insertion context during an inline Ask AI request in the Report view.
+        self.report_insert: ReportInsertion | None = None
         # The tile sizes place_tile set in the current request, by instance id,
         # which arrange_tiles keeps.
         self.sized_tiles: dict[str, dict[str, float]] = {}
@@ -1789,7 +1812,7 @@ class DashboardOps:
         return self._show_in_report(name)
 
     def _show_in_report(self, name: str) -> str:
-        """Append a block showing node *name* to a standalone report, as adding one in the app does.
+        """Insert a block showing node *name* in a standalone report or active inline report request.
 
         A report has no tile grid, so without a block nothing the agent adds
         to it is seen. Only what a dashboard shows as a tile gets one: data
@@ -1799,14 +1822,25 @@ class DashboardOps:
         from panel_flowdash.ui import tile_layout
 
         self.last_report_block = False
+        self.last_report_block_index = None
         editor = self.editor
-        if editor.is_report:
+        insert = self.report_insert
+        if editor.is_report or insert is not None:
             instance_id = self._instance(name)
             on_grid = any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
             if on_grid and not editor._plumbing([instance_id]):
-                self.last_report_block = editor.show_in_report(
-                    instance_id, label=f"Added {name} to the report"
+                at = (
+                    min(insert.cursor, len(report_blocks(editor).blocks))
+                    if insert is not None
+                    else None
                 )
+                self.last_report_block = editor.show_in_report(
+                    instance_id, label=f"Added {name} to the report", index=at
+                )
+                if self.last_report_block and insert is not None:
+                    insert.inserted += 1
+                    insert.auto_nodes.append(instance_id)
+                    self.last_report_block_index = at
         return name
 
     def _check_still_open(self, dashboard_id: str | None):
@@ -2537,7 +2571,49 @@ class DashboardOps:
             group_id = self.editor.group_nodes(ids, label, group_id=name)
         except ValueError as exc:
             raise OperationError(str(exc)) from exc
+        self._group_auto_report_nodes(group_id, ids)
         return self.group(group_id)
+
+    def _group_auto_report_nodes(self, group_id: str, instance_ids: list[str]):
+        """Collapse auto-inserted report node blocks from an inline Ask AI run into their new group."""
+        from panel_flowdash.report import group_members
+
+        insert = self.report_insert
+        if insert is None:
+            return
+        grouped = set(instance_ids) & set(insert.auto_nodes)
+        current = self.editor.report
+        if grouped and current is not None:
+            blocks = list(current["blocks"])
+            indices = [i for i, b in enumerate(blocks) if b.get("node") in grouped]
+            if indices:
+                first = indices[0]
+                new_blocks: list[dict[str, t.Any]] = []
+                for i, block in enumerate(blocks):
+                    if i == first:
+                        new_blocks.append({"group": group_id})
+                    elif i not in indices:
+                        new_blocks.append(block)
+                self.editor.set_report(
+                    {**current, "blocks": new_blocks},
+                    label=f"Grouped {group_id} in the report",
+                    coalesce=False,
+                )
+                insert.inserted = max(0, insert.inserted - (len(indices) - 1))
+                insert.auto_nodes = [iid for iid in insert.auto_nodes if iid not in grouped]
+                return
+        if group_members(self.editor, group_id):
+            base = (
+                current if current is not None else {"blocks": report_blocks(self.editor).blocks}
+            )
+            if not any(b.get("group") == group_id for b in base["blocks"]):
+                at = min(insert.cursor, len(base["blocks"]))
+                self.editor.set_report(
+                    insert_block(base, at, {"group": group_id}),
+                    label=f"Added group {group_id} to the report",
+                    coalesce=False,
+                )
+                insert.inserted += 1
 
     def group(self, name: str) -> dict[str, t.Any]:
         """Return a group's label, nodes, whether it is collapsed, and its ports."""
@@ -3237,16 +3313,103 @@ class DashboardOps:
             raise OperationError("operations: give a list of at least one operation.")
         report = self.report()
         report.pop("derived", None)
+        insert = self.report_insert
+        # Track tentative cursor changes on a copy so a refused edit leaves `report_insert` intact.
+        pending_insert = (
+            ReportInsertion(
+                index=insert.index,
+                inserted=insert.inserted,
+                explicit_blocks=insert.explicit_blocks,
+                auto_nodes=list(insert.auto_nodes),
+            )
+            if insert is not None
+            else None
+        )
         labels: list[str] = []
         for i, operation in enumerate(operations):
             try:
+                if pending_insert is not None and isinstance(operation, dict):
+                    operation = self._prepare_insert_op(report, operation, pending_insert)
                 operation = self._anchor_insert(report, operation)
                 report, label = _report_operation(report, operation)
+                if pending_insert is not None and isinstance(operation, dict):
+                    self._note_insert_op(operation, pending_insert)
             except ReportError as exc:
                 raise OperationError(f"operations[{i}].{exc.key}: {exc.reason}") from None
             if label not in labels:
                 labels.append(label)
-        return self._apply_report(report, labels)
+        warnings = self._apply_report(report, labels)
+        if insert is not None and pending_insert is not None:
+            insert.index = pending_insert.index
+            insert.inserted = pending_insert.inserted
+            insert.explicit_blocks = pending_insert.explicit_blocks
+            insert.auto_nodes = pending_insert.auto_nodes
+        return warnings
+
+    def _prepare_insert_op(
+        self,
+        report: dict[str, t.Any],
+        operation: dict[str, t.Any],
+        insert: ReportInsertion,
+    ) -> dict[str, t.Any]:
+        """Default omitted insert indices to the inline cursor and deduplicate auto-inserted nodes."""
+        if operation.get("op") != "insert":
+            return operation
+        blocks = report.get("blocks") or []
+        block = operation.get("block")
+        if isinstance(block, dict) and insert.auto_nodes:
+            names = self._names()
+            drop_ids: set[str] = set()
+            if isinstance(block.get("node"), str):
+                target_name = block["node"]
+                drop_ids = {iid for iid in insert.auto_nodes if names.get(iid) == target_name}
+            elif isinstance(block.get("group"), str):
+                from panel_flowdash.report import group_members
+
+                members = set(group_members(self.editor, block["group"]))
+                drop_ids = {iid for iid in insert.auto_nodes if iid in members}
+            if drop_ids:
+                drop_names = {names.get(iid, iid) for iid in drop_ids}
+                explicit_idx = operation.get("index")
+                removed_before = 0
+                kept: list[dict[str, t.Any]] = []
+                removed = 0
+                for idx, existing in enumerate(blocks):
+                    if existing.get("node") in drop_names:
+                        removed += 1
+                        if isinstance(explicit_idx, int) and idx < explicit_idx:
+                            removed_before += 1
+                    else:
+                        kept.append(existing)
+                if removed:
+                    report["blocks"] = kept
+                    blocks = kept
+                    insert.inserted = max(0, insert.inserted - removed)
+                    insert.auto_nodes = [iid for iid in insert.auto_nodes if iid not in drop_ids]
+                    if isinstance(explicit_idx, int):
+                        operation = {**operation, "index": max(0, explicit_idx - removed_before)}
+        if not any(k in operation for k in ("index", "before", "after")):
+            operation = {**operation, "index": min(insert.cursor, len(blocks))}
+        return operation
+
+    @staticmethod
+    def _note_insert_op(operation: dict[str, t.Any], insert: ReportInsertion):
+        op = operation.get("op")
+        block = operation.get("block")
+        if op == "insert":
+            idx = operation.get("index")
+            if isinstance(idx, int) and idx <= insert.cursor:
+                insert.inserted += 1
+            if isinstance(block, dict) and ("text" in block or "heading" in block):
+                insert.explicit_blocks = True
+        elif (
+            op == "update" and isinstance(block, dict) and ("text" in block or "heading" in block)
+        ):
+            insert.explicit_blocks = True
+        elif op == "remove":
+            idx = operation.get("index")
+            if isinstance(idx, int) and insert.index <= idx < insert.cursor:
+                insert.inserted = max(0, insert.inserted - 1)
 
     def set_report(self, blocks_yaml: str) -> list[Issue]:
         """Replace the report with YAML: a list of blocks, or a mapping with ``title`` and ``blocks``.
@@ -3279,7 +3442,10 @@ class DashboardOps:
                 "blocks_yaml: give a list of blocks, or a mapping with title and blocks."
             )
         label = "Wrote the report" if derived else "Rewrote the report"
-        return self._apply_report(report, [label])
+        warnings = self._apply_report(report, [label])
+        if self.report_insert is not None:
+            self.report_insert.explicit_blocks = True
+        return warnings
 
     def ask_in_report(self, question: str, after: int | None = None) -> str:
         """Add a question to the report, not run yet, and return its turn id.

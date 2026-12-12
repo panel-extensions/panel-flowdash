@@ -564,23 +564,27 @@ class TestSplitAcrossSurfaces:
         editor.param.update(surface="report", split=True)
         report_view = editor.report_view
         report_view.sync()
-        assert not report_view._authoring
+        assert editor.report is None
+        assert report_view._authoring
         assert map_id in report_view._node_wrappers
         assert chart_id in report_view._node_wrappers
+        items = {item.ident: item for item in report_view._edit_items if item.kind == "node"}
+        assert set(items) == {map_id, chart_id}
 
         select_on_canvas(editor._flow, node_id=chart_id)
-        assert "fd-report-selected" in report_view._node_wrappers[chart_id].css_classes
-        assert "fd-report-selected" not in report_view._node_wrappers[map_id].css_classes
+        assert "fd-report-selected" in items[chart_id].layout.css_classes
+        assert "fd-report-selected" not in items[map_id].layout.css_classes
 
         report_view._selection._handle_msg(
             {"type": "select", "key": report_view._node_key(map_id)}
         )
         assert editor._flow.selection == {"nodes": [map_id], "edges": []}
-        assert "fd-report-selected" in report_view._node_wrappers[map_id].css_classes
-        assert "fd-report-selected" not in report_view._node_wrappers[chart_id].css_classes
+        assert editor.report is None
+        assert "fd-report-selected" in items[map_id].layout.css_classes
+        assert "fd-report-selected" not in items[chart_id].layout.css_classes
 
         editor.split = False
-        assert "fd-report-selected" not in report_view._node_wrappers[map_id].css_classes
+        assert "fd-report-selected" not in items[map_id].layout.css_classes
 
     async def test_report_edit_chips_show_titles_not_raw_ids(self, editor):
         from panel_flowdash.asset_store import DashboardGroup

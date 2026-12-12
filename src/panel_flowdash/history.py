@@ -406,6 +406,8 @@ class EditHistory:
         self._unheaded: dict[str, bool] = {}
         self._timer = False
         self._requests: dict[tuple[str, str | None], _Request] = {}
+        # Run ids whose request version is held until post-run finalization finishes.
+        self._held_runs: set[str] = set()
         self._batching = 0
         # Nesting depth of `grouped`, inside which the person's edits make one version.
         self._grouping = 0
@@ -932,9 +934,50 @@ class EditHistory:
         if self.active:
             self._head = self.snapshot()[1]
 
+    @contextmanager
+    def hold_request(self, run_id: str | None):
+        """Keep request *run_id* open across ``RunFinished`` so post-run edits join its one version."""
+        if run_id is None:
+            yield
+            return
+        self._held_runs.add(run_id)
+        try:
+            yield
+        finally:
+            self._held_runs.discard(run_id)
+            self.end_requests(run_id)
+
+    def rollback_request(
+        self,
+        run_id: str | None,
+        value: str,
+        revision: str,
+        *,
+        dirty: bool,
+        artifact_id: str | None = None,
+    ):
+        """Discard request *run_id*'s unpublished edits and restore the canvas to *value*."""
+        if artifact_id is not None and artifact_id != self.artifact_id:
+            for key, request in list(self._requests.items()):
+                if request.run_id == run_id:
+                    del self._requests[key]
+            return
+        self.drop_requests(run_id)
+        if self.snapshot()[1] != revision:
+            self._applying = True
+            try:
+                self.editor._restore_version(value)
+            finally:
+                self._applying = False
+        self.editor._turn_log.discard(run_id)
+        self.editor.dirty = dirty
+        if self.active:
+            self._head = revision
+
     def _on_event(self, event):
         if isinstance(event, (RunFinished, RunError)) and self._requests:
-            self.end_requests(event.run_id)
+            if event.run_id not in self._held_runs:
+                self.end_requests(event.run_id)
 
     def _publish_request(self, request: _Request):
         if request.artifact_id != self.artifact_id:

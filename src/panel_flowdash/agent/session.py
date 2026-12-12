@@ -16,7 +16,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel_agents import AgentDrawer, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
-from panel_agents.events import RunStarted
+from panel_agents.events import RunStarted, ToolCallStart
 
 from panel_flowdash.ai import (
     ModelEntry,
@@ -38,14 +38,14 @@ from panel_flowdash.value_text import error_text
 from .actions import palette_actions
 from .assistant import create_agent, create_explore_agent
 from .camera import DashboardCamera
-from .chrome import OVERLAY_BELOW, SessionChrome
+from .chrome import OVERLAY_BELOW, TOOL_LABELS, SessionChrome
 from .exploration import ExplorationOps
 from .extensions import ExtensionTools
 from .handover import AddHandover
 from .highlight import ChangeHighlighter
 from .live import LiveDashboardOps
 from .models import agent_model_choice, model_id_of, same_model
-from .ops import OperationError, read_revision
+from .ops import OperationError, ReportInsertion, read_revision
 from .starters import StarterQuestions
 from .tools import (
     ARTIFACT_KIND,
@@ -317,6 +317,8 @@ class AgentSession:
         self.chrome = SessionChrome(self)
         self.handover = AddHandover(self)
         editor.run_pending = self.run_pending
+        editor.ask_report = self.ask_report
+        editor.ask_report_models = self._report_ask_models
         self.history_notice = pmui.Alert(
             text_typography("", variant="body2", margin=0),
             severity="warning",
@@ -390,6 +392,7 @@ class AgentSession:
         }
         chat.param.update(params)
         self._rebuild_edited(edited, running)
+        self.app._editor.param.trigger("ask_report_models")
         if self.explore_runner is None:
             return
         feed = self.app._editor.explore_feed
@@ -776,6 +779,106 @@ class AgentSession:
         if turn_id in editor.running_pending:
             editor.running_pending = [t for t in editor.running_pending if t != turn_id]
 
+    def _report_ask_models(self):
+        """Return ``(models, model_id, runner, remember, actions)`` for the report inline model picker."""
+        chat = self.drawer.chat
+        models = list(chat.models or ())
+        return (models, chat.model_id, self.runner, chat.remember_model, list(self._model_actions))
+
+    def ask_report(
+        self,
+        prompt: str,
+        index: int,
+        *,
+        model_id: str | None = None,
+        on_progress: t.Callable[[str], None] | None = None,
+        on_done: t.Callable[[], None] | None = None,
+        on_error: t.Callable[[str], None] | None = None,
+        on_cancel: t.Callable[[], None] | None = None,
+    ) -> t.Callable[[], None]:
+        """Run an inline Ask AI prompt in the Report view, inserting ordinary blocks at *index*.
+
+        Returns a zero-argument callable that cancels the in-flight request.
+        The prompt is kept as the blocks' turn provenance, never shown in the
+        report body, and the entire insertion is one undoable history edit.
+        """
+        editor = self.app._editor
+        if editor.read_only:
+            raise PermissionError("Only editors can ask AI in the report.")
+        prompt = prompt.strip()
+        if not prompt:
+            if on_error is not None:
+                on_error("Enter a prompt first.")
+            return lambda: None
+        if self.runner.state.running or self.runner.running:
+            if on_error is not None:
+                on_error("The assistant is busy with another request. Try again once it finishes.")
+            return lambda: None
+
+        run_id = f"run-{uuid.uuid4().hex[:16]}"
+        cancelled = False
+        task_ref: list[asyncio.Task] = []
+
+        def cancel():
+            nonlocal cancelled
+            cancelled = True
+            self.runner.cancel()
+            for task in task_ref:
+                if not task.done():
+                    task.cancel()
+
+        def on_event(event):
+            if (
+                on_progress is not None
+                and isinstance(event, ToolCallStart)
+                and event.run_id == run_id
+            ):
+                label = _step_label(event.tool_name)
+                on_progress(f"{label}…")
+
+        async def run():
+            task = asyncio.current_task()
+            if task is not None:
+                task_ref.append(task)
+            unsubscribe = self.runner.state.subscribe(on_event)
+            self.runner.report_insert = ReportInsertion(index=index)
+            kwargs: dict[str, t.Any] = {"run_id": run_id}
+            if model_id is not None:
+                choice = self._choices.get(model_id)
+                kwargs["model"] = choice.target if choice is not None else model_id
+            try:
+                await self.runner.run(prompt, **kwargs)
+            except asyncio.CancelledError:
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            except Exception as exc:
+                logger.exception("Inline Ask AI in the report failed")
+                if cancelled:
+                    if on_cancel is not None:
+                        on_cancel()
+                elif on_error is not None:
+                    on_error(error_text(exc) or "The request failed.")
+                return
+            finally:
+                unsubscribe()
+                self.runner.report_insert = None
+
+            if cancelled or self.runner._last_cancelled:
+                if on_cancel is not None:
+                    on_cancel()
+                return
+            failure = self.runner._last_refusal or self.runner.error
+            if failure:
+                if on_error is not None:
+                    on_error(str(failure))
+                return
+            if on_done is not None:
+                on_done()
+
+        pn.state.execute(run)
+        return cancel
+
     def hand_over(self, name: str, surface: str = "workspace", saved: str | None = None):
         """Hand the dashboard node *name*, just added from Ask in view mode, to the assistant; see `AddHandover.hand_over`."""
         self.handover.hand_over(name, surface, saved)
@@ -1015,6 +1118,10 @@ class _SessionRunner(AgentRunner):
         self._session = session
         #: The id of the pending turn the next request answers, if any, see ``FlowDash.answer_pending``.
         self.answering: str | None = None
+        #: Active inline report insertion for the next request, if any, see ``AgentSession.ask_report``.
+        self.report_insert: ReportInsertion | None = None
+        self._last_refusal: str | None = None
+        self._last_cancelled: bool = False
 
     def _note_artifact_change(self, event):
         # A request's own version is published as its run ends; the model made those edits.
@@ -1031,9 +1138,12 @@ class _SessionRunner(AgentRunner):
         # The id is known before the run starts, so its turn, version and tile layout are
         # kept apart from those of the other surface's runner if both run at once.
         run_id = kwargs["run_id"] = self._run_id(kwargs.get("run_id"))
+        self._last_refusal = None
+        self._last_cancelled = False
         app = self._session.app
         if not app._assistant_still_allowed():
-            app._notify("error", "You no longer have access to the assistant.", duration=8000)
+            self._last_refusal = "You no longer have access to the assistant."
+            app._notify("error", self._last_refusal, duration=8000)
             return None
         # Approval rules, MCP servers and sensitive components changed in Admin apply on this run.
         self.approval_policy = self._session.approval_policy()
@@ -1050,6 +1160,7 @@ class _SessionRunner(AgentRunner):
         if note:
             self._session.app._notify("warning" if model_id else "error", note, duration=8000)
         if model_id is None and note:
+            self._last_refusal = note
             return None
         # The limit's fallback wins over a model the caller passed.
         kwargs = {**kwargs, **model_kwargs}
@@ -1059,9 +1170,8 @@ class _SessionRunner(AgentRunner):
             )
         except Exception as exc:
             logger.exception("The agent for %s could not be built", model_id)
-            self._session.app._notify(
-                "error", f"The model {model_id} cannot be used: {error_text(exc)}", duration=8000
-            )
+            self._last_refusal = f"The model {model_id} cannot be used: {error_text(exc)}"
+            self._session.app._notify("error", self._last_refusal, duration=8000)
             return None
         if agent is not None:
             self.agent = agent
@@ -1076,19 +1186,79 @@ class _SessionRunner(AgentRunner):
         ]
         if added:
             kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *added]}
-        self._session.ops.editor.end_turn()
+        editor = self._session.ops.editor
+        editor.end_turn()
         self._session.publish_user_edits()
         self.deps.start_request(prompt if isinstance(prompt, str) else None, run_id)
         answering, self.answering = self.answering, None
         if answering is not None:
             try:
-                self._session.ops.editor.answer_pending(answering, run_id)
+                editor.answer_pending(answering, run_id)
             except ValueError:
                 # Taken back or answered meanwhile: the request runs as an ordinary one.
                 pass
+        insert, self.report_insert = self.report_insert, None
+        if insert is None:
+            try:
+                return await super().run(prompt, **kwargs)
+            finally:
+                self.deps.end_request()
+                self._session.publish_agent_layout(run_id)
+                self._session.record_spend(model_id, self, run_id)
+
+        before = editor.edit_history.snapshot()
+        artifact_id = editor.edit_history.artifact_id
+        dirty = editor.dirty
+        self.deps.ops.report_insert = insert
         try:
-            return await super().run(prompt, **kwargs)
+            with editor.edit_history.hold_request(run_id):
+                try:
+                    output = await super().run(prompt, **kwargs)
+                except asyncio.CancelledError:
+                    self._last_cancelled = True
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    raise
+                except Exception:
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    raise
+                if _run_was_cancelled(self.state, run_id):
+                    self._last_cancelled = True
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    return None
+                if self.error:
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
+                    return None
+                if (
+                    editor.edit_history.artifact_id == artifact_id
+                    and self.deps.check_pin(run_id) is None
+                ):
+                    _finalize_report_insert(
+                        editor,
+                        insert,
+                        run_id,
+                        prompt if isinstance(prompt, str) else None,
+                        output,
+                    )
+                else:
+                    self._last_cancelled = True
+                    if editor.edit_history.artifact_id != artifact_id:
+                        editor.edit_history.rollback_request(
+                            run_id, *before, dirty=dirty, artifact_id=artifact_id
+                        )
+                    else:
+                        editor.edit_history.drop_requests(run_id)
+                    return None
+                return output
         finally:
+            self.deps.ops.report_insert = None
             self.deps.end_request()
             self._session.publish_agent_layout(run_id)
             self._session.record_spend(model_id, self, run_id)
@@ -1169,3 +1339,85 @@ MODEL_KEY = "flowdash-agent-model"
 
 #: Seconds the drawer waits for the config checks of a restored version before it gives up on them.
 RESTORE_CHECK_TIMEOUT = 15
+
+
+def _step_label(tool_name: str) -> str:
+    entry = TOOL_LABELS.get(tool_name)
+    if isinstance(entry, str):
+        return entry
+    if callable(entry):
+        try:
+            return entry({})
+        except Exception:
+            pass
+    return tool_name.replace("_", " ").capitalize()
+
+
+def _run_was_cancelled(state: RunState, run_id: str) -> bool:
+    from panel_agents.events import RunError
+
+    run = state.runs.get(run_id)
+    if run is not None and getattr(run, "status", None) == "cancelled":
+        return True
+    return any(
+        isinstance(ev, RunError)
+        and ev.run_id == run_id
+        and getattr(ev, "code", None) == "cancelled"
+        for ev in reversed(state.events)
+    )
+
+
+def _finalize_report_insert(
+    editor,
+    insert: ReportInsertion,
+    run_id: str,
+    prompt: str | None,
+    output: t.Any,
+) -> None:
+    """Place the assistant's text reply and any remaining leaf outputs at *insert* in one turn."""
+    from panel_flowdash.report import (
+        blocks_from_markdown,
+        report_blocks,
+        shows_table,
+        turn_outputs,
+    )
+    from panel_flowdash.turns import agent_edits
+
+    prose: list[dict[str, t.Any]] = []
+    if not insert.explicit_blocks and isinstance(output, str) and output.strip():
+        prose = blocks_from_markdown(output)
+
+    tail: list[dict[str, t.Any]] = []
+    turn = next((t for t in editor.turns if t.run == run_id), None)
+    if turn is not None:
+        items = {item["instance_id"]: item for item in editor._tile_items}
+        for iid in turn_outputs(editor, turn.id):
+            if editor.report_shows(iid):
+                continue
+            item = items.get(iid)
+            if item is None or "placeholder" in item:
+                continue
+            if editor._tile_box(item).kind == "control":
+                continue
+            if shows_table(editor, item, {}) or not editor._plumbing([iid]):
+                tail.append({"node": iid})
+
+    if not prose and not tail:
+        return
+
+    with agent_edits(run_id, prompt):
+        current = editor.report
+        if current is None:
+            current = {"blocks": report_blocks(editor).blocks}
+        blocks = list(current["blocks"])
+        head_at = min(insert.index, len(blocks))
+        if prose:
+            blocks[head_at:head_at] = prose
+        tail_at = min(insert.index + len(prose) + insert.inserted, len(blocks))
+        if tail:
+            blocks[tail_at:tail_at] = tail
+        editor.set_report(
+            {**current, "blocks": blocks},
+            label="Added content to the report",
+            coalesce=False,
+        )

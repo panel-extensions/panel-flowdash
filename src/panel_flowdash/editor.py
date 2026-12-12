@@ -1901,6 +1901,26 @@ class FlowDash(Viewer):
         show that they are running and cannot be pressed again.""",
     )
 
+    ask_report = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called when an editor submits an inline Ask AI prompt in the Report
+        view: ``ask_report(prompt, index, model_id=..., on_progress=...,
+        on_done=..., on_error=..., on_cancel=...)``, returning an optional
+        cancel callable. None, the default without an agent, disables Ask AI
+        in the report insert bar.""",
+    )
+
+    ask_report_models = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with no arguments to return ``(models, model_id, runner,
+        remember, actions)`` for the report insert bar's inline model picker
+        when the app offers several models, or None.""",
+    )
+
     show_in_editor = param.Callable(
         default=None,
         allow_None=True,
@@ -2111,6 +2131,7 @@ class FlowDash(Viewer):
         self._inspected_id: str | None = None
         self._span_view = None
         self._how_made_shown: tuple[str, str | None] | None = None
+        self._turn_how_made_shown: tuple[str, str | None] | None = None
         self._how_made_caption: str | None = None
         self._own_runs: set[str] = set()
         # Responsive grid settings waiting to be applied; empty values must also be
@@ -3468,6 +3489,7 @@ class FlowDash(Viewer):
         )
         self._inspected_id = instance_id
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         self._inspect_dialog.param.update(objects=objects, open=True)
         reserve_space(self._ask_row, True)
@@ -3481,6 +3503,7 @@ class FlowDash(Viewer):
         """Close the sheet and let go of the values it shows, whose tile may be gone."""
         self._inspected_id = None
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         if self._inspect_dialog.open or self._inspect_dialog.objects:
             self._inspect_dialog.param.update(open=False, objects=[])
@@ -3812,6 +3835,36 @@ class FlowDash(Viewer):
             body = [provenance_line(found[0]), *body]
         return caption, body, span
 
+    def show_turn_how_made(self, turn_id: str, title: str | None = None):
+        """Show the agent request that created a report block, by its origin *turn_id*."""
+        self._render_turn_how_made(turn_id, title, open_sheet=True)
+
+    def _render_turn_how_made(self, turn_id: str, title: str | None, *, open_sheet: bool):
+        if not self.provenance:
+            return
+        turn = next((t for t in self._turn_log.turns if t.id == turn_id), None)
+        if turn is None or turn.actor != "agent":
+            return
+        self._release_span()
+        state = self._run_state(turn.run)
+        redacted = self.run_redacted(turn.run)
+        body, self._span_view = provenance_objects(turn, state, redacted=redacted)
+        caption = "How this was made"
+        heading = title or "Report block"
+        objects = [sheet_header(heading, self._close_inspection_dialog, caption=caption), *body]
+        self._how_made_shown = None
+        self._turn_how_made_shown = (turn_id, title)
+        self._inspected_id = None
+        if not open_sheet:
+            current = self._inspect_dialog.objects
+            header = current[:1] if current and caption == self._how_made_caption else objects[:1]
+            self._how_made_caption = caption
+            self._inspect_dialog.objects = [*header, *body]
+            return
+        self._how_made_caption = caption
+        self._inspect_dialog.param.update(objects=objects, open=True)
+        reserve_space(self._ask_row, True)
+
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
@@ -3825,6 +3878,7 @@ class FlowDash(Viewer):
         title = self._instance_title(instance_id)
         objects = [sheet_header(title, self._close_inspection_dialog, caption=caption), *body]
         self._how_made_shown = (instance_id, turn_id)
+        self._turn_how_made_shown = None
         self._inspected_id = instance_id
         if not open_sheet:
             # Re-rendering for new rights never reopens a sheet the person closed, and keeps
@@ -3866,6 +3920,10 @@ class FlowDash(Viewer):
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
+            return
+        turn_shown = self._turn_how_made_shown
+        if turn_shown is not None and self._inspect_dialog.open:
+            self._render_turn_how_made(*turn_shown, open_sheet=False)
 
     def _can_inspect_tile(self, spec: ComponentSpec | None) -> bool:
         return bool(self._can_inspect() and spec and spec.outputs)
@@ -4271,7 +4329,11 @@ class FlowDash(Viewer):
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
     def _sync_inspect_buttons(self):
         self._sync_tile_actions()
-        if not self._can_inspect() and self._how_made_shown is None:
+        if (
+            not self._can_inspect()
+            and self._how_made_shown is None
+            and self._turn_how_made_shown is None
+        ):
             self._close_inspection_dialog()
 
     def _show_inspection(self, key, title, value, position, flow, leftward=False):
@@ -7466,11 +7528,14 @@ class FlowDash(Viewer):
                     return True
         return False
 
-    def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
-        """Append a block showing node *instance_id* to the report, unless a block shows it.
+    def show_in_report(
+        self, instance_id: str, label: str | None = None, index: int | None = None
+    ) -> bool:
+        """Insert a block showing node *instance_id* into the report at *index* (end for None), unless shown.
 
-        This is how a standalone report shows what is added to it, as a
-        dashboard places a tile. Returns whether a block was added.
+        This is how a standalone report and inline report AI requests show what
+        is added to them, as a dashboard places a tile. Returns whether a block
+        was added.
         """
         if self.report_shows(instance_id):
             return False
@@ -7478,7 +7543,7 @@ class FlowDash(Viewer):
         if current is None:
             current = {"blocks": report_blocks(self).blocks}
         self.set_report(
-            insert_block(current, None, {"node": instance_id}),
+            insert_block(current, index, {"node": instance_id}),
             label=label or "Added a block to the report",
         )
         return True
