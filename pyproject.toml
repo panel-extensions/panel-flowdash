@@ -197,6 +197,7 @@ convention = "numpy"
 "*_test.py" = ["D"]
 "examples/**" = ["D"]
 "manual_tests/**" = ["D", "T201"]
+"benchmarks/**" = ["T201"]
 "src/panel_flowdash/ui/__init__.py" = ["D104"]
 
 [tool.ruff.lint.isort]
