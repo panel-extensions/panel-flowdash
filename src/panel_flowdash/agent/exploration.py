@@ -789,7 +789,7 @@ class ExplorationOps(DashboardOps):
             taken_names=taken,
             preferred_names=preferred,
             source_asset_id=exploration.asset_id,
-            record_provenance=bool(exploration.asset_id),
+            record_provenance=exploration.chat and bool(exploration.asset_id),
         )
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
@@ -1179,10 +1179,23 @@ class ExplorationOps(DashboardOps):
             preferred_names=names,
             exclude_target_ids=placeholders,
             source_asset_id=exploration.asset_id,
-            record_provenance=bool(exploration.asset_id),
+            record_provenance=exploration.chat and bool(exploration.asset_id),
         )
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
+        if not exploration.chat and exploration.asset_id:
+            source_uids = {item.instance_id: item.uid for item in source_model.items}
+            for item in copied.items:
+                src_iid = dst_to_src[item.instance_id]
+                if (
+                    exploration.is_mirror(src_iid)
+                    and exploration.mirrors[src_iid].status == LIVE
+                    and source_uids.get(src_iid)
+                ):
+                    item.copied_from = {
+                        "asset": exploration.asset_id,
+                        "uid": source_uids[src_iid],
+                    }
         create: list[tuple[str, str]] = [
             (dst_to_src[item.instance_id], item.instance_id) for item in copied.items
         ]
@@ -1252,14 +1265,15 @@ class ExplorationOps(DashboardOps):
                 config = copy.deepcopy(item.get("config") or {})
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                added = target._place_node(spec, config, None, name)
                 copied_item = plan.copied.get(iid)
-                if copied_item is not None:
-                    target.editor._set_item_identity(
-                        plan.on_dashboard[iid],
-                        uid=copied_item.uid,
-                        copied_from=copied_item.copied_from,
-                    )
+                added = target._place_node(
+                    spec,
+                    config,
+                    None,
+                    name,
+                    uid=copied_item.uid if copied_item is not None else None,
+                    copied_from=copied_item.copied_from if copied_item is not None else None,
+                )
                 written.append(added)
                 for edge in plan.incoming[iid]:
                     upstream = target._names()[plan.on_dashboard[edge["source"]]]

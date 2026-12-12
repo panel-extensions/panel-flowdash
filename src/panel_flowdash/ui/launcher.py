@@ -322,7 +322,9 @@ def send_download(
     *extension* is ``"json"`` or ``"yaml"``.
     """
     hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & set(restricted)]
-    payload = export_text(export_model(model, restricted), extension, hidden)
+    payload = export_text(
+        export_model(model, restricted), extension, hidden, asset_id=model.asset_id
+    )
     # Clearing first makes downloading the same file twice a change the browser sees.
     downloader.data = None
     downloader.param.update(

@@ -38,7 +38,8 @@ from panel_flowdash.asset_store import (
     default_node_uid,
     new_node_uid,
 )
-from panel_flowdash.graph_ops import copy_nodes, node_hash
+from panel_flowdash.editor import RESTRICTED_COMPONENT_ID, export_model, export_text
+from panel_flowdash.graph_ops import _model_hashes, copy_nodes, node_hash
 from panel_flowdash.project import PROJECT_FILE, Project
 from panel_flowdash.project_archive import apply_import, export_project, plan_import
 from panel_flowdash.standalone_report import standalone_report
@@ -74,7 +75,18 @@ def _doubler(config):
     return f"doubled={config.doubled}"
 
 
-_COMPONENTS = {"G/num": _num, "G/doubler": _doubler}
+@register(
+    page=False,
+    component=True,
+    title="Restricted",
+    provides=[{"key": "out", "type": "int"}],
+)
+def _restricted(config):
+    config.out = 42
+    return "restricted"
+
+
+_COMPONENTS = {"G/num": _num, "G/doubler": _doubler, "G/restricted": _restricted}
 
 
 @pytest.fixture(params=["sqlite", "memory", "json", "sql"])
@@ -437,6 +449,100 @@ class TestYamlUidAndProvenance:
             dashboard_from_yaml(text)
         assert info.value.path == expected_path
 
+    def test_export_yaml_paths_omit_default_uids(self):
+        from panel_flowdash.agent.ops import DashboardOps
+        from panel_flowdash.agent.tools import unsaved_changes
+        from panel_flowdash.export import dashboard_yaml
+
+        store = MemoryAssetStore()
+        dash = store.create_asset("alice", "Default UIDs")
+        default_uid = default_node_uid(dash.asset_id, "a")
+        custom_uid = new_node_uid()
+        dash.items = [
+            AssetItem("a", "G/num", uid=default_uid),
+            AssetItem("b", "G/doubler", uid=custom_uid),
+        ]
+        dash.edges = [AssetEdge("a", "value", "b", "value")]
+        store.save_asset(dash)
+
+        # export_text with asset_id omits default uid and keeps non-default uid.
+        exported_doc = yaml.safe_load(
+            export_text(export_model(dash), "yaml", asset_id=dash.asset_id)
+        )
+        assert "uid" not in exported_doc["nodes"]["a"]
+        assert exported_doc["nodes"]["b"]["uid"] == custom_uid
+
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            other = store.create_asset("alice", "Other")
+            editor.load(other.asset_id)
+            ops = DashboardOps(editor)
+
+            # Reading another dashboard through ops.get_dashboard omits its default uids.
+            other_doc = yaml.safe_load(ops.get_dashboard(dash.asset_id))
+            assert "uid" not in other_doc["nodes"]["a"]
+            assert other_doc["nodes"]["b"]["uid"] == custom_uid
+
+            # Loading dash and downloading/exporting YAML omits default uids too.
+            editor.load(dash.asset_id)
+            assert unsaved_changes(ops) == []
+            assert "uid" not in yaml.safe_load(dashboard_yaml(editor))["nodes"]["a"]
+            editor._download_format = "yaml"
+            dl_doc = yaml.safe_load(editor._download_callback().getvalue())
+            assert "uid" not in dl_doc["nodes"]["a"]
+            assert dl_doc["nodes"]["b"]["uid"] == custom_uid
+        finally:
+            editor.dispose()
+
+    def test_restricted_stand_in_strips_uid_and_copied_from_while_model_keeps_them(self):
+        store = MemoryAssetStore()
+        dash = store.create_asset("alice", "Restricted")
+        sec_uid = new_node_uid()
+        sec_prov = {"asset": "secret-origin", "uid": new_node_uid()}
+        pub_uid = new_node_uid()
+        pub_prov = {"asset": "pub-origin", "uid": new_node_uid()}
+        dash.items = [
+            AssetItem("s1", "G/restricted", uid=sec_uid, copied_from=sec_prov),
+            AssetItem("n1", "G/num", uid=pub_uid, copied_from=pub_prov),
+        ]
+        store.save_asset(dash)
+
+        exported = export_model(dash, restricted={"s1"})
+        by_id = {item["instance_id"]: item for item in exported["items"]}
+        assert by_id["s1"]["component_id"] == RESTRICTED_COMPONENT_ID
+        assert "uid" not in by_id["s1"]
+        assert "copied_from" not in by_id["s1"]
+        assert by_id["n1"]["uid"] == pub_uid
+        assert by_id["n1"]["copied_from"] == pub_prov
+
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+            authorize_component=lambda entry: entry.app_id != "G/restricted",
+        )
+        try:
+            editor.load(dash.asset_id)
+            doc = yaml.safe_load(dashboard_to_yaml(editor))
+            assert "uid" not in doc["nodes"]["s1"]
+            assert "copied_from" not in doc["nodes"]["s1"]
+            assert doc["nodes"]["n1"]["uid"] == pub_uid
+            assert doc["nodes"]["n1"]["copied_from"] == pub_prov
+
+            live = {item.instance_id: item for item in editor.to_model().items}
+            assert live["s1"].uid == sec_uid
+            assert live["s1"].copied_from == sec_prov
+        finally:
+            editor.dispose()
+
 
 # --------------------------------------------------------------------------
 # node_hash(model, uid)
@@ -555,6 +661,24 @@ class TestNodeHash:
         h = node_hash(m, a.uid)
         assert isinstance(h, str) and len(h) == 64
 
+    def test_model_hashes_matches_node_hash_for_every_node_in_cycle(self):
+        u = AssetItem("u", "G/num", config={"amount": 1})
+        a = AssetItem("a", "G/doubler")
+        b = AssetItem("b", "G/doubler")
+        c = AssetItem("c", "G/doubler")
+        m = self._model(
+            [u, a, b, c],
+            [
+                AssetEdge("u", "value", "a", "value"),
+                AssetEdge("b", "doubled", "a", "value"),
+                AssetEdge("a", "doubled", "b", "value"),
+                AssetEdge("b", "doubled", "c", "value"),
+            ],
+        )
+        all_hashes = _model_hashes(m)
+        for item in m.items:
+            assert all_hashes[item.instance_id] == node_hash(m, item.uid)
+
 
 # --------------------------------------------------------------------------
 # copy_nodes()
@@ -647,6 +771,124 @@ class TestCopyNodes:
         assert res.id_map == {"s2": "s2", "a0": "a0"}
         assert [i.instance_id for i in res.items] == ["a0"]
         assert [(e.source, e.target) for e in res.edges] == [("s2", "a0")]
+
+    def test_multihop_dedup_downstream_of_pinned_reuse_or_excluded_node_does_not_orphan(self):
+        # Two identical sources s1, s2 on target; s1 -> m1 -> c1.
+        # Copying s2 -> m2 -> c2 with reuse={"s2": "s2"} must create both m2 and c2 wired s2 -> m2 -> c2.
+        s1 = AssetItem("s1", "G/num", config={"amount": 1})
+        s2 = AssetItem("s2", "G/num", config={"amount": 1})
+        m1 = AssetItem("m1", "G/doubler")
+        c1 = AssetItem("c1", "G/doubler")
+        dst = AssetModel(
+            asset_id="dash",
+            user_id="alice",
+            title="Dash",
+            items=[s1, s2, m1, c1],
+            edges=[
+                AssetEdge("s1", "value", "m1", "value"),
+                AssetEdge("m1", "doubled", "c1", "value"),
+            ],
+        )
+        src = AssetModel(
+            asset_id="explore",
+            user_id="alice",
+            title="Explore",
+            items=[
+                AssetItem("s2", "G/num", config={"amount": 1}, uid=s2.uid),
+                AssetItem("m2", "G/doubler"),
+                AssetItem("c2", "G/doubler"),
+            ],
+            edges=[
+                AssetEdge("s2", "value", "m2", "value"),
+                AssetEdge("m2", "doubled", "c2", "value"),
+            ],
+        )
+
+        res = copy_nodes(src, ["c2"], dst, deduplicate=True, reuse={"s2": "s2"})
+        assert res.id_map == {"s2": "s2", "m2": "m2", "c2": "c2"}
+        assert [i.instance_id for i in res.items] == ["m2", "c2"]
+        assert [(e.source, e.target) for e in res.edges] == [("s2", "m2"), ("m2", "c2")]
+
+        # Same bug when an intermediate node on target is excluded (e.g. a placeholder).
+        dst_excl = AssetModel(
+            asset_id="dash-excl",
+            user_id="alice",
+            title="Dash",
+            items=[
+                AssetItem("s1", "G/num", config={"amount": 1}),
+                AssetItem("m1", "G/doubler"),
+                AssetItem("c1", "G/doubler"),
+            ],
+            edges=[
+                AssetEdge("s1", "value", "m1", "value"),
+                AssetEdge("m1", "doubled", "c1", "value"),
+            ],
+        )
+        src_excl = AssetModel(
+            asset_id="src-excl",
+            user_id="alice",
+            title="Src",
+            items=[
+                AssetItem("s1", "G/num", config={"amount": 1}),
+                AssetItem("m2", "G/doubler"),
+                AssetItem("c2", "G/doubler"),
+            ],
+            edges=[
+                AssetEdge("s1", "value", "m2", "value"),
+                AssetEdge("m2", "doubled", "c2", "value"),
+            ],
+        )
+        res_excl = copy_nodes(
+            src_excl, ["c2"], dst_excl, deduplicate=True, exclude_target_ids={"m1"}
+        )
+        assert res_excl.id_map == {"s1": "s1", "m2": "m2", "c2": "c2"}
+        assert [i.instance_id for i in res_excl.items] == ["m2", "c2"]
+        assert [(e.source, e.target) for e in res_excl.edges] == [("s1", "m2"), ("m2", "c2")]
+
+        # When m2 itself deduplicates onto s2 -> m2 (while s1 -> m1 -> c1 also exists),
+        # c2 must NOT deduplicate onto c1 on the wrong branch.
+        dst_branch = AssetModel(
+            asset_id="dash-branch",
+            user_id="alice",
+            title="Dash",
+            items=[
+                AssetItem("s1", "G/num", config={"amount": 1}),
+                AssetItem("s2", "G/num", config={"amount": 1}),
+                AssetItem("m1", "G/doubler"),
+                AssetItem("m2", "G/doubler"),
+                AssetItem("c1", "G/doubler"),
+            ],
+            edges=[
+                AssetEdge("s1", "value", "m1", "value"),
+                AssetEdge("m1", "doubled", "c1", "value"),
+                AssetEdge("s2", "value", "m2", "value"),
+            ],
+        )
+        res_branch = copy_nodes(src, ["c2"], dst_branch, deduplicate=True, reuse={"s2": "s2"})
+        assert res_branch.id_map == {"s2": "s2", "m2": "m2", "c2": "c2"}
+        assert [i.instance_id for i in res_branch.items] == ["c2"]
+        assert [(e.source, e.target) for e in res_branch.edges] == [("m2", "c2")]
+
+    def test_copy_nodes_skips_hashing_when_deduplicate_false(self, monkeypatch):
+        from panel_flowdash import graph_ops
+
+        src = AssetModel(
+            asset_id="src",
+            user_id="alice",
+            title="Src",
+            items=[AssetItem("n1", "G/num"), AssetItem("n2", "G/doubler")],
+            edges=[AssetEdge("n1", "value", "n2", "value")],
+        )
+        dst = AssetModel(asset_id="dst", user_id="alice", title="Dst")
+
+        def fail(*args, **kwargs):
+            raise AssertionError("copy_nodes must not hash when deduplicate=False")
+
+        monkeypatch.setattr(graph_ops, "_compute_node_hash", fail)
+        res = copy_nodes(src, ["n2"], dst, deduplicate=False)
+        assert [i.instance_id for i in res.items] == ["n1", "n2"]
+        res_single = copy_nodes(src, ["n2"], dst, deduplicate=False, include_upstream=False)
+        assert [i.instance_id for i in res_single.items] == ["n2_2"]
 
 
 # --------------------------------------------------------------------------
@@ -842,7 +1084,7 @@ class TestCopyPathsProvenance:
         finally:
             editor.dispose()
 
-    async def test_docked_explore_add_to_dashboard_sets_provenance(self):
+    async def test_docked_explore_omits_dangling_provenance_for_scratch_nodes(self, monkeypatch):
         pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent.exploration import ExplorationOps
         from panel_flowdash.agent.ops import DashboardOps
@@ -865,6 +1107,7 @@ class TestCopyPathsProvenance:
             editor.load(dash.asset_id)
             ops = ExplorationOps(DashboardOps(editor))
             exploration = ops.exploration(dash.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-1")
             with agent_edits("run-1", "Double base"):
                 ops.add_node("G/doubler", name="twice")
                 ops.connect("base.value", "twice.value")
@@ -874,16 +1117,89 @@ class TestCopyPathsProvenance:
             )
             ops.record_answers(exploration, "run-1", "Double base")
 
+            # Copying an earlier turn in docked Explore must not stamp a dangling self-reference.
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Edit earlier"):
+                copied_name = ops._copy_earlier("twice")
+            copied_earlier = next(
+                i for i in exploration.editor.to_model().items if i.instance_id == copied_name
+            )
+            assert copied_earlier.uid != explore_twice_uid
+            assert copied_earlier.copied_from is None
+            exploration.editor.end_agent_turns("run-2")
+
             await ops.add_to_dashboard("run-1", "twice")
             after = editor.to_model()
             by_id = {i.instance_id: i for i in after.items}
             assert by_id["base"].uid == base_uid
             assert by_id["base"].copied_from is None
             assert by_id["twice"].uid != explore_twice_uid
-            assert by_id["twice"].copied_from == {
-                "asset": dash.asset_id,
-                "uid": explore_twice_uid,
-            }
+            assert by_id["twice"].copied_from is None
+
+            # Copying onto another dashboard records provenance for live mirrors from dash,
+            # while ephemeral scratch nodes still keep copied_from=None.
+            other_editor = FlowDash(
+                components=_COMPONENTS,
+                include_builtin_components=False,
+                store=store,
+                user="alice",
+                notifications=False,
+            )
+            try:
+                other_editor.new_dashboard("Other Dash")
+                plan = ops._plan(exploration, "twice", target=DashboardOps(other_editor))
+                assert plan.copied["base"].copied_from == {
+                    "asset": dash.asset_id,
+                    "uid": base_uid,
+                }
+                assert plan.copied["twice"].copied_from is None
+            finally:
+                other_editor.dispose()
+
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    def test_chat_copy_earlier_records_provenance_to_chat(self, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+        from panel_flowdash.turns import AssetTurn, agent_edits
+
+        store = MemoryAssetStore()
+        chat = store.create_asset("alice", "Chat", kind=CHAT_KIND)
+        earlier_uid = new_node_uid()
+        chat.turns = [
+            AssetTurn(
+                id="t1",
+                actor="agent",
+                at="2026-01-01T00:00:00Z",
+                summary="Added n1",
+                run="run-1",
+            )
+        ]
+        chat.items = [AssetItem("n1", "G/num", config={"amount": 2}, origin="t1", uid=earlier_uid)]
+        store.save_asset(chat)
+
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            exploration = ops.exploration(chat.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Copy earlier"):
+                copied_name = ops._copy_earlier("n1")
+            copied_item = next(
+                i for i in exploration.editor.to_model().items if i.instance_id == copied_name
+            )
+            assert copied_item.uid != earlier_uid
+            assert copied_item.copied_from == {"asset": chat.asset_id, "uid": earlier_uid}
             ops.dispose()
         finally:
             editor.dispose()
@@ -912,3 +1228,86 @@ class TestCopyPathsProvenance:
             assert editor.to_model().items[0].copied_from == saved_copy.items[0].copied_from
         finally:
             editor.dispose()
+
+    def test_save_as_failure_leaves_live_identities_unchanged(self, monkeypatch):
+        store = MemoryAssetStore()
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            orig = editor.new_dashboard("Original")
+            editor.add_component("G/num", instance_id="src")
+            editor.save()
+            orig_uid = editor.to_model().items[0].uid
+
+            def fail_save(model):
+                raise OSError("disk full")
+
+            monkeypatch.setattr(store, "save_asset", fail_save)
+            with pytest.raises(OSError, match="disk full"):
+                editor.save_as("Failed Copy")
+
+            assert editor.dashboard is not None
+            assert editor.dashboard.asset_id == orig.asset_id
+            assert editor.to_model().items[0].uid == orig_uid
+            assert editor.to_model().items[0].copied_from is None
+        finally:
+            editor.dispose()
+
+    def test_importing_external_dashboard_file_allocates_fresh_uids(self):
+        store = MemoryAssetStore()
+        editor_a = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        editor_b = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor_a.new_dashboard("A")
+            editor_a.add_component(
+                "G/num",
+                instance_id="n1",
+                copied_from={"asset": "origin", "uid": new_node_uid()},
+            )
+            uid_a = editor_a.to_model().items[0].uid
+            exported_json = json.dumps(editor_a.export_dashboard())
+            exported_yaml = dashboard_to_yaml(editor_a)
+
+            # Re-importing A's own export onto A preserves uid_a.
+            editor_a.import_dashboard(exported_json)
+            assert editor_a.to_model().items[0].uid == uid_a
+
+            # Importing A's JSON or YAML export onto another dashboard B allocates fresh uids.
+            editor_b.new_dashboard("B")
+            editor_b.import_dashboard(exported_json)
+            item_from_json = editor_b.to_model().items[0]
+            assert item_from_json.uid != uid_a
+            assert uuid.UUID(item_from_json.uid).version == 4
+            assert item_from_json.copied_from is None
+
+            editor_b.import_dashboard(exported_yaml)
+            item_from_yaml = editor_b.to_model().items[0]
+            assert item_from_yaml.uid != uid_a
+            assert item_from_yaml.uid != item_from_json.uid
+            assert item_from_yaml.copied_from is None
+
+            # Dropping A's file onto B's canvas also allocates a fresh uid.
+            editor_b._on_files_dropped([{"name": "a.json", "content": exported_json}])
+            assert editor_b._pending_import is not None
+            assert editor_b._pending_import.items[0].uid != uid_a
+            assert editor_b._pending_import.items[0].copied_from is None
+        finally:
+            editor_a.dispose()
+            editor_b.dispose()

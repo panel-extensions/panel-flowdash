@@ -943,12 +943,18 @@ def export_filename(title: str, extension: str = "json") -> str:
     return f"{stem}.{extension}"
 
 
-def export_text(data: dict, extension: str = "json", restricted_edges=()) -> str:
+def export_text(
+    data: dict,
+    extension: str = "json",
+    restricted_edges=(),
+    *,
+    asset_id: str | None = None,
+) -> str:
     """Return a dashboard export as the text of a JSON or YAML file."""
     if extension == "yaml":
         from panel_flowdash.agent.yaml_format import dashboard_to_yaml
 
-        return dashboard_to_yaml(data, restricted_edges)
+        return dashboard_to_yaml(data, restricted_edges, asset_id=asset_id)
     return json.dumps(data, indent=2)
 
 
@@ -7823,7 +7829,7 @@ class FlowDash(Viewer):
             names = [n for n in names if self._parameters[n].expects is None]
         if not names:
             return
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         names = [n for n in names if n in (doc.get("parameters") or {})]
         for name, expects in compute_expects(doc, names, self._contract, self.context).items():
             self._parameters[name].expects = expects
@@ -7865,7 +7871,7 @@ class FlowDash(Viewer):
 
         for name in values:
             self._visible_parameter(name)
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         bound = bind_document(doc, values)
         return bound, check_contracts(bound, list(values), self._contract, self.context)
 
@@ -10606,10 +10612,6 @@ class FlowDash(Viewer):
             )
             model.items = copied.items
             model.edges = copied.edges
-            for item in model.items:
-                self._set_item_identity(
-                    item.instance_id, uid=item.uid, copied_from=item.copied_from
-                )
         if self.store is not None:
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
@@ -10618,6 +10620,11 @@ class FlowDash(Viewer):
         else:
             model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
             model.revision = None
+        if source_id is not None and model.items:
+            for item in model.items:
+                self._set_item_identity(
+                    item.instance_id, uid=item.uid, copied_from=item.copied_from
+                )
         self.dashboard = model
         self.dirty = False
         self._history.opened()
@@ -11183,7 +11190,7 @@ class FlowDash(Viewer):
         from panel_flowdash.agent.yaml_format import dashboard_to_dict
 
         unplaced: set[str] = set()
-        model = self._imported_model(data, unplaced)
+        model = self._imported_model(data, unplaced, preserve_uids=keep_turns)
         before = dashboard_to_dict(self)
         automatic = self._keep_automatic_layout(model, unplaced)
         if not keep_turns:
@@ -11329,7 +11336,11 @@ class FlowDash(Viewer):
         )
 
     def _imported_model(
-        self, data: dict | str | bytes, unplaced: set[str] | None = None
+        self,
+        data: dict | str | bytes,
+        unplaced: set[str] | None = None,
+        *,
+        preserve_uids: bool = False,
     ) -> AssetModel:
         """Parse an export into a model that takes the loaded dashboard's identity.
 
@@ -11366,6 +11377,12 @@ class FlowDash(Viewer):
             )
         except (AttributeError, KeyError, TypeError) as exc:
             raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
+        if not preserve_uids:
+            canvas_uids = {item["instance_id"]: item.get("uid") for item in self._tile_items}
+            for item in model.items:
+                if canvas_uids.get(item.instance_id) != item.uid:
+                    item.uid = new_node_uid()
+                    item.copied_from = None
         if current is not None:
             model.permission = current.permission
             model.revision = current.revision
@@ -11530,7 +11547,10 @@ class FlowDash(Viewer):
         if extension == "yaml":
             from panel_flowdash.agent.yaml_format import editor_restricted_edges
 
-            return io.StringIO(export_text(data, "yaml", editor_restricted_edges(self)))
+            asset_id = self.dashboard.asset_id if self.dashboard is not None else None
+            return io.StringIO(
+                export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
+            )
         return io.StringIO(export_text(data))
 
     def _on_files_dropped(self, files: list[dict]):

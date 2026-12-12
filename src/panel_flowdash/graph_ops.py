@@ -129,11 +129,12 @@ def _compute_node_hash(
     return hashlib.sha256(raw).hexdigest()
 
 
-def _model_hashes(
+def _hash_nodes(
     model: AssetModel,
+    instance_ids: t.Iterable[str],
     resolve_component: Callable[[str], str] | None = None,
 ) -> dict[str, str]:
-    """Return ``{instance_id: node_hash}`` for every item in *model*."""
+    """Return ``{instance_id: node_hash}`` for *instance_ids* in *model*."""
     by_id = {item.instance_id: item for item in model.items}
     incoming: dict[str, list[AssetEdge]] = {item.instance_id: [] for item in model.items}
     for edge in model.edges:
@@ -168,11 +169,24 @@ def _model_hashes(
             memo[instance_id] = digest
         return digest, tainted
 
-    for item in model.items:
-        if item.instance_id not in memo:
-            digest, _ = compute(item.instance_id, [])
-            memo[item.instance_id] = digest
-    return memo
+    results: dict[str, str] = {}
+    for iid in instance_ids:
+        if iid not in results:
+            digest, _ = compute(iid, [])
+            results[iid] = digest
+    return results
+
+
+def _model_hashes(
+    model: AssetModel,
+    resolve_component: Callable[[str], str] | None = None,
+) -> dict[str, str]:
+    """Return ``{instance_id: node_hash}`` for every item in *model*."""
+    return _hash_nodes(
+        model,
+        (item.instance_id for item in model.items),
+        resolve_component=resolve_component,
+    )
 
 
 def node_hash(
@@ -197,42 +211,11 @@ def node_hash(
     target_item = next((item for item in model.items if item.uid == uid), None)
     if target_item is None:
         raise KeyError(f"Unknown node uid: {uid!r}")
-    by_id = {item.instance_id: item for item in model.items}
-    incoming: dict[str, list[AssetEdge]] = {item.instance_id: [] for item in model.items}
-    for edge in model.edges:
-        if edge.target in incoming:
-            incoming[edge.target].append(edge)
-    memo: dict[str, str] = {}
-
-    def compute(instance_id: str, visiting: list[str]) -> tuple[t.Any, bool]:
-        if instance_id in memo:
-            return memo[instance_id], False
-        if instance_id not in by_id:
-            return {"$missing": instance_id}, False
-        if instance_id in visiting:
-            return {"$cycle": len(visiting) - visiting.index(instance_id)}, True
-        next_visiting = [*visiting, instance_id]
-        tainted = False
-
-        def upstream(src: str) -> t.Any:
-            nonlocal tainted
-            val, cyclic = compute(src, next_visiting)
-            if cyclic:
-                tainted = True
-            return val
-
-        digest = _compute_node_hash(
-            by_id[instance_id],
-            incoming[instance_id],
-            upstream,
-            resolve_component=resolve_component,
-        )
-        if not tainted:
-            memo[instance_id] = digest
-        return digest, tainted
-
-    digest, _ = compute(target_item.instance_id, [])
-    return digest
+    return _hash_nodes(
+        model,
+        (target_item.instance_id,),
+        resolve_component=resolve_component,
+    )[target_item.instance_id]
 
 
 def _free_instance_id(name: str, taken: Collection[str]) -> str:
@@ -378,25 +361,23 @@ def copy_nodes(
     if target is not None:
         target_items_by_id = {item.instance_id: item for item in target.items}
         taken.update(target_items_by_id)
-        if deduplicate or reuse_map:
-            target_hashes = _model_hashes(target, resolve_component=resolve_component)
         if deduplicate:
+            target_hashes = _model_hashes(target, resolve_component=resolve_component)
             for item in target.items:
                 if item.instance_id in excluded:
                     continue
                 digest = target_hashes[item.instance_id]
                 target_by_hash.setdefault(digest, []).append(item.instance_id)
-            if reuse_map:
-                for edge in target.edges:
-                    if edge.target in target_items_by_id:
-                        target_incoming_keys.setdefault(edge.target, set()).add(
-                            (
-                                edge.source,
-                                edge.source_port,
-                                edge.target_port,
-                                _canonical_json(edge.transform or []),
-                            )
+            for edge in target.edges:
+                if edge.target in target_items_by_id:
+                    target_incoming_keys.setdefault(edge.target, set()).add(
+                        (
+                            edge.source,
+                            edge.source_port,
+                            edge.target_port,
+                            _canonical_json(edge.transform or []),
                         )
+                    )
 
     id_map: dict[str, str] = {}
     uid_map: dict[str, str] = {}
@@ -430,37 +411,39 @@ def copy_nodes(
 
     for src_iid in to_copy:
         src_item = source_items[src_iid]
-        candidate_hash = _compute_node_hash(
-            src_item,
-            incoming[src_iid],
-            _source_hash,
-            resolve_component=resolve_component,
-        )
-        if deduplicate and candidate_hash in target_by_hash:
-            candidates = target_by_hash[candidate_hash]
-            pinned_edges = {
-                (
-                    id_map[edge.source],
-                    edge.source_port,
-                    edge.target_port,
-                    _canonical_json(edge.transform or []),
-                )
-                for edge in incoming[src_iid]
-                if edge.source in reuse_map
-            }
-            existing_iid = next(
-                (
-                    cand
-                    for cand in candidates
-                    if not pinned_edges or pinned_edges <= target_incoming_keys.get(cand, set())
-                ),
-                None,
+        if deduplicate and not any(edge.source in created_src_ids for edge in incoming[src_iid]):
+            candidate_hash = _compute_node_hash(
+                src_item,
+                incoming[src_iid],
+                _source_hash,
+                resolve_component=resolve_component,
             )
-            if existing_iid is not None:
-                id_map[src_iid] = existing_iid
-                uid_map[src_item.uid] = target_items_by_id[existing_iid].uid
-                resolved_hashes[src_iid] = candidate_hash
-                continue
+            if candidate_hash in target_by_hash:
+                candidates = target_by_hash[candidate_hash]
+                pinned_edges = {
+                    (
+                        id_map[edge.source],
+                        edge.source_port,
+                        edge.target_port,
+                        _canonical_json(edge.transform or []),
+                    )
+                    for edge in incoming[src_iid]
+                    if edge.source in id_map
+                }
+                existing_iid = next(
+                    (
+                        cand
+                        for cand in candidates
+                        if not pinned_edges
+                        or pinned_edges <= target_incoming_keys.get(cand, set())
+                    ),
+                    None,
+                )
+                if existing_iid is not None:
+                    id_map[src_iid] = existing_iid
+                    uid_map[src_item.uid] = target_items_by_id[existing_iid].uid
+                    resolved_hashes[src_iid] = candidate_hash
+                    continue
 
         base_name = preferred_names.get(src_iid, src_iid) if preferred_names else src_iid
         new_iid = _free_instance_id(base_name, taken)
@@ -481,7 +464,6 @@ def copy_nodes(
         created_src_ids.add(src_iid)
         id_map[src_iid] = new_iid
         uid_map[src_item.uid] = new_uid
-        resolved_hashes[src_iid] = candidate_hash
 
     new_edges = [
         dataclasses.replace(
