@@ -16,7 +16,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel_agents import AgentDrawer, ModelChoice, RunState
 from panel_agents.adapters.pydantic_ai import ActionToolset, AgentRunner
-from panel_agents.events import RunStarted, ToolCallStart
+from panel_agents.events import RunError, RunStarted, ToolCallStart
 
 from panel_flowdash.ai import (
     ModelEntry,
@@ -822,7 +822,8 @@ class AgentSession:
         def cancel():
             nonlocal cancelled
             cancelled = True
-            self.runner.cancel()
+            if self.runner.run_id == run_id:
+                self.runner.cancel()
             for task in task_ref:
                 if not task.done():
                     task.cancel()
@@ -837,6 +838,10 @@ class AgentSession:
                 on_progress(f"{label}…")
 
         async def run():
+            if cancelled:
+                if on_cancel is not None:
+                    on_cancel()
+                return
             task = asyncio.current_task()
             if task is not None:
                 task_ref.append(task)
@@ -1249,12 +1254,9 @@ class _SessionRunner(AgentRunner):
                     )
                 else:
                     self._last_cancelled = True
-                    if editor.edit_history.artifact_id != artifact_id:
-                        editor.edit_history.rollback_request(
-                            run_id, *before, dirty=dirty, artifact_id=artifact_id
-                        )
-                    else:
-                        editor.edit_history.drop_requests(run_id)
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
                     return None
                 return output
         finally:
@@ -1349,13 +1351,11 @@ def _step_label(tool_name: str) -> str:
         try:
             return entry({})
         except Exception:
-            pass
+            logger.debug("Could not format step label for tool %r", tool_name, exc_info=True)
     return tool_name.replace("_", " ").capitalize()
 
 
 def _run_was_cancelled(state: RunState, run_id: str) -> bool:
-    from panel_agents.events import RunError
-
     run = state.runs.get(run_id)
     if run is not None and getattr(run, "status", None) == "cancelled":
         return True

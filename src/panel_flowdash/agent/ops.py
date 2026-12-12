@@ -3372,11 +3372,14 @@ class DashboardOps:
                 drop_names = {names.get(iid, iid) for iid in drop_ids}
                 explicit_idx = operation.get("index")
                 removed_before = 0
+                removed_above = 0
                 kept: list[dict[str, t.Any]] = []
                 removed = 0
                 for idx, existing in enumerate(blocks):
                     if existing.get("node") in drop_names:
                         removed += 1
+                        if idx < insert.index:
+                            removed_above += 1
                         if isinstance(explicit_idx, int) and idx < explicit_idx:
                             removed_before += 1
                     else:
@@ -3384,7 +3387,8 @@ class DashboardOps:
                 if removed:
                     report["blocks"] = kept
                     blocks = kept
-                    insert.inserted = max(0, insert.inserted - removed)
+                    insert.index = max(0, insert.index - removed_above)
+                    insert.inserted = max(0, insert.inserted - (removed - removed_above))
                     insert.auto_nodes = [iid for iid in insert.auto_nodes if iid not in drop_ids]
                     if isinstance(explicit_idx, int):
                         operation = {**operation, "index": max(0, explicit_idx - removed_before)}
@@ -3398,18 +3402,37 @@ class DashboardOps:
         block = operation.get("block")
         if op == "insert":
             idx = operation.get("index")
-            if isinstance(idx, int) and idx <= insert.cursor:
-                insert.inserted += 1
-            if isinstance(block, dict) and ("text" in block or "heading" in block):
-                insert.explicit_blocks = True
+            if isinstance(idx, int):
+                if idx < insert.index:
+                    insert.index += 1
+                elif idx <= insert.cursor:
+                    insert.inserted += 1
+                    if isinstance(block, dict) and ("text" in block or "heading" in block):
+                        insert.explicit_blocks = True
         elif (
             op == "update" and isinstance(block, dict) and ("text" in block or "heading" in block)
         ):
             insert.explicit_blocks = True
         elif op == "remove":
             idx = operation.get("index")
-            if isinstance(idx, int) and insert.index <= idx < insert.cursor:
-                insert.inserted = max(0, insert.inserted - 1)
+            if isinstance(idx, int):
+                if idx < insert.index:
+                    insert.index = max(0, insert.index - 1)
+                elif idx < insert.cursor:
+                    insert.inserted = max(0, insert.inserted - 1)
+        elif op == "move":
+            src, dst = operation.get("index"), operation.get("to")
+            if isinstance(src, int) and isinstance(dst, int) and src != dst:
+                was_above = src < insert.index
+                was_inside = insert.index <= src < insert.cursor
+                if was_above:
+                    insert.index = max(0, insert.index - 1)
+                elif was_inside:
+                    insert.inserted = max(0, insert.inserted - 1)
+                if dst < insert.index or (was_above and dst == insert.index):
+                    insert.index += 1
+                elif (was_inside and dst <= insert.cursor) or (insert.index < dst < insert.cursor):
+                    insert.inserted += 1
 
     def set_report(self, blocks_yaml: str) -> list[Issue]:
         """Replace the report with YAML: a list of blocks, or a mapping with ``title`` and ``blocks``.

@@ -8311,6 +8311,19 @@ class FlowDash(Viewer):
             self._deferred_tiles = set()
         self._deferring.add(run_id)
 
+    def _discard_tile_layout(self, run_id: str | None = None):
+        """Drop deferred tile layout for *run_id* without laying out or recording an edit."""
+        if run_id is not None and self._deferring - {run_id}:
+            self._deferring.discard(run_id)
+            dropped = self._deferred_by_run.pop(run_id, set())
+            if self._deferred_tiles is not None:
+                self._deferred_tiles -= dropped
+            return
+        self._deferred_tiles = None
+        self._deferred_rearrange = False
+        self._deferring.clear()
+        self._deferred_by_run.clear()
+
     def _release_tile_layout(self, run_id: str | None = None):
         """Lay out the tiles added while the layout was deferred.
 

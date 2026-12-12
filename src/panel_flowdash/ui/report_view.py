@@ -725,7 +725,8 @@ class ReportView(Viewer):
         self._insert_index: int | None = None
         self._ask_state: _InlineAsk | None = None
         self._ask_dashboard_id: str | None = None
-        self._ask_picker_key: tuple | None = None
+        self._ask_picker: t.Any = None
+        self._ask_picker_model_id: str | None = None
         self._ask_progress_text = text_typography(
             "Asking AI…",
             variant="body2",
@@ -1959,7 +1960,7 @@ class ReportView(Viewer):
             return
         bar = getattr(editor, "_dashboard_bar", None)
         if bar is not None:
-            bar._edit()
+            bar.enter_edit()
         else:
             editor.editable = True
 
@@ -2048,22 +2049,56 @@ class ReportView(Viewer):
         return self.editor.report or {"blocks": report_blocks(self.editor).blocks}
 
     def _on_title(self, event):
-        if self._syncing_title or not self._title_input.visible or not self._editing():
+        if (
+            self._syncing_title
+            or not self._title_input.visible
+            or not self._editing()
+            or self._ask_running
+        ):
             return
         report = self._current_report()
         title = (event.new or "").strip()
         current = report.get("title")
         dashboard = self.editor.dashboard
+        # Match report_blocks()'s default title for an unsaved dashboard so leaving it
+        # unchanged does not customize a derived report or store an "Untitled" override.
         own = dashboard.title if dashboard is not None else "Untitled"
         wanted = None if not title or title == own else title
         if wanted != current:
             self._edit(set_title(report, wanted), "Renamed the report", coalesce=True)
+
+    @property
+    def _ask_running(self) -> bool:
+        return self._ask_state is not None and self._ask_state.status == "running"
+
+    def _sync_ask_lock(self):
+        locked = self._ask_running
+        if self._authoring:
+            self._drag.enabled = not locked
+            self._resize.enabled = not locked
+        self._title_input.disabled = locked
+        for _slot, button in self._slots:
+            button.disabled = locked
+        for item in self._edit_items:
+            item.handle.disabled = locked
+            item.menu.disabled = locked
+            if item.heading is not None:
+                item.heading.disabled = locked
+            if item.caption is not None:
+                item.caption.disabled = locked
+            if item.resize is not None:
+                item.resize.disabled = locked
+            if item.text is not None:
+                if locked:
+                    item.text.close()
+                item.text.disabled = locked
 
     def _clear_editing(self):
         self._cancel_ask(relayout=False)
         self._edit_items = []
         self._drag.enabled = False
         self._resize.enabled = False
+        self._title_input.disabled = False
         self._insert_index = None
         if self._edit_blocks.objects:
             self._edit_blocks.objects = []
@@ -2105,8 +2140,8 @@ class ReportView(Viewer):
             items.append(item)
             labels.append(self._block_label(block))
         self._edit_items = items
-        self._drag.enabled = True
-        self._resize.enabled = True
+        self._drag.enabled = not self._ask_running
+        self._resize.enabled = not self._ask_running
         if self._insert_index is not None and self._insert_index > len(blocks):
             self._insert_index = None
         if self._ask_state is not None and self._ask_state.index > len(blocks):
@@ -2159,6 +2194,7 @@ class ReportView(Viewer):
         stable.extend(obj for obj in objects if id(obj) not in seen)
         if list(self._edit_blocks.objects) != stable:
             self._edit_blocks.objects = stable
+        self._sync_ask_lock()
 
     def _slot(self, index: int, after: str | None, count: int) -> pn.FlexBox:
         """Return the place to insert a block at *index*, after the block labelled *after*."""
@@ -2582,7 +2618,7 @@ class ReportView(Viewer):
 
     def _on_menu(self, item: _EditItem, choice: t.Any):
         action = choice.get("action") if isinstance(choice, dict) else None
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
         report = self._current_report()
         if item.index >= len(report["blocks"]):
@@ -2643,7 +2679,7 @@ class ReportView(Viewer):
                 editor.surface = "workspace"
 
     def _move(self, index: int, to: int):
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
         report = self._current_report()
         blocks = report["blocks"]
@@ -2659,7 +2695,7 @@ class ReportView(Viewer):
         A drag or a reset is a version of its own; a run of arrow key presses
         (*key*) is batched into one.
         """
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
         report = self._current_report()
         blocks = report["blocks"]
@@ -2690,7 +2726,7 @@ class ReportView(Viewer):
         return f"Moved {name}"
 
     def _on_heading(self, item: _EditItem, event):
-        if item.updating or not self._editing():
+        if item.updating or not self._editing() or self._ask_running:
             return
         report = self._current_report()
         text = (event.new or "").strip()
@@ -2710,7 +2746,7 @@ class ReportView(Viewer):
             )
 
     def _on_text(self, item: _EditItem, text: str):
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
         report = self._current_report()
         if item.index >= len(report["blocks"]):
@@ -2729,7 +2765,7 @@ class ReportView(Viewer):
                 other.text.close()
 
     def _on_caption(self, item: _EditItem, event):
-        if item.updating or not self._editing():
+        if item.updating or not self._editing() or self._ask_running:
             return
         report = self._current_report()
         if item.index >= len(report["blocks"]):
@@ -2767,7 +2803,7 @@ class ReportView(Viewer):
     # The insert bar
 
     def _open_insert(self, index: int):
-        if not self._editing():
+        if not self._editing() or self._ask_running:
             return
         if self._ask_state is not None and self._ask_state.status == "error":
             self._ask_state = None
@@ -2782,47 +2818,63 @@ class ReportView(Viewer):
             self._insert_bar.reset()
             self._lay_out_blocks()
 
+    def _clear_ask_picker(self):
+        if self._ask_picker is not None:
+            self._ask_picker.runner = None
+            self._ask_picker = None
+            self._ask_picker_model_id = None
+            self._insert_bar.set_model_picker(None)
+
     def _sync_ask_controls(self, *_events):
         editor = self.editor
         self._insert_bar.ask_enabled = editor.ask_report is not None and not editor.read_only
         provider = editor.ask_report_models
         info = provider() if provider is not None else None
         if not info:
-            if self._ask_picker_key is not None:
-                self._ask_picker_key = None
-                self._insert_bar.set_model_picker(None)
+            self._clear_ask_picker()
             return
         models, model_id, runner, remember, actions = info
         if len(models) <= 1 or runner is None:
-            if self._ask_picker_key is not None:
-                self._ask_picker_key = None
-                self._insert_bar.set_model_picker(None)
+            self._clear_ask_picker()
             return
-        key = (
-            tuple((m.id, getattr(m, "label", None)) for m in models),
-            model_id,
-            id(runner),
-            remember,
-            list(actions),
-        )
-        if key == self._ask_picker_key:
+        actions = list(actions)
+        if self._ask_picker is None:
+            from panel_agents.components.model_picker import ModelPicker
+
+            from panel_flowdash.ui.chips import MODEL_PILL_CSS
+
+            picker = ModelPicker(
+                models=models,
+                value=model_id,
+                runner=runner,
+                remember=remember,
+                actions=actions,
+            )
+            view = picker.__panel__()
+            view.margin = 0
+            view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
+            self._ask_picker = picker
+            self._ask_picker_model_id = model_id
+            self._insert_bar.set_model_picker(picker)
             return
-        self._ask_picker_key = key
-        from panel_agents.components.model_picker import ModelPicker
-
-        from panel_flowdash.ui.chips import MODEL_PILL_CSS
-
-        picker = ModelPicker(
-            models=models,
-            value=model_id,
-            runner=runner,
-            remember=remember,
-            actions=actions,
-        )
-        view = picker.__panel__()
-        view.margin = 0
-        view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
-        self._insert_bar.set_model_picker(picker)
+        picker = self._ask_picker
+        runner_changed = picker.runner is not runner
+        if runner_changed:
+            picker.runner = runner
+        updates: dict[str, t.Any] = {}
+        if picker.models != models:
+            updates["models"] = models
+        if model_id != self._ask_picker_model_id:
+            updates["value"] = model_id
+        self._ask_picker_model_id = model_id
+        if picker.remember != remember:
+            updates["remember"] = remember
+        if picker.actions != actions:
+            updates["actions"] = actions
+        if updates:
+            picker.param.update(**updates)
+        if runner_changed and "models" not in updates:
+            picker._sync_models()
 
     def _sync_insert_choices(self):
         from panel_flowdash.agent.yaml_format import node_names
@@ -2860,7 +2912,7 @@ class ReportView(Viewer):
 
     def _insert(self, block: dict):
         index = self._insert_index
-        if index is None or not self._editing():
+        if index is None or not self._editing() or self._ask_running:
             return
         report = self._current_report()
         self._close_insert()

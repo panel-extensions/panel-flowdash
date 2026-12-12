@@ -178,9 +178,11 @@ dashboard and start it only once they confirm.
 #: What an agent that writes reports is told during an inline Ask AI request in the Report view.
 REPORT_INSERT = """\
 The user invoked inline Ask AI in the Report view to insert content at block index {index}.
-Add ordinary report blocks there: write prose directly (or insert text blocks with {writer}),
-add a heading only when the content calls for one, and any views or groups you create are
-placed at that position. Do not repeat the user's prompt as a heading and do not call
+Any views or groups you create are placed at that position. If you do not insert text or
+heading blocks with {writer}, your final reply is inserted into the report at that position
+as written: write it as report prose for the reader, never describe or confirm what you did,
+and reply with an empty message if the views you added need no text. Add a heading only when
+the content calls for one. Do not repeat the user's prompt as a heading and do not call
 ask_in_report; the prompt is kept automatically as the blocks' provenance.
 """
 

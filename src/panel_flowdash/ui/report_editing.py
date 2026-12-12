@@ -460,6 +460,8 @@ class MarkdownArea(JSComponent):
 
     active = param.Boolean(default=False, doc="Whether the Markdown source is being edited.")
 
+    disabled = param.Boolean(default=False, doc="Whether editing is temporarily disabled.")
+
     placeholder = param.String(default="Write something…")
 
     _esm = "report_editing_markdown_area.js"
@@ -492,6 +494,8 @@ class MarkdownArea(JSComponent):
       opacity: 0; pointer-events: none; transition: opacity 120ms;
     }
     .fd-md-preview:hover::after, .fd-md-preview:focus-visible::after { opacity: 1; }
+    .fd-md-preview[aria-disabled="true"] { pointer-events: none; cursor: default; }
+    .fd-md-preview[aria-disabled="true"]::after { opacity: 0; }
     .fd-md-empty { color: var(--mui-palette-text-secondary, #666); font-style: italic; }
     .fd-md-area {
       display: block; box-sizing: border-box; width: 100%; resize: none; overflow: hidden;
@@ -524,6 +528,8 @@ class TextBlockEditor(Viewer):
     """
 
     values = param.List(default=[], doc="The values Insert value offers.")
+
+    disabled = param.Boolean(default=False, doc="Whether editing this text block is disabled.")
 
     def __init__(
         self,
@@ -601,10 +607,17 @@ class TextBlockEditor(Viewer):
         self.area.param.watch(self._on_value_synced, "value")
         self.area.param.watch(self._on_active, "active")
         self._sync_values()
+        self._sync_disabled()
 
     def __panel__(self):
         """Render the editor."""
         return self._layout
+
+    @param.depends("disabled", watch=True)
+    def _sync_disabled(self):
+        if self.disabled:
+            self.area.active = False
+        self.area.disabled = self.disabled
 
     @param.depends("values", watch=True)
     def _sync_values(self):

@@ -947,6 +947,12 @@ class EditHistory:
             self._held_runs.discard(run_id)
             self.end_requests(run_id)
 
+    def _set_dirty(self, dirty: bool):
+        if dirty:
+            self.editor._mark_dirty()
+        else:
+            self.editor.dirty = False
+
     def rollback_request(
         self,
         run_id: str | None,
@@ -956,23 +962,93 @@ class EditHistory:
         dirty: bool,
         artifact_id: str | None = None,
     ):
-        """Discard request *run_id*'s unpublished edits and restore the canvas to *value*."""
+        """Discard request *run_id*'s unpublished edits and restore the canvas when safe.
+
+        When nothing outside *run_id* edited this dashboard since *revision*,
+        the canvas returns to *value* and *run_id*'s turn is discarded. If a
+        person edited or saved while the run was in flight, their work is
+        preserved: only unpublished edits *run_id* made on top of the latest
+        applied version are reverted, and any already-published version of
+        *run_id* stays in history so undo steps back cleanly.
+        """
         if artifact_id is not None and artifact_id != self.artifact_id:
             for key, request in list(self._requests.items()):
                 if request.run_id == run_id:
                     del self._requests[key]
             return
-        self.drop_requests(run_id)
-        if self.snapshot()[1] != revision:
-            self._applying = True
-            try:
-                self.editor._restore_version(value)
-            finally:
-                self._applying = False
-        self.editor._turn_log.discard(run_id)
-        self.editor.dirty = dirty
-        if self.active:
+        self.editor._discard_tile_layout(run_id)
+        own_reqs = [
+            request
+            for request in self._requests.values()
+            if request.run_id == run_id and request.artifact_id == self.artifact_id
+        ]
+        for request in own_reqs:
+            if request.stale:
+                self._snapshot_request(request)
+        if not self.active:
+            self.drop_requests(run_id)
+            if self.snapshot()[1] != revision:
+                self._applying = True
+                try:
+                    self.editor._restore_version(value)
+                finally:
+                    self._applying = False
+                self._set_dirty(dirty)
+            self.editor._turn_log.discard(run_id)
+            return
+
+        artifact = self.artifact
+        applied = artifact.applied_version if artifact is not None else None
+        applied_rev = _value_revision(applied.value) if applied is not None else None
+        other_pending_reqs = any(
+            request.artifact_id == self.artifact_id and request.run_id != run_id and request.ops
+            for request in self._requests.values()
+        )
+        cur_rev = self.snapshot()[1]
+        own_revs = {r.revision for r in own_reqs if r.revision is not None}
+        untouched_since_before = (
+            self._pending is None
+            and not other_pending_reqs
+            and (applied is None or applied_rev == revision)
+            and (cur_rev == revision or cur_rev in own_revs)
+        )
+        if untouched_since_before:
+            self.drop_requests(run_id)
+            if cur_rev != revision:
+                self._applying = True
+                try:
+                    self.editor._restore_version(value)
+                finally:
+                    self._applying = False
+                self._set_dirty((revision != self._saved) if self._saved is not None else dirty)
+            self.editor._turn_log.discard(run_id)
             self._head = revision
+            return
+
+        # A person edited or saved while this run was in flight: preserve their work.
+        has_unpublished = any(r.ops for r in own_reqs)
+        for key, request in list(self._requests.items()):
+            if request.run_id == run_id:
+                del self._requests[key]
+        if (
+            has_unpublished
+            and self._pending is None
+            and not other_pending_reqs
+            and applied is not None
+            and cur_rev in own_revs
+        ):
+            if applied_rev != cur_rev:
+                self._applying = True
+                try:
+                    self.editor._restore_version(applied.value)
+                finally:
+                    self._applying = False
+            self._head = applied_rev
+            self._set_dirty(self._head != self._saved)
+            if not any(v.run_id == run_id for v in artifact.versions):
+                self.editor._turn_log.discard(run_id)
+        elif has_unpublished:
+            self._head = cur_rev
 
     def _on_event(self, event):
         if isinstance(event, (RunFinished, RunError)) and self._requests:

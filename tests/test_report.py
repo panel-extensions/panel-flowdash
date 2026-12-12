@@ -1107,6 +1107,74 @@ class TestAuthoringView:
         assert view._insert_bar._picker is picker
         assert picker.value == "m2"
 
+        # Changing the chat model updates the existing picker in place without rebuilding it.
+        current_model = {"id": "m1"}
+        author.ask_report_models = lambda: (models, current_model["id"], runner, None, [])
+        view._sync_ask_controls()
+        assert view._insert_bar._picker is picker
+        current_model["id"] = "m2"
+        view._sync_ask_controls()
+        assert view._insert_bar._picker is picker
+        assert picker.value == "m2"
+        current_model["id"] = "m1"
+        view._sync_ask_controls()
+        assert view._insert_bar._picker is picker
+        assert picker.value == "m1"
+
+    def test_report_view_locks_editing_controls_while_inline_ask_is_running(self, author):
+        callbacks: dict[str, object] = {}
+
+        def fake_ask(prompt, index, **kwargs):
+            callbacks.update(kwargs)
+            return lambda: callbacks["on_cancel"]()
+
+        author.ask_report = fake_ask
+        view = author.report_view
+        view.sync()
+        text_item = next(item for item in view._edit_items if item.kind == "text")
+        text_item.text.open()
+        assert text_item.text.area.active
+
+        view._open_insert(1)
+        view._ask("Summarize the revenue")
+        assert view._ask_running
+        assert not view._drag.enabled
+        assert not view._resize.enabled
+        assert view._title_input.disabled
+        assert all(btn.disabled for _slot, btn in view._slots)
+        assert all(item.handle.disabled and item.menu.disabled for item in view._edit_items)
+        assert text_item.text.disabled
+        assert not text_item.text.area.active
+
+        # Editing actions are ignored while running.
+        before = author.report
+        view._move(0, 1)
+        view._on_text(text_item, "Ignored while running")
+        view._on_menu(view._edit_items[0], {"action": "remove"})
+        assert author.report == before
+
+        # Failure unlocks controls so the user can edit or retry.
+        callbacks["on_error"]("Temporary error")
+        assert not view._ask_running
+        assert view._drag.enabled
+        assert view._resize.enabled
+        assert not view._title_input.disabled
+        assert all(not btn.disabled for _slot, btn in view._slots)
+        assert all(
+            not item.handle.disabled and not item.menu.disabled for item in view._edit_items
+        )
+        assert not text_item.text.disabled
+
+    def test_enter_edit_uses_dashboard_bar_public_method(self, author):
+        author.editable = False
+        view = author.report_view
+        view.sync()
+        assert view._edit_button.visible
+        assert callable(getattr(author._dashboard_bar, "enter_edit", None))
+        view._enter_edit()
+        assert author.editable
+        assert author.surface == "report"
+
     def test_reordering_keeps_edit_blocks_stable_and_reuses_group_and_turn_sections(self, author):
         from panel_flowdash.turns import agent_edits
 
