@@ -1,10 +1,12 @@
 """UI tests for the wind energy example: its seeded dashboards open and respond."""
 
 import importlib.util
+import os
 import re
 import sys
 from pathlib import Path
 
+import panel as pn
 import pytest
 from panel.tests.util import wait_until
 
@@ -14,12 +16,19 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.auto_layout import TILE_GUTTER
 from panel_flowdash.registry import build_registry
 
-from .util import serve_component, stable_box, tile_sizes_match
+from .util import (
+    goto_served,
+    serve_module_app,
+    stable_box,
+    stable_boxes,
+    tile_sizes_match,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
 
 EXAMPLE = Path(__file__).parents[2] / "examples" / "wind_energy"
+SECTIONS = {"Sources", "Controls", "Transforms", "Views", "Explore"}
 
 # The example's dashboards draw maps and charts of 72,000 turbines. The server
 # has them ready in a second or two, but the browser takes over 20 s to render
@@ -28,6 +37,7 @@ EXAMPLE_LOAD_TIMEOUT = 45000
 
 pytestmark = [
     pytest.mark.ui,
+    pytest.mark.xdist_group("example_wind_energy"),
     pytest.mark.skipif(
         not (EXAMPLE / "_data" / "turbines.csv.gz").exists(), reason="Example data not available."
     ),
@@ -36,22 +46,37 @@ pytestmark = [
 ]
 
 
-@pytest.fixture
-def serve_example(page, tmp_path, monkeypatch):
-    monkeypatch.setenv("WIND_ENERGY_DB", str(tmp_path / "dashboards.db"))
-    monkeypatch.setattr(sys, "path", [str(EXAMPLE), *sys.path])
-    spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
-    project = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(project)
-    project.store.close()
-    store = MemoryAssetStore()
-    # Owned by the test user, so the dashboards can be edited.
-    project.seed_dashboards(store, resolve_identity().user)
-    registry = build_registry(EXAMPLE)
+@pytest.fixture(scope="module")
+def _wind_server(tmp_path_factory):
+    """Load the wind energy example and serve it once for all tests in this module."""
+    tmp_dir = tmp_path_factory.mktemp("wind_energy")
+    prev_db = os.environ.get("WIND_ENERGY_DB")
+    os.environ["WIND_ENERGY_DB"] = str(tmp_dir / "dashboards.db")
+    sys.path.insert(0, str(EXAMPLE))
+    try:
+        spec = importlib.util.spec_from_file_location("wind_energy_init", EXAMPLE / "__init__.py")
+        project = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(project)
+        project.store.close()
+        registry = build_registry(EXAMPLE)
 
-    def serve(asset_id):
-        def app():
-            return FlowDashApp(
+        from Sources import _data as wind_data
+
+        turbines_df = wind_data._read_turbines()
+        population_df = wind_data._read_population()
+        owner = resolve_identity().user
+        apps: list[FlowDashApp] = []
+
+        def factory():
+            # Re-register extensions and warm cached CSVs after per-test cleanup fixtures.
+            pn.extension("tabulator", "vega", "deckgl")
+            pn.state.cache["wind_energy_turbines"] = turbines_df
+            pn.state.cache["wind_energy_population"] = population_df
+            args = pn.state.session_args
+            asset_id = args.get("asset", [b"wind-overview"])[0].decode()
+            store = MemoryAssetStore()
+            project.seed_dashboards(store, owner)
+            app = FlowDashApp(
                 registry=registry,
                 store=store,
                 home_dashboard=asset_id,
@@ -61,13 +86,35 @@ def serve_example(page, tmp_path, monkeypatch):
                 editor_options=project.editor_options,
                 page_options=project.page_options,
             )
+            apps.append(app)
+            return app
 
-        serve_component(page, app)
+        routes = {"/": factory, "/asset/[^/]+": factory}
+        with serve_module_app(routes) as base_url:
+            yield base_url, apps
+    finally:
+        if prev_db is None:
+            os.environ.pop("WIND_ENERGY_DB", None)
+        else:
+            os.environ["WIND_ENERGY_DB"] = prev_db
+        if str(EXAMPLE) in sys.path:
+            sys.path.remove(str(EXAMPLE))
+        for name in list(sys.modules):
+            if name.split(".")[0] in SECTIONS:
+                del sys.modules[name]
 
-    yield serve
-    for name in list(sys.modules):
-        if name.split(".")[0] in {"Sources", "Controls", "Transforms", "Views", "Explore"}:
-            del sys.modules[name]
+
+@pytest.fixture
+def serve_example(page, _wind_server):
+    base_url, apps = _wind_server
+
+    def serve(asset_id, edit=False):
+        apps.clear()
+        suffix = f"/asset/{asset_id}?edit=true" if edit else f"/?asset={asset_id}"
+        goto_served(page, base_url, suffix=suffix)
+        return apps[-1]
+
+    return serve
 
 
 def test_overview_shows_kpis_and_the_largest_projects(page, serve_example):
@@ -104,25 +151,34 @@ def _overlap(a, b):
     return max(0, min(a["y"] + a["height"], b["y"] + b["height"]) - max(a["y"], b["y"]))
 
 
-@pytest.mark.parametrize("width", [1440, 900])
-def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example, width):
-    page.set_viewport_size({"width": width, "height": 900})
+def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example):
+    page.set_viewport_size({"width": 1440, "height": 900})
     serve_example("wind-data-quality")
 
     gate = page.get_by_text("Gate status", exact=True).filter(visible=True).first
     expect(gate).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
-    bar = stable_box(page.locator(".fd-controls-bar"), page)
-    select = stable_box(page.locator(".MuiFormControl-root").filter(has_text="State").first, page)
-    tile = stable_box(gate, page)
 
-    # A small select, which still holds its floating label inside the bar.
-    assert select["height"] >= 30
-    assert bar["y"] <= select["y"]
-    assert select["y"] + select["height"] <= bar["y"] + bar["height"]
-    assert bar["y"] + bar["height"] <= tile["y"]
-    # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
-    tiles = page.locator(".flowdash-tile").filter(visible=True)
-    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= 130 + TILE_GUTTER
+    for width in (1440, 900):
+        page.set_viewport_size({"width": width, "height": 900})
+        bar, select, tile = stable_boxes(
+            [
+                page.locator(".fd-controls-bar"),
+                page.locator(".MuiFormControl-root").filter(has_text="State").first,
+                gate,
+            ],
+            page,
+        )
+
+        # A small select, which still holds its floating label inside the bar.
+        assert select["height"] >= 30, width
+        assert bar["y"] <= select["y"], width
+        assert select["y"] + select["height"] <= bar["y"] + bar["height"], width
+        assert bar["y"] + bar["height"] <= tile["y"], width
+        # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
+        tiles = page.locator(".flowdash-tile").filter(visible=True)
+        assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= (
+            130 + TILE_GUTTER
+        ), width
 
 
 def _bar_button(page, label):
@@ -135,10 +191,13 @@ def test_view_actions_lead_with_the_output_switch(page, serve_example):
     serve_example("wind-data-quality")
     expect(_bar_button(page, "Dashboard")).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
 
-    boxes = [
-        stable_box(_bar_button(page, label), page)
-        for label in ["Dashboard", "Ask", "Edit", "Refresh", "Off", "more_vert"]
-    ]
+    boxes = stable_boxes(
+        [
+            _bar_button(page, label)
+            for label in ["Dashboard", "Ask", "Edit", "Refresh", "Off", "more_vert"]
+        ],
+        page,
+    )
     lefts = [box["x"] for box in boxes]
     assert lefts == sorted(lefts)
     # All in the dashboard bar, on one line at this width.
@@ -162,32 +221,39 @@ _SCROLL_REGION = """
 """
 
 
-@pytest.mark.parametrize("height", [900, 768])
-@pytest.mark.parametrize("query", ["", "map"])
-def test_palette_hint_never_covers_an_entry(page, serve_example, height, query):
-    page.set_viewport_size({"width": 1440, "height": height})
-    serve_example("wind-data-quality")
-    _bar_button(page, "Edit").click(timeout=EXAMPLE_LOAD_TIMEOUT)
+def test_palette_hint_never_covers_an_entry(page, serve_example):
+    page.set_viewport_size({"width": 1440, "height": 900})
+    serve_example("wind-data-quality", edit=True)
     search = page.get_by_placeholder("Search components")
-    # The editor is built once Edit is pressed, which takes as long as the first render.
     expect(search).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
-    if query:
-        search.fill(query)
-        expect(page.get_by_text("Data Table", exact=True)).to_have_count(0)
 
-    # The hint's text can render after the list, shrinking the list's region and
-    # leaving an entry scrolled to before it below the region's end.
-    hint = stable_box(page.locator(".MuiPaper-root").filter(has_text="Drag onto the canvas"), page)
-    last = page.locator(".MuiListItemButton-root").last
-    last.scroll_into_view_if_needed()
-    box = stable_box(last, page)
-    region = last.evaluate(_SCROLL_REGION)
-    # Entries scroll in a region of their own, which ends above the hint.
-    assert region is not None
-    assert _overlap(region, hint) == 0
-    # Within a pixel, as scrolling to the end lands on a fractional offset.
-    assert box["y"] >= region["y"] - 1
-    assert box["y"] + box["height"] <= min(region["y"] + region["height"], hint["y"]) + 1
+    hint_loc = page.locator(".MuiPaper-root").filter(has_text="Drag onto the canvas")
+    for height in (900, 768):
+        page.set_viewport_size({"width": 1440, "height": height})
+        for query in ("", "map"):
+            search.fill(query)
+            if query:
+                expect(page.get_by_text("Data Table", exact=True)).to_have_count(0)
+            else:
+                expect(page.get_by_text("Data Table", exact=True).first).to_be_visible()
+
+            # The hint's text can render after the list, shrinking the list's region and
+            # leaving an entry scrolled to before it below the region's end.
+            last = page.locator(".MuiListItemButton-root").last
+            last.scroll_into_view_if_needed()
+            hint, box = stable_boxes([hint_loc, last], page)
+            region = last.evaluate(_SCROLL_REGION)
+            # Entries scroll in a region of their own, which ends above the hint.
+            assert region is not None, (height, query)
+            assert _overlap(region, hint) == 0, (height, query)
+            # Within a pixel, as scrolling to the end lands on a fractional offset.
+            assert box["y"] >= region["y"] - 1, (height, query)
+            assert (
+                box["y"] + box["height"] <= min(region["y"] + region["height"], hint["y"]) + 1
+            ), (
+                height,
+                query,
+            )
 
 
 def _tile_by_id(page, editor, instance_id):
@@ -200,30 +266,20 @@ def _tile_by_id(page, editor, instance_id):
 
 
 def _edit_layout(page, editor):
-    # Edit stays disabled while the dashboard loads and renders its first view,
-    # so clicking it waits for the first render and enters edit mode right away.
-    page.get_by_role("button", name="Edit", exact=True).click(timeout=EXAMPLE_LOAD_TIMEOUT)
-    wait_until(lambda: editor.editable, page, timeout=8000)
-    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.editable, page, timeout=EXAMPLE_LOAD_TIMEOUT)
+    if editor.mode != "dashboard":
+        page.get_by_role("button", name="Layout").click(timeout=EXAMPLE_LOAD_TIMEOUT)
     wait_until(
-        lambda: editor.mode == "dashboard" and editor._tile_grid.editable, page, timeout=8000
+        lambda: editor.mode == "dashboard" and editor._tile_grid.editable,
+        page,
+        timeout=EXAMPLE_LOAD_TIMEOUT,
     )
 
 
-def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(
-    page, serve_example, monkeypatch
-):
-    apps = []
-    init = FlowDashApp.__init__
-
-    def remember(self, *args, **kwargs):
-        init(self, *args, **kwargs)
-        apps.append(self)
-
-    monkeypatch.setattr(FlowDashApp, "__init__", remember)
+def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(page, serve_example):
     page.set_viewport_size({"width": 1600, "height": 1000})
-    serve_example("wind-overview")
-    editor = apps[0]._editor
+    app = serve_example("wind-overview", edit=True)
+    editor = app._editor
     _edit_layout(page, editor)
     expect(page.locator(".muuri-grid-item").filter(visible=True).first).to_be_visible(
         timeout=EXAMPLE_LOAD_TIMEOUT
@@ -233,22 +289,19 @@ def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(
 
     _tile_by_id(page, editor, "kpi_capacity").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_capacity"), page, timeout=8000)
-    # The panel's buttons are rebuilt for the selected tile; a slow browser may still show the old ones.
-    page.wait_for_timeout(1500)
-    page.get_by_text("Move to top bar").first.click()
+    move_btn = page.get_by_text("Move to top bar").first
+    stable_box(move_btn, page)
+    move_btn.click()
     wait_until(lambda: "kpi_capacity" not in editor._grid_ids, page, timeout=20000)
-    page.wait_for_timeout(500)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
 
     # Undo puts the tile back in the middle of the grid, and redo takes it out again.
     page.evaluate("document.activeElement?.blur()")
     page.keyboard.press("ControlOrMeta+z")
     wait_until(lambda: "kpi_capacity" in editor._grid_ids, page, timeout=20000)
-    page.wait_for_timeout(500)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
     page.keyboard.press("ControlOrMeta+Shift+z")
     wait_until(lambda: "kpi_capacity" not in editor._grid_ids, page, timeout=20000)
-    page.wait_for_timeout(500)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
 
     # A reorder in the browser sends the sizes the grid draws back to the editor.
@@ -264,7 +317,7 @@ def test_tiles_keep_their_sizes_after_a_top_bar_move_its_undo_and_a_reorder(
         page.mouse.move(x, y)
         page.wait_for_timeout(20)
     page.mouse.up()
-    page.wait_for_timeout(1000)
+    page.wait_for_timeout(500)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
     after = {e["instance_id"]: (e["width"], e["height"]) for e in editor.layout if "width" in e}
     assert {iid: after[iid] for iid in sizes if iid in after} == {
@@ -298,30 +351,19 @@ def _tiles_overlap(page) -> bool:
     )
 
 
-def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(
-    page, serve_example, monkeypatch
-):
-    apps = []
-    init = FlowDashApp.__init__
-
-    def remember(self, *args, **kwargs):
-        init(self, *args, **kwargs)
-        apps.append(self)
-
-    monkeypatch.setattr(FlowDashApp, "__init__", remember)
+def test_moving_a_tile_from_the_middle_of_a_row_leaves_no_overlap(page, serve_example):
     page.set_viewport_size({"width": 1600, "height": 1000})
-    serve_example("wind-data-quality")
-    editor = apps[0]._editor
+    app = serve_example("wind-data-quality", edit=True)
+    editor = app._editor
     _edit_layout(page, editor)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=EXAMPLE_LOAD_TIMEOUT)
-    page.wait_for_timeout(1000)
-    assert not _tiles_overlap(page)
+    wait_until(lambda: not _tiles_overlap(page), page, timeout=8000)
 
     _tile_by_id(page, editor, "kpi_checked").click()
     wait_until(lambda: editor._inspector._shown == ("node", "kpi_checked"), page, timeout=8000)
-    page.wait_for_timeout(1500)
-    page.get_by_text("Move to top bar").first.click()
+    move_btn = page.get_by_text("Move to top bar").first
+    stable_box(move_btn, page)
+    move_btn.click()
     wait_until(lambda: "kpi_checked" not in editor._grid_ids, page, timeout=20000)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=20000)
-    page.wait_for_timeout(1500)
-    assert not _tiles_overlap(page)
+    wait_until(lambda: not _tiles_overlap(page), page, timeout=8000)

@@ -10,7 +10,7 @@ from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
 from .test_ui_view_header import COMPONENTS, _store
-from .util import serve_component, stable_box
+from .util import serve_component, stable_box, stable_boxes
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -68,11 +68,12 @@ def _first_tile_top(page):
 def _assert_reachable(page, names):
     """Each named button is shown inside the window, and no two of them overlap."""
     width = page.viewport_size["width"]
-    boxes = []
-    for name in names:
-        button = _button(page, name)
+    buttons = [_button(page, name) for name in names]
+    for button in buttons:
         expect(button).to_be_visible()
-        box = stable_box(button, page)
+    settled = stable_boxes(buttons, page)
+    boxes = []
+    for name, box in zip(names, settled, strict=True):
         assert box["x"] >= 0
         assert box["x"] + box["width"] <= width + 1, name
         boxes.append((name, box))
@@ -121,24 +122,31 @@ def test_the_breadcrumb_is_the_only_title(page):
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
-@pytest.mark.parametrize("width", [1440, 1024])
-def test_every_view_action_is_reachable(page, width, header_layout):
+def test_every_view_action_is_reachable(page, header_layout):
     store, dash = _store()
-    _serve(page, store, dash, width=width, header_layout=header_layout)
+    _serve(page, store, dash, width=1440, header_layout=header_layout)
 
-    _assert_reachable(page, VIEW_ACTIONS + TOP_BAR)
-    lefts = [stable_box(_button(page, name), page)["x"] for name in ("Dashboard", "Ask", "Edit")]
-    assert lefts == sorted(lefts)
+    for width in (1440, 1024):
+        page.set_viewport_size({"width": width, "height": 900})
+        _assert_reachable(page, VIEW_ACTIONS + TOP_BAR)
+        lefts = [
+            box["x"]
+            for box in stable_boxes(
+                [_button(page, name) for name in ("Dashboard", "Ask", "Edit")], page
+            )
+        ]
+        assert lefts == sorted(lefts), width
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
-@pytest.mark.parametrize("width", [1440, 1024])
-def test_every_edit_action_is_reachable(page, width, header_layout):
+def test_every_edit_action_is_reachable(page, header_layout):
     store, dash = _store()
-    _serve(page, store, dash, width=width, edit=True, header_layout=header_layout)
+    _serve(page, store, dash, width=1440, edit=True, header_layout=header_layout)
 
-    expect(page.get_by_text("All changes saved")).to_be_visible()
-    _assert_reachable(page, EDIT_ACTIONS + TOP_BAR)
+    for width in (1440, 1024):
+        page.set_viewport_size({"width": width, "height": 900})
+        expect(page.get_by_text("All changes saved")).to_be_visible()
+        _assert_reachable(page, EDIT_ACTIONS + TOP_BAR)
 
 
 def test_full_layout_has_its_own_row_and_the_search_field(page):
