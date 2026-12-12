@@ -94,9 +94,7 @@ class AssetTurn:
     def to_dict(self) -> dict[str, t.Any]:
         """Return the turn as JSON data, leaving out fields that are not set."""
         return {
-            f.name: getattr(self, f.name)
-            for f in fields(self)
-            if getattr(self, f.name) is not None
+            name: val for name in _TURN_FIELD_NAMES if (val := getattr(self, name)) is not None
         }
 
     @classmethod
@@ -111,11 +109,11 @@ class AssetTurn:
         if not isinstance(data, dict):
             raise TurnError("turn", f"must be a mapping, not {type(data).__name__}.")
         values = {}
-        for f in fields(cls):
-            value = data.get(f.name)
+        for name in _TURN_FIELD_NAMES:
+            value = data.get(name)
             if value is not None and not isinstance(value, str):
-                raise TurnError(f.name, f"must be a string, got {value!r}.")
-            values[f.name] = value
+                raise TurnError(name, f"must be a string, got {value!r}.")
+            values[name] = value
         turn = cls(**values)
         if turn.id is None:
             raise TurnError("id", "is required.")
@@ -146,6 +144,17 @@ class AssetTurn:
         return turn
 
 
+_TURN_FIELD_NAMES = tuple(f.name for f in fields(AssetTurn))
+
+
+def _clone_turn(turn: AssetTurn) -> AssetTurn:
+    if type(turn) is AssetTurn:
+        cloned = AssetTurn.__new__(AssetTurn)
+        cloned.__dict__ = turn.__dict__.copy()
+        return cloned
+    return copy.deepcopy(turn)
+
+
 def decode_turns(value: t.Any) -> list[AssetTurn]:
     """Return stored turns, which may be missing (None), as a list of :class:`AssetTurn`.
 
@@ -158,6 +167,8 @@ def decode_turns(value: t.Any) -> list[AssetTurn]:
         return []
     if not isinstance(value, list):
         raise TypeError(f"turns must be a list, not {type(value).__name__}")
+    if not value:
+        return []
     turns = [AssetTurn.from_dict(item) for item in value]
     ids = [turn.id for turn in turns]
     if len(set(ids)) != len(ids):
@@ -293,7 +304,7 @@ class TurnLog:
 
     def reset(self, turns: t.Iterable[AssetTurn], *, keep_open: bool = False):
         """Replace the turns, e.g. with a loaded dashboard's; *keep_open* keeps the open ones open."""
-        self.turns = [copy.deepcopy(turn) for turn in turns]
+        self.turns = [_clone_turn(turn) for turn in turns]
         ids = {turn.id for turn in self.turns}
         if keep_open:
             by_id = {turn.id: turn for turn in self.turns}
@@ -316,7 +327,7 @@ class TurnLog:
 
     def snapshot(self) -> list[AssetTurn]:
         """Return copies of the turns, for a model to keep."""
-        return copy.deepcopy(self.turns)
+        return [_clone_turn(turn) for turn in self.turns]
 
     def end_user_turn(self):
         """Close the person's open turn, so their next edit opens a new one."""
@@ -406,7 +417,7 @@ class TurnLog:
         turn = next((t for t in self.turns if t.id == turn_id), None)
         if turn is None or turn.status != "pending":
             return None
-        self._claimed[turn.id] = copy.deepcopy(turn)
+        self._claimed[turn.id] = _clone_turn(turn)
         turn.status = None
         turn.actor = "agent"
         turn.at = _now()
