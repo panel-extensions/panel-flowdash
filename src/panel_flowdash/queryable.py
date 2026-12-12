@@ -1006,6 +1006,22 @@ _QUERYABLE_PORT_TYPES = frozenset(
 )
 _NW_DF_PORT_TYPES = frozenset({"nw.dataframe", "narwhals.dataframe"})
 _NW_LF_PORT_TYPES = frozenset({"nw.lazyframe", "narwhals.lazyframe"})
+_DATASET_PORT_TYPES = frozenset(
+    {"dataset", "xr.dataset", "xarray.dataset", "xarray.core.dataset.dataset"}
+)
+
+
+def _is_xarray_dataset_type(cls: t.Any) -> bool:
+    return (
+        isinstance(cls, type)
+        and cls.__name__ == "Dataset"
+        and (cls.__module__ == "xarray" or cls.__module__.startswith("xarray."))
+    )
+
+
+def _class_has_xarray_dataset(class_: t.Any) -> bool:
+    classes = class_ if isinstance(class_, tuple) else (class_,)
+    return any(_is_xarray_dataset_type(c) for c in classes)
 
 
 def _is_pandas_dataframe_type(cls: t.Any) -> bool:
@@ -1081,6 +1097,7 @@ def accepts_queryable_delivery(
             return True
         if (
             _class_has_pandas(class_)
+            or _class_has_xarray_dataset(class_)
             or _class_matches(class_, Queryable)
             or _class_matches(class_, nw.DataFrame)
             or _class_matches(class_, nw.LazyFrame)
@@ -1089,7 +1106,11 @@ def accepts_queryable_delivery(
     if port_type is not None:
         pt = port_type.strip().lower()
         if pt in (
-            _PANDAS_PORT_TYPES | _QUERYABLE_PORT_TYPES | _NW_DF_PORT_TYPES | _NW_LF_PORT_TYPES
+            _PANDAS_PORT_TYPES
+            | _QUERYABLE_PORT_TYPES
+            | _NW_DF_PORT_TYPES
+            | _NW_LF_PORT_TYPES
+            | _DATASET_PORT_TYPES
         ):
             return True
     return False
@@ -1136,6 +1157,10 @@ def deliver_for_port(
                 return q.to_frame().lazy()
             if _class_has_pandas(class_):
                 return to_pandas_frame(value)
+            if _class_has_xarray_dataset(class_):
+                dataset = queryable_dataset(as_queryable(value))
+                if dataset is not None:
+                    return dataset
             return value
 
     if port_type is not None:
@@ -1151,11 +1176,57 @@ def deliver_for_port(
             if isinstance(q, NarwhalsQueryable):
                 return q.frame if q.is_lazy else q.frame.lazy()
             return q.to_frame().lazy()
+        if pt in _DATASET_PORT_TYPES:
+            dataset = queryable_dataset(as_queryable(value))
+            if dataset is not None:
+                return dataset
 
     if _annotation_wants_pandas(annotation):
         return to_pandas_frame(value)
 
     return value
+
+
+def _port_adapts_queryable(
+    instance: t.Any,
+    name: str,
+    spec: t.Any = None,
+) -> bool:
+    """Return whether :func:`deliver_inputs` adapts a :class:`Queryable` for *name*."""
+    if instance is None:
+        return False
+    ports = {p.name: p for p in spec.inputs} if spec is not None else {}
+    port = ports.get(name)
+    params = instance.param.objects("existing") if hasattr(instance, "param") else {}
+    parameter = params.get(name) or (port.parameter if port is not None else None)
+    port_type = port.type if port is not None else None
+    annotation = getattr(type(instance), "__annotations__", {}).get(name)
+
+    pname = type(parameter).__name__ if parameter is not None else ""
+    if pname in ("DataFrame", "DataFrameLike") or _owner_requires_pandas(parameter):
+        return True
+    if pname == "ClassSelector":
+        class_ = getattr(parameter, "class_", None)
+        if class_ is not None and (
+            _class_matches(class_, Queryable)
+            or _class_matches(class_, nw.DataFrame)
+            or _class_matches(class_, nw.LazyFrame)
+            or _class_has_pandas(class_)
+            or _class_has_xarray_dataset(class_)
+        ):
+            return True
+        return False
+    if port_type is not None:
+        pt = port_type.strip().lower()
+        if pt in (
+            _PANDAS_PORT_TYPES
+            | _QUERYABLE_PORT_TYPES
+            | _NW_DF_PORT_TYPES
+            | _NW_LF_PORT_TYPES
+            | _DATASET_PORT_TYPES
+        ):
+            return True
+    return _annotation_wants_pandas(annotation)
 
 
 def deliver_inputs(
@@ -1181,6 +1252,10 @@ def deliver_inputs(
     return delivered
 
 
+from panel_flowdash.queryable_xarray import XarrayQueryable, _xarray_adapter
+
+register_queryable_adapter(_xarray_adapter)
+
 __all__ = [
     "ColumnKind",
     "ColumnMeta",
@@ -1191,6 +1266,7 @@ __all__ = [
     "Queryable",
     "RangeClosed",
     "UnappliedFilter",
+    "XarrayQueryable",
     "accepts_queryable_delivery",
     "as_queryable",
     "deliver_for_port",

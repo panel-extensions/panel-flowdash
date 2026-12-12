@@ -379,7 +379,10 @@ def frame_columns(values: Iterable[t.Any]) -> set[str]:
 
 
 def filter_frame_checked(
-    frame: t.Any, predicates: Mapping[str, Predicate]
+    frame: t.Any,
+    predicates: Mapping[str, Predicate],
+    *,
+    unwrap: bool = True,
 ) -> tuple[t.Any, dict[str, str]]:
     """Return *frame* filtered by every predicate it can apply, and why it could not apply the others.
 
@@ -404,6 +407,8 @@ def filter_frame_checked(
         return filtered_q, problems
     if filtered_q is q:
         return frame, problems
+    if not unwrap:
+        return filtered_q, problems
     if isinstance(frame, (nw.DataFrame, nw.LazyFrame)) and isinstance(
         filtered_q, NarwhalsQueryable
     ):

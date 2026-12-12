@@ -21,6 +21,7 @@ import logging
 import typing as t
 import weakref
 
+import narwhals as nw
 import pandas as pd
 import panel as pn
 import panel_material_ui as pmui
@@ -49,12 +50,15 @@ from panel_flowdash.global_filters import (
 )
 from panel_flowdash.port_types import normalize_port_type
 from panel_flowdash.queryable import (
+    NarwhalsQueryable,
     Predicate,
     Queryable,
+    _port_adapts_queryable,
     _to_datetime,
     _to_number,
     deliver_inputs,
     is_queryable,
+    queryable_dataset,
     queryable_span,
     try_as_queryable,
 )
@@ -366,9 +370,30 @@ class GlobalFilters(param.Parameterized):
         """Filter the DataFrames among *values*, noting the filters a view's column cannot take."""
         mismatched = self._mismatched.setdefault(instance_id, {})
         filtered = {}
+        editor = self.editor
+        instance = editor._component_instances.get(instance_id) if editor else None
+        item = (
+            next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+            if editor
+            else None
+        )
+        spec = editor._component_specs.get(item["component_id"]) if item and editor else None
         for name, value in values.items():
             try:
-                filtered[name], problems = filter_frame_checked(value, predicates)
+                filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
+                if not isinstance(value, Queryable) and isinstance(filtered_val, Queryable):
+                    if isinstance(value, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+                        filtered_val, NarwhalsQueryable
+                    ):
+                        filtered_val = filtered_val.frame
+                    elif isinstance(filtered_val, NarwhalsQueryable):
+                        filtered_val = filtered_val.to_native()
+                    elif getattr(
+                        filtered_val, "_cell_mask", None
+                    ) is None or not _port_adapts_queryable(instance, name, spec):
+                        if (dataset := queryable_dataset(filtered_val)) is not None:
+                            filtered_val = dataset
+                filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
                 filtered[name], problems = value, {}
