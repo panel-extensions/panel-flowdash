@@ -17,7 +17,7 @@ Reproducible latency, CPU profile, and peak memory benchmark suite for `panel-fl
 ## Usage
 
 ```bash
-# Fast CI smoke check (small datasets, 2 repeats, in-process memory)
+# Quick smoke run (small datasets, 2 repeats, in-process memory)
 pixi run -e test-314 python benchmarks/run_benchmarks.py --quick
 
 # Full baseline with subprocess-isolated Peak RSS and JSON output
@@ -33,6 +33,10 @@ pixi run -e test-314 python benchmarks/run_benchmarks.py --compare baseline.json
 ## Metrics Recorded
 
 - `median_ms`, `p95_ms`, `min_ms`, `iqr_ms`: Wall-clock execution latency across timed repeats (excluding 1 warm-up run).
-- `peak_rss_mb`, `rss_delta_mb`: Native OS process Peak RSS (`ru_maxrss`, unit-normalized across macOS and Linux) and resident memory delta after `gc.collect()`, measured in an isolated child subprocess per benchmark in full mode so NumPy/Arrow/Polars native allocations are captured accurately.
+- `run_peak_rss_mb`, `run_peak_growth_mb`: The peak RSS reached during one measured run, and how far it rose above the RSS just before the run. These attribute memory to the operation. On Linux the kernel's `VmHWM` is reset before the run (`/proc/self/clear_refs`), so the peak is exact. On macOS and Windows the process high-water mark can't be reset: if the run raises it, that new mark is used, otherwise a thread samples the RSS every 2 ms, which can miss very short spikes. `run_peak_method` says which applied (`vmhwm`, `process_peak` or `sampled`).
+- `peak_rss_mb`: The whole-process high-water mark (`ru_maxrss` on Linux and macOS, `PeakWorkingSetSize` on Windows). It includes imports, setup and the warm-up run, so it bounds the run's memory from above but can't show a regression smaller than the setup peak. In full mode each case measures memory in its own subprocess; with `--no-isolate-memory` (the default with `--quick`) it only grows from case to case, so the table prints `-`.
+- `rss_delta_mb`, `retained_rss_mb`: RSS after the run, and after `gc.collect()`, relative to the RSS before it.
 - `py_peak_mb`, `py_retained_kb`: Python heap peak and net retained KiB after `gc.collect()` via `tracemalloc`.
 - Domain metrics: `bokeh_models` and `doc_json_bytes` where a Bokeh `Document` is constructed.
+
+`tests/test_benchmarks.py` runs every scenario once in quick mode, so a refactor of the internals they use fails CI rather than the next benchmark run.

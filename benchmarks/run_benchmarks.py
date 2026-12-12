@@ -24,7 +24,6 @@ import ctypes
 import ctypes.util
 import datetime as dt
 import gc
-import getpass
 import io
 import json
 import math
@@ -32,17 +31,22 @@ import os
 import pathlib
 import pstats
 import random
-import resource
 import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import tracemalloc
 import typing as t
 from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
+
+try:
+    import resource
+except ImportError:  # Windows
+    resource = None
 
 # Ensure local checkout imports cleanly when invoked directly as a script.
 _REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -108,6 +112,42 @@ if sys.platform == "darwin":
             ("suspend_count", ctypes.c_int32),
         ]
 
+elif sys.platform == "win32":
+    from ctypes import wintypes
+
+    class _ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", wintypes.DWORD),
+            ("PageFaultCount", wintypes.DWORD),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    def _windows_memory_counters() -> _ProcessMemoryCounters | None:
+        counters = _ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        kernel32 = ctypes.WinDLL("kernel32")
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        get_info = kernel32.K32GetProcessMemoryInfo
+        get_info.argtypes = [
+            wintypes.HANDLE,
+            ctypes.POINTER(_ProcessMemoryCounters),
+            wintypes.DWORD,
+        ]
+        get_info.restype = wintypes.BOOL
+        if not get_info(kernel32.GetCurrentProcess(), ctypes.byref(counters), counters.cb):
+            return None
+        return counters
+
+
+_MIB = 1024.0 * 1024.0
+
 
 def read_rss_mb() -> float:
     """Return current process resident set size (RSS) in MiB."""
@@ -121,7 +161,7 @@ def read_rss_mb() -> float:
                 task = libc.mach_task_self()
                 kr = libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count))
                 if kr == 0:
-                    return float(info.resident_size) / (1024 * 1024)
+                    return float(info.resident_size) / _MIB
         except Exception:
             pass
         try:
@@ -137,18 +177,101 @@ def read_rss_mb() -> float:
             with open("/proc/self/statm", encoding="utf-8") as fh:
                 resident_pages = int(fh.read().split()[1])
             page_size = os.sysconf("SC_PAGE_SIZE")
-            return float(resident_pages * page_size) / (1024 * 1024)
+            return float(resident_pages * page_size) / _MIB
         except Exception:
             return 0.0
+    if sys.platform == "win32":
+        counters = _windows_memory_counters()
+        return float(counters.WorkingSetSize) / _MIB if counters is not None else 0.0
     return 0.0
 
 
 def read_peak_rss_mb() -> float:
-    """Return process peak resident set size (ru_maxrss) in MiB."""
+    """Return the whole-process peak resident set size in MiB, since the process started."""
+    if sys.platform == "win32":
+        counters = _windows_memory_counters()
+        return float(counters.PeakWorkingSetSize) / _MIB if counters is not None else 0.0
+    if resource is None:
+        return 0.0
     ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     # ru_maxrss is in bytes on macOS and KiB on Linux.
-    divisor = (1024 * 1024) if sys.platform == "darwin" else 1024.0
+    divisor = _MIB if sys.platform == "darwin" else 1024.0
     return ru / divisor
+
+
+def _reset_linux_hwm() -> bool:
+    """Reset the kernel's ``VmHWM`` to the current RSS; False where that isn't possible."""
+    if not sys.platform.startswith("linux"):
+        return False
+    try:
+        with open("/proc/self/clear_refs", "w", encoding="utf-8") as fh:
+            fh.write("5")
+    except OSError:
+        return False
+    return True
+
+
+def _read_linux_hwm_mb() -> float | None:
+    try:
+        with open("/proc/self/status", encoding="utf-8") as fh:
+            for line in fh:
+                if line.startswith("VmHWM:"):
+                    return float(line.split()[1]) / 1024.0
+    except OSError:
+        return None
+    return None
+
+
+class RunPeakTracker:
+    """Track the peak RSS reached while a block runs, excluding earlier setup and imports.
+
+    The process high-water mark (``ru_maxrss``) can't be reset and usually
+    comes from imports or setup. On Linux the kernel's ``VmHWM`` is reset
+    before the run and read after it, which is exact. Elsewhere a thread samples
+    the RSS every ``interval`` seconds; if the run pushes the process
+    high-water mark up, that new mark is the exact run peak, otherwise the
+    largest sample is used, which can miss spikes shorter than the interval.
+    """
+
+    def __init__(self, interval: float = 0.002):
+        self.interval = interval
+        self.method = "sampled"
+        self.peak_mb = 0.0
+        self._samples_max = 0.0
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._hwm_before = 0.0
+
+    def _sample(self) -> None:
+        while not self._stop.wait(self.interval):
+            self._samples_max = max(self._samples_max, read_rss_mb())
+
+    def __enter__(self) -> RunPeakTracker:
+        """Reset VmHWM, or start sampling the RSS."""
+        if _reset_linux_hwm() and _read_linux_hwm_mb() is not None:
+            self.method = "vmhwm"
+            return self
+        self._hwm_before = read_peak_rss_mb()
+        self._samples_max = read_rss_mb()
+        self._thread = threading.Thread(target=self._sample, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Read VmHWM, or stop sampling and settle on the run's peak."""
+        if self.method == "vmhwm":
+            self.peak_mb = _read_linux_hwm_mb() or 0.0
+            return
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+        self._samples_max = max(self._samples_max, read_rss_mb())
+        hwm_after = read_peak_rss_mb()
+        if hwm_after > self._hwm_before:
+            self.method = "process_peak"
+            self.peak_mb = hwm_after
+        else:
+            self.peak_mb = self._samples_max
 
 
 # ---------------------------------------------------------------------------
@@ -1077,11 +1200,10 @@ def build_asset_model(
                 blocks.append({"text": f"Observation block {b_idx + 1} for {agg_ref}."})
         report = {"title": f"{title} Report", "blocks": blocks}
 
-    current_user = getpass.getuser()
     return AssetModel(
         asset_id=asset_id,
-        user_id=current_user,
-        permission=Permission.from_spec(allow_edit_users=[current_user, "anonymous", "alice"]),
+        user_id="bench",
+        permission=Permission.from_spec(allow_edit_users=["bench", "anonymous", "alice"]),
         title=title,
         items=items,
         edges=edges,
@@ -1105,7 +1227,6 @@ def seed_asset_store(
     store = AssetStore(db_path)
     users = ("alice", "bob", "carol", "dave", "eve")
     groups = ("analysts", "execs", "eng")
-    # Pre-build three template DAGs to vary payload weights deterministically.
     for idx in range(count):
         owner = users[idx % len(users)]
         mod = idx % 5
@@ -1189,12 +1310,15 @@ def _summarize_samples(samples: list[float]) -> dict[str, float]:
 
 
 def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str, t.Any]:
-    """Measure unpolluted OS RSS first, then tracemalloc Python heap peak and retention."""
+    """Measure OS RSS during one run first, then tracemalloc Python heap peak and retention."""
     gc.collect()
     rss_before_mb = read_rss_mb()
-    res_rss, _ = case.run(ctx)
+    # Resetting Linux's VmHWM also resets ru_maxrss, so read the process peak first.
+    process_peak_before_mb = read_peak_rss_mb()
+    with RunPeakTracker() as tracker:
+        res_rss, _ = case.run(ctx)
     rss_after_mb = read_rss_mb()
-    peak_rss_mb = read_peak_rss_mb()
+    peak_rss_mb = max(process_peak_before_mb, read_peak_rss_mb(), tracker.peak_mb)
     case.cleanup_iter(ctx, res_rss)
     del res_rss
     gc.collect()
@@ -1220,6 +1344,9 @@ def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str
         "rss_delta_mb": round(rss_after_mb - rss_before_mb, 3),
         "retained_rss_mb": round(rss_post_mb - rss_before_mb, 3),
         "peak_rss_mb": round(peak_rss_mb, 3),
+        "run_peak_rss_mb": round(tracker.peak_mb, 3),
+        "run_peak_growth_mb": round(max(tracker.peak_mb - rss_before_mb, 0.0), 3),
+        "run_peak_method": tracker.method,
     }
 
 
@@ -1238,7 +1365,11 @@ def _isolated_memory_subprocess(name: str, quick: bool) -> dict[str, t.Any]:
     ]
     if quick:
         cmd.append("--quick")
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=True)
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"Memory worker for {name} exited with {proc.returncode}:\n{proc.stderr}"
+        )
     for line in reversed(proc.stdout.splitlines()):
         line = line.strip()
         if line.startswith("{") and line.endswith("}"):
@@ -1277,13 +1408,13 @@ def _extract_profile(prof: cProfile.Profile, limit: int = 15) -> dict[str, list[
 
 
 # ---------------------------------------------------------------------------
-# Concrete benchmark definitions (9 scenarios covering all 8 target areas)
+# Concrete benchmark definitions (9 scenarios)
 # ---------------------------------------------------------------------------
 
 
 def _setup_store_200(quick: bool) -> dict[str, t.Any]:
     """Create temp SQLite store with 200 (or 40 quick) assets and FlowDashApp views."""
-    tmp = tempfile.TemporaryDirectory()
+    tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     tmp_path = pathlib.Path(tmp.name)
     n_assets = 40 if quick else 200
     rows = 1500 if quick else 50_000
@@ -1304,6 +1435,9 @@ def _setup_store_200(quick: bool) -> dict[str, t.Any]:
             home="launcher",
             notifications=False,
         )
+        # The Launcher and palette list assets as the session's identity, so
+        # list_accessible must run as the same user for the numbers to agree.
+        app._identity = identity
         launcher = Launcher(app=app)
         palette = app._command_palette
     return {
@@ -1329,10 +1463,12 @@ def _run_store_list_200(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]
     launcher: Launcher = ctx["launcher"]
     palette: CommandPaletteController = ctx["palette"]
 
+    default_allow = ctx["app"]._default_allow()
+
     t0 = time.perf_counter()
-    dashboards = store.list_accessible(identity, default_allow=True)
-    reports = store.list_accessible(identity, default_allow=True, kind=REPORT_KIND)
-    chats = store.list_accessible(identity, default_allow=True, kind=CHAT_KIND)
+    dashboards = store.list_accessible(identity, default_allow=default_allow)
+    reports = store.list_accessible(identity, default_allow=default_allow, kind=REPORT_KIND)
+    chats = store.list_accessible(identity, default_allow=default_allow, kind=CHAT_KIND)
     _filtered = [m for m in dashboards if "sales" in m.title.lower()]
     t1 = time.perf_counter()
 
@@ -1354,17 +1490,25 @@ def _run_store_list_200(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]
     return (dashboards, reports, chats, palette_items), metrics
 
 
+def _cleanup_tmp(ctx: dict[str, t.Any]) -> None:
+    """Close the SQLite store, which Windows won't delete while it's open, and the temp dir."""
+    store = ctx.get("store")
+    if store is not None:
+        store.close()
+    ctx["tmp"].cleanup()
+
+
 def _teardown_app_ctx(ctx: dict[str, t.Any]) -> None:
     """Dispose editor, document, and temporary directory."""
     if "app" in ctx and ctx["app"] is not None:
         ctx["app"]._editor.dispose()
     dispose_doc(ctx.get("doc"))
-    ctx["tmp"].cleanup()
+    _cleanup_tmp(ctx)
 
 
 def _setup_app_shell_cold(quick: bool) -> dict[str, t.Any]:
     """Pre-seed a 200-asset SQLite store before timing cold FlowDashApp session init."""
-    tmp = tempfile.TemporaryDirectory()
+    tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     tmp_path = pathlib.Path(tmp.name)
     n_assets = 40 if quick else 200
     rows = 1500 if quick else 50_000
@@ -1400,6 +1544,7 @@ def _run_app_shell_cold(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]
             notifications=False,
         )
         t1 = time.perf_counter()
+        app._identity = Identity(user="alice", groups=frozenset(["analysts"]))
         asyncio.run(app._load_page_layout())
         t2 = time.perf_counter()
         root = app.__panel__().get_root(doc)
@@ -1768,7 +1913,7 @@ def _cleanup_node_selection(ctx: dict[str, t.Any], _res: t.Any) -> None:
 
 def _setup_authoring_ops(quick: bool) -> dict[str, t.Any]:
     """Create a 40-node dashboard stored in SQLite and opened via FlowDashApp + LiveDashboardOps."""
-    tmp = tempfile.TemporaryDirectory()
+    tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     tmp_path = pathlib.Path(tmp.name)
     rows = 1500 if quick else 50_000
     registry = build_benchmark_registry(rows)
@@ -1807,6 +1952,8 @@ def _setup_authoring_ops(quick: bool) -> dict[str, t.Any]:
             home="launcher",
             notifications=False,
         )
+        # The session would otherwise be the OS user, who can't edit "bench"'s dashboard.
+        app._identity = Identity(user="bench")
         # Disable burst coalescing so every op records a complete history snapshot + YAML diff.
         app._editor.history_coalesce = 0
         app._load_dashboard_sync(base_model.asset_id, edit=True)
@@ -1950,7 +2097,7 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
             setup=_setup_app_shell_cold,
             run=_run_app_shell_cold,
             cleanup_iter=_cleanup_app_cold,
-            teardown=lambda ctx: ctx["tmp"].cleanup(),
+            teardown=_cleanup_tmp,
         ),
         BenchmarkCase(
             name="hydrate_medium_dashboard",
@@ -2094,7 +2241,7 @@ def format_run_table(results: list[dict[str, t.Any]]) -> str:
     """Format benchmark timing, memory, and Bokeh model metrics as an aligned text table."""
     header = (
         f"{'Benchmark':<30} {'Med(ms)':>8} {'P95(ms)':>8} {'IQR(ms)':>8} "
-        f"{'PeakRSS':>8} {'RSS+MB':>8} {'PyPkMB':>8} {'RetKB':>9} {'Models':>7} {'JSON KB':>9}"
+        f"{'PeakRSS':>8} {'RunPk+MB':>8} {'PyPkMB':>8} {'RetKB':>9} {'Models':>7} {'JSON KB':>9}"
     )
     sep = "-" * len(header)
     lines = [header, sep]
@@ -2103,13 +2250,15 @@ def format_run_table(results: list[dict[str, t.Any]]) -> str:
         models = m.get("bokeh_models", "-")
         jbytes = m.get("doc_json_bytes")
         jkb = f"{jbytes / 1024.0:,.1f}" if isinstance(jbytes, (int, float)) else "-"
+        # In-process, the process peak only grows from case to case.
+        peak = f"{r.get('peak_rss_mb', 0.0):.1f}" if r.get("memory_isolated") else "-"
         lines.append(
             f"{r['name']:<30} "
             f"{r['median_ms']:>8.1f} "
             f"{r['p95_ms']:>8.1f} "
             f"{r['iqr_ms']:>8.1f} "
-            f"{r.get('peak_rss_mb', 0.0):>8.1f} "
-            f"{r.get('rss_delta_mb', 0.0):>+8.2f} "
+            f"{peak:>8} "
+            f"{r.get('run_peak_growth_mb', 0.0):>+8.2f} "
             f"{r.get('py_peak_mb', 0.0):>8.2f} "
             f"{r.get('py_retained_kb', 0.0):>9.1f} "
             f"{models!s:>7} "
@@ -2146,7 +2295,7 @@ def compare_reports(baseline_path: pathlib.Path, candidate_path: pathlib.Path) -
 
     header = (
         f"{'Benchmark':<30} {'BaseMed':>8} {'CandMed':>8} {'Delta%':>8} "
-        f"{'BaseP95':>8} {'CandP95':>8} {'PkRSS(B/C)':>13} {'RSS+(B/C)':>13} {'PyPk(B/C)':>13}"
+        f"{'BaseP95':>8} {'CandP95':>8} {'PkRSS(B/C)':>13} {'RunPk+(B/C)':>13} {'PyPk(B/C)':>13}"
     )
     sep = "-" * len(header)
     lines = [
@@ -2168,7 +2317,7 @@ def compare_reports(baseline_path: pathlib.Path, candidate_path: pathlib.Path) -
         if c_med > 0 and b_med > 0:
             speedups.append(b_med / c_med)
         pk_rss = f"{b.get('peak_rss_mb', 0):.1f}/{c.get('peak_rss_mb', 0):.1f}"
-        rss_d = f"{b.get('rss_delta_mb', 0):+.1f}/{c.get('rss_delta_mb', 0):+.1f}"
+        rss_d = f"{b.get('run_peak_growth_mb', 0):+.1f}/{c.get('run_peak_growth_mb', 0):+.1f}"
         py_pk = f"{b.get('py_peak_mb', 0):.1f}/{c.get('py_peak_mb', 0):.1f}"
         lines.append(
             f"{name:<30} "
@@ -2190,11 +2339,6 @@ def compare_reports(baseline_path: pathlib.Path, candidate_path: pathlib.Path) -
     return "\n".join(lines)
 
 
-def _write_line(text: str) -> None:
-    """Write line to stdout cleanly without using builtin print."""
-    sys.stdout.write(text + "\n")
-
-
 def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Parse CLI arguments for the benchmark suite."""
     parser = argparse.ArgumentParser(
@@ -2203,7 +2347,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--quick",
         action="store_true",
-        help="Run smaller datasets and fewer repeats for fast CI smoke validation.",
+        help="Run smaller datasets and fewer repeats for a fast smoke run.",
     )
     parser.add_argument(
         "--repeats",
@@ -2265,11 +2409,11 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.memory_worker:
         data = run_memory_worker(args.memory_worker, quick=args.quick)
-        _write_line(json.dumps(data))
+        print(json.dumps(data))
         return 0
 
     if args.compare:
-        _write_line(compare_reports(args.compare[0], args.compare[1]))
+        print(compare_reports(args.compare[0], args.compare[1]))
         return 0
 
     repeats = args.repeats if args.repeats is not None else (2 if args.quick else 7)
@@ -2284,7 +2428,7 @@ def main(argv: list[str] | None = None) -> int:
         if not cases:
             raise SystemExit(f"No benchmark matched filter {args.filter!r}.")
 
-    _write_line(
+    print(
         f"Running {len(cases)} FlowDash benchmarks "
         f"(quick={args.quick}, repeats={repeats}, isolate_memory={isolate_memory}, "
         f"package={panel_flowdash.__file__})"
@@ -2300,11 +2444,11 @@ def main(argv: list[str] | None = None) -> int:
         )
         results.append(res)
 
-    _write_line("")
-    _write_line(format_run_table(results))
+    print("")
+    print(format_run_table(results))
     if args.profile:
         for entry in results:
-            _write_line(format_profile_section(entry))
+            print(format_profile_section(entry))
 
     if args.output is not None:
         payload = {
@@ -2323,7 +2467,7 @@ def main(argv: list[str] | None = None) -> int:
         }
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        _write_line(f"\nWrote benchmark JSON to {args.output}")
+        print(f"\nWrote benchmark JSON to {args.output}")
 
     return 0
 
