@@ -1136,3 +1136,51 @@ class TestOutputSchema:
         assert runner.error is None
         assert loads == 1
         editor.dispose()
+
+    def test_copy_nodes_preserves_description_with_uid_and_provenance(self):
+        from panel_flowdash.asset_store import AssetModel, default_node_uid
+        from panel_flowdash.graph_ops import copy_nodes
+
+        src = AssetModel(
+            asset_id="src-asset",
+            user_id="alice",
+            title="Source",
+            items=[
+                AssetItem(
+                    instance_id="sales",
+                    component_id="T/frame",
+                    description="Regional sales",
+                    uid=default_node_uid("src-asset", "sales"),
+                )
+            ],
+        )
+        dst = AssetModel(asset_id="dst-asset", user_id="alice", title="Dest")
+        result = copy_nodes(src, ["sales"], dst)
+        assert len(result.items) == 1
+        copied = result.items[0]
+        assert copied.description == "Regional sales"
+        assert copied.uid != src.items[0].uid
+        assert copied.copied_from == {"asset": "src-asset", "uid": src.items[0].uid}
+
+    def test_stored_get_dashboard_omits_default_uid_and_keeps_description(self, tmp_path):
+        from panel_flowdash.asset_store import default_node_uid
+
+        store = AssetStore(tmp_path / "stored_uid.db")
+        model = store.create_asset("alice", "Stored")
+        model.items = [
+            AssetItem(
+                instance_id="sales",
+                component_id="T/frame",
+                description="Regional sales",
+                uid=default_node_uid(model.asset_id, "sales"),
+            )
+        ]
+        store.save_asset(model)
+
+        editor = _editor(store=store)
+        editor.new_dashboard("Other")
+        ops = DashboardOps(editor)
+        yaml_text = ops.get_dashboard(model.asset_id)
+        assert "description: Regional sales" in yaml_text
+        assert "uid:" not in yaml_text
+        editor.dispose()
