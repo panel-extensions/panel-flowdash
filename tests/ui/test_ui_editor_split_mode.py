@@ -261,14 +261,26 @@ def test_split_on_report_shows_canvas_resizes_and_collapses(page):
 
     # Dragging the gutter resizes canvas beside report and remembers sizes.
     before = canvas["width"]
+    before_pct = editor._split_view.split.sizes[0]
     x, y = center(stable_box(page.locator(".gutter")))
     page.mouse.move(x, y)
     page.mouse.down()
     page.mouse.move(x + 120, y, steps=10)
     page.mouse.up()
-    wait_until(lambda: editor._split_view.preferences.sizes[0] > 60, page, timeout=8000)
+    wait_until(
+        lambda: editor._split_view.preferences.sizes[0] > before_pct + 8, page, timeout=8000
+    )
     wait_until(
         lambda: page.locator(".react-flow__pane").bounding_box()["width"] > before + 100,
+        page,
+        timeout=8000,
+    )
+    # Wait for the browser to apply the stored sizes (and updated expanded_sizes) before collapsing.
+    wait_until(
+        lambda: (
+            (raw := page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})")) is not None
+            and json.loads(raw)["sizes"][0] > before_pct + 8
+        ),
         page,
         timeout=8000,
     )
@@ -345,6 +357,73 @@ def test_split_on_report_links_selection_and_scrolls(page):
     )
     expect(map_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
     expect(chart_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    # Edit-mode header chips show human node titles, not raw node IDs.
+    expect(map_block.locator(".fd-report-name")).to_have_text("Map")
+    expect(chart_block.locator(".fd-report-name")).to_have_text("Chart")
+
+    # At 1440 px with a node selected and the inspector open, the report block content stays >= 400 px wide.
+    expect(page.locator(".fd-inspector-header")).to_be_visible()
+    wait_until(
+        lambda: (map_block.locator(".fd-report-node").bounding_box() or {}).get("width", 0) >= 400,
+        page,
+        timeout=8000,
+    )
+
+    # Switching Report -> Dataflow -> Report (Layout returns to Report) keeps click-to-select attached.
+    page.get_by_role("button", name="Dataflow", exact=True).click()
+    wait_until(
+        lambda: editor.surface == "workspace" and editor.mode == "wiring", page, timeout=8000
+    )
+    expect(page.locator(".gutter")).to_have_count(0)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.surface == "report" and editor._is_split, page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    chart_block.locator(".fd-report-block-header").scroll_into_view_if_needed()
+    chart_block.locator(".fd-report-block-header").click()
+    wait_until(
+        lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
+    )
+    expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
+    page.get_by_role("button", name=SPLIT_BUTTON).click()
+    wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
+    expect(chart_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    map_block.locator(".fd-report-block-header").scroll_into_view_if_needed()
+    map_block.locator(".fd-report-block-header").click()
+    page.wait_for_timeout(300)
+    expect(map_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    assert (editor._flow.selection or {}).get("nodes") == [chart_id]
+
+
+def test_split_on_derived_report_links_selection(page):
+    page.set_viewport_size({"width": 1440, "height": 700})
+    editor, (map_id, chart_id) = _editor()
+    editor.param.update(surface="report", split=True)
+    serve_component(page, editor)
+    expect(page.locator(".gutter")).to_be_visible()
+    expect(page.locator(".fd-report-node")).to_have_count(2)
+
+    page.locator(f".react-flow__node[data-id='{chart_id}']").click()
+    wait_until(
+        lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
+    )
+    chart_key = editor.report_view._node_key(chart_id)
+    map_key = editor.report_view._node_key(map_id)
+    chart_node = page.locator(f".fd-report-node.{chart_key}")
+    map_node = page.locator(f".fd-report-node.{map_key}")
+    expect(chart_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    map_node.click()
+    wait_until(lambda: (editor._flow.selection or {}).get("nodes") == [map_id], page, timeout=8000)
+    expect(map_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(chart_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    page.get_by_role("button", name=SPLIT_BUTTON).click()
+    wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
+    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
 
 
 def test_split_on_explore_shows_canvas_beside_feed(page):

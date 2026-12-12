@@ -233,8 +233,14 @@ from panel_flowdash.ui.sheet import (
     inspector_sheet,
     sheet_button,
 )
-from panel_flowdash.ui.sidecar import SidecarFold
-from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH, ASK_WIDTH, SplitView
+from panel_flowdash.ui.sidecar import FOLDED_WIDTH, SidecarFold
+from panel_flowdash.ui.split_view import (
+    ASK_MAX_RATIO,
+    ASK_MIN_WIDTH,
+    ASK_WIDTH,
+    REPORT_MIN_WIDTH,
+    SplitView,
+)
 from panel_flowdash.ui.states import (
     StartCard,
     is_view_loading,
@@ -2088,6 +2094,8 @@ class FlowDash(Viewer):
         # Each tile carries a unique key as a CSS class, so it can be found on the page.
         self._tile_keys = itertools.count()
         self._split_shown = False
+        self._auto_folded_palette = False
+        self._syncing_palette_auto = False
         self._phone = False
         self._phone_tile_tapped = False
         # Where the canvas is shown: 'wiring', 'split' or None when hidden.
@@ -6201,6 +6209,8 @@ class FlowDash(Viewer):
         self._dashboard_bar.sync()
         # The sidecar is one panel whenever editing the canvas or the tile grid.
         self._inspector.visible = showing_canvas or (interactive and showing_grid)
+        if self._inspector.visible and self._inspect_dialog.open:
+            self._close_sheet_for_mode()
         self._layout_panel.visible = interactive and showing_grid and not split
         self._sync_phone_panels(showing_canvas, self._layout_panel.visible)
         self._status_bar.visible = self.editable and (self.surface == "workspace" or split)
@@ -6257,6 +6267,9 @@ class FlowDash(Viewer):
         self._sync_tile_selection()
         self._sync_tile_drag()
         self._sidecar.sync()
+        self._sync_split_sizes(auto_fold_palette=True)
+        if self._report_view is not None:
+            self._report_view.sync_selection_active()
         # "Arrange for" is shown in the Layout tab only.
         self._inspector.refresh_summary()
 
@@ -6308,10 +6321,12 @@ class FlowDash(Viewer):
         self._apply_stored_split()
         self._inspector.width = self._split_view.preferences.sidecar_width
         self._palette_drawer.open = self._split_view.preferences.palette_open
+        self._auto_folded_palette = False
         self._ask_dock.width = self._split_view.preferences.ask_width
         self._sync_code_dock_side()
         if self._code_panel is not None:
             self._sync_code_spec_view()
+        self._sync_split_sizes(auto_fold_palette=True)
 
     @param.depends("editable", watch=True)
     def _apply_stored_split(self):
@@ -6646,6 +6661,7 @@ class FlowDash(Viewer):
         under = panel is not None and self.code_panel_open and self._code_dock.visible
         self._sync_code_dock_side()
         self._sidecar.window_resized()
+        self._sync_split_sizes(auto_fold_palette=True)
         if under and panel.dock == "sidecar":
             # Narrowed out from under the canvas, the spec being edited moves to the Spec tab.
             self._show_spec_tab(panel.instance_id)
@@ -6686,11 +6702,16 @@ class FlowDash(Viewer):
     def _on_sidecar_collapsed(self, event):
         self._sidecar.on_collapsed(event.new)
         self._inspector._sync_badge()
+        self._sync_split_sizes(auto_fold_palette=not event.new)
 
     def _on_palette_folded(self, event):
+        if self._syncing_palette_auto:
+            return
+        self._auto_folded_palette = False
         self._split_view.preferences.palette_open = event.new
         # The sidecar may fit beside the canvas again, or no longer.
         self._sidecar.sync()
+        self._sync_split_sizes()
 
     def toggle_palette(self):
         """Fold the component palette beside the canvas, or open it and focus its search field."""
@@ -6699,6 +6720,43 @@ class FlowDash(Viewer):
     def _on_sidecar_resized(self, event):
         self._split_view.preferences.sidecar_width = event.new
         self._sidecar.sync()
+        self._sync_split_sizes(auto_fold_palette=True)
+
+    def _set_palette_auto(self, open_: bool):
+        if self._palette_drawer.open == open_:
+            return
+        self._syncing_palette_auto = True
+        try:
+            self._palette_drawer.open = open_
+        finally:
+            self._syncing_palette_auto = False
+
+    def _sync_split_sizes(self, *, auto_fold_palette: bool = False):
+        """Keep the report pane readable in split mode, folding the palette when tight."""
+        report_split = self._is_split and self.surface == "report"
+        if not report_split or self._inspector.collapsed:
+            if self._auto_folded_palette:
+                self._auto_folded_palette = False
+                self._set_palette_auto(self._split_view.preferences.palette_open)
+        elif auto_fold_palette and self._palette_drawer.open and not self._sidecar.fits():
+            self._auto_folded_palette = True
+            self._set_palette_auto(False)
+        if not self._is_split:
+            if self._split_view._floor_sizes is not None:
+                self._split_view.apply_min_right(None, 0)
+            return
+        width = self._split_view.storage.window_width
+        available = None
+        if width is not None:
+            taken = 0
+            if self._side_panel.visible:
+                taken += self._side_panel.width or 0
+            if self._inspector.visible:
+                taken += FOLDED_WIDTH if self._inspector.collapsed else self._inspector.width
+            if self._sidecar.drawer_open:
+                taken += self._sidecar.drawer_width
+            available = width - taken
+        self._split_view.apply_min_right(available, REPORT_MIN_WIDTH if report_split else 0)
 
     def _sync_placed(self):
         """Show a component added or removed on whichever of the canvas and grid is on screen."""

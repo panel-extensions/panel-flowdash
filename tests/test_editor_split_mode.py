@@ -9,8 +9,10 @@ from panel_flowdash.editor import FlowDash
 from panel_flowdash.ui.command_palette import SHORTCUTS
 from panel_flowdash.ui.split_view import (
     DEFAULT_SIZES,
+    REPORT_MIN_WIDTH,
     SplitPreferences,
     is_collapsed,
+    sizes_for_min_right,
     valid_sizes,
 )
 from panel_flowdash.ui.status_bar import select_on_canvas
@@ -99,6 +101,17 @@ class TestSplitTab:
         # Not offered in view mode.
         editor.editable = False
         assert bar.split_button not in bar._view_actions()
+
+    async def test_split_button_not_pressed_while_disabled_on_dataflow(self, editor):
+        bar = editor._dashboard_bar
+        editor.param.update(mode="dashboard", split=True)
+        assert not bar.split_button.disabled and bar.split_button.value
+        editor.mode = "wiring"
+        assert bar.split_button.disabled
+        assert not bar.split_button.value
+        assert editor.split
+        editor.mode = "dashboard"
+        assert not bar.split_button.disabled and bar.split_button.value
 
     async def test_view_mode_shows_only_the_grid(self, editor):
         editor.mode = "split"
@@ -504,6 +517,155 @@ class TestSplitAcrossSurfaces:
         report_view._select_on_canvas(map_id)
         assert (editor.surface, editor.mode) == ("workspace", "wiring")
 
+    async def test_report_selection_inactive_outside_split(self, editor):
+        map_id = editor.add_component(MAP)
+        chart_id = editor.add_component(CHART)
+        editor.set_report(
+            {"title": "Summary", "blocks": [{"node": map_id}, {"node": chart_id}]},
+            label="Author report",
+        )
+        editor.param.update(surface="report", split=False)
+        report_view = editor.report_view
+        report_view.sync()
+        items = {item.ident: item for item in report_view._edit_items if item.kind == "node"}
+
+        assert not report_view._selection.active
+        # Clicking a block in full-width Report edit mode does not select or highlight.
+        report_view._selection._handle_msg(
+            {"type": "select", "key": report_view._node_key(map_id)}
+        )
+        assert (editor._flow.selection or {}).get("nodes", []) == []
+        assert "fd-report-selected" not in items[map_id].layout.css_classes
+
+        # Selecting on canvas while not split does not highlight report blocks.
+        select_on_canvas(editor._flow, node_id=chart_id)
+        assert "fd-report-selected" not in items[chart_id].layout.css_classes
+
+        # Opening split activates selection linking and highlights the selected node.
+        editor.split = True
+        assert report_view._selection.active
+        assert "fd-report-selected" in items[chart_id].layout.css_classes
+
+        # Closing split clears the outline and deactivates click-to-select.
+        editor.split = False
+        assert not report_view._selection.active
+        assert "fd-report-selected" not in items[chart_id].layout.css_classes
+
+        # Entering phone layout while split also clears selection linking.
+        editor.split = True
+        assert "fd-report-selected" in items[chart_id].layout.css_classes
+        editor._on_phone_changed(True)
+        assert not report_view._selection.active
+        assert "fd-report-selected" not in items[chart_id].layout.css_classes
+
+    async def test_derived_report_canvas_selection_linking(self, editor):
+        map_id = editor.add_component(MAP)
+        chart_id = editor.add_component(CHART)
+        editor.param.update(surface="report", split=True)
+        report_view = editor.report_view
+        report_view.sync()
+        assert not report_view._authoring
+        assert map_id in report_view._node_wrappers
+        assert chart_id in report_view._node_wrappers
+
+        select_on_canvas(editor._flow, node_id=chart_id)
+        assert "fd-report-selected" in report_view._node_wrappers[chart_id].css_classes
+        assert "fd-report-selected" not in report_view._node_wrappers[map_id].css_classes
+
+        report_view._selection._handle_msg(
+            {"type": "select", "key": report_view._node_key(map_id)}
+        )
+        assert editor._flow.selection == {"nodes": [map_id], "edges": []}
+        assert "fd-report-selected" in report_view._node_wrappers[map_id].css_classes
+        assert "fd-report-selected" not in report_view._node_wrappers[chart_id].css_classes
+
+        editor.split = False
+        assert "fd-report-selected" not in report_view._node_wrappers[map_id].css_classes
+
+    async def test_report_edit_chips_show_titles_not_raw_ids(self, editor):
+        from panel_flowdash.asset_store import DashboardGroup
+
+        map_id = editor.add_component(MAP)
+        chart_id = editor.add_component(CHART, {"label": "Sales trend"})
+        editor._groups["grp_raw_id"] = DashboardGroup(
+            id="grp_raw_id", label="Executive overview", nodes=[map_id]
+        )
+        editor.set_report(
+            {
+                "title": "Summary",
+                "blocks": [
+                    {"node": map_id},
+                    {"node": chart_id},
+                    {"group": "grp_raw_id"},
+                ],
+            },
+            label="Author report",
+        )
+        editor.param.update(surface="report", split=True)
+        report_view = editor.report_view
+        report_view.sync()
+
+        by_ident = {(item.kind, item.ident): item for item in report_view._edit_items}
+        map_chip = by_ident[("node", map_id)].extras["name"].object
+        chart_chip = by_ident[("node", chart_id)].extras["name"].object
+        group_chip = by_ident[("group", "grp_raw_id")].extras["name"].object
+
+        assert ">Map<" in map_chip and map_id not in map_chip
+        assert ">Sales trend<" in chart_chip and chart_id not in chart_chip
+        assert ">Executive overview<" in group_chip and "grp_raw_id" not in group_chip
+
+    async def test_report_node_keys_pruned_when_nodes_removed(self, editor):
+        map_id = editor.add_component(MAP)
+        chart_id = editor.add_component(CHART)
+        editor.set_report(
+            {"title": "Summary", "blocks": [{"node": map_id}, {"node": chart_id}]},
+            label="Author report",
+        )
+        editor.param.update(surface="report", split=True)
+        report_view = editor.report_view
+        report_view.sync()
+        removed_key = report_view._node_key(chart_id)
+        assert chart_id in report_view._node_keys
+
+        editor.remove_component(chart_id)
+        editor.set_report(
+            {"title": "Summary", "blocks": [{"node": map_id}]},
+            label="Drop chart block",
+        )
+        report_view.sync()
+        assert map_id in report_view._node_keys
+        assert chart_id not in report_view._node_keys
+        assert removed_key not in report_view._key_nodes
+
+    async def test_report_split_reserves_min_width_and_folds_palette_when_tight(self, editor):
+        assert sizes_for_min_right((55.0, 45.0), None, REPORT_MIN_WIDTH) == (55.0, 45.0)
+        assert sizes_for_min_right((55.0, 45.0), 1400, REPORT_MIN_WIDTH) == (55.0, 45.0)
+        left, right = sizes_for_min_right((55.0, 45.0), 1036, REPORT_MIN_WIDTH)
+        assert right > 52.0 and left + right == pytest.approx(100.0)
+
+        map_id = editor.add_component(MAP)
+        editor._split_view.storage.window_width = 1440
+        editor.param.update(surface="report", split=True)
+        # At 1440 px, inspector starts folded and palette stays open.
+        assert editor._inspector.collapsed
+        assert editor._palette_drawer.open
+
+        # Selecting a node opens the inspector and auto-folds the palette without changing saved prefs.
+        select_on_canvas(editor._flow, node_id=map_id)
+        assert not editor._inspector.collapsed
+        assert not editor._palette_drawer.open
+        assert editor._split_view.preferences.palette_open is True
+        # Report pane gets at least REPORT_MIN_WIDTH without overwriting stored sizes.
+        avail = 1440 - editor._side_panel.width - editor._inspector.width - 8
+        assert avail * (editor._split_view.split.sizes[1] / 100.0) >= REPORT_MIN_WIDTH - 1
+        assert editor._split_view.preferences.sizes == DEFAULT_SIZES
+
+        # Switching to Layout while split restores the auto-folded palette and default sizes.
+        editor.param.update(surface="workspace", mode="dashboard")
+        assert editor._is_split
+        assert editor._palette_drawer.open
+        assert editor._split_view.split.sizes == DEFAULT_SIZES
+
 
 class TestStoredPreference:
     async def test_stored_split_opens_the_split_tab(self, editor):
@@ -549,4 +711,12 @@ class TestCommandPalette:
         app._editor.mode = "split"
         app._show_in_editor("anything")
         assert (app._editor.mode, app._editor.split) == ("dashboard", True)
+        assert app._editor.editable
+
+    async def test_show_in_editor_on_phone_switches_to_wiring_even_with_split(self, app):  # noqa: F811
+        _open(app)
+        app._editor.mode = "split"
+        app._editor._on_phone_changed(True)
+        app._show_in_editor("anything")
+        assert app._editor.mode == "wiring"
         assert app._editor.editable

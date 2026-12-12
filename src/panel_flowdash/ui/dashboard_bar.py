@@ -648,12 +648,13 @@ class DashboardBar(Viewer):
         # No edit tab is active on Explore; keep value=None from coercing to "wiring" on render.
         self.mode_tabs._allows_none = True
         self.mode_tabs.param.watch(self._on_tab, "value")
+        split_disabled = not editor._can_split
         self.split_button = pmui.Toggle(
             label="",
             icon="vertical_split",
             icon_size="18px",
-            value=editor.split,
-            disabled=not editor._can_split,
+            value=editor.split and not split_disabled,
+            disabled=split_disabled,
             margin=(0, 12, 0, 0),
             description="Show the dataflow beside",
             aria_label="Show the dataflow beside",
@@ -1181,8 +1182,9 @@ class DashboardBar(Viewer):
             if self.mode_tabs.options != options or self.mode_tabs.value != tab:
                 self.mode_tabs.param.update(options=options, value=tab)
             disabled = not editor._can_split
-            if self.split_button.value != editor.split or self.split_button.disabled != disabled:
-                self.split_button.param.update(value=editor.split, disabled=disabled)
+            split_value = editor.split and not disabled
+            if self.split_button.value != split_value or self.split_button.disabled != disabled:
+                self.split_button.param.update(value=split_value, disabled=disabled)
             if self.ask_button.value != editor.ask:
                 self.ask_button.value = editor.ask
         finally:

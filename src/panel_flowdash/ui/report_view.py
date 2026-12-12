@@ -179,6 +179,9 @@ _BODY_CSS = f"""
   /* The contents list beside the column hides when the body is narrow, e.g. beside Ask. */
   container-type: inline-size;
 }}
+@container (max-width: 720px) {{
+  :host {{ padding: 16px 12px 48px; }}
+}}
 @media {_PHONE} {{
   :host {{ padding: 0 0 {px(8)}; }}
 }}
@@ -190,8 +193,22 @@ _ARTICLE_CSS = f"""
   min-width: 0;
   max-width: {COLUMN_WIDTH}px;
 }}
+:host .MuiPaper-root {{
+  padding-left: {px(8)};
+  padding-right: {px(8)};
+}}
+@container (max-width: 720px) {{
+  :host .MuiPaper-root {{
+    padding-left: {px(5)};
+    padding-right: {px(5)};
+  }}
+}}
 @media {_PHONE} {{
   :host {{ max-width: 100%; }}
+  :host .MuiPaper-root {{
+    padding-left: {px(5)};
+    padding-right: {px(5)};
+  }}
 }}
 """
 
@@ -414,7 +431,7 @@ _PAGE_BREAK_CSS = """
 }
 """
 
-# A block's handle sits in the margin left of the column, but on phones.
+# A block's handle sits in the margin left of the column, except on phones and narrow split panes.
 _BLOCK_CSS = """
 :host {
   margin-left: -38px !important;
@@ -422,6 +439,9 @@ _BLOCK_CSS = """
   max-width: none !important;
 }
 @media (max-width: 599.95px) {
+  :host { margin-left: 0 !important; width: 100% !important; }
+}
+@container (max-width: 720px) {
   :host { margin-left: 0 !important; width: 100% !important; }
 }
 """
@@ -729,7 +749,6 @@ class ReportView(Viewer):
             margin=0,
             sizing_mode="stretch_width",
             sx={
-                "px": {"xs": 2, "sm": 7},
                 "pt": {"xs": 2.5, "sm": 5.5},
                 "pb": {"xs": 4, "sm": 7},
                 "gap": "24px",
@@ -780,7 +799,6 @@ class ReportView(Viewer):
             self.schedule,
             ["dashboard", "read_only", "provenance", "editable", "run_pending", "running_pending"],
         )
-        editor.param.watch(self._on_editable_selection, "editable")
         editor._flow.param.watch(self._on_canvas_selection, "selection")
         # A node's provenance can come to warn about its numbers after a run, which its caption
         # says. The view lives as long as the editor, so the listener is never removed.
@@ -1072,6 +1090,16 @@ class ReportView(Viewer):
         self._turn_sections = {
             tid: entry for tid, entry in self._turn_sections.items() if tid in self._used_turns
         }
+        live_nodes = self._used | {
+            item.ident
+            for item in self._edit_items
+            if item.kind == "node" and item.ident is not None
+        }
+        if self._node_keys:
+            self._node_keys = {
+                iid: key for iid, key in self._node_keys.items() if iid in live_nodes
+            }
+            self._key_nodes = {key: iid for iid, key in self._node_keys.items()}
         self._sync_selection(scroll=False)
         self._contents.items = self._contents_items
         self._contents_chip.items = self._contents_items
@@ -1398,11 +1426,8 @@ class ReportView(Viewer):
 
     def _sync_selection(self, *, scroll: bool):
         """Highlight blocks whose nodes are selected on the canvas, and scroll to the first when *scroll*."""
-        nodes = (
-            ((self.editor._flow.selection or {}).get("nodes") or [])
-            if self.editor.editable
-            else []
-        )
+        active = self.editor._is_split
+        nodes = ((self.editor._flow.selection or {}).get("nodes") or []) if active else []
         selected = set(nodes)
         handled: set[str] = set()
         if self._authoring:
@@ -1414,7 +1439,7 @@ class ReportView(Viewer):
                     self._set_selected_class(item.layout, False)
         for iid, wrapper in self._node_wrappers.items():
             self._set_selected_class(wrapper, iid in selected and iid not in handled)
-        if not scroll:
+        if not scroll or not active:
             return
         for iid in nodes:
             if iid in handled or iid in self._node_wrappers:
@@ -1425,17 +1450,19 @@ class ReportView(Viewer):
                 }
                 break
 
+    def sync_selection_active(self):
+        """Keep block selection highlighting and clicks active only while split is open."""
+        active = self.editor._is_split
+        if self._selection.active != active:
+            self._selection.active = active
+        self._sync_selection(scroll=False)
+
     def _on_canvas_selection(self, _event):
-        if self.shown:
+        if self.shown and self.editor._is_split:
             self._sync_selection(scroll=True)
 
-    def _on_editable_selection(self, event):
-        self._selection.active = event.new
-        if self.shown:
-            self._sync_selection(scroll=False)
-
     def _on_block_clicked(self, key: str):
-        if not self.editor.editable:
+        if not self.editor._is_split:
             return
         iid = self._key_nodes.get(key)
         if iid is not None:
@@ -2185,8 +2212,6 @@ class ReportView(Viewer):
                 shown = body is not None
                 if body is None:
                     body = self._caption("This node is shown above already.")
-                from panel_flowdash.agent.yaml_format import node_names
-
                 tile = next((i for i in editor._tile_items if i["instance_id"] == iid), None)
                 box_kind = editor._tile_box(tile).kind if tile is not None else "chart"
                 where = (
@@ -2194,7 +2219,7 @@ class ReportView(Viewer):
                     if iid in dashboard_nodes(editor)
                     else "only in the report"
                 )
-                name.object = self._name_html(node_names(editor._tile_items).get(iid, iid))
+                name.object = self._name_html(self._node_title(tile) if tile is not None else iid)
                 item.label.object = escape_markdown(
                     f"{KIND_LABELS.get(box_kind, 'Node')} · {where}"
                 )
@@ -2205,7 +2230,10 @@ class ReportView(Viewer):
                 self._update_resize(item, tile if shown else None, block, box_kind)
                 objects = [body]
             elif kind == "group":
-                name.object = self._name_html(block["group"])
+                group = editor._groups.get(block["group"])
+                name.object = self._name_html(
+                    group.label if group and group.label else block["group"]
+                )
                 item.label.object = "Group · follows the group as nodes join or leave"
                 objects = self._group(block["group"]) or [
                     self._caption(

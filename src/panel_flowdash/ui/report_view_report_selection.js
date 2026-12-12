@@ -32,10 +32,12 @@ function find(root, selector) {
 function findScroller(el) {
   let node = el
   while (node) {
-    if (node.classList?.contains("fd-report-scroll")) { return node }
-    node = node.parentNode || node.host
+    node = node.parentNode instanceof ShadowRoot ? node.parentNode.host : node.parentNode
+    if (node instanceof HTMLElement && node.classList.contains("fd-report-scroll")) {
+      return node
+    }
   }
-  return find(document, ".fd-report-scroll")
+  return null
 }
 
 function keyFromElement(node) {
@@ -47,26 +49,10 @@ function keyFromElement(node) {
 }
 
 export function render({ model, el }) {
-  const scrollToSelected = () => {
-    const key = model.scroll_target?.key
-    if (!key) { return }
-    const scroller = findScroller(el)
-    const root = scroller || document
-    const target = find(root, `.${key}`)
-    if (!target) { return }
-    if (scroller) {
-      const sRect = scroller.getBoundingClientRect()
-      const tRect = target.getBoundingClientRect()
-      if (tRect.top >= sRect.top && tRect.bottom <= sRect.bottom) { return }
-    }
-    target.scrollIntoView({ behavior: "smooth", block: "nearest" })
-  }
+  let scroller = null
+  let scrollFrame = null
+  let attachFrame = null
 
-  model.on("scroll_target", () => {
-    requestAnimationFrame(scrollToSelected)
-  })
-
-  const scroller = findScroller(el)
   const onClick = (event) => {
     if (!model.active) { return }
     for (const node of event.composedPath()) {
@@ -81,8 +67,45 @@ export function render({ model, el }) {
     }
   }
 
-  if (scroller) { scroller.addEventListener("click", onClick) }
+  const attach = () => {
+    attachFrame = null
+    if (!el.isConnected) { return }
+    const found = findScroller(el)
+    if (found === scroller) { return }
+    if (scroller) { scroller.removeEventListener("click", onClick) }
+    scroller = found
+    if (scroller) { scroller.addEventListener("click", onClick) }
+  }
+
+  const scrollToSelected = () => {
+    scrollFrame = null
+    const key = model.scroll_target?.key
+    if (typeof key !== "string" || !key.startsWith(KEY_PREFIX)) { return }
+    if (!el.isConnected) { return }
+    attach()
+    const root = scroller || document
+    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(key) : key
+    const target = find(root, `.${escaped}`)
+    if (!target) { return }
+    if (scroller) {
+      const sRect = scroller.getBoundingClientRect()
+      const tRect = target.getBoundingClientRect()
+      if (tRect.top >= sRect.top && tRect.bottom <= sRect.bottom) { return }
+    }
+    target.scrollIntoView({ behavior: "smooth", block: "nearest" })
+  }
+
+  model.on("scroll_target", () => {
+    if (scrollFrame !== null) { cancelAnimationFrame(scrollFrame) }
+    scrollFrame = requestAnimationFrame(scrollToSelected)
+  })
+  model.on("after_layout", attach)
+  attach()
+  attachFrame = requestAnimationFrame(attach)
   model.on("remove", () => {
     if (scroller) { scroller.removeEventListener("click", onClick) }
+    scroller = null
+    if (scrollFrame !== null) { cancelAnimationFrame(scrollFrame); scrollFrame = null }
+    if (attachFrame !== null) { cancelAnimationFrame(attachFrame); attachFrame = null }
   })
 }
