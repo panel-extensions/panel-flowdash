@@ -1187,6 +1187,48 @@ def deliver_for_port(
     return value
 
 
+def _port_adapts_queryable(
+    instance: t.Any,
+    name: str,
+    spec: t.Any = None,
+) -> bool:
+    """Return whether :func:`deliver_inputs` adapts a :class:`Queryable` for *name*."""
+    if instance is None:
+        return False
+    ports = {p.name: p for p in spec.inputs} if spec is not None else {}
+    port = ports.get(name)
+    params = instance.param.objects("existing") if hasattr(instance, "param") else {}
+    parameter = params.get(name) or (port.parameter if port is not None else None)
+    port_type = port.type if port is not None else None
+    annotation = getattr(type(instance), "__annotations__", {}).get(name)
+
+    pname = type(parameter).__name__ if parameter is not None else ""
+    if pname in ("DataFrame", "DataFrameLike") or _owner_requires_pandas(parameter):
+        return True
+    if pname == "ClassSelector":
+        class_ = getattr(parameter, "class_", None)
+        if class_ is not None and (
+            _class_matches(class_, Queryable)
+            or _class_matches(class_, nw.DataFrame)
+            or _class_matches(class_, nw.LazyFrame)
+            or _class_has_pandas(class_)
+            or _class_has_xarray_dataset(class_)
+        ):
+            return True
+        return False
+    if port_type is not None:
+        pt = port_type.strip().lower()
+        if pt in (
+            _PANDAS_PORT_TYPES
+            | _QUERYABLE_PORT_TYPES
+            | _NW_DF_PORT_TYPES
+            | _NW_LF_PORT_TYPES
+            | _DATASET_PORT_TYPES
+        ):
+            return True
+    return _annotation_wants_pandas(annotation)
+
+
 def deliver_inputs(
     instance: t.Any,
     values: Mapping[str, t.Any],

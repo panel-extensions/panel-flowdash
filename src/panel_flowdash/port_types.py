@@ -570,12 +570,20 @@ def _register_builtin_types():
             "xr.Dataset",
             "xarray.Dataset",
             "xarray.core.dataset.Dataset",
-            "DataArray",
+        ],
+        subtype_of=["Queryable"],
+        columns=_queryable_columns,
+        light="#0284C7",
+        dark="#38BDF8",
+    )
+    _register_builtin(
+        "DataArray",
+        aliases=[
             "xr.DataArray",
             "xarray.DataArray",
             "xarray.core.dataarray.DataArray",
         ],
-        subtype_of=["Queryable"],
+        subtype_of=["Dataset"],
         columns=_queryable_columns,
         light="#0284C7",
         dark="#38BDF8",

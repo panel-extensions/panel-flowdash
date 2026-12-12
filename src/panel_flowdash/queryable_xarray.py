@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import operator
 import sys
+import types
 import typing as t
 from collections.abc import Sequence
 
@@ -87,8 +89,65 @@ def _is_cftime(value: t.Any) -> bool:
     )
 
 
-def _dtype_nullable(dtype: np.dtype[t.Any]) -> bool:
-    return dtype.kind not in ("i", "u", "b")
+def _dtype_kind_char(dtype: t.Any) -> str | None:
+    """Return the single-character NumPy dtype kind, or None for pandas extension dtypes."""
+    try:
+        return np.dtype(dtype).kind
+    except TypeError:
+        return None
+
+
+def _is_dtype_nullable(dtype: t.Any) -> bool:
+    """Return whether *dtype* can hold nulls (True for pandas extension dtypes)."""
+    kind = _dtype_kind_char(dtype)
+    if kind is None:
+        return True
+    return kind not in ("i", "u", "b")
+
+
+def _tz_name(tz: t.Any) -> str:
+    """Return a timezone name accepted by :func:`~panel_flowdash.queryable._to_datetime`."""
+    return str(getattr(tz, "key", None) or getattr(tz, "zone", None) or tz)
+
+
+def _materialize_array(arr_obj: t.Any) -> np.ndarray[t.Any, t.Any]:
+    """Return an in-memory NumPy array for *arr_obj*, preserving tz-aware timestamps."""
+    if getattr(arr_obj.dtype, "tz", None) is not None:
+        import pandas as pd
+
+        raw = np.asarray(arr_obj.data, dtype=object)
+        flat = [
+            None if pd.isna(v) else (v.to_pydatetime() if hasattr(v, "to_pydatetime") else v)
+            for v in raw.flat
+        ]
+        return np.array(flat, dtype=object).reshape(arr_obj.shape)
+    return np.asarray(arr_obj.values)
+
+
+def _decode_bytes(values: np.ndarray[t.Any, t.Any]) -> np.ndarray[t.Any, t.Any]:
+    """Decode fixed-length byte-string (``|S``) arrays to Unicode strings."""
+    if values.dtype.kind == "S":
+        return np.char.decode(values, "utf-8", errors="replace")
+    return values
+
+
+def _masked_values(arr_obj: t.Any, cell_mask: t.Any | None) -> np.ndarray[t.Any, t.Any]:
+    """Return materialized values of *arr_obj*, dropping cells excluded by *cell_mask*."""
+    arr = _materialize_array(arr_obj)
+    if cell_mask is None:
+        return arr
+    if not cell_mask.dims:
+        if not bool(cell_mask.values):
+            return arr.ravel()[:0]
+        return arr
+    if set(cell_mask.dims) <= set(arr_obj.dims):
+        xr = _import_xarray()
+        ones = xr.DataArray(np.ones(arr_obj.shape, dtype=bool), dims=arr_obj.dims)
+        raw_mask = xr.DataArray(np.asarray(cell_mask.values, dtype=bool), dims=cell_mask.dims)
+        aligned = (ones & raw_mask).transpose(*arr_obj.dims)
+        flat_mask = np.asarray(aligned.values, dtype=bool).ravel()
+        return arr.ravel()[flat_mask]
+    return arr
 
 
 def _dtype_only_kind(dtype: t.Any) -> ColumnKind:
@@ -96,6 +155,25 @@ def _dtype_only_kind(dtype: t.Any) -> ColumnKind:
     cls_name = type(dtype).__name__
     if cls_name == "CategoricalDtype":
         return "categorical"
+    if cls_name == "DatetimeTZDtype":
+        return "datetime"
+    if cls_name == "StringDtype":
+        return "string"
+    if cls_name == "BooleanDtype":
+        return "boolean"
+    if cls_name in (
+        "Int8Dtype",
+        "Int16Dtype",
+        "Int32Dtype",
+        "Int64Dtype",
+        "UInt8Dtype",
+        "UInt16Dtype",
+        "UInt32Dtype",
+        "UInt64Dtype",
+    ):
+        return "integer"
+    if cls_name in ("Float32Dtype", "Float64Dtype"):
+        return "number"
     try:
         np_dtype = np.dtype(dtype)
     except TypeError:
@@ -118,11 +196,7 @@ def _coord_dtype_kind(coord: t.Any) -> ColumnKind:
     kind = _dtype_only_kind(coord.dtype)
     if kind != "other":
         return kind
-    try:
-        np_dtype = np.dtype(coord.dtype)
-    except TypeError:
-        return "other"
-    if np_dtype.kind == "O" and _is_in_memory(coord) and coord.size > 0:
+    if _dtype_kind_char(coord.dtype) == "O" and _is_in_memory(coord) and coord.size > 0:
         for raw in np.asarray(coord.values).flat:
             if _is_na(raw):
                 continue
@@ -192,12 +266,25 @@ def _coerce_for_xarray(
         ordered = bool(getattr(dtype, "ordered", False))
         if p.op in ("range", "lt", "le", "gt", "ge") and not ordered:
             raise _FilterMismatch("holds unordered categories, which have no range")
-        if p.op in ("in", "not_in", "eq", "ne"):
+        cats = getattr(dtype, "categories", None)
+        cat_kind: ColumnKind = "other"
+        if cats is not None:
+            cat_kind = _dtype_only_kind(cats.dtype)
+            if (
+                cat_kind == "other"
+                and _dtype_kind_char(cats.dtype) == "O"
+                and len(cats) > 0
+                and isinstance(_unwrap_scalar(cats[0]), str)
+            ):
+                cat_kind = "string"
+        if p.op in ("in", "not_in", "eq", "ne") and cat_kind == "string":
             return tuple(_to_text(v) for v in p.values)
+        if cat_kind in ("integer", "number"):
+            return tuple(_to_number(v) for v in p.values)
         return tuple(_unwrap_scalar(v) for v in p.values)
 
     if kind in ("integer", "number"):
-        return tuple(_to_number(v, integer=(kind == "integer")) for v in p.values)
+        return tuple(_to_number(v) for v in p.values)
 
     if kind == "date":
         return tuple(_to_date(v) for v in p.values)
@@ -212,7 +299,9 @@ def _coerce_for_xarray(
                     out.append(v)
                 else:
                     py_dt = _to_datetime(v, None)
-                    assert py_dt is not None
+                    if py_dt is None:
+                        out.append(None)
+                        continue
                     out.append(
                         type(sample_obj)(
                             py_dt.year,
@@ -225,6 +314,9 @@ def _coerce_for_xarray(
                         )
                     )
             return tuple(out)
+        if (tz := getattr(dtype, "tz", None)) is not None:
+            tz_str = _tz_name(tz)
+            return tuple(_to_datetime(v, tz_str) for v in p.values)
         return tuple(_to_np_datetime(v) for v in p.values)
 
     if kind == "boolean":
@@ -245,12 +337,29 @@ def _coerce_for_xarray(
     return tuple(_unwrap_scalar(v) for v in p.values)
 
 
+def _compare_masked(
+    values: np.ndarray[t.Any, t.Any],
+    not_null: np.ndarray[t.Any, np.dtype[np.bool_]],
+    has_nulls: bool,
+    op_fn: t.Callable[[t.Any, t.Any], t.Any],
+    target: t.Any,
+) -> np.ndarray[t.Any, np.dtype[np.bool_]]:
+    """Evaluate an ordering comparison safely, skipping null elements on object arrays."""
+    if values.dtype.kind == "O" and has_nulls:
+        out = np.zeros(values.shape, dtype=bool)
+        if bool(not_null.any()):
+            out[not_null] = np.asarray(op_fn(values[not_null], target), dtype=bool)
+        return out
+    return np.asarray(op_fn(values, target), dtype=bool) & not_null
+
+
 def _evaluate_mask(
     values: np.ndarray[t.Any, t.Any],
     p: Predicate,
     coerced: tuple[t.Any, ...],
 ) -> np.ndarray[t.Any, np.dtype[np.bool_]] | None:
     """Evaluate *p* against an in-memory numpy array *values*, returning a bool mask or None (no-op)."""
+    values = _decode_bytes(values)
     nulls = _is_null_array(values)
     not_null = ~nulls
 
@@ -259,9 +368,12 @@ def _evaluate_mask(
     if p.op == "is_not_null":
         return not_null
     if p.op == "in":
+        if not coerced:
+            return np.zeros(values.shape, dtype=bool)
+        has_null = any(v is None for v in coerced)
         non_null = [v for v in coerced if v is not None]
         if not non_null:
-            return np.zeros(values.shape, dtype=bool)
+            return nulls
         if values.dtype.kind == "O":
             target_set = set(non_null)
             flat = np.array(
@@ -271,8 +383,10 @@ def _evaluate_mask(
                 ],
                 dtype=bool,
             )
-            return flat.reshape(values.shape)
-        return np.isin(values, non_null) & not_null
+            matched = flat.reshape(values.shape)
+        else:
+            matched = np.isin(values, non_null) & not_null
+        return (matched | nulls) if has_null else matched
     if p.op == "not_in":
         if not coerced:
             return None
@@ -311,23 +425,27 @@ def _evaluate_mask(
         target = coerced[0]
         if target is None:
             return np.zeros(values.shape, dtype=bool)
-        if p.op == "lt":
-            return (values < target) & not_null
-        if p.op == "le":
-            return (values <= target) & not_null
-        if p.op == "gt":
-            return (values > target) & not_null
-        return (values >= target) & not_null
+        has_nulls = bool(nulls.any())
+        op_fn = {
+            "lt": operator.lt,
+            "le": operator.le,
+            "gt": operator.gt,
+            "ge": operator.ge,
+        }[p.op]
+        return _compare_masked(values, not_null, has_nulls, op_fn, target)
 
     # range
     start, end = coerced
     if start is None and end is None:
         return None
+    has_nulls = bool(nulls.any())
     keep = not_null.copy()
     if start is not None:
-        keep &= (values > start) if p.closed in ("right", "neither") else (values >= start)
+        op_lo = operator.gt if p.closed in ("right", "neither") else operator.ge
+        keep &= _compare_masked(values, not_null, has_nulls, op_lo, start)
     if end is not None:
-        keep &= (values < end) if p.closed in ("left", "neither") else (values <= end)
+        op_hi = operator.lt if p.closed in ("left", "neither") else operator.le
+        keep &= _compare_masked(values, not_null, has_nulls, op_hi, end)
     return keep
 
 
@@ -349,7 +467,7 @@ def _sorted_unique_scalars(values: np.ndarray[t.Any, t.Any], limit: int) -> list
     """Return up to *limit* sorted, unwrapped, distinct non-null Python scalars."""
     if values.size == 0 or limit <= 0:
         return []
-    flat = values.ravel()
+    flat = _decode_bytes(values).ravel()
     nulls = _is_null_array(flat)
     valid = flat[~nulls]
     if valid.size == 0:
@@ -527,10 +645,8 @@ class XarrayQueryable:
                         kind=_coord_dtype_kind(var),
                         units=_attr_str(var.attrs, "units"),
                         role="dimension",
-                        nullable=_dtype_nullable(np.dtype(var.dtype))
-                        if type(var.dtype).__name__ != "CategoricalDtype"
-                        else True,
-                        attrs=dict(var.attrs),
+                        nullable=_is_dtype_nullable(var.dtype),
+                        attrs=types.MappingProxyType(dict(var.attrs)),
                     )
                 else:
                     out[name] = ColumnMeta(
@@ -551,10 +667,8 @@ class XarrayQueryable:
                     kind=_coord_dtype_kind(var),
                     units=_attr_str(var.attrs, "units"),
                     role="coordinate",
-                    nullable=_dtype_nullable(np.dtype(var.dtype))
-                    if type(var.dtype).__name__ != "CategoricalDtype"
-                    else True,
-                    attrs=dict(var.attrs),
+                    nullable=_is_dtype_nullable(var.dtype),
+                    attrs=types.MappingProxyType(dict(var.attrs)),
                 )
             for var_name, var in ds.data_vars.items():
                 name = str(var_name)
@@ -567,10 +681,8 @@ class XarrayQueryable:
                     kind=_dtype_only_kind(var.dtype),
                     units=_attr_str(var.attrs, "units"),
                     role="variable",
-                    nullable=_dtype_nullable(np.dtype(var.dtype))
-                    if type(var.dtype).__name__ != "CategoricalDtype"
-                    else True,
-                    attrs=dict(var.attrs),
+                    nullable=_is_dtype_nullable(var.dtype),
+                    attrs=types.MappingProxyType(dict(var.attrs)),
                 )
             self._schema_cache = out
         return dict(self._schema_cache)
@@ -589,11 +701,22 @@ class XarrayQueryable:
             coord = ds.coords[col]
             if not _is_in_memory(coord) and coord.size > self._max_where_cells:
                 return []
-            arr = np.asarray(coord.values)
-            if coord.ndim == 1 and col in ds.xindexes and ds.indexes[col].is_unique:
+            arr = _masked_values(coord, self._cell_mask)
+            pd_index = ds.indexes.get(col)
+            mask_applies = self._cell_mask is not None and (
+                not self._cell_mask.dims or set(self._cell_mask.dims) <= set(coord.dims)
+            )
+            if (
+                coord.ndim == 1
+                and not mask_applies
+                and pd_index is not None
+                and type(pd_index).__name__ != "MultiIndex"
+                and getattr(pd_index, "is_unique", False)
+            ):
                 # Fast path for large unique 1D dimension indexes.
-                nulls = _is_null_array(arr)
-                valid = arr[~nulls][:limit]
+                decoded = _decode_bytes(arr)
+                nulls = _is_null_array(decoded)
+                valid = decoded[~nulls][:limit]
                 values = [u for u in (_unwrap_scalar(v) for v in valid) if u is not None]
                 try:
                     return sorted(values)
@@ -604,7 +727,7 @@ class XarrayQueryable:
         var = ds.data_vars[col]
         if not _is_in_memory(var) or var.size > self._max_where_cells:
             return []
-        return _sorted_unique_scalars(np.asarray(var.values), limit)
+        return _sorted_unique_scalars(_masked_values(var, self._cell_mask), limit)
 
     def column_span(self, col: str) -> tuple[t.Any, t.Any] | None:
         """Return ``(min, max)`` for a numeric or temporal coordinate (or cheap in-memory var)."""
@@ -627,7 +750,7 @@ class XarrayQueryable:
             return None
         if arr_obj.size == 0:
             return None
-        raw = np.asarray(arr_obj.values).ravel()
+        raw = _masked_values(arr_obj, self._cell_mask).ravel()
         valid = raw[~_is_null_array(raw)]
         if valid.size == 0:
             return None
@@ -669,11 +792,11 @@ class XarrayQueryable:
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
                 continue
-            except Exception as exc:
+            except (TypeError, ValueError):
                 unapplied.append(
                     UnappliedFilter(
                         p.column,
-                        f"holds values the filter's cannot be compared with ({exc})",
+                        "holds values the filter's cannot be compared with",
                     )
                 )
                 continue
@@ -738,14 +861,18 @@ class XarrayQueryable:
     ) -> tuple[xr.Dataset, t.Any | None, bool]:
         size = ds.sizes[dim]
         coerced = _coerce_for_xarray(p, "integer", np.dtype("int64"))
+        if p.nearest and p.op == "eq" and coerced[0] is None:
+            raise _FilterMismatch("nearest matching requires a non-null value")
+        if p.op == "not_in" and not coerced:
+            return ds, cell_mask, False
+        if p.op == "range" and coerced[0] is None and coerced[1] is None:
+            return ds, cell_mask, False
         if size == 0:
             return ds, cell_mask, True
         positions = np.arange(size, dtype=np.int64)
         if p.nearest:
             targets = [v for v in coerced if v is not None]
             if not targets:
-                if p.op == "eq":
-                    raise _FilterMismatch("nearest matching requires a non-null value")
                 idx: t.Any = slice(0, 0)
             else:
                 nearest_pos = [int(np.argmin(np.abs(positions - t_val))) for t_val in targets]
@@ -768,47 +895,52 @@ class XarrayQueryable:
         kind: ColumnKind,
     ) -> tuple[xr.Dataset, t.Any | None, bool]:
         coord = ds.coords[dim]
-        sample = _first_non_null_sample(coord) if np.dtype(coord.dtype).kind == "O" else None
+        sample = _first_non_null_sample(coord) if _dtype_kind_char(coord.dtype) == "O" else None
         coerced = _coerce_for_xarray(p, kind, coord.dtype, sample_obj=sample)
+
+        if p.nearest:
+            if kind not in ("integer", "number", "datetime", "date"):
+                raise _FilterMismatch(
+                    f"nearest matching requires a numeric or temporal coordinate, not {kind}"
+                )
+            if p.op == "eq" and coerced[0] is None:
+                raise _FilterMismatch("nearest matching requires a non-null value")
+        if p.op == "not_in" and not coerced:
+            return ds, cell_mask, False
+        if p.op == "range" and coerced[0] is None and coerced[1] is None:
+            return ds, cell_mask, False
 
         if ds.sizes[dim] == 0:
             return ds, cell_mask, True
 
-        has_index = dim in ds.xindexes
-        pd_index = ds.indexes[dim] if has_index else None
+        pd_index = ds.indexes.get(dim)
+        has_index = pd_index is not None
         is_asc = bool(getattr(pd_index, "is_monotonic_increasing", False))
         is_desc = bool(getattr(pd_index, "is_monotonic_decreasing", False))
         is_monotonic = is_asc or is_desc
 
         # Nearest selection (eq / in only)
         if p.nearest:
-            if kind not in ("integer", "number", "datetime", "date"):
-                raise _FilterMismatch(
-                    f"nearest matching requires a numeric or temporal coordinate, not {kind}"
-                )
             if p.op == "eq":
-                target = coerced[0]
-                if target is None:
-                    raise _FilterMismatch("nearest matching requires a non-null value")
-                targets = [target]
+                targets = [coerced[0]]
             else:
                 targets = [v for v in coerced if v is not None]
                 if not targets:
                     idx: t.Any = slice(0, 0)
                     return ds.isel({dim: idx}), _slice_mask(cell_mask, {dim: idx}), True
 
-            if has_index and is_monotonic:
+            if has_index and is_monotonic and getattr(pd_index, "is_unique", False):
                 selected = ds.sel({dim: targets}, method="nearest")
                 if len(targets) > 1 and selected.sizes[dim] > 1:
                     _, unique_idx = np.unique(selected.coords[dim].values, return_index=True)
                     keep = np.sort(unique_idx)
                     selected = selected.isel({dim: keep})
                 if cell_mask is not None and dim in cell_mask.dims:
-                    cell_mask = cell_mask.sel({dim: selected.coords[dim].values})
+                    cell_mask = cell_mask.sel({dim: selected.coords[dim]})
                 return selected, cell_mask, True
 
-            # Fallback for non-monotonic numeric/datetime 1D dimension coords
-            vals = np.asarray(coord.values)
+            # Fallback for non-monotonic or non-unique numeric/datetime 1D dimension coords
+            vals = _materialize_array(coord)
             valid_pos = np.flatnonzero(~_is_null_array(vals))
             if len(valid_pos) == 0:
                 idx = slice(0, 0)
@@ -819,7 +951,12 @@ class XarrayQueryable:
             return ds.isel({dim: idx}), _slice_mask(cell_mask, {dim: idx}), True
 
         # Monotonic range / inequality push-down via ds.sel(dim=slice(...))
-        if has_index and is_monotonic and p.op in ("range", "lt", "le", "gt", "ge"):
+        if (
+            has_index
+            and is_monotonic
+            and _dtype_kind_char(coord.dtype) != "S"
+            and p.op in ("range", "lt", "le", "gt", "ge")
+        ):
             if p.op == "range":
                 start, end = coerced
                 closed = p.closed
@@ -845,7 +982,7 @@ class XarrayQueryable:
 
             # Trim open endpoints if present while keeping contiguous slicing when possible.
             if selected.sizes[dim] > 0 and closed != "both":
-                sub_vals = np.asarray(selected.coords[dim].values)
+                sub_vals = _materialize_array(selected.coords[dim])
                 keep = np.ones(len(sub_vals), dtype=bool)
                 if start is not None and closed in ("right", "neither"):
                     keep &= sub_vals != start
@@ -875,7 +1012,7 @@ class XarrayQueryable:
                 return selected, new_mask, True
 
         # General 1D coordinate mask -> contiguous slice or positional isel (never loads data vars)
-        vals = np.asarray(coord.values)
+        vals = _materialize_array(coord)
         mask = _evaluate_mask(vals, p, coerced)
         if mask is None:
             return ds, cell_mask, False
@@ -899,10 +1036,10 @@ class XarrayQueryable:
             raise _FilterMismatch(
                 f"coordinate {col!r} has {coord.size:,} cells, exceeding the in-memory filter limit"
             )
-        sample = _first_non_null_sample(coord) if np.dtype(coord.dtype).kind == "O" else None
+        sample = _first_non_null_sample(coord) if _dtype_kind_char(coord.dtype) == "O" else None
         coerced = _coerce_for_xarray(p, kind, coord.dtype, sample_obj=sample)
 
-        vals = np.asarray(coord.values)
+        vals = _materialize_array(coord)
         mask = _evaluate_mask(vals, p, coerced)
         if mask is None:
             return ds, cell_mask, False
@@ -937,8 +1074,10 @@ class XarrayQueryable:
             raise _FilterMismatch(
                 f"data variable {col!r} has {var.size:,} cells, exceeding the in-memory filter limit"
             )
-        coerced = _coerce_for_xarray(p, kind, var.dtype)
-        vals = np.asarray(var.values)
+        sample = _first_non_null_sample(var) if _dtype_kind_char(var.dtype) == "O" else None
+        effective_kind = _coord_dtype_kind(var) if kind == "other" else kind
+        coerced = _coerce_for_xarray(p, effective_kind, var.dtype, sample_obj=sample)
+        vals = _materialize_array(var)
         mask = _evaluate_mask(vals, p, coerced)
         if mask is None:
             return ds, cell_mask, False
@@ -1040,15 +1179,19 @@ class XarrayQueryable:
 
         # 0D dataset (no dimensions)
         if not ds.dims:
+            if limit == 0 or (cell_mask is not None and not bool(cell_mask.values)):
+                empty_0d: dict[str, pd.Series[t.Any]] = {}
+                for k, v in ds.coords.items():
+                    empty_0d[str(k)] = pd.Series([], dtype=v.dtype)
+                for k, v in ds.data_vars.items():
+                    empty_0d[str(k)] = pd.Series([], dtype=v.dtype)
+                return nw.from_native(pd.DataFrame(empty_0d))
             data: dict[str, list[t.Any]] = {}
             for k, v in ds.coords.items():
                 data[str(k)] = [_unwrap_scalar(v.values)]
             for k, v in ds.data_vars.items():
                 data[str(k)] = [_unwrap_scalar(v.values)]
-            pdf = pd.DataFrame(data)
-            if limit == 0 or (cell_mask is not None and not bool(cell_mask.values)):
-                pdf = pdf.iloc[:0]
-            return nw.from_native(pdf)
+            return nw.from_native(pd.DataFrame(data))
 
         dim_order = [str(d) for d in ds.dims]
 

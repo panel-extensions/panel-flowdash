@@ -219,9 +219,11 @@ def test_schema_lists_dims_coords_vars_with_attrs():
     assert schema["precip"].kind == "integer"
     assert schema["precip"].nullable is False
 
-    # Mutating returned schema dict/attrs does not corrupt cache or dataset.
+    # Mutating returned schema dict does not corrupt cache, and attrs are immutable.
     schema.pop("temp")
     assert "temp" in q.schema()
+    with pytest.raises(TypeError):
+        q.schema()["temp"].attrs["units"] = "C"  # type: ignore[index]
 
 
 def test_distinct_values_and_column_span():
@@ -830,9 +832,12 @@ def test_port_types_columns_and_delivery_for_xarray():
 
     assert port_types_compatible("xarray.Dataset", "Queryable")
     assert port_types_compatible("xarray.Dataset", "DataFrame")
+    assert port_types_compatible("xr.DataArray", "Dataset")
     assert port_types_compatible("xr.DataArray", "Queryable")
+    assert port_types_compatible("xr.DataArray", "DataFrame")
     assert port_types_compatible("XarrayQueryable", "DataFrame")
     assert not port_types_compatible("DataFrame", "Dataset")
+    assert not port_types_compatible("xarray.Dataset", "xarray.DataArray")
 
     ds = _make_dataset()
     cols = dict(columns_of(ds))
@@ -854,6 +859,8 @@ def test_port_types_columns_and_delivery_for_xarray():
     assert isinstance(
         deliver_for_port(ds, parameter=param.ClassSelector(class_=nw.DataFrame)), nw.DataFrame
     )
+    # Unrelated ClassSelector returns value unchanged
+    assert deliver_for_port(ds, parameter=param.ClassSelector(class_=dict)) is ds
 
     # Selection.filter pushes predicates through XarrayQueryable
     sel = Selection((Predicate("lat", "eq", 20.0), Predicate("lon", "le", 10.0)))
@@ -971,3 +978,351 @@ def test_global_filter_bar_on_xarray_data_ports():
     assert set(table_view.table["lat"].tolist()) == {10.0}
     assert "temp" in table_view.table.columns
     editor.dispose()
+
+
+def test_global_filter_non_rectangular_mask_preserved_for_tabular_views():
+    """Blocking #3: non-rectangular 2D coord filter omits masked corners in DataFrame views."""
+    import panel as pn
+    import param
+    from panel.viewable import Viewer
+
+    from panel_flowdash.agent import DashboardOps
+    from panel_flowdash.editor import FlowDash
+    from panel_flowdash.registry import register
+
+    @register(component=True, page=False, provides=[{"key": "data", "type": "xarray.Dataset"}])
+    class GridSource(Viewer):
+        data = param.Parameter(default=None, allow_None=True)
+
+        def __panel__(self):
+            return pn.pane.Markdown("grid source")
+
+    @register(
+        component=True,
+        page=False,
+        tags=["view"],
+        requires=[{"key": "data", "type": "xarray.Dataset"}],
+    )
+    class GridView(Viewer):
+        data = param.ClassSelector(class_=xr.Dataset, default=None, allow_None=True)
+
+        def __panel__(self):
+            return pn.pane.Markdown("grid view")
+
+    @register(
+        component=True,
+        page=False,
+        tags=["view"],
+        requires=[{"key": "table", "type": "DataFrame"}],
+    )
+    class PandasView(Viewer):
+        table = param.DataFrame(default=None, allow_None=True)
+
+        def __panel__(self):
+            return pn.pane.Markdown("pandas view")
+
+    @register(component=True, page=False, tags=["view"])
+    class UntypedGridView(Viewer):
+        data = param.Parameter(default=None, allow_None=True)
+
+        def __panel__(self):
+            return pn.pane.Markdown("untyped grid view")
+
+    components = {
+        "Grid/Source": GridSource,
+        "Grid/View": GridView,
+        "Grid/Table": PandasView,
+        "Grid/Untyped": UntypedGridView,
+    }
+    editor = FlowDash(components, notifications=False)
+    ops = DashboardOps(editor)
+    ops.add_node("Grid/Source", {}, name="src")
+    ops.add_node("Grid/View", {}, name="grid_view")
+    ops.add_node("Grid/Table", {}, name="table_view")
+    ops.add_node("Grid/Untyped", {}, name="untyped_view")
+
+    editor._component_instances[ops._instance("src")].data = _make_dataset()
+    ops.connect("src.data", "grid_view.data")
+    ops.connect("src.data", "table_view.table")
+    ops.connect("src.data", "untyped_view.data")
+
+    editor.mode = "dashboard"
+    editor.set_filters([{"column": "zone", "label": "Zone", "value": ["A"]}])
+
+    grid_view = editor._component_instances[ops._instance("grid_view")]
+    table_view = editor._component_instances[ops._instance("table_view")]
+    untyped_view = editor._component_instances[ops._instance("untyped_view")]
+
+    assert isinstance(grid_view.data, xr.Dataset)
+    assert grid_view.data.sizes == {"time": 3, "lat": 2, "lon": 2}
+    assert np.isnan(grid_view.data["temp"].sel(lat=20.0, lon=10.0).values).all()
+
+    assert isinstance(table_view.table, pd.DataFrame)
+    assert set(table_view.table["zone"].tolist()) == {"A"}
+    assert len(table_view.table) == 9
+
+    # Untyped param.Parameter() still receives the native xr.Dataset
+    assert isinstance(untyped_view.data, xr.Dataset)
+
+    # Updating upstream source while filter is already active also preserves the mask
+    editor._component_instances[ops._instance("src")].data = _make_dataset()
+    assert set(table_view.table["zone"].tolist()) == {"A"}
+    assert len(table_view.table) == 9
+    editor.dispose()
+
+
+def test_apply_filters_fails_closed_and_hides_raw_exception_text(monkeypatch):
+    """Blocking #2: non-comparison errors propagate; TypeError/ValueError uses static reason."""
+    ds = _make_dataset()
+    q = XarrayQueryable(ds)
+
+    def _raise_runtime(*args, **kwargs):
+        raise RuntimeError("secret /internal/path/credentials.json")
+
+    monkeypatch.setattr(q, "_apply_one", _raise_runtime)
+    with pytest.raises(RuntimeError, match="secret"):
+        q.apply_filters([Predicate("lat", "eq", 10.0)])
+
+    def _raise_value_error(*args, **kwargs):
+        raise ValueError("secret backend detail")
+
+    monkeypatch.setattr(q, "_apply_one", _raise_value_error)
+    same, unapplied = q.apply_filters([Predicate("lat", "eq", 10.0)])
+    assert same is q
+    assert len(unapplied) == 1
+    assert unapplied[0].reason == "holds values the filter's cannot be compared with"
+    assert "secret" not in unapplied[0].reason
+
+
+def test_extension_dtypes_categorical_and_tz_aware_datetime():
+    """Blocking #4 & Should-fix #2: CategoricalIndex (str/int) and tz-aware DatetimeIndex."""
+    # String CategoricalIndex
+    ds_cat_str = xr.Dataset(
+        {"v": ("cat", [10, 20, 30])},
+        coords={"cat": pd.CategoricalIndex(["alpha", "beta", "gamma"])},
+    )
+    q_str = XarrayQueryable(ds_cat_str)
+    assert q_str.schema()["cat"].kind == "categorical"
+    assert q_str.schema()["cat"].nullable is True
+    assert q_str.distinct_values("cat") == ["alpha", "beta", "gamma"]
+
+    f_eq, u_eq = q_str.apply_filters([Predicate("cat", "eq", "beta")])
+    assert u_eq == []
+    assert f_eq.to_dataset()["v"].values.tolist() == [20]
+
+    f_in, u_in = q_str.apply_filters([Predicate("cat", "in", ["alpha", "gamma"])])
+    assert u_in == []
+    assert f_in.to_dataset()["v"].values.tolist() == [10, 30]
+
+    f_cnt, u_cnt = q_str.apply_filters([Predicate("cat", "contains", "et")])
+    assert u_cnt == []
+    assert f_cnt.to_dataset()["v"].values.tolist() == [20]
+
+    # Unordered categorical rejects range
+    _, u_range = q_str.apply_filters([Predicate("cat", "range", ("alpha", "beta"))])
+    assert len(u_range) == 1
+
+    # Numeric CategoricalIndex
+    ds_cat_num = xr.Dataset(
+        {"v": ("code", [100, 200, 300])},
+        coords={"code": pd.CategoricalIndex([1, 2, 3], ordered=True)},
+    )
+    q_num = XarrayQueryable(ds_cat_num)
+    assert q_num.schema()["code"].kind == "categorical"
+    f_num_eq, u_num_eq = q_num.apply_filters([Predicate("code", "eq", 2)])
+    assert u_num_eq == []
+    assert f_num_eq.to_dataset()["v"].values.tolist() == [200]
+
+    f_num_in, u_num_in = q_num.apply_filters([Predicate("code", "in", [1, 3])])
+    assert u_num_in == []
+    assert f_num_in.to_dataset()["v"].values.tolist() == [100, 300]
+
+    f_num_rng, u_num_rng = q_num.apply_filters([Predicate("code", "range", (1, 2))])
+    assert u_num_rng == []
+    assert f_num_rng.to_dataset()["v"].values.tolist() == [100, 200]
+
+    # Tz-aware DatetimeIndex (UTC and named IANA zone)
+    for tz_name in ("UTC", "America/New_York"):
+        idx = pd.date_range("2024-01-01", periods=3, tz=tz_name)
+        ds_tz = xr.Dataset({"v": ("time", [1.0, 2.0, 3.0])}, coords={"time": idx})
+        q_tz = XarrayQueryable(ds_tz)
+        schema = q_tz.schema()
+        assert schema["time"].kind == "datetime"
+        assert schema["time"].nullable is True
+        assert len(q_tz.distinct_values("time")) == 3
+        span = queryable_span(q_tz, "time")
+        assert span is not None and span[0] < span[1]
+
+        t0 = idx[0].to_pydatetime()
+        t1 = idx[1].to_pydatetime()
+        t2 = idx[2].to_pydatetime()
+
+        sub_eq, u1 = q_tz.apply_filters([Predicate("time", "eq", t1)])
+        assert u1 == []
+        assert sub_eq.to_dataset()["v"].values.tolist() == [2.0]
+
+        sub_in, u2 = q_tz.apply_filters([Predicate("time", "in", [t0, t2])])
+        assert u2 == []
+        assert sub_in.to_dataset()["v"].values.tolist() == [1.0, 3.0]
+
+        sub_rng, u3 = q_tz.apply_filters([Predicate("time", "range", (t0, t2), closed="neither")])
+        assert u3 == []
+        assert sub_rng.to_dataset()["v"].values.tolist() == [2.0]
+
+        sub_near, u4 = q_tz.apply_filters(
+            [Predicate("time", "eq", t1 + dt.timedelta(hours=3), nearest=True)]
+        )
+        assert u4 == []
+        assert sub_near.to_dataset()["v"].values.tolist() == [2.0]
+
+
+def test_in_null_semantics_match_narwhals():
+    """Should-fix #1: `in` containing None matches NaN/None entries."""
+    ds = xr.Dataset({"v": ("x", [10, 20, 30])}, coords={"x": [1.0, np.nan, 3.0]})
+    q = XarrayQueryable(ds)
+
+    f_both, u1 = q.apply_filters([Predicate("x", "in", [1.0, None])])
+    assert u1 == []
+    assert f_both.to_dataset()["v"].values.tolist() == [10, 20]
+
+    f_null_only, u2 = q.apply_filters([Predicate("x", "in", [None])])
+    assert u2 == []
+    assert f_null_only.to_dataset()["v"].values.tolist() == [20]
+
+    f_empty, u3 = q.apply_filters([Predicate("x", "in", [])])
+    assert u3 == []
+    assert f_empty.to_dataset()["v"].values.tolist() == []
+
+
+def test_multiindex_distinct_values_and_duplicate_monotonic_nearest():
+    """Should-fix #3 & #4: MultiIndex deduplication and nearest on duplicate monotonic coords."""
+    mi = pd.MultiIndex.from_tuples([("a", 1), ("a", 2), ("b", 1)], names=["k1", "k2"])
+    ds_mi = xr.Dataset(
+        {"v": ("m", [10, 20, 30])}, coords=xr.Coordinates.from_pandas_multiindex(mi, "m")
+    )
+    q_mi = XarrayQueryable(ds_mi)
+    assert q_mi.distinct_values("k1") == ["a", "b"]
+    assert q_mi.distinct_values("k2") == [1, 2]
+
+    # Duplicate monotonic dimension coordinate with nearest=True falls back cleanly
+    ds_dup = xr.Dataset({"v": ("x", [1, 2, 3])}, coords={"x": [10.0, 10.0, 20.0]})
+    q_dup = XarrayQueryable(ds_dup)
+    near_lo, u1 = q_dup.apply_filters([Predicate("x", "eq", 11.0, nearest=True)])
+    assert u1 == []
+    assert near_lo.to_dataset()["x"].values.tolist() == [10.0]
+
+    near_hi, u2 = q_dup.apply_filters([Predicate("x", "eq", 19.0, nearest=True)])
+    assert u2 == []
+    assert near_hi.to_dataset()["x"].values.tolist() == [20.0]
+
+
+def test_object_dtype_with_none_ordering_and_byte_string_coords():
+    """Should-fix #5 & #7: ordering on object arrays with None, and fixed-length |S coords."""
+    ds_obj = xr.Dataset(
+        {"v": ("s", [1, 2, 3])},
+        coords={"s": ("s", np.array(["a", None, "c"], dtype=object))},
+    )
+    q_obj = XarrayQueryable(ds_obj)
+
+    f_lt, u1 = q_obj.apply_filters([Predicate("s", "lt", "b")])
+    assert u1 == []
+    assert f_lt.to_dataset()["v"].values.tolist() == [1]
+
+    f_rng, u2 = q_obj.apply_filters([Predicate("s", "range", ("a", "c"), closed="both")])
+    assert u2 == []
+    assert f_rng.to_dataset()["v"].values.tolist() == [1, 3]
+
+    # Fixed-length byte strings (|S...)
+    ds_bytes = xr.Dataset(
+        {"v": ("region", [10, 20, 30])},
+        coords={"region": np.array([b"east", b"north", b"south"], dtype="S5")},
+    )
+    q_bytes = XarrayQueryable(ds_bytes)
+    assert q_bytes.distinct_values("region") == ["east", "north", "south"]
+
+    f_eq, u3 = q_bytes.apply_filters([Predicate("region", "eq", "north")])
+    assert u3 == []
+    assert f_eq.to_dataset()["v"].values.tolist() == [20]
+
+    f_in, u4 = q_bytes.apply_filters([Predicate("region", "in", ["east", "south"])])
+    assert u4 == []
+    assert f_in.to_dataset()["v"].values.tolist() == [10, 30]
+
+    f_rng_b, u5 = q_bytes.apply_filters([Predicate("region", "range", ("east", "north"))])
+    assert u5 == []
+    assert f_rng_b.to_dataset()["v"].values.tolist() == [10, 20]
+
+    f_cnt, u6 = q_bytes.apply_filters([Predicate("region", "contains", "or")])
+    assert u6 == []
+    assert f_cnt.to_dataset()["v"].values.tolist() == [20]
+
+    f_no_b, u7 = q_bytes.apply_filters([Predicate("region", "contains", "b'")])
+    assert u7 == []
+    assert f_no_b.to_dataset()["v"].values.tolist() == []
+
+
+def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
+    """Nits #1, #2, #3, #5: cell-masked distinct/span, empty-dim checks, lazy 0D limit=0, object var."""
+    from xarray.core import indexing
+
+    # Nit #1: distinct_values and column_span respect _cell_mask
+    ds = _make_dataset()
+    q_zone, unapplied = XarrayQueryable(ds).apply_filters([Predicate("zone", "eq", "A")])
+    assert unapplied == []
+    assert q_zone.distinct_values("zone") == ["A"]
+    frame_temp = q_zone.to_frame()["temp"].to_list()
+    assert queryable_span(q_zone, "temp") == (min(frame_temp), max(frame_temp))
+
+    # Nit #2: empty-dimension validation runs before empty short-circuit
+    ds_empty = xr.Dataset(
+        {"v": ("station", np.array([], dtype=float))},
+        coords={"station": np.array([], dtype="U10")},
+    )
+    q_empty = XarrayQueryable(ds_empty)
+    same, u_near = q_empty.apply_filters([Predicate("station", "eq", "a", nearest=True)])
+    assert same is q_empty
+    assert len(u_near) == 1
+    assert u_near[0].column == "station"
+
+    same_notin, u_notin = q_empty.apply_filters([Predicate("station", "not_in", [])])
+    assert same_notin is q_empty
+    assert u_notin == []
+
+    same_rng, u_rng = q_empty.apply_filters([Predicate("station", "range", (None, None))])
+    assert same_rng is q_empty
+    assert u_rng == []
+
+    # Nit #3: lazy 0D Dataset to_frame(limit=0) performs 0 reads
+    scalar_backend = _CountingBackendArray(np.array(42.0))
+    ds_0d_lazy = xr.Dataset(
+        {"val": xr.Variable((), indexing.LazilyIndexedArray(scalar_backend))},
+        coords={"tag": "ok"},
+    )
+    q_0d = XarrayQueryable(ds_0d_lazy)
+    empty_0d = q_0d.to_frame(limit=0)
+    assert len(empty_0d) == 0
+    assert list(empty_0d.columns) == ["tag", "val"]
+    assert scalar_backend.reads == []
+
+    # Nit #5: eager object-dtype data variable supports contains and temporal filters
+    ds_obj_var = xr.Dataset(
+        {
+            "note": ("x", np.array(["wind_fast", "solar_peak", "wind_calm"], dtype=object)),
+            "when": (
+                "x",
+                np.array(
+                    [dt.date(2024, 1, 1), dt.date(2024, 2, 1), dt.date(2024, 3, 1)],
+                    dtype=object,
+                ),
+            ),
+        },
+        coords={"x": [0, 1, 2]},
+    )
+    q_ov = XarrayQueryable(ds_obj_var)
+    f_note, u_note = q_ov.apply_filters([Predicate("note", "contains", "wind")])
+    assert u_note == []
+    assert f_note.to_dataset()["x"].values.tolist() == [0, 2]
+
+    f_when, u_when = q_ov.apply_filters([Predicate("when", "ge", dt.date(2024, 2, 1))])
+    assert u_when == []
+    assert f_when.to_dataset()["x"].values.tolist() == [1, 2]
