@@ -1846,11 +1846,11 @@ class FlowDash(Viewer):
         default=True,
         doc="""
         Whether a node an agent's request created offers "How was this
-        made?", in its tile's More menu and in the inspector, opening a side
-        sheet with that request: its question, model calls, tool calls and
-        the versions it published, from the run the node's origin turn
-        names. People who may not edit the dashboard see the request's
-        shape without its content.""",
+        made?", in its tile's More menu and in the inspector, showing that
+        request: its question, model calls, tool calls and the versions it
+        published, from the run the node's origin turn names. Where it opens
+        is up to :meth:`show_how_made`. People who may not edit the
+        dashboard see the request's shape without its content.""",
     )
 
     project = param.ClassSelector(
