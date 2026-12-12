@@ -2236,6 +2236,7 @@ class FlowDash(Viewer):
         if all(entry.app is not None for entry in self._component_entries.values()):
             self.ensure_components_loaded()
 
+        self._sync_dialogs()
         self._apply_mode_state()
         # A watcher only runs on changes, so `fullscreen=True` given here is applied by hand.
         self._apply_fullscreen()
@@ -3435,7 +3436,7 @@ class FlowDash(Viewer):
         self._how_made_shown = None
         self._release_span()
         self._inspect_dialog.param.update(objects=objects, open=True)
-        reserve_space(self._workspace_area, True)
+        reserve_space(self._ask_row, True)
 
     def _release_span(self):
         if self._span_view is not None:
@@ -3449,7 +3450,7 @@ class FlowDash(Viewer):
         self._release_span()
         if self._inspect_dialog.open or self._inspect_dialog.objects:
             self._inspect_dialog.param.update(open=False, objects=[])
-            reserve_space(self._workspace_area, False)
+            reserve_space(self._ask_row, False)
 
     def origin_turn(self, instance_id: str) -> AssetTurn | None:
         """Return a copy of the turn that created a node, or None if no turn is recorded."""
@@ -3801,8 +3802,7 @@ class FlowDash(Viewer):
             return
         self._how_made_caption = caption
         self._inspect_dialog.param.update(objects=objects, open=True)
-        if not self.editable:
-            reserve_space(self._workspace_area, True)
+        reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
     def _close_sheet_for_mode(self):
@@ -3990,6 +3990,7 @@ class FlowDash(Viewer):
 
     @param.depends(
         "editable",
+        "inspect_outputs",
         "read_only",
         "preview",
         "show_in_editor",
@@ -4875,6 +4876,7 @@ class FlowDash(Viewer):
             margin=0,
             height=0,
         )
+        self._dialogs = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         return pn.Column(
             bar,
             self._ask_row,
@@ -4882,6 +4884,7 @@ class FlowDash(Viewer):
             self._code_dock,
             self._status_bar,
             self._sheet_host,
+            self._dialogs,
             self._tile_drag,
             DragGuard(),
             self._split_view.storage,
@@ -5140,6 +5143,8 @@ class FlowDash(Viewer):
         self._sync_min_width()
         if surface != "workspace":
             self.fullscreen = False
+        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.open:
+            self._close_sheet_for_mode()
         self._place_output()
         if surface == "workspace":
             self._status_bar.visible = self.editable
@@ -6114,11 +6119,26 @@ class FlowDash(Viewer):
         """Re-seat caller-supplied toolbar items in the dashboard bar."""
         self._dashboard_bar.sync()
 
+    @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
+    def _sync_dialogs(self):
+        """Host the modal dialogs and inspection sheet alongside every surface."""
+        dialogs: list[Viewable] = [
+            self._clear_dialog,
+            self._import_dialog,
+            self._settings_dialog,
+            self._transform_offer.dialog,
+        ]
+        shared_dialog = page_dialog() if self.include_page_dialog else None
+        if shared_dialog is not None:
+            dialogs.append(shared_dialog)
+        if self.inspect_outputs or self.provenance:
+            dialogs.insert(0, self._inspect_dialog)
+        if list(self._dialogs) != dialogs:
+            self._dialogs[:] = dialogs
+
     @pn.io.hold()
     @param.depends(
         "editable",
-        "include_page_dialog",
-        "inspect_outputs",
         "mode",
         "preview",
         "toolbar",
@@ -6142,30 +6162,18 @@ class FlowDash(Viewer):
         self._split_shown = split
         self._tile_grid.param.update(editable=interactive, card=interactive)
         self._sync_preview_band()
-        # Column children rather than Row children, so the dialogs take no flex space.
-        dialogs = [
-            self._clear_dialog,
-            self._import_dialog,
-            self._settings_dialog,
-            self._transform_offer.dialog,
-        ]
-        shared_dialog = page_dialog() if self.include_page_dialog else None
-        if shared_dialog is not None:
-            dialogs.append(shared_dialog)
-        if self.inspect_outputs or self.provenance:
-            dialogs.insert(0, self._inspect_dialog)
         canvas_host = "split" if split else "wiring" if showing_canvas else None
         self._canvas_host = canvas_host
         if split:
             self._split_view.show([self._flow], self._view_controls.layout(self._tile_grid))
-            self._workspace_area[:] = [self._split_view, *dialogs]
+            self._workspace_area[:] = [self._split_view]
             self._rebuild_tile_grid()
         elif showing_grid:
-            self._workspace_area[:] = [*self._view_controls.layout(self._tile_grid), *dialogs]
+            self._workspace_area[:] = self._view_controls.layout(self._tile_grid)
             self._rebuild_tile_grid()
         else:
             self._stash_tile_layout()
-            self._workspace_area[:] = [self._flow, *dialogs]
+            self._workspace_area[:] = [self._flow]
             self._rebuild_sidebar()
         if showing_canvas:
             self._fit_placed_nodes()
@@ -11861,4 +11869,5 @@ class FlowDash(Viewer):
 
     def __panel__(self):
         """Render the editor."""
+        self._sync_dialogs()
         return self._fullscreen
