@@ -33,7 +33,7 @@ async def test_split_grid_follows_the_pane_width(editor):
     # A recorded width moves the Layout tab's base band, not the Split tab's.
     grid.reference_width = 1000
     assert _band(editor) is None
-    editor.mode = "dashboard"
+    editor.split = False
     assert _band(editor) == "sm"
 
 
@@ -41,7 +41,7 @@ async def test_split_grid_hides_the_tile_handles(editor):
     editor.add_component(MAP)
     editor.mode = "split"
     assert "fd-split-preview" in editor._tile_grid.css_classes
-    editor.mode = "dashboard"
+    editor.split = False
     assert "fd-split-preview" not in editor._tile_grid.css_classes
 
 
@@ -68,5 +68,5 @@ async def test_loaded_dashboard_keeps_the_split_following_its_width(editor):
     model = editor.to_model()
     model.reference_width = 1000
     editor.load_model(model)
-    assert editor.mode == "split"
+    assert (editor.mode, editor.split) == ("dashboard", True)
     assert _band(editor) is None

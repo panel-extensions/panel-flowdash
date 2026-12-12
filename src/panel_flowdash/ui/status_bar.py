@@ -394,11 +394,17 @@ class StatusBar(Viewer):
         flow.param.watch(self._sync_zoom, "viewport")
         self._sync_zoom()
         self._watcher = CanvasWatcher(flow, self.sync)
-        self.editor.param.watch(lambda _event: self.sync(), "mode")
+        self.editor.param.watch(lambda *_events: self.sync(), ["mode", "split", "surface"])
         self.editor._tile_grid.param.watch(self._on_tile_layout, ["layout", "objects"])
 
+    def _is_layout(self) -> bool:
+        editor = self.editor
+        return (
+            editor.surface == "workspace" and editor.mode == "dashboard" and not editor._is_split
+        )
+
     def _on_tile_layout(self, _event):
-        if self.editor.mode == "dashboard":
+        if self._is_layout():
             self.sync()
 
     def _follow_preview_setting(self, event):
@@ -437,7 +443,7 @@ class StatusBar(Viewer):
                 self._syncing_collapse = False
 
     def _on_shortcut(self, key: str):
-        if not self.visible or self.editor.mode == "dashboard":
+        if not self.visible or self._is_layout():
             return
         if key == "p":
             self.toggle_previews()
@@ -459,7 +465,7 @@ class StatusBar(Viewer):
             self._shortcuts.active = False
             return
         editor = self.editor
-        layout = editor.mode == "dashboard"
+        layout = self._is_layout()
         self._shortcuts.active = not layout
         self.grid_label.visible = layout
         for item in (self.issues_button, self.keys, self.view_controls):

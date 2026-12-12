@@ -64,7 +64,7 @@ def test_launcher_view_edit_and_back(page):
     page.get_by_role("button", name="Layout").click()
     expect(page.locator(".react-flow__node")).to_have_count(0)
     expect(page.get_by_text("chart", exact=True)).to_be_visible()
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     expect(page.locator(".react-flow__node")).to_have_count(2)
 
     page.get_by_role("button", name="Done").click()

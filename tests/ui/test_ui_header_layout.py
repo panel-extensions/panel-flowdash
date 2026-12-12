@@ -29,7 +29,7 @@ EDIT_ACTIONS = [
     "Dashboard",
     "Dataflow",
     "Layout",
-    "Split",
+    "Show the dataflow beside",
     "Settings",
     "Share",
     "More actions",

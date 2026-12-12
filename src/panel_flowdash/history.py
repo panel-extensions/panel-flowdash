@@ -1388,13 +1388,13 @@ class EditHistory:
             # A version this user's editor cannot read is shown to nobody.
             return {**record, "value": "", "metadata": {}}
         restricted = editor._restricted_ids(model)
-        hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
+        hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
         text = dashboard_to_yaml(
             export_model(model, restricted=restricted), hidden, asset_id=model.asset_id
         )
         revision = revision_of(text)
         # A node a batch removed again is not in the version, so it is hidden like a restricted one.
-        known = {item.instance_id for item in model.items} - restricted
+        known = {item.instance_id for item in model.nodes()} - restricted
         metadata = _redact_metadata(record.get("metadata") or {}, known)
         metadata["revision"] = revision
         return {**record, "value": f"# revision: {revision}\n{text}", "metadata": metadata}
