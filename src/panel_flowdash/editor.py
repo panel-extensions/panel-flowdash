@@ -190,6 +190,7 @@ from panel_flowdash.ui.inspect_sheet import (
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
 from panel_flowdash.ui.layout_panel import GRID_EDIT_CSS, LayoutPanel
+from panel_flowdash.ui.move_dialog import MoveDialog
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
     CARD_WIDTH,
@@ -1076,6 +1077,14 @@ def _placing(reason: PlacementReason):
         yield
     finally:
         _PLACING.reset(token)
+
+
+# The tile menu's Move to… and Copy to…, by the node action key they are sent as.
+_MOVE_MODES = {"flowdash:move": "move", "flowdash:copy": "copy"}
+_MOVE_ACTIONS = (
+    ("flowdash:move", "Move to…", "drive_file_move"),
+    ("flowdash:copy", "Copy to…", "file_copy"),
+)
 
 
 def copy_context(context: t.Mapping[str, t.Any]) -> dict[str, t.Any]:
@@ -3569,6 +3578,11 @@ class FlowDash(Viewer):
         return action.run(NodeActionContext(self, instance_id))
 
     def _on_node_action(self, instance_id: str, key: str):
+        if key in _MOVE_MODES:
+            selected = list((self._flow.selection or {}).get("nodes") or ())
+            ids = selected if instance_id in selected else [instance_id]
+            self.offer_move(ids, _MOVE_MODES[key])
+            return
         try:
             self.run_node_action(instance_id, key)
         except PermissionError as exc:
@@ -4017,7 +4031,8 @@ class FlowDash(Viewer):
             show_in_editor=show_in_editor,
             how_made=self.made_by_agent(instance_id),
             node_actions=[
-                (a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)
+                *((a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)),
+                *(_MOVE_ACTIONS if self.may_move() else ()),
             ],
         )
         tile.set_provenance(*self._provenance_notes(instance_id))
@@ -4778,6 +4793,9 @@ class FlowDash(Viewer):
         self._flow.on("node_moved", self._on_node_moved)
         self._tile_grid.param.watch(self._on_tile_layout_edited, ["layout", "responsive_layouts"])
         self._settings_dialog = self._build_settings_dialog()
+        self._move_dialog = MoveDialog(self)
+        # Opens another dashboard or report by id; the app sets it, e.g. for the move dialog's Open.
+        self.open_asset: t.Callable[[str], None] | None = None
         self._settings_button.on_click(lambda _event: self._settings_view.show("general"))
         self._palette_section = self._palette_panel
         # Specs registered after a lazy import replace the node types, and give
@@ -6181,6 +6199,7 @@ class FlowDash(Viewer):
             self._import_dialog,
             self._settings_dialog,
             self._transform_offer.dialog,
+            self._move_dialog.dialog,
         ]
         shared_dialog = page_dialog() if self.include_page_dialog else None
         if shared_dialog is not None:
@@ -10901,6 +10920,32 @@ class FlowDash(Viewer):
         if applied is not None:
             self._moves[applied.metadata.get("version_id")] = done
         return done
+
+    def may_move(self) -> bool:
+        """Whether Move to… and Copy to… are offered: an editable, saved dashboard or report in a store."""
+        return (
+            self.editable
+            and not self.read_only
+            and self.store is not None
+            and self.dashboard is not None
+            and self.dashboard.kind != CHAT_KIND
+        )
+
+    def offer_move(
+        self,
+        node_ids: t.Iterable[str],
+        mode: str = "move",
+        *,
+        target: str | None = None,
+        title: str = "",
+        downstream: str | None = None,
+    ):
+        """Open the Move to… dialog for *node_ids*, preset to *mode* ``"move"`` or ``"copy"``.
+
+        *target* preselects a dashboard or report by id, or ``"new:dashboard"``
+        or ``"new:report"`` with *title*. Nothing changes until the person confirms.
+        """
+        self._move_dialog.offer(node_ids, mode, target=target, title=title, downstream=downstream)
 
     def _applied_move(self):
         artifact = self._history.artifact if self._history.active else None

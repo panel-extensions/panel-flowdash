@@ -1857,6 +1857,68 @@ class DashboardOps:
             raise OperationError(str(exc).strip("'\"")) from exc
         return self._names()[instance_id]
 
+    def offer_move(
+        self,
+        names: t.Sequence[str],
+        mode: str = "move",
+        *,
+        target: str | None = None,
+        new: str | None = None,
+        title: str | None = None,
+        downstream: str | None = None,
+    ) -> str:
+        """Propose moving or copying nodes to another asset in the Move to… dialog.
+
+        Opens the dialog prefilled for the user to confirm, unless
+        :data:`panel_flowdash.move.AGENT_PROPOSES_ONLY` is off, when the nodes
+        go at once. *target* is a dashboard or report by id or title, *new*
+        ``"dashboard"`` or ``"report"`` for a new one titled *title*.
+        """
+        from panel_flowdash import move
+        from panel_flowdash.graph_ops import DOWNSTREAM_CHOICES
+
+        self._require_edit()
+        editor = self.editor
+        if not editor.may_move():
+            raise OperationError("Only a saved dashboard or report can send nodes elsewhere.")
+        if mode not in move.MODES:
+            raise OperationError(f"mode must be one of {', '.join(move.MODES)}.")
+        if downstream is not None and downstream not in DOWNSTREAM_CHOICES:
+            raise OperationError(f"downstream must be one of {', '.join(DOWNSTREAM_CHOICES)}.")
+        ids = [self._instance(name) for name in names]
+        if not ids:
+            raise OperationError("Name at least one node.")
+        picked: str | None = None
+        kind = DASHBOARD_KIND
+        if target:
+            found = move.targets(editor)
+            match = next((m for m in found if m.asset_id == target), None) or next(
+                (m for m in found if m.title.casefold() == target.casefold()), None
+            )
+            if match is None:
+                raise OperationError(
+                    f"No dashboard or report you may edit is called {target!r}. "
+                    "Use list_dashboards, or new to make one."
+                )
+            picked = match.asset_id
+        elif new:
+            if new not in move.TARGET_KINDS:
+                raise OperationError("new must be 'dashboard' or 'report'.")
+            picked, kind = f"new:{new}", new
+        verb = "Move" if mode == move.MOVE else "Copy"
+        what = f"{len(ids)} node{'s' if len(ids) != 1 else ''}"
+        if move.AGENT_PROPOSES_ONLY or picked is None:
+            editor.offer_move(ids, mode, target=picked, title=title or "", downstream=downstream)
+            return (
+                f"Opened the {verb} to… dialog for {what}, with a preview of what will happen. "
+                "Nothing has changed: the user confirms or cancels it there."
+            )
+        target_id = None if picked.startswith("new:") else picked
+        done = editor.move_to(
+            ids, target_id, kind=kind, title=title or "", mode=mode, downstream=downstream
+        )
+        return f"{done.label}."
+
     def remove_node(self, name: str) -> None:
         """Remove a node, its edges and its tile."""
         self._require_edit()

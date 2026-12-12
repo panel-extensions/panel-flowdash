@@ -572,3 +572,70 @@ def test_preview_explains_shared_upstream():
 
     assert lines[0] == "1 node moves to *Fraud*."
     assert lines[1] == "1 upstream node is copied because *table* still uses them."
+
+
+def test_agent_proposes_a_move_in_the_dialog_without_moving(editor, store):
+    from panel_flowdash.agent.ops import DashboardOps
+
+    message = DashboardOps(editor).offer_move(["double"], "move", new="report", title="Doubles")
+
+    assert "Nothing has changed" in message
+    dialog = editor._move_dialog
+    assert dialog.dialog.open
+    assert dialog.target.value == "New report"
+    assert dialog.title.value == "Doubles"
+    assert dialog.mode.value == "move"
+    assert [m.title for m in store.all_assets("report")] == []
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+
+def test_agent_names_an_existing_target_by_title(editor, store):
+    from panel_flowdash.agent.ops import DashboardOps
+
+    target = store.create_asset("alice", "Fraud overview")
+    DashboardOps(editor).offer_move(["double"], "copy", target="fraud overview")
+
+    dialog = editor._move_dialog
+    assert dialog.mode.value == "copy"
+    assert dialog._targets[dialog.target.value] == target.asset_id
+    assert dialog.preview.object.startswith(
+        "1 node is copied to *Fraud overview*, with the 1 upstream node needed."
+    )
+
+
+def test_agent_tools_are_offered_where_assets_are_edited():
+    from panel_flowdash.agent.tools import PROFILE_TOOLS
+
+    for name in ("move_nodes", "copy_nodes"):
+        assert name in PROFILE_TOOLS["dashboard_edit"]
+        assert name in PROFILE_TOOLS["report_edit"]
+        assert name not in PROFILE_TOOLS["chat"]
+
+
+def test_dialog_previews_and_moves(editor, store):
+    target = store.create_asset("alice", "Fraud overview")
+    dialog = editor._move_dialog
+
+    editor.offer_move(["double"], "move")
+    assert dialog.confirm.disabled
+    dialog.target.value = next(k for k, v in dialog._targets.items() if v == target.asset_id)
+
+    assert dialog.preview.object.splitlines()[0] == "1 node moves to *Fraud overview*."
+    assert "*other* still uses them" in dialog.preview.object
+    assert not dialog.downstream.visible
+    dialog.submit()
+
+    assert dialog.done.target.asset_id == target.asset_id
+    assert dialog.status.object == "Moved 1 node to Fraud overview."
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+
+
+def test_dialog_offers_the_downstream_choice_only_when_needed(editor):
+    dialog = editor._move_dialog
+    editor.offer_move(["src"], "move", target="new:dashboard")
+
+    assert dialog.downstream.visible
+    assert dialog.downstream.value == "copy"
+    assert "keep reading from a copy left here" in dialog.preview.object
+    dialog.mode.value = "copy"
+    assert not dialog.downstream.visible

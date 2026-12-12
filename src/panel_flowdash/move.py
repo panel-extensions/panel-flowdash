@@ -132,9 +132,12 @@ def describe(
     title = target_title or "the new asset"
     lines = []
     if step.mode == COPY:
+        n = len(step.selected)
+        upstream = len(step.copied) - n
         lines.append(
-            f"{_count(len(step.copied), 'node')} {'is' if len(step.copied) == 1 else 'are'} "
-            f"copied to *{title}*. *{source.title}* keeps {'it' if len(step.copied) == 1 else 'them'}."
+            f"{_count(n, 'node')} {'is' if n == 1 else 'are'} copied to *{title}*"
+            + (f", with the {_count(upstream, 'upstream node')} needed" if upstream else "")
+            + f". *{source.title}* stays as it is."
         )
     else:
         verb = "moves" if len(step.moved) == 1 else "move"

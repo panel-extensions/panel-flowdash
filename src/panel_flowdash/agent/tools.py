@@ -933,6 +933,68 @@ async def add_node(
     return _artifact(ops, message)
 
 
+def _offer_move(
+    ctx: RunContext[FlowDashDeps],
+    mode: str,
+    nodes: list[str],
+    target: str | None,
+    new: str | None,
+    title: str | None,
+    downstream: str | None,
+) -> str:
+    return ctx.deps.ops.offer_move(
+        nodes, mode, target=target, new=new, title=title, downstream=downstream
+    )
+
+
+def move_nodes(
+    ctx: RunContext[FlowDashDeps],
+    nodes: list[str],
+    target: str | None = None,
+    new: t.Literal["dashboard", "report"] | None = None,
+    title: str | None = None,
+    downstream: t.Literal["copy", "include", "disconnect"] | None = None,
+) -> str:
+    """Propose moving nodes, with the upstream they need, to another dashboard or report.
+
+    Opens the Move to… dialog prefilled, with a preview, for the user to
+    confirm; nothing moves until they do. Upstream that nodes left here still
+    use is copied rather than moved. Use it when the user asks to split a
+    dashboard or send part of it elsewhere.
+
+    Args:
+        nodes: The names of the nodes to move, from the dashboard YAML.
+        target: An existing dashboard or report the user may edit, by id or title.
+        new: Make a new "dashboard" or "report" instead of naming a target.
+        title: The title of the new dashboard or report.
+        downstream: What happens to nodes left here that read from moved ones: "copy"
+            keeps a copy of what they read (the default), "include" moves them too,
+            "disconnect" leaves them without input.
+    """
+    return _offer_move(ctx, "move", nodes, target, new, title, downstream)
+
+
+def copy_nodes(
+    ctx: RunContext[FlowDashDeps],
+    nodes: list[str],
+    target: str | None = None,
+    new: t.Literal["dashboard", "report"] | None = None,
+    title: str | None = None,
+) -> str:
+    """Propose copying nodes, with the upstream they need, to another dashboard or report.
+
+    Opens the Copy to… dialog prefilled, with a preview, for the user to
+    confirm; this dashboard stays as it is.
+
+    Args:
+        nodes: The names of the nodes to copy, from the dashboard YAML.
+        target: An existing dashboard or report the user may edit, by id or title.
+        new: Make a new "dashboard" or "report" instead of naming a target.
+        title: The title of the new dashboard or report.
+    """
+    return _offer_move(ctx, "copy", nodes, target, new, title, None)
+
+
 def remove_node(ctx: RunContext[FlowDashDeps], name: str) -> t.Any:
     """Remove a node, with its edges and tile, from the open dashboard.
 
@@ -1814,7 +1876,7 @@ LOCKED_TOOLS = (
 #: The tools that run one at a time, alone, when the model calls several at once: those that
 #: change the dashboard or the app, so parallel calls do not interleave their changes of the graph.
 #: view_dashboard is one too, since it may show the user another view while it takes the picture.
-SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard, view_dashboard)
+SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard, view_dashboard, move_nodes, copy_nodes)
 
 TOOLS = (
     list_components,
@@ -1842,6 +1904,8 @@ TOOLS = (
     declare_parameter,
     remove_parameter,
     replace_dashboard,
+    move_nodes,
+    copy_nodes,
     get_report,
     report_text,
     edit_report,

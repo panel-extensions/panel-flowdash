@@ -2315,6 +2315,9 @@ class ReportView(Viewer):
             )
         if kind == "node":
             items.append({"label": "Select on canvas", "icon": "ads_click", "action": "select"})
+        if kind in ("node", "group") and self.editor.may_move():
+            items.append({"label": "Move to…", "icon": "drive_file_move", "action": "move_to"})
+            items.append({"label": "Copy to…", "icon": "file_copy", "action": "copy_to"})
         if index > 0:
             items.append({"label": "Move up", "icon": "arrow_upward", "action": "up"})
         if index < count - 1:
@@ -2362,6 +2365,14 @@ class ReportView(Viewer):
             self._resize_block(index, None)
         elif action == "select" and item.key is not None:
             self._select_on_canvas(item.key)
+        elif action in ("move_to", "copy_to"):
+            block = report["blocks"][index]
+            nodes = (
+                [block["node"]]
+                if "node" in block
+                else group_members(self.editor, block.get("group", ""))
+            )
+            self.editor.offer_move(nodes, "move" if action == "move_to" else "copy")
 
     def _select_on_canvas(self, instance_id: str):
         editor = self.editor
