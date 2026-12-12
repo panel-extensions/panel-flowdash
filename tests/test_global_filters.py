@@ -802,3 +802,98 @@ class TestSharedChips:
             filters.notes(ops._instance(name))
         assert calls == []
         assert notes(ops, "regional")[1] == "Not filtered by state"
+
+    def test_load_model_coalesces_filter_bar_sync_once(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for idx in range(6):
+            ops.add_node("T/Table", {}, name=f"t{idx}")
+            ops.connect("fleet.data", f"t{idx}.table")
+        editor.set_filters(
+            [
+                {"column": "state", "value": ["TX", "OK"]},
+                {"column": "year", "widget": "range", "value": [2005, 2021]},
+            ]
+        )
+        model = AssetModel.from_dict(
+            {**dashboard_from_yaml(ops.get_dashboard()), "asset_id": "d", "user_id": "u"}
+        )
+        editor.dispose()
+
+        target = FlowDash(COMPONENTS, notifications=False)
+        bar = FilterBar(filters=target._global_filters)
+        sync_calls = []
+        orig_sync = bar.sync
+        monkeypatch.setattr(bar, "sync", lambda: sync_calls.append(1) or orig_sync())
+
+        target.load_model(model)
+        assert len(sync_calls) == 1
+        assert target._global_filters.options("state") == ["CA", "IA", "OK", "TX"]
+        assert target._global_filters.span("year") == (2001, 2021)
+        table_views = [
+            inst for inst in target._component_instances.values() if isinstance(inst, Table)
+        ]
+        assert len(table_views) == 6
+        assert all(inst.table["mw"].tolist() == [2.0, 3.0] for inst in table_views)
+        target.dispose()
+
+    def test_shared_upstream_frame_is_filtered_and_scanned_once_across_views(self, monkeypatch):
+        import panel_flowdash.ui.global_filters as ui_gf
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for name in ("a", "b", "c", "d"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("fleet.data", f"{name}.table")
+
+        filters = editor._global_filters
+        filter_calls = []
+        orig_ffc = ui_gf.filter_frame_checked
+
+        def counting_ffc(*args, **kwargs):
+            filter_calls.append(1)
+            return orig_ffc(*args, **kwargs)
+
+        monkeypatch.setattr(ui_gf, "filter_frame_checked", counting_ffc)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert len(filter_calls) == 1
+        assert filters._batch_filter_cache is None
+
+        tables = [
+            editor._component_instances[ops._instance(n)].table for n in ("a", "b", "c", "d")
+        ]
+        assert all(t["mw"].tolist() == [1.0, 3.0] for t in tables)
+        assert all(t is tables[0] for t in tables[1:])
+
+        span_calls = []
+        orig_qspan = ui_gf.queryable_span
+        monkeypatch.setattr(
+            ui_gf,
+            "queryable_span",
+            lambda q, col: span_calls.append(1) or orig_qspan(q, col),
+        )
+        assert filters.span("year") == (2001, 2021)
+        assert len(span_calls) == 1
+        editor.dispose()
+
+    def test_deduplicated_span_preserves_view_majority_kind(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="nums")
+        ops.add_node("T/Fleet", {}, name="dates")
+        editor._component_instances[ops._instance("nums")].data = pd.DataFrame({"x": [10, 20]})
+        editor._component_instances[ops._instance("dates")].data = pd.DataFrame(
+            {"x": pd.to_datetime(["2020-01-01", "2021-01-01"])}
+        )
+        for name in ("v1", "v2", "v3"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("nums.data", f"{name}.table")
+        ops.add_node("T/Table", {}, name="v4")
+        ops.connect("dates.data", "v4.table")
+
+        assert editor._global_filters.span("x") == (10, 20)
+        editor.dispose()

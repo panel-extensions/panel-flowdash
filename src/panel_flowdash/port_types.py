@@ -367,9 +367,13 @@ def single_number(frame: Any) -> Any:
     ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
     "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
     """
-    from panel_flowdash.queryable import Queryable, _is_pandas_dataframe, try_as_queryable
+    from panel_flowdash.queryable import (
+        _implements_queryable,
+        _is_pandas_dataframe,
+        try_as_queryable,
+    )
 
-    if isinstance(frame, Queryable):
+    if _implements_queryable(frame):
         cols = len(frame.schema())
         if cols != 1:
             raise ValueError(

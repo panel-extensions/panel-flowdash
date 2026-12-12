@@ -862,8 +862,8 @@ class NarwhalsQueryable:
         nw_schema = self._frame.collect_schema()
         meta_map = self.schema()
         current = self._frame
-        applied_any = False
         unapplied: list[UnappliedFilter] = []
+        prepared: list[tuple[Predicate, nw.Expr]] = []
         for p in predicates:
             if p.nearest:
                 unapplied.append(
@@ -889,10 +889,32 @@ class NarwhalsQueryable:
                 coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
                 expr = _predicate_expr(p, coerced, kind)
                 if expr is not None:
-                    current = current.filter(expr)
-                    applied_any = True
+                    prepared.append((p, expr))
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
+            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+                unapplied.append(
+                    UnappliedFilter(
+                        p.column,
+                        "holds values the filter's cannot be compared with",
+                    )
+                )
+        if not prepared:
+            return self, unapplied
+        # Combine expressions so eager backends slice once instead of allocating per predicate.
+        if len(prepared) > 1:
+            combined = prepared[0][1]
+            for _, expr in prepared[1:]:
+                combined = combined & expr
+            try:
+                return NarwhalsQueryable(current.filter(combined)), unapplied
+            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+                pass
+        applied_any = False
+        for p, expr in prepared:
+            try:
+                current = current.filter(expr)
+                applied_any = True
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
                 unapplied.append(
                     UnappliedFilter(
@@ -923,6 +945,18 @@ class NarwhalsQueryable:
 # ---------------------------------------------------------------------------
 
 _ADAPTERS: list[Callable[[t.Any], Queryable | None]] = []
+_SCALAR_NON_QUERYABLE_TYPES = (str, bytes, bytearray, int, float, bool, complex)
+
+
+def _implements_queryable(obj: t.Any) -> bool:
+    # Protocol.__instancecheck__ walks the MRO via inspect.getattr_static on every miss.
+    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
+        return False
+    if type(obj) is NarwhalsQueryable:
+        return True
+    if getattr(obj, "apply_filters", None) is None and not getattr(Queryable, "_abc_registry", ()):
+        return False
+    return isinstance(obj, Queryable)
 
 
 def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> None:
@@ -933,9 +967,9 @@ def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> 
 
 def try_as_queryable(obj: t.Any) -> Queryable | None:
     """Return *obj* as a :class:`Queryable` if supported, otherwise ``None``."""
-    if obj is None:
+    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
         return None
-    if isinstance(obj, Queryable):
+    if _implements_queryable(obj):
         return obj
     for adapter in _ADAPTERS:
         adapted = adapter(obj)
@@ -948,7 +982,18 @@ def try_as_queryable(obj: t.Any) -> Queryable | None:
 
 def is_queryable(obj: t.Any) -> bool:
     """Return whether *obj* is a :class:`Queryable` or can be adapted to one."""
-    return try_as_queryable(obj) is not None
+    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
+        return False
+    if (
+        _implements_queryable(obj)
+        or _is_pandas_dataframe(obj)
+        or isinstance(obj, (nw.DataFrame, nw.LazyFrame))
+    ):
+        return True
+    for adapter in _ADAPTERS:
+        if adapter(obj) is not None:
+            return True
+    return _wrap_narwhals(obj) is not None
 
 
 def as_queryable(obj: t.Any) -> Queryable:
@@ -1072,7 +1117,7 @@ def to_pandas_frame(value: t.Any) -> pd.DataFrame:
     """Return *value* as a pandas DataFrame (zero-copy no-op if already pandas-backed)."""
     if _is_pandas_dataframe(value):
         return value
-    if isinstance(value, Queryable):
+    if _implements_queryable(value):
         return value.to_frame().to_pandas()
     if isinstance(value, nw.DataFrame):
         return value.to_pandas()

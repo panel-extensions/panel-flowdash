@@ -20,6 +20,7 @@ import datetime as dt
 import logging
 import typing as t
 import weakref
+from contextlib import contextmanager
 
 import narwhals as nw
 import pandas as pd
@@ -53,6 +54,7 @@ from panel_flowdash.queryable import (
     NarwhalsQueryable,
     Predicate,
     Queryable,
+    _implements_queryable,
     _port_adapts_queryable,
     _to_datetime,
     _to_number,
@@ -129,8 +131,64 @@ class GlobalFilters(param.Parameterized):
         self._active: dict[str, Predicate] = {}
         self._targets: set[str] = set()
         self._chips: dict[str, list[tuple[str, str]]] = {}
+        self._hold_depth = 0
+        self._held_revision = False
+        self._held_chips = False
+        self._held_notes: set[str] = set()
+        self._held_bar_sync = False
+        self._syncing_bars_now = False
+        self._bars: weakref.WeakSet[FilterBar] = weakref.WeakSet()
+        self._batch_filter_cache: (
+            dict[t.Any, tuple[t.Any, t.Any, t.Any, dict[str, str]]] | None
+        ) = None
+        self._batch_items: dict[str, dict[str, t.Any]] | None = None
         self.param.watch(lambda *_: self.apply(), ["filters", "values"])
         GlobalFilters._live.add(self)
+
+    @contextmanager
+    def hold(self):
+        """Coalesce filter-bar scans, tile notes, and shared input filtering across a batch load."""
+        outer = self._hold_depth == 0
+        self._hold_depth += 1
+        owns_cache = outer and self._batch_filter_cache is None
+        if owns_cache:
+            self._batch_filter_cache = {}
+            self._batch_items = None
+        try:
+            yield
+        finally:
+            self._hold_depth -= 1
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
+            if outer:
+                editor = self.editor
+                if self._held_chips:
+                    self._held_chips = False
+                    if editor is not None:
+                        self._sync_chips(list(self._targets))
+                if self._held_notes:
+                    pending_notes, self._held_notes = list(self._held_notes), set()
+                    if editor is not None:
+                        for iid in pending_notes:
+                            if iid in self._targets or iid in self._notes:
+                                self._sync_notes(iid)
+                had_rev = self._held_revision
+                had_bar = self._held_bar_sync
+                self._held_revision = False
+                self._held_bar_sync = False
+                if had_bar:
+                    if had_rev:
+                        self._syncing_bars_now = True
+                        try:
+                            self.revision += 1
+                        finally:
+                            self._syncing_bars_now = False
+                    for bar in list(self._bars):
+                        bar._pending = False
+                        bar.sync()
+                elif had_rev:
+                    self.revision += 1
 
     @classmethod
     def request(cls, component) -> bool:
@@ -203,7 +261,7 @@ class GlobalFilters(param.Parameterized):
             return entry["widget"]
         column = entry["column"]
         meta = None
-        for q in self.queryables():
+        for q, _ in self._unique_queryables():
             schema = q.schema()
             if column in schema:
                 meta = schema[column]
@@ -239,11 +297,21 @@ class GlobalFilters(param.Parameterized):
             ids += [item["instance_id"] for item in tile_layout.area_items(editor, area)]
         return list(dict.fromkeys(ids))
 
+    def _tile_item(self, editor, instance_id: str) -> dict[str, t.Any] | None:
+        if editor is None:
+            return None
+        if self._batch_filter_cache is not None:
+            items = self._batch_items
+            if items is None or instance_id not in items:
+                items = self._batch_items = {i["instance_id"]: i for i in editor._tile_items}
+            return items.get(instance_id)
+        return next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+
     def _inputs(self, instance_id: str) -> dict[str, t.Any]:
         """Return the values at the inputs of a node, as they arrive, before any global filter."""
         editor = self.editor
         state = editor._dataflow_graph.get_state(instance_id)
-        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
             return {}
@@ -276,7 +344,7 @@ class GlobalFilters(param.Parameterized):
         instance = editor._component_instances.get(instance_id)
         if instance is None or accepts_filters(instance):
             return False
-        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         graph = editor._dataflow_graph
         state = graph.get_state(instance_id)
@@ -296,13 +364,26 @@ class GlobalFilters(param.Parameterized):
                 found = True
         return found
 
+    def _unique_queryables(self) -> list[tuple[Queryable, int]]:
+        # Views sharing an upstream frame otherwise re-scan the same rows once per view.
+        by_id: dict[int, list[t.Any]] = {}
+        for iid in self.targets():
+            for v in self._inputs(iid).values():
+                vid = id(v)
+                entry = by_id.get(vid)
+                if entry is not None:
+                    if entry[1] is not None:
+                        entry[2] += 1
+                    continue
+                q = try_as_queryable(v)
+                by_id[vid] = [v, q, 1]
+        return [(q, count) for _v, q, count in by_id.values() if q is not None]
+
     def queryables(self) -> list[Queryable]:
         """Return the Queryables arriving at the views, unfiltered, to offer filter choices from."""
         found: list[Queryable] = []
-        for iid in self.targets():
-            for v in self._inputs(iid).values():
-                if (q := try_as_queryable(v)) is not None:
-                    found.append(q)
+        for q, count in self._unique_queryables():
+            found.extend([q] * count)
         return found
 
     def frames(self) -> list[t.Any]:
@@ -331,7 +412,8 @@ class GlobalFilters(param.Parameterized):
 
     def options(self, column: str) -> list:
         """Return the values a select filter on *column* offers."""
-        options = dict.fromkeys(column_options(self.queryables(), column))
+        unique_qs = [q for q, _ in self._unique_queryables()]
+        options = dict.fromkeys(column_options(unique_qs, column))
         for values in self._declared_values(column):
             options.update(dict.fromkeys(values))
         try:
@@ -346,7 +428,11 @@ class GlobalFilters(param.Parameterized):
         Views whose column cannot be compared with the others', e.g. text
         where most hold numbers, are left out.
         """
-        spans = [queryable_span(q, column) for q in self.queryables()]
+        spans: list[tuple | None] = []
+        for q, count in self._unique_queryables():
+            s = queryable_span(q, column)
+            if s is not None:
+                spans.extend([s] * count)
         spans += [tuple(v) for v in self._declared_values(column) if len(v) == 2]
         return comparable_span(spans)
 
@@ -372,22 +458,52 @@ class GlobalFilters(param.Parameterized):
         filtered = {}
         editor = self.editor
         instance = editor._component_instances.get(instance_id) if editor else None
-        item = (
-            next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
-            if editor
-            else None
-        )
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item and editor else None
+        cache = self._batch_filter_cache
+        pred_key: tuple[tuple[str, Predicate], ...] | None = None
+        if cache is not None:
+            try:
+                pred_key = tuple((k, predicates[k]) for k in sorted(predicates))
+                hash(pred_key)
+            except TypeError:
+                pred_key = None
         for name, value in values.items():
             try:
-                filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
-                if not isinstance(value, Queryable) and isinstance(filtered_val, Queryable):
+                cached_entry = (
+                    cache.get((id(value), pred_key))
+                    if (cache is not None and pred_key is not None)
+                    else None
+                )
+                if cached_entry is not None and cached_entry[0] is value:
+                    _, filtered_val, cached_native, problems = cached_entry
+                else:
+                    filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
+                    cached_native = None
+                    if (
+                        not _implements_queryable(value)
+                        and not isinstance(value, (nw.DataFrame, nw.LazyFrame))
+                        and isinstance(filtered_val, NarwhalsQueryable)
+                    ):
+                        cached_native = filtered_val.to_native()
+                    if cache is not None and pred_key is not None:
+                        cache[(id(value), pred_key)] = (
+                            value,
+                            filtered_val,
+                            cached_native,
+                            problems,
+                        )
+                if not _implements_queryable(value) and _implements_queryable(filtered_val):
                     if isinstance(value, (nw.DataFrame, nw.LazyFrame)) and isinstance(
                         filtered_val, NarwhalsQueryable
                     ):
                         filtered_val = filtered_val.frame
                     elif isinstance(filtered_val, NarwhalsQueryable):
-                        filtered_val = filtered_val.to_native()
+                        filtered_val = (
+                            cached_native
+                            if cached_native is not None
+                            else filtered_val.to_native()
+                        )
                     elif getattr(
                         filtered_val, "_cell_mask", None
                     ) is None or not _port_adapts_queryable(instance, name, spec):
@@ -448,7 +564,15 @@ class GlobalFilters(param.Parameterized):
             if instance_id in self._targets and (
                 instance_id in self._notes or self.summarizes(instance_id)
             ):
-                self._sync_notes(instance_id)
+                if self._hold_depth > 0:
+                    self._held_notes.add(instance_id)
+                else:
+                    self._sync_notes(instance_id)
+            return
+        if self._hold_depth > 0:
+            self._held_revision = True
+            if instance_id in self._targets:
+                self._held_notes.add(instance_id)
             return
         self.revision += 1
         if instance_id in self._targets:
@@ -497,18 +621,31 @@ class GlobalFilters(param.Parameterized):
         editor = self.editor
         if editor is None:
             return
-        self._active = self.active()
-        shown = self.targets()
-        targets = set(shown) if self.filters else set()
-        for iid, instance in list(editor._component_instances.items()):
-            self._update(iid, instance, self._reaching(iid, instance, targets))
-        for kept in (self._applied, self._reported, self._declared):
-            for iid in [i for i in kept if i not in editor._component_instances]:
-                del kept[iid]
-        self._targets = set(shown)
-        self._sync_chips(shown)
-        for iid in set(self._notes) | self._targets:
-            self._sync_notes(iid)
+        owns_cache = self._batch_filter_cache is None
+        if owns_cache:
+            self._batch_filter_cache = {}
+            self._batch_items = None
+        try:
+            self._active = self.active()
+            shown = self.targets()
+            targets = set(shown) if self.filters else set()
+            for iid, instance in list(editor._component_instances.items()):
+                self._update(iid, instance, self._reaching(iid, instance, targets))
+            for kept in (self._applied, self._reported, self._declared):
+                for iid in [i for i in kept if i not in editor._component_instances]:
+                    del kept[iid]
+            self._targets = set(shown)
+            if self._hold_depth > 0:
+                self._held_chips = True
+                self._held_notes.update(set(self._notes) | self._targets)
+            else:
+                self._sync_chips(shown)
+                for iid in set(self._notes) | self._targets:
+                    self._sync_notes(iid)
+        finally:
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
 
     def refresh(self, instance_id: str):
         """Read a view's columns again and hand it the filters that reach it, even if unchanged."""
@@ -525,6 +662,12 @@ class GlobalFilters(param.Parameterized):
         targets = set(self._targets) if self.filters else set()
         self._update(instance_id, instance, self._reaching(instance_id, instance, targets), True)
         # New columns may offer new filter choices, chips and notes.
+        if self._hold_depth > 0:
+            self._held_revision = True
+            self._held_chips = True
+            if instance_id in self._targets or instance_id in self._notes:
+                self._held_notes.add(instance_id)
+            return
         self.revision += 1
         self._sync_chips(list(self._targets))
         if instance_id in self._targets or instance_id in self._notes:
@@ -553,7 +696,7 @@ class GlobalFilters(param.Parameterized):
             self._mismatched.pop(instance_id, None)
             return
         values = self._filtered(instance_id, inputs, predicates)
-        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         delivered: dict[str, t.Any] = {}
         for name, value in values.items():
@@ -719,6 +862,7 @@ class FilterBar(Viewer):
             css_classes=["fd-filter-bar"],
             stylesheets=[_INLINE],
         )
+        self.filters._bars.add(self)
         self.filters.param.watch(self._on_filters, ["filters", "revision", "shared"])
         self.filters.param.watch(self._on_values, "values")
         self.sync()
@@ -733,6 +877,14 @@ class FilterBar(Viewer):
 
     def _on_filters(self, *events):
         # New data arrives at every view in turn, so the choices are read again once for all.
+        if getattr(self.filters, "_syncing_bars_now", False):
+            return
+        if self.filters._hold_depth > 0:
+            if any(e.name in ("filters", "shared") for e in events):
+                self.filters._held_bar_sync = True
+            else:
+                self.filters._held_revision = True
+            return
         if any(e.name in ("filters", "shared") for e in events):
             self.sync()
             return

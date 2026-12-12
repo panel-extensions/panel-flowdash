@@ -10261,7 +10261,12 @@ class FlowDash(Viewer):
     def _hydrate(self, model: AssetModel, keep_open_turns: bool):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
         grid = self._holding_tile_grid() if self._loading_tiles else nullcontext()
-        with self._holding_controls(), self._inputs_applied_once(), grid:
+        with (
+            self._holding_controls(),
+            self._global_filters.hold(),
+            self._inputs_applied_once(),
+            grid,
+        ):
             self._hydrate_items(model, keep_open_turns)
 
     @contextmanager
