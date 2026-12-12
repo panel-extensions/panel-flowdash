@@ -338,6 +338,14 @@ def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     expect(paper.get_by_text("How this was made", exact=True)).to_be_visible()
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
     expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
+    # Entering edit mode on Explore keeps the sheet open, as on Report.
+    in_session(page, editor, lambda: setattr(editor, "editable", True))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
     paper.get_by_role("button", name="Close inspector").click()
     expect(paper).to_be_hidden(timeout=8000)
     expect(page.locator(".flowdash-inspecting")).to_have_count(0)

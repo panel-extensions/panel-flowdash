@@ -444,3 +444,18 @@ def test_entering_edit_mode_with_open_sheet_expands_collapsed_sidecar(editor, su
     assert not editor._inspector.collapsed
     assert editor._inspector._shown == ("node", "double")
     assert editor._inspector._tab_labels[editor._inspector._node_tabs.active] == "History"
+
+
+def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_workspace(viewing):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.param.update(mode="dashboard", preview=True)
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    assert sheet.open
+
+    # Preview hides the sidecar, so there is nothing to hand the sheet over to.
+    viewing.editable = True
+
+    assert not viewing._inspector.visible
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes

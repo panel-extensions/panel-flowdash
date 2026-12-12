@@ -3841,7 +3841,7 @@ class FlowDash(Viewer):
 
     @param.depends("editable", watch=True)
     def _close_sheet_on_view_mode(self):
-        # Leaving edit mode on the workspace closes any sheet opened in preview;
+        # Leaving edit mode on the workspace closes any sheet opened in view mode;
         # entering edit mode hands over from _apply_mode_state once _inspector.visible is set.
         if not self.editable and self.surface == "workspace":
             self._close_inspection_dialog()
@@ -3849,9 +3849,8 @@ class FlowDash(Viewer):
     def _close_sheet_for_mode(self):
         # On the workspace surface, edit mode's dashboard bar holds Save and Done under
         # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
-        # keep using the sheet unless split docks the canvas and sidecar beside them.
-        if self.surface != "workspace" and not self._is_split:
-            return
+        # keep using the sheet unless split docks the canvas and sidecar beside them;
+        # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
         was_open = self._inspect_dialog.open
         self._close_inspection_dialog()
@@ -4278,11 +4277,16 @@ class FlowDash(Viewer):
         """Whether this session may inspect outputs: editors always, viewers if the dashboard allows."""
         return self.inspect_outputs and (not self.read_only or self.settings.viewers_can_inspect)
 
+    def _close_sheet_without_rights(self):
+        """Close the sheet if this session may no longer see what it shows."""
+        allowed = self.provenance if self._how_made_shown is not None else self._can_inspect()
+        if self._inspect_dialog.open and not allowed:
+            self._close_inspection_dialog()
+
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
     def _sync_inspect_buttons(self):
         self._sync_tile_actions()
-        if not self._can_inspect() and self._how_made_shown is None:
-            self._close_inspection_dialog()
+        self._close_sheet_without_rights()
 
     def _show_inspection(self, key, title, value, position, flow, leftward=False):
         self._inspection_key = key
@@ -6182,11 +6186,8 @@ class FlowDash(Viewer):
     @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
     def _sync_dialogs(self):
         """Host the modal dialogs and inspection sheet alongside every surface."""
-        if self._inspect_dialog.open and (
-            (self._how_made_shown is not None and not self.provenance)
-            or (self._how_made_shown is None and not self._can_inspect())
-        ):
-            self._close_inspection_dialog()
+        # Closed before it may be unmounted below, so the span and reserved space are released.
+        self._close_sheet_without_rights()
         dialogs: list[Viewable] = [
             self._clear_dialog,
             self._import_dialog,
