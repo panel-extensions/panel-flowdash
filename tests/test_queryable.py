@@ -1046,6 +1046,20 @@ class TestFlowDashQueryableIntegration:
         assert is_queryable(dyn)
         assert try_as_queryable(dyn) is dyn
 
+        class MixedQueryable:
+            def __init__(self):
+                self.schema = dict
+                self.distinct_values = lambda col, limit=200: []
+                self.to_frame = lambda *, limit=None: nw.from_native(FLEET_PD)
+
+            def apply_filters(self, predicates):
+                return self, []
+
+        mixed = MixedQueryable()
+        assert _implements_queryable(mixed)
+        assert is_queryable(mixed)
+        assert try_as_queryable(mixed) is mixed
+
         class RaisingGetAttr:
             def __getattr__(self, name):
                 raise RuntimeError(f"unexpected lookup {name!r}")

@@ -946,6 +946,7 @@ class NarwhalsQueryable:
 
 _ADAPTERS: list[Callable[[t.Any], Queryable | None]] = []
 _SCALAR_NON_QUERYABLE_TYPES = (str, bytes, bytearray, int, float, bool, complex)
+_QUERYABLE_MEMBERS = ("schema", "distinct_values", "apply_filters", "to_frame")
 
 
 def _is_scalar(obj: t.Any) -> bool:
@@ -964,10 +965,10 @@ def _implements_queryable(obj: t.Any) -> bool:
         return True
     try:
         inst_dict = object.__getattribute__(obj, "__dict__")
-        has_apply = "apply_filters" in inst_dict
+        has_member = not inst_dict.keys().isdisjoint(_QUERYABLE_MEMBERS)
     except (AttributeError, TypeError):
         return False
-    return isinstance(obj, Queryable) if has_apply else False
+    return isinstance(obj, Queryable) if has_member else False
 
 
 def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> None:
