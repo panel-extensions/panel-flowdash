@@ -125,14 +125,14 @@ def test_a_browse_kind_chip_keeps_its_width_when_selected():
 
 
 def test_placed_is_a_success_status_chip():
-    sx = AnswerCard.param.placed_sx.default
+    card = AnswerCard(title="Capacity", kind="data", main=None)
+    css = "\n".join(s for s in card.stylesheets if isinstance(s, str))
     status = chip_sx("status", tone="success")
-    assert (sx["height"], sx["bgcolor"], sx["color"]) == (
-        status["height"],
-        status["bgcolor"],
-        status["color"],
-    )
-    assert sx["cursor"] == "pointer"
+    assert f"height: {status['height']};" in css
+    assert f"font-size: {status['fontSize']};" in css
+    assert f"border-radius: {status['borderRadius']};" in css
+    assert f"border: {status['border']};" in css
+    assert f"background-color: {status['bgcolor']};" in css
 
 
 def test_the_chat_scope_chip_takes_the_scope_look():

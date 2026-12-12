@@ -178,7 +178,7 @@ def test_an_answer_added_from_the_dock_is_handed_to_the_assistant(page, scheme):
     page.get_by_role("button", name="Save and leave").click()
     page.get_by_role("button", name="Edit", exact=True).wait_for()
     expect(page.locator(".flowdash-explore")).to_be_visible()
-    expect(card.locator(".answer-card-placed")).to_contain_text(
+    expect(card.locator(".pa-answer-card-status")).to_contain_text(
         "On this dashboard", timeout=DASHBOARD_LOAD_TIMEOUT
     )
     expect(card.get_by_role("button", name="Add to this dashboard")).to_have_count(0)
