@@ -17,9 +17,13 @@ expect = pytest.importorskip("playwright.sync_api").expect
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
 
-@register(component=True, page=False, title="Rows", tags=["view", "table"], config=["count"])
+@register(
+    component=True, page=False, title="Rows", tags=["view", "table"], config=["count", "page_size"]
+)
 class FTRows(Viewer):
     count = param.Integer(default=2)
+
+    page_size = param.Integer(default=None, allow_None=True)
 
     @param.depends("count")
     def _table(self):
@@ -27,7 +31,8 @@ class FTRows(Viewer):
         rows = pd.DataFrame(
             {"region": [f"R{i}" for i in range(self.count)], "mw": range(self.count)}
         )
-        return pn.widgets.Tabulator(rows, show_index=False, sizing_mode="stretch_both")
+        paging = {"pagination": "remote", "page_size": self.page_size} if self.page_size else {}
+        return pn.widgets.Tabulator(rows, show_index=False, sizing_mode="stretch_both", **paging)
 
     def __panel__(self):
         return pn.Column(self._table, sizing_mode="stretch_both")
@@ -109,3 +114,96 @@ def test_a_table_in_a_report_block_is_flush(page):
     page.get_by_role("button", name="Report", exact=True).click()
 
     _expect_flush(page.locator(".flowdash-report .fd-report-node .tabulator"))
+
+
+PAGED_DOC = """\
+flowdash: 1
+title: Fleet
+nodes:
+  rows: {component: T/Rows, position: [0, 0]}
+  paged: {component: T/Rows, config: {count: 30, page_size: 10}, position: [0, 150]}
+layout:
+  tiles:
+  - {node: rows, width: 50, height: 300}
+  - {node: paged, width: 50, height: 300}
+"""
+
+# panel-material-ui's Tabulator look: no column dividers, and a pager of icon
+# buttons on the tile's surface instead of Tabulator's grey bar of labelled buttons.
+_LOOK = """
+table => {
+  const cell = getComputedStyle(table.querySelector('.tabulator-col'));
+  const footer = table.querySelector('.tabulator-footer');
+  const page = footer && table.querySelector('.tabulator-page[data-page="next"]');
+  return {
+    divider: cell.borderRightWidth,
+    footer: footer && getComputedStyle(footer).backgroundColor,
+    page: page && getComputedStyle(page).borderTopWidth + ' ' + getComputedStyle(page).fontSize,
+  };
+}
+"""
+
+
+def _panel_ui_resolves_material_stylesheets():
+    from panel.ui.theme import MaterialUIDesign
+    from panel.widgets import Tabulator
+    from panel_material_ui.theme import MuiDefaultTheme
+
+    modifiers, _ = MaterialUIDesign._resolve_modifiers(Tabulator, MuiDefaultTheme)
+    return "css/tabulator.css" not in modifiers["stylesheets"]
+
+
+@pytest.fixture(params=["material", "panel.ui"])
+def design(request):
+    """The design of the session; touching ``pn.ui``, as hv-anndata's views do, switches it to panel.ui's."""
+    if request.param == "material":
+        yield request.param
+        return
+    # Importing panel.ui switches the global design too.
+    prior = param.Parameterized.__getattribute__(pn.config, "design")
+    from panel.ui import MaterialUIDesign
+
+    if not _panel_ui_resolves_material_stylesheets():
+        request.applymarker(
+            pytest.mark.xfail(
+                reason="panel.ui resolves panel-material-ui's Tabulator stylesheet against itself (holoviz/panel#9304)",
+                strict=True,
+            )
+        )
+    param.Parameterized.__setattr__(pn.config, "design", MaterialUIDesign)
+    try:
+        yield request.param
+    finally:
+        param.Parameterized.__setattr__(pn.config, "design", prior)
+
+
+def test_paged_and_unpaged_tables_in_tiles_are_flush_with_the_material_look(page, design):
+    editor = FlowDash({"T/Rows": FTRows}, notifications=False, editable=False)
+    editor.import_dashboard(PAGED_DOC)
+    serve_component(page, editor)
+    tables = page.locator(".flowdash-tile .tabulator")
+    expect(tables).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
+    unpaged = (
+        page.locator(".flowdash-tile")
+        .filter(has_not=page.locator(".tabulator-footer"))
+        .locator(".tabulator")
+    )
+    paged = (
+        page.locator(".flowdash-tile")
+        .filter(has=page.locator(".tabulator-footer"))
+        .locator(".tabulator")
+    )
+
+    for table in (unpaged, paged):
+        _expect_flush(table)
+    wait_until(
+        lambda: unpaged.evaluate(_LOOK) == {"divider": "0px", "footer": None, "page": None},
+        page=page,
+    )
+    wait_until(
+        lambda: (
+            paged.evaluate(_LOOK)
+            == {"divider": "0px", "footer": "rgba(0, 0, 0, 0)", "page": "0px 0px"}
+        ),
+        page=page,
+    )
