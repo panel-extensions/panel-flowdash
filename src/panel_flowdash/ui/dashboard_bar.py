@@ -374,11 +374,13 @@ class DashboardBar(Viewer):
 
     In view mode it shows the dashboard title, an info button opening the
     description, the health chip (whose popover holds the pipeline and any
-    issues) and the view actions: the Dashboard/Report switch, Ask, Edit,
+    issues), a chip linking to the report or dashboard made from it (or that it
+    was made from), and the view actions: Ask, Edit,
     Refresh (its tooltip says when the dashboard was last refreshed) with the
     auto-refresh period, the editor's ``toolbar_extra`` items, Full screen and
-    an overflow menu (Download, Settings). In edit mode it shows the title with
-    the save state, the same Dashboard/Report switch, the Dataflow/Layout/Split
+    an overflow menu (Create report or dashboard from this one, Related,
+    Download, Settings). In edit mode it shows the title with
+    the save state, the Dataflow/Layout/Split
     tabs (Dataflow/Layout for the report), Ask when the host has an assistant,
     and the edit actions: Settings, an overflow menu (Download, Import file,
     Clear canvas), Discard, Save and Done.
@@ -533,6 +535,10 @@ class DashboardBar(Viewer):
         self._saved_at: str | None = None
         self._source_title: str | None = None
         self._related: list[RelatedAsset] = []
+        # The asset `_related` was loaded for, and a count of loads, so the report
+        # view and the breadcrumb can reuse it instead of scanning the store again.
+        self._related_for: str | None = None
+        self.related_generation = 0
         self._primary_sibling_id: str | None = None
         # An Edit click the server got while the asset on screen was still loading, see `_edit`.
         self._edit_when_ready = False
@@ -1332,6 +1338,14 @@ class DashboardBar(Viewer):
             self._related = list(self.related_assets(asset) or ())
         else:
             self._related = []
+        self._related_for = asset.asset_id if asset is not None else None
+        self.related_generation += 1
+
+    def cached_related(self, asset_id: str) -> tuple[RelatedAsset, ...] | None:
+        """Return the siblings last loaded for *asset_id*, or None if another asset's are cached."""
+        if self.related_assets is None or asset_id != self._related_for:
+            return None
+        return tuple(self._related)
 
     def refresh_related(self):
         """Re-fetch related siblings and update the sibling chip and overflow menu."""

@@ -303,15 +303,6 @@ def _is_kiosk(search: str | None) -> bool:
     return parse_qs((search or "").lstrip("?")).get("kiosk") == ["1"]
 
 
-_LEGACY_REPORT_PARAMS = ("output", "view", "surface")
-
-
-def _wants_report_output(search: str | None) -> bool:
-    """Whether a legacy asset URL asks for a dashboard's report output."""
-    query = parse_qs((search or "").lstrip("?"))
-    return any(query.get(name) == ["report"] for name in _LEGACY_REPORT_PARAMS)
-
-
 def _without_query(search: str | None, *names: str) -> str:
     """*search* without the parameters *names*, keeping every other one in order."""
     kept = [
@@ -3938,11 +3929,14 @@ class FlowDashApp(Viewer):
         """Delete a newly copied asset and return to its source asset."""
         try:
             if restored_report is not None:
-                source = self.store._load_any(source_id)
+                source = self.store.load_for_access(
+                    self._identity, source_id, default_allow=self._default_allow()
+                )
                 if source is None:
                     self._notify(
                         "error",
-                        "Could not restore the report because the source dashboard no longer exists.",
+                        "Could not restore the report because the source dashboard is gone "
+                        "or you can no longer open it.",
                     )
                     return
                 if not self._can_edit_dashboard(source):
@@ -3974,10 +3968,14 @@ class FlowDashApp(Viewer):
         pending_edit_mode: str | None = None,
         after_save: t.Callable[[AssetModel], None] | None = None,
         restored_report: dict | None = None,
+        owner: str | None = None,
     ) -> AssetModel | None:
-        """Create, persist, navigate to and offer Undo for a newly copied asset."""
+        """Create, persist, navigate to and offer Undo for a newly copied asset.
+
+        The new asset belongs to *owner*, or to the current user when None.
+        """
         try:
-            created = self.store.create_asset(self._user_id, title, kind=kind)
+            created = self.store.create_asset(owner or self._user_id, title, kind=kind)
             model = build_model(created)
             model.revision = created.revision
             try:
@@ -4131,7 +4129,10 @@ class FlowDashApp(Viewer):
         original_report = copy.deepcopy(source.report)
         raw_title = (original_report.get("title") or "").strip()
         base_title = raw_title or f"{source.title} report"
-        chosen = unique_title(self.store, self._user_id, base_title, REPORT_KIND)
+        # Promotion moves shared content out of the dashboard, so the report stays
+        # with the dashboard's owner and audience rather than becoming private to
+        # whichever editor happened to open it first.
+        chosen = unique_title(self.store, source.user_id, base_title, REPORT_KIND)
 
         def _clear_embedded(model: AssetModel) -> None:
             prev_report = copy.deepcopy(self._editor.report)
@@ -4168,9 +4169,11 @@ class FlowDashApp(Viewer):
                 asset_id=created.asset_id,
                 user_id=created.user_id,
                 title=created.title,
+                permission=source.permission,
             ),
             after_save=_clear_embedded,
             restored_report=original_report,
+            owner=source.user_id,
         )
 
     def _duplicate_current_asset(self) -> AssetModel | None:
@@ -4205,25 +4208,6 @@ class FlowDashApp(Viewer):
                     )
                 )
         return related_assets(model, candidates, allowed_kinds=self._asset_kinds)
-
-    def _find_sibling_report(self, dashboard_id: str) -> AssetModel | None:
-        """Return the most recently updated accessible report made from *dashboard_id*, or None."""
-        if not self._kind_on(REPORT_KIND):
-            return None
-        reports = [
-            report
-            for report in self.store.list_accessible(
-                self._identity, default_allow=self._default_allow(), kind=REPORT_KIND
-            )
-            if report.source == dashboard_id
-        ]
-        if not reports:
-            return None
-        reports.sort(
-            key=lambda r: r.updated_at.timestamp() if r.updated_at is not None else float("-inf"),
-            reverse=True,
-        )
-        return reports[0]
 
     def _report_origin_info(self, report: AssetModel) -> tuple[str, str, str] | None:
         """Return ``(source_id, source_title, short_date)`` for *report*'s origin line, or None."""
@@ -4750,35 +4734,7 @@ class FlowDashApp(Viewer):
             asset_id = pathname[len(ASSET_ROUTE_PREFIX) :].strip("/")
             if asset_id:
                 search = pn.state.location.search or ""
-                wants_report = _wants_report_output(search)
-                if wants_report:
-                    cleaned = _without_query(search, *_LEGACY_REPORT_PARAMS)
-                    candidate = self.store.load_for_access(
-                        self._identity, asset_id, default_allow=self._default_allow()
-                    )
-                    if candidate is not None and candidate.kind == DASHBOARD_KIND:
-                        if candidate.report is None:
-                            sibling = self._find_sibling_report(candidate.asset_id)
-                            if sibling is not None:
-                                self._navigate_to(
-                                    f"{ASSET_ROUTE_PREFIX}{sibling.asset_id}", search=cleaned
-                                )
-                                return
-                            pn.state.location.search = cleaned
-                        else:
-                            pn.state.location.search = cleaned
-                            edit_requested = "edit=true" in cleaned
-                            await self._run_navigation_task(
-                                self._load_dashboard(
-                                    asset_id, edit=edit_requested, generation=generation
-                                )
-                            )
-                            if self._is_current_navigation(generation):
-                                self._open_embedded_report()
-                            return
-                    else:
-                        pn.state.location.search = cleaned
-                edit_requested = "edit=true" in (pn.state.location.search or "")
+                edit_requested = "edit=true" in search
                 await self._run_navigation_task(
                     self._load_dashboard(asset_id, edit=edit_requested, generation=generation)
                 )

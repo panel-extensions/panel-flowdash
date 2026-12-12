@@ -32,6 +32,7 @@ from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.parameters import DashboardParameter
 from panel_flowdash.standalone_report import (
+    RelatedAsset,
     dashboard_from_report,
     related_assets,
     standalone_report,
@@ -41,6 +42,7 @@ from panel_flowdash.standalone_report import (
 from panel_flowdash.turns import AssetTurn
 from panel_flowdash.ui.create_copy_dialog import build_create_copy_dialog
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
+from panel_flowdash.ui.report_view import ReportView
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
 from tests.test_navigation import FakeLocation, _create_project
@@ -652,6 +654,39 @@ class TestApp:
         related_items = [i for i in seg.items if i.get("group") == "Related"]
         assert [i["label"] for i in related_items] == ["Dashboard: Fleet"]
 
+    async def test_report_rebuilds_and_breadcrumb_reuse_the_related_lookups(
+        self, app, monkeypatch
+    ):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Fleet report")
+        app._load_dashboard_sync(report.asset_id)
+        origin_calls = []
+        provider = app._editor._report_origin
+        app._editor._report_origin = lambda model: origin_calls.append(1) or provider(model)
+        related_calls = []
+        related = app._related_assets
+        monkeypatch.setattr(
+            app, "_related_assets", lambda *a, **kw: related_calls.append(1) or related(*a, **kw)
+        )
+        view = ReportView(editor=app._editor)
+        for _ in range(3):
+            view._sync_origin()
+        assert len(origin_calls) == 1
+        assert view._origin_row.visible
+        assert view._origin_link.label == "Fleet"
+
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{report.asset_id}")
+        seg = app._shell._asset_segment()
+        assert [i["label"] for i in seg.items if i.get("group") == "Related"] == [
+            "Dashboard: Fleet"
+        ]
+        assert related_calls == []
+
+        app._editor._dashboard_bar.refresh_related()
+        view._sync_origin()
+        assert len(origin_calls) == 2
+
     async def test_dashboard_shows_sibling_chip_and_related_link_to_its_report(self, app):
         fleet = _save_fleet(app)
         app._load_dashboard_sync(fleet.asset_id)
@@ -703,39 +738,6 @@ class TestApp:
         )
         assert app.store._load_any(promoted.asset_id) is None
         assert app.store._load_any(fleet.asset_id).report == fleet.report
-
-    async def test_legacy_report_url_redirects_to_sibling_or_lands_on_dashboard(self, app):
-        fleet = _save_fleet(app)
-        stored = app.store._load_any(fleet.asset_id)
-        stored.report = None
-        app.store.save_asset(stored)
-        # Without a sibling report, ?output=report lands on the dashboard and cleans the query.
-        pn.state.location.param.update(
-            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
-        )
-        await app._show_route()
-        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
-        assert pn.state.location.search == ""
-        assert app._editor.surface == "workspace"
-        # With a sibling report, ?output=report redirects to the report asset.
-        report = app._make_standalone_report(title="Fleet report")
-        pn.state.location.param.update(
-            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
-        )
-        await app._show_route()
-        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{report.asset_id}"
-        assert pn.state.location.search == ""
-
-    async def test_legacy_report_url_promotes_embedded_report_for_editor(self, app):
-        fleet = _save_fleet(app)
-        pn.state.location.param.update(
-            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?view=report"
-        )
-        await app._show_route()
-        (promoted,) = app.store.list_assets(app._user_id, REPORT_KIND)
-        assert promoted.source == fleet.asset_id
-        assert app.store._load_any(fleet.asset_id).report is None
-        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
 
     async def test_command_palette_offers_create_report_and_create_dashboard(self, app):
         fleet = _save_fleet(app)
@@ -801,6 +803,44 @@ class TestApp:
         assert app._dialog_confirm_button.label == "Delete report"
         app._open_rename_dialog(report.asset_id, report.title)
         assert app._dialog.title == "Rename report"
+
+    async def test_promoted_report_keeps_the_dashboards_owner_and_audience(self, app, monkeypatch):
+        monkeypatch.setattr(app, "_default_allow", lambda: False)
+        fleet = _save_fleet(app)
+        app.store.set_owner(fleet.asset_id, "ana")
+        stored = app.store._load_any(fleet.asset_id)
+        stored.permission = Permission(
+            allow_groups=frozenset({"sales"}), allow_edit_users=frozenset({"bob"})
+        )
+        app.store.save_asset(stored)
+
+        def act_as(user, groups=()):
+            app._identity = Identity(user=user, oauth_user=user, groups=frozenset(groups))
+            app._user_id = user
+
+        act_as("bob")
+        app._load_dashboard_sync(fleet.asset_id)
+        promoted = app._open_embedded_report()
+        assert promoted is not None
+        assert promoted.user_id == "ana"
+        assert promoted.permission == stored.permission
+        assert app.store._load_any(fleet.asset_id).report is None
+
+        for user, groups in (("carol", {"sales"}), ("ana", ())):
+            act_as(user, groups)
+            dashboard = app.store.load_for_access(
+                app._identity, fleet.asset_id, default_allow=False
+            )
+            assert [r.asset_id for r in app._related_assets(dashboard)] == [promoted.asset_id]
+            assert (
+                app.store.load_for_access(app._identity, promoted.asset_id, default_allow=False)
+                is not None
+            )
+        act_as("dave")
+        assert (
+            app.store.load_for_access(app._identity, promoted.asset_id, default_allow=False)
+            is None
+        )
 
     async def test_undo_promoted_report_preserves_copy_on_restore_failure_or_revoked_edit(
         self, app
@@ -1006,9 +1046,7 @@ class TestApp:
         assert app._related_assets(report) == []
         assert not bar.sibling_chip.visible
 
-    async def test_private_sibling_report_is_hidden_from_related_and_legacy_redirect(
-        self, app, monkeypatch
-    ):
+    async def test_private_sibling_report_is_hidden_from_related(self, app, monkeypatch):
         monkeypatch.setattr(app, "_default_allow", lambda: False)
         fleet = _save_fleet(app)
         stored = app.store._load_any(fleet.asset_id)
@@ -1029,14 +1067,16 @@ class TestApp:
         seg = app._shell._asset_segment()
         assert [i for i in seg.items if i.get("group") == "Related"] == []
 
-        # Legacy ?output=report URL lands on the dashboard rather than redirecting to bob's report.
-        pn.state.location.param.update(
-            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
+    def test_related_subtitle_dates_a_derived_asset_by_when_it_was_made(self):
+        rel = RelatedAsset(
+            asset_id="r1",
+            title="Q3 review",
+            kind=REPORT_KIND,
+            relation="derived",
+            updated_at=dt.datetime(2026, 12, 20),
+            created_at=dt.datetime(2026, 3, 5),
         )
-        await app._show_route()
-        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
-        assert pn.state.location.search == ""
-        assert app._editor.surface == "workspace"
+        assert rel.subtitle(DASHBOARD_KIND) == "Report · made from this dashboard · Mar 5"
 
     def test_dashboard_from_report_with_tile_boxes_keeps_controls_hides_data_and_arranges(self):
         source = AssetModel(

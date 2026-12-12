@@ -371,7 +371,7 @@ def agent_starters(context):
 
 ### Ask and Explore
 
-**Ask** in a dashboard's top bar, next to the Dashboard/Report switch and Edit, opens
+**Ask** in a dashboard's top bar, next to Edit, opens
 the Explore feed left of the dashboard or the report, which stay on screen beside it.
 Drag its right edge to resize it, from 320 pixels to half the window; the width is
 remembered by the browser, and the feed keeps to half the window as the window narrows.

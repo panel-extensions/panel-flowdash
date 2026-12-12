@@ -327,13 +327,14 @@ one with an empty document. Reports are shared like dashboards, are listed in
 the rail's Reports section and on Browse, and are left out of dashboard
 listings unless you pass `kind="report"` or `kind=None`.
 
-A dashboard can still carry a report of its own, which shares the dashboard's
-graph. **Make a standalone report**, in the overflow menu while a dashboard's
-report is shown, copies it into a report asset (see
-[How assets relate](../concepts/assets.md#how-assets-relate)): the copied
-nodes keep their instance ids, so the document needs no rewriting, and the
-report's `source` names the dashboard it came from, which its overflow menu
-offers as **From <dashboard>**. A duplicated or imported report does not keep
+**Create report from this dashboard**, in a dashboard's overflow menu, copies
+the dashboard's whole graph into a report asset (see
+[How assets relate](../concepts/assets.md#how-assets-relate)): every copied
+node gets a fresh uid and a `copied_from` link to its original, and the
+report's `source` names the dashboard it came from, which its top bar links
+to as **Dashboard: <title>**. A dashboard saved with a report of its own still
+loads; the first time someone who may edit it opens that report from the
+menu, it moves into a report asset with the dashboard's owner and sharing. A duplicated or imported report does not keep
 `source`. The same copy is made in Python by
 `panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
 

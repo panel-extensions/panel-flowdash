@@ -1029,11 +1029,14 @@ class AppShell:
             key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
             reverse=True,
         )
-        related = (
-            app._related_assets(current, prefetched={kind: assets})
-            if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND)
-            else []
-        )
+        related = []
+        if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND):
+            cached = app._editor._dashboard_bar.cached_related(current.asset_id)
+            related = (
+                list(cached)
+                if cached is not None
+                else app._related_assets(current, prefetched={kind: assets})
+            )
         same_group = ("Reports" if kind == REPORT_KIND else "Dashboards") if related else None
         items = []
         for asset in ordered:

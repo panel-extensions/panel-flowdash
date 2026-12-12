@@ -370,7 +370,8 @@ def block_height(editor, item: t.Mapping, block: t.Mapping) -> int | None:
     return None if height is None else int(height)
 
 
-def _notice_icon(name: str, severity: str) -> pn.pane.HTML:
+def notice_icon(name: str, severity: str) -> pn.pane.HTML:
+    """Return a decorative Material icon in a notice's severity colour, hidden from screen readers."""
     return _icon(
         name, f"var(--mui-palette-Alert-{severity}IconColor, var(--mui-palette-{severity}-main))"
     )
@@ -684,6 +685,8 @@ class ReportView(Viewer):
             css_classes=["fd-report-origin-link"],
         )
         self._origin_asset_id: str | None = None
+        # The origin line's (cache key, info), so a rebuild does not query the store.
+        self._origin_cache: tuple[tuple, t.Any] | None = None
         self._origin_link.on_click(self._on_origin_click)
         self._origin_suffix = pmui.Typography(
             "",
@@ -721,7 +724,7 @@ class ReportView(Viewer):
         )
         self._notice = pmui.Paper(
             pn.FlexBox(
-                _notice_icon("info", "info"),
+                notice_icon("info", "info"),
                 self._notice_text,
                 self._customize,
                 flex_wrap="nowrap",
@@ -1178,9 +1181,7 @@ class ReportView(Viewer):
 
     def _sync_origin(self):
         """Show 'Made from the dashboard <link> on <date> · its own copy of the dataflow' under the title."""
-        editor = self.editor
-        provider = getattr(editor, "_report_origin", None)
-        info = provider(editor.dashboard) if editor.is_report and callable(provider) else None
+        info = self._origin_info()
         if not info:
             self._origin_asset_id = None
             self._origin_row.visible = False
@@ -1191,6 +1192,19 @@ class ReportView(Viewer):
         prefix = f"on {date_text} · " if date_text else "· "
         self._origin_suffix.object = f"{prefix}its own copy of the dataflow"
         self._origin_row.visible = True
+
+    def _origin_info(self):
+        """Return the report's origin, cached per asset until the bar reloads its related siblings."""
+        editor = self.editor
+        provider = getattr(editor, "_report_origin", None)
+        report = editor.dashboard
+        if not editor.is_report or not callable(provider) or report is None:
+            return None
+        bar = getattr(editor, "_dashboard_bar", None)
+        key = (report.asset_id, report.source, getattr(bar, "related_generation", None))
+        if self._origin_cache is None or self._origin_cache[0] != key:
+            self._origin_cache = (key, provider(report))
+        return self._origin_cache[1]
 
     def _on_origin_click(self, _event):
         opener = getattr(self.editor, "_on_open_asset", None)
@@ -1867,7 +1881,7 @@ class ReportView(Viewer):
         )
         return pmui.Paper(
             pn.FlexBox(
-                _notice_icon("help", "warning"),
+                notice_icon("help", "warning"),
                 text,
                 run,
                 flex_wrap="wrap",

@@ -10,6 +10,7 @@ import panel as pn
 import panel_material_ui as pmui
 
 from panel_flowdash.asset_store import REPORT_KIND, AssetModel
+from panel_flowdash.ui.report_view import notice_icon
 from panel_flowdash.ui.text import escape_markdown
 from panel_flowdash.ui.tokens import m, notice_sx, px
 from panel_flowdash.util import close_dialog, open_dialog
@@ -110,13 +111,7 @@ def build_create_copy_dialog(
         sizing_mode="stretch_width",
         css_classes=["fd-create-copy-start"],
     )
-    info_icon = pmui.IconButton(
-        icon="info_outline",
-        size="small",
-        disabled=True,
-        margin=0,
-        sx={"p": 0, "&.Mui-disabled": {"color": "info.main"}},
-    )
+    info_icon = notice_icon("info", "info")
     notice = pmui.Paper(
         pn.FlexBox(
             info_icon,

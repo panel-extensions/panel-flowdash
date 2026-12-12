@@ -98,11 +98,11 @@ See [Model Nodes](../how-to/model-nodes.md),
 
 ## 9. Write the report
 
-The **Report** view reads the dashboard as a document, derived from its
-groups and tiles until someone writes one. In edit mode, **Customize** it and
-write in place: headings, prose with live `{{ node.port }}` values, and
-blocks showing nodes, groups and questions, each change one undoable edit.
-**Make a standalone report** turns it into a report of its own.
+**Create report from this dashboard** makes a report asset from the
+dashboard, with its own copy of the dataflow and a document seeded from the
+dashboard's groups and tiles. In edit mode, write in place: headings, prose
+with live `{{ node.port }}` values, and blocks showing nodes, groups and
+questions, each change one undoable edit.
 
 See [Report](../how-to/enable-the-agent.md#report),
 [the report format](../reference/dashboard-yaml.md#report) and

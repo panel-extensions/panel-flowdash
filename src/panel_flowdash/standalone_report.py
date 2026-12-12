@@ -162,14 +162,16 @@ def standalone_report(
     asset_id: str,
     user_id: str,
     title: str,
+    permission: Permission | None = None,
 ) -> AssetModel:
     """Return a report asset made from *source*, whose blocks are *blocks*.
 
     Copies the entire graph of *source* (every node, edge, group, parameter,
     global filter and provenance turn) through :func:`copy_nodes` so every node
     gets a fresh ``uid`` and ``copied_from`` provenance pointing back at
-    *source*. The new report has no tile layout, is owned by *user_id*, is not
-    shared, and sets ``source`` to ``source.asset_id``.
+    *source*. The new report has no tile layout, is owned by *user_id*, is
+    shared as *permission* says (not shared when None), and sets ``source`` to
+    ``source.asset_id``.
     """
     blocks = [dict(block) for block in blocks]
     parts = _copy_graph_parts(source, extra_turn_ids=report_turns({"blocks": blocks}))
@@ -185,7 +187,7 @@ def standalone_report(
         title=title,
         items=parts.items,
         edges=parts.edges,
-        permission=Permission(),
+        permission=copy.deepcopy(permission) if permission is not None else Permission(),
         settings=copy.deepcopy(source.settings),
         turns=parts.turns,
         parameters=parts.parameters,
@@ -291,6 +293,7 @@ class RelatedAsset:
     #: ``"copied_from"`` or ``"copied_to"`` (node-level ``copied_from`` link).
     relation: str
     updated_at: dt.datetime | None = None
+    created_at: dt.datetime | None = None
 
     @property
     def prefix(self) -> str:
@@ -307,7 +310,7 @@ class RelatedAsset:
     def subtitle(self, current_kind: str) -> str:
         """Short description of the link for menus and breadcrumbs."""
         current_noun = "report" if current_kind == REPORT_KIND else "dashboard"
-        date_str = format_short_date(self.updated_at)
+        date_str = format_short_date(self.created_at)
         if self.relation == "source":
             return f"{self.prefix} · this {current_noun} was made from it"
         if self.relation == "derived":
@@ -368,6 +371,7 @@ def related_assets(
                 kind=other.kind,
                 relation=relation,
                 updated_at=other.updated_at,
+                created_at=other.created_at,
             ),
         )
 
