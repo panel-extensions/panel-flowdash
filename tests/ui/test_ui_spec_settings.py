@@ -292,8 +292,7 @@ _MEASURE_INPUT_CENTERING = """(cls) => {
   const innerTop = visibleTop + (parseFloat(fsCs.borderTopWidth) || 0)
   const innerBottom = fsRect.bottom - (parseFloat(fsCs.borderBottomWidth) || 0)
 
-  let textTop = null
-  let textBottom = null
+  let textMid = null
   const selectEl = base.querySelector(".MuiSelect-select")
   const inputEl = base.querySelector("input.MuiInputBase-input")
   if (selectEl) {
@@ -303,8 +302,7 @@ _MEASURE_INPUT_CENTERING = """(cls) => {
       if (walker.currentNode.textContent.trim()) {
         range.selectNodeContents(walker.currentNode)
         const r = range.getBoundingClientRect()
-        textTop = r.top
-        textBottom = r.bottom
+        textMid = (r.top + r.bottom) / 2
         break
       }
     }
@@ -313,32 +311,17 @@ _MEASURE_INPUT_CENTERING = """(cls) => {
     const ics = getComputedStyle(inputEl)
     const contentTop = ir.top + (parseFloat(ics.paddingTop) || 0)
     const contentBottom = ir.bottom - (parseFloat(ics.paddingBottom) || 0)
-    const probe = document.createElement("span")
-    probe.textContent = inputEl.value || "Ag"
-    probe.style.font = ics.font
-    probe.style.lineHeight = ics.lineHeight
-    probe.style.position = "fixed"
-    probe.style.visibility = "hidden"
-    probe.style.whiteSpace = "pre"
-    document.body.appendChild(probe)
-    const pr = probe.getBoundingClientRect()
-    probe.remove()
-    const mid = (contentTop + contentBottom) / 2
-    textTop = mid - pr.height / 2
-    textBottom = mid + pr.height / 2
+    textMid = (contentTop + contentBottom) / 2
   }
-  if (textTop == null || textBottom == null) return {error: "no text measured for " + cls}
+  if (textMid == null) return {error: "no text measured for " + cls}
 
-  const gapTop = textTop - innerTop
-  const gapBottom = innerBottom - textBottom
+  const innerCenter = (innerTop + innerBottom) / 2
   const boxCenter = (visibleTop + fsRect.bottom) / 2
   return {
     fcMarginTop,
     baseHeight: baseRect.height,
     borderHeight: fsRect.bottom - visibleTop,
-    gapTop,
-    gapBottom,
-    offset: (gapTop - gapBottom) / 2,
+    offset: textMid - innerCenter,
     labelCenterDelta: labelCenter != null ? boxCenter - labelCenter : null,
   }
 }"""
@@ -379,6 +362,14 @@ def test_form_inputs_centre_their_text_vertically(page):
         "tableau10", timeout=10000
     )
     expect(page.get_by_role("textbox", name="Title", exact=True)).to_have_value("Capacity by year")
+    expect(page.get_by_role("textbox", name="Width", exact=True)).to_have_value("420")
+    expect(page.get_by_role("textbox", name="Opacity", exact=True)).to_have_value("0.75")
+    expect(
+        page.get_by_role("group", name="Mark", exact=True).get_by_role(
+            "button", name="Bar", exact=True, pressed=True
+        )
+    ).to_be_visible()
+    expect(page.get_by_role("switch", name="Stacked", exact=True)).to_be_checked()
 
     for cls in ("fd-spec-color_scheme", "fd-spec-title", "fd-spec-width", "fd-spec-opacity"):
         m = page.evaluate(_MEASURE_INPUT_CENTERING, cls)
