@@ -3840,6 +3840,12 @@ class FlowDash(Viewer):
         reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
+    def _close_sheet_on_view_mode(self):
+        # Leaving edit mode on the workspace closes any sheet opened in preview;
+        # entering edit mode hands over from _apply_mode_state once _inspector.visible is set.
+        if not self.editable and self.surface == "workspace":
+            self._close_inspection_dialog()
+
     def _close_sheet_for_mode(self):
         # On the workspace surface, edit mode's dashboard bar holds Save and Done under
         # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
