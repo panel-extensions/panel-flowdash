@@ -402,9 +402,12 @@ def create_agent(
         raise ValueError(f"catalogue must be one of {', '.join(_CATALOGUES)}, not {catalogue!r}.")
     configured = None if tools is None else set(tools)
 
+    def offered_to(deps: t.Any, name: str) -> bool:
+        return (configured is None or name in configured) and in_profile(deps, name)
+
     def text_for(deps: t.Any) -> str:
         def offered(name: str) -> bool:
-            return (configured is None or name in configured) and in_profile(deps, name)
+            return offered_to(deps, name)
 
         writes_report = any(offered(name) for name in _REPORT_WRITERS)
         if default_instructions:
@@ -458,11 +461,13 @@ def create_agent(
         def components(ctx: RunContext[FlowDashDeps]) -> str:
             return _describe_components(ctx.deps.ops, compact, lookup)
 
-    if tools is None or any(name in tools for name in _REPORT_WRITERS):
-        writer = "edit_report" if tools is None or "edit_report" in tools else "set_report"
+    if configured is None or any(name in configured for name in _REPORT_WRITERS):
 
         @agent.instructions
         def asset(ctx: RunContext[FlowDashDeps]) -> str:
+            if not any(offered_to(ctx.deps, name) for name in _REPORT_WRITERS):
+                return ""
+            writer = "edit_report" if offered_to(ctx.deps, "edit_report") else "set_report"
             return asset_instructions(ctx.deps.ops, writer=writer)
 
     @agent.instructions

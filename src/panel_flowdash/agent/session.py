@@ -1073,7 +1073,8 @@ class _SessionRunner(AgentRunner):
             self.agent = agent
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
-        profile = self.deps.profile
+        # An insertion waiting on the runner reaches deps.ops only once the request starts.
+        profile = "report_insert" if getattr(self, "report_insert", None) else self.deps.profile
         base_toolsets = list(self.run_kwargs.get("toolsets") or ())
         palette = [ts for ts in base_toolsets if isinstance(ts, ActionToolset)]
         if palette and profile not in PALETTE_PROFILES:

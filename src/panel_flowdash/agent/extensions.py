@@ -55,14 +55,6 @@ def as_profiles(names: str | t.Iterable[str]) -> tuple[str, ...]:
     return tuple(p for p in PROFILES if p in wanted)
 
 
-def surface_of(profile: str) -> str:
-    """Return the former surface *profile* belongs to, ``"assistant"`` or ``"explore"``."""
-    for surface, profiles in SURFACE_PROFILES.items():
-        if profile in profiles:
-            return surface
-    raise ValueError(f"Unknown agent profile {profile!r}; they are {', '.join(PROFILES)}.")
-
-
 @dataclass(frozen=True)
 class AgentTools:
     """Tools, and instructions about them, that FlowDash offers its agents.
@@ -209,8 +201,8 @@ class ExtensionTools:
     ) -> list[t.Any]:
         """Return the toolsets for a run of *agent* in profile *surface*.
 
-        A former surface, ``"assistant"`` or ``"explore"``, stands for its
-        first profile, ``"dashboard_edit"`` or ``"chat"``.
+        The former surface ``"assistant"`` stands for ``"dashboard_edit"``;
+        ``"explore"`` is a profile of its own.
 
         A toolset with a tool the agent, or one of the toolsets *offered* to
         the run already, has, e.g. from a host's agent factory that still
@@ -219,7 +211,7 @@ class ExtensionTools:
         the app treats as sensitive: while a tool runs, the operations refuse
         to place one but the component it declares in ``AgentTools.places``.
         """
-        profile = SURFACE_PROFILES.get(surface, (surface,))[0]
+        profile = surface if surface in PROFILES else SURFACE_PROFILES.get(surface, (surface,))[0]
         own = _tool_names(agent)
         for toolset in offered:
             own |= _tool_names(toolset)

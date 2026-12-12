@@ -232,7 +232,7 @@ async def test_turning_explore_off_leaves_the_assistant_as_it_was(store, monkeyp
     app, _ = _open(store, monkeypatch, explore_agent=False)
     session = app._agent_session
     assert session.explore_runner is None
-    assert EDITING.splitlines()[0] not in str(session.runner.agent._instructions)
+    assert EDITING.splitlines()[0] not in await _told(session.runner.agent, session.runner)
 
 
 async def test_an_explore_agent_passed_in_is_used_as_is(store, monkeypatch):

@@ -16,7 +16,6 @@ from panel_flowdash.agent.extensions import (
     AgentTools,
     ExtensionTools,
     as_profiles,
-    surface_of,
 )
 from panel_flowdash.agent.tools import (
     PROFILE_TOOLS,
@@ -33,6 +32,8 @@ from .test_agent_report_session import _open, _seeing
 from .test_agent_tools import scripted
 
 ALL = {func.__name__ for func in TOOLS}
+
+REPORT_TOOLS_SET = set(REPORT_TOOLS)
 
 ASKING = {
     "list_components",
@@ -96,6 +97,8 @@ def test_an_unknown_profile_is_refused():
         profile_tools("assistant")
     with pytest.raises(ValueError, match="Unknown agent profile"):
         offered_in("drawer")
+    with pytest.raises(ValueError, match="at least one profile"):
+        offered_in()
 
 
 def _ops(kind=None, *, exploring=False, inserting=False):
@@ -136,7 +139,6 @@ def test_the_former_surfaces_stand_for_their_profiles():
     assert as_profiles(["report_insert", "chat"]) == ("chat", "report_insert")
     assert AgentTools(surfaces=("assistant", "explore")).surfaces == PROFILES
     assert AgentTools().surfaces == PROFILES
-    assert surface_of("report_insert") == "assistant" and surface_of("chat") == "explore"
     with pytest.raises(ValueError, match="surfaces must be among"):
         AgentTools(surfaces=("drawer",))
 
@@ -156,6 +158,7 @@ def test_extension_tools_are_offered_to_runs_of_their_profiles():
             AgentTools(_toolset("on_reports"), surfaces=("report_edit", "report_insert")),
             AgentTools(_toolset("everywhere")),
             AgentTools(_toolset("asking"), surfaces="explore"),
+            AgentTools(_toolset("chatting"), surfaces=("chat",)),
         ]
     )
     agent = create_agent("test")
@@ -169,10 +172,10 @@ def test_extension_tools_are_offered_to_runs_of_their_profiles():
 
     assert offered("dashboard_edit") == {"on_dashboards", "everywhere"}
     assert offered("report_insert") == {"on_reports", "everywhere"}
-    assert offered("chat") == {"everywhere", "asking"}
-    # A former surface stands for its first profile.
+    assert offered("chat") == {"everywhere", "asking", "chatting"}
+    assert offered("explore") == {"everywhere", "asking"}
+    # The former surface "assistant" stands for its first profile.
     assert offered("assistant") == offered("dashboard_edit")
-    assert offered("explore") == offered("chat")
 
 
 async def test_a_hosts_tool_can_be_offered_in_some_profiles_only(monkeypatch):
@@ -215,9 +218,6 @@ async def test_a_session_offers_each_profile_its_tools(monkeypatch):
     assert seen["tools"] == ASKING
 
 
-REPORT_TOOLS_SET = set(REPORT_TOOLS)
-
-
 async def test_a_report_session_offers_the_report_tools_and_no_others(monkeypatch):
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
@@ -237,6 +237,73 @@ async def test_inserting_into_a_report_offers_no_lifecycle_or_palette_tools(monk
     assert "list_commands" not in seen["instructions"]
     await session.runner.run("Hi")
     assert PALETTE <= seen["tools"]
+
+
+async def test_an_insertion_waiting_on_the_runner_offers_no_palette(monkeypatch):
+    # The runner holds an inline insertion until the request starts, after the run's
+    # toolsets are chosen.
+    seen = {}
+    _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
+    session.runner.report_insert = object()
+    try:
+        await session.runner.run("A paragraph on the trend")
+    finally:
+        del session.runner.report_insert
+    assert not PALETTE & seen["tools"]
+
+
+async def test_the_report_note_names_only_a_writer_the_run_offers(monkeypatch):
+    seen = {}
+    agent = create_agent(_seeing(seen), tools=("get_dashboard", "set_report"))
+    _, _, session = _open(monkeypatch, REPORT_KIND, agent=agent)
+    await session.runner.run("Hi")
+    assert "about it with set_report" in seen["instructions"]
+    session.ops.report_insert = object()
+    try:
+        await session.runner.run("A paragraph")
+    finally:
+        del session.ops.report_insert
+    assert "set_report" not in seen["instructions"]
+    assert "You are editing this report" not in seen["instructions"]
+
+
+async def test_the_explore_agent_on_a_report_is_not_told_to_edit_it(monkeypatch):
+    seen = {}
+    _, _, session = _open(
+        monkeypatch,
+        REPORT_KIND,
+        agent=create_agent(_seeing({})),
+        explore_agent=create_agent(_seeing(seen), name="Explore"),
+    )
+    await session.explore_runner.run("How many?")
+    assert "edit_report" not in seen["tools"]
+    assert "You are editing this report" not in seen["instructions"]
+
+
+async def test_a_dashboard_with_a_report_of_its_own_offers_the_report_tools(monkeypatch):
+    seen = {}
+    _, app, session = _open(monkeypatch, DASHBOARD_KIND, agent=create_agent(_seeing(seen)))
+    app._editor.set_report({"blocks": [{"text": "Notes"}]})
+    assert app._editor.surface != "report"
+    await session.runner.run("Hi")
+    assert REPORT_TOOLS_SET <= seen["tools"]
+
+
+async def test_a_chat_offers_its_profiles_extension_tools(monkeypatch):
+    seen = {}
+    _, _, session = _open(
+        monkeypatch,
+        CHAT_KIND,
+        agent=create_agent(_seeing({})),
+        explore_agent=create_explore_agent(_seeing(seen)),
+        agent_toolsets=[
+            AgentTools(_toolset("chatting"), surfaces=("chat",)),
+            AgentTools(_toolset("editing"), surfaces=("dashboard_edit",)),
+        ],
+    )
+    assert session.explore_runner.deps.profile == "chat"
+    await session.explore_runner.run("How many?")
+    assert "chatting" in seen["tools"] and "editing" not in seen["tools"]
 
 
 async def test_the_report_assistant_cannot_build_a_dashboard(monkeypatch):

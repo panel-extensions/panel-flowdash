@@ -184,7 +184,7 @@ def run_profile(ops: t.Any, surface: str | None = None) -> str:
     current = open_model(ops)
     if surface == "explore":
         return "chat" if current is not None and current.kind == CHAT_KIND else "explore"
-    if getattr(ops, "report_insert", None) is not None:
+    if getattr(ops, "report_insert", None):
         return "report_insert"
     editor = getattr(ops, "editor", None)
     return "report_edit" if getattr(editor, "is_report", False) else "dashboard_edit"
@@ -1965,6 +1965,8 @@ def offered_in(*profiles: str):
     A host's tool for one kind of run, e.g. a filter control only a dashboard
     has, passes it as ``prepare``. A run without ``FlowDashDeps`` gets the tool.
     """
+    if not profiles:
+        raise ValueError("offered_in needs at least one profile.")
     unknown = [p for p in profiles if p not in PROFILES]
     if unknown:
         raise ValueError(f"Unknown agent profile {unknown[0]!r}; they are {', '.join(PROFILES)}.")
