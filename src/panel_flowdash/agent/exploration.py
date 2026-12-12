@@ -315,6 +315,8 @@ class Exploration:
             if digest != mirror.config_hash:
                 ours[mirror.node]["config"] = copy.deepcopy(item.get("config") or {})
                 mirror.config_hash = digest
+            if ours[mirror.node].get("description", "") != item.get("description", ""):
+                ours[mirror.node]["description"] = item.get("description", "")
             if source.graph.get_state(mirror.source) is not mirror.state:
                 self._bind(mirror.node)
         taken = set(ours) | set(self.mirrors)
@@ -332,7 +334,13 @@ class Exploration:
                 node, instance_id, component, config_hash(component, item.get("config") or {})
             )
             try:
-                editor._place(component, node, copy.deepcopy(item.get("config") or {}))
+                editor._place(
+                    component,
+                    node,
+                    copy.deepcopy(item.get("config") or {}),
+                    description=item.get("description", ""),
+                    output_schema=item.get("output_schema"),
+                )
             except Exception:
                 logger.exception("Could not mirror the dashboard node %s", instance_id)
                 self.mirrors.pop(node)

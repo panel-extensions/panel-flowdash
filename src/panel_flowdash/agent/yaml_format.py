@@ -17,7 +17,13 @@ import typing as t
 
 import yaml
 
-from panel_flowdash.asset_store import DASHBOARD_KIND, KINDS, MODEL_VERSION, AssetModel
+from panel_flowdash.asset_store import (
+    DASHBOARD_KIND,
+    KINDS,
+    MODEL_VERSION,
+    AssetModel,
+    normalize_description,
+)
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
 from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
 from panel_flowdash.groups import DashboardGroup, GroupError, check_group_id
@@ -58,6 +64,7 @@ TOP_LEVEL_KEYS = (
 )
 NODE_KEYS = (
     "component",
+    "description",
     "origin",
     "group",
     "config",
@@ -321,6 +328,8 @@ def dashboard_to_dict(
     assert len(set(names.values())) == len(items), "two items share an instance id"
     for item in items:
         node: dict[str, t.Any] = {"component": item["component_id"]}
+        if item.get("description"):
+            node["description"] = item["description"]
         if item.get("origin") in turn_ids:
             node["origin"] = item["origin"]
         if item["instance_id"] in membership:
@@ -984,6 +993,13 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             if origin not in turn_ids:
                 _fail(f"{path}.origin", f"names no turn: {origin!r}.")
             item["origin"] = origin
+        description = node.get("description")
+        if description is not None:
+            if not isinstance(description, str):
+                _fail(f"{path}.description", f"must be a string, got {description!r}.")
+            cleaned_description = normalize_description(description)
+            if cleaned_description:
+                item["description"] = cleaned_description
         items.append(item)
 
     parameters = _parameters(doc.get("parameters"), ids)

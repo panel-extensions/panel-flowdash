@@ -55,6 +55,9 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    decode_output_schema,
+    extract_frame_schema,
+    normalize_description,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -260,6 +263,7 @@ from panel_flowdash.util import (
     is_async,
     is_async_gen,
     is_failure,
+    is_skipped,
     missing_inputs,
     notify,
     open_dialog,
@@ -916,7 +920,11 @@ def export_model(
         }
         data["items"] = [
             {
-                **{k: v for k, v in item.items() if k != "inputs"},
+                **{
+                    k: v
+                    for k, v in item.items()
+                    if k not in ("inputs", "description", "output_schema")
+                },
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -8522,6 +8530,7 @@ class FlowDash(Viewer):
         instance_id: str | None = None,
         *,
         arrange: bool = False,
+        description: str | None = None,
     ) -> str:
         """Place a component on the canvas and return its instance id.
 
@@ -8587,6 +8596,7 @@ class FlowDash(Viewer):
             instance_id or self._new_instance_id(component_id),
             config or {},
             position,
+            description=normalize_description(description),
         )
         if automatic:
             self._floating_nodes.add(instance_id)
@@ -8752,6 +8762,67 @@ class FlowDash(Viewer):
             full_width=True,
         )
 
+    def node_description(self, instance_id: str) -> str:
+        """Return the one-line description stored on node *instance_id*, or ``""``."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        return item.get("description", "") if item is not None else ""
+
+    def set_node_description(self, instance_id: str, description: str | None) -> None:
+        """Set the one-line description of node *instance_id*, as one edit."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None:
+            raise KeyError(f"Unknown node '{instance_id}'.")
+        cleaned = normalize_description(description)
+        if cleaned == item.get("description", ""):
+            return
+        item["description"] = cleaned
+        name = self.node_name(instance_id)
+        self._record_edit(
+            f"Described {name}" if cleaned else f"Cleared description of {name}",
+            op="set_description",
+            args={"name": name},
+        )
+
+    def node_output_schema(self, instance_id: str) -> dict[str, list[dict[str, str]]]:
+        """Return a copy of the cached ``{port: [{"name", "type"}]}`` schema for *instance_id*."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        return copy.deepcopy(item.get("output_schema") or {}) if item is not None else {}
+
+    def _capture_port_schema(self, instance_id: str, port: str, value: t.Any) -> None:
+        if is_failure(value) or is_skipped(value):
+            return
+        if port in self._output_failures.get(instance_id, {}):
+            return
+        cols = extract_frame_schema(value)
+        if cols is None:
+            return
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or "placeholder" in item:
+            return
+        current = item.get("output_schema") or {}
+        if current.get(port) == cols:
+            return
+        item["output_schema"] = {**current, port: cols}
+
+    def _watch_output_schema(self, instance_id: str, spec, node_state) -> None:
+        ports = [p.name for p in spec.outputs if p.name in node_state.param]
+        if not ports:
+            return
+        for port in ports:
+            self._capture_port_schema(instance_id, port, getattr(node_state, port, None))
+        editor_ref = weakref.ref(self)
+
+        def on_output(*events):
+            if (owner := editor_ref()) is None:
+                return
+            for event in events:
+                owner._capture_port_schema(instance_id, event.name, event.new)
+
+        watcher = node_state.param.watch(on_output, ports)
+        self._component_wiring.setdefault(instance_id, []).append(
+            partial(node_state.param.unwatch, watcher)
+        )
+
     def _place(
         self,
         component_id,
@@ -8761,6 +8832,8 @@ class FlowDash(Viewer):
         *,
         preview_output: str | None = None,
         collapsed: bool = False,
+        description: str = "",
+        output_schema: dict[str, list[dict[str, str]]] | None = None,
     ) -> str:
         """Instantiate a component and add it to the graph, canvas and tile list.
 
@@ -8870,8 +8943,11 @@ class FlowDash(Viewer):
                 "instance_id": instance_id,
                 "component_id": component_id,
                 "config": dict(config),
+                "description": normalize_description(description),
+                "output_schema": decode_output_schema(output_schema),
             }
         )
+        self._watch_output_schema(instance_id, spec, node_state)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
         if self.propagate_failures:
@@ -9872,7 +9948,7 @@ class FlowDash(Viewer):
                 component_id=item["component_id"],
                 x=positions.get(item["instance_id"], (0, 0))[0],
                 y=positions.get(item["instance_id"], (0, 0))[1],
-                config=item.get("config", {}),
+                config=copy.deepcopy(item.get("config", {})),
                 origin=self._origins.get(item["instance_id"]),
                 inputs=copy.deepcopy(item.get("inputs") or {}),
                 preview_output=(
@@ -9885,6 +9961,8 @@ class FlowDash(Viewer):
                     if item["instance_id"] in cards and "placeholder" not in item
                     else bool(item.get("collapsed", False))
                 ),
+                description=item.get("description", ""),
+                output_schema=copy.deepcopy(item.get("output_schema") or {}),
             )
             for item in self._tile_items
         ]
@@ -10186,6 +10264,8 @@ class FlowDash(Viewer):
                             {"x": item.x, "y": item.y},
                             preview_output=item.preview_output,
                             collapsed=item.collapsed,
+                            description=item.description,
+                            output_schema=item.output_schema,
                         )
                         self._set_inputs(item.instance_id, item.inputs)
                         self._sync_card_connections(item.instance_id)
@@ -10341,6 +10421,8 @@ class FlowDash(Viewer):
                 "inputs": copy.deepcopy(item.inputs),
                 "preview_output": item.preview_output,
                 "collapsed": item.collapsed,
+                "description": item.description,
+                "output_schema": copy.deepcopy(item.output_schema),
                 "placeholder": placeholder,
             }
         )
@@ -10741,11 +10823,16 @@ class FlowDash(Viewer):
                     {"x": item.x, "y": item.y},
                     preview_output=item.preview_output,
                     collapsed=item.collapsed,
+                    description=item.description,
+                    output_schema=item.output_schema,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
+                tile = next(i for i in self._tile_items if i["instance_id"] == iid)
+                tile["description"] = after[iid].description
+                if after[iid].output_schema:
+                    tile["output_schema"] = copy.deepcopy(after[iid].output_schema)
                 if iid in placeholders:
-                    tile = next(i for i in self._tile_items if i["instance_id"] == iid)
                     tile["preview_output"] = after[iid].preview_output
                 else:
                     self._set_config(iid, after[iid].config)

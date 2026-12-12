@@ -700,7 +700,7 @@ class DashboardOps:
             if editor._dashboard_authorized(model, "view")
         ]
 
-    def nodes(self, component: str | None = None) -> list[dict[str, str]]:
+    def nodes(self, component: str | None = None) -> list[dict[str, t.Any]]:
         """List the nodes of the editor's dashboard in the order they were placed.
 
         Parameters
@@ -711,7 +711,8 @@ class DashboardOps:
         Returns
         -------
         list of dict
-            ``name`` and ``component`` of each node. A node of a component
+            ``name`` and ``component`` of each node, plus ``description`` and
+            cached ``output_schema`` when present. A node of a component
             the user may not use is listed as ``flowdash:restricted``, as
             :meth:`get_dashboard` writes it, and never matches *component*.
 
@@ -735,7 +736,12 @@ class DashboardOps:
                 continue
             resolved = self.editor._resolve_component_id(item["component_id"])
             if wanted is None or resolved == wanted:
-                listed.append({"name": name, "component": item["component_id"]})
+                entry: dict[str, t.Any] = {"name": name, "component": item["component_id"]}
+                if item.get("description"):
+                    entry["description"] = item["description"]
+                if item.get("output_schema"):
+                    entry["output_schema"] = copy.deepcopy(item["output_schema"])
+                listed.append(entry)
         return listed
 
     def node_config(self, name: str) -> dict[str, t.Any]:
@@ -937,6 +943,44 @@ class DashboardOps:
         restricted = self.editor._restricted_ids(model)
         hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
         return dashboard_to_yaml(export_model(model, restricted=restricted), hidden)
+
+    def node_output_schemas(
+        self, dashboard_id: str | None = None
+    ) -> dict[str, dict[str, list[dict[str, str]]]]:
+        """Return cached ``{node_name: {port: [{"name", "type"}]}}`` for visible nodes."""
+        if dashboard_id is None:
+            self._require_open_dashboard()
+        if dashboard_id is None or (
+            self.has_open_dashboard
+            and self.editor.dashboard is not None
+            and dashboard_id == self.editor.dashboard.asset_id
+        ):
+            self._require_source()
+            items = self._export()["items"]
+            names = node_names(items)
+            live = {i["instance_id"]: i for i in self.editor._tile_items}
+            schemas: dict[str, dict[str, list[dict[str, str]]]] = {}
+            for item in items:
+                iid = item["instance_id"]
+                placeholder = live.get(iid, {}).get("placeholder")
+                if placeholder is not None and placeholder.private:
+                    continue
+                if item.get("output_schema"):
+                    schemas[names[iid]] = copy.deepcopy(item["output_schema"])
+            return schemas
+        model = self._stored(dashboard_id)
+        if not self._can_read_source(model):
+            raise PermissionError(
+                "Only people who can edit this dashboard may read its definition."
+            )
+        restricted = self.editor._restricted_ids(model)
+        items = export_model(model, restricted=restricted)["items"]
+        names = node_names(items)
+        return {
+            names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
+            for item in items
+            if item["instance_id"] not in restricted and item.get("output_schema")
+        }
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
@@ -1718,6 +1762,7 @@ class DashboardOps:
         config: dict[str, t.Any] | None = None,
         position: tuple[float, float] | None = None,
         name: str | None = None,
+        description: str | None = None,
     ) -> str:
         """Place a component and return the name of its node.
 
@@ -1738,6 +1783,8 @@ class DashboardOps:
             ``__``, is at most 64 characters long, and no node on the
             dashboard may have it. Defaults to a
             generated name like ``kpi_3fa2c1``.
+        description
+            An optional one-line description of what this node computes or shows.
 
         Raises
         ------
@@ -1759,7 +1806,7 @@ class DashboardOps:
             timeout=self.check_timeout,
         )
         _refuse_config(f"'{spec.title}' was not placed", problems)
-        name = self._place_node(spec, config, position, name)
+        name = self._place_node(spec, config, position, name, description=description)
         self.last_check = problems
         return self._show_in_report(name)
 
@@ -1769,6 +1816,7 @@ class DashboardOps:
         config: dict[str, t.Any] | None = None,
         position: tuple[float, float] | None = None,
         name: str | None = None,
+        description: str | None = None,
     ) -> str:
         """Like :meth:`add_node`, running the component's config check off the event loop."""
         spec, resolved = self._new_node(component, config)
@@ -1783,7 +1831,7 @@ class DashboardOps:
         self._check_still_open(dashboard_id)
         _refuse_config(f"'{spec.title}' was not placed", problems)
         self._require_edit()
-        name = self._place_node(spec, config, position, name)
+        name = self._place_node(spec, config, position, name, description=description)
         self.last_check = problems
         return self._show_in_report(name)
 
@@ -1832,10 +1880,15 @@ class DashboardOps:
         spec = specs[component_id]
         return spec, self._check_config(spec, config or {})
 
-    def _place_node(self, spec, config, position, name) -> str:
+    def _place_node(self, spec, config, position, name, description: str | None = None) -> str:
         try:
             instance_id = self.editor.add_component(
-                spec.component_id, dict(config or {}), position, instance_id=name, arrange=True
+                spec.component_id,
+                dict(config or {}),
+                position,
+                instance_id=name,
+                arrange=True,
+                description=description,
             )
         except (KeyError, ValueError) as exc:
             raise OperationError(str(exc).strip("'\"")) from exc
