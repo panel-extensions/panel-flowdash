@@ -11,6 +11,8 @@ from panel_flowdash.ui.answer_card import (
     AddTarget,
     AddToMenu,
     answer_kind,
+    answer_title,
+    asks,
     derive_title,
     find_sql,
     format_value,
@@ -94,6 +96,33 @@ def test_titles_come_from_the_question_without_its_mentions():
     assert derive_title('@"New capacity" only since 2015') == "Only since 2015"
     assert derive_title("") is None
     assert derive_title("word " * 30).endswith("…")
+
+
+def test_a_request_asks_when_it_is_a_question():
+    assert asks("Which merchants have the highest fraud rate this quarter?")
+    assert asks("how windy is it")
+    assert asks('@"Fraud rate" what about last quarter?')
+    assert not asks("Pipeline isn't connected")
+    assert not asks("Use bars instead")
+    assert not asks("")
+
+
+def test_a_follow_up_that_asks_nothing_is_titled_by_its_chart_else_its_node():
+    spec = {"spec": {"title": "Fraud rate by merchant", "mark": "bar"}}
+    question = "Pipeline isn't connected"
+    assert answer_title(spec, question, "rates_chart", follow_up=True) == "Fraud rate by merchant"
+    assert answer_title({}, question, "q4_rates_chart", follow_up=True) == "Q4 rates chart"
+    titled = {"spec": {"title": {"text": ["Fraud rate", "by merchant"]}}}
+    assert answer_title(titled, question, "x", follow_up=True) == "Fraud rate by merchant"
+    # A question, or the chat's first request, still titles its answer.
+    assert answer_title(spec, "Which merchants?", "x", follow_up=True) == "Which merchants"
+    assert answer_title(spec, "Show me the card testing bursts", "x") == (
+        "Show me the card testing bursts"
+    )
+    # A title of the node's own always wins.
+    assert answer_title({"title": "Top merchants"}, question, "x", follow_up=True) == (
+        "Top merchants"
+    )
 
 
 def test_an_answers_kind():

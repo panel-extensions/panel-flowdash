@@ -2249,6 +2249,8 @@ class FlowDash(Viewer):
         )
         self._component_instances: dict[str, Viewer] = {}
         self._component_wiring: dict[str, list[t.Callable[[], None]]] = {}
+        # What each gated tile calls to say again whether its inputs are connected.
+        self._gate_refreshes: dict[str, t.Callable[[], None]] = {}
         # The exception of each output whose latest run failed, by instance id and port.
         self._output_failures: dict[str, dict[str, Exception]] = {}
         self._transform_editors: dict[str, TransformEditor] = {}
@@ -2362,6 +2364,7 @@ class FlowDash(Viewer):
         # The tile's status watchers are part of the wiring, so a grid rebuild
         # must frame the node's next view in a new tile rather than reuse this one.
         self._inspect_tiles.pop(instance_id, None)
+        self._gate_refreshes.pop(instance_id, None)
         releases = self._component_wiring.pop(instance_id, [])
         for release in releases:
             try:
@@ -3123,8 +3126,19 @@ class FlowDash(Viewer):
             return
         self._sync_node_style(instance_id)
 
+    def _input_sources(self, instance_id: str, port: str) -> list[str]:
+        """Return the names of the nodes connected to the input *port* of *instance_id*."""
+        return [
+            self.node_name(edge["source"])
+            for edge in self._dataflow_graph.edges
+            if edge["target"] == instance_id and edge["target_port"] == port
+        ]
+
     def _sync_card_connections(self, instance_id: str):
         """Update a card's inputs: what they are connected to and whether a required one is missing."""
+        if (refresh := self._gate_refreshes.get(instance_id)) is not None:
+            # The tile's placeholder says whether its missing inputs are connected.
+            refresh()
         card = self._find_node_card(instance_id)
         if card is None or not card.inputs:
             return
@@ -9035,9 +9049,16 @@ class FlowDash(Viewer):
         self._track_subscriptions(instance_id, before)
         # The component is instantiated even while blocked, so it can subscribe
         # and publish outputs; only what the tile displays is gated.
-        view, release = gate_view(view, node_state, spec.inputs, entry.metadata.placeholder)
+        view, release = gate_view(
+            view,
+            node_state,
+            spec.inputs,
+            entry.metadata.placeholder,
+            sources=partial(self._input_sources, instance_id),
+        )
         if release is not None:
             self._component_wiring.setdefault(instance_id, []).append(release)
+            self._gate_refreshes[instance_id] = view.refresh_gate
         # Over the placeholder too: a failure upstream is what keeps an input unset.
         failures = self._dataflow_graph.get_failures(instance_id)
         if self.propagate_failures:

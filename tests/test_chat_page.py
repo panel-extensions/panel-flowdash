@@ -151,6 +151,64 @@ def test_an_undescribed_tool_falls_back_on_its_label_then_its_name():
     assert describe(_state_call("frobnicate_rows", {})).title == "Frobnicate rows"
 
 
+_STEP_ARGS = {
+    "name": "q",
+    "node": "q",
+    "source": "a.x",
+    "target": "b.y",
+    "component": "Views/kpi",
+    "command": "refresh",
+    "title": "Sales",
+    "template": "flowdash:kpis",
+    "column": "region",
+    "field": "limit",
+    "nodes": ["a", "b"],
+    "settings": {"theme": "dark"},
+}
+
+
+@pytest.mark.parametrize("status", ["failed", "denied", "stopped"])
+@pytest.mark.parametrize(
+    "tool",
+    sorted(
+        {*STEP_TEXT, *__import__("panel_flowdash.agent.chrome", fromlist=["x"]).TOOL_LABELS}
+        | {"frobnicate_rows"}
+    ),
+)
+def test_a_step_that_did_not_finish_says_what_it_could_not_do(tool, status):
+    from panel_flowdash.ui.chat_steps import step_data
+
+    call = _state_call(
+        tool, dict(_STEP_ARGS), None, "failed" if status != "stopped" else "running"
+    )
+    if status == "denied":
+        call.status = "denied"
+    label = step_data(call, live=status != "stopped")["label"]
+    first, verb, *_ = label.split()
+    assert first == "Couldn't" and not verb.endswith("ing"), label
+    assert verb == verb.lower(), label
+
+
+def test_a_host_words_what_its_step_could_not_do():
+    from panel_flowdash.ui.chat_steps import step_data
+
+    register_step_text(
+        {
+            "add_metric": lambda args, _result: StepText(
+                f"Used the metric {args['metric']}",
+                running=f"Reading the metric {args['metric']}",
+                failed=f"Couldn't read the metric {args['metric']}",
+            ),
+            "list_tables": StepText("Listed the tables", running="Listing the tables"),
+        }
+    )
+    metric = _state_call("add_metric", {"metric": "transactions"}, None, "failed")
+    assert step_data(metric)["label"] == "Couldn't read the metric transactions"
+    # Without its own wording the step says it from the tool's name, never from the gerund.
+    tables = _state_call("list_tables", {}, None, "failed")
+    assert step_data(tables)["label"] == "Couldn't list tables"
+
+
 def test_a_host_describes_its_own_tools():
     register_step_text(
         {
@@ -298,7 +356,7 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     assert group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
-    assert failed["label"] == "Tried to connect a to b"
+    assert failed["label"] == "Couldn't connect a to b"
     assert failed["error"].startswith("Refused: no port x.")
 
 
