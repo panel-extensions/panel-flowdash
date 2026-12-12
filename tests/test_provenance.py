@@ -459,3 +459,59 @@ def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_workspace(viewing)
     assert not viewing._inspector.visible
     assert sheet.open
     assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+
+def _history_span(inspector):
+    return next(r.__self__ for r in inspector._releases if getattr(r, "__name__", "") == "release")
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_revoking_edit_access_redacts_the_split_history_tab(editor, surface):
+    editor.agent_state = RunState.from_events(_run()[:2])
+    editor.param.update(surface=surface, split=True)
+    editor.show_how_made("double")
+    inspector = editor._inspector
+    assert not _sheet(editor).open
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    assert "Double it" in _texts(inspector._history_column.objects)
+    span = _history_span(inspector)
+
+    editor.read_only = True
+
+    assert editor.run_redacted("run-1")
+    assert span._released
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    history = _texts(inspector._history_column.objects)
+    assert "Double it" not in history and "The question is hidden." in history
+
+    editor.agent_state.apply(
+        ev.NoticeInjected(kind="test.note", content="Sent after revoking", run_id="run-1")
+    )
+    editor.agent_state.apply(ev.RunFinished(run_id="run-1", timestamp=4))
+    assert "Sent after revoking" not in _texts(inspector._history_column.objects)
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_toggling_provenance_rebuilds_the_split_history_tab(editor, surface):
+    editor.agent_state = RunState.from_events(_run())
+    editor.param.update(surface=surface, split=True)
+    editor.show_how_made("double")
+    inspector = editor._inspector
+    span = _history_span(inspector)
+
+    editor.provenance = False
+
+    assert span._released
+    assert "History" not in inspector._tab_labels
+    assert "Double it" not in _texts(inspector._body.objects)
+    inspector._node_tabs.active = inspector._tab_labels.index("Settings")
+    assert "Double it" not in _texts(inspector._body.objects)
+
+    editor.provenance = True
+
+    assert inspector._shown == ("node", "double")
+    assert "History" in inspector._tab_labels
+    editor.show_how_made("double")
+    assert not _sheet(editor).open
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    assert "Double it" in _texts(inspector._history_column.objects)

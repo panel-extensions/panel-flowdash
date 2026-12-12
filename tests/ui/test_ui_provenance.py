@@ -249,7 +249,7 @@ def _report_editor():
     return editor
 
 
-def test_how_was_this_made_opens_the_sheet_in_report_view(page):
+def _serve_report_app(page):
     from panel_flowdash.auth import resolve_identity
 
     source = _report_editor()
@@ -265,6 +265,11 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     in_session(page, editor, lambda: setattr(editor, "agent_state", _report_run_state()))
+    return editor
+
+
+def test_how_was_this_made_opens_the_sheet_in_report_view(page):
+    _serve_report_app(page)
 
     # Open the Report surface and click "How was this made?" under "Answered by the assistant".
     page.get_by_role("button", name="Report", exact=True).click()
@@ -312,6 +317,26 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
 
 
+def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
+    editor = _serve_report_app(page)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    # Edit leaves Explore for the workspace, whose sidecar takes over what the sheet showed.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.get_by_role("button", name="Done", exact=True).filter(visible=True)).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(paper).to_be_hidden(timeout=8000)
+    expect(page.locator(".flowdash-inspecting")).to_have_count(0)
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+
 def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     editor = _report_editor()
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -336,13 +361,6 @@ def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     in_session(page, editor, lambda: editor.show_how_made("output"))
     expect(paper).to_be_visible(timeout=8000)
     expect(paper.get_by_text("How this was made", exact=True)).to_be_visible()
-    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
-    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
-
-    # Entering edit mode on Explore keeps the sheet open, as on Report.
-    in_session(page, editor, lambda: setattr(editor, "editable", True))
-    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(paper).to_be_visible(timeout=8000)
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
     expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
 

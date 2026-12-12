@@ -3772,8 +3772,9 @@ class FlowDash(Viewer):
         It shows the request's span (question, model calls, tool calls and
         published versions) while :attr:`agent_state` holds the run's steps,
         and what the turn records otherwise, followed by the turns that
-        changed the node later. In edit mode it opens the sidecar's History tab
-        for the node; in view mode it opens the side sheet. Requests are
+        changed the node later. While the sidecar is on screen (editing the
+        workspace, or split beside Report or Explore) it opens the node's
+        History tab there; otherwise it opens the side sheet. Requests are
         redacted as :meth:`run_redacted` decides, and when the node's
         component is one the person may not use.
         """
@@ -3841,8 +3842,8 @@ class FlowDash(Viewer):
 
     @param.depends("editable", watch=True)
     def _close_sheet_on_view_mode(self):
-        # Leaving edit mode on the workspace closes any sheet opened in view mode;
-        # entering edit mode hands over from _apply_mode_state once _inspector.visible is set.
+        # Leaving edit mode on the workspace closes the sheet; entering edit mode hands
+        # over from _apply_mode_state once _inspector.visible is set.
         if not self.editable and self.surface == "workspace":
             self._close_inspection_dialog()
 
@@ -3870,8 +3871,12 @@ class FlowDash(Viewer):
             self._sidecar.user_toggle(True)
         self._select_node(instance_id)
 
-    @param.depends("read_only", watch=True)
+    @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
+        # The History tab redacts and is offered as the sheet is, so a shown node is
+        # rebuilt with the new rights, which also releases the span it followed.
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.refresh_node(keep_tab=True)
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)

@@ -1101,10 +1101,22 @@ class Inspector(Viewer):
         self._body[:] = objects
         self._sync_save()
 
-    def refresh_node(self):
-        """Rebuild a node's view if it is shown, e.g. once its spec moves to or from the code panel."""
-        if self.visible and (self._shown or ("",))[0] == "node":
-            self.refresh(force=True)
+    def refresh_node(self, keep_tab: bool = False):
+        """Rebuild a node's view if it is shown, e.g. once its spec moves to or from the code panel.
+
+        With *keep_tab* the tab on screen stays active if the rebuilt view still has it.
+        """
+        if not self.visible or (self._shown or ("",))[0] != "node":
+            return
+        tabs = self._node_tabs
+        tab = self._tab_labels[tabs.active] if keep_tab and tabs is not None else None
+        self.refresh(force=True)
+        if tab is not None and self._node_tabs is not None and tab in self._tab_labels:
+            self._opening = True
+            try:
+                self._node_tabs.active = self._tab_labels.index(tab)
+            finally:
+                self._opening = False
 
     def refresh_summary(self):
         """Rebuild the dashboard summary if it is shown, e.g. after the issues changed."""
