@@ -450,6 +450,7 @@ class TestYamlUidAndProvenance:
         assert info.value.path == expected_path
 
     def test_export_yaml_paths_omit_default_uids(self):
+        pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent.ops import DashboardOps
         from panel_flowdash.agent.tools import unsaved_changes
         from panel_flowdash.export import dashboard_yaml
