@@ -594,17 +594,18 @@ sidebar content of the page.
 
 ### The breadcrumb
 
-The top bar shows where you are as a breadcrumb starting at *Home*: *Home ›
-Sales* for a dashboard, *Home › Reports › Board deck* for a report, *Home ›
-Admin › Permissions* in the admin view or *Home › Pages › About the Data* for a
-code page. Every routed label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click
-or a middle click opens it in a new tab. An item's segment also opens a menu of
-its siblings to switch between them in one step: a dashboard lists the
-dashboards, a report the reports and a chat the chats, each most recently
-edited first, and an admin section the admin sections in the side nav's groups.
-The current row is marked; a menu of more than 8 rows opens with a search
-field. Section segments such as *Chats* or *Reports* are plain links: the rail
-already lists the destinations.
+The top bar shows where you are as a breadcrumb starting at the top-level
+destination: *Dashboards › Sales* for a dashboard, *Reports › Board deck* for a
+report, *Admin › Permissions* in the admin view or *Pages › About the Data* for
+a code page. Home itself has no trail, since the logo and the rail already go
+there. Every routed label is a link, so <kbd>⌘</kbd>/<kbd>Ctrl</kbd>-click or a
+middle click opens it in a new tab. The first segment opens a menu of the app's
+top-level destinations (matching the rail's order, without Home or Help) to
+switch between them, and an item's segment opens a menu of its siblings: a
+dashboard lists the dashboards, a report the reports and a chat the chats, each
+most recently edited first, and an admin section the admin sections in the side
+nav's groups. The current row is marked; a menu of more than 8 rows opens with
+a search field.
 
 The breadcrumb is one tab stop. <kbd>←</kbd> and <kbd>→</kbd> move between its
 segments, <kbd>Enter</kbd> follows one and <kbd>↓</kbd> or <kbd>Space</kbd>

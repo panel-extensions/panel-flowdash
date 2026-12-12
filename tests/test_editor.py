@@ -1708,23 +1708,31 @@ class TestDisplayModes:
         canvas = row.children[1]
         assert canvas.min_width and row.min_width == canvas.min_width
 
-    async def test_dialogs_stay_mounted_in_both_modes(self, editor):
+    async def test_dialogs_stay_mounted_across_modes_and_surfaces(self, editor):
         dialogs = [
             editor._clear_dialog,
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
         ]
-        for mode in ("wiring", "dashboard"):
-            editor.mode = mode
-            objects = editor._workspace_area.objects
-            start = objects.index(dialogs[0])
-            assert objects[start : start + 4] == dialogs
+        assert editor._dialogs in editor._view.objects
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            for mode in ("wiring", "dashboard"):
+                editor.mode = mode
+                objects = editor._dialogs.objects
+                start = objects.index(dialogs[0])
+                assert objects[start : start + 4] == dialogs
+                assert editor._dialogs in editor._view.objects
 
     async def test_closed_dialogs_add_nothing_to_the_canvas_minimum_width(self, editor):
         # The settings dialog is far wider than a phone, but it overlays the page.
-        assert editor._settings_dialog in editor._workspace_area.objects
+        assert editor._settings_dialog in editor._dialogs.objects
+        assert editor._dialogs in editor._view.objects
+        assert (editor._dialogs.width, editor._dialogs.height) == (0, 0)
         assert editor._workspace_area.get_root().min_width == 0
+        editor.editable = False
+        assert editor._view.get_root().min_width == 0
 
     async def test_non_editable_always_shows_the_grid(self, editor):
         editor.editable = False
@@ -2747,6 +2755,7 @@ class TestInspectOutputs:
         assert tile.view is editor._tile_objects[0]
         assert not tile.inspectable
         assert "inspect" not in [item["action"] for item in tile.menu]
+        assert editor._inspect_dialog not in editor._dialogs.objects
         assert editor._inspect_dialog not in editor._workspace_area.objects
 
     async def test_action_only_on_components_with_outputs(self, editor):
@@ -2792,12 +2801,16 @@ class TestInspectOutputs:
 
         assert editor._tile_grid.objects == [tile]
         assert tile.inspectable
-        assert editor._inspect_dialog in editor._workspace_area.objects
+        assert editor._inspect_dialog in editor._dialogs.objects
 
-    async def test_sheet_is_mounted_for_both_modes(self, editor):
-        assert editor._inspect_dialog in editor._workspace_area.objects
+    async def test_sheet_is_mounted_across_modes_and_surfaces(self, editor):
+        assert editor._dialogs in editor._view.objects
+        for surface in ("workspace", "explore", "report"):
+            editor.surface = surface
+            assert editor._inspect_dialog in editor._dialogs.objects
+        editor.surface = "workspace"
         editor.mode = "dashboard"
-        assert editor._inspect_dialog in editor._workspace_area.objects
+        assert editor._inspect_dialog in editor._dialogs.objects
 
     async def test_sheet_lists_outputs_with_current_values(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2862,7 +2875,7 @@ class TestInspectOutputs:
 
         assert "Ticker" in _texts(sheet)
         assert "Explained Totals" not in _texts(sheet)
-        assert editor._workspace_area.objects.count(sheet) == 1
+        assert editor._dialogs.objects.count(sheet) == 1
 
     async def test_hook_content_follows_the_default_rendering(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2974,13 +2987,13 @@ class TestInspectOutputs:
         instance_id = editor.add_component(EXPLAINED)
         _tile(editor)
         self._click(editor, instance_id)
-        assert "flowdash-inspecting" in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" in editor._ask_row.css_classes
 
         editor.load_model(AssetModel(asset_id="other", user_id="u", title="Other", items=[]))
 
         assert not editor._inspect_dialog.open
         assert editor._inspect_dialog.objects == []
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_switching_to_edit_mode_closes_the_sheet(self, editor):
         instance_id = editor.add_component(EXPLAINED)
@@ -2992,7 +3005,7 @@ class TestInspectOutputs:
 
         assert not editor._inspect_dialog.open
         assert editor._inspect_dialog.objects == []
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
 
     async def test_removing_the_inspected_component_closes_the_sheet(self, editor):
         inspected = editor.add_component(EXPLAINED)

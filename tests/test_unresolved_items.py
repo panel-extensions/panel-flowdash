@@ -137,13 +137,20 @@ class TestRoundTrip:
     async def test_save_as_keeps_unresolved_items(self):
         store = MemoryAssetStore()
         editor = _editor(notifications=False, store=store, user="alice")
-        store.save_asset(_model())
+        original = _model()
+        store.save_asset(original)
         revision = store.load_asset("alice", "d").revision
         editor.load("d")
         copy = editor.save_as("Copy")
 
         reloaded = store.load_asset("alice", copy.asset_id)
-        assert [i.to_dict() for i in reloaded.items] == [i.to_dict() for i in _model().items]
+        strip = lambda d: {k: v for k, v in d.items() if k not in ("uid", "copied_from")}
+        assert [strip(i.to_dict()) for i in reloaded.items] == [
+            strip(i.to_dict()) for i in original.items
+        ]
+        for copied_item, orig_item in zip(reloaded.items, original.items, strict=True):
+            assert copied_item.uid != orig_item.uid
+            assert copied_item.copied_from == {"asset": "d", "uid": orig_item.uid}
         assert len(reloaded.edges) == 4
         assert store.load_asset("alice", "d").revision == revision
 

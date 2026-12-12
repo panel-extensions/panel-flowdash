@@ -963,7 +963,9 @@ class AssetsAdmin(Viewer):
                 hidden = [
                     e.to_dict() for e in model.edges if {e.source, e.target} & set(restricted)
                 ]
-                text = export_text(export_model(model, restricted), "yaml", hidden)
+                text = export_text(
+                    export_model(model, restricted), "yaml", hidden, asset_id=model.asset_id
+                )
                 files.append((export_filename(model.title, "yaml"), text))
         if not files:
             return False

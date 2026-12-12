@@ -57,6 +57,7 @@ from panel_flowdash.asset_store import (
     BaseAssetStore,
     decode_output_schema,
     extract_frame_schema,
+    new_node_uid,
     normalize_description,
 )
 from panel_flowdash.auth import Permission
@@ -923,7 +924,7 @@ def export_model(
                 **{
                     k: v
                     for k, v in item.items()
-                    if k not in ("inputs", "description", "output_schema")
+                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
                 },
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
@@ -950,12 +951,18 @@ def export_filename(title: str, extension: str = "json") -> str:
     return f"{stem}.{extension}"
 
 
-def export_text(data: dict, extension: str = "json", restricted_edges=()) -> str:
+def export_text(
+    data: dict,
+    extension: str = "json",
+    restricted_edges=(),
+    *,
+    asset_id: str | None = None,
+) -> str:
     """Return a dashboard export as the text of a JSON or YAML file."""
     if extension == "yaml":
         from panel_flowdash.agent.yaml_format import dashboard_to_yaml
 
-        return dashboard_to_yaml(data, restricted_edges)
+        return dashboard_to_yaml(data, restricted_edges, asset_id=asset_id)
     return json.dumps(data, indent=2)
 
 
@@ -2237,6 +2244,7 @@ class FlowDash(Viewer):
         if all(entry.app is not None for entry in self._component_entries.values()):
             self.ensure_components_loaded()
 
+        self._sync_dialogs()
         self._apply_mode_state()
         # A watcher only runs on changes, so `fullscreen=True` given here is applied by hand.
         self._apply_fullscreen()
@@ -3269,6 +3277,29 @@ class FlowDash(Viewer):
                 )
         except ImportError:
             pass
+        from panel_flowdash.queryable import try_as_queryable
+
+        if (queryable := try_as_queryable(value)) is not None:
+            try:
+                head_pd = queryable.to_frame(limit=10).to_pandas()
+                cols = len(queryable.schema())
+            except Exception as exc:
+                return pmui.Alert(
+                    text_typography(
+                        failure_text(param.ReactiveError(exc)), variant="body2", margin=0
+                    ),
+                    severity="error",
+                    variant="outlined",
+                    margin=0,
+                )
+            return pn.Column(
+                markdown_pane(
+                    f"{type(value).__name__} · {cols} cols (first {len(head_pd)} rows)",
+                    margin=m(b=3),
+                ),
+                pn.pane.DataFrame(safe_frame(head_pd), sizing_mode="stretch_width"),
+                sizing_mode="stretch_width",
+            )
         if isinstance(value, (pn.viewable.Viewable, Viewer)):
             return value
         if (chart := holoviews_pane(value, height=320)) is not None:
@@ -3413,7 +3444,7 @@ class FlowDash(Viewer):
         self._how_made_shown = None
         self._release_span()
         self._inspect_dialog.param.update(objects=objects, open=True)
-        reserve_space(self._workspace_area, True)
+        reserve_space(self._ask_row, True)
 
     def _release_span(self):
         if self._span_view is not None:
@@ -3427,7 +3458,7 @@ class FlowDash(Viewer):
         self._release_span()
         if self._inspect_dialog.open or self._inspect_dialog.objects:
             self._inspect_dialog.param.update(open=False, objects=[])
-            reserve_space(self._workspace_area, False)
+            reserve_space(self._ask_row, False)
 
     def origin_turn(self, instance_id: str) -> AssetTurn | None:
         """Return a copy of the turn that created a node, or None if no turn is recorded."""
@@ -3779,8 +3810,7 @@ class FlowDash(Viewer):
             return
         self._how_made_caption = caption
         self._inspect_dialog.param.update(objects=objects, open=True)
-        if not self.editable:
-            reserve_space(self._workspace_area, True)
+        reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
     def _close_sheet_for_mode(self):
@@ -3968,6 +3998,7 @@ class FlowDash(Viewer):
 
     @param.depends(
         "editable",
+        "inspect_outputs",
         "read_only",
         "preview",
         "show_in_editor",
@@ -4518,19 +4549,30 @@ class FlowDash(Viewer):
                 except Exception as exc:
                     # A global filter must never keep a view from its data.
                     logger.error("Global filters of %r failed: %s", node_id, exc)
+            from panel_flowdash.queryable import deliver_inputs
+
+            delivered: dict[str, t.Any] = {}
+            for name, value in values.items():
+                try:
+                    delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
+                except Exception as exc:
+                    if (owner := editor()) is not None:
+                        owner._report_input_error(node_id, name, exc)
+            if not delivered:
+                return
             try:
-                instance.param.update(values)
+                instance.param.update(delivered)
                 if (owner := editor()) is not None:
-                    owner._global_filters.inputs_changed(node_id, values)
+                    owner._global_filters.inputs_changed(node_id, delivered)
                 return
             except Exception as exc:
-                if len(values) == 1:
+                if len(delivered) == 1:
                     if (owner := editor()) is not None:
-                        owner._report_input_error(node_id, first, exc)
+                        owner._report_input_error(node_id, next(iter(delivered)), exc)
                     return
             # A component rejecting a value, or a watcher of its own raising,
             # must not abort the dispatch to the node's other consumers.
-            for name, exc in _apply_each(instance, values):
+            for name, exc in _apply_each(instance, delivered):
                 if (owner := editor()) is not None:
                     owner._report_input_error(node_id, name, exc)
 
@@ -4842,6 +4884,7 @@ class FlowDash(Viewer):
             margin=0,
             height=0,
         )
+        self._dialogs = pn.Column(margin=0, width=0, height=0, sizing_mode="fixed")
         return pn.Column(
             bar,
             self._ask_row,
@@ -4849,6 +4892,7 @@ class FlowDash(Viewer):
             self._code_dock,
             self._status_bar,
             self._sheet_host,
+            self._dialogs,
             self._tile_drag,
             DragGuard(),
             self._split_view.storage,
@@ -5107,6 +5151,8 @@ class FlowDash(Viewer):
         self._sync_min_width()
         if surface != "workspace":
             self.fullscreen = False
+        if surface == "workspace" and self._inspector.visible and self._inspect_dialog.open:
+            self._close_sheet_for_mode()
         self._place_output()
         if surface == "workspace":
             self._status_bar.visible = self.editable
@@ -6081,11 +6127,26 @@ class FlowDash(Viewer):
         """Re-seat caller-supplied toolbar items in the dashboard bar."""
         self._dashboard_bar.sync()
 
+    @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
+    def _sync_dialogs(self):
+        """Host the modal dialogs and inspection sheet alongside every surface."""
+        dialogs: list[Viewable] = [
+            self._clear_dialog,
+            self._import_dialog,
+            self._settings_dialog,
+            self._transform_offer.dialog,
+        ]
+        shared_dialog = page_dialog() if self.include_page_dialog else None
+        if shared_dialog is not None:
+            dialogs.append(shared_dialog)
+        if self.inspect_outputs or self.provenance:
+            dialogs.insert(0, self._inspect_dialog)
+        if list(self._dialogs) != dialogs:
+            self._dialogs[:] = dialogs
+
     @pn.io.hold()
     @param.depends(
         "editable",
-        "include_page_dialog",
-        "inspect_outputs",
         "mode",
         "preview",
         "toolbar",
@@ -6109,30 +6170,18 @@ class FlowDash(Viewer):
         self._split_shown = split
         self._tile_grid.param.update(editable=interactive, card=interactive)
         self._sync_preview_band()
-        # Column children rather than Row children, so the dialogs take no flex space.
-        dialogs = [
-            self._clear_dialog,
-            self._import_dialog,
-            self._settings_dialog,
-            self._transform_offer.dialog,
-        ]
-        shared_dialog = page_dialog() if self.include_page_dialog else None
-        if shared_dialog is not None:
-            dialogs.append(shared_dialog)
-        if self.inspect_outputs or self.provenance:
-            dialogs.insert(0, self._inspect_dialog)
         canvas_host = "split" if split else "wiring" if showing_canvas else None
         self._canvas_host = canvas_host
         if split:
             self._split_view.show([self._flow], self._view_controls.layout(self._tile_grid))
-            self._workspace_area[:] = [self._split_view, *dialogs]
+            self._workspace_area[:] = [self._split_view]
             self._rebuild_tile_grid()
         elif showing_grid:
-            self._workspace_area[:] = [*self._view_controls.layout(self._tile_grid), *dialogs]
+            self._workspace_area[:] = self._view_controls.layout(self._tile_grid)
             self._rebuild_tile_grid()
         else:
             self._stash_tile_layout()
-            self._workspace_area[:] = [self._flow, *dialogs]
+            self._workspace_area[:] = [self._flow]
             self._rebuild_sidebar()
         if showing_canvas:
             self._fit_placed_nodes()
@@ -7830,7 +7879,7 @@ class FlowDash(Viewer):
             names = [n for n in names if self._parameters[n].expects is None]
         if not names:
             return
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         names = [n for n in names if n in (doc.get("parameters") or {})]
         for name, expects in compute_expects(doc, names, self._contract, self.context).items():
             self._parameters[name].expects = expects
@@ -7872,7 +7921,7 @@ class FlowDash(Viewer):
 
         for name in values:
             self._visible_parameter(name)
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         bound = bind_document(doc, values)
         return bound, check_contracts(bound, list(values), self._contract, self.context)
 
@@ -8531,6 +8580,8 @@ class FlowDash(Viewer):
         *,
         arrange: bool = False,
         description: str | None = None,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Place a component on the canvas and return its instance id.
 
@@ -8597,6 +8648,8 @@ class FlowDash(Viewer):
             config or {},
             position,
             description=normalize_description(description),
+            uid=uid,
+            copied_from=copied_from,
         )
         if automatic:
             self._floating_nodes.add(instance_id)
@@ -8846,6 +8899,8 @@ class FlowDash(Viewer):
         collapsed: bool = False,
         description: str = "",
         output_schema: dict[str, list[dict[str, str]]] | None = None,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Instantiate a component and add it to the graph, canvas and tile list.
 
@@ -8950,15 +9005,17 @@ class FlowDash(Viewer):
         self._card_heights[instance_id] = card.height
         self._sync_card_bridge()
 
-        self._tile_items.append(
-            {
-                "instance_id": instance_id,
-                "component_id": component_id,
-                "config": dict(config),
-                "description": normalize_description(description),
-                "output_schema": decode_output_schema(output_schema),
-            }
-        )
+        tile_item: dict[str, t.Any] = {
+            "instance_id": instance_id,
+            "component_id": component_id,
+            "config": dict(config),
+            "description": normalize_description(description),
+            "output_schema": decode_output_schema(output_schema),
+            "uid": uid or new_node_uid(),
+        }
+        if copied_from is not None:
+            tile_item["copied_from"] = copy.deepcopy(copied_from)
+        self._tile_items.append(tile_item)
         self._watch_output_schema(instance_id, spec, node_state)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
@@ -8971,6 +9028,22 @@ class FlowDash(Viewer):
             )
         self._sync_toolbar_state()
         return instance_id
+
+    def _set_item_identity(
+        self,
+        instance_id: str,
+        *,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
+    ) -> None:
+        """Update the stored uid and copy provenance of a placed tile item."""
+        for item in self._tile_items:
+            if item["instance_id"] == instance_id:
+                if uid:
+                    item["uid"] = uid
+                if copied_from is not None:
+                    item["copied_from"] = copy.deepcopy(copied_from)
+                return
 
     def _default_position(self) -> dict:
         """Pick a free spot near the top-left of the visible canvas."""
@@ -9975,6 +10048,8 @@ class FlowDash(Viewer):
                 ),
                 description=item.get("description", ""),
                 output_schema=copy.deepcopy(item.get("output_schema") or {}),
+                uid=item.get("uid") or new_node_uid(),
+                copied_from=copy.deepcopy(item.get("copied_from")),
             )
             for item in self._tile_items
         ]
@@ -10278,6 +10353,8 @@ class FlowDash(Viewer):
                             collapsed=item.collapsed,
                             description=item.description,
                             output_schema=item.output_schema,
+                            uid=item.uid,
+                            copied_from=item.copied_from,
                         )
                         self._set_inputs(item.instance_id, item.inputs)
                         self._sync_card_connections(item.instance_id)
@@ -10425,19 +10502,21 @@ class FlowDash(Viewer):
         ).to_dict()
         node["view"] = placeholder_card(placeholder)
         self._add_canvas_node(node)
-        self._tile_items.append(
-            {
-                "instance_id": item.instance_id,
-                "component_id": item.component_id,
-                "config": copy.deepcopy(item.config),
-                "inputs": copy.deepcopy(item.inputs),
-                "preview_output": item.preview_output,
-                "collapsed": item.collapsed,
-                "description": item.description,
-                "output_schema": copy.deepcopy(item.output_schema),
-                "placeholder": placeholder,
-            }
-        )
+        placeholder_item: dict[str, t.Any] = {
+            "instance_id": item.instance_id,
+            "component_id": item.component_id,
+            "config": copy.deepcopy(item.config),
+            "inputs": copy.deepcopy(item.inputs),
+            "preview_output": item.preview_output,
+            "collapsed": item.collapsed,
+            "description": item.description,
+            "output_schema": copy.deepcopy(item.output_schema),
+            "uid": item.uid,
+            "placeholder": placeholder,
+        }
+        if item.copied_from is not None:
+            placeholder_item["copied_from"] = copy.deepcopy(item.copied_from)
+        self._tile_items.append(placeholder_item)
         self._tile_objects.append(view)
         self._sync_toolbar_state()
         return item.instance_id
@@ -10658,6 +10737,17 @@ class FlowDash(Viewer):
         self._record_defaults()
         model = self.to_model(title=title)
         model.permission = Permission()
+        source_id = self.dashboard.asset_id if self.dashboard is not None else None
+        if source_id is not None and model.items:
+            from panel_flowdash.graph_ops import copy_nodes
+
+            copied = copy_nodes(
+                model,
+                [item.instance_id for item in model.items],
+                source_asset_id=source_id,
+            )
+            model.items = copied.items
+            model.edges = copied.edges
         if self.store is not None:
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
@@ -10666,6 +10756,11 @@ class FlowDash(Viewer):
         else:
             model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
             model.revision = None
+        if source_id is not None and model.items:
+            for item in model.items:
+                self._set_item_identity(
+                    item.instance_id, uid=item.uid, copied_from=item.copied_from
+                )
         self.dashboard = model
         self.dirty = False
         self._history.opened()
@@ -10837,6 +10932,8 @@ class FlowDash(Viewer):
                     collapsed=item.collapsed,
                     description=item.description,
                     output_schema=item.output_schema,
+                    uid=item.uid,
+                    copied_from=item.copied_from,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
@@ -10844,6 +10941,11 @@ class FlowDash(Viewer):
                 tile["description"] = after[iid].description
                 if after[iid].output_schema:
                     tile["output_schema"] = copy.deepcopy(after[iid].output_schema)
+                tile["uid"] = after[iid].uid
+                if after[iid].copied_from is not None:
+                    tile["copied_from"] = copy.deepcopy(after[iid].copied_from)
+                else:
+                    tile.pop("copied_from", None)
                 if iid in placeholders:
                     tile["preview_output"] = after[iid].preview_output
                 else:
@@ -11229,7 +11331,7 @@ class FlowDash(Viewer):
         from panel_flowdash.agent.yaml_format import dashboard_to_dict
 
         unplaced: set[str] = set()
-        model = self._imported_model(data, unplaced)
+        model = self._imported_model(data, unplaced, preserve_uids=keep_turns)
         before = dashboard_to_dict(self)
         automatic = self._keep_automatic_layout(model, unplaced)
         if not keep_turns:
@@ -11375,7 +11477,11 @@ class FlowDash(Viewer):
         )
 
     def _imported_model(
-        self, data: dict | str | bytes, unplaced: set[str] | None = None
+        self,
+        data: dict | str | bytes,
+        unplaced: set[str] | None = None,
+        *,
+        preserve_uids: bool = False,
     ) -> AssetModel:
         """Parse an export into a model that takes the loaded dashboard's identity.
 
@@ -11412,6 +11518,12 @@ class FlowDash(Viewer):
             )
         except (AttributeError, KeyError, TypeError) as exc:
             raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
+        if not preserve_uids:
+            canvas_uids = {item["instance_id"]: item.get("uid") for item in self._tile_items}
+            for item in model.items:
+                if canvas_uids.get(item.instance_id) != item.uid:
+                    item.uid = new_node_uid()
+                    item.copied_from = None
         if current is not None:
             model.permission = current.permission
             model.revision = current.revision
@@ -11576,7 +11688,10 @@ class FlowDash(Viewer):
         if extension == "yaml":
             from panel_flowdash.agent.yaml_format import editor_restricted_edges
 
-            return io.StringIO(export_text(data, "yaml", editor_restricted_edges(self)))
+            asset_id = self.dashboard.asset_id if self.dashboard is not None else None
+            return io.StringIO(
+                export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
+            )
         return io.StringIO(export_text(data))
 
     def _on_files_dropped(self, files: list[dict]):
@@ -11853,4 +11968,5 @@ class FlowDash(Viewer):
 
     def __panel__(self):
         """Render the editor."""
+        self._sync_dialogs()
         return self._fullscreen

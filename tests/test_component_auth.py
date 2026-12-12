@@ -175,7 +175,7 @@ class TestOnLoad:
     async def test_refused_item_and_its_edges_round_trip(self):
         original = _shared_model()
         editor = self._editor()
-        editor.load_model(_shared_model())
+        editor.load_model(original)
         model = editor.to_model()
         (secret,) = [item for item in model.items if item.instance_id == "s1"]
         assert secret.to_dict() == original.items[0].to_dict()

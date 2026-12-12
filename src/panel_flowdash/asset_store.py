@@ -253,6 +253,36 @@ def extract_frame_schema(value: Any) -> list[dict[str, str]] | None:
     return None
 
 
+#: Fixed namespace for deriving deterministic node uids when loading nodes saved
+#: without one: ``uuid5(NODE_UID_NAMESPACE, f"{asset_id}\0{instance_id}")``.
+NODE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://panel-flowdash.holoviz.org/node-uid")
+
+
+def default_node_uid(asset_id: str, instance_id: str) -> str:
+    """Return the deterministic fallback uid for *instance_id* inside *asset_id*."""
+    return str(uuid.uuid5(NODE_UID_NAMESPACE, f"{asset_id}\x00{instance_id}"))
+
+
+def new_node_uid() -> str:
+    """Return a fresh globally unique node uid (UUIDv4)."""
+    return str(uuid.uuid4())
+
+
+def _decode_copied_from(value: Any) -> dict[str, str] | None:
+    """Return a validated ``{"asset": ..., "uid": ...}`` copy-provenance dict, or None."""
+    if value is None:
+        return None
+    if (
+        isinstance(value, dict)
+        and isinstance(value.get("asset"), str)
+        and value["asset"]
+        and isinstance(value.get("uid"), str)
+        and value["uid"]
+    ):
+        return {"asset": value["asset"], "uid": value["uid"]}
+    return None
+
+
 @dataclass
 class AssetItem:
     """A component instance on the dashboard.
@@ -263,6 +293,9 @@ class AssetItem:
     inputs holds literal values of unconnected inputs, by port; a connection wins over them.
     description is an optional one-line description of what the node computes or shows.
     output_schema caches ``{port: [{"name", "type"}]}`` for dataframe-like outputs after a run.
+    uid is a globally unique, stable id per node (uuid4 for new nodes, deterministic
+    uuid5 on load for nodes persisted without one).
+    copied_from records ``{"asset": asset_id, "uid": uid}`` when copied from another node.
     """
 
     instance_id: str
@@ -276,15 +309,21 @@ class AssetItem:
     collapsed: bool = False
     description: str = ""
     output_schema: dict[str, list[dict[str, str]]] = field(default_factory=dict)
+    uid: str = field(default_factory=new_node_uid)
+    copied_from: dict[str, str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        data = {
+        data: dict[str, Any] = {
             "instance_id": self.instance_id,
             "component_id": self.component_id,
             "x": self.x,
             "y": self.y,
             "config": self.config,
         }
+        if self.uid:
+            data["uid"] = self.uid
+        if self.copied_from is not None:
+            data["copied_from"] = copy.deepcopy(self.copied_from)
         if self.origin is not None:
             data["origin"] = self.origin
         if self.inputs:
@@ -300,7 +339,7 @@ class AssetItem:
         return data
 
     @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> AssetItem:
+    def from_dict(cls, data: dict[str, Any], *, asset_id: str | None = None) -> AssetItem:
         origin = data.get("origin")
         inputs = data.get("inputs")
         if inputs is not None and (
@@ -309,8 +348,16 @@ class AssetItem:
             raise TypeError(f"inputs must be a mapping, not {type(inputs).__name__}")
         preview_output = data.get("preview_output")
         collapsed = data.get("collapsed", False)
+        instance_id = data["instance_id"]
+        raw_uid = data.get("uid")
+        if isinstance(raw_uid, str) and raw_uid:
+            uid = raw_uid
+        elif asset_id is not None:
+            uid = default_node_uid(asset_id, instance_id)
+        else:
+            uid = new_node_uid()
         return cls(
-            instance_id=data["instance_id"],
+            instance_id=instance_id,
             component_id=data["component_id"],
             x=data.get("x", 0),
             y=data.get("y", 0),
@@ -323,6 +370,8 @@ class AssetItem:
             collapsed=collapsed if isinstance(collapsed, bool) else False,
             description=normalize_description(data.get("description")),
             output_schema=decode_output_schema(data.get("output_schema")),
+            uid=uid,
+            copied_from=_decode_copied_from(data.get("copied_from")),
         )
 
 
@@ -403,6 +452,11 @@ class AssetModel:
     # was cloned from; a link back only, nothing is shared with it.
     source: str | None = None
 
+    def __post_init__(self) -> None:  # noqa: D105
+        for item in self.items:
+            if not item.uid:
+                item.uid = default_node_uid(self.asset_id, item.instance_id)
+
     @property
     def dashboard_id(self) -> str:
         """Deprecated alias of :attr:`asset_id`."""
@@ -464,7 +518,9 @@ class AssetModel:
             user_id=data["user_id"],
             title=data["title"],
             version=_migrated(data.get("version", 1)),
-            items=[AssetItem.from_dict(i) for i in data.get("items", [])],
+            items=[
+                AssetItem.from_dict(i, asset_id=data["asset_id"]) for i in data.get("items", [])
+            ],
             edges=[AssetEdge.from_dict(e) for e in data.get("edges", [])],
             tile_layout=data.get("tile_layout", []),
             breakpoints=data.get("breakpoints", []),
@@ -1020,7 +1076,11 @@ class MemoryAssetStore(BaseAssetStore):
         with self._lock:
             stored = self._dashboards.get(dashboard.asset_id)
             revision = check_revision(dashboard, None if stored is None else stored.revision)
-            self._dashboards[dashboard.asset_id] = copy.deepcopy(dashboard)
+            saved = copy.deepcopy(dashboard)
+            for item in saved.items:
+                if not item.uid:
+                    item.uid = default_node_uid(saved.asset_id, item.instance_id)
+            self._dashboards[dashboard.asset_id] = saved
             self._dashboards[dashboard.asset_id].revision = revision
             if stored is not None:
                 # Like the SQLite store, saving keeps the owner; only set_owner changes it.
@@ -1625,7 +1685,7 @@ class AssetStore(BaseAssetStore):
             user_id=row["user_id"],
             title=row["title"],
             version=_migrated(row["version"]),
-            items=[AssetItem.from_dict(i) for i in items],
+            items=[AssetItem.from_dict(i, asset_id=row["asset_id"]) for i in items],
             edges=[AssetEdge.from_dict(e) for e in edges],
             tile_layout=tile_layout,
             breakpoints=breakpoints,

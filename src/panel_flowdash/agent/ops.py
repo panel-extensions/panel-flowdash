@@ -913,7 +913,7 @@ class DashboardOps:
 
     def _stored_exported(
         self, dashboard_id: str
-    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str]]:
+    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str], str]:
         model = self._stored(dashboard_id)
         if not self._can_read_source(model):
             raise PermissionError(
@@ -921,7 +921,7 @@ class DashboardOps:
             )
         restricted = self.editor._restricted_ids(model)
         hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
-        return export_model(model, restricted=restricted), hidden, restricted
+        return export_model(model, restricted=restricted), hidden, restricted, model.asset_id
 
     def _schemas_from_items(
         self, items: list[dict[str, t.Any]], *, restricted: set[str] | None = None
@@ -954,9 +954,9 @@ class DashboardOps:
             text = dashboard_to_yaml(self.editor)
             yaml_text = f"# revision: {_revision(text)}\n{text}"
             return yaml_text, self._schemas_from_items(self._export()["items"])
-        exported, hidden, restricted = self._stored_exported(dashboard_id)
+        exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
         return (
-            dashboard_to_yaml(exported, hidden),
+            dashboard_to_yaml(exported, hidden, asset_id=asset_id),
             self._schemas_from_items(exported["items"], restricted=restricted),
         )
 
@@ -987,8 +987,8 @@ class DashboardOps:
             self._require_source()
             text = dashboard_to_yaml(self.editor)
             return f"# revision: {_revision(text)}\n{text}"
-        exported, hidden, _ = self._stored_exported(dashboard_id)
-        return dashboard_to_yaml(exported, hidden)
+        exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
+        return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
 
     def node_output_schemas(
         self, dashboard_id: str | None = None
@@ -999,7 +999,7 @@ class DashboardOps:
         if self._is_open_dashboard(dashboard_id):
             self._require_source()
             return self._schemas_from_items(self._export()["items"])
-        exported, _, restricted = self._stored_exported(dashboard_id)
+        exported, _, restricted, _ = self._stored_exported(dashboard_id)
         return self._schemas_from_items(exported["items"], restricted=restricted)
 
     def revision(self) -> str:
@@ -1900,7 +1900,17 @@ class DashboardOps:
         spec = specs[component_id]
         return spec, self._check_config(spec, config or {})
 
-    def _place_node(self, spec, config, position, name, description: str | None = None) -> str:
+    def _place_node(
+        self,
+        spec,
+        config,
+        position,
+        name,
+        description: str | None = None,
+        *,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
+    ) -> str:
         try:
             instance_id = self.editor.add_component(
                 spec.component_id,
@@ -1909,6 +1919,8 @@ class DashboardOps:
                 instance_id=name,
                 arrange=True,
                 description=description,
+                uid=uid,
+                copied_from=copied_from,
             )
         except (KeyError, ValueError) as exc:
             raise OperationError(str(exc).strip("'\"")) from exc

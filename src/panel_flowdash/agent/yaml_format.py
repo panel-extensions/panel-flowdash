@@ -22,6 +22,7 @@ from panel_flowdash.asset_store import (
     KINDS,
     MODEL_VERSION,
     AssetModel,
+    default_node_uid,
     normalize_description,
 )
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
@@ -65,6 +66,8 @@ TOP_LEVEL_KEYS = (
 NODE_KEYS = (
     "component",
     "description",
+    "uid",
+    "copied_from",
     "origin",
     "group",
     "config",
@@ -260,7 +263,11 @@ def _position(item: dict) -> list:
 
 
 def dashboard_to_dict(
-    source: t.Any, restricted_edges: t.Iterable[dict] = (), *, questions: bool = True
+    source: t.Any,
+    restricted_edges: t.Iterable[dict] = (),
+    *,
+    questions: bool = True,
+    asset_id: str | None = None,
 ) -> dict:
     """Return the YAML document for a dashboard export, as plain data.
 
@@ -280,6 +287,13 @@ def dashboard_to_dict(
     questions
         False leaves out the questions the turns record.
     """
+    if asset_id is None:
+        if isinstance(source, AssetModel):
+            asset_id = source.asset_id
+        elif hasattr(source, "dashboard") and getattr(source, "dashboard", None) is not None:
+            asset_id = source.dashboard.asset_id
+        elif isinstance(source, dict) and isinstance(source.get("asset_id"), str):
+            asset_id = source["asset_id"]
     data = _export_dict(source)
     if hasattr(source, "export_dashboard") and not restricted_edges:
         restricted_edges = editor_restricted_edges(source)
@@ -330,6 +344,19 @@ def dashboard_to_dict(
         node: dict[str, t.Any] = {"component": item["component_id"]}
         if item.get("description"):
             node["description"] = item["description"]
+        uid = item.get("uid")
+        if isinstance(uid, str) and uid:
+            if asset_id is None or uid != default_node_uid(asset_id, item["instance_id"]):
+                node["uid"] = uid
+        copied_from = item.get("copied_from")
+        if (
+            isinstance(copied_from, dict)
+            and isinstance(copied_from.get("asset"), str)
+            and copied_from["asset"]
+            and isinstance(copied_from.get("uid"), str)
+            and copied_from["uid"]
+        ):
+            node["copied_from"] = {"asset": copied_from["asset"], "uid": copied_from["uid"]}
         if item.get("origin") in turn_ids:
             node["origin"] = item["origin"]
         if item["instance_id"] in membership:
@@ -429,7 +456,11 @@ _Dumper.add_representer(str, _represent_str)
 
 
 def dashboard_to_yaml(
-    source: t.Any, restricted_edges: t.Iterable[dict] = (), *, questions: bool = True
+    source: t.Any,
+    restricted_edges: t.Iterable[dict] = (),
+    *,
+    questions: bool = True,
+    asset_id: str | None = None,
 ) -> str:
     """Write a dashboard export as YAML text.
 
@@ -445,9 +476,13 @@ def dashboard_to_yaml(
         The stored edges touching restricted items, see :func:`dashboard_to_dict`.
     questions
         False leaves out the questions the turns record.
+    asset_id
+        When known (or inferred from an :class:`AssetModel` or editor), a
+        node's ``uid`` is omitted if it equals the deterministic default for
+        ``(asset_id, instance_id)``.
     """
     return yaml.dump(
-        dashboard_to_dict(source, restricted_edges, questions=questions),
+        dashboard_to_dict(source, restricted_edges, questions=questions, asset_id=asset_id),
         Dumper=_Dumper,
         sort_keys=False,
         allow_unicode=True,
@@ -881,6 +916,16 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             else list(base.get("items") or [])
         )
     known = {name: iid for iid, name in node_names(base_items).items()}
+    base_uids = {
+        item["instance_id"]: item["uid"]
+        for item in base_items
+        if isinstance(item.get("uid"), str) and item["uid"]
+    }
+    base_copied_from = {
+        item["instance_id"]: copy.deepcopy(item["copied_from"])
+        for item in base_items
+        if isinstance(item.get("copied_from"), dict)
+    }
 
     nodes = _mapping(doc.get("nodes"), "nodes")
     ids: dict[str, str] = {}
@@ -972,6 +1017,27 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             "y": y,
             "config": copy.deepcopy(config),
         }
+        uid = node.get("uid")
+        if uid is not None:
+            if not isinstance(uid, str) or not uid:
+                _fail(f"{path}.uid", f"must be a non-empty string, got {uid!r}.")
+            item["uid"] = uid
+        elif ids[name] in base_uids:
+            item["uid"] = base_uids[ids[name]]
+        copied_from = node.get("copied_from")
+        if copied_from is not None:
+            cf = _mapping(copied_from, f"{path}.copied_from")
+            _unknown_keys(cf, ("asset", "uid"), f"{path}.copied_from")
+            for key in ("asset", "uid"):
+                val = cf.get(key)
+                if not isinstance(val, str) or not val:
+                    _fail(
+                        f"{path}.copied_from.{key}",
+                        f"must be a non-empty string, got {val!r}.",
+                    )
+            item["copied_from"] = {"asset": cf["asset"], "uid": cf["uid"]}
+        elif ids[name] in base_copied_from:
+            item["copied_from"] = copy.deepcopy(base_copied_from[ids[name]])
         if inputs:
             item["inputs"] = copy.deepcopy(inputs)
         preview_output = node.get("preview_output")

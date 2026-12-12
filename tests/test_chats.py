@@ -442,9 +442,13 @@ class TestChatPage:
         app._load_dashboard_sync(chat.asset_id)
         app._shell.sync(f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")
         assert app._editor.is_chat and not app._editor._dashboard_bar.visible
-        # Chats, then the title, whose menu lists the chats, and none of a dashboard's actions.
+        # Chats (with the top-level menu), then the title, whose menu lists the chats, and none of a dashboard's actions.
         chats, current = app._shell.breadcrumb.segments
-        assert (chats["label"], chats["path"], chats["menu"]) == ("Chats", "/chats", None)
+        assert (chats["label"], chats["path"]) == ("Chats", "/chats")
+        assert app._shell.breadcrumb.items[0]["label"] == "Chats"
+        assert {"Dashboards", "Reports", "Components"} <= {
+            i["label"] for i in chats["menu"]["items"]
+        }
         assert current["label"] == "Turbine growth"
         assert [(i["label"], i["path"]) for i in current["menu"]["items"]] == [
             ("Turbine growth", f"{ASSET_ROUTE_PREFIX}{chat.asset_id}")

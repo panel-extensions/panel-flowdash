@@ -1604,7 +1604,9 @@ class EditHistory:
             return {**record, "value": "", "metadata": {}}
         restricted = editor._restricted_ids(model)
         hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
-        text = dashboard_to_yaml(export_model(model, restricted=restricted), hidden)
+        text = dashboard_to_yaml(
+            export_model(model, restricted=restricted), hidden, asset_id=model.asset_id
+        )
         revision = revision_of(text)
         # A node a batch removed again is not in the version, so it is hidden like a restricted one.
         known = {item.instance_id for item in model.items} - restricted

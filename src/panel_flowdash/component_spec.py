@@ -51,6 +51,21 @@ class InputPort:
         """Return why *value* would be rejected by this input, or None."""
         if self.parameter is None or value is None or is_failure(value) or is_skipped(value):
             return None
+        from panel_flowdash.queryable import (
+            accepts_queryable_delivery,
+            as_queryable,
+            is_queryable,
+        )
+
+        if is_queryable(value) and accepts_queryable_delivery(self.parameter, self.type):
+            if isinstance(self.parameter, param.DataFrame) and self.parameter.columns is not None:
+                cols = set(as_queryable(value).schema())
+                required = self.parameter.columns
+                if isinstance(required, (set, list, tuple)):
+                    missing = [c for c in required if c not in cols]
+                    if missing:
+                        return f"missing required columns: {', '.join(map(str, missing))}."
+            return None
         try:
             self.parameter._validate(value)
         except Exception as exc:

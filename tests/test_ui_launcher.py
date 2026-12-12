@@ -199,7 +199,10 @@ class TestCopyDashboard:
     def test_copies_contents_under_new_identity(self):
         store = MemoryAssetStore()
         source = store.create_asset("alice", "Sales")
-        source.items = [AssetItem(instance_id="n1", component_id="A/source")]
+        source.items = [
+            AssetItem(instance_id="n1", component_id="A/source"),
+            AssetItem(instance_id="n2", component_id="A/view"),
+        ]
         source.edges = [AssetEdge("n1", "out", "n2", "in")]
         source.tile_layout = [{"instance_id": "n1", "width": 50, "height": 300}]
         source.settings = {"refresh_period": 5}
@@ -212,7 +215,12 @@ class TestCopyDashboard:
         assert copy.asset_id != source.asset_id
         assert (stored.user_id, stored.title) == ("bob", "X")
         assert stored.permission == Permission()
-        assert stored.items == source.items
+        assert [(i.instance_id, i.component_id, i.config) for i in stored.items] == [
+            (i.instance_id, i.component_id, i.config) for i in source.items
+        ]
+        for copied_item, orig_item in zip(stored.items, source.items, strict=True):
+            assert copied_item.uid != orig_item.uid
+            assert copied_item.copied_from == {"asset": source.asset_id, "uid": orig_item.uid}
         assert stored.edges == source.edges
         assert stored.tile_layout == source.tile_layout
         assert stored.settings == source.settings
@@ -773,7 +781,11 @@ class TestDuplicate:
         launcher = app._build_launcher()
         _pick(launcher, source.asset_id, "Duplicate")
         (copy,) = [m for m in app.store.list_assets(app._user_id) if m.title == "Sales copy"]
-        assert copy.items == source.items
+        assert [(i.instance_id, i.component_id, i.config) for i in copy.items] == [
+            (i.instance_id, i.component_id, i.config) for i in source.items
+        ]
+        assert copy.items[0].uid != source.items[0].uid
+        assert copy.items[0].copied_from == {"asset": source.asset_id, "uid": source.items[0].uid}
         assert sorted(_card_titles(launcher)) == ["Sales", "Sales copy"]
 
     async def test_duplicate_twice_numbers_the_copy(self, app):

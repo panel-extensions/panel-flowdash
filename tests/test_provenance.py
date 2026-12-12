@@ -244,3 +244,46 @@ def test_later_changes_say_at_least_when_a_summary_was_cut_short(viewing):
     viewing.show_how_made("double")
     later = _sheet(viewing).objects[-1]
     assert "Changed later by at least 1 request" in later.objects[0].object
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_how_it_was_made_opens_the_hosted_sheet_on_report_and_explore(viewing, surface):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.surface = surface
+    assert _sheet(viewing) in viewing._dialogs.objects
+    assert viewing._dialogs in viewing._view.objects
+
+    viewing.show_how_made("double")
+
+    sheet = _sheet(viewing)
+    assert sheet.open
+    assert "Double it" in sheet.objects[1].objects[0].object
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+
+def test_a_sheet_opened_in_report_edit_mode_hands_over_when_returning_to_workspace(editor):
+    editor.agent_state = RunState.from_events(_run())
+    editor.surface = "report"
+    editor.show_how_made("double")
+
+    assert _sheet(editor).open
+    assert "flowdash-inspecting" in editor._ask_row.css_classes
+
+    editor.surface = "workspace"
+
+    assert not _sheet(editor).open
+    assert "flowdash-inspecting" not in editor._ask_row.css_classes
+    inspector = editor._inspector
+    assert inspector._shown == ("node", "double")
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+
+
+def test_toggling_provenance_at_runtime_mounts_the_sheet():
+    editor = _editor(MemoryAssetStore(), finance=True)
+    editor.param.update(inspect_outputs=False, provenance=False)
+    assert _sheet(editor) not in editor._dialogs.objects
+
+    editor.provenance = True
+
+    assert _sheet(editor) in editor._dialogs.objects
+    editor.dispose()

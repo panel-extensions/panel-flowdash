@@ -539,3 +539,15 @@ def test_the_feed_hands_itself_to_the_chat_notice_hooks(editor, monkeypatch):
         ]
     )
     assert ("c1", "run-7", feed) in seen
+
+
+def test_trace_dialog_stays_mounted_outside_chat(editor):
+    runner = _Runner()
+    feed = _feed(editor, runner)
+    assert not feed._in_chat()
+    assert feed._trace in feed._layout.objects
+
+    feed.docked = True
+    feed.sync()
+    assert feed._trace in feed._layout.objects
+    assert feed._layout.min_width == 0

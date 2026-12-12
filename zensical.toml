@@ -126,6 +126,7 @@ nav = [
       {"permissions" = "reference/api/permissions.md"},
       {"placeholders" = "reference/api/placeholders.md"},
       {"project" = "reference/api/project.md"},
+      {"queryable" = "reference/api/queryable.md"},
       {"node_actions" = "reference/api/node_actions.md"},
       {"report" = "reference/api/report.md"},
       {"secret_store" = "reference/api/secret_store.md"},
