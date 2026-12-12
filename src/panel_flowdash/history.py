@@ -22,6 +22,7 @@ through the same checks as :meth:`~panel_flowdash.editor.FlowDash.undo`.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import logging
 import re
@@ -50,6 +51,7 @@ from panel_flowdash.turns import _agent_source, summarize
 if t.TYPE_CHECKING:
     from panel_agents import Artifact, ArtifactVersion
 
+    from panel_flowdash.asset_store import AssetItem, AssetModel
     from panel_flowdash.editor import FlowDash
     from panel_flowdash.turns import AssetTurn
 
@@ -134,6 +136,8 @@ class _Pending:
     labels: list[str]
     # The labelled edits, which the label counts; unlabelled ones such as arranging the layout are left out.
     counted: list[dict[str, t.Any]] = field(default_factory=list)
+    model: AssetModel | None = None
+    before_model: AssetModel | None = None
 
     def extend(
         self,
@@ -143,8 +147,11 @@ class _Pending:
         args: dict[str, t.Any],
         label: str | None,
         now: float,
+        model: AssetModel | None = None,
     ):
         self.value, self.revision, self.last = value, revision, now
+        if model is not None:
+            self.model = model
         metadata = self.metadata
         metadata["revision"] = revision
         metadata["edits"] = metadata.get("edits", 1) + 1
@@ -180,6 +187,111 @@ class _Request:
     counted: list[dict[str, t.Any]] = field(default_factory=list)
     # Edited inside :meth:`EditHistory.batched` since ``value`` was taken.
     stale: bool = False
+    model: AssetModel | None = None
+    before_model: AssetModel | None = None
+
+
+def _incoming_edges(
+    model: AssetModel,
+) -> dict[str, list[tuple[str, str, str, list[dict[str, t.Any]]]]]:
+    by_target: dict[str, list[tuple[str, str, str, list[dict[str, t.Any]]]]] = {}
+    for edge in model.all_edges():
+        by_target.setdefault(edge.target, []).append(
+            (edge.source, edge.source_port, edge.target_port, edge.transform)
+        )
+    for edges in by_target.values():
+        edges.sort(key=lambda e: (e[0], e[1], e[2]))
+    return by_target
+
+
+def _node_definition(item: AssetItem) -> tuple[t.Any, ...]:
+    return (
+        item.component_id,
+        item.config,
+        item.inputs,
+        item.description,
+        item.preview_output,
+    )
+
+
+def diff_models(before: AssetModel | None, after: AssetModel | None) -> dict[str, t.Any]:
+    """Summarize which nodes and dashboard sections changed between *before* and *after*.
+
+    Returns a JSON-serializable metadata dict with ``changed_nodes``
+    (``{"added", "removed", "changed"}`` of ``instance_id`` lists) and
+    ``layout_changed``, ``report_changed``, ``settings_changed`` booleans.
+    """
+    if before is None or after is None:
+        return {
+            "changed_nodes": {"added": [], "removed": [], "changed": []},
+            "layout_changed": False,
+            "report_changed": False,
+            "settings_changed": False,
+        }
+    old_items = {item.instance_id: item for item in before.nodes()}
+    new_items = {item.instance_id: item for item in after.nodes()}
+    old_edges = _incoming_edges(before)
+    new_edges = _incoming_edges(after)
+
+    added = sorted(iid for iid in new_items if iid not in old_items)
+    removed = sorted(iid for iid in old_items if iid not in new_items)
+    changed = sorted(
+        iid
+        for iid in new_items
+        if iid in old_items
+        and (
+            _node_definition(old_items[iid]) != _node_definition(new_items[iid])
+            or old_edges.get(iid, []) != new_edges.get(iid, [])
+        )
+    )
+    positions_changed = any(
+        (old_items[iid].x, old_items[iid].y) != (new_items[iid].x, new_items[iid].y)
+        for iid in new_items
+        if iid in old_items
+    )
+    layout_changed = (
+        positions_changed
+        or before.tile_layout != after.tile_layout
+        or before.breakpoints != after.breakpoints
+        or before.responsive_layouts != after.responsive_layouts
+        or before.reference_width != after.reference_width
+        or before.groups != after.groups
+    )
+    report_changed = before.report != after.report
+    settings_changed = (
+        before.settings != after.settings
+        or before.title != after.title
+        or before.filters != after.filters
+        or before.parameters != after.parameters
+    )
+    return {
+        "changed_nodes": {
+            "added": added,
+            "removed": removed,
+            "changed": changed,
+        },
+        "layout_changed": layout_changed,
+        "report_changed": report_changed,
+        "settings_changed": settings_changed,
+    }
+
+
+def _model_from_yaml(text: str, base: AssetModel | None = None) -> AssetModel | None:
+    from panel_flowdash.agent.yaml_format import dashboard_from_dict, parse_yaml
+    from panel_flowdash.asset_store import AssetModel
+
+    try:
+        data = dashboard_from_dict(parse_yaml(text), base=base)
+        return AssetModel.from_dict(
+            {
+                **data,
+                "asset_id": base.asset_id if base is not None else "",
+                "user_id": base.user_id if base is not None else "",
+                "title": data.get("title") or "",
+            }
+        )
+    except Exception:
+        return None
 
 
 def format_version(records: t.Iterable[dict[str, t.Any]]) -> int:
@@ -394,6 +506,7 @@ class EditHistory:
         self._clock = clock
         self._dashboard_id: str | None = None
         self._baseline: tuple[str, str] | None = None
+        self._models: dict[str, AssetModel] = {}
         self._head: str | None = None
         self._saved: str | None = None
         self._opened_revision: int | None = None
@@ -545,6 +658,89 @@ class EditHistory:
         revision = revision_of(text)
         return f"# revision: {revision}\n{text}", revision
 
+    def _capture(self) -> tuple[str, str, AssetModel]:
+        value, revision = self.snapshot()
+        return value, revision, copy.deepcopy(self.editor.to_model())
+
+    def _model_cache_limit(self) -> int:
+        return max(self.editor.history_limit or 64, 64)
+
+    def _pinned_revisions(self) -> set[str]:
+        pinned: set[str] = set()
+        for rev in (self._head, self._saved):
+            if rev is not None:
+                pinned.add(rev)
+        if self._baseline is not None:
+            pinned.add(self._baseline[1])
+        if self._pending is not None:
+            if self._pending.base is not None:
+                pinned.add(self._pending.base)
+            pinned.add(self._pending.revision)
+        for request in self._requests.values():
+            if request.revision is not None:
+                pinned.add(request.revision)
+        return pinned
+
+    def _cache_model(self, revision: str, model: AssetModel) -> None:
+        self._models.pop(revision, None)
+        self._models[revision] = model
+        limit = self._model_cache_limit()
+        if len(self._models) <= limit:
+            return
+        pinned = self._pinned_revisions()
+        for key in list(self._models):
+            if len(self._models) <= limit:
+                break
+            if key not in pinned:
+                del self._models[key]
+
+    def _prune_models(self) -> None:
+        if not self._models:
+            return
+        keep = self._pinned_revisions()
+        if (artifact := self.artifact) is not None:
+            for version in artifact.versions:
+                if not getattr(version, "dropped", False):
+                    if (rev := _value_revision(version.value)) is not None:
+                        keep.add(rev)
+        for key in list(self._models):
+            if key not in keep:
+                del self._models[key]
+        limit = self._model_cache_limit()
+        if len(self._models) > limit:
+            pinned = self._pinned_revisions()
+            for key in list(self._models):
+                if len(self._models) <= limit:
+                    break
+                if key not in pinned:
+                    del self._models[key]
+
+    def _before_model(
+        self,
+        base: str | None,
+        after: AssetModel | None,
+        *,
+        fallback: AssetModel | None = None,
+        prev_yaml: str | None = None,
+    ) -> AssetModel | None:
+        if base is None:
+            return None
+        if base in self._models:
+            model = self._models.pop(base)
+            self._models[base] = model
+            return model
+        if fallback is not None:
+            return fallback
+        if prev_yaml is None and (artifact := self.artifact) is not None:
+            for version in reversed(artifact.versions):
+                if (
+                    not getattr(version, "dropped", False)
+                    and _value_revision(version.value) == base
+                ):
+                    prev_yaml = version.value
+                    break
+        return _model_from_yaml(prev_yaml, base=after) if isinstance(prev_yaml, str) else None
+
     def _user(self) -> str | None:
         return self.editor.user or pn.state.user
 
@@ -564,11 +760,14 @@ class EditHistory:
         current = self.editor.dashboard
         self._dashboard_id = current.asset_id if current is not None else None
         self._baseline = None
+        self._models = {}
         self._head = self._saved = None
         self._opened_revision = current.revision if current is not None else None
         if self.active:
-            self._baseline = self.snapshot()
-            self._head = self._saved = self._baseline[1]
+            value, revision, model = self._capture()
+            self._baseline = (value, revision)
+            self._head = self._saved = revision
+            self._cache_model(revision, model)
         if self.shown:
             self.load()
 
@@ -602,6 +801,8 @@ class EditHistory:
             # Saving can rename the dashboard, which its YAML holds.
             value, revision = self.snapshot()
             if revision != self._head:
+                model = copy.deepcopy(self.editor.to_model())
+                before_model = self._before_model(self._head, model)
                 self._publish(
                     value,
                     {
@@ -612,6 +813,7 @@ class EditHistory:
                         "base": self._head,
                         "revision": revision,
                         "version_id": uuid.uuid4().hex,
+                        **diff_models(before_model, model),
                     },
                     title=current.title if current is not None else None,
                     actor="user",
@@ -620,6 +822,8 @@ class EditHistory:
                     tool_call_id=None,
                 )
                 self._head = revision
+                self._cache_model(revision, model)
+                self._prune_models()
         self._saved = self._head
         self._mark_saved()
 
@@ -696,10 +900,10 @@ class EditHistory:
             return
         self._close_requests()
         value, revision = self.snapshot()
-        actor = "user" if agent is None else "agent"
-        run_id = current_run_id() if agent is None else agent.run
-        tool_call_id = None if agent is None else current_tool_call_id()
-        user = self._user() if agent is None else None
+        actor = "user"
+        run_id = current_run_id()
+        tool_call_id = None
+        user = self._user()
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()
@@ -710,15 +914,23 @@ class EditHistory:
             and pending.key == key
             and (self._grouping or now - pending.last <= window)
         ):
-            pending.extend(value, revision, op, args, label, now)
+            model = (
+                pending.model
+                if revision == pending.revision and pending.model is not None
+                else copy.deepcopy(self.editor.to_model())
+            )
+            pending.extend(value, revision, op, args, label, now, model=model)
             self._head = revision
+            self._cache_model(revision, model)
             if not self._grouping:
                 self._schedule()
             return
         self.flush()
         if revision == self._head:
             return
+        model = copy.deepcopy(self.editor.to_model())
         self._ensure_base()
+        before_model = self._before_model(self._head, model)
         current = self.editor.dashboard
         self._pending = _Pending(
             key=key,
@@ -744,8 +956,11 @@ class EditHistory:
             last=now,
             labels=[label] if label else [],
             counted=[{"op": op, "args": dict(args)}] if label else [],
+            model=model,
+            before_model=before_model,
         )
         self._head = revision
+        self._cache_model(revision, model)
         if self._grouping:
             return
         if window > 0:
@@ -774,6 +989,7 @@ class EditHistory:
             self._ensure_base()
             artifact = self.artifact
             applied = artifact.applied_version if artifact is not None else None
+            base_rev = _value_revision(applied.value) if applied is not None else self._head
             current = self.editor.dashboard
             request = self._requests[key] = _Request(
                 artifact_id=self.artifact_id,
@@ -785,6 +1001,7 @@ class EditHistory:
                 ops=[],
                 tool_call_ids=[],
                 labels=[],
+                before_model=self._models.get(base_rev) if base_rev is not None else None,
             )
         request.ops.append({"op": op, "args": dict(args)})
         if label:
@@ -800,9 +1017,16 @@ class EditHistory:
             self._snapshot_request(request)
 
     def _snapshot_request(self, request: _Request):
-        request.value, request.revision = self.snapshot()
+        value, revision = self.snapshot()
+        model = (
+            request.model
+            if revision == request.revision and request.model is not None
+            else copy.deepcopy(self.editor.to_model())
+        )
+        request.value, request.revision, request.model = value, revision, model
         request.stale = False
-        self._head = request.revision
+        self._head = revision
+        self._cache_model(revision, model)
 
     @contextmanager
     def grouped(self, *, atomic: bool = False):
@@ -853,7 +1077,15 @@ class EditHistory:
             self._head = revision
             self.editor.dirty = dirty
         elif pending is not None:
-            pending.extend(value, revision, "edit", {}, None, self._clock())
+            pending.extend(
+                value,
+                revision,
+                "edit",
+                {},
+                None,
+                self._clock(),
+                model=copy.deepcopy(self.editor.to_model()),
+            )
             self._head = revision
         else:
             # Part of the block was published already; going back is an edit of its own.
@@ -954,6 +1186,7 @@ class EditHistory:
         base = _value_revision(applied.value) if applied is not None else None
         if value is None or revision == base:
             return
+        before_model = self._before_model(base, request.model, fallback=request.before_model)
         self._publish(
             value,
             {
@@ -968,6 +1201,7 @@ class EditHistory:
                 "base": base,
                 "revision": revision,
                 "version_id": uuid.uuid4().hex,
+                **diff_models(before_model, request.model),
             },
             title=request.title,
             actor="agent",
@@ -975,12 +1209,21 @@ class EditHistory:
             run_id=request.run_id,
             tool_call_id=None,
         )
+        request.before_model = request.model
+        self._prune_models()
 
     def flush(self):
         """Publish the edit in progress, if any, as a version."""
         pending, self._pending = self._pending, None
-        if pending is None or pending.revision == pending.base:
+        if pending is None:
             return
+        if pending.revision == pending.base:
+            self._prune_models()
+            return
+        before_model = self._before_model(
+            pending.base, pending.model, fallback=pending.before_model
+        )
+        pending.metadata.update(diff_models(before_model, pending.model))
         self._publish(
             pending.value,
             pending.metadata,
@@ -991,6 +1234,7 @@ class EditHistory:
             tool_call_id=pending.tool_call_id,
         )
         self._bound()
+        self._prune_models()
 
     def _bound(self):
         """Keep the values of at most about ``history_limit`` versions of the open dashboard in memory.
@@ -1006,6 +1250,7 @@ class EditHistory:
             self.state.drop_artifact_versions(
                 self.artifact_id, before=len(artifact.versions) - limit + 1
             )
+            self._prune_models()
 
     def _publish(self, value: str, metadata: dict[str, t.Any], *, title: str | None, **fields):
         # The event is built here rather than with `publish_artifact`, which
@@ -1034,6 +1279,12 @@ class EditHistory:
         base = _value_revision(applied.value) if applied is not None else None
         if base == revision:
             return
+        baseline_model = self._models.get(revision)
+        before_model = (
+            self._before_model(base, baseline_model, prev_yaml=applied.value)
+            if base is not None and applied is not None
+            else None
+        )
         current = self.editor.dashboard
         self._publish(
             value,
@@ -1045,6 +1296,7 @@ class EditHistory:
                 "base": base,
                 "revision": revision,
                 "version_id": uuid.uuid4().hex,
+                **diff_models(before_model, baseline_model),
             },
             title=current.title if current is not None else None,
             actor="user",
@@ -1182,7 +1434,10 @@ class EditHistory:
             self.editor._restore_version(version.value)
         finally:
             self._applying = False
-        self._head = self.snapshot()[1]
+        _, self._head, model = self._capture()
+        self._cache_model(self._head, model)
+        if (applied_rev := _value_revision(version.value)) is not None:
+            self._cache_model(applied_rev, model)
         if self._head == self._saved:
             self.editor.dirty = False
         else:
@@ -1256,6 +1511,9 @@ class EditHistory:
             and r.get("revision") == self._opened_revision
             for r in records
         ):
+            if self._head is not None and self._head in self._models:
+                if (applied_rev := _value_revision(applied.value)) is not None:
+                    self._cache_model(applied_rev, self._models[self._head])
             self._baseline = None
 
     def _retain(self, asset_id: str) -> list[dict]:
@@ -1538,5 +1796,6 @@ __all__ = [
     "MAX_EVENTS",
     "EditHistory",
     "artifact_id_for",
+    "diff_models",
     "revision_of",
 ]

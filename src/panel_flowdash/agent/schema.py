@@ -287,6 +287,7 @@ def dashboard_schema(
             "required": ["component"],
             "properties": {
                 "component": {"enum": [component_id, *sorted(former[component_id])]},
+                "description": {"type": "string"},
                 "uid": {"type": "string", "minLength": 1},
                 "copied_from": copied_from_schema,
                 "origin": {"$ref": "#/$defs/turn_id"},
