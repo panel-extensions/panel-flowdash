@@ -43,7 +43,7 @@ def test_the_old_key_is_read_once_and_copied(page):
         f"localStorage.setItem({STORAGE_KEY!r}, JSON.stringify({{split: true, sizes: [70, 30]}}))"
     )
     page.reload()
-    wait_until(lambda: len(editors) == 2 and editors[1].mode == "split", page, timeout=8000)
+    wait_until(lambda: len(editors) == 2 and editors[1]._is_split, page, timeout=8000)
     expect(page.locator(".gutter")).to_be_visible()
     assert editors[1]._split_view.split.sizes == (70.0, 30.0)
     stored = _stored(page, NEW_KEY)

@@ -281,8 +281,10 @@ def test_tiles_keep_their_sizes_when_a_component_is_removed_in_the_split(page):
     # Desktop shows the tiles at their own sizes.
     editor._split_view.preferences.sizes = (20.0, 80.0)
     editor._split_view.restore()
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     wait_until(lambda: tile_sizes_match(page, editor), page, timeout=8000)
     # The KPI leads the grid, so removing it shifts every tile after it.
     page.locator(".react-flow__node").filter(has_text="KPI").first.click()

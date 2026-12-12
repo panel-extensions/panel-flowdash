@@ -149,7 +149,7 @@ class SidecarFold(param.Parameterized):
         room = self.room()
         if room is None:
             return True
-        minimum = SPLIT_MIN_WIDTH if self.editor.mode == "split" else CONTENT_MIN_WIDTH
+        minimum = SPLIT_MIN_WIDTH if self.editor._is_split else CONTENT_MIN_WIDTH
         return room >= minimum
 
     def _phone(self) -> bool:

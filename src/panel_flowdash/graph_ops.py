@@ -135,9 +135,10 @@ def _hash_nodes(
     resolve_component: Callable[[str], str] | None = None,
 ) -> dict[str, str]:
     """Return ``{instance_id: node_hash}`` for *instance_ids* in *model*."""
-    by_id = {item.instance_id: item for item in model.items}
-    incoming: dict[str, list[AssetEdge]] = {item.instance_id: [] for item in model.items}
-    for edge in model.edges:
+    nodes = model.nodes()
+    by_id = {item.instance_id: item for item in nodes}
+    incoming: dict[str, list[AssetEdge]] = {item.instance_id: [] for item in nodes}
+    for edge in model.all_edges():
         if edge.target in incoming:
             incoming[edge.target].append(edge)
     memo: dict[str, str] = {}
@@ -184,7 +185,7 @@ def _model_hashes(
     """Return ``{instance_id: node_hash}`` for every item in *model*."""
     return _hash_nodes(
         model,
-        (item.instance_id for item in model.items),
+        (item.instance_id for item in model.nodes()),
         resolve_component=resolve_component,
     )
 
@@ -208,7 +209,7 @@ def node_hash(
     KeyError
         If no item in *model* has ``item.uid == uid``.
     """
-    target_item = next((item for item in model.items if item.uid == uid), None)
+    target_item = model.node_by_uid(uid)
     if target_item is None:
         raise KeyError(f"Unknown node uid: {uid!r}")
     return _hash_nodes(
@@ -282,7 +283,7 @@ def copy_nodes(
         Instance ids of the nodes in *source* to copy.
     target
         Optional destination asset model. When given, copied items and edges
-        are appended to ``target.items`` and ``target.edges``, existing target
+        are added to *target* via ``add_node`` and ``add_edge``, existing target
         ids are avoided on collision, and *deduplicate* matches against
         existing target nodes.
     deduplicate
@@ -313,10 +314,10 @@ def copy_nodes(
         *source* (stopping at *reuse*).
     """
     # Snapshot source upfront so `source is target` works safely.
-    source_list = list(source.items)
+    source_list = source.nodes()
     source_items = {item.instance_id: item for item in source_list}
     index_of = {item.instance_id: idx for idx, item in enumerate(source_list)}
-    source_edges = list(source.edges)
+    source_edges = source.all_edges()
     reuse_map = {k: v for k, v in (reuse or {}).items() if k in source_items}
 
     # Build reverse adjacency for upstream closure.
@@ -359,16 +360,17 @@ def copy_nodes(
     taken: set[str] = set(taken_names or ())
 
     if target is not None:
-        target_items_by_id = {item.instance_id: item for item in target.items}
+        target_nodes = target.nodes()
+        target_items_by_id = {item.instance_id: item for item in target_nodes}
         taken.update(target_items_by_id)
         if deduplicate:
             target_hashes = _model_hashes(target, resolve_component=resolve_component)
-            for item in target.items:
+            for item in target_nodes:
                 if item.instance_id in excluded:
                     continue
                 digest = target_hashes[item.instance_id]
                 target_by_hash.setdefault(digest, []).append(item.instance_id)
-            for edge in target.edges:
+            for edge in target.all_edges():
                 if edge.target in target_items_by_id:
                     target_incoming_keys.setdefault(edge.target, set()).add(
                         (
@@ -476,8 +478,10 @@ def copy_nodes(
     ]
 
     if target is not None:
-        target.items.extend(new_items)
-        target.edges.extend(new_edges)
+        for item in new_items:
+            target.add_node(item)
+        for edge in new_edges:
+            target.add_edge(edge)
 
     return CopyResult(
         items=new_items,

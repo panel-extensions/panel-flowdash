@@ -332,7 +332,7 @@ class TestRoundTrip:
 
         app = _app(tmp_path)
         assert app._editor.history_limit == 100
-        assert app._editor.mode == "split"
+        assert (app._editor.mode, app._editor.split) == ("dashboard", True)
         theme_config = app._page.theme_config
         assert theme_config["palette"]["primary"] == {"main": "#006D77"}
         assert theme_config["shape"] == {"borderRadius": 8}

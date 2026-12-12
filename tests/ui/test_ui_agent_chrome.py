@@ -141,15 +141,17 @@ def test_in_a_wide_window_the_drawer_opens_beside_the_sidecar(page):
     page.get_by_role("button", name="Done").wait_for()
     editor = apps[0]._editor
     inspector, drawer = editor._inspector, apps[0]._agent_session.drawer
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring" and not inspector.collapsed, page, timeout=10000)
     open_assistant(page)
     wait_until(lambda: drawer.open, page, timeout=10000)
     page.wait_for_timeout(500)
     assert not inspector.collapsed
-    # The Split tab needs more room than is left beside both, so the sidecar folds there.
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split" and inspector.collapsed, page, timeout=10000)
+    # Split needs more room than is left beside both, so the sidecar folds there.
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=10000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split and inspector.collapsed, page, timeout=10000)
     assert drawer.open
 
 

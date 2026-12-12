@@ -52,8 +52,10 @@ def test_the_inspector_keeps_the_selection_across_tab_switches(page):
     _node(page, map_id).click()
     _shows_node(page, editor, map_id)
 
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=TIMEOUT)
     expect(page.locator(".gutter")).to_be_visible()
     _shows_node(page, editor, map_id)
     expect(_item(page, editor, map_id)).to_have_class(re.compile("muuri-selected"))
@@ -62,8 +64,8 @@ def test_the_inspector_keeps_the_selection_across_tab_switches(page):
 
     # Layout shows no canvas, and the selection is kept on its grid and in the sidecar,
     # which stays where it was.
-    page.get_by_role("button", name="Layout").click()
-    wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor.mode == "dashboard" and not editor.split, page, timeout=TIMEOUT)
     expect(_item(page, editor, map_id)).to_have_class(re.compile("muuri-selected"))
     page.wait_for_timeout(500)
     assert editor._flow.selection["nodes"] == [map_id]
@@ -77,7 +79,7 @@ def test_the_inspector_keeps_the_selection_across_tab_switches(page):
     expect(page.get_by_role("tab", name="Tile", selected=True)).to_be_visible(timeout=TIMEOUT)
     expect(page.get_by_role("combobox", name="Width")).to_be_visible()
 
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring", page, timeout=TIMEOUT)
     _shows_node(page, editor, chart_id)
     _node(page, map_id).click()
@@ -96,7 +98,7 @@ def test_a_deselect_right_after_a_tab_switch_clears_the_selection(page):
     apps = []
     _serve_code_app(page, apps)
     editor = apps[0]._editor
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring", page, timeout=TIMEOUT)
     _node(page, "q").click()
     _shows_node(page, editor, "q")
@@ -105,8 +107,10 @@ def test_a_deselect_right_after_a_tab_switch_clears_the_selection(page):
     # The clicks wait for the canvas in its new place: a click on the outgoing canvas,
     # still shown until the page renders the new tab, is not reported.
     quick = 1500
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=TIMEOUT)
     expect(page.locator(".gutter")).to_be_visible(timeout=TIMEOUT)
     expect(_node(page, "q")).to_have_class(re.compile(r"\bselected\b"), timeout=TIMEOUT)
     page.locator(".react-flow__pane").click(position={"x": 20, "y": 20})
@@ -115,7 +119,7 @@ def test_a_deselect_right_after_a_tab_switch_clears_the_selection(page):
 
     _node(page, "q").click()
     _shows_node(page, editor, "q")
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring", page, timeout=TIMEOUT)
     expect(page.locator(".gutter")).to_have_count(0, timeout=TIMEOUT)
     expect(_node(page, "q")).to_have_class(re.compile(r"\bselected\b"), timeout=TIMEOUT)
@@ -140,10 +144,12 @@ def test_the_inspector_keeps_the_selection_as_the_code_panel_moves(page):
     expect(page.locator(".fd-spec-tab .fd-code-panel")).to_be_visible(timeout=TIMEOUT)
     _shows_node(page, editor, query)
 
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=TIMEOUT)
     assert editor._inspector._shown == ("node", query)
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring", page, timeout=TIMEOUT)
     _shows_node(page, editor, query)
 
@@ -184,7 +190,7 @@ def test_escape_closes_the_innermost_thing_before_leaving_edit_mode(page):
     apps = []
     _serve_code_app(page, apps)
     editor = apps[0]._editor
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     wait_until(lambda: editor.mode == "wiring", page, timeout=TIMEOUT)
 
     # An open menu first.
@@ -209,7 +215,7 @@ def test_escape_closes_the_innermost_thing_before_leaving_edit_mode(page):
     _still_editing(page, editor)
 
     # A selection kept in the Layout tab, where no canvas is shown, comes before edit mode too.
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     _node(page, "q").click()
     wait_until(lambda: editor._flow.selection["nodes"] == ["q"], page, timeout=TIMEOUT)
     page.get_by_role("button", name="Layout").click()
@@ -255,8 +261,10 @@ def test_the_sidecar_opens_each_kind_of_component_on_its_last_tab(page):
     expect(tab("Data")).to_have_attribute("aria-selected", "true")
 
     # And so does the first again after a tab switch.
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=TIMEOUT)
     _shows_node(page, editor, other)
     expect(tab("Data")).to_have_attribute("aria-selected", "true")
 

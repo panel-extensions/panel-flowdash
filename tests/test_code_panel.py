@@ -693,7 +693,7 @@ class TestInspector:
         editor, query = setup
         editor.mode = "dashboard"
         assert editor.edit_spec(query)
-        assert editor.mode == "split"
+        assert (editor.mode, editor.split) == ("dashboard", True)
         assert editor._code_dock.visible
 
     def test_edit_is_refused_to_viewers(self):
@@ -1188,7 +1188,7 @@ class TestSpecTab:
         assert spec_tab(editor).objects == [panel._layout]
         # Open below goes back to the canvas.
         panel.dock_button.clicks += 1
-        assert editor.mode == "split"
+        assert (editor.mode, editor.split) == ("dashboard", True)
         assert panel.dock == "bottom" and editor._code_dock.visible
         assert editor._split_view.preferences.code_dock == "bottom"
 

@@ -87,8 +87,10 @@ def test_split_puts_left_controls_above_the_grid(page):
     page.set_viewport_size({"width": 1024, "height": 860})
     editor = _editor()
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".gutter")).to_be_visible()
 
     expect(page.locator(".fd-controls-panel")).to_be_hidden()
@@ -107,8 +109,10 @@ def test_switching_to_left_in_the_split_keeps_the_controls(page):
     editor = _editor()
     editor.settings.controls_position = "top"
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".fd-controls-bar")).to_be_visible()
 
     editor.settings.controls_position = "left"
@@ -263,8 +267,10 @@ def test_a_tile_scrolled_into_view_in_the_split_stops_below_the_sticky_controls(
     scroll = pmui.Reveal(settled=True, sticky_class=STICKY_CLASS)
     editor._view.append(scroll)
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     bar = page.locator(".fd-controls-bar")
     expect(bar).to_be_visible()
     target = page.locator(".target").first

@@ -237,11 +237,10 @@ def copy_dashboard(
     model = copy.deepcopy(source)
     copied = copy_nodes(
         source,
-        [item.instance_id for item in source.items],
+        [item.instance_id for item in source.nodes()],
         record_provenance=record_provenance,
     )
-    model.items = copied.items
-    model.edges = copied.edges
+    model.replace_nodes(copied.items, copied.edges)
     model.asset_id, model.user_id = created.asset_id, created.user_id
     model.title, model.revision = created.title, created.revision
     model.kind = created.kind
@@ -321,7 +320,7 @@ def send_download(
     The items in *restricted* are written as :func:`export_model` describes.
     *extension* is ``"json"`` or ``"yaml"``.
     """
-    hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & set(restricted)]
+    hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & set(restricted)]
     payload = export_text(
         export_model(model, restricted), extension, hidden, asset_id=model.asset_id
     )
@@ -367,10 +366,11 @@ def component_icon(entry: RegistryEntry) -> str | None:
 
 def _wiring_roles(model: AssetModel) -> dict[str, str]:
     """Map each placed instance to the role it plays in the dashboard's saved wiring."""
-    sources = {edge.source for edge in model.edges}
-    targets = {edge.target for edge in model.edges}
+    edges = model.all_edges()
+    sources = {edge.source for edge in edges}
+    targets = {edge.target for edge in edges}
     wiring = {}
-    for item in model.items:
+    for item in model.nodes():
         wired_in, wired_out = item.instance_id in targets, item.instance_id in sources
         if wired_in:
             wiring[item.instance_id] = "transform" if wired_out else "view"
@@ -405,7 +405,7 @@ def _control_areas(
     default = "sidebar" if position == "left" else "top"
     layout = _layout_specs(model)
     areas = {}
-    for item in model.items:
+    for item in model.nodes():
         spec = layout.get(item.instance_id, {})
         if spec.get("visible", True) is False:
             continue
@@ -430,7 +430,7 @@ def _tile_boxes(
     """
     layout = _layout_specs(model)
     tiles = []
-    for order, item in enumerate(model.items):
+    for order, item in enumerate(model.nodes()):
         spec = layout.get(item.instance_id, {})
         if spec.get("visible", True) is False or item.instance_id in beside:
             continue
@@ -505,7 +505,7 @@ def thumbnail_tiles(
     bottom = max(top + height for _, top, _, height, _, _ in boxes)
     # Short layouts keep their proportions; tall ones show their top part.
     span = min(max(bottom, reference * 0.45), reference * 0.9)
-    components = {item.instance_id: item.component_id for item in model.items}
+    components = {item.instance_id: item.component_id for item in model.nodes()}
     wiring = _wiring_roles(model)
     return [
         {
@@ -628,9 +628,10 @@ def chat_thumbnail(model: AssetModel, icons: dict[str, str | None] | None = None
     answers has no icon.
     """
     answers = chat_answers(model)
-    latest, item = (answers[-1] if answers else None), (model.items[-1] if model.items else None)
+    nodes = model.nodes()
+    latest, item = (answers[-1] if answers else None), (nodes[-1] if nodes else None)
     for turn in reversed(answers):
-        if made := [node for node in model.items if node.origin == turn.id]:
+        if made := [node for node in nodes if node.origin == turn.id]:
             latest, item = turn, made[-1]
             break
     question = latest.question if latest is not None else chat_question(model)
