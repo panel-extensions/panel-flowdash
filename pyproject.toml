@@ -62,8 +62,9 @@ dependencies = [
     # 0.1.0b13 fits the drawer on a phone screen and makes the single-model label keyboard accessible;
     # 0.1.0rc1 has AgentChat's user_placement, message_params and mentions and a resizable AgentDrawer.
     # 0.1.2 has the step_group, fold_steps and step_message hooks the chat page's AnswerChat uses.
-    # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth.
-    "panel-agents >=0.2.0rc0",
+    # 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
+    # an answer's first 10 rows with a Show more toggle.
+    "panel-agents >=0.2.0rc1",
     # Page.rail and Page.header_color arrived in 0.17.0b3; Dialog actions, the dark mode
     # primary text tint, the non-modal Popup, button ARIA attributes, Fullscreen and Reveal in 0.17.0rc2;
     # 0.17.0rc3 keeps a click inside Fullscreen from taking the focus; NavigationRail with menus
@@ -106,12 +107,13 @@ Source = "https://github.com/panel-extensions/panel-flowdash"
 [project.optional-dependencies]
 # The AI agent of panel_flowdash.agent.tools, which runs on pydantic-ai.
 agent = [
-    "panel-agents[pydantic-ai]>=0.2.0rc0",
+    "panel-agents[pydantic-ai]>=0.2.0rc1",
 ]
 # Connecting the agent to Model Context Protocol (MCP) servers.
 mcp = [
-    # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
-    "panel-agents[mcp,pydantic-ai]>=0.2.0rc0",
+    # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens;
+    # the floor follows the base dependency's.
+    "panel-agents[mcp,pydantic-ai]>=0.2.0rc1",
     "mcp >=2.3,<3",
     "pydantic-ai-slim[mcp]",
 ]
