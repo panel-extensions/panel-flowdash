@@ -1,8 +1,11 @@
 """Helpers shared by the UI tests."""
 
 import re
+import uuid
+from contextlib import contextmanager
 
-from panel.tests.util import serve_component as _serve_component, wait_until
+from panel.io.state import state
+from panel.tests.util import serve_and_wait, serve_component as _serve_component, wait_until
 
 # Whether every stylesheet linked into a shadow root has loaded. Panel's own
 # test utilities only gained this helper after the oldest Panel tested here.
@@ -98,6 +101,45 @@ def serve_component(page, app, suffix="", wait=True, **kwargs):
     return result
 
 
+@contextmanager
+def serve_module_app(app, **kwargs):
+    """Serve *app* for the lifetime of a module-scoped fixture and return its base URL.
+
+    The server survives the function-scoped ``server_cleanup`` fixture so tests
+    in one module share a single Tornado server instead of spinning up a fresh
+    one per test. Teardown stops the server and its thread cleanly.
+    """
+    from ..conftest import _PERSISTENT_SERVERS
+
+    server_id = kwargs.pop("server_id", f"module-{uuid.uuid4().hex}")
+    _PERSISTENT_SERVERS.add(server_id)
+    try:
+        port = serve_and_wait(app, server_id=server_id, **kwargs)
+        yield f"http://127.0.0.1:{port}"
+    finally:
+        _PERSISTENT_SERVERS.discard(server_id)
+        thread = state._threads.pop(server_id, None)
+        entry = state._servers.pop(server_id, None)
+        if thread is not None:
+            try:
+                thread.stop()
+            except Exception:
+                pass
+        elif entry is not None:
+            server = entry[0]
+            try:
+                server.stop()
+            except Exception:
+                pass
+
+
+def goto_served(page, base_url, suffix="", wait=True):
+    """Navigate *page* to ``base_url + suffix`` on a shared server and wait for it."""
+    page.goto(f"{base_url}{suffix}", wait_until="domcontentloaded")
+    if wait:
+        wait_for_page(page)
+
+
 def wait_for_page(page):
     """Wait until a freshly loaded or reloaded page has rendered and takes input."""
     page.wait_for_function(_DOCUMENTS_IDLE, timeout=30000)
@@ -154,6 +196,29 @@ def stable_box(locator, page=None, timeout=8000):
 
     wait_until(settled, page, timeout=timeout, interval=100)
     return boxes[-1]
+
+
+def stable_boxes(locators, page=None, timeout=8000):
+    """Return the bounding boxes of *locators* once all of them stop moving.
+
+    Waits for every locator in one pass instead of N sequential ``stable_box``
+    polls, saving several seconds when checking a row of toolbar buttons.
+    """
+    for locator in locators:
+        locator.wait_for(state="visible", timeout=timeout)
+    snapshots = []
+
+    def settled():
+        current = [locator.bounding_box() for locator in locators]
+        snapshots.append(current)
+        return (
+            len(snapshots) >= 3
+            and all(box is not None for box in current)
+            and snapshots[-1] == snapshots[-2] == snapshots[-3]
+        )
+
+    wait_until(settled, page, timeout=timeout, interval=100)
+    return snapshots[-1]
 
 
 def center(box):
