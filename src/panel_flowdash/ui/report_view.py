@@ -1005,7 +1005,7 @@ class ReportView(Viewer):
                     objects += self._block(block)
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
-            objects = self._row_kpis(objects)
+            objects = self._row_kpis(objects, list(self._blocks.objects))
             if not objects:
                 objects = [self._caption(EMPTY_TEXT)]
             self._blocks.objects = objects
@@ -1162,15 +1162,15 @@ class ReportView(Viewer):
         self,
         heading: pmui.Typography,
         text: str,
-        level: int = 1,
         contents: bool = True,
         badge=None,
     ):
+        """Update a cached section heading's text and TOC anchor in place."""
         escaped = escape_markdown(text)
         if heading.object != escaped:
             heading.object = escaped
         classes = ["fd-report-heading"]
-        if contents and level < 3:
+        if contents:
             classes.append(self._next_anchor(text, badge))
         if list(heading.css_classes) != classes:
             heading.css_classes = classes
@@ -1512,7 +1512,7 @@ class ReportView(Viewer):
             self._group_sections[group_id] = (section, heading)
             return [section]
         section, heading = cached
-        self._sync_heading(heading, title, 1)
+        self._sync_heading(heading, title)
         body = members if self._authoring else self._row_kpis(members, list(section.objects[1:]))
         objects = [heading, *body]
         if list(section.objects) != objects:
@@ -1538,6 +1538,8 @@ class ReportView(Viewer):
             return []
         if turn.status == "pending":
             return [self._pending_turn(turn)]
+        if turn_id in self._used_turns:
+            return []
         self._used_turns.add(turn_id)
         redacted = editor.run_redacted(turn.run) if turn.run is not None else editor.read_only
         who = "Answered by the assistant" if turn.actor == "agent" else "Edited by hand"
@@ -1576,7 +1578,7 @@ class ReportView(Viewer):
             }
             return [section]
         section = cached["section"]
-        self._sync_heading(cached["heading"], title, 1)
+        self._sync_heading(cached["heading"], title)
         escaped_who = escape_markdown(who)
         if cached["who"].object != escaped_who:
             cached["who"].object = escaped_who
@@ -1776,7 +1778,9 @@ class ReportView(Viewer):
         Visual order is driven by CSS flex ``order`` while ``_edit_blocks.objects``
         keeps existing children in their current relative order (dropping only removed
         children and appending new ones), so reordering never detaches and re-inserts
-        block DOM nodes in Panel's ``ColumnView.update_children``.
+        block DOM nodes in Panel's ``ColumnView.update_children``. As a trade-off, DOM
+        and Tab/screen-reader order stays at insertion order while editing until Panel
+        stops detaching or resetting shadow-DOM styles on ``ColumnView.update_children``.
         """
         items = self._edit_items
         if labels is None:
@@ -2082,7 +2086,11 @@ class ReportView(Viewer):
                 pending = turn is not None and turn.status == "pending"
                 item.label.object = "Question, not run yet" if pending else "Answer"
                 objects = self._turn(block["turn"]) or [
-                    self._caption("This question is no longer here.")
+                    self._caption(
+                        "This question is shown above already."
+                        if turn is not None
+                        else "This question is no longer here."
+                    )
                 ]
             if list(item.body.objects) != objects:
                 item.body.objects = objects

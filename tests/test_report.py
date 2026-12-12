@@ -953,6 +953,45 @@ class TestAuthoringView:
         assert view._group_sections == {}
         assert view._turn_sections == {}
 
+    def test_duplicate_turn_block_preserves_first_section(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-dup", "Show duplicate"):
+            author.add_component("R/chart", {"label": "Turn chart"}, instance_id="turn_chart")
+        author.end_agent_turns("run-dup")
+        turn_id = author.turns[-1].id
+        author.set_report(
+            {
+                "title": "Q3 review",
+                "blocks": [{"turn": turn_id}, {"turn": turn_id}],
+            }
+        )
+        view = author.report_view
+        view.sync()
+
+        first_item, second_item = view._edit_items
+        section = first_item.body.objects[0]
+        assert section is view._turn_sections[turn_id]["section"]
+        # First block keeps its live node view (not wiped by the duplicate block).
+        assert view._turn_sections[turn_id]["empty"] not in section.objects
+        assert any(
+            wrapper in section.objects
+            for key, wrapper in view._wrappers.items()
+            if key[0] == "turn_chart"
+        )
+        # Second block does not reuse the section and shows the duplicate caption.
+        assert second_item.body.objects[0] is not section
+        assert second_item.body.objects[0].object == "This question is shown above already."
+        # Only one TOC entry was recorded for the turn heading.
+        assert len(view._contents_items) == 1
+
+        # View mode also omits the duplicate turn without touching the first section.
+        author.editable = False
+        view.sync()
+        assert view._blocks.objects == [section]
+        assert view._turn_sections[turn_id]["empty"] not in section.objects
+        assert len(view._contents_items) == 1
+
 
 class TestBlockResize:
     def test_messages_are_checked_and_clamped(self):

@@ -68,6 +68,26 @@ _FIND_JS = """
     }
 """
 
+# Returns the block elements of a report list sorted by visual CSS flex order.
+_BLOCKS_JS = (
+    _FIND_JS
+    + """
+    function orderOf(el) {
+      const value = parseInt(getComputedStyle(el).order, 10)
+      return Number.isNaN(value) ? 0 : value
+    }
+    function orderedBlocks(listClass, blockClass) {
+      const list = find(document, `.${listClass}`)
+      const root = list?.shadowRoot
+      return root
+        ? [...root.children]
+            .filter((el) => el.classList.contains(blockClass))
+            .sort((a, b) => orderOf(a) - orderOf(b))
+        : []
+    }
+"""
+)
+
 
 class BlockDrag(JSComponent):
     """Moves the blocks of a report being edited by their handles, with the pointer or the arrow keys.
@@ -88,23 +108,11 @@ class BlockDrag(JSComponent):
     enabled = param.Boolean(default=False, doc="Whether blocks can be moved.")
 
     _esm = (
-        _FIND_JS
+        _BLOCKS_JS
         + """
 
     export function render({ model }) {
-      const orderOf = (el) => {
-        const value = parseInt(getComputedStyle(el).order, 10)
-        return Number.isNaN(value) ? 0 : value
-      }
-      const blocks = () => {
-        const list = find(document, `.${model.list_class}`)
-        const root = list?.shadowRoot
-        return root
-          ? [...root.children]
-              .filter((el) => el.classList.contains(model.block_class))
-              .sort((a, b) => orderOf(a) - orderOf(b))
-          : []
-      }
+      const blocks = () => orderedBlocks(model.list_class, model.block_class)
       const handleOf = (event) => event.composedPath().find(
         (el) => el.classList?.contains(model.handle_class)
       )
@@ -302,22 +310,10 @@ class BlockResize(JSComponent):
     enabled = param.Boolean(default=False, doc="Whether blocks can be resized.")
 
     _esm = (
-        _FIND_JS
+        _BLOCKS_JS
         + """
     export function render({ model }) {
-      const orderOf = (el) => {
-        const value = parseInt(getComputedStyle(el).order, 10)
-        return Number.isNaN(value) ? 0 : value
-      }
-      const blocks = () => {
-        const list = find(document, `.${model.list_class}`)
-        const root = list?.shadowRoot
-        return root
-          ? [...root.children]
-              .filter((el) => el.classList.contains(model.block_class))
-              .sort((a, b) => orderOf(a) - orderOf(b))
-          : []
-      }
+      const blocks = () => orderedBlocks(model.list_class, model.block_class)
       const has = (cls) => (el) => el.classList?.contains(cls)
       // The block a handle belongs to, its index and the part of it that takes the height,
       // which is missing for a moment while the block re-renders after an edit.
