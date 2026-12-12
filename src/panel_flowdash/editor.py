@@ -3815,8 +3815,9 @@ class FlowDash(Viewer):
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
-        # Over the Report view the side sheet shows it, as in view mode.
-        if self._inspector.visible and self.surface == "workspace":
+        # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
+        # show history there; otherwise use the side sheet.
+        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3840,8 +3841,11 @@ class FlowDash(Viewer):
 
     @param.depends("editable", watch=True)
     def _close_sheet_for_mode(self):
-        # The sheet belongs to the mode it was opened in: in edit mode it would cover
-        # the dashboard bar's Save and Done, so the sidecar takes over what it showed.
+        # On the workspace surface, edit mode's dashboard bar holds Save and Done under
+        # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
+        # keep using the sheet unless split docks the canvas and sidecar beside them.
+        if self.surface != "workspace" and not self._is_split:
+            return
         shown, inspected = self._how_made_shown, self._inspected_id
         was_open = self._inspect_dialog.open
         self._close_inspection_dialog()
@@ -4790,9 +4794,8 @@ class FlowDash(Viewer):
         self._side_panel.css_classes = [*self._side_panel.css_classes, _SIDE_PANEL_CLASS]
         self._start_card = StartCard(editor=self)
         self._empty_hint = self._start_card.__panel__()
-        # No minimum inferred from its children, or the closed dialogs it holds (Clear
-        # canvas, a tile's full screen view) would keep the canvas their width, push
-        # the inspector off screen and keep the dashboard wider than a phone.
+        # No minimum inferred from its children, so wide content does not push the
+        # inspector off screen or keep the dashboard wider than a phone.
         self._workspace_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
@@ -6173,6 +6176,11 @@ class FlowDash(Viewer):
     @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
     def _sync_dialogs(self):
         """Host the modal dialogs and inspection sheet alongside every surface."""
+        if self._inspect_dialog.open and (
+            (self._how_made_shown is not None and not self.provenance)
+            or (self._how_made_shown is None and not self._can_inspect())
+        ):
+            self._close_inspection_dialog()
         dialogs: list[Viewable] = [
             self._clear_dialog,
             self._import_dialog,

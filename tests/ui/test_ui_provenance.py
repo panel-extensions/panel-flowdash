@@ -278,17 +278,21 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
     expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
 
+    # Entering Report edit mode while the sheet is open keeps it visible.
+    page.get_by_role("button", name="Edit", exact=True).click()
+    expect(report.locator(".fd-report-block-turn").first).to_be_visible(
+        timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    expect(paper).to_be_visible(timeout=8000)
+    expect(paper.locator(".sv-question")).to_have_text("How much does the plant make?")
+    expect(page.locator(".fd-ask-row.flowdash-inspecting")).to_have_count(1)
+
     paper.get_by_role("button", name="Close inspector").click()
     expect(paper).to_be_hidden(timeout=8000)
     expect(page.locator(".flowdash-inspecting")).to_have_count(0)
 
     # In Report edit mode, both modal dialogs (Settings) and the inspect sheet work, and
     # switching to Dataflow hands the open sheet over to the sidecar's History tab.
-    page.get_by_role("button", name="Edit", exact=True).click()
-    expect(report.locator(".fd-report-block-turn").first).to_be_visible(
-        timeout=DASHBOARD_LOAD_TIMEOUT
-    )
-
     page.get_by_role("button", name="Settings", exact=True).click()
     settings = page.get_by_role("dialog")
     expect(settings.get_by_text("Dashboard settings")).to_be_visible(timeout=8000)

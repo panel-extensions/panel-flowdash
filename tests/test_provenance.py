@@ -287,3 +287,127 @@ def test_toggling_provenance_at_runtime_mounts_the_sheet():
 
     assert _sheet(editor) in editor._dialogs.objects
     editor.dispose()
+
+
+def test_disabling_provenance_and_inspect_outputs_closes_open_sheet(viewing):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    span = viewing._span_view
+    assert sheet.open and span is not None and not span._released
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.param.update(provenance=False, inspect_outputs=False)
+
+    assert not sheet.open
+    assert sheet.objects == []
+    assert span._released and viewing._span_view is None
+    assert viewing._how_made_shown is None and viewing._inspected_id is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet not in viewing._dialogs.objects
+
+
+def test_disabling_provenance_alone_closes_how_made_sheet_but_keeps_sheet_mounted(viewing):
+    viewing.inspect_outputs = True
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    span = viewing._span_view
+    assert sheet.open and span is not None
+
+    viewing.provenance = False
+
+    assert not sheet.open
+    assert span._released and viewing._span_view is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet in viewing._dialogs.objects
+
+
+def test_disabling_inspect_outputs_closes_data_sheet_and_keeps_how_made_sheet(viewing):
+    viewing.inspect_outputs = True
+    viewing.agent_state = RunState.from_events(_run())
+    tile = viewing._inspect_tiles["double"]
+    viewing._on_inspect_clicked("double", tile)
+    sheet = _sheet(viewing)
+    assert sheet.open and viewing._how_made_shown is None
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.inspect_outputs = False
+
+    assert not sheet.open
+    assert viewing._inspected_id is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet in viewing._dialogs.objects
+
+    # Disabling inspect_outputs does not close a "How was this made?" sheet, and
+    # disabling provenance does not close an "Inspect data" sheet.
+    viewing.inspect_outputs = True
+    viewing.show_how_made("double")
+    assert sheet.open
+    viewing.inspect_outputs = False
+    assert sheet.open and viewing._how_made_shown is not None
+
+    viewing._close_inspection_dialog()
+    viewing.inspect_outputs = True
+    viewing._on_inspect_clicked("double", viewing._inspect_tiles["double"])
+    assert sheet.open and viewing._how_made_shown is None
+    viewing.provenance = False
+    assert sheet.open and viewing._inspected_id == "double"
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_toggling_editable_on_report_or_explore_keeps_sheet_open(viewing, surface):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.surface = surface
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    shown_before = viewing._inspector._shown
+    selection_before = list(viewing._flow.selection["nodes"])
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.editable = True
+
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+    assert viewing._inspector._shown == shown_before
+    assert viewing._flow.selection["nodes"] == selection_before
+
+    # Switching back to workspace hands the open sheet over to the sidecar as usual.
+    viewing.surface = "workspace"
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector._shown == ("node", "double")
+    assert viewing._inspector._tab_labels[viewing._inspector._node_tabs.active] == "History"
+
+
+def test_split_report_hands_open_sheet_over_and_opens_how_made_in_sidecar(viewing):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.surface = "report"
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    assert sheet.open
+
+    viewing.editable = True
+    assert sheet.open
+
+    viewing.split = True
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector.visible
+    assert viewing._inspector._shown == ("node", "double")
+    assert viewing._inspector._tab_labels[viewing._inspector._node_tabs.active] == "History"
+
+    viewing.show_how_made("double")
+    assert not sheet.open
+    assert viewing._inspector._shown == ("node", "double")
+
+    # Entering Report edit mode with split already enabled hands over immediately.
+    viewing.editable = False
+    viewing.show_how_made("double")
+    assert sheet.open
+    viewing.editable = True
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector.visible
+    assert viewing._inspector._shown == ("node", "double")
