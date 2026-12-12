@@ -586,8 +586,8 @@ def page_dialog() -> pmui.Dialog | None:
 
     The dialog is created on first use and released with the session. It must
     be laid out once to be visible: ``FlowDashApp`` places it in every page
-    layout and ``FlowDash`` in its workspace, so only code that builds its own page
-    around a ``FlowDash(include_page_dialog=False)`` needs to call this.
+    layout and ``FlowDash`` in its top-level dialog host, so only code that builds
+    its own page around a ``FlowDash(include_page_dialog=False)`` needs to call this.
 
     Returns ``None`` outside a served session, where there is no document to
     own it.

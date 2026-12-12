@@ -287,3 +287,231 @@ def test_toggling_provenance_at_runtime_mounts_the_sheet():
 
     assert _sheet(editor) in editor._dialogs.objects
     editor.dispose()
+
+
+@pytest.mark.parametrize("kind", ["how_made", "inspect"])
+def test_disabling_provenance_and_inspect_outputs_closes_open_sheet(viewing, kind):
+    viewing.inspect_outputs = True
+    viewing.agent_state = RunState.from_events(_run())
+    if kind == "how_made":
+        viewing.show_how_made("double")
+    else:
+        viewing._on_inspect_clicked("double", viewing._inspect_tiles["double"])
+    sheet = _sheet(viewing)
+    span = viewing._span_view
+    assert sheet.open
+    if kind == "how_made":
+        assert span is not None and not span._released
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.param.update(provenance=False, inspect_outputs=False)
+
+    assert not sheet.open
+    assert sheet.objects == []
+    if span is not None:
+        assert span._released
+    assert viewing._span_view is None
+    assert viewing._how_made_shown is None and viewing._inspected_id is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet not in viewing._dialogs.objects
+
+
+def test_disabling_provenance_alone_closes_how_made_sheet_but_keeps_sheet_mounted(viewing):
+    viewing.inspect_outputs = True
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    span = viewing._span_view
+    assert sheet.open and span is not None
+
+    viewing.provenance = False
+
+    assert not sheet.open
+    assert span._released and viewing._span_view is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet in viewing._dialogs.objects
+
+
+def test_disabling_inspect_outputs_closes_data_sheet_and_keeps_how_made_sheet(viewing):
+    viewing.inspect_outputs = True
+    viewing.agent_state = RunState.from_events(_run())
+    tile = viewing._inspect_tiles["double"]
+    viewing._on_inspect_clicked("double", tile)
+    sheet = _sheet(viewing)
+    assert sheet.open and viewing._how_made_shown is None
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.inspect_outputs = False
+
+    assert not sheet.open
+    assert viewing._inspected_id is None
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert sheet in viewing._dialogs.objects
+
+    # Disabling inspect_outputs does not close a "How was this made?" sheet, and
+    # disabling provenance does not close an "Inspect data" sheet.
+    viewing.inspect_outputs = True
+    viewing.show_how_made("double")
+    assert sheet.open
+    viewing.inspect_outputs = False
+    assert sheet.open and viewing._how_made_shown is not None
+
+    viewing._close_inspection_dialog()
+    viewing.inspect_outputs = True
+    viewing._on_inspect_clicked("double", viewing._inspect_tiles["double"])
+    assert sheet.open and viewing._how_made_shown is None
+    viewing.provenance = False
+    assert sheet.open and viewing._inspected_id == "double"
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_toggling_editable_on_report_or_explore_keeps_sheet_open(viewing, surface):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.surface = surface
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    shown_before = viewing._inspector._shown
+    selection_before = list(viewing._flow.selection["nodes"])
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+    viewing.editable = True
+
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+    assert viewing._inspector._shown == shown_before
+    assert viewing._flow.selection["nodes"] == selection_before
+
+    # Switching back to workspace hands the open sheet over to the sidecar as usual.
+    viewing.surface = "workspace"
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector._shown == ("node", "double")
+    assert viewing._inspector._tab_labels[viewing._inspector._node_tabs.active] == "History"
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_split_surface_hands_open_sheet_over_and_opens_how_made_in_sidecar(viewing, surface):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.surface = surface
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    assert sheet.open
+
+    viewing.editable = True
+    assert sheet.open
+
+    viewing.split = True
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector.visible
+    assert viewing._inspector._shown == ("node", "double")
+    assert viewing._inspector._tab_labels[viewing._inspector._node_tabs.active] == "History"
+
+    viewing.show_how_made("double")
+    assert not sheet.open
+    assert viewing._inspector._shown == ("node", "double")
+
+    # Entering edit mode on Report/Explore with split already enabled hands over immediately.
+    viewing.editable = False
+    viewing.show_how_made("double")
+    assert sheet.open
+    viewing.editable = True
+    assert not sheet.open
+    assert "flowdash-inspecting" not in viewing._ask_row.css_classes
+    assert viewing._inspector.visible
+    assert viewing._inspector._shown == ("node", "double")
+
+
+@pytest.mark.parametrize(
+    ("surface", "split"),
+    [("workspace", False), ("report", True), ("explore", True)],
+)
+def test_entering_edit_mode_with_open_sheet_expands_collapsed_sidecar(editor, surface, split):
+    editor.agent_state = RunState.from_events(_run())
+    editor._sidecar.user_toggle(False)
+    assert editor._inspector.collapsed
+
+    editor.param.update(editable=False, surface=surface, split=split)
+    editor.show_how_made("double")
+    sheet = _sheet(editor)
+    assert sheet.open
+
+    editor.editable = True
+
+    assert not sheet.open
+    assert editor._inspector.visible
+    assert not editor._inspector.collapsed
+    assert editor._inspector._shown == ("node", "double")
+    assert editor._inspector._tab_labels[editor._inspector._node_tabs.active] == "History"
+
+
+def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_workspace(viewing):
+    viewing.agent_state = RunState.from_events(_run())
+    viewing.param.update(mode="dashboard", preview=True)
+    viewing.show_how_made("double")
+    sheet = _sheet(viewing)
+    assert sheet.open
+
+    # Preview hides the sidecar, so there is nothing to hand the sheet over to.
+    viewing.editable = True
+
+    assert not viewing._inspector.visible
+    assert sheet.open
+    assert "flowdash-inspecting" in viewing._ask_row.css_classes
+
+
+def _history_span(inspector):
+    return next(r.__self__ for r in inspector._releases if getattr(r, "__name__", "") == "release")
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_revoking_edit_access_redacts_the_split_history_tab(editor, surface):
+    editor.agent_state = RunState.from_events(_run()[:2])
+    editor.param.update(surface=surface, split=True)
+    editor.show_how_made("double")
+    inspector = editor._inspector
+    assert not _sheet(editor).open
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    assert "Double it" in _texts(inspector._history_column.objects)
+    span = _history_span(inspector)
+
+    editor.read_only = True
+
+    assert editor.run_redacted("run-1")
+    assert span._released
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    history = _texts(inspector._history_column.objects)
+    assert "Double it" not in history and "The question is hidden." in history
+
+    editor.agent_state.apply(
+        ev.NoticeInjected(kind="test.note", content="Sent after revoking", run_id="run-1")
+    )
+    editor.agent_state.apply(ev.RunFinished(run_id="run-1", timestamp=4))
+    assert "Sent after revoking" not in _texts(inspector._history_column.objects)
+
+
+@pytest.mark.parametrize("surface", ["report", "explore"])
+def test_toggling_provenance_rebuilds_the_split_history_tab(editor, surface):
+    editor.agent_state = RunState.from_events(_run())
+    editor.param.update(surface=surface, split=True)
+    editor.show_how_made("double")
+    inspector = editor._inspector
+    span = _history_span(inspector)
+
+    editor.provenance = False
+
+    assert span._released
+    assert "History" not in inspector._tab_labels
+    assert "Double it" not in _texts(inspector._body.objects)
+    inspector._node_tabs.active = inspector._tab_labels.index("Settings")
+    assert "Double it" not in _texts(inspector._body.objects)
+
+    editor.provenance = True
+
+    assert inspector._shown == ("node", "double")
+    assert "History" in inspector._tab_labels
+    editor.show_how_made("double")
+    assert not _sheet(editor).open
+    assert inspector._tab_labels[inspector._node_tabs.active] == "History"
+    assert "Double it" in _texts(inspector._history_column.objects)
