@@ -241,16 +241,25 @@ FlowDashApp.build_routes(
 )
 ```
 
-A plain toolset goes to both agents. `AgentTools` adds instructions that are given
-only where the toolset is offered, `surfaces=("assistant",)` or `("explore",)` to
-offer it to one of them, and `places`, the component each tool places: calling one
+A plain toolset goes to every run of both agents. Each run has a profile: `chat` (a
+chat or the Ask home), `explore` (questions about the open dashboard or report),
+`dashboard_edit`, `report_edit` and `report_insert` (inserting at one place in a
+report). `AgentTools` adds instructions that are given only where the toolset is
+offered, `surfaces` naming the profiles to offer it in, e.g. `("dashboard_edit",)`
+for a filter control only a dashboard has (`"assistant"` still names the three editing
+profiles and `"explore"` both `chat` and `explore`), and `places`, the component each tool places: calling one
 whose component is sensitive needs the person's approval, as `add_node` of it does.
 A tool may place a sensitive component only if it declares it there: the operations
 refuse any other sensitive component it tries to place, or to bring in by replacing
 the dashboard's YAML, so an undeclared placement never skips the approval.
 The tools act through `ctx.deps.ops`, which in Explore keeps the dashboard and earlier
 answers as they are, so a tool must not reach the app or the editor some other way.
-A toolset with a tool the agent has already, e.g. one a factory adds itself, is left
+A tool of a toolset a factory adds itself can follow the profiles too, with
+`prepare=offered_in("dashboard_edit")`, and `ctx.deps.profile` names the run's.
+FlowDash's own tools follow `PROFILE_TOOLS`: editing a report offers no tile, filter
+bar or new-dashboard tools, inserting into a report only those that write there, and
+a dashboard is offered the report tools only while it has a report of its own or
+shows it. A toolset with a tool the agent has already, e.g. one a factory adds itself, is left
 out for that agent, and of two extension toolsets offering a tool of one name, the
 second is left out with a warning. A [component library](register-components.md#components-from-an-installed-library)
 can offer its tools the same way with `__flowdash_agent_tools__`.
