@@ -797,6 +797,7 @@ class TestCopyPathsProvenance:
             editor.dispose()
 
     async def test_explore_add_to_dashboard_and_chat_to_dashboard_set_provenance(self):
+        pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent.exploration import ExplorationOps
         from panel_flowdash.agent.ops import DashboardOps
 
@@ -842,6 +843,7 @@ class TestCopyPathsProvenance:
             editor.dispose()
 
     async def test_docked_explore_add_to_dashboard_sets_provenance(self):
+        pytest.importorskip("pydantic_ai")
         from panel_flowdash.agent.exploration import ExplorationOps
         from panel_flowdash.agent.ops import DashboardOps
         from panel_flowdash.turns import agent_edits
