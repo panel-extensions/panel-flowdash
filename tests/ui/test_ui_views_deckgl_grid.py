@@ -1,0 +1,123 @@
+"""Playwright UI tests for built-in Views/DeckGL and Views/Grid over Queryables."""
+
+from __future__ import annotations
+
+import numpy as np
+import panel as pn
+import param
+import polars as pl
+import pytest
+from panel.viewable import Viewer
+
+from panel_flowdash.agent.ops import DashboardOps
+from panel_flowdash.editor import FlowDash
+from panel_flowdash.registry import register
+from panel_flowdash.views.deckgl import DECKGL_ID
+from panel_flowdash.views.grid import GRID_ID
+
+from .util import serve_component
+
+pytest.importorskip("playwright")
+expect = pytest.importorskip("playwright.sync_api").expect
+
+pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+
+
+def test_deckgl_and_grid_views_render_with_queryable_filters(page):
+    xr = pytest.importorskip("xarray")
+    pytest.importorskip("holoviews")
+
+    lazy_pts = pl.DataFrame(
+        {
+            "state": ["TX", "CA"],
+            "lon": [-97.7, -118.2],
+            "lat": [30.3, 34.1],
+            "capacity": [150.0, 200.0],
+        }
+    ).lazy()
+    ds = xr.Dataset(
+        {
+            "temp": (
+                ["y", "x"],
+                np.arange(20, dtype=float).reshape(4, 5),
+                {"long_name": "Temperature"},
+            )
+        },
+        coords={"y": np.linspace(0.0, 3.0, 4), "x": np.linspace(0.0, 4.0, 5)},
+    )
+
+    @register(
+        page=False,
+        component=True,
+        title="Points Source",
+        provides=[{"key": "data", "type": "Queryable"}],
+    )
+    class PointsSource(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return lazy_pts
+
+        def __panel__(self):
+            return pn.pane.Str("pts")
+
+    @register(
+        page=False,
+        component=True,
+        title="Grid Source",
+        provides=[{"key": "data", "type": "Dataset"}],
+    )
+    class GridSource(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return ds
+
+        def __panel__(self):
+            return pn.pane.Str("grid")
+
+    editor = FlowDash(
+        {"Test/Points": PointsSource, "Test/Grid": GridSource},
+        notifications=False,
+    )
+    ops = DashboardOps(editor)
+    ops.add_node("Test/Points", {}, name="pts")
+    ops.add_node("Test/Grid", {}, name="grid_src")
+    ops.add_node(
+        DECKGL_ID,
+        {
+            "spec": {
+                "mapStyle": None,
+                "layers": [
+                    {
+                        "@@type": "ScatterplotLayer",
+                        "getPosition": "@@=[lon, lat]",
+                        "getRadius": 10000,
+                    }
+                ],
+            }
+        },
+        name="map",
+    )
+    ops.add_node(
+        GRID_ID,
+        {"spec": {"variable": "temp", "x": "x", "y": "y", "title": "Temperature Field"}},
+        name="grid_view",
+    )
+    ops.connect("pts.data", "map.data")
+    ops.connect("grid_src.data", "grid_view.data")
+    editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+    map_inst = editor._component_instances[ops._instance("map")]
+    grid_inst = editor._component_instances[ops._instance("grid_view")]
+    assert map_inst._error == "", f"map error: {map_inst._error}"
+    assert grid_inst._error == "", f"grid error: {grid_inst._error}"
+    page_errors: list[str] = []
+    page.on("pageerror", lambda err: page_errors.append(str(err)))
+    editor.mode = "dashboard"
+    serve_component(page, editor)
+
+    # Grid view renders Bokeh canvas and DeckGL mounts without error alert or page errors
+    expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)
+    assert page.locator(".flowdash-tile").count() >= 2
+    assert page.locator(".alert-danger").count() == 0
+    assert not page_errors, f"Unexpected page errors: {page_errors}"
+    # Grid has no 'state' column, so GlobalFilters reports State as unapplied
+    expect(page.get_by_text("Not filtered by State")).to_be_visible(timeout=20000)
