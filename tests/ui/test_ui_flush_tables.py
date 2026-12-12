@@ -104,8 +104,9 @@ def test_an_expanded_tile_keeps_its_table_flush(page):
 
 
 def test_a_table_in_a_report_block_is_flush(page):
-    _serve(page)
-    expect(page.locator(".tabulator")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    page.get_by_role("button", name="Report", exact=True).click()
+    editor = FlowDash({"T/Rows": FTRows}, notifications=False, editable=False)
+    editor.import_dashboard(DOC)
+    editor.surface = "report"
+    serve_component(page, editor)
 
     _expect_flush(page.locator(".flowdash-report .fd-report-node .tabulator"))

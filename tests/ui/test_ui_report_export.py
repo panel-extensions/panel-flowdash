@@ -12,7 +12,6 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 
 
 def _open_dialog(page):
-    page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     expect(report.get_by_text("Plant review")).to_be_visible()
     report.locator(".fd-report-export").click()
@@ -23,6 +22,7 @@ def _open_dialog(page):
 
 def test_export_markdown_with_pending_questions(page, tmp_path):
     editor = _editor()
+    editor.surface = "report"
     serve_component(page, editor)
     dialog = _open_dialog(page)
     dialog.get_by_text("Markdown", exact=True).click()
@@ -42,6 +42,7 @@ def test_export_markdown_with_pending_questions(page, tmp_path):
 def test_export_pdf_through_chromium(page):
     pytest.importorskip("playwright.sync_api")
     editor = _editor()
+    editor.surface = "report"
     serve_component(page, editor)
     dialog = _open_dialog(page)
     dialog.get_by_text("PDF", exact=True).click()

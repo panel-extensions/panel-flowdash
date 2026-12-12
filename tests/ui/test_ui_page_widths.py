@@ -14,7 +14,7 @@ from panel_flowdash import AssetEdge, AssetItem, MemoryAssetStore
 from panel_flowdash.agent.assistant import create_explore_agent
 from panel_flowdash.agent.tools import FlowDashDeps
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import CHAT_KIND
+from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 from panel_flowdash.project import PROJECT_FILE
@@ -44,15 +44,17 @@ def _store():
         AssetItem(instance_id="wired", component_id="Test/chart", x=300, y=0),
     ]
     model.edges = [AssetEdge("picker", "picked", "wired", "unit")]
-    model.report = {"title": "Fleet review", "blocks": [{"text": "The fleet ran steadily."}]}
     store.save_asset(model)
+    rep = store.create_asset(resolve_identity().user, "Fleet review", kind=REPORT_KIND)
+    rep.report = {"title": "Fleet review", "blocks": [{"text": "The fleet ran steadily."}]}
+    store.save_asset(rep)
     store.create_asset(resolve_identity().user, "Notes", kind=CHAT_KIND)
-    return store, model.asset_id
+    return store, model.asset_id, rep.asset_id
 
 
 def _serve(page, tmp_path, width, suffix="", **params):
     (tmp_path / PROJECT_FILE).write_text(f"general:\n  admins: [{getpass.getuser()}]\n")
-    store, dash = _store()
+    store, dash, rep = _store()
     routes = FlowDashApp.build_routes(
         registry=normalize_components(COMPONENTS),
         store=store,
@@ -65,9 +67,9 @@ def _serve(page, tmp_path, width, suffix="", **params):
         **params,
     )
     page.set_viewport_size({"width": width, "height": 900})
-    serve_component(page, routes, suffix=suffix.format(dash=dash))
+    serve_component(page, routes, suffix=suffix.format(dash=dash, report=rep))
     url = urlparse(page.url)
-    return f"{url.scheme}://{url.netloc}", dash
+    return f"{url.scheme}://{url.netloc}", dash, rep
 
 
 def _goto(page, base, path):
@@ -109,7 +111,7 @@ _COLUMN = """(el) => {
 
 
 def test_each_page_column_has_its_width_at_1440(page, tmp_path):
-    base, _ = _serve(page, tmp_path, 1440)
+    base, _, _ = _serve(page, tmp_path, 1440)
 
     for path, selector, width, beside in PAGES:
         _goto(page, base, path)
@@ -142,7 +144,7 @@ _CENTRE = """(el) => {
 
 
 def test_chat_report_and_dashboard_have_their_widths_at_1440(page, tmp_path):
-    base, dash = _serve(page, tmp_path, 1440)
+    base, dash, rep = _serve(page, tmp_path, 1440)
 
     # A chat is a reading column: its composer is no wider than the reading width.
     _goto(page, base, "/chats")
@@ -159,10 +161,10 @@ def test_chat_report_and_dashboard_have_their_widths_at_1440(page, tmp_path):
     grid = page.locator('[class*="fd-grid-"]').filter(visible=True).first
     assert grid.bounding_box()["width"] > WIDTH["wide"], grid.bounding_box()
 
-    # Its report is a reading column, centred in the body.
-    page.get_by_role("button", name="Report", exact=True).click()
+    # A report is a reading column, centred in the body.
+    _goto(page, base, f"/asset/{rep}")
     article = page.locator(".fd-report-article")
-    expect(article).to_be_visible()
+    expect(article).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     box = article.evaluate(_CENTRE)
     assert box["maxWidth"] == f"{WIDTH['reading']}px", box
     assert box["width"] == pytest.approx(WIDTH["reading"], abs=1), box
@@ -189,7 +191,7 @@ def test_header_dashboard_bar_and_controls_bar_switch_at_the_same_breakpoint(
     page, tmp_path, width, layout
 ):
     narrow = width < BREAKPOINTS["md"]
-    base, _ = _serve(
+    base, _, _ = _serve(
         page,
         tmp_path,
         width,

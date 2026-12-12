@@ -28,8 +28,15 @@ from panel_flowdash.auth import Identity, Permission
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.json_store import JSONFolderAssetStore
 from panel_flowdash.parameters import DashboardParameter
-from panel_flowdash.standalone_report import standalone_report, used_nodes, with_upstream
+from panel_flowdash.standalone_report import (
+    dashboard_from_report,
+    related_assets,
+    standalone_report,
+    used_nodes,
+    with_upstream,
+)
 from panel_flowdash.turns import AssetTurn
+from panel_flowdash.ui.create_copy_dialog import build_create_copy_dialog
 from panel_flowdash.ui.launcher import Launcher, parse_dashboard_file
 from panel_flowdash.ui.reports import REPORTS_SECTION_ID
 from tests.test_asset_store import _PRE_SETTINGS_SCHEMA
@@ -211,20 +218,29 @@ class TestStandaloneClone:
         assert with_upstream(fleet, {"other"}) == {"other", "lonely"}
         assert with_upstream(fleet, {"pick"}) == {"pick"}
 
-    def test_only_the_used_nodes_and_their_upstream_are_cloned(self):
+    def test_the_entire_graph_is_copied_with_provenance(self):
         fleet = _fleet()
         blocks = [{"heading": "Summary"}, {"node": "by_state"}, {"turn": "t3"}]
         report = standalone_report(fleet, blocks, asset_id="r1", user_id="bo", title="Review")
         assert report.kind == REPORT_KIND
         assert report.source == "fleet"
         assert (report.asset_id, report.user_id, report.title) == ("r1", "bo", "Review")
-        assert [item.instance_id for item in report.items] == ["pick", "by_state"]
-        assert [(e.source, e.target) for e in report.edges] == [("pick", "by_state")]
+        assert {item.instance_id for item in report.items} == {
+            item.instance_id for item in fleet.items
+        }
+        assert {(e.source, e.target) for e in report.edges} == {
+            (e.source, e.target) for e in fleet.edges
+        }
+        src_by_id = {item.instance_id: item for item in fleet.items}
+        for item in report.items:
+            orig = src_by_id[item.instance_id]
+            assert item.uid != orig.uid
+            assert item.copied_from == {"asset": "fleet", "uid": orig.uid}
         assert report.tile_layout == []
-        assert report.groups == []
-        assert list(report.parameters) == ["company"]
-        assert report.filters == [{"column": "state", "exclude": ["by_state"]}]
-        assert [turn.id for turn in report.turns] == ["t1", "t3"]
+        assert [(g.id, g.nodes) for g in report.groups] == [(g.id, g.nodes) for g in fleet.groups]
+        assert set(report.parameters) == {"company", "unused"}
+        assert report.filters == [{"column": "state", "exclude": ["by_state", "other"]}]
+        assert [turn.id for turn in report.turns] == ["t1", "t2", "t3"]
         assert report.settings == {"description": "The fleet"}
         assert report.permission == Permission()
         assert report.report == {"blocks": blocks}
@@ -235,15 +251,96 @@ class TestStandaloneClone:
             fleet, fleet.report["blocks"], asset_id="r1", user_id="ana", title="Fleet review"
         )
         assert {item.instance_id for item in report.items} == {
-            "pick",
-            "by_state",
-            "other",
-            "lonely",
+            item.instance_id for item in fleet.items
         }
-        assert [(g.id, g.nodes) for g in report.groups] == [("spare", ["other"])]
+        assert [(g.id, g.nodes) for g in report.groups] == [
+            ("trend", ["by_year"]),
+            ("spare", ["other"]),
+        ]
         assert report.report["blocks"] == fleet.report["blocks"]
         # The source is left alone.
         assert len(fleet.items) == 5 and fleet.groups[0].nodes == ["by_year"]
+
+    def test_an_empty_report_still_copies_the_whole_graph(self):
+        fleet = _fleet()
+        report = standalone_report(fleet, [], asset_id="r1", user_id="bo", title="Blank")
+        assert report.report == {"blocks": []}
+        assert {item.instance_id for item in report.items} == {
+            item.instance_id for item in fleet.items
+        }
+
+    def test_dashboard_from_report_copies_whole_graph_and_lays_out_block_tiles(self):
+        fleet = _fleet()
+        report = standalone_report(
+            fleet,
+            [{"heading": "Summary"}, {"node": "by_state"}, {"group": "spare"}],
+            asset_id="r1",
+            user_id="ana",
+            title="Fleet report",
+        )
+        dash = dashboard_from_report(report, asset_id="d2", user_id="bo", title="From report")
+        assert dash.kind == DASHBOARD_KIND
+        assert dash.source == "r1"
+        assert dash.user_id == "bo"
+        assert dash.permission == Permission()
+        assert dash.report is None
+        assert {item.instance_id for item in dash.items} == {
+            item.instance_id for item in report.items
+        }
+        assert {(e.source, e.target) for e in dash.edges} == {
+            (e.source, e.target) for e in report.edges
+        }
+        rep_by_id = {item.instance_id: item for item in report.items}
+        for item in dash.items:
+            orig = rep_by_id[item.instance_id]
+            assert item.uid != orig.uid
+            assert item.copied_from == {"asset": "r1", "uid": orig.uid}
+        visible = {e["instance_id"] for e in dash.tile_layout if e.get("visible", True)}
+        hidden = {e["instance_id"] for e in dash.tile_layout if e.get("visible") is False}
+        assert visible == {"by_state", "other"}
+        assert hidden == {"pick", "by_year", "lonely"}
+
+    def test_empty_dashboard_from_report_hides_all_tiles_and_keeps_graph(self):
+        fleet = _fleet()
+        report = standalone_report(
+            fleet, [{"node": "by_state"}], asset_id="r1", user_id="ana", title="Fleet report"
+        )
+        dash = dashboard_from_report(
+            report, asset_id="d2", user_id="bo", title="Blank dash", empty=True
+        )
+        assert {item.instance_id for item in dash.items} == {
+            item.instance_id for item in report.items
+        }
+        assert all(entry.get("visible") is False for entry in dash.tile_layout)
+        assert len(dash.tile_layout) == len(dash.items)
+
+    def test_related_assets_finds_source_and_copied_from_links(self):
+        fleet = _fleet()
+        rep = standalone_report(
+            fleet, [{"node": "by_state"}], asset_id="r1", user_id="ana", title="Q3 review"
+        )
+        # Another asset linked only via copied_from (no source field).
+        extra = AssetModel(
+            asset_id="d3",
+            user_id="ana",
+            title="Derived dash",
+            items=[
+                AssetItem(
+                    instance_id="by_state",
+                    component_id=CHART,
+                    copied_from={"asset": fleet.asset_id, "uid": fleet.items[1].uid},
+                )
+            ],
+        )
+        rel_from_dash = related_assets(fleet, [fleet, rep, extra])
+        assert [(r.asset_id, r.label, r.relation) for r in rel_from_dash] == [
+            ("r1", "Report: Q3 review", "derived"),
+            ("d3", "Dashboard: Derived dash", "copied_to"),
+        ]
+        rel_from_rep = related_assets(rep, [fleet, rep, extra])
+        assert [(r.asset_id, r.label, r.relation) for r in rel_from_rep] == [
+            ("fleet", "Dashboard: Fleet", "source"),
+        ]
 
     def test_the_clone_saves_and_reloads_in_every_store(self, store, tmp_path):
         fleet = _fleet()
@@ -259,7 +356,9 @@ class TestStandaloneClone:
         store.save_asset(report)
         stored = _reopened(store, tmp_path)._load_any(created.asset_id)
         assert stored.kind == REPORT_KIND and stored.source == "fleet"
-        assert [item.instance_id for item in stored.items] == ["pick", "by_state"]
+        assert {item.instance_id for item in stored.items} == {
+            item.instance_id for item in fleet.items
+        }
         assert stored.report == {"blocks": [{"node": "by_state"}]}
 
 
@@ -377,11 +476,12 @@ class TestApp:
         editor = app._editor
         bar = editor._dashboard_bar
         assert editor.surface == "report"
-        assert bar.output_toggle.visible is False
+        assert not hasattr(bar, "output_toggle")
         editor.surface = "workspace"
         assert editor.surface == "report"
-        assert {i["action"] for i in bar._overflow_items() if i} >= {"download"}
-        assert "standalone_report" not in {i["action"] for i in bar._overflow_items() if i}
+        actions = {i["action"] for i in bar._overflow_items() if i}
+        assert {"create_dashboard", "download"} <= actions
+        assert "create_report" not in actions
 
         app._load_dashboard_sync(report.asset_id, edit=True)
         assert editor.surface == "report"
@@ -411,7 +511,7 @@ class TestApp:
         app._load_dashboard_sync(dash.asset_id)
         app._editor.surface = "workspace"
         assert app._editor.surface == "workspace"
-        assert app._editor._dashboard_bar.output_toggle.visible is True
+        assert not hasattr(app._editor._dashboard_bar, "output_toggle")
 
     async def test_the_breadcrumb_and_rail_put_a_report_under_reports(self, app):
         report = app.store.create_asset(app._user_id, "Board deck", kind=REPORT_KIND)
@@ -424,28 +524,27 @@ class TestApp:
         ]
         assert app._shell._active() == REPORTS_SECTION_ID
 
-    async def test_make_a_standalone_report_from_a_dashboards_report(self, app):
+    async def test_create_report_from_dashboard_copies_whole_graph_and_navigates_to_edit(
+        self, app
+    ):
         fleet = _save_fleet(app)
         app._load_dashboard_sync(fleet.asset_id)
-        editor = app._editor
-        bar = editor._dashboard_bar
-        assert "standalone_report" not in {i["action"] for i in bar._overflow_items() if i}
-        editor.surface = "report"
-        bar.sync()
-        actions = {i["action"] for i in bar._overflow_items() if i}
-        assert "standalone_report" in actions
-        bar._on_overflow({"action": "standalone_report"})
+        bar = app._editor._dashboard_bar
+        items = [i for i in bar._overflow_items() if i]
+        assert items[0]["action"] == "create_report"
+        assert items[0]["label"] == "Create report from this dashboard"
+        model = app._make_standalone_report()
+        assert model is not None
         (report,) = app.store.list_assets(app._user_id, REPORT_KIND)
-        assert report.title == "Fleet review"
+        assert report.title == "Fleet report"
         assert report.source == fleet.asset_id
         assert {item.instance_id for item in report.items} == {
-            "pick",
-            "by_state",
-            "other",
-            "lonely",
+            item.instance_id for item in fleet.items
         }
         assert report.tile_layout == []
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{report.asset_id}"
+        assert pn.state.location.search == "?edit=true"
+        assert app._snackbar.visible
         # The dashboard is unchanged.
         assert len(app.store._load_any(fleet.asset_id).items) == 5
 
@@ -464,11 +563,43 @@ class TestApp:
         app._load_dashboard_sync(fleet.asset_id)
         model = app._make_standalone_report()
         assert model is not None
-        assert model.title == "Fleet"
+        assert model.title == "Fleet report"
         node_blocks = [b["node"] for b in model.report["blocks"] if "node" in b]
         assert "by_state" in node_blocks and "other" not in node_blocks
-        assert {item.instance_id for item in model.items} >= {"pick", "by_state"}
-        assert "other" not in {item.instance_id for item in model.items}
+        # Whole graph is copied even when only one node is in the derived blocks.
+        assert {item.instance_id for item in model.items} == {
+            item.instance_id for item in fleet.items
+        }
+
+    async def test_create_dashboard_from_report_copies_whole_graph_and_opens_layout(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Q3 review")
+        app._load_dashboard_sync(report.asset_id)
+        bar = app._editor._dashboard_bar
+        items = [i for i in bar._overflow_items() if i]
+        assert items[0]["action"] == "create_dashboard"
+        assert items[0]["label"] == "Create dashboard from this report"
+        dash = app._create_dashboard_from_report(title="Q3 dashboard")
+        assert dash is not None
+        assert dash.kind == DASHBOARD_KIND
+        assert dash.source == report.asset_id
+        assert {item.instance_id for item in dash.items} == {
+            item.instance_id for item in report.items
+        }
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{dash.asset_id}"
+        assert pn.state.location.search == "?edit=true"
+        app._load_dashboard_sync(dash.asset_id, edit=True)
+        assert app._editor.editable and app._editor.mode == "dashboard"
+
+    async def test_undo_created_copy_deletes_asset_and_returns_to_source(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Temp report")
+        assert app.store._load_any(report.asset_id) is not None
+        app._undo_created_copy(report.asset_id, report.user_id, report.title, fleet.asset_id)
+        assert app.store._load_any(report.asset_id) is None
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
 
     async def test_a_viewer_who_may_not_copy_cannot_make_one(self, app):
         fleet = _save_fleet(app)
@@ -492,22 +623,153 @@ class TestApp:
         bar = app._editor._dashboard_bar
         assert bar.may_make_standalone_report == app._can_copy_dashboard
         app._load_dashboard_sync(fleet.asset_id)
-        app._editor.surface = "report"
         bar.may_make_standalone_report = lambda model: False
         bar.sync()
-        assert "standalone_report" not in {i["action"] for i in bar._overflow_items() if i}
+        assert "create_report" not in {i["action"] for i in bar._overflow_items() if i}
 
     async def test_a_standalone_report_links_back_to_its_dashboard(self, app):
         fleet = _save_fleet(app)
         app._load_dashboard_sync(fleet.asset_id)
-        app._editor.surface = "report"
         report = app._make_standalone_report()
         app._load_dashboard_sync(report.asset_id, edit=True)
         bar = app._editor._dashboard_bar
-        (link,) = [i for i in bar._overflow_items() if i and i["action"] == "open_source"]
-        assert link["label"] == "From Fleet"
+        assert bar.sibling_chip.visible
+        assert bar.sibling_chip.label == "Dashboard: Fleet"
+        (link,) = [
+            i
+            for i in bar._overflow_items()
+            if i and i["action"] == f"open_sibling:{fleet.asset_id}"
+        ]
+        assert link["label"] == "Dashboard: Fleet"
         bar._on_overflow(link)
         assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
+        # Breadcrumb sibling menu also lists Related siblings.
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{report.asset_id}")
+        seg = app._shell._asset_segment()
+        related_items = [i for i in seg.items if i.get("group") == "Related"]
+        assert [i["label"] for i in related_items] == ["Dashboard: Fleet"]
+
+    async def test_dashboard_shows_sibling_chip_and_related_link_to_its_report(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Q3 fleet review")
+        app._load_dashboard_sync(fleet.asset_id)
+        bar = app._editor._dashboard_bar
+        assert bar.sibling_chip.visible
+        assert bar.sibling_chip.label == "Report: Q3 fleet review"
+        (link,) = [
+            i
+            for i in bar._overflow_items()
+            if i and i["action"] == f"open_sibling:{report.asset_id}"
+        ]
+        assert link["label"] == "Report: Q3 fleet review"
+
+    async def test_embedded_report_is_promoted_for_editors_and_read_only_for_viewers(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        bar = app._editor._dashboard_bar
+        assert "embedded_report" in {i["action"] for i in bar._overflow_items() if i}
+        # Viewer sees the embedded report read-only without modifying the dashboard.
+        orig_can_edit = app._can_edit_dashboard
+        app._can_edit_dashboard = lambda _a: False
+        try:
+            assert app._open_embedded_report() is None
+            assert app._editor.surface == "report"
+            assert app.store._load_any(fleet.asset_id).report is not None
+            assert app.store.list_assets(app._user_id, REPORT_KIND) == []
+        finally:
+            app._can_edit_dashboard = orig_can_edit
+        # Editor promotes the embedded report and clears it from the dashboard in one undoable edit.
+        app._load_dashboard_sync(fleet.asset_id)
+        promoted = app._open_embedded_report()
+        assert promoted is not None
+        assert promoted.kind == REPORT_KIND
+        assert promoted.title == "Fleet review"
+        assert promoted.source == fleet.asset_id
+        assert promoted.report["blocks"] == fleet.report["blocks"]
+        assert app.store._load_any(fleet.asset_id).report is None
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
+        assert pn.state.location.search == "?edit=true"
+        # Undo restores the embedded report on the dashboard and removes the promoted report.
+        app._undo_created_copy(
+            promoted.asset_id,
+            promoted.user_id,
+            promoted.title,
+            fleet.asset_id,
+            restored_report=fleet.report,
+        )
+        assert app.store._load_any(promoted.asset_id) is None
+        assert app.store._load_any(fleet.asset_id).report == fleet.report
+
+    async def test_legacy_report_url_redirects_to_sibling_or_lands_on_dashboard(self, app):
+        fleet = _save_fleet(app)
+        stored = app.store._load_any(fleet.asset_id)
+        stored.report = None
+        app.store.save_asset(stored)
+        # Without a sibling report, ?output=report lands on the dashboard and cleans the query.
+        pn.state.location.param.update(
+            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
+        )
+        await app._show_route()
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
+        assert pn.state.location.search == ""
+        assert app._editor.surface == "workspace"
+        # With a sibling report, ?output=report redirects to the report asset.
+        report = app._make_standalone_report(title="Fleet report")
+        pn.state.location.param.update(
+            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
+        )
+        await app._show_route()
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{report.asset_id}"
+        assert pn.state.location.search == ""
+
+    async def test_legacy_report_url_promotes_embedded_report_for_editor(self, app):
+        fleet = _save_fleet(app)
+        pn.state.location.param.update(
+            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?view=report"
+        )
+        await app._show_route()
+        (promoted,) = app.store.list_assets(app._user_id, REPORT_KIND)
+        assert promoted.source == fleet.asset_id
+        assert app.store._load_any(fleet.asset_id).report is None
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{promoted.asset_id}"
+
+    async def test_command_palette_offers_create_report_and_create_dashboard(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        ids = {item["id"] for item in app._command_palette.items()}
+        assert "action:create_report" in ids
+        assert "action:create_dashboard" not in ids
+        report = app._make_standalone_report(title="Fleet report")
+        app._load_dashboard_sync(report.asset_id)
+        ids = {item["id"] for item in app._command_palette.items()}
+        assert "action:create_dashboard" in ids
+        assert "action:create_report" not in ids
+
+    def test_create_copy_dialog_validates_and_submits_mode(self):
+        fleet = _fleet()
+        created = []
+        closed = []
+        parts = build_create_copy_dialog(
+            fleet,
+            REPORT_KIND,
+            default_title="Fleet report",
+            validate_title=lambda t: "Title cannot be empty." if not t else None,
+            on_create=lambda title, empty: created.append((title, empty)),
+            on_close=lambda: closed.append(True),
+        )
+        assert parts.dialog_title == "Create a report"
+        assert parts.title_input.value == "Fleet report"
+        assert parts.start_with.value == "seeded"
+        assert not parts.create_button.disabled
+        parts.title_input._process_events({"value_input": ""})
+        assert parts.create_button.disabled
+        parts.title_input._process_events({"value_input": "Q3 review"})
+        assert not parts.create_button.disabled
+        parts.start_with.value = "empty"
+        parts.create_button.clicks += 1
+        assert created == [("Q3 review", True)]
+        assert closed == [True]
 
     @pytest.mark.parametrize("gone", [True, False])
     async def test_the_link_is_hidden_when_the_dashboard_is_gone_or_not_readable(self, app, gone):

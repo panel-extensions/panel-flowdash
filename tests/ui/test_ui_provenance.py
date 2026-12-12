@@ -14,7 +14,7 @@ from panel_agents import RunState, events as ev
 from pydantic_ai import Agent
 
 from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
-from panel_flowdash.asset_store import MemoryAssetStore
+from panel_flowdash.asset_store import REPORT_KIND, MemoryAssetStore
 from panel_flowdash.turns import agent_edits
 
 from ..test_agent_ops import _editor
@@ -255,6 +255,7 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     source = _report_editor()
     store = MemoryAssetStore()
     model = source.to_model()
+    model.kind = REPORT_KIND
     model.user_id = resolve_identity().user
     store.save_asset(model)
     source.dispose()
@@ -262,14 +263,12 @@ def test_how_was_this_made_opens_the_sheet_in_report_view(page):
     apps = []
     page.set_viewport_size({"width": 1280, "height": 900})
     _serve_app(page, store, f"/asset/{model.asset_id}", apps)
-    expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    report = page.locator(".flowdash-report")
+    expect(report.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     editor = apps[0]._editor
     in_session(page, editor, lambda: setattr(editor, "agent_state", _report_run_state()))
 
-    # Open the Report surface and click "How was this made?" under "Answered by the assistant".
-    page.get_by_role("button", name="Report", exact=True).click()
-    report = page.locator(".flowdash-report")
-    expect(report).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    # Click "How was this made?" under "Answered by the assistant".
     report.locator(".fd-report-how-made").click()
 
     paper = page.locator(".flowdash-inspect-sheet .MuiDrawer-paper")

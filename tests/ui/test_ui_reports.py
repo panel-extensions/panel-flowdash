@@ -7,7 +7,7 @@ from panel.tests.util import wait_until
 
 from panel_flowdash.agent.yaml_format import dashboard_from_dict, parse_yaml
 from panel_flowdash.app import FlowDashApp
-from panel_flowdash.asset_store import REPORT_KIND, AssetModel, AssetStore
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel, AssetStore
 from panel_flowdash.auth import AuthConfig, resolve_identity
 
 from .test_ui_report import DOC, REPORT
@@ -23,10 +23,10 @@ def _user():
     return resolve_identity(AuthConfig()).user
 
 
-def _plant(store: AssetStore) -> AssetModel:
-    """Store the Plant dashboard, with its report, as the session's user's."""
+def _plant(store: AssetStore, *, with_report: bool = True) -> AssetModel:
+    """Store the Plant dashboard (with or without an embedded report) as the session's user's."""
     created = store.create_asset(_user(), "Plant")
-    data = dashboard_from_dict(parse_yaml(DOC + REPORT))
+    data = dashboard_from_dict(parse_yaml(DOC + (REPORT if with_report else "")))
     model = AssetModel.from_dict(
         {**data, "asset_id": created.asset_id, "user_id": _user(), "revision": created.revision}
     )
@@ -97,7 +97,7 @@ def test_new_report_opens_the_report_editor_without_a_tile_grid(page, tmp_path):
     (report,) = store.list_assets(_user(), REPORT_KIND)
     wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(page.locator(".fd-output-switch")).to_be_hidden()
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
     expect(page.get_by_role("button", name="Split")).to_have_count(0)
     expect(page.get_by_role("button", name="Dataflow")).to_be_visible()
 
@@ -122,40 +122,122 @@ def test_a_report_opens_from_the_reports_rail_item(page, tmp_path):
     view = page.locator(".flowdash-report")
     expect(view).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(view.get_by_text("40 MW")).to_be_visible()
-    expect(page.locator(".fd-output-switch")).to_be_hidden()
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
 
 
-def test_make_a_standalone_report_from_a_dashboards_report(page, tmp_path):
+def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp_path):
     store, routes = _serve(page, tmp_path)
-    plant = _plant(store)
+    plant = _plant(store, with_report=False)
+    page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, routes)
 
     _titles(page).filter(has_text="Plant").click()
     wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
     expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    page.get_by_role("button", name="Report", exact=True).click()
-    expect(page.locator(".flowdash-report")).to_be_visible()
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
 
+    # Create a report from the dashboard via the ⋮ menu and dialog.
     page.get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="Make a standalone report").click()
+    page.get_by_role("menuitem", name="Create report from this dashboard").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Create a report")
+    expect(dialog).to_contain_text("its own copy of the dashboard's dataflow")
+    expect(dialog.get_by_role("textbox", name="Title")).to_have_value("Plant report")
+    dialog.get_by_role("button", name="Create report").click()
 
-    # The report is created empty and saved with its blocks after, so wait for the save.
-    wait_until(
-        lambda: [r.source for r in store.list_assets(_user(), REPORT_KIND)] == [plant.asset_id],
-        page,
-    )
+    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
     (report,) = store.list_assets(_user(), REPORT_KIND)
-    assert report.title == "Plant review"
+    assert report.title == "Plant report"
     assert report.source == plant.asset_id
     assert {item.instance_id for item in report.items} == {
         item.instance_id for item in plant.items
     }
-    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
+    wait_until(lambda: f"/asset/{report.asset_id}" in page.url and "edit=true" in page.url, page)
     view = page.locator(".flowdash-report")
     expect(view).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(view).to_contain_text("Plant review")
-    expect(page.locator(".fd-output-switch")).to_be_hidden()
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
+    expect(page.locator(".fd-sibling-chip")).to_contain_text("Dashboard: Plant")
+    expect(view.locator(".fd-report-origin")).to_contain_text("Made from the dashboard")
+    expect(view.locator(".fd-report-origin")).to_contain_text("Plant")
+    expect(view.locator(".fd-report-origin")).to_contain_text("its own copy of the dataflow")
+    expect(page.locator(".pa-snackbar")).to_contain_text('Created "Plant report" from Plant')
+
+    # Undo in the snackbar deletes the report and returns to the dashboard.
+    page.locator(".pa-snackbar").get_by_role("button", name="Undo").click()
+    wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
+    wait_until(lambda: store.list_assets(_user(), REPORT_KIND) == [], page)
+
+    # Create the report again and navigate via the sibling chip back and forth.
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Create report from this dashboard").click()
+    page.get_by_role("dialog").get_by_role("button", name="Create report").click()
+    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
+    (report,) = store.list_assets(_user(), REPORT_KIND)
+    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
+    expect(page.locator(".fd-sibling-chip")).to_contain_text(
+        "Dashboard: Plant", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+    page.locator(".fd-sibling-chip").click()
+    wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
+    expect(page.locator(".fd-sibling-chip")).to_contain_text(
+        "Report: Plant report", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+
+    # Follow the Related link in the ⋮ menu back to the report, then create a dashboard from it.
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Report: Plant report").click()
+    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
     page.get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="From Plant").click()
+    page.get_by_role("menuitem", name="Create dashboard from this report").click()
+    dialog = page.get_by_role("dialog")
+    expect(dialog).to_contain_text("Create a dashboard")
+    expect(dialog.get_by_role("textbox", name="Title")).to_have_value("Plant report dashboard")
+    dialog.get_by_role("button", name="Create dashboard").click()
+
+    wait_until(lambda: len(store.list_assets(_user(), DASHBOARD_KIND)) == 2, page)
+    new_dash = next(
+        d for d in store.list_assets(_user(), DASHBOARD_KIND) if d.asset_id != plant.asset_id
+    )
+    assert new_dash.source == report.asset_id
+    assert {item.instance_id for item in new_dash.items} == {
+        item.instance_id for item in report.items
+    }
+    wait_until(lambda: f"/asset/{new_dash.asset_id}" in page.url and "edit=true" in page.url, page)
+    expect(page.locator(".flowdash-tile").first).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-sibling-chip")).to_contain_text("Report: Plant report")
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
+
+
+def test_embedded_report_promotes_and_no_toggle_on_desktop_or_phone(page, tmp_path):
+    store, routes = _serve(page, tmp_path)
+    plant = _plant(store, with_report=True)
+    page.set_viewport_size({"width": 1440, "height": 900})
+    serve_component(page, routes)
+
+    _titles(page).filter(has_text="Plant").click()
     wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
+    expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
+
+    # Opening the embedded report from ⋮ promotes it into a report asset and clears the dashboard's.
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Report", exact=True).click()
+    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
+    (promoted,) = store.list_assets(_user(), REPORT_KIND)
+    assert promoted.title == "Plant review"
+    assert promoted.source == plant.asset_id
+    assert store._load_any(plant.asset_id).report is None
+    wait_until(lambda: f"/asset/{promoted.asset_id}" in page.url, page)
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
+    # At phone width (390 px), there is no toggle in the bar or in the overflow menu.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.goto(page.url.split("/asset/")[0] + f"/asset/{plant.asset_id}")
+    expect(page.get_by_text("40 MW")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
+    page.get_by_role("button", name="More actions").click()
+    expect(page.get_by_role("menuitem", name="Report", exact=True)).to_have_count(0)
+    expect(page.get_by_role("menuitem", name="Create report from this dashboard")).to_be_visible()

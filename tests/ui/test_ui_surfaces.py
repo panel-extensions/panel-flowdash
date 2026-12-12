@@ -11,7 +11,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 
-from .util import serve_component
+from .util import in_session, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -101,9 +101,11 @@ def serve_dark(page, tmp_path, monkeypatch):
     store.save_asset(empty)
     registry = build_registry(EXAMPLE)
 
+    apps = []
+
     def serve(asset_id=None):
         def app():
-            return FlowDashApp(
+            instance = FlowDashApp(
                 registry=registry,
                 store=store,
                 home_dashboard=asset_id or empty.asset_id,
@@ -111,8 +113,11 @@ def serve_dark(page, tmp_path, monkeypatch):
                 editor_options=project.editor_options,
                 page_options={**project.page_options, "dark_theme": True},
             )
+            apps.append(instance)
+            return instance
 
         serve_component(page, app)
+        return apps[-1]
 
     yield serve
     for name in list(sys.modules):
@@ -130,7 +135,7 @@ def _edit(page):
 
 
 def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dark):
-    serve_dark("clean-electricity")
+    app = serve_dark("clean-electricity")
 
     sidebar = _surface(page.locator(".fd-controls-panel .MuiPaper-root").first)
     assert sidebar["page"] != "rgb(255, 255, 255)"
@@ -138,7 +143,7 @@ def test_the_controls_sidebar_and_the_report_notice_in_dark_mode(page, serve_dar
     assert sidebar["shown"] == sidebar["page"]
     assert sidebar["right"] == ["1px", sidebar["divider"]]
 
-    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    in_session(page, app._editor, lambda: setattr(app._editor, "surface", "report"))
     notice = _surface(page.locator(".fd-report-derived .MuiPaper-root").first)
     assert notice["own"] == notice["info"]
     assert notice["shadow"] == "none"

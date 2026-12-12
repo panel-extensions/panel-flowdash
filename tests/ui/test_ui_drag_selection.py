@@ -171,8 +171,8 @@ def test_reordering_report_blocks_selects_no_text(page):
             "blocks": [{"heading": "Summary"}, {"text": TEXT}, {"text": TEXT}],
         }
     )
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-report-handle button")).to_have_count(
         3, timeout=DASHBOARD_LOAD_TIMEOUT

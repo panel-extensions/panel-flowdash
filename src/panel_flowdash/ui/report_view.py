@@ -593,6 +593,47 @@ class ReportView(Viewer):
             css_classes=["fd-report-title-input"],
         )
         self._title_input.param.watch(self._on_title, "value")
+        self._origin_prefix = pmui.Typography(
+            "Made from the dashboard",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_link = pmui.Button(
+            label="",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={
+                "minWidth": 0,
+                "p": 0,
+                "textTransform": "none",
+                "fontSize": "var(--fd-text-sm, 0.75rem)",
+                "lineHeight": "1.2",
+                "fontWeight": 500,
+            },
+            css_classes=["fd-report-origin-link"],
+        )
+        self._origin_asset_id: str | None = None
+        self._origin_link.on_click(self._on_origin_click)
+        self._origin_suffix = pmui.Typography(
+            "",
+            variant="caption",
+            margin=0,
+            sx={"color": "text.secondary"},
+        )
+        self._origin_row = pn.FlexBox(
+            self._origin_prefix,
+            self._origin_link,
+            self._origin_suffix,
+            flex_wrap="wrap",
+            align_items="center",
+            gap=px(2),
+            margin=0,
+            sizing_mode="stretch_width",
+            visible=False,
+            css_classes=["fd-report-origin"],
+        )
         self._customize = pmui.Button(
             label="Customize",
             variant="text",
@@ -669,6 +710,7 @@ class ReportView(Viewer):
             ),
             self._title,
             self._title_input,
+            self._origin_row,
             self._notice,
             margin=0,
             sizing_mode="stretch_width",
@@ -987,6 +1029,7 @@ class ReportView(Viewer):
         self._title_input.visible = authoring
         if authoring and self._title_input.value != resolved.title:
             self._title_input.value = resolved.title
+        self._sync_origin()
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
@@ -1046,6 +1089,27 @@ class ReportView(Viewer):
         elif self._rendering_later:
             self._rendering_later = False
             editor.sync_loading_bar()
+
+    def _sync_origin(self):
+        """Show 'Made from the dashboard <link> on <date> · its own copy of the dataflow' under the title."""
+        editor = self.editor
+        provider = getattr(editor, "_report_origin", None)
+        info = provider(editor.dashboard) if editor.is_report and callable(provider) else None
+        if not info:
+            self._origin_asset_id = None
+            self._origin_row.visible = False
+            return
+        source_id, source_title, date_text = info
+        self._origin_asset_id = source_id
+        self._origin_link.label = source_title
+        prefix = f"on {date_text} · " if date_text else "· "
+        self._origin_suffix.object = f"{prefix}its own copy of the dataflow"
+        self._origin_row.visible = True
+
+    def _on_origin_click(self, _event):
+        opener = getattr(self.editor, "_on_open_asset", None)
+        if self._origin_asset_id and callable(opener):
+            opener(self._origin_asset_id)
 
     def _shown_tile(self, instance_id: str) -> bool:
         return tile_layout.tile_entry(self.editor, instance_id).get("visible") is not False

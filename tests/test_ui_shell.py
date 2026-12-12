@@ -56,11 +56,11 @@ def _labels(editor):
 class TestDashboardBarSections:
     async def test_edit_section(self, editor):
         bar = editor._dashboard_bar
-        assert bar._actions.objects[:2] == [bar.output_toggle, bar.mode_tabs]
+        assert bar._actions.objects[:1] == [bar.mode_tabs]
         # Without a host's assistant, Ask is offered in view mode only.
         assert bar.ask_button not in bar._actions.objects
         editor.assistant = True
-        assert bar._actions.objects[:3] == [bar.output_toggle, bar.mode_tabs, bar.ask_button]
+        assert bar._actions.objects[:2] == [bar.mode_tabs, bar.ask_button]
         for item in (bar.settings_button, bar.overflow, bar.discard_button, bar.done_button):
             assert item in bar._actions.objects
         assert bar._actions.objects[-3:] == [
@@ -74,7 +74,6 @@ class TestDashboardBarSections:
         editor.editable = False
         bar = editor._dashboard_bar
         assert bar._actions.objects == [
-            bar.output_toggle,
             bar.ask_button,
             bar.edit_button,
             bar.refresh_button,
@@ -100,7 +99,6 @@ class TestDashboardBarSections:
         editor.param.update(editable=False, read_only=True)
         bar = editor._dashboard_bar
         assert bar._actions.objects == [
-            bar.output_toggle,
             bar.ask_button,
             bar.refresh_button,
             bar.refresh_period,
@@ -115,7 +113,6 @@ class TestDashboardBarSections:
         actions = [item["action"] if item else None for item in bar.overflow.items]
         assert actions == [
             "mode:explore",
-            "mode:report",
             "mode:edit",
             "refresh",
             "fullscreen",
@@ -140,12 +137,12 @@ class TestDashboardBarSections:
         editor.on_comments = opened.append
         bar.breakpoint = "sm"
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[:4] == ["output:report", "comments", "fullscreen", None]
-        bar._on_overflow(bar.overflow.items[1])
+        assert actions[:3] == ["comments", "fullscreen", None]
+        bar._on_overflow(bar.overflow.items[0])
         assert opened == [None]
         editor.on_comments = None
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[:3] == ["output:report", "fullscreen", None]
+        assert actions[:2] == ["fullscreen", None]
         # Edit mode has neither.
         editor.editable = True
         assert "fullscreen" not in [(item or {}).get("action") for item in bar.overflow.items]
@@ -155,15 +152,16 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         bar.breakpoint = "xs"
         actions = [item["action"] if item else None for item in bar.overflow.items]
-        assert actions[3:6] == ["refresh", "comments", "fullscreen"]
+        assert actions[2:5] == ["refresh", "comments", "fullscreen"]
 
-    async def test_a_narrow_window_finds_report_in_the_overflow_menu(self, editor):
+    async def test_no_output_switch_entry_at_any_width(self, editor):
         bar = editor._dashboard_bar
-        bar.breakpoint = "md"
-        assert bar.overflow.items[0]["action"] == "output:report"
-        bar._on_overflow(bar.overflow.items[0])
-        assert editor.surface == "report"
-        assert all((item or {}).get("action") != "output:report" for item in bar.overflow.items)
+        for bp in ("xs", "sm", "md", "lg", "xl"):
+            bar.breakpoint = bp
+            assert all(
+                (item or {}).get("action") not in ("output:report", "mode:report", "tab:report")
+                for item in bar.overflow.items
+            )
 
     @pytest.mark.parametrize(
         ("width", "expected"),
@@ -187,12 +185,14 @@ class TestDashboardBarSections:
         editor._split_view.storage.window_width = 360
         assert bar.breakpoint == "xs"
         assert "settings" in _actions(bar)
+        editor._split_view.storage.window_width = 700
+        assert bar.breakpoint == "sm"
+        assert "settings" in _actions(bar)
         editor._split_view.storage.window_width = 1000
         assert bar.breakpoint == "md"
-        assert "output:report" in _actions(bar)
+        assert "settings" not in _actions(bar)
         editor._split_view.storage.window_width = 1440
         assert bar.breakpoint == "lg"
-        assert "output:report" not in _actions(bar)
 
     async def test_app_keeps_page_breakpoint_authoritative_over_window_width(self, tmp_path):
         from panel.util import edit_readonly
@@ -212,7 +212,6 @@ class TestDashboardBarSections:
         assert bar.overflow in bar._actions.objects
         assert [item["action"] for item in bar.overflow.items] == [
             "mode:explore",
-            "mode:report",
             "refresh",
             "fullscreen",
         ]
@@ -221,8 +220,8 @@ class TestDashboardBarSections:
         bar = editor._dashboard_bar
         editor.mode = "wiring"
         bar.breakpoint = "xs"
-        phone = [item["action"] for item in bar.overflow.items[:5]]
-        assert phone == ["tab:explore", "tab:report", "tab:dashboard", "settings", "done"]
+        phone = [item["action"] for item in bar.overflow.items[:4]]
+        assert phone == ["tab:explore", "tab:dashboard", "settings", "done"]
         editor.dirty = True
         assert "discard" in [item["action"] for item in bar.overflow.items if item]
 
@@ -231,16 +230,16 @@ class TestDashboardBarSections:
         editor.mode = "wiring"
         bar.breakpoint = "xs"
         editor.assistant = True
-        phone = [item["action"] for item in bar.overflow.items[:6]]
-        assert phone[3:] == ["assistant:open", "settings", "done"]
-        assert bar.overflow.items[3]["label"] == "Assistant"
-        assert bar.overflow.items[3]["icon"] == "smart_toy"
-        bar._on_overflow(bar.overflow.items[3])
+        phone = [item["action"] for item in bar.overflow.items[:5]]
+        assert phone[2:] == ["assistant:open", "settings", "done"]
+        assert bar.overflow.items[2]["label"] == "Assistant"
+        assert bar.overflow.items[2]["icon"] == "smart_toy"
+        bar._on_overflow(bar.overflow.items[2])
         assert editor.ask and editor.editable and editor.surface == "workspace"
-        assert bar.overflow.items[3]["label"] == "Close assistant"
-        bar._on_overflow(bar.overflow.items[3])
+        assert bar.overflow.items[2]["label"] == "Close assistant"
+        bar._on_overflow(bar.overflow.items[2])
         assert not editor.ask
-        assert bar.overflow.items[3]["label"] == "Assistant"
+        assert bar.overflow.items[2]["label"] == "Assistant"
         # In view mode Ask is the Explore view, the menu's Ask.
         editor.editable = False
         assert "Assistant" not in _labels(editor)

@@ -399,7 +399,7 @@ def test_the_bar_follows_changes_made_in_one_update(editor):
     bar = editor._dashboard_bar
     editor.editable = False
     editor.param.update(surface="report", ask=True)
-    assert bar.output_toggle.value == "report" and bar.ask_button.value
+    assert bar.ask_button.value
     editor.param.update(assistant=True, read_only=True)
     assert bar.edit_button not in bar._actions
     bar.param.update(layout="full", placement="header")
