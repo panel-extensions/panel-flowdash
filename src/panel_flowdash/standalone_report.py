@@ -72,7 +72,7 @@ def with_upstream(model: AssetModel, nodes: Collection[str]) -> set[str]:
 
 def report_node_order(model: AssetModel) -> list[str]:
     """Return the unique node instance ids shown by *model*'s report blocks, in block order."""
-    present = {item.instance_id for item in model.items}
+    present = {item.instance_id for item in model.nodes()}
     groups = {group.id: group.nodes for group in model.groups}
     ordered: list[str] = []
     seen: set[str] = set()
@@ -90,7 +90,7 @@ def report_node_order(model: AssetModel) -> list[str]:
             for iid in groups.get(block["group"], ()):
                 add(iid)
         elif kind == "turn":
-            for item in model.items:
+            for item in model.nodes():
                 if item.origin == block["turn"]:
                     add(item.instance_id)
     return ordered
@@ -100,8 +100,8 @@ def report_node_order(model: AssetModel) -> list[str]:
 class _CopiedGraph:
     """Whole-graph components copied from a source asset via :func:`copy_nodes`."""
 
-    items: list
-    edges: list
+    nodes: list
+    links: list
     kept: set[str]
     groups: list
     turns: list
@@ -111,7 +111,7 @@ class _CopiedGraph:
 
 def _copy_graph_parts(source: AssetModel, *, extra_turn_ids: Collection[str] = ()) -> _CopiedGraph:
     """Copy every node, edge, group, turn, parameter and filter from *source*."""
-    copied = copy_nodes(source, [item.instance_id for item in source.items])
+    copied = copy_nodes(source, [item.instance_id for item in source.nodes()])
     items = copied.items
     edges = copied.edges
     kept = set(copied.id_map)
@@ -136,8 +136,8 @@ def _copy_graph_parts(source: AssetModel, *, extra_turn_ids: Collection[str] = (
                 del entry["exclude"]
         filters.append(entry)
     return _CopiedGraph(
-        items=items,
-        edges=edges,
+        nodes=items,
+        links=edges,
         kept=kept,
         groups=groups,
         turns=turns,
@@ -176,8 +176,8 @@ def standalone_report(
         asset_id=asset_id,
         user_id=user_id,
         title=title,
-        items=parts.items,
-        edges=parts.edges,
+        items=parts.nodes,
+        edges=parts.links,
         permission=copy.deepcopy(permission) if permission is not None else Permission(),
         settings=copy.deepcopy(source.settings),
         turns=parts.turns,
@@ -210,7 +210,7 @@ def dashboard_from_report(
     tile grid over the copied dataflow.
     """
     parts = _copy_graph_parts(source)
-    items = parts.items
+    items = parts.nodes
 
     if empty:
         tile_layout = [
@@ -258,7 +258,7 @@ def dashboard_from_report(
         user_id=user_id,
         title=title,
         items=items,
-        edges=parts.edges,
+        edges=parts.links,
         tile_layout=tile_layout,
         reference_width=reference_width,
         permission=Permission(),
@@ -322,7 +322,7 @@ def format_short_date(value: dt.datetime | None) -> str:
 
 def _copied_from_assets(model: AssetModel) -> set[str]:
     assets: set[str] = set()
-    for item in model.items:
+    for item in model.nodes():
         origin = item.copied_from
         if isinstance(origin, Mapping):
             asset = origin.get("asset")
