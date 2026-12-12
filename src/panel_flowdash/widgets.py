@@ -19,6 +19,7 @@ from panel_flowdash.selection import SelectionFilter
 from panel_flowdash.text_components import TEXT_COMPONENTS
 from panel_flowdash.tool_node import TOOL_COMPONENTS
 from panel_flowdash.ui.number_widgets import format_problem, thresholds_problems
+from panel_flowdash.views import VIEW_COMPONENTS
 
 _COMMON_CONFIG = ["label", "description", "min_widget_width"]
 _SLIDER_FORMAT = pmui.FloatSlider.param.format.default
@@ -1053,13 +1054,17 @@ def check_kpi(config, inputs):
     check_config=check_kpi,
     description=(
         "Card showing one headline number under a short label. Wire a Number to the value "
-        "input; wire a second Number to reference to show the change from it, e.g. last "
-        "period's value. Thresholds color the number, e.g. red below a target."
+        "input, or wire any Narwhals frame or Queryable to data (choosing a column and "
+        "aggregation, pushed down lazily); wire a second Number to reference to show the "
+        "change from it, e.g. last period's value. Thresholds color the number, e.g. red "
+        "below a target."
     ),
-    summary="Card with one headline number, and its change from a reference.",
+    summary="Card with one headline number from a Number or Queryable, and its change from a reference.",
     tags=["view"],
     config=[
         "label",
+        "column",
+        "aggregation",
         "format",
         "prefix",
         "suffix",
@@ -1071,6 +1076,7 @@ def check_kpi(config, inputs):
     requires=[
         {"key": "value", "type": "Number", "required": False},
         {"key": "reference", "type": "Number", "required": False},
+        {"key": "data", "type": "Queryable", "required": False},
     ],
     default_size={"width": 280, "height": 130},
     min_size={"width": 150, "height": 90},
@@ -1080,6 +1086,16 @@ class KPI(Viewer):
     """A headline number, with its change from a reference value."""
 
     label = param.String(default="KPI", doc="Heading shown above the number.")
+    column = param.String(
+        default="",
+        doc="Column of the connected data input to read; empty picks the first numeric column.",
+        metadata={"flowdash": {"choices": "columns", "of": "data"}},
+    )
+    aggregation = param.Selector(
+        default="first",
+        objects=["first", "last", "sum", "mean", "median", "min", "max", "count", "nunique"],
+        doc="How a headline number is reduced from the connected data input.",
+    )
     format = param.String(
         default="",
         doc="""
@@ -1111,6 +1127,10 @@ class KPI(Viewer):
     )
     value = param.Number(default=None, allow_None=True)
     reference = param.Number(default=None, allow_None=True)
+    data = param.Parameter(
+        default=None,
+        doc="Optional Narwhals frame or Queryable to aggregate when value is not wired.",
+    )
 
     def __init__(self, **params):
         super().__init__(**params)
@@ -1118,6 +1138,32 @@ class KPI(Viewer):
         self._pane = pn.pane.HTML(
             self._html(), stylesheets=[_KPI_CSS], sizing_mode="stretch_width", margin=0
         )
+
+    def _resolved_value(self) -> float | None:
+        """Return the headline number from ``value`` or lazily aggregated from ``data``."""
+        if self.value is not None:
+            return self.value
+        if self.data is None:
+            return None
+        from panel_flowdash.queryable import queryable_aggregate, try_as_queryable
+        from panel_flowdash.util import is_failure
+
+        if is_failure(self.data):
+            return None
+        q = try_as_queryable(self.data)
+        if q is None:
+            return None
+        try:
+            scalar = queryable_aggregate(q, self.column or None, self.aggregation)
+        except Exception:
+            return None
+        if scalar is None or isinstance(scalar, bool):
+            return None
+        try:
+            num = float(scalar)
+        except (TypeError, ValueError):
+            return None
+        return num if math.isfinite(num) else None
 
     def _color(self, value) -> str | None:
         thresholds = []
@@ -1152,7 +1198,7 @@ class KPI(Viewer):
 
     def _html(self) -> str:
         label = f'<div class="fd-kpi-label">{html.escape(self.label)}</div>' if self.label else ""
-        value = self.value
+        value = self._resolved_value()
         if value is None or not math.isfinite(value):
             number = '<div class="fd-kpi-value fd-kpi-empty">&ndash;</div>'
             delta = ""
@@ -1176,6 +1222,8 @@ class KPI(Viewer):
 
     @param.depends(
         "label",
+        "column",
+        "aggregation",
         "format",
         "prefix",
         "suffix",
@@ -1185,6 +1233,7 @@ class KPI(Viewer):
         "thresholds",
         "value",
         "reference",
+        "data",
         watch=True,
     )
     def _update(self):
@@ -1195,7 +1244,7 @@ class KPI(Viewer):
         from panel_flowdash.export import KPI as KPIBlock
         from panel_flowdash.text_components import html_to_text
 
-        value = self.value
+        value = self._resolved_value()
         problem = (format_problem(self.format) if self.format else None) or ""
         if value is None or not math.isfinite(value):
             return KPIBlock(label=self.label, value="\N{EN DASH}", detail=problem)
@@ -1351,6 +1400,7 @@ BUILTIN_COMPONENTS = {
     "Widgets/Image": Image,
     "Data/FilterBySelection": SelectionFilter,
     **TEXT_COMPONENTS,
+    **VIEW_COMPONENTS,
     **MODEL_COMPONENTS,
     **GATE_COMPONENTS,
     **TOOL_COMPONENTS,

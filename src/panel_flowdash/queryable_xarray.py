@@ -1159,20 +1159,49 @@ class XarrayQueryable:
             pruned_mask = None
         return filtered, pruned_mask, True
 
+    def select(self, columns: Sequence[str]) -> XarrayQueryable:
+        """Return a new :class:`XarrayQueryable` keeping only data variables named in *columns*."""
+        wanted = {str(c) for c in columns}
+        if not wanted:
+            return self
+        keep_vars = [name for name in self._dataset.data_vars if str(name) in wanted]
+        if not keep_vars or len(keep_vars) == len(self._dataset.data_vars):
+            return self
+        subset = self._dataset[keep_vars]
+        return XarrayQueryable(
+            subset,
+            max_where_cells=self._max_where_cells,
+            _cell_mask=self._cell_mask,
+        )
+
     def to_dataset(self) -> xr.Dataset:
         """Return the selected :class:`xarray.Dataset` (lazy/dask arrays stay lazy)."""
         return self._dataset
 
-    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
+    def to_frame(
+        self,
+        *,
+        limit: int | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> nw.DataFrame[t.Any]:
         """Flatten the selected dataset into an eager Narwhals :class:`~narwhals.DataFrame`.
 
-        When *limit* is given, slices outer dimensions before flattening so lazy
-        datasets materialize only the minimal prefix needed to satisfy *limit*.
+        When *columns* is given, drops unrequested data variables before
+        flattening. When *limit* is given, slices outer dimensions before
+        flattening so lazy datasets materialize only the minimal prefix needed
+        to satisfy *limit*.
         """
         import pandas as pd
 
         if limit is not None and limit < 0:
             raise ValueError(f"limit must be non-negative, got {limit!r}.")
+
+        if columns is not None:
+            projected = self.select(columns)
+            if projected is not self:
+                df = projected.to_frame(limit=limit)
+                keep = [str(c) for c in columns if str(c) in df.columns]
+                return df.select(keep) if keep and keep != list(df.columns) else df
 
         ds = self._dataset
         cell_mask = self._cell_mask
@@ -1185,13 +1214,19 @@ class XarrayQueryable:
                     empty_0d[str(k)] = pd.Series([], dtype=v.dtype)
                 for k, v in ds.data_vars.items():
                     empty_0d[str(k)] = pd.Series([], dtype=v.dtype)
-                return nw.from_native(pd.DataFrame(empty_0d))
-            data: dict[str, list[t.Any]] = {}
-            for k, v in ds.coords.items():
-                data[str(k)] = [_unwrap_scalar(v.values)]
-            for k, v in ds.data_vars.items():
-                data[str(k)] = [_unwrap_scalar(v.values)]
-            return nw.from_native(pd.DataFrame(data))
+                out = nw.from_native(pd.DataFrame(empty_0d))
+            else:
+                data: dict[str, list[t.Any]] = {}
+                for k, v in ds.coords.items():
+                    data[str(k)] = [_unwrap_scalar(v.values)]
+                for k, v in ds.data_vars.items():
+                    data[str(k)] = [_unwrap_scalar(v.values)]
+                out = nw.from_native(pd.DataFrame(data))
+            if columns is not None:
+                keep = [str(c) for c in columns if str(c) in out.columns]
+                if keep and keep != list(out.columns):
+                    out = out.select(keep)
+            return out
 
         dim_order = [str(d) for d in ds.dims]
 
@@ -1207,7 +1242,12 @@ class XarrayQueryable:
                 key = str(name)
                 if key not in empty_cols:
                     empty_cols[key] = pd.Series([], dtype=coord.dtype)
-            return nw.from_native(pd.DataFrame(empty_cols))
+            out = nw.from_native(pd.DataFrame(empty_cols))
+            if columns is not None:
+                keep = [str(c) for c in columns if str(c) in out.columns]
+                if keep and keep != list(out.columns):
+                    out = out.select(keep)
+            return out
 
         sliced_ds = ds
         sliced_mask = cell_mask
@@ -1233,7 +1273,12 @@ class XarrayQueryable:
         if limit is not None and len(pdf) > limit:
             pdf = pdf.iloc[:limit].reset_index(drop=True)
 
-        return nw.from_native(pdf)
+        out = nw.from_native(pdf)
+        if columns is not None:
+            keep = [str(c) for c in columns if str(c) in out.columns]
+            if keep and keep != list(out.columns):
+                out = out.select(keep)
+        return out
 
 
 def _xarray_adapter(obj: t.Any) -> Queryable | None:

@@ -411,7 +411,7 @@ pn.Param.mapping[MultilineText] = MultilineInput
         {
             "key": "table",
             "label": "Table",
-            "type": "DataFrame",
+            "type": "Queryable",
             "required": False,
             "blocking": False,
         },
@@ -512,7 +512,7 @@ _HEADING_VARIANTS = {"Title": "h3", "Heading": "h4", "Subheading": "h5", "Sectio
         {
             "key": "table",
             "label": "Table",
-            "type": "DataFrame",
+            "type": "Queryable",
             "required": False,
             "blocking": False,
         },

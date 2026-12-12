@@ -84,6 +84,8 @@ from panel_flowdash.queryable import (
     XarrayQueryable,
     as_queryable,
     is_queryable,
+    queryable_aggregate,
+    queryable_frame,
     register_queryable_adapter,
 )
 from panel_flowdash.registry import (
@@ -116,6 +118,21 @@ from panel_flowdash.transforms import Transform
 from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui.node_preview import PreviewCaller, preview_context, preview_off_loop
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
+from panel_flowdash.views import (
+    VEGA_LITE_SETTINGS,
+    SpecView,
+    VegaLite,
+    chart_notes,
+    check_vegalite,
+    derived_title,
+    drawn_chart,
+    optional_extension_views,
+    register_chart_design_hook,
+    register_optional_view,
+    responsive_spec,
+    themed_spec,
+    vega_lite_default,
+)
 
 _OLD_NAMES = {old: new for new, old in RENAMED_CLASSES.items()}
 
@@ -135,6 +152,7 @@ except importlib.metadata.PackageNotFoundError as e:  # pragma: no cover
 
 __all__: list[str] = [
     "SELECTION_TYPE",
+    "VEGA_LITE_SETTINGS",
     "VIEW_HEADING_CLASS",
     "VIEW_HEADING_STYLESHEET",
     "AssetConflictError",
@@ -193,10 +211,12 @@ __all__: list[str] = [
     "SidebarItem",
     "SidebarSection",
     "SpecSetting",
+    "SpecView",
     "Suggestion",
     "Transform",
     "UnappliedFilter",
     "Upstream",
+    "VegaLite",
     "XarrayQueryable",
     "__version__",
     "agent_edits",
@@ -207,13 +227,17 @@ __all__: list[str] = [
     "build_session_state_class",
     "can_administer",
     "can_edit",
+    "chart_notes",
     "check_requirements",
+    "check_vegalite",
     "columns_of",
     "conversion",
     "convert_value",
     "current_dashboard",
     "current_node_id",
     "dashboard_context",
+    "derived_title",
+    "drawn_chart",
     "from_holoviews",
     "from_vega",
     "is_authorized",
@@ -221,19 +245,27 @@ __all__: list[str] = [
     "link_selection",
     "normalize_components",
     "normalize_port_type",
+    "optional_extension_views",
     "panel_app",
     "placement_context",
     "port_type_color",
     "port_types_compatible",
     "preview_context",
     "preview_off_loop",
+    "queryable_aggregate",
+    "queryable_frame",
     "register",
+    "register_chart_design_hook",
     "register_converter",
     "register_node_action",
+    "register_optional_view",
     "register_port_type",
     "register_queryable_adapter",
     "request_filters",
     "resolve_identity",
+    "responsive_spec",
+    "themed_spec",
     "unregister_node_action",
     "using_dashboard",
+    "vega_lite_default",
 ]

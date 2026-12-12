@@ -904,11 +904,31 @@ class NarwhalsQueryable:
             return self, unapplied
         return NarwhalsQueryable(current), unapplied
 
-    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
-        """Materialize as an eager Narwhals DataFrame, applying *limit* before collecting."""
+    def select(self, columns: Sequence[str]) -> NarwhalsQueryable:
+        """Return a new :class:`NarwhalsQueryable` projected to *columns* without collecting."""
+        nw_schema = self._frame.collect_schema()
+        keep = list(dict.fromkeys(str(c) for c in columns if str(c) in nw_schema))
+        if not keep or keep == list(nw_schema):
+            return self
+        return NarwhalsQueryable(self._frame.select(keep))
+
+    def to_frame(
+        self,
+        *,
+        limit: int | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> nw.DataFrame[t.Any]:
+        """Materialize as an eager Narwhals DataFrame, pushing *columns* and *limit* before collecting."""
         if limit is not None and limit < 0:
             raise ValueError(f"limit must be non-negative, got {limit!r}.")
-        frame = self._frame if limit is None else self._frame.head(limit)
+        frame = self._frame
+        if columns is not None:
+            nw_schema = frame.collect_schema()
+            keep = list(dict.fromkeys(str(c) for c in columns if str(c) in nw_schema))
+            if keep and keep != list(nw_schema):
+                frame = frame.select(keep)
+        if limit is not None:
+            frame = frame.head(limit)
         if isinstance(frame, nw.LazyFrame):
             return frame.collect()
         return frame
@@ -991,6 +1011,128 @@ def queryable_span(q: Queryable, col: str) -> tuple[t.Any, t.Any] | None:
         return min(values), max(values)
     except TypeError:
         return None
+
+
+def _to_frame_accepts_columns(q: Queryable) -> bool:
+    import inspect
+
+    try:
+        sig = inspect.signature(q.to_frame)
+    except (TypeError, ValueError):
+        return False
+    return "columns" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def queryable_frame(
+    q: Queryable,
+    *,
+    columns: Sequence[str] | None = None,
+    limit: int | None = None,
+) -> nw.DataFrame[t.Any]:
+    """Materialize *q* as an eager Narwhals DataFrame, pushing *columns* and *limit* down when supported."""
+    keep: list[str] | None = None
+    if columns is not None:
+        schema = q.schema()
+        keep = list(dict.fromkeys(str(c) for c in columns if str(c) in schema))
+        if not keep:
+            keep = None
+    if keep is not None:
+        selector = getattr(q, "select", None)
+        if callable(selector):
+            q = selector(keep)
+            df = q.to_frame(limit=limit)
+        elif _to_frame_accepts_columns(q):
+            df = q.to_frame(limit=limit, columns=keep)  # type: ignore[call-arg]
+        else:
+            df = q.to_frame(limit=limit)
+        present = [c for c in keep if c in df.columns]
+        if present and present != list(df.columns):
+            df = df.select(present)
+        return df
+    return q.to_frame(limit=limit)
+
+
+_AGGREGATIONS = ("first", "last", "sum", "mean", "median", "min", "max", "count", "nunique")
+
+
+def _narwhals_agg_expr(col: str, agg: str) -> nw.Expr:
+    expr = nw.col(col)
+    if agg == "sum":
+        return expr.sum()
+    if agg == "mean":
+        return expr.mean()
+    if agg == "median":
+        return expr.median()
+    if agg == "min":
+        return expr.min()
+    if agg == "max":
+        return expr.max()
+    if agg == "count":
+        return expr.count()
+    if agg == "nunique":
+        return expr.n_unique()
+    raise ValueError(
+        f"Unsupported aggregation {agg!r}; expected one of {', '.join(_AGGREGATIONS)}."
+    )
+
+
+def queryable_aggregate(
+    q: Queryable,
+    column: str | None = None,
+    agg: str = "first",
+) -> t.Any:
+    """Compute a single scalar from *q* on *column* using *agg*, pushing down lazily when possible."""
+    if agg not in _AGGREGATIONS:
+        raise ValueError(
+            f"Unsupported aggregation {agg!r}; expected one of {', '.join(_AGGREGATIONS)}."
+        )
+    schema = q.schema()
+    if not schema:
+        return None
+    if column:
+        if column not in schema:
+            return None
+        target = column
+    else:
+        target = next(
+            (name for name, meta in schema.items() if meta.kind in ("integer", "number")),
+            next(iter(schema)),
+        )
+
+    if agg == "first":
+        df = queryable_frame(q, columns=[target], limit=1)
+        if len(df) == 0:
+            return None
+        return _unwrap_scalar(df[target][0])
+
+    if isinstance(q, NarwhalsQueryable) and agg != "last":
+        try:
+            sub = q.frame.select(_narwhals_agg_expr(target, agg).alias("__v"))
+            if isinstance(sub, nw.LazyFrame):
+                sub = sub.collect()
+            if len(sub) == 0:
+                return None
+            return _unwrap_scalar(sub["__v"][0])
+        except Exception:
+            pass
+
+    if isinstance(q, NarwhalsQueryable) and agg == "last" and isinstance(q.frame, nw.DataFrame):
+        if len(q.frame) == 0:
+            return None
+        return _unwrap_scalar(q.frame.select(target).tail(1)[target][0])
+
+    df = queryable_frame(q, columns=[target])
+    if len(df) == 0:
+        return None
+    if agg == "last":
+        return _unwrap_scalar(df.tail(1)[target][0])
+    try:
+        res = df.select(_narwhals_agg_expr(target, agg).alias("__v"))
+    except Exception:
+        return None
+    return _unwrap_scalar(res["__v"][0]) if len(res) else None
 
 
 # ---------------------------------------------------------------------------
@@ -1272,7 +1414,9 @@ __all__ = [
     "deliver_for_port",
     "deliver_inputs",
     "is_queryable",
+    "queryable_aggregate",
     "queryable_dataset",
+    "queryable_frame",
     "queryable_span",
     "register_queryable_adapter",
     "to_pandas_frame",

@@ -1,0 +1,611 @@
+"""Tests for Queryable push-down, Views/VegaLite, chart design hooks, KPI & Markdown over Queryables."""
+
+from __future__ import annotations
+
+import typing as t
+from collections.abc import Sequence
+
+import duckdb
+import narwhals as nw
+import pandas as pd
+import panel as pn
+import polars as pl
+import pyarrow as pa
+import pytest
+
+import panel_flowdash as fd
+from panel_flowdash import (
+    FlowDash,
+    NarwhalsQueryable,
+    Predicate,
+    Queryable,
+    Selection,
+    UnappliedFilter,
+    VegaLite,
+    as_queryable,
+    chart_notes,
+    check_vegalite,
+    derived_title,
+    drawn_chart,
+    optional_extension_views,
+    queryable_aggregate,
+    queryable_frame,
+    register_chart_design_hook,
+    register_optional_view,
+    responsive_spec,
+    themed_spec,
+    vega_lite_default,
+)
+from panel_flowdash.agent.ops import DashboardOps
+from panel_flowdash.export.build import ExportContext, _inline_frames, table_block
+from panel_flowdash.registry import register
+from panel_flowdash.text_components import Markdown, check_text, fill_template
+from panel_flowdash.views.chart_design import (
+    OTHER,
+    TOP_CATEGORIES,
+    bars_drawn,
+    unregister_chart_design_hook,
+)
+from panel_flowdash.views.vegalite import (
+    VEGALITE_ID,
+    is_compound_vegalite,
+    selection_warnings,
+    vegalite_fields,
+)
+from panel_flowdash.widgets import KPI
+
+
+class SpyQueryable:
+    """Custom Queryable recording every filter, projection, and limit pushed down."""
+
+    def __init__(
+        self,
+        frame: nw.DataFrame[t.Any],
+        *,
+        log: list[tuple[str, t.Any]] | None = None,
+        reject_columns: set[str] | None = None,
+    ) -> None:
+        self._inner = NarwhalsQueryable(frame)
+        self.log: list[tuple[str, t.Any]] = log if log is not None else []
+        self._reject = set(reject_columns or ())
+
+    def schema(self):
+        return self._inner.schema()
+
+    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
+        self.log.append(("distinct", (col, limit)))
+        return self._inner.distinct_values(col, limit=limit)
+
+    def apply_filters(
+        self, predicates: Sequence[Predicate]
+    ) -> tuple[SpyQueryable, list[UnappliedFilter]]:
+        self.log.append(("apply_filters", tuple(predicates)))
+        kept: list[Predicate] = []
+        rejected: list[UnappliedFilter] = []
+        for p in predicates:
+            if p.column in self._reject:
+                rejected.append(UnappliedFilter(p.column, "rejected by backend"))
+            else:
+                kept.append(p)
+        filtered, unapplied = self._inner.apply_filters(kept)
+        return (
+            SpyQueryable(filtered.to_frame(), log=self.log, reject_columns=self._reject),
+            [*rejected, *unapplied],
+        )
+
+    def select(self, columns: Sequence[str]) -> SpyQueryable:
+        cols = tuple(columns)
+        self.log.append(("select", cols))
+        return SpyQueryable(
+            self._inner.select(cols).to_frame(), log=self.log, reject_columns=self._reject
+        )
+
+    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
+        self.log.append(("to_frame", limit))
+        return self._inner.to_frame(limit=limit)
+
+
+class MinimalQueryable:
+    """Minimal 4-method Queryable with no select() and no columns kwarg on to_frame()."""
+
+    def __init__(self, frame: pd.DataFrame) -> None:
+        self._inner = NarwhalsQueryable(frame)
+
+    def schema(self):
+        return self._inner.schema()
+
+    def distinct_values(self, col: str, limit: int = 200) -> list[t.Any]:
+        return self._inner.distinct_values(col, limit=limit)
+
+    def apply_filters(self, predicates: Sequence[Predicate]):
+        q, unapplied = self._inner.apply_filters(predicates)
+        return MinimalQueryable(q.to_frame().to_pandas()), unapplied
+
+    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
+        return self._inner.to_frame(limit=limit)
+
+
+def _sample_pandas() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "state": ["TX", "TX", "CA", "CA", "NY"],
+            "year": [2020, 2021, 2020, 2021, 2021],
+            "capacity": [100.0, 150.0, 80.0, 120.0, 50.0],
+            "unused_a": ["a", "b", "c", "d", "e"],
+            "unused_b": [1, 2, 3, 4, 5],
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# Queryable projection & aggregation push-down
+# ---------------------------------------------------------------------------
+
+
+class TestQueryablePushdown:
+    def test_narwhals_select_and_to_frame_across_backends(self):
+        pdf = _sample_pandas()
+        pl_df = pl.from_pandas(pdf)
+        pl_lf = pl_df.lazy()
+        pa_tbl = pa.Table.from_pandas(pdf)
+        con = duckdb.connect(":memory:")
+        con.register("src", pdf)
+        duck_rel = con.sql("SELECT * FROM src")
+
+        for native in (pdf, pl_df, pl_lf, pa_tbl, duck_rel):
+            q = as_queryable(native)
+            assert isinstance(q, NarwhalsQueryable)
+            projected = q.select(["state", "capacity"])
+            assert list(projected.schema()) == ["state", "capacity"]
+            out = q.to_frame(columns=["state", "capacity"], limit=3)
+            assert isinstance(out, nw.DataFrame)
+            assert list(out.columns) == ["state", "capacity"]
+            assert len(out) == 3
+
+    def test_queryable_frame_pushes_select_and_limit_or_falls_back(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        df = queryable_frame(spy, columns=["state", "capacity"], limit=2)
+        assert list(df.columns) == ["state", "capacity"]
+        assert len(df) == 2
+        assert ("select", ("state", "capacity")) in spy.log
+        assert ("to_frame", 2) in spy.log
+
+        minimal = MinimalQueryable(_sample_pandas())
+        assert isinstance(minimal, Queryable)
+        df2 = queryable_frame(minimal, columns=["state", "capacity"], limit=2)
+        assert list(df2.columns) == ["state", "capacity"]
+        assert len(df2) == 2
+
+    def test_queryable_aggregate_across_backends(self):
+        pdf = _sample_pandas()
+        pl_lf = pl.from_pandas(pdf).lazy()
+        con = duckdb.connect(":memory:")
+        con.register("src", pdf)
+        duck_rel = con.sql("SELECT * FROM src")
+
+        for native in (pdf, pl_lf, duck_rel):
+            q = as_queryable(native)
+            assert queryable_aggregate(q, "capacity", "first") == 100.0
+            assert queryable_aggregate(q, "capacity", "last") == 50.0
+            assert queryable_aggregate(q, "capacity", "sum") == 500.0
+            assert queryable_aggregate(q, "capacity", "mean") == 100.0
+            assert queryable_aggregate(q, "capacity", "min") == 50.0
+            assert queryable_aggregate(q, "capacity", "max") == 150.0
+            assert queryable_aggregate(q, "capacity", "count") == 5
+            assert queryable_aggregate(q, "state", "nunique") == 3
+
+    def test_queryable_aggregate_first_pushes_limit_one(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        val = queryable_aggregate(spy, "capacity", "first")
+        assert val == 100.0
+        assert ("select", ("capacity",)) in spy.log
+        assert ("to_frame", 1) in spy.log
+
+    def test_xarray_queryable_projection(self):
+        xr = pytest.importorskip("xarray")
+        ds = xr.Dataset(
+            {
+                "temp": (["x", "y"], [[1.0, 2.0], [3.0, 4.0]]),
+                "rain": (["x", "y"], [[0.1, 0.2], [0.3, 0.4]]),
+            },
+            coords={"x": [0, 1], "y": [10, 20]},
+        )
+        q = as_queryable(ds)
+        projected = q.select(["x", "y", "temp"])
+        assert "temp" in projected.to_dataset().data_vars
+        assert "rain" not in projected.to_dataset().data_vars
+        df = queryable_frame(q, columns=["x", "temp"], limit=2)
+        assert list(df.columns) == ["x", "temp"]
+        assert len(df) == 2
+
+
+# ---------------------------------------------------------------------------
+# Vega-Lite spec validation, defaults, chart design hooks
+# ---------------------------------------------------------------------------
+
+
+class TestVegaLiteValidationAndDesign:
+    def test_check_vegalite_accepts_valid_and_normalizes_comma_format(self):
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "type": "quantitative", "axis": {"format": ","}},
+            },
+        }
+        checked = check_vegalite(spec, ["state", "capacity"])
+        assert checked["encoding"]["y"]["axis"]["format"] == ",~r"
+        assert vegalite_fields(checked) == {"state", "capacity"}
+
+    def test_check_vegalite_rejects_urls_inline_data_and_unknown_columns(self):
+        with pytest.raises(ValueError, match="remove `data`"):
+            check_vegalite({"mark": "bar", "data": {"values": [{"x": 1}]}}, ["x"])
+        with pytest.raises(ValueError, match="URLs"):
+            check_vegalite({"mark": "bar", "encoding": {"href": {"value": "https://x"}}}, ["x"])
+        with pytest.raises(ValueError, match="does not have"):
+            check_vegalite(
+                {"mark": "bar", "encoding": {"x": {"field": "missing", "type": "nominal"}}},
+                ["state"],
+            )
+
+    def test_selection_warnings_and_compound(self):
+        spec = {
+            "mark": "bar",
+            "params": [{"name": "p", "select": {"type": "point"}}],
+            "encoding": {"x": {"field": "state", "type": "nominal"}},
+        }
+        warns = selection_warnings(spec)
+        assert any("position" in w for w in warns)
+        assert is_compound_vegalite({"hconcat": [{"mark": "bar"}]}) is True
+        assert responsive_spec({"mark": "bar"})["width"] == "container"
+        assert "width" not in responsive_spec({"hconcat": [{"mark": "bar"}]})
+        themed = themed_spec({"mark": "bar"}, "viridis")
+        assert themed["config"]["background"] == "transparent"
+        assert themed["config"]["range"]["category"] == {"scheme": "viridis"}
+
+    def test_vega_lite_default_from_queryable_schema(self):
+        q = as_queryable(_sample_pandas())
+        spec = vega_lite_default(q.schema())
+        assert spec is not None
+        assert spec["mark"] == "line"
+        assert spec["encoding"]["x"]["field"] == "year"
+        assert spec["title"] == "Capacity by year"
+
+    def test_chart_design_drawn_on_polars_and_pandas(self):
+        pl_df = pl.DataFrame(
+            {
+                "category": [f"C{i}" for i in range(25)],
+                "amount": [float(i + 1) * 100 for i in range(25)],
+                "year": [2020 + (i % 5) for i in range(25)],
+                "month": [(i % 12) + 1 for i in range(25)],
+            }
+        )
+        bar_spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "category", "type": "nominal"},
+                "y": {"field": "amount", "type": "quantitative"},
+            },
+        }
+        assert derived_title(bar_spec) == "Amount by category"
+        assert bars_drawn(bar_spec, pl_df) == TOP_CATEGORIES
+        d_spec, d_df = drawn_chart(bar_spec, nw.from_native(pl_df))
+        assert d_spec["mark"]["tooltip"] is True
+        assert d_spec["config"]["numberFormat"] == ",.2~f"
+        assert OTHER in d_df["category"].to_list()
+        assert len(d_df) == TOP_CATEGORIES
+        notes = chart_notes(bar_spec, pl_df)
+        assert any(OTHER in n for n in notes)
+
+        # Year on line chart -> temporal year axis (no 2,020 comma)
+        line_spec = {
+            "mark": "line",
+            "encoding": {
+                "x": {"field": "year", "type": "quantitative"},
+                "y": {"field": "amount", "type": "quantitative"},
+            },
+        }
+        l_spec, _ = drawn_chart(line_spec, nw.from_native(pl_df))
+        assert l_spec["encoding"]["x"]["type"] == "temporal"
+        assert l_spec["encoding"]["x"]["timeUnit"] == "year"
+
+        # Month numbers 1..12 -> ordinal with Jan..Dec labelExpr
+        m_spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "month", "type": "quantitative"},
+                "y": {"field": "amount", "type": "quantitative"},
+            },
+        }
+        m_drawn, _ = drawn_chart(m_spec, nw.from_native(pl_df))
+        assert m_drawn["encoding"]["x"]["type"] == "ordinal"
+        assert "Jan" in m_drawn["encoding"]["x"]["axis"]["labelExpr"]
+
+    def test_custom_chart_design_hook(self):
+        def add_subtitle(spec, frame):
+            spec["description"] = f"{len(frame)} rows"
+            return spec, frame
+
+        register_chart_design_hook(add_subtitle)
+        try:
+            spec, _ = drawn_chart(
+                {"mark": "point", "encoding": {"x": {"field": "year", "type": "quantitative"}}},
+                nw.from_native(_sample_pandas()),
+            )
+            assert spec["description"] == "5 rows"
+        finally:
+            unregister_chart_design_hook(add_subtitle)
+
+
+# ---------------------------------------------------------------------------
+# VegaLite built-in view node with Narwhals & Queryable push-down
+# ---------------------------------------------------------------------------
+
+
+class TestVegaLiteView:
+    def test_renders_across_backends_and_pushes_projection_and_limit(self):
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "aggregate": "sum", "type": "quantitative"},
+            },
+        }
+        pdf = _sample_pandas()
+        pl_lf = pl.from_pandas(pdf).lazy()
+        con = duckdb.connect(":memory:")
+        con.register("src", pdf)
+        duck_rel = con.sql("SELECT * FROM src")
+
+        for native in (pdf, pl_lf, duck_rel):
+            view = VegaLite(data=native, spec=spec)
+            assert view._error == ""
+            assert isinstance(view._rendered, pn.pane.Vega)
+            values = view._rendered.object["data"]["values"]
+            assert len(values) == 5
+            assert set(values[0]) == {"state", "capacity"}
+
+        spy = SpyQueryable(nw.from_native(pdf))
+        view = VegaLite(data=spy, spec=spec, row_limit=3)
+        assert ("select", ("state", "capacity")) in spy.log
+        assert ("to_frame", 3) in spy.log
+        assert len(view._rendered.object["data"]["values"]) == 3
+
+    def test_shared_upstream_queryable_global_filters_opt_out_and_unapplied_hint(self):
+        import param
+        from panel.viewable import Viewer
+
+        pdf = _sample_pandas()
+        spy = SpyQueryable(nw.from_native(pdf), reject_columns={"year"})
+
+        @register(
+            page=False,
+            component=True,
+            title="Spy Source",
+            provides=[{"key": "data", "type": "Queryable"}],
+        )
+        class SpySource(Viewer):
+            @param.output("data", param.Parameter)
+            def data_out(self):
+                return spy
+
+            def __panel__(self):
+                return pn.pane.Str("spy")
+
+        editor = FlowDash({"Test/SpySource": SpySource}, notifications=False)
+        ops = DashboardOps(editor)
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "aggregate": "sum", "type": "quantitative"},
+            },
+        }
+        ops.add_node("Test/SpySource", {}, name="src")
+        ops.add_node(VEGALITE_ID, {"spec": spec}, name="filtered_chart")
+        ops.add_node(VEGALITE_ID, {"spec": spec}, name="opted_out_chart")
+        ops.connect("src.data", "filtered_chart.data")
+        ops.connect("src.data", "opted_out_chart.data")
+
+        f_iid = ops._instance("filtered_chart")
+        o_iid = ops._instance("opted_out_chart")
+        f_view = editor._component_instances[f_iid]
+        o_view = editor._component_instances[o_iid]
+
+        editor.set_filters(
+            [
+                {"column": "state", "label": "State", "value": ["TX"]},
+                {"column": "year", "label": "Year", "value": [2020, 2021]},
+            ]
+        )
+        editor.exclude_from_filter("state", o_iid)
+
+        # Filtered chart sees only TX rows; opted-out chart still sees all 5 rows; upstream unchanged.
+        assert {r["state"] for r in f_view._rendered.object["data"]["values"]} == {"TX"}
+        assert len(f_view._rendered.object["data"]["values"]) == 2
+        assert len(o_view._rendered.object["data"]["values"]) == 5
+        assert len(spy.to_frame()) == 5
+
+        # UnappliedFilter on `year` surfaces in tile notes!
+        _, f_hint, f_detail = editor._global_filters.notes(f_iid)
+        assert "Year" in f_hint
+        assert "rejected by backend" in f_detail
+
+        _, o_hint, o_detail = editor._global_filters.notes(o_iid)
+        assert "State" in o_hint
+        assert "opts out" in o_detail
+        editor.dispose()
+
+    def test_incoming_cross_filter_selection_pushes_down(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "type": "quantitative"},
+            },
+        }
+        sel = Selection(predicates=(Predicate("state", "in", ("CA", "NY")),))
+        view = VegaLite(data=spy, spec=spec, filter_selection=sel)
+        rows = view._rendered.object["data"]["values"]
+        assert {r["state"] for r in rows} == {"CA", "NY"}
+        assert any(op == "apply_filters" for op, _ in spy.log)
+
+    def test_vegalite_export_and_narwhals_inline_frames(self):
+        pl_df = pl.DataFrame({"state": ["TX", "CA"], "capacity": [100.0, 80.0]})
+        spec = {
+            "mark": "bar",
+            "title": "State Capacity",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "type": "quantitative"},
+            },
+        }
+        view = VegaLite(data=pl_df.lazy(), spec=spec)
+        ctx = ExportContext(format="html", node="chart")
+        block = view.__export__(ctx)
+        assert block is not None
+        assert getattr(block, "svg", None) or getattr(block, "text", None)
+
+        # _inline_frames handles Polars LazyFrame & Queryable directly without pandas
+        inlined = _inline_frames({"data": {"values": pl_df.lazy()}})
+        assert inlined["data"]["values"] == [
+            {"state": "TX", "capacity": 100.0},
+            {"state": "CA", "capacity": 80.0},
+        ]
+
+        # table_block handles Polars LazyFrame & Queryable directly
+        tbl = table_block(pl_df.lazy(), max_rows=1)
+        assert tbl.columns == ["state", "capacity"]
+        assert len(tbl.rows) == 1
+
+    def test_vegalite_saved_model_roundtrip_stays_v4(self):
+        from panel_flowdash.agent.yaml_format import dashboard_from_yaml, dashboard_to_yaml
+
+        editor = FlowDash({}, notifications=False)
+        spec = {
+            "mark": "bar",
+            "encoding": {
+                "x": {"field": "state", "type": "nominal"},
+                "y": {"field": "capacity", "type": "quantitative"},
+            },
+        }
+        editor.add_component(VEGALITE_ID, config={"spec": spec})
+        model = editor.to_model("Vega Roundtrip")
+        assert model.version == 4
+        yaml_text = dashboard_to_yaml(model)
+        assert "flowdash: 1" in yaml_text
+        raw = dashboard_from_yaml(yaml_text, base=model)
+        assert raw["version"] == 4
+        loaded = fd.AssetModel.from_dict(
+            {"asset_id": model.asset_id, "user_id": model.user_id, **raw}
+        )
+        editor.load_model(loaded)
+        loaded_inst = next(
+            inst for inst in editor._component_instances.values() if isinstance(inst, VegaLite)
+        )
+        assert loaded_inst.spec == spec
+        editor.dispose()
+
+    def test_optional_extension_registry_is_lazy(self):
+        called = []
+        register_optional_view(
+            "Views/FakeMissingExt",
+            "definitely_not_installed_panel_ext_xyz",
+            lambda: called.append(True),
+        )
+        views = optional_extension_views()
+        assert "Views/FakeMissingExt" not in views
+        assert called == []
+
+
+# ---------------------------------------------------------------------------
+# KPI and Markdown over Narwhals & Queryable
+# ---------------------------------------------------------------------------
+
+
+class TestKPIAndMarkdownQueryable:
+    def test_kpi_reads_polars_duckdb_and_pushes_global_filters(self):
+        pdf = _sample_pandas()
+        pl_lf = pl.from_pandas(pdf).lazy()
+        con = duckdb.connect(":memory:")
+        con.register("src", pdf)
+        duck_rel = con.sql("SELECT * FROM src")
+
+        kpi_pl = KPI(label="Total MW", data=pl_lf, column="capacity", aggregation="sum")
+        assert "500" in kpi_pl._pane.object
+
+        kpi_duck = KPI(label="Max MW", data=duck_rel, column="capacity", aggregation="max")
+        assert "150" in kpi_duck._pane.object
+
+        import param
+        from panel.viewable import Viewer
+
+        # Global filter push-down on KPI wired to Queryable
+        @register(
+            page=False,
+            component=True,
+            title="Polars Source",
+            provides=[{"key": "data", "type": "Queryable"}],
+        )
+        class PolarsSource(Viewer):
+            @param.output("data", param.Parameter)
+            def data_out(self):
+                return pl_lf
+
+            def __panel__(self):
+                return pn.pane.Str("polars")
+
+        editor = FlowDash({"Test/Polars": PolarsSource}, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("Test/Polars", {}, name="src")
+        ops.add_node(
+            "Widgets/KPI",
+            {"label": "Total", "column": "capacity", "aggregation": "sum"},
+            name="total",
+        )
+        ops.connect("src.data", "total.data")
+        kpi_iid = ops._instance("total")
+        kpi_inst = editor._component_instances[kpi_iid]
+        assert "500" in kpi_inst._pane.object
+
+        editor.set_filters([{"column": "state", "label": "State", "value": ["TX"]}])
+        assert "250" in kpi_inst._pane.object
+        assert editor._global_filters.notes(kpi_iid)[1] == ""
+
+        editor.exclude_from_filter("state", kpi_iid)
+        assert "500" in kpi_inst._pane.object
+        assert "State" in editor._global_filters.notes(kpi_iid)[1]
+        editor.dispose()
+
+    def test_markdown_pushes_projection_and_limit_on_queryable(self):
+        spy = SpyQueryable(nw.from_native(_sample_pandas()))
+        rendered = fill_template(
+            "Top state: {{ table.state }} ({{ table.capacity:,.0f }})", None, table=spy
+        )
+        assert rendered == "Top state: TX (100)"
+        assert ("select", ("state",)) in spy.log
+        assert ("select", ("capacity",)) in spy.log
+        assert ("to_frame", 1) in spy.log
+
+        spy2 = SpyQueryable(nw.from_native(_sample_pandas()))
+        each_text = fill_template(
+            "{{#each table limit=2}}- {{ .state }}: {{ .capacity:,.0f }}\n{{/each}}",
+            None,
+            table=spy2,
+        )
+        assert each_text == "- TX: 100\n- TX: 150\n"
+        assert ("select", ("state", "capacity")) in spy2.log
+        assert ("to_frame", 2) in spy2.log
+
+        # Missing column check uses schema() without fetching rows
+        spy3 = SpyQueryable(nw.from_native(_sample_pandas()))
+        problems = check_text({"text": "{{ table.bogus }}"}, {"table": spy3})
+        assert len(problems) == 1
+        assert not any(op == "to_frame" for op, _ in spy3.log)
+
+        # Markdown component wired to Polars LazyFrame + global filter push-down
+        pl_lf = pl.from_pandas(_sample_pandas()).lazy()
+        md = Markdown(text="State: {{ table.state }}", table=pl_lf)
+        assert "TX" in md._pane.object
+        assert md.__export__(ExportContext()).markdown == "State: TX"
