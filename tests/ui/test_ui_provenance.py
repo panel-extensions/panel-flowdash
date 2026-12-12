@@ -337,6 +337,29 @@ def test_editing_from_explore_hands_the_open_sheet_to_the_history_tab(page):
     expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
 
 
+def test_turning_provenance_off_removes_the_history_tab_in_place(page):
+    editor = _serve_report_app(page)
+    in_session(page, editor, lambda: setattr(editor, "surface", "explore"))
+    expect(page.locator(".flowdash-explore")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    in_session(page, editor, lambda: editor.show_how_made("output"))
+    page.get_by_role("button", name="Edit", exact=True).click()
+    sidecar = page.locator(".fd-sidecar")
+    expect(sidecar.get_by_role("tab", name="History", selected=True)).to_be_visible(timeout=8000)
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+    in_session(page, editor, lambda: setattr(editor, "provenance", False))
+    expect(sidecar.get_by_role("tab", name="History")).to_have_count(0, timeout=8000)
+    expect(sidecar.get_by_role("tab", name="Settings", selected=True)).to_be_visible()
+    expect(sidecar.locator(".sv-question")).to_have_count(0)
+
+    in_session(page, editor, lambda: setattr(editor, "provenance", True))
+    history = sidecar.get_by_role("tab", name="History")
+    expect(history).to_be_visible(timeout=8000)
+    expect(sidecar.get_by_role("tab", name="Settings", selected=True)).to_be_visible()
+    history.click()
+    expect(sidecar.locator(".sv-question")).to_have_text("How much does the plant make?")
+
+
 def test_how_was_this_made_works_from_explore_and_dashboard_surfaces(page):
     editor = _report_editor()
     page.set_viewport_size({"width": 1280, "height": 900})

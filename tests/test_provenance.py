@@ -42,6 +42,10 @@ def _texts(objects) -> str:
     return "\n".join(out)
 
 
+def _history_span(inspector):
+    return inspector._history_release.__self__
+
+
 @pytest.fixture
 def viewing(editor):
     """The editor in view mode, where the action opens the side sheet."""
@@ -79,7 +83,7 @@ def test_in_edit_mode_it_opens_the_sidecars_history_tab(editor):
     history = inspector._history_column.objects
     assert "fd-history-caption" in history[0].css_classes
     assert "span-view" in history[1].css_classes
-    span = inspector._releases[-1].__self__
+    span = _history_span(inspector)
     assert not span._released
     inspector.refresh(force=True)
     assert span._released
@@ -459,10 +463,6 @@ def test_entering_edit_mode_in_preview_keeps_the_sheet_on_the_workspace(viewing)
     assert not viewing._inspector.visible
     assert sheet.open
     assert "flowdash-inspecting" in viewing._ask_row.css_classes
-
-
-def _history_span(inspector):
-    return next(r.__self__ for r in inspector._releases if getattr(r, "__name__", "") == "release")
 
 
 @pytest.mark.parametrize("surface", ["report", "explore"])

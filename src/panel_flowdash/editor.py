@@ -3873,10 +3873,9 @@ class FlowDash(Viewer):
 
     @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
-        # The History tab redacts and is offered as the sheet is, so a shown node is
-        # rebuilt with the new rights, which also releases the span it followed.
+        # The History tab redacts and is offered as the sheet is.
         if (inspector := getattr(self, "_inspector", None)) is not None:
-            inspector.refresh_node(keep_tab=True)
+            inspector.refresh_history()
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)

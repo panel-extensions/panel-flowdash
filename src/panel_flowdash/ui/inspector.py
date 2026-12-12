@@ -897,6 +897,7 @@ class Inspector(Viewer):
         self._tab_labels: list[str] = []
         self._history_column: pn.Column | None = None
         self._history_turn: str | None = None
+        self._history_release: t.Callable[[], None] | None = None
         # The Spec tab's content: the code panel, or where to find it.
         self._spec_column: pn.Column | None = None
         # What the Spec tab says while the code panel is under the canvas, and for which state.
@@ -1101,22 +1102,42 @@ class Inspector(Viewer):
         self._body[:] = objects
         self._sync_save()
 
-    def refresh_node(self, keep_tab: bool = False):
-        """Rebuild a node's view if it is shown, e.g. once its spec moves to or from the code panel.
+    def refresh_node(self):
+        """Rebuild a node's view if it is shown, e.g. once its spec moves to or from the code panel."""
+        if self.visible and (self._shown or ("",))[0] == "node":
+            self.refresh(force=True)
 
-        With *keep_tab* the tab on screen stays active if the rebuilt view still has it.
+    def refresh_history(self):
+        """Offer and fill the shown component's History tab with the editor's current rights.
+
+        Only the tab changes, so the Settings form and an edit it is checking are kept.
         """
-        if not self.visible or (self._shown or ("",))[0] != "node":
-            return
+        self._release_history()
         tabs = self._node_tabs
-        tab = self._tab_labels[tabs.active] if keep_tab and tabs is not None else None
-        self.refresh(force=True)
-        if tab is not None and self._node_tabs is not None and tab in self._tab_labels:
-            self._opening = True
-            try:
-                self._node_tabs.active = self._tab_labels.index(tab)
-            finally:
-                self._opening = False
+        if not self.visible or tabs is None or (self._shown or ("",))[0] != "node":
+            return
+        has = HISTORY in self._tab_labels
+        if self.editor.made_by_agent(self._shown[1]) == has:
+            if has and self._tab_labels[tabs.active] == HISTORY:
+                self._fill_history()
+            elif has:
+                self._history_column[:] = []
+            return
+        if has:
+            index = self._tab_labels.index(HISTORY)
+            if tabs.active == index:
+                self._opening = True
+                try:
+                    tabs.active = self._tab_labels.index(SETTINGS)
+                finally:
+                    self._opening = False
+            del self._tab_labels[index]
+            tabs.pop(index)
+            self._history_column = None
+        else:
+            self._history_column = self._new_history_column()
+            self._tab_labels.append(HISTORY)
+            tabs.append((HISTORY, self._history_column))
 
     def refresh_summary(self):
         """Rebuild the dashboard summary if it is shown, e.g. after the issues changed."""
@@ -1139,6 +1160,7 @@ class Inspector(Viewer):
         self._data_view = None
         self._node_tabs = None
         self._tab_labels = []
+        self._release_history()
         self._history_column = None
         self._release_spec_tab()
         if self.tile_options is not None:
@@ -1740,9 +1762,7 @@ class Inspector(Viewer):
             )
             pages.insert(1, (SPEC, self._spec_column))
         if editor.made_by_agent(instance_id):
-            self._history_column = pn.Column(
-                margin=m(4, 5, 5), sizing_mode="stretch_width", css_classes=["fd-history"]
-            )
+            self._history_column = self._new_history_column()
             pages.append((HISTORY, self._history_column))
         self._tab_labels = [label for label, _ in pages]
         kind = editor._node_role(item["component_id"])
@@ -1909,15 +1929,27 @@ class Inspector(Viewer):
         self._spec_note = (key, note)
         return note
 
+    def _new_history_column(self) -> pn.Column:
+        return pn.Column(
+            margin=m(4, 5, 5), sizing_mode="stretch_width", css_classes=["fd-history"]
+        )
+
+    def _release_history(self):
+        # The span the History tab follows, released apart from the rest of the view.
+        release, self._history_release = self._history_release, None
+        if release is not None:
+            release()
+
     def _fill_history(self):
         """Show how the shown component was made, or how a later turn changed it."""
         column = self._history_column
         if column is None or (self._shown or ("",))[0] != "node":
             return
         instance_id = self._shown[1]
+        self._release_history()
         caption, body, span = self.editor._how_made_parts(instance_id, self._history_turn)
         if span is not None:
-            self._releases.append(span.release)
+            self._history_release = span.release
         heading = [_caption(caption, margin=(0, 0, 8, 0), css_classes=["fd-history-caption"])]
         if self._history_turn is not None:
             back = pmui.Button(
