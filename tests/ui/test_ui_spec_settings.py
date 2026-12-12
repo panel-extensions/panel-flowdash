@@ -4,6 +4,7 @@ import json
 
 import pandas as pd
 import panel as pn
+import panel_material_ui as pmui
 import param
 import pytest
 from panel.tests.util import wait_until
@@ -12,6 +13,7 @@ from panel.viewable import Viewer
 from panel_flowdash import SpecSetting, register
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.spec_settings import format_spec
+from panel_flowdash.ui.spec_field import SpecEditor
 from tests.ui.util import serve_component, stable_box
 
 pytest.importorskip("playwright")
@@ -241,3 +243,158 @@ def test_the_form_says_why_it_is_disabled_and_run_reports_it(page):
     expect(page.locator(".fd-spec-editor .ace_content")).to_be_visible(timeout=8000)
     expect(error).to_be_hidden()
     assert editor._component_instances[chart].spec == SPEC
+
+
+# Measure the text line box against the visible inner border of an outlined SpecEditor control.
+# Accounts for HTML <fieldset> layout: when <legend> is display:none the browser paints the top
+# border at fieldset.top instead of through the middle of the legend.
+_MEASURE_INPUT_CENTERING = """(cls) => {
+  const walk = (root, pred, out = []) => {
+    for (const el of root.querySelectorAll("*")) {
+      if (pred(el)) out.push(el)
+      if (el.shadowRoot) walk(el.shadowRoot, pred, out)
+    }
+    return out
+  }
+  const host = walk(document, (el) => el.classList && el.classList.contains(cls))[0]
+  if (!host) return {error: "control not found: " + cls}
+  const root = host.shadowRoot || host
+  const fc = root.querySelector(".MuiFormControl-root")
+  const fcMarginTop = fc ? parseFloat(getComputedStyle(fc).marginTop) : 0
+
+  // Row sibling label sits in the same shadow root as the control host.
+  const rowRoot = host.getRootNode()
+  const labelHost = rowRoot && rowRoot.querySelector ? rowRoot.querySelector(".fd-spec-label") : null
+  const labelRect = labelHost ? labelHost.getBoundingClientRect() : null
+  const labelCenter = labelRect ? labelRect.top + labelRect.height / 2 : null
+
+  const base = root.querySelector(".MuiInputBase-root")
+  const fieldset = root.querySelector("fieldset.MuiOutlinedInput-notchedOutline")
+  if (!base || !fieldset) {
+    const box = host.getBoundingClientRect()
+    const boxCenter = box.top + box.height / 2
+    return {
+      fcMarginTop,
+      labelCenterDelta: labelCenter != null ? boxCenter - labelCenter : null,
+    }
+  }
+
+  const baseRect = base.getBoundingClientRect()
+  const fsRect = fieldset.getBoundingClientRect()
+  const fsCs = getComputedStyle(fieldset)
+  const legend = fieldset.querySelector("legend")
+  const legendCs = legend ? getComputedStyle(legend) : null
+  const legendRect = legend ? legend.getBoundingClientRect() : null
+  const legendRendered = Boolean(legend && legendCs.display !== "none" && legendRect.height > 0)
+  const visibleTop = legendRendered
+    ? Math.max(fsRect.top, legendRect.top + legendRect.height / 2)
+    : fsRect.top
+  const innerTop = visibleTop + (parseFloat(fsCs.borderTopWidth) || 0)
+  const innerBottom = fsRect.bottom - (parseFloat(fsCs.borderBottomWidth) || 0)
+
+  let textTop = null
+  let textBottom = null
+  const selectEl = base.querySelector(".MuiSelect-select")
+  const inputEl = base.querySelector("input.MuiInputBase-input")
+  if (selectEl) {
+    const walker = document.createTreeWalker(selectEl, NodeFilter.SHOW_TEXT)
+    const range = document.createRange()
+    while (walker.nextNode()) {
+      if (walker.currentNode.textContent.trim()) {
+        range.selectNodeContents(walker.currentNode)
+        const r = range.getBoundingClientRect()
+        textTop = r.top
+        textBottom = r.bottom
+        break
+      }
+    }
+  } else if (inputEl) {
+    const ir = inputEl.getBoundingClientRect()
+    const ics = getComputedStyle(inputEl)
+    const contentTop = ir.top + (parseFloat(ics.paddingTop) || 0)
+    const contentBottom = ir.bottom - (parseFloat(ics.paddingBottom) || 0)
+    const probe = document.createElement("span")
+    probe.textContent = inputEl.value || "Ag"
+    probe.style.font = ics.font
+    probe.style.lineHeight = ics.lineHeight
+    probe.style.position = "fixed"
+    probe.style.visibility = "hidden"
+    probe.style.whiteSpace = "pre"
+    document.body.appendChild(probe)
+    const pr = probe.getBoundingClientRect()
+    probe.remove()
+    const mid = (contentTop + contentBottom) / 2
+    textTop = mid - pr.height / 2
+    textBottom = mid + pr.height / 2
+  }
+  if (textTop == null || textBottom == null) return {error: "no text measured for " + cls}
+
+  const gapTop = textTop - innerTop
+  const gapBottom = innerBottom - textBottom
+  const boxCenter = (visibleTop + fsRect.bottom) / 2
+  return {
+    fcMarginTop,
+    baseHeight: baseRect.height,
+    borderHeight: fsRect.bottom - visibleTop,
+    gapTop,
+    gapBottom,
+    offset: (gapTop - gapBottom) / 2,
+    labelCenterDelta: labelCenter != null ? boxCenter - labelCenter : null,
+  }
+}"""
+
+
+def test_form_inputs_centre_their_text_vertically(page):
+    settings = [
+        SpecSetting(
+            "color_scheme",
+            label="Color scheme",
+            widget="select",
+            options=["tableau10", "viridis", "category10"],
+            group="Chart",
+        ),
+        SpecSetting("title", label="Title", widget="text", group="Chart"),
+        SpecSetting("width", label="Width", widget="integer", group="Chart"),
+        SpecSetting("opacity", label="Opacity", widget="number", group="Chart"),
+        SpecSetting(
+            "mark",
+            label="Mark",
+            widget="radio",
+            options={"Bar": "bar", "Line": "line"},
+            group="Chart",
+        ),
+        SpecSetting("stacked", label="Stacked", widget="switch", group="Chart"),
+    ]
+    spec = {
+        "color_scheme": "tableau10",
+        "title": "Capacity by year",
+        "width": 420,
+        "opacity": 0.75,
+        "mark": "bar",
+        "stacked": True,
+    }
+    app = pmui.Page(main=[SpecEditor(value=spec, settings=settings, mode="form", width=420)])
+    serve_component(page, app)
+    expect(page.get_by_role("combobox", name="Color scheme", exact=True)).to_contain_text(
+        "tableau10", timeout=10000
+    )
+    expect(page.get_by_role("textbox", name="Title", exact=True)).to_have_value("Capacity by year")
+
+    for cls in ("fd-spec-color_scheme", "fd-spec-title", "fd-spec-width", "fd-spec-opacity"):
+        m = page.evaluate(_MEASURE_INPUT_CENTERING, cls)
+        assert "error" not in m, m
+        assert m["fcMarginTop"] == 0, f"{cls}: unexpected FormControl top margin {m}"
+        assert abs(m["borderHeight"] - m["baseHeight"]) <= 1.0, f"{cls}: {m}"
+        assert abs(m["offset"]) <= 1.0, f"{cls}: text not centred vertically ({m})"
+        assert m["labelCenterDelta"] is not None
+        assert abs(m["labelCenterDelta"]) <= 1.5, f"{cls}: row label misaligned ({m})"
+
+    # Focusing an outlined input keeps the thicker focus outline flush and centred too.
+    page.get_by_role("textbox", name="Title", exact=True).focus()
+    focused = page.evaluate(_MEASURE_INPUT_CENTERING, "fd-spec-title")
+    assert abs(focused["offset"]) <= 1.0, f"focused title: {focused}"
+    assert abs(focused["borderHeight"] - focused["baseHeight"]) <= 1.0, f"focused title: {focused}"
+
+    radio = page.evaluate(_MEASURE_INPUT_CENTERING, "fd-spec-mark")
+    assert radio["fcMarginTop"] == 0, radio
+    assert radio["labelCenterDelta"] is not None and abs(radio["labelCenterDelta"]) <= 1.5, radio
