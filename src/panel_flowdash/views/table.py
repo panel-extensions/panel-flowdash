@@ -1,0 +1,436 @@
+"""Built-in Table spec view backed by Narwhals, :class:`Queryable`, and Panel's Tabulator.
+
+The node renders out of the box with an empty spec. The spec holds a curated
+subset of Tabulator options validated against the input schema, with typed
+built-in formatters (``FORMATTERS``) restricted to plain-value renderers that
+never interpret cell data or formatter parameters as raw HTML.
+"""
+
+from __future__ import annotations
+
+import copy
+import typing as t
+from collections.abc import Collection, Mapping
+
+import narwhals as nw
+import panel as pn
+
+from panel_flowdash.queryable import ColumnMeta, Queryable
+from panel_flowdash.spec_settings import SpecSetting
+from panel_flowdash.views._geo import geometry_to_wkt, is_geodataframe
+from panel_flowdash.views.base import PREVIEW_ROWS, SpecView, register_view, spec_param
+
+TABLE_ID = "Views/Table"
+
+LAYOUTS = {
+    "Fit data": "fit_data_fill",
+    "Fill tile": "fit_columns",
+    "Stretch last column": "fit_data_stretch",
+}
+
+TABULATOR_LAYOUTS = (
+    "fit_data",
+    "fit_data_fill",
+    "fit_data_stretch",
+    "fit_data_table",
+    "fit_columns",
+)
+
+FORMATTER_PARAMS: dict[str, tuple[str, ...]] = {
+    "number": ("decimals",),
+    "money": ("symbol", "symbolAfter", "decimals", "thousand", "decimal", "negativeSign"),
+    "plaintext": (),
+    "textarea": (),
+    "progress": ("min", "max", "color", "legend", "legendColor", "legendAlign"),
+    "star": ("stars",),
+    "tickCross": ("allowEmpty", "allowTruthy"),
+    "traffic": ("min", "max"),
+    "color": (),
+}
+
+FORMATTERS = tuple(FORMATTER_PARAMS)
+NUMBER_HINT = 'for thousands separators and decimals use {"type": "number", "decimals": 1}'
+DIRECTIONS = ("asc", "desc")
+
+OPTIONS = {
+    "page_size": "rows per page; without it the table scrolls, and Panel pages more than 200 rows itself",
+    "show_index": "whether to show the index column (default false)",
+    "layout": f"how columns are sized: {', '.join(TABULATOR_LAYOUTS)}",
+    "header_filters": "whether each column header has a filter",
+    "frozen_columns": "columns kept in view while scrolling sideways",
+    "hidden_columns": "columns not shown",
+    "sorters": 'the initial sort, e.g. [{"field": "amount", "dir": "desc"}]; dir defaults to "asc"',
+    "formatters": (
+        'a formatter per column, a name or {"type": name, ...params}: '
+        + "; ".join(
+            f"{name} ({', '.join(params)})" if params else name
+            for name, params in FORMATTER_PARAMS.items()
+        )
+    ),
+    "titles": "a header per column",
+    "widths": "a width in pixels per column",
+}
+
+DEFAULTS: dict[str, t.Any] = {"show_index": False, "layout": "fit_data_fill"}
+
+_COLUMN_KEYS = ("frozen_columns", "hidden_columns", "sorters", "formatters", "titles", "widths")
+
+
+def _is_int(value: t.Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _plain(value: t.Any) -> bool:
+    """Return whether *value* contains no HTML delimiter characters."""
+    return not isinstance(value, str) or not any(c in value for c in "<>&")
+
+
+def _columns_of(spec: Mapping[str, t.Any], key: str) -> list[str]:
+    value = spec.get(key)
+    if key in ("frozen_columns", "hidden_columns"):
+        return list(value) if isinstance(value, list) else []
+    if key == "sorters":
+        return (
+            [s["field"] for s in value if isinstance(s, dict) and "field" in s]
+            if isinstance(value, list)
+            else []
+        )
+    return list(value) if isinstance(value, dict) else []
+
+
+def table_fields(spec: t.Any) -> set[str]:
+    """Return the column names explicitly referenced by a table *spec*."""
+    if not isinstance(spec, dict):
+        return set()
+    return {str(c) for key in _COLUMN_KEYS for c in _columns_of(spec, key)}
+
+
+def _check_formatter(column: str, formatter: t.Any) -> None:
+    name = formatter.get("type") if isinstance(formatter, dict) else formatter
+    if name not in FORMATTERS:
+        raise ValueError(
+            f"The formatter of {column!r} is {name!r}; use one of {', '.join(FORMATTERS)}, "
+            f'as a name or as {{"type": name, ...params}}; {NUMBER_HINT}.'
+        )
+    if isinstance(formatter, dict):
+        allowed = FORMATTER_PARAMS[name]
+        for key, value in formatter.items():
+            if key == "type":
+                continue
+            if key not in allowed:
+                takes = f"takes {', '.join(allowed)}" if allowed else "takes no params"
+                raise ValueError(
+                    f"The {name} formatter of {column!r} {takes}, not {key!r}; {NUMBER_HINT}."
+                )
+            if not isinstance(value, (str, int, float, bool)) or not _plain(value):
+                raise ValueError(
+                    f"The formatter of {column!r} has {key}={value!r}; params are numbers, "
+                    "true/false or text without HTML."
+                )
+            if key == "decimals" and (not _is_int(value) or not 0 <= value <= 10):
+                raise ValueError(
+                    f"decimals of {column!r} is {value!r}; it must be a whole number from 0 to 10."
+                )
+
+
+def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, t.Any]:
+    """Validate a table *spec* against *columns*, returning a copy or raising ``ValueError``."""
+    if spec is None:
+        return {}
+    if not isinstance(spec, dict):
+        raise ValueError("A table spec is an object of Tabulator options.")
+    unknown = [key for key in spec if key not in OPTIONS]
+    if unknown:
+        listed = "; ".join(f"{key}: {text}" for key, text in OPTIONS.items())
+        raise ValueError(
+            f"Unknown table option(s) {', '.join(map(repr, unknown))}. The options are {listed}."
+        )
+    page_size = spec.get("page_size")
+    if page_size is not None and (not _is_int(page_size) or page_size < 1):
+        raise ValueError(
+            f"page_size is {page_size!r}; it must be a whole number of rows, at least 1."
+        )
+    for key in ("show_index", "header_filters"):
+        if key in spec and not isinstance(spec[key], bool):
+            raise ValueError(f"{key} is {spec[key]!r}; it must be true or false.")
+    if "layout" in spec and spec["layout"] not in TABULATOR_LAYOUTS:
+        raise ValueError(
+            f"layout is {spec['layout']!r}; it must be one of {', '.join(TABULATOR_LAYOUTS)}."
+        )
+    for key in ("frozen_columns", "hidden_columns"):
+        if key in spec and not (
+            isinstance(spec[key], list) and all(isinstance(c, str) for c in spec[key])
+        ):
+            raise ValueError(f"{key} must be a list of column names.")
+    for key in ("formatters", "titles", "widths"):
+        if key in spec and not isinstance(spec[key], dict):
+            raise ValueError(f"{key} must map column names to values.")
+    sorters = spec.get("sorters", [])
+    if not isinstance(sorters, list) or not all(
+        isinstance(s, dict)
+        and isinstance(s.get("field"), str)
+        and s.get("dir", "asc") in DIRECTIONS
+        and set(s) <= {"field", "dir"}
+        for s in sorters
+    ):
+        raise ValueError(
+            'sorters must be a list like [{"field": "amount", "dir": "desc"}], dir "asc" or "desc".'
+        )
+    for column, formatter in (spec.get("formatters") or {}).items():
+        _check_formatter(column, formatter)
+    for column, title in (spec.get("titles") or {}).items():
+        if not isinstance(title, str) or not _plain(title):
+            raise ValueError(f"The title of {column!r} must be text without HTML.")
+    for column, width in (spec.get("widths") or {}).items():
+        if not _is_int(width) or width < 1:
+            raise ValueError(
+                f"The width of {column!r} is {width!r}; it must be a whole number of pixels."
+            )
+    if columns:
+        missing = sorted(table_fields(spec) - set(columns))
+        if missing:
+            raise ValueError(
+                f"No column(s) {', '.join(map(repr, missing))} in the input; "
+                f"its columns are {', '.join(columns)}."
+            )
+    return copy.deepcopy(spec)
+
+
+def _tabulator_formatter(formatter: t.Any, whole: bool) -> t.Any:
+    params = dict(formatter) if isinstance(formatter, dict) else {"type": formatter}
+    if params["type"] == "number":
+        decimals = params.pop("decimals", 0 if whole else 2)
+        return {"type": "money", "symbol": "", "precision": decimals}
+    if params["type"] == "money" and "decimals" in params:
+        params["precision"] = params.pop("decimals")
+    return params if isinstance(formatter, dict) else formatter
+
+
+def tabulator_options(
+    spec: Mapping[str, t.Any],
+    whole_columns: Collection[str] = (),
+) -> dict[str, t.Any]:
+    """Convert a checked table *spec* into ``pn.widgets.Tabulator`` constructor kwargs."""
+    options: dict[str, t.Any] = {**DEFAULTS, **copy.deepcopy(dict(spec))}
+    if options.get("formatters"):
+        options["formatters"] = {
+            column: _tabulator_formatter(formatter, column in whole_columns)
+            for column, formatter in options["formatters"].items()
+        }
+    if options.get("sorters"):
+        options["sorters"] = [{"dir": "asc", **sorter} for sorter in options["sorters"]]
+    if options.get("page_size"):
+        options["pagination"] = "remote"
+    else:
+        options.pop("page_size", None)
+    return options
+
+
+def frozen_column(spec: dict[str, t.Any]) -> t.Any:
+    """Return the single frozen column, or the list when multiple are set."""
+    frozen = spec.get("frozen_columns")
+    if isinstance(frozen, list) and len(frozen) == 1:
+        return frozen[0]
+    return frozen or None
+
+
+def set_frozen_column(spec: dict[str, t.Any], value: t.Any) -> None:
+    """Write a single frozen column into *spec*, removing the key when None."""
+    if value is None:
+        spec.pop("frozen_columns", None)
+    else:
+        spec["frozen_columns"] = [value]
+
+
+TABLE_SETTINGS: list[SpecSetting] = [
+    SpecSetting(
+        "page_size",
+        label="Rows per page",
+        widget="integer",
+        group="Table",
+        doc=(
+            "Show the rows in pages of this many. Left empty, the table scrolls "
+            "in its tile, and Panel pages more than 200 rows by itself."
+        ),
+    ),
+    SpecSetting(
+        "layout",
+        label="Column widths",
+        widget="select",
+        options=LAYOUTS,
+        default=DEFAULTS["layout"],
+        group="Table",
+        restrict=False,
+    ),
+    SpecSetting(
+        "frozen_columns",
+        label="Freeze column",
+        widget="select",
+        group="Table",
+        choices="columns",
+        of="data",
+        restrict=False,
+        get=frozen_column,
+        set=set_frozen_column,
+        doc="A column kept in view while the table scrolls sideways.",
+    ),
+    SpecSetting(
+        "show_index",
+        label="Index column",
+        widget="switch",
+        default=DEFAULTS["show_index"],
+        group="Table",
+    ),
+    SpecSetting(
+        "header_filters",
+        label="Column filters",
+        widget="switch",
+        default=False,
+        group="Table",
+        doc="A filter under each column header.",
+    ),
+]
+
+
+def _whole_columns_from_frame(
+    frame: nw.DataFrame[t.Any],
+    schema: Mapping[str, ColumnMeta] | None = None,
+) -> tuple[str, ...]:
+    if schema:
+        from_schema = tuple(
+            name
+            for name, meta in schema.items()
+            if meta.kind == "integer" and name in frame.columns
+        )
+        if from_schema:
+            return from_schema
+    return tuple(str(c) for c in frame.columns if frame[c].dtype.is_integer())
+
+
+@register_view(
+    title="Table",
+    icon="table_view",
+    extensions=["tabulator"],
+    description=(
+        "A Tabulator table over any Narwhals frame or Queryable with global filter and row-limit "
+        "push-down, paging, sorting, frozen/hidden columns, and typed safe formatters."
+    ),
+    summary="Tabulator table with Queryable push-down, paging, sorting, and typed formatters.",
+    tags=["table"],
+    config=["row_limit"],
+    default_size={"height": 400},
+    min_size={"height": 200},
+)
+class Table(SpecView):
+    """Built-in Tabulator table view over any Narwhals frame or :class:`Queryable`."""
+
+    spec = spec_param(
+        "Tabulator options for the table; an empty spec shows every column. The options are "
+        + "; ".join(f"{key}: {text}" for key, text in OPTIONS.items())
+        + ".",
+        settings=TABLE_SETTINGS,
+    )
+
+    requires_spec = False
+    _empty = "No table yet"
+
+    check_spec = staticmethod(check_table)
+    spec_fields = staticmethod(table_fields)
+
+    def _needed_columns(
+        self, spec: dict[str, t.Any], schema: Mapping[str, ColumnMeta]
+    ) -> list[str] | None:
+        hidden = set(spec.get("hidden_columns") or ())
+        if not hidden:
+            return None
+        # Only push down column pruning when hidden columns are not needed by sorters or frozen_columns.
+        pinned = set(spec.get("frozen_columns") or ()) | {
+            s["field"] for s in spec.get("sorters") or () if isinstance(s, dict) and "field" in s
+        }
+        droppable = hidden - pinned
+        if not droppable:
+            return None
+        keep = [c for c in schema if c not in droppable]
+        return keep or None
+
+    def _build_pane(
+        self,
+        spec: dict[str, t.Any],
+        frame: nw.DataFrame[t.Any],
+        queryable: Queryable,
+    ) -> pn.widgets.Tabulator:
+        whole = _whole_columns_from_frame(frame, queryable.schema())
+        opts = tabulator_options(spec, whole)
+        # Drop pruned hidden columns from Tabulator's hidden_columns list so it never warns on missing ones.
+        if opts.get("hidden_columns"):
+            present = set(frame.columns)
+            remaining = [c for c in opts["hidden_columns"] if c in present]
+            if remaining:
+                opts["hidden_columns"] = remaining
+            else:
+                opts.pop("hidden_columns", None)
+        pdf = frame.to_pandas()
+        if is_geodataframe(pdf):
+            pdf = geometry_to_wkt(pdf)
+        return pn.widgets.Tabulator(pdf, disabled=True, sizing_mode="stretch_both", **opts)
+
+    def _display_frame(
+        self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any]
+    ) -> nw.DataFrame[t.Any]:
+        hidden = set(spec.get("hidden_columns") or ())
+        keep = [c for c in frame.columns if c not in hidden]
+        out = frame.select(keep) if keep and len(keep) != len(frame.columns) else frame
+        titles = spec.get("titles") or {}
+        rename = {c: str(titles[c]) for c in out.columns if c in titles and str(titles[c]) != c}
+        return out.rename(rename) if rename else out
+
+    def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
+        if frame is None:
+            return "Table"
+        shown = [c for c in frame.columns if c not in set(spec.get("hidden_columns") or ())]
+        rows = len(frame)
+        return (
+            f"Table, {rows:,} row{'' if rows == 1 else 's'}, "
+            f"{len(shown)} column{'' if len(shown) == 1 else 's'}"
+        )
+
+    def __export__(self, ctx: t.Any) -> t.Any:
+        """Export the visible table columns with their configured titles via Narwhals."""
+        if self._last_frame is None:
+            return None
+        display = self._display_frame(self._last_spec or self.spec or {}, self._last_frame)
+        return ctx.table(display)
+
+    def __flowdash_preview__(self, output: str | None = None) -> t.Any:
+        """Return a bounded preview of the visible columns with configured titles."""
+        if self._error:
+            return None
+        if self._rendered is None:
+            return self._empty if self._connected else self._waiting
+        if self._last_frame is None:
+            return "Table"
+        display = self._display_frame(
+            self._last_spec or self.spec or {},
+            self._last_frame.head(PREVIEW_ROWS),
+        )
+        return display.to_pandas()
+
+
+__all__ = [
+    "DEFAULTS",
+    "DIRECTIONS",
+    "FORMATTERS",
+    "FORMATTER_PARAMS",
+    "LAYOUTS",
+    "NUMBER_HINT",
+    "OPTIONS",
+    "TABLE_ID",
+    "TABLE_SETTINGS",
+    "TABULATOR_LAYOUTS",
+    "Table",
+    "check_table",
+    "frozen_column",
+    "set_frozen_column",
+    "table_fields",
+    "tabulator_options",
+]

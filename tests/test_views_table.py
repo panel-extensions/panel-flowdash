@@ -1,0 +1,193 @@
+"""Unit tests for built-in Views/Table with typed Tabulator formatters and Queryable push-down."""
+
+from __future__ import annotations
+
+import duckdb
+import narwhals as nw
+import pandas as pd
+import panel as pn
+import param
+import polars as pl
+import pyarrow as pa
+import pytest
+from panel.viewable import Viewer
+
+from panel_flowdash import (
+    TABLE_SETTINGS,
+    FlowDash,
+    Predicate,
+    Selection,
+    Table,
+    check_table,
+    tabulator_options,
+)
+from panel_flowdash.agent.ops import DashboardOps
+from panel_flowdash.export.build import ExportContext
+from panel_flowdash.registry import register
+from panel_flowdash.views.table import (
+    FORMATTERS,
+    TABLE_ID,
+    frozen_column,
+    set_frozen_column,
+    table_fields,
+)
+
+from .test_views_vegalite import SpyQueryable
+
+
+def _sample_df() -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "state": ["TX", "CA", "NY", "TX"],
+            "turbines": [100, 80, 30, 50],
+            "capacity": [1234.56, 890.12, 345.67, 600.0],
+            "active": [True, True, False, True],
+            "secret_col": ["x", "y", "z", "w"],
+        }
+    )
+
+
+class TestTableValidationAndOptions:
+    def test_check_table_validates_formatters_titles_widths_and_sorters(self):
+        spec = {
+            "page_size": 25,
+            "layout": "fit_columns",
+            "show_index": False,
+            "header_filters": True,
+            "frozen_columns": ["state"],
+            "hidden_columns": ["secret_col"],
+            "sorters": [{"field": "capacity", "dir": "desc"}],
+            "formatters": {
+                "turbines": "number",
+                "capacity": {"type": "money", "symbol": "$", "decimals": 1},
+                "active": {"type": "tickCross", "allowEmpty": True},
+            },
+            "titles": {"capacity": "Capacity (MW)"},
+            "widths": {"state": 100},
+        }
+        cols = ["state", "turbines", "capacity", "active", "secret_col"]
+        checked = check_table(spec, cols)
+        assert checked == spec
+        assert table_fields(checked) == {"state", "secret_col", "capacity", "turbines", "active"}
+
+        opts = tabulator_options(checked, whole_columns=("turbines",))
+        assert opts["pagination"] == "remote"
+        assert opts["formatters"]["turbines"] == {"type": "money", "symbol": "", "precision": 0}
+        assert opts["formatters"]["capacity"] == {"type": "money", "symbol": "$", "precision": 1}
+
+    def test_check_table_refuses_unsafe_formatters_and_html(self):
+        with pytest.raises(ValueError, match="Unknown table option"):
+            check_table({"bogus": 1}, ["a"])
+        with pytest.raises(ValueError, match="use one of"):
+            check_table({"formatters": {"a": "html"}}, ["a"])
+        with pytest.raises(ValueError, match="without HTML"):
+            check_table({"formatters": {"a": {"type": "money", "symbol": "<b>$</b>"}}}, ["a"])
+        with pytest.raises(ValueError, match="without HTML"):
+            check_table({"titles": {"a": "<script>x</script>"}}, ["a"])
+        with pytest.raises(ValueError, match="decimals"):
+            check_table({"formatters": {"a": {"type": "number", "decimals": 20}}}, ["a"])
+        with pytest.raises(ValueError, match="No column"):
+            check_table({"hidden_columns": ["nope"]}, ["a"])
+
+    def test_frozen_column_helpers_and_settings(self):
+        spec: dict = {}
+        assert frozen_column(spec) is None
+        set_frozen_column(spec, "state")
+        assert spec["frozen_columns"] == ["state"]
+        assert frozen_column(spec) == "state"
+        set_frozen_column(spec, None)
+        assert "frozen_columns" not in spec
+        assert any(s.key == "frozen_columns" and s.of == "data" for s in TABLE_SETTINGS)
+        assert "number" in FORMATTERS and "money" in FORMATTERS
+
+
+class TestTableView:
+    def test_renders_across_backends_and_pushes_projection_and_limit(self):
+        pdf = _sample_df()
+        pl_lf = pl.from_pandas(pdf).lazy()
+        pa_tbl = pa.Table.from_pandas(pdf)
+        con = duckdb.connect(":memory:")
+        con.register("src", pdf)
+        duck_rel = con.sql("SELECT * FROM src")
+
+        for native in (pdf, pl_lf, pa_tbl, duck_rel):
+            view = Table(data=native)
+            assert view._error == ""
+            assert isinstance(view._rendered, pn.widgets.Tabulator)
+            assert len(view._rendered.value) == 4
+
+        spy = SpyQueryable(nw.from_native(pdf))
+        view = Table(
+            data=spy,
+            spec={
+                "hidden_columns": ["secret_col"],
+                "formatters": {"turbines": "number", "capacity": "number"},
+                "titles": {"capacity": "Capacity MW"},
+            },
+            row_limit=2,
+        )
+        assert ("select", ("state", "turbines", "capacity", "active")) in spy.log
+        assert ("to_frame", 2) in spy.log
+        assert len(view._rendered.value) == 2
+        assert "secret_col" not in view._rendered.value.columns
+        assert view._rendered.formatters["turbines"] == {
+            "type": "money",
+            "symbol": "",
+            "precision": 0,
+        }
+        assert view._rendered.formatters["capacity"] == {
+            "type": "money",
+            "symbol": "",
+            "precision": 2,
+        }
+
+    def test_global_filters_opt_out_selection_and_export(self):
+        spy = SpyQueryable(nw.from_native(_sample_df()), reject_columns={"active"})
+
+        @register(
+            page=False,
+            component=True,
+            title="Spy Source",
+            provides=[{"key": "data", "type": "Queryable"}],
+        )
+        class SpySource(Viewer):
+            @param.output("data", param.Parameter)
+            def data_out(self):
+                return spy
+
+            def __panel__(self):
+                return pn.pane.Str("spy")
+
+        editor = FlowDash({"Test/SpySource": SpySource}, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("Test/SpySource", {}, name="src")
+        ops.add_node(
+            TABLE_ID,
+            {"spec": {"hidden_columns": ["secret_col"], "titles": {"capacity": "MW"}}},
+            name="tbl",
+        )
+        ops.connect("src.data", "tbl.data")
+        tbl_iid = ops._instance("tbl")
+        tbl = editor._component_instances[tbl_iid]
+
+        editor.set_filters(
+            [
+                {"column": "state", "label": "State", "value": ["TX"]},
+                {"column": "active", "label": "Active", "value": [True]},
+            ]
+        )
+        assert list(tbl._rendered.value["state"]) == ["TX", "TX"]
+        _, hint, detail = editor._global_filters.notes(tbl_iid)
+        assert "Active" in hint
+        assert "rejected by backend" in detail
+
+        # Incoming cross-filter selection composes with global filters
+        tbl.filter_selection = Selection(predicates=(Predicate("turbines", "ge", 80),))
+        assert list(tbl._rendered.value["turbines"]) == [100]
+
+        # Export drops hidden_columns and applies titles
+        exported = tbl.__export__(ExportContext(format="html", node="tbl"))
+        assert "secret_col" not in exported.columns
+        assert "MW" in exported.columns
+        assert len(exported.rows) == 1
+        editor.dispose()
