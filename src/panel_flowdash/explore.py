@@ -353,6 +353,7 @@ class ExploreFeed(Viewer):
         self._refreshing = False
         self._last_target: AddTarget | None | object = _UNSET
         self.snackbar = Snackbar()
+        self._mount_snackbar = True
         # The dashed slot shown below the tiles while an answer's Add to this dashboard is hovered.
         self._slot: DropSlot | None = None
         self._dock_bar: pmui.Row | None = None
@@ -1174,10 +1175,23 @@ class ExploreFeed(Viewer):
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
-        content.extend([self._trace, self.snackbar])
+        content.append(self._trace)
+        if self._mount_snackbar:
+            content.append(self.snackbar)
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
+
+    def use_snackbar(self, snackbar: Snackbar) -> None:
+        """Share a host-mounted *snackbar* instead of mounting a second one inside the feed."""
+        self.snackbar = snackbar
+        self._mount_snackbar = False
+        if self._layout is not None and any(
+            isinstance(obj, Snackbar) for obj in self._layout.objects
+        ):
+            self._layout.objects = [
+                obj for obj in self._layout.objects if not isinstance(obj, Snackbar)
+            ]
 
     def _key(self, event: ev.Event):
         """Return what must match for an applied event to stand; a projected change list may grow."""

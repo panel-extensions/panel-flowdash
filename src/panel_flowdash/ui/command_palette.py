@@ -11,7 +11,7 @@ import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.ui.dashboards import DASHBOARDS_ROUTE
 from panel_flowdash.ui.palette import editor_presets
 from panel_flowdash.value_text import error_text
@@ -688,6 +688,34 @@ class CommandPaletteController:
                         "icon": "tune",
                     }
                 )
+            if (
+                dashboard.kind == DASHBOARD_KIND
+                and self._app._kind_on(REPORT_KIND)
+                and self._app._can_copy_dashboard(dashboard)
+            ):
+                actions.append(
+                    {
+                        "id": "action:create_report",
+                        "label": "Create report from this dashboard",
+                        "description": "A new report with its own copy of the dataflow",
+                        "icon": "note_add",
+                        "keywords": "create report copy standalone document",
+                    }
+                )
+            elif (
+                dashboard.kind == REPORT_KIND
+                and self._app._kind_on(DASHBOARD_KIND)
+                and self._app._can_copy_dashboard(dashboard)
+            ):
+                actions.append(
+                    {
+                        "id": "action:create_dashboard",
+                        "label": "Create dashboard from this report",
+                        "description": "Its charts as tiles, with its own copy of the dataflow",
+                        "icon": "dashboard_customize",
+                        "keywords": "create dashboard copy tiles layout",
+                    }
+                )
         if self._has_rail_toggle():
             shown = self._app._page.rail_open
             actions.append(
@@ -959,3 +987,7 @@ class CommandPaletteController:
             editor.fullscreen = not editor.fullscreen
         elif action == "settings" and not editor.read_only:
             editor._settings_button.clicks += 1
+        elif action == "create_report":
+            app._open_create_report_dialog()
+        elif action == "create_dashboard":
+            app._open_create_dashboard_dialog()

@@ -64,7 +64,7 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
     serve_component(page, editor)
     expect(page.get_by_text("40 MW")).to_be_visible()
 
-    page.get_by_role("button", name="Report", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     report = _report(page)
     expect(report.get_by_text("40 MW")).to_be_visible()
     assert editor.surface == "report" and not editor.explore
@@ -73,18 +73,18 @@ def test_switching_to_the_report_and_back_keeps_the_tiles_working(page):
         report.locator(".fd-report-controls .noUi-target, .fd-report-controls .MuiSlider-root")
     ).to_have_count(1)
 
-    page.get_by_role("button", name="Dashboard", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
     expect(_report(page)).to_have_count(0)
     editor._component_instances["level"].value = 55
     expect(page.get_by_text("55 MW")).to_be_visible()
 
-    page.get_by_role("button", name="Report", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
     # Ask docks the feed beside the report, which stays, and then beside the tiles.
     ask_button(page).click()
     expect(page.locator(".flowdash-explore")).to_be_visible()
     expect(_report(page).get_by_text("55 MW")).to_be_visible()
-    page.get_by_role("button", name="Dashboard", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
     expect(_report(page)).to_have_count(0)
     expect(page.locator(".flowdash-explore")).to_be_visible()
     editor._component_instances["level"].value = 60
@@ -103,9 +103,9 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
         page.locator(".muuri-grid").evaluate_all(
             "(els) => { window.__fdGrids = Array.from(new Set([...(window.__fdGrids || []), ...els])) }"
         )
-        page.get_by_role("button", name="Report", exact=True).click()
+        in_session(page, editor, lambda: setattr(editor, "surface", "report"))
         expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-        page.get_by_role("button", name="Dashboard", exact=True).click()
+        in_session(page, editor, lambda: setattr(editor, "surface", "workspace"))
         expect(_report(page)).to_have_count(0)
         expect(page.get_by_text("40 MW")).to_be_visible()
 
@@ -123,8 +123,8 @@ def test_switching_to_the_report_and_back_releases_the_old_tile_grid(page):
 
 def test_live_values_follow_a_control(page):
     editor = _editor()
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     value = report.locator(".fd-report-value")
     expect(value).to_have_text("40")
@@ -137,8 +137,8 @@ def test_live_values_follow_a_control(page):
 def test_derived_and_authored_reports(page):
     editor = _editor(report=False)
     editor.read_only = False
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     expect(report.get_by_text("Built from this dashboard")).to_be_visible()
     expect(report.get_by_text("Edit the dashboard to customize it.")).to_be_visible()
@@ -156,8 +156,8 @@ def test_derived_and_authored_reports(page):
 
 def test_done_and_pending_turns(page):
     editor = _editor()
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     turn = report.locator(".fd-report-turn")
     expect(turn.get_by_text("How much does the plant make?")).to_be_visible()
@@ -200,8 +200,8 @@ def test_run_answers_a_pending_question_in_place(page):
         editor.end_agent_turns("run-answer")
 
     editor.run_pending = run_pending
+    editor.surface = "report"
     serve_component(page, editor)
-    page.get_by_role("button", name="Report", exact=True).click()
     report = _report(page)
     pending = report.locator(".fd-report-pending")
     run = pending.get_by_role("button", name="Run")
@@ -334,16 +334,12 @@ def test_phone_contents_chip_opens_its_whole_list(page):
     expect(report.locator(".fd-contents-chip .fd-contents-list")).to_be_hidden()
 
 
-def test_a_narrow_window_keeps_report_in_the_switcher_only_while_shown(page):
+def test_no_output_switch_at_narrow_width(page):
     page.set_viewport_size({"width": 1000, "height": 800})
     editor = _editor()
     serve_component(page, editor)
-    report = page.get_by_role("button", name="Report", exact=True)
-    expect(report).to_be_hidden()
-    page.get_by_role("button", name="More actions").click()
-    page.get_by_role("menuitem", name="Report").click()
-    expect(_report(page)).to_be_visible()
-    expect(report).to_be_visible()
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
+    expect(page.get_by_role("button", name="Report", exact=True)).to_have_count(0)
 
 
 # --------------------------------------------------------------------------
@@ -368,12 +364,12 @@ def _author(report=True, extra=False):
     editor = FlowDash({}, notifications=False, editable=True, history_coalesce=0)
     editor.import_dashboard(doc + (REPORT if report else ""))
     editor.read_only = False
+    editor.surface = "report"
     return editor
 
 
 def _open_report(page):
-    """Open the Report view from the view switch, as a person would, in the session's own thread."""
-    page.get_by_role("button", name="Report", exact=True).click()
+    """Wait until the Report view is visible."""
     expect(_report(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
 

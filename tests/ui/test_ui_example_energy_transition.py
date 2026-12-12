@@ -90,15 +90,14 @@ def test_overview_report_fills_its_prose_from_the_tables(page, serve_example):
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
 
-    # The toolbar's, not the navigation's "Reports", which it can reach the page after.
-    page.get_by_role("button", name="Report", exact=True).first.click()
+    # Opening the embedded authored report from the overflow menu promotes it into a report asset.
+    page.get_by_role("button", name="More actions").first.click()
+    page.get_by_role("menuitem", name="Report", exact=True).click()
 
-    expect(page.get_by_text("The state of the energy transition").first).to_be_visible(
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=15000)
+    expect(page.get_by_text("United States", exact=True).filter(visible=True).first).to_be_visible(
         timeout=15000
     )
-    expect(
-        page.get_by_text("United States", exact=True).filter(visible=True).first
-    ).to_be_visible()
     expect(page.get_by_text("{{", exact=False).filter(visible=True)).to_have_count(0)
 
 

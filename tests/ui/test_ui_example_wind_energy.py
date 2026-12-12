@@ -131,13 +131,14 @@ def _bar_button(page, label):
     return page.locator("button").filter(has_text=pattern).filter(visible=True).first
 
 
-def test_view_actions_lead_with_the_output_switch(page, serve_example):
+def test_view_actions_lead_with_ask_and_edit_without_output_switch(page, serve_example):
     serve_example("wind-data-quality")
-    expect(_bar_button(page, "Dashboard")).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
+    expect(_bar_button(page, "Ask")).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
+    expect(page.locator(".fd-output-switch")).to_have_count(0)
 
     boxes = [
         stable_box(_bar_button(page, label), page)
-        for label in ["Dashboard", "Ask", "Edit", "Refresh", "Off", "more_vert"]
+        for label in ["Ask", "Edit", "Refresh", "Off", "more_vert"]
     ]
     lefts = [box["x"] for box in boxes]
     assert lefts == sorted(lefts)

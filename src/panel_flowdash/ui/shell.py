@@ -1029,6 +1029,15 @@ class AppShell:
             key=lambda a: a.updated_at.timestamp() if a.updated_at is not None else float("-inf"),
             reverse=True,
         )
+        related = []
+        if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND):
+            cached = app._editor._dashboard_bar.cached_related(current.asset_id)
+            related = (
+                list(cached)
+                if cached is not None
+                else app._related_assets(current, prefetched={kind: assets})
+            )
+        same_group = ("Reports" if kind == REPORT_KIND else "Dashboards") if related else None
         items = []
         for asset in ordered:
             is_current = asset.asset_id == asset_id
@@ -1040,6 +1049,18 @@ class AppShell:
                     current=is_current,
                     icon=icon,
                     meta=meta,
+                    group=same_group,
+                )
+            )
+        for rel in related:
+            items.append(
+                self._menu_item(
+                    rel.label,
+                    f"{app_module.ASSET_ROUTE_PREFIX}{rel.asset_id}",
+                    current=False,
+                    icon=rel.icon,
+                    meta=rel.subtitle(kind or DASHBOARD_KIND),
+                    group="Related",
                 )
             )
         return Segment(self._dashboard_title(), path, icon, items)

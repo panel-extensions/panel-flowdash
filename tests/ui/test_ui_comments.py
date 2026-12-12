@@ -7,6 +7,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import AuthConfig, Identity, resolve_identity
 from panel_flowdash.comments import Comments, Rights
 from panel_flowdash.component_library import normalize_components
@@ -126,11 +127,21 @@ def test_a_viewer_reads_comments_but_cannot_post(page):
 
 
 def test_the_report_counts_a_nodes_open_comments(page):
-    store, dashboard = _plant(resolve_identity(None).user)
-    _as_owner(store).add(dashboard.asset_id, "Check the units", anchor={"node": "g1"})
-    _serve(page, store)
+    store, report = _plant(resolve_identity(None).user)
+    report.kind = REPORT_KIND
+    report.report = {"blocks": [{"node": "g1"}]}
+    store.save_asset(report)
+    _as_owner(store).add(report.asset_id, "Check the units", anchor={"node": "g1"})
 
-    page.get_by_role("button", name="Report", exact=True).first.click()
+    def app():
+        return FlowDashApp(
+            registry=REGISTRY,
+            store=store,
+            auth_config=AuthConfig(user_groups={"erin": ["ops"]}),
+            notifications=False,
+        )
+
+    serve_component(page, {"/": app, "/asset/[^/]+": app}, suffix=f"/asset/{report.asset_id}")
     button = page.locator(".fd-report-comments")
     expect(button).to_contain_text("1 open comment")
     button.click()

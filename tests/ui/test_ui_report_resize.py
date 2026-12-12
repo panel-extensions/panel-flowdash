@@ -9,6 +9,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from panel_flowdash import AssetItem, MemoryAssetStore, register
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.asset_store import REPORT_KIND
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
@@ -25,7 +26,7 @@ def chart(config):
 def _serve(page):
     """Serve a dashboard whose report shows a chart, open the report and return the session's apps."""
     store = MemoryAssetStore()
-    model = store.create_asset(resolve_identity().user, "Sales")
+    model = store.create_asset(resolve_identity().user, "Sales", kind=REPORT_KIND)
     model.items = [AssetItem(instance_id="sales", component_id="Test/chart")]
     model.report = {"title": "Sales review", "blocks": [{"heading": "Sales"}, {"node": "sales"}]}
     store.save_asset(model)
@@ -48,8 +49,9 @@ def _serve(page):
 
 
 def _open_report(page):
-    page.get_by_role("button", name="Report", exact=True).click(timeout=DASHBOARD_LOAD_TIMEOUT)
-    expect(page.locator(".fd-report-title")).to_have_text("Sales review")
+    expect(page.locator(".fd-report-title")).to_have_text(
+        "Sales review", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
     expect(_sized(page)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
 

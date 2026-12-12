@@ -10085,6 +10085,7 @@ class FlowDash(Viewer):
             model.version = current.version
             model.permission = current.permission
             model.revision = current.revision
+            model.created_at = current.created_at
             model.kind = current.kind
             model.source = current.source
         # Keys this editor has no parameter for stay, so saving does not erase
@@ -10763,6 +10764,7 @@ class FlowDash(Viewer):
             if stored is not None:
                 model.user_id = stored.user_id
                 model.permission = stored.permission
+                model.created_at = stored.created_at
                 if model.kind == CHAT_KIND and not self._loads_chat_graph:
                     # A chat's answers are stored by its exploration; this editor never loaded them.
                     if nodes := model.nodes():

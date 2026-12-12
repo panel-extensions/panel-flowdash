@@ -7,19 +7,24 @@ import base64
 import logging
 import threading
 import time
+import typing as t
 
 import panel as pn
 import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
-from panel_flowdash.ui.output_switch import OutputSwitch
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS, bar_below
 from panel_flowdash.util import close_dialog, confirm, open_dialog
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.standalone_report import RelatedAsset
 
 logger = logging.getLogger(__name__)
 
@@ -369,11 +374,13 @@ class DashboardBar(Viewer):
 
     In view mode it shows the dashboard title, an info button opening the
     description, the health chip (whose popover holds the pipeline and any
-    issues) and the view actions: the Dashboard/Report switch, Ask, Edit,
+    issues), a chip linking to the report or dashboard made from it (or that it
+    was made from), and the view actions: Ask, Edit,
     Refresh (its tooltip says when the dashboard was last refreshed) with the
     auto-refresh period, the editor's ``toolbar_extra`` items, Full screen and
-    an overflow menu (Download, Settings). In edit mode it shows the title with
-    the save state, the same Dashboard/Report switch, the Dataflow/Layout/Split
+    an overflow menu (Create report or dashboard from this one, Related,
+    Download, Settings). In edit mode it shows the title with
+    the save state, the Dataflow/Layout/Split
     tabs (Dataflow/Layout for the report), Ask when the host has an assistant,
     and the edit actions: Settings, an overflow menu (Download, Import file,
     Clear canvas), Discard, Save and Done.
@@ -414,19 +421,58 @@ class DashboardBar(Viewer):
         when leaving edit mode with unsaved changes.""",
     )
 
-    on_standalone_report = param.Callable(
+    on_create_report = param.Callable(
         default=None,
         doc="""
-        Called with no arguments when the user asks to make the dashboard's
-        report a standalone report. The overflow menu offers it on a
-        dashboard's report in view mode, and only when this is set.""",
+        Called with no arguments when the user asks to create a report from
+        the open dashboard. Offered first in the dashboard's overflow menu
+        when this is set and ``may_copy`` allows it.""",
     )
 
-    may_make_standalone_report = param.Callable(
+    on_create_dashboard = param.Callable(
         default=None,
         doc="""
-        Called with the open dashboard; "Make a standalone report" is offered
-        only when it returns True. When unset, every dashboard may.""",
+        Called with no arguments when the user asks to create a dashboard from
+        the open report. Offered first in the report's overflow menu when this
+        is set and ``may_copy`` allows it.""",
+    )
+
+    on_duplicate = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user duplicates the open dashboard
+        or report from its overflow menu.""",
+    )
+
+    on_embedded_report = param.Callable(
+        default=None,
+        doc="""
+        Called with no arguments when the user opens a legacy embedded report
+        carried by the open dashboard (promotes it to a report asset for
+        editors, or opens it read-only for viewers).""",
+    )
+
+    may_copy = param.Callable(
+        default=None,
+        doc="""
+        Called with the open asset; creating a report/dashboard from it or
+        duplicating it is offered only when this returns True. When unset,
+        every asset may be copied.""",
+    )
+
+    related_assets = param.Callable(
+        default=None,
+        doc="""
+        Called with the open dashboard or report; returns a sequence of
+        :class:`~panel_flowdash.standalone_report.RelatedAsset` linked to it
+        via ``source`` or ``copied_from``.""",
+    )
+
+    on_open_asset = param.Callable(
+        default=None,
+        doc="""
+        Called with ``asset_id`` when the user follows a sibling chip or a
+        Related entry in the overflow menu.""",
     )
 
     on_share = param.Callable(
@@ -441,16 +487,15 @@ class DashboardBar(Viewer):
     report_source = param.Callable(
         default=None,
         doc="""
-        Called with an opened standalone report; returns the title of the
-        dashboard it was made from, or None to show no link, e.g. when that
-        dashboard is gone or the viewer may not open it.""",
+        Legacy callback called with an opened report; returns the title of the
+        dashboard it was made from, or None. Used when ``related_assets`` is unset.""",
     )
 
     on_open_source = param.Callable(
         default=None,
         doc="""
-        Called with no arguments when the user follows a standalone report's
-        link back to the dashboard it was made from.""",
+        Legacy callback called with no arguments when the user follows a
+        report's link back to its source dashboard.""",
     )
 
     lineage = param.Callable(
@@ -489,6 +534,12 @@ class DashboardBar(Viewer):
         editor = self.editor
         self._saved_at: str | None = None
         self._source_title: str | None = None
+        self._related: list[RelatedAsset] = []
+        # The asset `_related` was loaded for, and a count of loads, so the report
+        # view and the breadcrumb can reuse it instead of scanning the store again.
+        self._related_for: str | None = None
+        self.related_generation = 0
+        self._primary_sibling_id: str | None = None
         # An Edit click the server got while the asset on screen was still loading, see `_edit`.
         self._edit_when_ready = False
         # Set by a host FlowDashApp that drives `breakpoint` from `Page.breakpoint`.
@@ -562,6 +613,27 @@ class DashboardBar(Viewer):
         self.health = DashboardHealth(editor)
         self.health_popover = HealthPopover(editor=editor, health=self.health)
         self.health_chip = self.health_popover.chip
+        base_sibling_sx = chip_sx("filter", selected=True)
+        self.sibling_chip = chip(
+            "",
+            role="filter",
+            selected=True,
+            icon="description",
+            visible=False,
+            css_classes=["fd-sibling-chip"],
+            sx={
+                **base_sibling_sx,
+                "maxWidth": "240px",
+                "& .MuiChip-label": {
+                    **base_sibling_sx["& .MuiChip-label"],
+                    "overflow": "hidden",
+                    "textOverflow": "ellipsis",
+                    "whiteSpace": "nowrap",
+                },
+            },
+            stylesheets=[HIDE_BELOW_VIEW_MENU],
+        )
+        self.sibling_chip.on_click(self._on_sibling_chip_click)
         self.refresh_text = ""
         self._refreshed_at: str | None = None
 
@@ -606,13 +678,6 @@ class DashboardBar(Viewer):
             stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_BELOW_VIEW_MENU],
         )
         self._syncing = False
-        self.output_switch = OutputSwitch(
-            editor,
-            margin=(0, 4),
-            sx=_TOGGLE_SX,
-            stylesheets=[ICON_ONLY_WHEN_COMPACT, HIDE_ON_PHONE],
-        )
-        self.output_toggle = self.output_switch.toggle
         self.ask_button = pmui.Toggle(
             label="Ask",
             icon="forum",
@@ -638,8 +703,8 @@ class DashboardBar(Viewer):
         self.edit_button.on_click(lambda _event: self._edit())
 
         self.mode_tabs = pmui.RadioButtonGroup(
-            options=self.output_switch.tabs(_EDIT_TABS),
-            value=self.output_switch.tab(),
+            options=_EDIT_TABS,
+            value=self._active_tab(),
             size="small",
             margin=(0, 4, 0, 4),
             sx=_TOGGLE_SX,
@@ -798,7 +863,6 @@ class DashboardBar(Viewer):
                 (self.save_state, None),
                 (self.health_chip, None),
                 (self.refresh_button, None),
-                (self.output_toggle, _TOGGLE_SX),
                 (self.ask_button, _ASK_SX),
                 (self.edit_button, None),
                 (self.mode_tabs, _TOGGLE_SX),
@@ -812,8 +876,28 @@ class DashboardBar(Viewer):
         editor.param.watch(self._on_saved, "saved")
         # The overflow menu offers Comments while the host does.
         editor.param.watch(lambda _event: self.sync(), "on_comments")
+        editor.param.watch(lambda _event: self._sync_overflow(), "asset_kinds")
+        self.param.watch(lambda _event: self.refresh_related(), "related_assets")
         editor.settings.param.watch(self._sync_view_meta, ["description", "refresh_period"])
         self.health.param.watch(self._sync_view_meta, ["tiles"])
+
+    @property
+    def on_standalone_report(self):
+        """Legacy alias for :attr:`on_create_report`."""
+        return self.on_create_report
+
+    @on_standalone_report.setter
+    def on_standalone_report(self, callback):
+        self.on_create_report = callback
+
+    @property
+    def may_make_standalone_report(self):
+        """Legacy alias for :attr:`may_copy`."""
+        return self.may_copy
+
+    @may_make_standalone_report.setter
+    def may_make_standalone_report(self, callback):
+        self.may_copy = callback
 
     @property
     def in_header(self) -> bool:
@@ -851,6 +935,8 @@ class DashboardBar(Viewer):
             items.append(self.info)
         if self.health.tiles:
             items.append(self.health_popover.__panel__())
+        if self.sibling_chip.visible:
+            items.append(self.sibling_chip)
         if full and self.refresh_label.object:
             items.append(self.refresh_label)
         return items
@@ -869,10 +955,6 @@ class DashboardBar(Viewer):
     def is_phone(self) -> bool:
         """Whether the viewport is below the phone (sm) breakpoint."""
         return _below_breakpoint(self.breakpoint, "sm")
-
-    @property
-    def _is_report_narrow(self) -> bool:
-        return _below_breakpoint(self.breakpoint, "lg")
 
     @property
     def _is_settings_narrow(self) -> bool:
@@ -908,13 +990,13 @@ class DashboardBar(Viewer):
         self.info_popup.open = True
 
     def _view_actions(self) -> list:
-        """Actions on the right in view mode: the output switch, Ask and Edit first.
+        """Actions on the right in view mode: Ask and Edit first.
 
-        The order mirrors edit mode, where the output switch and the tabs come
-        first, then the actions (``toolbar_extra`` such as Share) and the overflow menu.
+        The order mirrors edit mode, where the tabs and Ask come first, then
+        the actions (``toolbar_extra`` such as Share) and the overflow menu.
         """
         editor = self.editor
-        actions = [self.output_toggle, self.ask_button]
+        actions = [self.ask_button]
         if not editor.read_only:
             actions.append(self.edit_button)
         actions += [
@@ -929,13 +1011,15 @@ class DashboardBar(Viewer):
 
     def _edit_status(self) -> list:
         """Items on the line under the title in edit mode."""
-        return [self.save_state]
+        items = [self.save_state]
+        if self.sibling_chip.visible:
+            items.append(self.sibling_chip)
+        return items
 
     def _edit_actions(self) -> list:
-        """Actions on the right in edit mode: the output switch, the tabs, split and Ask first."""
+        """Actions on the right in edit mode: the tabs, split and Ask first."""
         ask = [self.ask_button] if self.editor.assistant else []
         return [
-            self.output_toggle,
             self.mode_tabs,
             self.split_button,
             *ask,
@@ -958,7 +1042,6 @@ class DashboardBar(Viewer):
         if self.is_phone:
             phone = self._phone_items()
         else:
-            phone += self.output_switch.menu_items(self._is_report_narrow)
             if self._is_settings_narrow and self.editor.editable and not self.editor.read_only:
                 phone.append(_SETTINGS)
             if self._is_view_narrow and not self.editor.editable:
@@ -974,7 +1057,9 @@ class DashboardBar(Viewer):
             items = [
                 {"label": label, "icon": icon, "action": f"tab:{tab}"}
                 for tab, label, icon in _PHONE_TABS
-                if tab != current and not (editor.is_report and tab == "dashboard")
+                if tab != current
+                and not (editor.shows_report and tab == "dashboard")
+                and not (not editor.shows_report and tab == "report")
             ]
             if editor.assistant:
                 # The drawer stays closed on the Explore view even while Ask is on.
@@ -995,6 +1080,7 @@ class DashboardBar(Viewer):
             # The menu has no disabled entries, so Edit leaves it while the desktop button is disabled.
             and not (mode == "edit" and (editor.read_only or editor.loading_view))
             and not (mode == "view" and editor.shows_report)
+            and not (mode == "report" and not editor.shows_report)
         ]
         about = [_PHONE_ABOUT] if self._offers_info() else []
         return [*items, _PHONE_REFRESH, *self._comments_items(), _PHONE_FULLSCREEN, *about]
@@ -1003,33 +1089,74 @@ class DashboardBar(Viewer):
         """Return the Comments entry when the host offers comments on the open asset."""
         return [_COMMENTS] if self.editor.on_comments is not None else []
 
+    def _can_copy(self, asset) -> bool:
+        return asset is not None and (self.may_copy is None or bool(self.may_copy(asset)))
+
+    def _related_menu_items(self) -> list[dict]:
+        """Entries navigating to related dashboards and reports linked by source/copied_from."""
+        editor = self.editor
+        if self._related and self.on_open_asset is not None:
+            return [
+                {
+                    "label": rel.label,
+                    "icon": rel.icon,
+                    "action": f"open_sibling:{rel.asset_id}",
+                }
+                for rel in self._related
+            ]
+        if self._source_title and self.on_open_source is not None and editor.is_report:
+            return [
+                {
+                    "label": f"Dashboard: {self._source_title}",
+                    "icon": "dashboard",
+                    "action": "open_source",
+                }
+            ]
+        return []
+
     def _menu_items(self) -> list[dict]:
         """Entries of the overflow menu on every screen."""
         editor = self.editor
-        source = (
-            [{"label": f"From {self._source_title}", "icon": "dashboard", "action": "open_source"}]
-            if self._source_title and self.on_open_source is not None and editor.is_report
-            else []
-        )
+        dashboard = editor.dashboard
+        top: list[dict] = []
+        if dashboard is not None:
+            can_copy = self._can_copy(dashboard)
+            kind_enabled = dashboard.kind in editor.asset_kinds
+            if editor.is_report:
+                if self.on_create_dashboard is not None and can_copy:
+                    top.append(_CREATE_DASHBOARD)
+                if self.on_duplicate is not None and can_copy and kind_enabled:
+                    top.append(_DUPLICATE_REPORT)
+            elif dashboard.kind == DASHBOARD_KIND:
+                if self.on_create_report is not None and can_copy:
+                    top.append(_CREATE_REPORT)
+                if dashboard.report is not None:
+                    if editor.surface == "report":
+                        top.append(_BACK_TO_DASHBOARD)
+                    elif self.on_embedded_report is not None:
+                        top.append(_EMBEDDED_REPORT)
+                if self.on_duplicate is not None and can_copy and kind_enabled:
+                    top.append(_DUPLICATE_DASHBOARD)
+
+        related = self._related_menu_items()
+        rest: list[dict] = []
         if not editor.editable:
-            standalone = (
-                [_STANDALONE_REPORT]
-                if self.on_standalone_report is not None
-                and editor.surface == "report"
-                and not editor.is_report
-                and editor.dashboard is not None
-                and (
-                    self.may_make_standalone_report is None
-                    or self.may_make_standalone_report(editor.dashboard)
-                )
-                else []
-            )
-            if editor.read_only:
-                return [*source, *standalone]
-            return [*source, *standalone, _DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
-        items = [*source, _DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
-        if editor._tile_items:
-            items += [None, _CLEAR]
+            if not editor.read_only:
+                rest = [_DOWNLOAD, _DOWNLOAD_YAML, _SETTINGS]
+        else:
+            rest = [_DOWNLOAD, _DOWNLOAD_YAML, _IMPORT]
+            if editor._tile_items:
+                rest += [None, _CLEAR]
+
+        # pmui.MenuButton renders dividers (None) only and has no non-interactive
+        # section headers, so related links are separated by a divider here while
+        # the breadcrumb menu groups them under "Related".
+        sections = [section for section in (top, related, rest) if section]
+        items: list[dict] = []
+        for idx, section in enumerate(sections):
+            if idx:
+                items.append(None)
+            items.extend(section)
         return items
 
     def _on_overflow(self, item):
@@ -1041,10 +1168,10 @@ class DashboardBar(Viewer):
             self._choose_view(value)
         elif kind == "tab":
             self._choose_tab(value)
-        elif kind == "output":
-            self.output_switch.show(value)
         elif kind == "assistant":
             self._show_assistant(value == "open")
+        elif kind == "open_sibling" and self.on_open_asset is not None:
+            self.on_open_asset(value)
         elif action == "refresh":
             self.editor.trigger_refresh()
         elif action == "share" and self.on_share is not None:
@@ -1069,8 +1196,18 @@ class DashboardBar(Viewer):
             self.editor._clear_dialog.open = True
         elif action == "settings":
             self.editor._settings_view.show("general")
-        elif action == "standalone_report" and self.on_standalone_report is not None:
-            self.on_standalone_report()
+        elif (
+            action in ("create_report", "standalone_report") and self.on_create_report is not None
+        ):
+            self.on_create_report()
+        elif action == "create_dashboard" and self.on_create_dashboard is not None:
+            self.on_create_dashboard()
+        elif action == "duplicate" and self.on_duplicate is not None:
+            self.on_duplicate()
+        elif action == "embedded_report" and self.on_embedded_report is not None:
+            self.on_embedded_report()
+        elif action == "back_to_dashboard":
+            self.editor.surface = "workspace"
         elif action == "open_source" and self.on_open_source is not None:
             self.on_open_source()
 
@@ -1079,7 +1216,7 @@ class DashboardBar(Viewer):
     # ------------------------------------------------------------------
 
     def _sync_queries(self, editing: bool):
-        """Drop the labels of the output switch and Ask where the actions of the mode do theirs.
+        """Drop the label of Ask where the actions of the mode do theirs.
 
         In a host header the bar's items follow the header, the ``fd-bar``
         container. In the bar's own row they follow the window, as the
@@ -1089,9 +1226,8 @@ class DashboardBar(Viewer):
         compact = _ICON_ONLY_WHEN_NARROW if editing else ICON_ONLY_WHEN_COMPACT
         window = not self.in_header
         for widget, (stylesheets, sx) in self._bar_queries.items():
-            if widget in (self.output_toggle, self.ask_button):
-                stylesheets = [*(s for s in stylesheets if s not in _COMPACT_STYLESHEETS), compact]
             if widget is self.ask_button:
+                stylesheets = [*(s for s in stylesheets if s not in _COMPACT_STYLESHEETS), compact]
                 sx = _EDIT_ASK_SX if editing else _ASK_SX
             stylesheets = [_follow_window(s, window) for s in stylesheets]
             if widget.stylesheets != stylesheets:
@@ -1122,6 +1258,7 @@ class DashboardBar(Viewer):
             },
         )
         self._update_view_meta()
+        self._sync_sibling_chip()
         self.health_popover.sync()
         self._sync_lead()
         # The hidden download button rides along with the actions, which are always rendered.
@@ -1169,18 +1306,22 @@ class DashboardBar(Viewer):
             stylesheets=[_DANGER_LAST_ITEM] if items and items[-1] is _CLEAR else [],
         )
 
-    def _sync_switchers(self, *_events):
-        """Show the open output in the switch, the open tab in the tabs and whether Ask is open."""
+    def _active_tab(self) -> str | None:
+        """Return the active edit tab: Layout for a report surface, else editor.mode."""
         editor = self.editor
-        switch = self.output_switch
-        switch.sync()
-        options = switch.tabs(_EDIT_TABS)
-        tab = switch.tab()
+        if editor.surface == "report":
+            return "dashboard"
+        return editor.mode if editor.surface == "workspace" else None
+
+    def _sync_switchers(self, *_events):
+        """Show the open tab in the tabs and whether Ask is open."""
+        editor = self.editor
+        tab = self._active_tab()
         # Showing the editor's state is not a choice of the person's.
         self._syncing = True
         try:
-            if self.mode_tabs.options != options or self.mode_tabs.value != tab:
-                self.mode_tabs.param.update(options=options, value=tab)
+            if self.mode_tabs.value != tab:
+                self.mode_tabs.value = tab
             disabled = not editor._can_split
             split_value = editor.split and not disabled
             if self.split_button.value != split_value or self.split_button.disabled != disabled:
@@ -1189,6 +1330,57 @@ class DashboardBar(Viewer):
                 self.ask_button.value = editor.ask
         finally:
             self._syncing = False
+
+    def _load_related(self):
+        """Query related siblings for the open asset and cache them on the bar."""
+        asset = self.editor.dashboard
+        if asset is not None and self.related_assets is not None:
+            self._related = list(self.related_assets(asset) or ())
+        else:
+            self._related = []
+        self._related_for = asset.asset_id if asset is not None else None
+        self.related_generation += 1
+
+    def cached_related(self, asset_id: str) -> tuple[RelatedAsset, ...] | None:
+        """Return the siblings last loaded for *asset_id*, or None if another asset's are cached."""
+        if self.related_assets is None or asset_id != self._related_for:
+            return None
+        return tuple(self._related)
+
+    def refresh_related(self):
+        """Re-fetch related siblings and update the sibling chip and overflow menu."""
+        self._load_related()
+        self._sync_sibling_chip()
+        self._sync_lead()
+        self._sync_overflow()
+
+    def _sync_sibling_chip(self):
+        """Update the top-bar sibling link chip from the cached related siblings."""
+        editor = self.editor
+        if self._related and self.on_open_asset is not None:
+            primary = self._related[0]
+            self._primary_sibling_id = primary.asset_id
+            self.sibling_chip.param.update(
+                label=primary.label,
+                icon=primary.icon,
+                visible=True,
+            )
+        elif self._source_title and self.on_open_source is not None and editor.is_report:
+            self._primary_sibling_id = None
+            self.sibling_chip.param.update(
+                label=f"Dashboard: {self._source_title}",
+                icon="dashboard",
+                visible=True,
+            )
+        else:
+            self._primary_sibling_id = None
+            self.sibling_chip.visible = False
+
+    def _on_sibling_chip_click(self, _event):
+        if self._primary_sibling_id and self.on_open_asset is not None:
+            self.on_open_asset(self._primary_sibling_id)
+        elif self.on_open_source is not None:
+            self.on_open_source()
 
     def _sync_lead(self):
         row = not self.in_header
@@ -1291,9 +1483,10 @@ class DashboardBar(Viewer):
         editor = self.editor
         self._source_title = (
             self.report_source(editor.dashboard)
-            if editor.is_report and self.report_source is not None
+            if editor.is_report and self.related_assets is None and self.report_source is not None
             else None
         )
+        self._load_related()
         self.sync()
 
     def _on_saved(self, _event):
@@ -1329,7 +1522,6 @@ class DashboardBar(Viewer):
             return
         if editor.surface == "explore":
             editor.surface = "workspace"
-        self.output_switch.edit()
         self.request_mode("edit")
 
     def _choose_view(self, view: str):
@@ -1351,7 +1543,8 @@ class DashboardBar(Viewer):
         if tab in _SURFACES:
             editor.surface = tab
             return
-        if self.output_switch.choose_tab(tab):
+        if tab == "dashboard" and editor.is_report:
+            editor.surface = "report"
             return
         with param.parameterized.batch_call_watchers(editor):
             editor.mode = tab
@@ -1474,10 +1667,35 @@ _DOWNLOAD = {"label": "Download", "icon": "download", "action": "download"}
 _DOWNLOAD_YAML = {"label": "Download as YAML", "icon": "data_object", "action": "download_yaml"}
 _IMPORT = {"label": "Import file", "icon": "upload_file", "action": "import"}
 _SETTINGS = {"label": "Settings", "icon": "tune", "action": "settings"}
-_STANDALONE_REPORT = {
-    "label": "Make a standalone report",
+_CREATE_REPORT = {
+    "label": "Create report from this dashboard",
     "icon": "note_add",
-    "action": "standalone_report",
+    "action": "create_report",
+}
+_CREATE_DASHBOARD = {
+    "label": "Create dashboard from this report",
+    "icon": "dashboard_customize",
+    "action": "create_dashboard",
+}
+_DUPLICATE_DASHBOARD = {
+    "label": "Duplicate dashboard",
+    "icon": "content_copy",
+    "action": "duplicate",
+}
+_DUPLICATE_REPORT = {
+    "label": "Duplicate report",
+    "icon": "content_copy",
+    "action": "duplicate",
+}
+_EMBEDDED_REPORT = {
+    "label": "Report",
+    "icon": "description",
+    "action": "embedded_report",
+}
+_BACK_TO_DASHBOARD = {
+    "label": "Back to dashboard",
+    "icon": "dashboard",
+    "action": "back_to_dashboard",
 }
 # The entries standing in for the top bar's actions on phones.
 _PHONE_MODES = [

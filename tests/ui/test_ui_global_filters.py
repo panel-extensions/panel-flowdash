@@ -9,7 +9,7 @@ from panel.viewable import Viewer
 
 from panel_flowdash import FlowDash, register
 
-from .util import DASHBOARD_LOAD_TIMEOUT, open_assistant, serve_component
+from .util import DASHBOARD_LOAD_TIMEOUT, in_session, open_assistant, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -178,7 +178,7 @@ def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):
     wait_until(lambda: [f["column"] for f in editor.filters] == ["state"], page)
     editor.set_filter_value("state", ["CA"])
 
-    page.get_by_role("button", name="Report", exact=True).click()
+    in_session(page, editor, lambda: setattr(editor, "surface", "report"))
     report = page.locator(".flowdash-report")
     expect(report.locator(".fd-filter-bar").get_by_role("combobox", name="state")).to_be_visible()
     expect(report.get_by_text("By state: 1 rows")).to_be_visible()
