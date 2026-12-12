@@ -3429,7 +3429,7 @@ class DashboardOps:
                     insert.index = max(0, insert.index - 1)
                 elif was_inside:
                     insert.inserted = max(0, insert.inserted - 1)
-                if dst < insert.index or (was_above and dst == insert.index):
+                if dst < insert.index or (not was_inside and dst == insert.index):
                     insert.index += 1
                 elif (was_inside and dst <= insert.cursor) or (insert.index < dst < insert.cursor):
                     insert.inserted += 1

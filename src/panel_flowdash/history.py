@@ -972,11 +972,11 @@ class EditHistory:
         *run_id* stays in history so undo steps back cleanly.
         """
         if artifact_id is not None and artifact_id != self.artifact_id:
+            self.editor._discard_tile_layout(run_id)
             for key, request in list(self._requests.items()):
                 if request.run_id == run_id:
                     del self._requests[key]
             return
-        self.editor._discard_tile_layout(run_id)
         own_reqs = [
             request
             for request in self._requests.values()
@@ -986,6 +986,7 @@ class EditHistory:
             if request.stale:
                 self._snapshot_request(request)
         if not self.active:
+            self.editor._discard_tile_layout(run_id)
             self.drop_requests(run_id)
             if self.snapshot()[1] != revision:
                 self._applying = True
@@ -1013,6 +1014,7 @@ class EditHistory:
             and (cur_rev == revision or cur_rev in own_revs)
         )
         if untouched_since_before:
+            self.editor._discard_tile_layout(run_id)
             self.drop_requests(run_id)
             if cur_rev != revision:
                 self._applying = True
@@ -1030,13 +1032,14 @@ class EditHistory:
         for key, request in list(self._requests.items()):
             if request.run_id == run_id:
                 del self._requests[key]
-        if (
+        reverted_tail = (
             has_unpublished
             and self._pending is None
             and not other_pending_reqs
             and applied is not None
             and cur_rev in own_revs
-        ):
+        )
+        if reverted_tail:
             if applied_rev != cur_rev:
                 self._applying = True
                 try:
@@ -1049,6 +1052,19 @@ class EditHistory:
                 self.editor._turn_log.discard(run_id)
         elif has_unpublished:
             self._head = cur_rev
+        has_kept_edits = (
+            artifact is not None and any(v.run_id == run_id for v in artifact.versions)
+        ) or (has_unpublished and not reverted_tail)
+        if has_kept_edits:
+            self._applying = True
+            try:
+                self.editor._release_tile_layout(run_id)
+            finally:
+                self._applying = False
+            if self._saved is not None:
+                self._set_dirty(self.snapshot()[1] != self._saved)
+        else:
+            self.editor._discard_tile_layout(run_id)
 
     def _on_event(self, event):
         if isinstance(event, (RunFinished, RunError)) and self._requests:

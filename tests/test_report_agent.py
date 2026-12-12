@@ -1044,8 +1044,10 @@ async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypat
     cancel()
     await _wait_for(lambda: bool(cancelled))
 
-    # The person's edit survives cancellation; undo steps back cleanly one version at a time.
+    # The person's edit survives cancellation, kept agent tiles get their layout,
+    # and undo steps back cleanly one version at a time.
     assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
     assert editor.undo()
     assert any(b.get("text") == "Original" for b in editor.report["blocks"])
     assert "temp" in {i["instance_id"] for i in editor._tile_items}
@@ -1122,6 +1124,7 @@ async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit
     # Person's edit survives, the agent's unpublished tail is reverted, and undo takes back only the person's edit.
     assert editor.report["blocks"] == [{"heading": "Start"}, {"text": "Person edit"}]
     assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+    assert all(entry.get("instance_id") != "temp" for entry in editor.layout)
     assert editor.undo()
     assert editor.report["blocks"] == [{"heading": "Start"}, {"text": "Original"}]
 
@@ -1236,6 +1239,36 @@ async def test_inline_ask_report_shifts_slot_on_insert_remove_and_move_above(mon
         "P",
         "C",
     ]
+
+    # 5. Move from below slot to slot start after an in-slot insert:
+    # [A, B, C], slot 1 -> insert node at slot -> [A, v, B, C] (slot [1, 2))
+    # -> move C (3) to 1 -> [A, C, v, B] (slot shifts to [2, 3)) -> prose P lands at 2: [A, C, P, v, B].
+    app5 = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops(
+            [
+                {"op": "insert", "block": {"node": "v"}},
+                {"op": "move", "index": 3, "to": 1},
+            ],
+            "P",
+        ),
+    )
+    app5._load_dashboard_sync(asset.asset_id)
+    editor5 = app5._editor
+    editor5.add_component("P/sink", instance_id="v")
+    editor5.set_report(
+        {"blocks": [{"heading": "A"}, {"heading": "B"}, {"heading": "C"}]}, coalesce=False
+    )
+    done5 = []
+    editor5.ask_report(
+        "Insert node, move C above slot, and add prose", 1, on_done=lambda: done5.append(True)
+    )
+    await _wait_for(lambda: bool(done5))
+    assert [
+        b.get("heading") or b.get("text") or b.get("node") for b in editor5.report["blocks"]
+    ] == ["A", "C", "P", "v", "B"]
 
 
 async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypatch):
@@ -1357,4 +1390,58 @@ def test_report_insert_instructions_state_final_reply_becomes_prose(ops):
     text = asset_instructions(ops)
     assert "block index 2" in text
     assert "final reply is inserted into the report" in text
-    assert "empty message" in text
+    assert 'reply with just "Done."' in text
+    assert "instead of an empty message" in text
+
+
+async def test_inline_ask_report_drops_bare_done_reply_when_views_added(monkeypatch):
+    """A bare 'Done.' reply after adding a view is not inserted as report prose."""
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "view_only"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        yield "Done."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Add a view only", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+
+    assert [next(k for k in b if k != "origin") for b in editor.report["blocks"]] == [
+        "heading",
+        "node",
+    ]
+    assert editor.report["blocks"][1]["node"] == "view_only"

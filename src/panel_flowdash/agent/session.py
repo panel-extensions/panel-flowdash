@@ -1367,6 +1367,10 @@ def _run_was_cancelled(state: RunState, run_id: str) -> bool:
     )
 
 
+#: Bare acknowledgements ignored as report prose when inline Ask AI already added views.
+_REPORT_INSERT_NO_PROSE = frozenset({"done", "ok", "okay", "none"})
+
+
 def _finalize_report_insert(
     editor,
     insert: ReportInsertion,
@@ -1383,10 +1387,6 @@ def _finalize_report_insert(
     )
     from panel_flowdash.turns import agent_edits
 
-    prose: list[dict[str, t.Any]] = []
-    if not insert.explicit_blocks and isinstance(output, str) and output.strip():
-        prose = blocks_from_markdown(output)
-
     tail: list[dict[str, t.Any]] = []
     turn = next((t for t in editor.turns if t.run == run_id), None)
     if turn is not None:
@@ -1401,6 +1401,12 @@ def _finalize_report_insert(
                 continue
             if shows_table(editor, item, {}) or not editor._plumbing([iid]):
                 tail.append({"node": iid})
+
+    prose: list[dict[str, t.Any]] = []
+    if not insert.explicit_blocks and isinstance(output, str) and output.strip():
+        normalized = output.strip().rstrip(".!").strip().lower()
+        if not ((insert.inserted > 0 or tail) and normalized in _REPORT_INSERT_NO_PROSE):
+            prose = blocks_from_markdown(output)
 
     if not prose and not tail:
         return

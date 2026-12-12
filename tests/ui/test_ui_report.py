@@ -1060,3 +1060,67 @@ def test_text_block_shows_editable_affordance_on_hover(page):
     preview.hover()
     outline = preview.evaluate("el => getComputedStyle(el).outlineStyle")
     assert outline == "dashed"
+
+
+def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
+    """Inline Ask AI disables text block editing and insert slots until the run ends."""
+    import asyncio
+
+    pytest.importorskip("pydantic_ai")
+    from pydantic_ai import Agent
+    from pydantic_ai.models.function import FunctionModel
+
+    from panel_flowdash.agent import FlowDashDeps, dashboard_toolset
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        await gate.wait()
+        yield "Never reached"
+
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    _app_inst, _editor, report = _serve_report_app(page, agent)
+    report.get_by_role("button", name="Edit report").click()
+    _shown(page, 2)
+
+    report.get_by_role("button", name="Insert a block after heading Summary").click()
+    bar = report.locator(".fd-report-insert-bar")
+    bar.get_by_role("button", name="Ask AI").click()
+    bar.locator(".fd-insert-ask-input input").fill("Hold the run")
+    bar.locator(".fd-insert-ask-input input").press("Enter")
+
+    progress = report.locator(".fd-report-ask-progress")
+    expect(progress).to_be_visible(timeout=10000)
+
+    preview = report.locator(".fd-report-block-text .fd-md-preview")
+    area = report.locator(".fd-report-block-text .fd-md-area")
+    expect(preview).to_have_attribute("aria-disabled", "true")
+    expect(preview).to_have_attribute("tabindex", "-1")
+    expect(area).to_be_hidden()
+    expect(area).to_be_disabled()
+
+    # Clicking or pressing Enter on the disabled preview must not open the editor.
+    preview.click(force=True)
+    preview.dispatch_event("keydown", {"key": "Enter"})
+    expect(area).to_be_hidden()
+
+    insert_buttons = report.locator(".fd-report-insert button")
+    assert insert_buttons.count() > 0
+    for idx in range(insert_buttons.count()):
+        expect(insert_buttons.nth(idx)).to_be_disabled()
+
+    progress.get_by_role("button", name="Cancel").click()
+    expect(progress).to_have_count(0)
+
+    expect(preview).to_have_attribute("aria-disabled", "false")
+    expect(preview).to_have_attribute("tabindex", "0")
+    for idx in range(insert_buttons.count()):
+        expect(insert_buttons.nth(idx)).to_be_enabled()
+
+    preview.click()
+    expect(area).to_be_visible()
+    expect(area).to_be_enabled()
