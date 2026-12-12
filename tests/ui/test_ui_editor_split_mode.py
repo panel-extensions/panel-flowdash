@@ -29,10 +29,15 @@ def _editor():
     return editor, ids
 
 
+SPLIT_BUTTON = "Show the dataflow beside"
+
+
 def _open_split(page, editor):
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name=SPLIT_BUTTON).click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     expect(page.locator(".gutter")).to_be_visible()
     expect(page.locator(".react-flow__node")).to_have_count(len(editor._tile_items))
     expect(page.locator(".muuri-grid-item")).to_have_count(len(editor._grid_ids))
@@ -82,7 +87,7 @@ def test_dragging_the_gutter_resizes_and_remembers_the_sizes(page):
     stored = json.loads(page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})"))
     assert stored["split"] is True
     assert stored["sizes"] == pytest.approx(list(editor._split_view.preferences.sizes))
-    assert editor.mode == "split"
+    assert editor._is_split
 
 
 def test_stored_split_reopens_on_the_next_visit(page):
@@ -99,7 +104,7 @@ def test_stored_split_reopens_on_the_next_visit(page):
         f"localStorage.setItem({STORAGE_KEY!r}, JSON.stringify({{split: true, sizes: [70, 30]}}))"
     )
     page.reload()
-    wait_until(lambda: len(editors) == 2 and editors[1].mode == "split", page, timeout=8000)
+    wait_until(lambda: len(editors) == 2 and editors[1]._is_split, page, timeout=8000)
     expect(page.locator(".gutter")).to_be_visible()
     assert editors[1]._split_view.split.sizes == (70.0, 30.0)
 
@@ -109,10 +114,13 @@ def test_collapsing_the_grid_falls_back_to_dataflow(page):
     _open_split(page, editor)
 
     page.locator(".toggle-button-right").click()
-    wait_until(lambda: editor.mode == "wiring", page, timeout=8000)
+    wait_until(lambda: editor.mode == "wiring" and not editor.split, page, timeout=8000)
     expect(page.locator(".gutter")).to_have_count(0)
     expect(page.locator(".react-flow__pane")).to_be_visible()
-    expect(page.get_by_role("button", name="Dataflow")).to_have_attribute("aria-pressed", "true")
+    expect(page.get_by_role("button", name="Dataflow", exact=True)).to_have_attribute(
+        "aria-pressed", "true"
+    )
+    expect(page.get_by_role("button", name=SPLIT_BUTTON)).to_be_disabled()
 
 
 def test_selecting_a_node_outlines_its_tile(page):
@@ -176,10 +184,10 @@ def test_s_toggles_the_split_in_edit_mode(page):
     page.get_by_role("button", name="Done").wait_for()
 
     page.keyboard.press("s")
-    wait_until(lambda: apps[0]._editor.mode == "split", page, timeout=10000)
+    wait_until(lambda: apps[0]._editor._is_split, page, timeout=10000)
     expect(page.locator(".gutter")).to_be_visible()
     page.keyboard.press("s")
-    wait_until(lambda: apps[0]._editor.mode == "wiring", page, timeout=10000)
+    wait_until(lambda: not apps[0]._editor.split, page, timeout=10000)
     expect(page.locator(".gutter")).to_have_count(0)
 
 
@@ -221,3 +229,215 @@ def test_clicking_a_tile_pans_to_its_off_screen_node(page):
     _tile(page, editor, far_id).click()
     wait_until(inside, page, timeout=8000)
     assert editor._flow.viewport["zoom"] == pytest.approx(zoom)
+
+
+def test_split_on_report_shows_canvas_resizes_and_collapses(page):
+    editor, (map_id, chart_id) = _editor()
+    editor.set_report(
+        {"title": "Summary", "blocks": [{"node": map_id}, {"node": chart_id}]},
+        label="Author report",
+    )
+    serve_component(page, editor)
+    # Disabled while viewing Dataflow itself.
+    expect(page.get_by_role("button", name=SPLIT_BUTTON)).to_be_disabled()
+
+    # Open Report and toggle Dataflow beside.
+    page.get_by_role("button", name="Report").click()
+    wait_until(lambda: editor.surface == "report", page, timeout=8000)
+    expect(page.locator(".flowdash-report")).to_be_visible()
+    split_btn = page.get_by_role("button", name=SPLIT_BUTTON)
+    expect(split_btn).to_be_enabled()
+    split_btn.click()
+    wait_until(lambda: editor._is_split and editor.surface == "report", page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    expect(page.locator(".react-flow__node")).to_have_count(2)
+    expect(page.locator(".flowdash-report")).to_be_visible()
+
+    canvas = page.locator(".react-flow__pane").bounding_box()
+    report = page.locator(".flowdash-report").bounding_box()
+    gutter = page.locator(".gutter").bounding_box()
+    assert canvas["x"] + canvas["width"] <= gutter["x"] + 1
+    assert report["x"] >= gutter["x"] + gutter["width"] - 1
+
+    # Dragging the gutter resizes canvas beside report and remembers sizes.
+    before = canvas["width"]
+    before_pct = editor._split_view.split.sizes[0]
+    x, y = center(stable_box(page.locator(".gutter")))
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 120, y, steps=10)
+    page.mouse.up()
+    wait_until(
+        lambda: editor._split_view.preferences.sizes[0] > before_pct + 8, page, timeout=8000
+    )
+    wait_until(
+        lambda: page.locator(".react-flow__pane").bounding_box()["width"] > before + 100,
+        page,
+        timeout=8000,
+    )
+    # Wait for the browser to apply the stored sizes (and updated expanded_sizes) before collapsing.
+    wait_until(
+        lambda: (
+            (raw := page.evaluate(f"localStorage.getItem({STORAGE_KEY!r})")) is not None
+            and json.loads(raw)["sizes"][0] > before_pct + 8
+        ),
+        page,
+        timeout=8000,
+    )
+
+    # Collapsing the canvas pane falls back to full-width Report.
+    page.locator(".toggle-button-left").click()
+    wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
+    expect(page.locator(".gutter")).to_have_count(0)
+    expect(page.locator(".flowdash-report")).to_be_visible()
+
+    # Re-opening split then collapsing the report pane falls back to full-width Dataflow.
+    split_btn.click()
+    wait_until(lambda: editor._is_split and editor.surface == "report", page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    page.locator(".toggle-button-right").click()
+    wait_until(
+        lambda: editor.surface == "workspace" and editor.mode == "wiring" and not editor.split,
+        page,
+        timeout=8000,
+    )
+    expect(page.locator(".gutter")).to_have_count(0)
+    expect(page.locator(".react-flow__pane")).to_be_visible()
+
+
+def test_split_on_report_links_selection_and_scrolls(page):
+    page.set_viewport_size({"width": 1440, "height": 700})
+    editor, (map_id, chart_id) = _editor()
+    filler = "\n\n".join(f"Paragraph {i}: summary commentary." for i in range(25))
+    editor.set_report(
+        {
+            "title": "Long report",
+            "blocks": [
+                {"node": map_id},
+                {"text": filler},
+                {"node": chart_id},
+            ],
+        },
+        label="Author long report",
+    )
+    editor.param.update(surface="report", split=True)
+    serve_component(page, editor)
+    expect(page.locator(".gutter")).to_be_visible()
+    expect(page.locator(".fd-report-block-node")).to_have_count(2)
+
+    # Selecting the bottom node on the canvas highlights its block and scrolls it into view.
+    page.locator(f".react-flow__node[data-id='{chart_id}']").click()
+    wait_until(
+        lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
+    )
+    chart_key = editor.report_view._node_key(chart_id)
+    chart_block = page.locator(f".fd-report-block-node.{chart_key}")
+    expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    def block_in_view():
+        scroller = page.locator(".fd-report-scroll").bounding_box()
+        box = chart_block.bounding_box()
+        return (
+            scroller is not None
+            and box is not None
+            and box["y"] < scroller["y"] + scroller["height"]
+            and box["y"] + box["height"] > scroller["y"]
+        )
+
+    wait_until(block_in_view, page, timeout=8000)
+
+    # Clicking the first node block in the report selects its node on the canvas.
+    map_key = editor.report_view._node_key(map_id)
+    map_block = page.locator(f".fd-report-block-node.{map_key}")
+    map_block.locator(".fd-report-block-header").scroll_into_view_if_needed()
+    map_block.locator(".fd-report-block-header").click()
+    wait_until(lambda: (editor._flow.selection or {}).get("nodes") == [map_id], page, timeout=8000)
+    expect(page.locator(f".react-flow__node[data-id='{map_id}']")).to_have_class(
+        re.compile(r"\bselected\b")
+    )
+    expect(map_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(chart_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    # Edit-mode header chips show human node titles, not raw node IDs.
+    expect(map_block.locator(".fd-report-name")).to_have_text("Map")
+    expect(chart_block.locator(".fd-report-name")).to_have_text("Chart")
+
+    # At 1440 px with a node selected and the inspector open, the report block content stays >= 400 px wide.
+    expect(page.locator(".fd-inspector-header")).to_be_visible()
+    wait_until(
+        lambda: (map_block.locator(".fd-report-node").bounding_box() or {}).get("width", 0) >= 400,
+        page,
+        timeout=8000,
+    )
+
+    # Switching Report -> Dataflow -> Report (Layout returns to Report) keeps click-to-select attached.
+    page.get_by_role("button", name="Dataflow", exact=True).click()
+    wait_until(
+        lambda: editor.surface == "workspace" and editor.mode == "wiring", page, timeout=8000
+    )
+    expect(page.locator(".gutter")).to_have_count(0)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.surface == "report" and editor._is_split, page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    chart_block.locator(".fd-report-block-header").scroll_into_view_if_needed()
+    chart_block.locator(".fd-report-block-header").click()
+    wait_until(
+        lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
+    )
+    expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    # Closing split clears the selection outline and disables click-to-select in full-width Report edit mode.
+    page.get_by_role("button", name=SPLIT_BUTTON).click()
+    wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
+    expect(chart_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    map_block.locator(".fd-report-block-header").scroll_into_view_if_needed()
+    map_block.locator(".fd-report-block-header").click()
+    page.wait_for_timeout(300)
+    expect(map_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    assert (editor._flow.selection or {}).get("nodes") == [chart_id]
+
+
+def test_split_on_derived_report_links_selection(page):
+    page.set_viewport_size({"width": 1440, "height": 700})
+    editor, (map_id, chart_id) = _editor()
+    editor.param.update(surface="report", split=True)
+    serve_component(page, editor)
+    expect(page.locator(".gutter")).to_be_visible()
+    expect(page.locator(".fd-report-node")).to_have_count(2)
+
+    page.locator(f".react-flow__node[data-id='{chart_id}']").click()
+    wait_until(
+        lambda: (editor._flow.selection or {}).get("nodes") == [chart_id], page, timeout=8000
+    )
+    chart_key = editor.report_view._node_key(chart_id)
+    map_key = editor.report_view._node_key(map_id)
+    chart_node = page.locator(f".fd-report-node.{chart_key}")
+    map_node = page.locator(f".fd-report-node.{map_key}")
+    expect(chart_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    map_node.click()
+    wait_until(lambda: (editor._flow.selection or {}).get("nodes") == [map_id], page, timeout=8000)
+    expect(map_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(chart_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+    page.get_by_role("button", name=SPLIT_BUTTON).click()
+    wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
+    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+
+
+def test_split_on_explore_shows_canvas_beside_feed(page):
+    editor, _ids = _editor()
+    editor.surface = "explore"
+    serve_component(page, editor)
+    expect(page.locator(".flowdash-explore")).to_be_visible()
+    split_btn = page.get_by_role("button", name=SPLIT_BUTTON)
+    expect(split_btn).to_be_enabled()
+    split_btn.click()
+    wait_until(lambda: editor._is_split and editor.surface == "explore", page, timeout=8000)
+    expect(page.locator(".gutter")).to_be_visible()
+    canvas = page.locator(".react-flow__pane").bounding_box()
+    explore = page.locator(".flowdash-explore").bounding_box()
+    gutter = page.locator(".gutter").bounding_box()
+    assert canvas["x"] + canvas["width"] <= gutter["x"] + 1
+    assert explore["x"] >= gutter["x"] + gutter["width"] - 1

@@ -160,7 +160,9 @@ class TileOptions:
             margin=(12, 0, 0, 0),
             sx={"textTransform": "none"},
         )
-        self.arrange_button.on_click(lambda _event: setattr(editor, "mode", "dashboard"))
+        self.arrange_button.on_click(
+            lambda _event: editor.param.update(surface="workspace", mode="dashboard", split=False)
+        )
         # One button per area, shown for the areas the component can move to. They
         # and the rest of the tab are kept across moves, as the browser drops the
         # focus asked for a button it has not rendered yet.
@@ -194,7 +196,7 @@ class TileOptions:
             (editor._tile_grid, ["layout", "objects", "responsive_layouts", "preview_band"]),
             (editor.settings, ["tile_cards"]),
             (editor._view_controls, ["placed"]),
-            (editor, ["mode"]),
+            (editor, ["mode", "split", "surface"]),
             (editor._global_filters, ["filters"]),
         ):
             watcher = owner.param.watch(self._on_changed, names)
@@ -246,6 +248,12 @@ class TileOptions:
         finally:
             self._syncing = False
 
+    def _arranging(self) -> bool:
+        editor = self.editor
+        return (
+            editor.surface == "workspace" and editor.mode == "dashboard" and not editor._is_split
+        )
+
     def _show_area(self, area: str | None):
         on_grid = area == GRID
         self._elsewhere.object = (
@@ -257,7 +265,7 @@ class TileOptions:
         self._elsewhere.visible = not on_grid
         for widget in self._grid_options:
             widget.visible = on_grid
-        self.arrange_button.visible = on_grid and self.editor.mode != "dashboard"
+        self.arrange_button.visible = on_grid and not self._arranging()
         targets = move_targets(self.editor, self.item)
         for target, button in self._move_buttons.items():
             button.visible = target in targets
@@ -311,10 +319,11 @@ class TileOptions:
             self.frame_select.param.trigger("value")
         self.size_hint.object = size_hints(spec)
         self.size_hint.visible = bool(self.size_hint.object)
-        band = editor._layout_panel.band_hint() if editor.mode == "dashboard" else ""
+        arranging = self._arranging()
+        band = editor._layout_panel.band_hint() if arranging else ""
         self.band_hint.object = band
         self.band_hint.visible = bool(band)
-        self.arrange_button.visible = editor.mode != "dashboard"
+        self.arrange_button.visible = not arranging
 
     def _sync_filters(self):
         """Show a switch per global filter, on unless this view opts out of it."""

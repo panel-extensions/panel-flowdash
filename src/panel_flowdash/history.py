@@ -195,7 +195,7 @@ def _incoming_edges(
     model: AssetModel,
 ) -> dict[str, list[tuple[str, str, str, list[dict[str, t.Any]]]]]:
     by_target: dict[str, list[tuple[str, str, str, list[dict[str, t.Any]]]]] = {}
-    for edge in model.edges:
+    for edge in model.all_edges():
         by_target.setdefault(edge.target, []).append(
             (edge.source, edge.source_port, edge.target_port, edge.transform)
         )
@@ -228,8 +228,8 @@ def diff_models(before: AssetModel | None, after: AssetModel | None) -> dict[str
             "report_changed": False,
             "settings_changed": False,
         }
-    old_items = {item.instance_id: item for item in before.items}
-    new_items = {item.instance_id: item for item in after.items}
+    old_items = {item.instance_id: item for item in before.nodes()}
+    new_items = {item.instance_id: item for item in after.nodes()}
     old_edges = _incoming_edges(before)
     new_edges = _incoming_edges(after)
 
@@ -1603,13 +1603,13 @@ class EditHistory:
             # A version this user's editor cannot read is shown to nobody.
             return {**record, "value": "", "metadata": {}}
         restricted = editor._restricted_ids(model)
-        hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
+        hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
         text = dashboard_to_yaml(
             export_model(model, restricted=restricted), hidden, asset_id=model.asset_id
         )
         revision = revision_of(text)
         # A node a batch removed again is not in the version, so it is hidden like a restricted one.
-        known = {item.instance_id for item in model.items} - restricted
+        known = {item.instance_id for item in model.nodes()} - restricted
         metadata = _redact_metadata(record.get("metadata") or {}, known)
         metadata["revision"] = revision
         return {**record, "value": f"# revision: {revision}\n{text}", "metadata": metadata}

@@ -920,7 +920,7 @@ class DashboardOps:
                 "Only people who can edit this dashboard may read its definition."
             )
         restricted = self.editor._restricted_ids(model)
-        hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
+        hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
         return export_model(model, restricted=restricted), hidden, restricted, model.asset_id
 
     def _schemas_from_items(
@@ -1515,9 +1515,8 @@ class DashboardOps:
                 if instance is None:
                     continue
                 state = graph.get_state(name)
-                component = next(
-                    (i.component_id for i in model.items if i.instance_id == name), None
-                )
+                node = model.node(name)
+                component = node.component_id if node is not None else None
                 spec = scratch._component_specs.get(component)
                 for port in spec.inputs if spec is not None and state is not None else ():
                     value = getattr(state, port.name, None) if port.name in state.param else None

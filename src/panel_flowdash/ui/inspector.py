@@ -1159,7 +1159,13 @@ class Inspector(Viewer):
         ]
         layout_panel = getattr(editor, "_layout_panel", None)
         # On a phone the dashboard's sections have a sheet of their own.
-        if layout_panel is not None and not self.sheet and editor.mode == "dashboard":
+        if (
+            layout_panel is not None
+            and not self.sheet
+            and editor.surface == "workspace"
+            and editor.mode == "dashboard"
+            and not editor._is_split
+        ):
             layout_panel.sync_bands()
             section = layout_panel.arrange_section
             if section.visible:
