@@ -149,13 +149,10 @@ def _all_stores(tmp_path):
 
 class TestDiffModels:
     def test_before_none_is_empty(self):
+        """Missing before/after model returns {} so callers omit diff keys instead of recording a no-op."""
         model = AssetModel("a", "alice", "T", items=[AssetItem("n1", "T/number")])
-        assert diff_models(None, model) == {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": False,
-            "report_changed": False,
-            "settings_changed": False,
-        }
+        assert diff_models(None, model) == {}
+        assert diff_models(model, None) == {}
 
     def test_add_remove_change_edges_and_sections(self):
         before = AssetModel(
@@ -268,6 +265,30 @@ class TestDiffModels:
             "layout_changed": False,
             "report_changed": False,
             "settings_changed": True,
+        }
+
+        # preview_output change counts as layout_changed, not a node edit
+        after_preview = AssetModel(
+            "a",
+            "alice",
+            "Dash",
+            items=[
+                AssetItem(
+                    "src", "T/number", x=0, y=0, config={"value": 1}, preview_output="value"
+                ),
+                AssetItem("dst", "T/doubler", x=200, y=0),
+                AssetItem("old", "T/label", x=400, y=0),
+            ],
+            edges=list(before.edges),
+            tile_layout=list(before.tile_layout),
+            report=before.report,
+            settings=dict(before.settings),
+        )
+        assert diff_models(before, after_preview) == {
+            "changed_nodes": {"added": [], "removed": [], "changed": []},
+            "layout_changed": True,
+            "report_changed": False,
+            "settings_changed": False,
         }
 
         # output_schema change alone does not count as a node edit
@@ -527,6 +548,28 @@ class TestHistoryChangedNodes:
             "removed": [],
             "changed": [existing],
         }
+        editor.dispose()
+
+    def test_unknown_before_state_omits_diff_keys(self, tmp_path, monkeypatch):
+        """Unknown before state (baseline open or missing base model) omits diff keys instead of failing open."""
+        store = AssetStore(tmp_path / "unknown_before.db")
+        editor = _editor(store=store)
+        editor.new_dashboard("Baseline")
+        editor.save()
+        iid = editor.add_component("T/number", {"value": 1})
+
+        # Initial baseline 'open' version has base=None so diff keys are omitted
+        v_open = editor.edit_history.versions[0]
+        assert v_open.metadata["op"] == "open"
+        for key in ("changed_nodes", "layout_changed", "report_changed", "settings_changed"):
+            assert key not in v_open.metadata
+
+        # When _before_model cannot recover the previous model, diff keys are omitted
+        monkeypatch.setattr(editor.edit_history, "_before_model", lambda *a, **kw: None)
+        editor._apply_config_patch(iid, {"value": 2})
+        v_unknown = editor.edit_history.versions[-1]
+        for key in ("changed_nodes", "layout_changed", "report_changed", "settings_changed"):
+            assert key not in v_unknown.metadata
         editor.dispose()
 
 
@@ -833,12 +876,23 @@ class TestOutputSchema:
         editor.save()
         saved_id = editor.dashboard.asset_id
 
-        # 1. ops.nodes() exposes both description and output_schema
+        # 1. ops.nodes() and ops.dashboard_with_schemas() expose description and output_schema
         listed = ops.nodes()
         assert len(listed) == 1
         assert listed[0]["name"] == "sales"
         assert listed[0]["description"] == "Regional sales"
         assert [c["name"] for c in listed[0]["output_schema"]["data"]] == ["region", "revenue"]
+
+        open_yaml, open_schemas = ops.dashboard_with_schemas()
+        assert open_yaml.startswith("# revision:")
+        assert [c["name"] for c in open_schemas["sales"]["data"]] == ["region", "revenue"]
+        reader = _editor(store=store)
+        try:
+            stored_yaml, stored_schemas = DashboardOps(reader).dashboard_with_schemas(saved_id)
+        finally:
+            reader.dispose()
+        assert not stored_yaml.startswith("# revision:")
+        assert [c["name"] for c in stored_schemas["sales"]["data"]] == ["region", "revenue"]
 
         # 2. get_dashboard tool appends cached output schemas as valid YAML comments (open + stored)
         seen_results = []
@@ -936,10 +990,22 @@ class TestOutputSchema:
             {"name": "payroll", "component": "flowdash:restricted"},
             {"name": "pub", "component": "T/number", "description": "Public count"},
         ]
-        assert ops.node_output_schemas() == {}
-        yaml_text = ops.get_dashboard()
+        assert not hasattr(ops, "node_output_schemas")
+        yaml_text, schemas = ops.dashboard_with_schemas()
+        assert schemas == {}
         assert "Top secret salaries" not in yaml_text
         assert "ssn" not in yaml_text
+        stored_reader = _editor(
+            store=store,
+            authorize_component=lambda entry: entry.app_id != "T/secret_frame",
+        )
+        try:
+            stored_yaml, stored_schemas = DashboardOps(stored_reader).dashboard_with_schemas("r1")
+        finally:
+            stored_reader.dispose()
+        assert stored_schemas == {}
+        assert "Top secret salaries" not in stored_yaml
+        assert "ssn" not in stored_yaml
 
         # (a) Public FlowDash accessors fail closed on restricted nodes and read_only
         assert editor.node_description("payroll") == ""

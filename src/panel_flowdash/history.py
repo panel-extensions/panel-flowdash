@@ -210,7 +210,6 @@ def _node_definition(item: AssetItem) -> tuple[t.Any, ...]:
         item.config,
         item.inputs,
         item.description,
-        item.preview_output,
     )
 
 
@@ -220,14 +219,13 @@ def diff_models(before: AssetModel | None, after: AssetModel | None) -> dict[str
     Returns a JSON-serializable metadata dict with ``changed_nodes``
     (``{"added", "removed", "changed"}`` of ``instance_id`` lists) and
     ``layout_changed``, ``report_changed``, ``settings_changed`` booleans.
+    Card view preferences (``x``, ``y``, ``preview_output``) count toward
+    ``layout_changed`` rather than ``changed_nodes``. Returns an empty dict
+    when either side is ``None`` so callers omit the keys rather than
+    recording an unknown diff as a no-op.
     """
     if before is None or after is None:
-        return {
-            "changed_nodes": {"added": [], "removed": [], "changed": []},
-            "layout_changed": False,
-            "report_changed": False,
-            "settings_changed": False,
-        }
+        return {}
     old_items = {item.instance_id: item for item in before.nodes()}
     new_items = {item.instance_id: item for item in after.nodes()}
     old_edges = _incoming_edges(before)
@@ -244,13 +242,14 @@ def diff_models(before: AssetModel | None, after: AssetModel | None) -> dict[str
             or old_edges.get(iid, []) != new_edges.get(iid, [])
         )
     )
-    positions_changed = any(
-        (old_items[iid].x, old_items[iid].y) != (new_items[iid].x, new_items[iid].y)
+    card_view_changed = any(
+        (old_items[iid].x, old_items[iid].y, old_items[iid].preview_output)
+        != (new_items[iid].x, new_items[iid].y, new_items[iid].preview_output)
         for iid in new_items
         if iid in old_items
     )
     layout_changed = (
-        positions_changed
+        card_view_changed
         or before.tile_layout != after.tile_layout
         or before.breakpoints != after.breakpoints
         or before.responsive_layouts != after.responsive_layouts
@@ -900,10 +899,10 @@ class EditHistory:
             return
         self._close_requests()
         value, revision = self.snapshot()
-        actor = "user"
-        run_id = current_run_id()
-        tool_call_id = None
-        user = self._user()
+        actor = "user" if agent is None else "agent"
+        run_id = current_run_id() if agent is None else agent.run
+        tool_call_id = None if agent is None else current_tool_call_id()
+        user = self._user() if agent is None else None
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()

@@ -944,9 +944,34 @@ class DashboardOps:
             if item["instance_id"] not in restricted and item.get("output_schema")
         }
 
-    def _get_dashboard_with_schemas(
+    def dashboard_with_schemas(
         self, dashboard_id: str | None = None
     ) -> tuple[str, dict[str, dict[str, list[dict[str, str]]]]]:
+        """Return a dashboard's YAML together with cached node output schemas.
+
+        The YAML matches :meth:`get_dashboard` (including the ``# revision:``
+        header for the open dashboard). Schemas are returned for visible nodes
+        only as ``{node_name: {port: [{"name", "type"}]}}``.
+
+        Parameters
+        ----------
+        dashboard_id
+            A stored dashboard. Defaults to the dashboard in the editor, with
+            its unsaved changes.
+
+        Returns
+        -------
+        tuple[str, dict[str, dict[str, list[dict[str, str]]]]]
+            ``(yaml_text, output_schemas)`` for the dashboard.
+
+        Raises
+        ------
+        NotFound
+            If there is no such dashboard or the user may not open it.
+        PermissionError
+            If the user may view it but it hides its components from viewers,
+            as Download does.
+        """
         if dashboard_id is None:
             self._require_open_dashboard()
         if self._is_open_dashboard(dashboard_id):
@@ -989,18 +1014,6 @@ class DashboardOps:
             return f"# revision: {_revision(text)}\n{text}"
         exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
         return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
-
-    def node_output_schemas(
-        self, dashboard_id: str | None = None
-    ) -> dict[str, dict[str, list[dict[str, str]]]]:
-        """Return cached ``{node_name: {port: [{"name", "type"}]}}`` for visible nodes."""
-        if dashboard_id is None:
-            self._require_open_dashboard()
-        if self._is_open_dashboard(dashboard_id):
-            self._require_source()
-            return self._schemas_from_items(self._export()["items"])
-        exported, _, restricted, _ = self._stored_exported(dashboard_id)
-        return self._schemas_from_items(exported["items"], restricted=restricted)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""

@@ -732,7 +732,7 @@ def get_dashboard(ctx: RunContext[FlowDashDeps], dashboard_id: str | None = None
     ops = ctx.deps.ops
     if dashboard_id is None and not ops.has_open_dashboard:
         return _NO_OPEN_DASHBOARD
-    text, schemas = ops._get_dashboard_with_schemas(dashboard_id)
+    text, schemas = ops.dashboard_with_schemas(dashboard_id)
     if not schemas:
         return text
     suffix = _format_output_schemas(schemas)
