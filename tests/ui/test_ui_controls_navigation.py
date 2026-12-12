@@ -107,7 +107,7 @@ def test_controls_show_after_every_move_between_dashboards(page, mode):
             page.get_by_role("menuitem", name=target).click()
         else:
             page.locator("nav.MuiBreadcrumbs-root").get_by_role(
-                "link", name="Home", exact=True
+                "link", name="Dashboards", exact=True
             ).click()
             page.locator(".flowdash-browse-toolbar").wait_for()
             page.get_by_text(target, exact=True).last.click()

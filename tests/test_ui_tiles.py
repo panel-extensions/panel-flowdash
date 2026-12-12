@@ -864,12 +864,12 @@ class TestInspectSheet:
     def test_sheet_reserves_its_width_on_wide_screens_while_open(self, editor):
         source = editor.add_component("Test/source")
         self._open(editor, source)
-        assert "flowdash-inspecting" in editor._workspace_area.css_classes
-        assert any("padding-right" in css for css in editor._workspace_area.stylesheets)
+        assert "flowdash-inspecting" in editor._ask_row.css_classes
+        assert any("padding-right" in css for css in editor._ask_row.stylesheets)
 
         editor._close_inspection_dialog()
 
-        assert "flowdash-inspecting" not in editor._workspace_area.css_classes
+        assert "flowdash-inspecting" not in editor._ask_row.css_classes
         assert not editor._inspect_dialog.open
 
     def test_sheet_is_a_persistent_right_drawer(self, editor):

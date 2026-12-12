@@ -542,7 +542,13 @@ class ReportView(Viewer):
         self._key_nodes: dict[str, str] = {}
         self._node_key_counter = itertools.count()
         self._scroll_seq = 0
-        self._selection = ReportSelection(on_select=self._on_block_clicked, active=editor.editable)
+        self._selection = ReportSelection(
+            on_select=self._on_block_clicked, active=editor._is_split
+        )
+        # Group and turn sections kept across syncs so moving blocks does not release
+        # and recreate the views inside them.
+        self._group_sections: dict[str, tuple[pn.Column, pmui.Typography]] = {}
+        self._turn_sections: dict[str, dict[str, t.Any]] = {}
         # The warning each node's caption showed at the last rebuild, see `_on_provenance`.
         self._warnings: dict[str, Provenance | None] = {}
         self._control_wrappers: dict[str, pn.Column] = {}
@@ -1012,6 +1018,8 @@ class ReportView(Viewer):
         self._anchor = 0
         self._used: set[str] = set()
         self._node_wrappers = {}
+        self._used_groups: set[str] = set()
+        self._used_turns: set[str] = set()
         self._warnings = {}
         self._refs: list[tuple[str, str]] = []
         items = {item["instance_id"]: item for item in editor._tile_items}
@@ -1037,7 +1045,8 @@ class ReportView(Viewer):
         self._customize.visible = editing
 
         if authoring:
-            self._blocks.objects = []
+            if self._blocks.objects:
+                self._blocks.objects = []
             self._sync_editing(resolved.blocks)
             body = self._edit_blocks
         else:
@@ -1048,7 +1057,7 @@ class ReportView(Viewer):
                     objects += self._block(block)
                 except Exception:
                     logger.exception("Could not show a report block: %r", block)
-            objects = self._row_kpis(objects)
+            objects = self._row_kpis(objects, list(self._blocks.objects))
             if not objects:
                 objects = [self._caption(EMPTY_TEXT)]
             self._blocks.objects = objects
@@ -1057,6 +1066,12 @@ class ReportView(Viewer):
             self._article.objects = [self._header, body]
 
         self._wrappers = {k: v for k, v in self._wrappers.items() if k[0] in self._used}
+        self._group_sections = {
+            gid: entry for gid, entry in self._group_sections.items() if gid in self._used_groups
+        }
+        self._turn_sections = {
+            tid: entry for tid, entry in self._turn_sections.items() if tid in self._used_turns
+        }
         self._sync_selection(scroll=False)
         self._contents.items = self._contents_items
         self._contents_chip.items = self._contents_items
@@ -1195,6 +1210,23 @@ class ReportView(Viewer):
             sx={"fontWeight": 400 if level == 1 else 500, "scrollMarginTop": "80px", **size},
             css_classes=classes,
         )
+
+    def _sync_heading(
+        self,
+        heading: pmui.Typography,
+        text: str,
+        contents: bool = True,
+        badge=None,
+    ):
+        """Update a cached section heading's text and TOC anchor in place."""
+        escaped = escape_markdown(text)
+        if heading.object != escaped:
+            heading.object = escaped
+        classes = ["fd-report-heading"]
+        if contents:
+            classes.append(self._next_anchor(text, badge))
+        if list(heading.css_classes) != classes:
+            heading.css_classes = classes
 
     def _caption(self, text: str) -> Viewable:
         return text_typography(text, variant="body2", margin=0, sx={"color": "text.secondary"})
@@ -1536,17 +1568,27 @@ class ReportView(Viewer):
             return self._caption("No value yet.")
         return pn.panel(param.bind(show, state.param[port]), sizing_mode="stretch_width", margin=0)
 
-    def _row_kpis(self, objects: list[Viewable]) -> list[Viewable]:
+    def _row_kpis(
+        self, objects: list[Viewable], existing: list[Viewable] | None = None
+    ) -> list[Viewable]:
         """Set consecutive KPI blocks side by side, as the dashboard shows them."""
         rows: list[Viewable] = []
         run: list[Viewable] = []
+        existing_rows = {
+            tuple(id(child) for child in obj.objects): obj
+            for obj in (existing or ())
+            if isinstance(obj, pn.FlexBox) and "fd-report-kpis" in obj.css_classes
+        }
 
         def flush():
             if len(run) > 1:
                 for obj in run:
-                    obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
-                rows.append(
-                    pn.FlexBox(
+                    if obj.styles.get("flex") != "1 1 140px" or obj.styles.get("min-width") != "0":
+                        obj.styles = {**obj.styles, "flex": "1 1 140px", "min-width": "0"}
+                key = tuple(id(obj) for obj in run)
+                row = existing_rows.get(key)
+                if row is None:
+                    row = pn.FlexBox(
                         *run,
                         flex_wrap="wrap",
                         align_items="stretch",
@@ -1555,7 +1597,7 @@ class ReportView(Viewer):
                         sizing_mode="stretch_width",
                         css_classes=["fd-report-kpis"],
                     )
-                )
+                rows.append(row)
             else:
                 rows.extend(run)
             run.clear()
@@ -1566,7 +1608,9 @@ class ReportView(Viewer):
                 continue
             flush()
             if isinstance(obj, pn.Column) and "fd-report-section" in obj.css_classes:
-                obj.objects = self._row_kpis(list(obj.objects))
+                desired = self._row_kpis(list(obj.objects), list(obj.objects))
+                if list(obj.objects) != desired:
+                    obj.objects = desired
             rows.append(obj)
         flush()
         return rows
@@ -1580,13 +1624,38 @@ class ReportView(Viewer):
         members = [m for m in members if m is not None]
         if not members:
             return []
-        return [
-            self._section(
-                self._heading(group.label or group_id, 1),
-                *members,
+        self._used_groups.add(group_id)
+        title = group.label or group_id
+        cached = self._group_sections.get(group_id)
+        if cached is None:
+            heading = self._heading(title, 1)
+            body = members if self._authoring else self._row_kpis(members)
+            section = self._section(
+                heading,
+                *body,
                 css_classes=["fd-report-section", "fd-report-group"],
             )
-        ]
+            self._group_sections[group_id] = (section, heading)
+            return [section]
+        section, heading = cached
+        self._sync_heading(heading, title)
+        body = members if self._authoring else self._row_kpis(members, list(section.objects[1:]))
+        objects = [heading, *body]
+        if list(section.objects) != objects:
+            section.objects = objects
+        return [section]
+
+    def _how_made_button(self, instance_id: str) -> pmui.Button:
+        how = pmui.Button(
+            label="How was this made?",
+            variant="text",
+            size="small",
+            margin=0,
+            sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
+            css_classes=["fd-report-how-made"],
+        )
+        how.on_click(lambda _event, iid=instance_id: self._how_made(iid))
+        return how
 
     def _turn(self, turn_id: str) -> list[Viewable]:
         editor = self.editor
@@ -1595,37 +1664,61 @@ class ReportView(Viewer):
             return []
         if turn.status == "pending":
             return [self._pending_turn(turn)]
+        if turn_id in self._used_turns:
+            return []
+        self._used_turns.add(turn_id)
         redacted = editor.run_redacted(turn.run) if turn.run is not None else editor.read_only
         who = "Answered by the assistant" if turn.actor == "agent" else "Edited by hand"
         title = turn.question if turn.question and not redacted else who
         outputs = turn_outputs(editor, turn.id)
-        meta = [text_typography(who, variant="body2", margin=0, sx={"color": "text.secondary"})]
         made_by_agent = next((iid for iid in outputs if editor.made_by_agent(iid)), None)
-        if made_by_agent is not None:
-            how = pmui.Button(
-                label="How was this made?",
-                variant="text",
-                size="small",
-                margin=0,
-                sx={"textTransform": "none", "minWidth": 0, "px": 0.5, "py": 0},
-                css_classes=["fd-report-how-made"],
-            )
-            how.on_click(lambda _event, iid=made_by_agent: self._how_made(iid))
-            meta.append(how)
         nodes = [self._node(iid) for iid in outputs]
         nodes = [n for n in nodes if n is not None]
-        return [
-            self._section(
-                self._section(
-                    self._heading(title, 1),
-                    pn.FlexBox(*meta, align_items="center", gap="8px", margin=0),
-                    step=2,
-                ),
-                *(nodes or [self._caption("The nodes this request made are no longer here.")]),
+        cached = self._turn_sections.get(turn_id)
+        if cached is None:
+            heading = self._heading(title, 1)
+            who_text = text_typography(
+                who, variant="body2", margin=0, sx={"color": "text.secondary"}
+            )
+            meta: list[Viewable] = [who_text]
+            if made_by_agent is not None:
+                meta.append(self._how_made_button(made_by_agent))
+            meta_row = pn.FlexBox(*meta, align_items="center", gap="8px", margin=0)
+            header = self._section(heading, meta_row, step=2)
+            empty = self._caption("The nodes this request made are no longer here.")
+            body = nodes if self._authoring else self._row_kpis(nodes)
+            section = self._section(
+                header,
+                *(body or [empty]),
                 step=4,
                 css_classes=["fd-report-section", "fd-report-turn"],
             )
-        ]
+            self._turn_sections[turn_id] = {
+                "section": section,
+                "header": header,
+                "heading": heading,
+                "who": who_text,
+                "meta": meta_row,
+                "made_by_agent": made_by_agent,
+                "empty": empty,
+            }
+            return [section]
+        section = cached["section"]
+        self._sync_heading(cached["heading"], title)
+        escaped_who = escape_markdown(who)
+        if cached["who"].object != escaped_who:
+            cached["who"].object = escaped_who
+        if cached["made_by_agent"] != made_by_agent:
+            cached["made_by_agent"] = made_by_agent
+            meta = [cached["who"]]
+            if made_by_agent is not None:
+                meta.append(self._how_made_button(made_by_agent))
+            cached["meta"].objects = meta
+        body = nodes if self._authoring else self._row_kpis(nodes, list(section.objects[1:]))
+        objects = [cached["header"], *(body or [cached["empty"]])]
+        if list(section.objects) != objects:
+            section.objects = objects
+        return [section]
 
     def _run_pending(self, turn_id: str, button: pmui.Button | None = None):
         editor = self.editor
@@ -1799,8 +1892,22 @@ class ReportView(Viewer):
             if index < len(items) and items[index].text is not None:
                 items[index].text.open()
 
+    @staticmethod
+    def _set_order(obj: Viewable, position: int):
+        order = str(position)
+        if obj.styles.get("order") != order:
+            obj.styles = {**obj.styles, "order": order}
+
     def _lay_out_blocks(self, labels: list[str] | None = None):
-        """Show the blocks with a place to insert before each and after the last, or the open insert bar."""
+        """Show the blocks with a place to insert before each and after the last, or the open insert bar.
+
+        Visual order is driven by CSS flex ``order`` while ``_edit_blocks.objects``
+        keeps existing children in their current relative order (dropping only removed
+        children and appending new ones), so reordering never detaches and re-inserts
+        block DOM nodes in Panel's ``ColumnView.update_children``. As a trade-off, DOM
+        and Tab/screen-reader order stays at insertion order while editing until Panel
+        stops detaching or resetting shadow-DOM styles on ``ColumnView.update_children``.
+        """
         items = self._edit_items
         if labels is None:
             labels = [item.handle.description.removeprefix("Drag to reorder: ") for item in items]
@@ -1812,8 +1919,14 @@ class ReportView(Viewer):
                 objects.append(self._slot(index, labels[index - 1] if index else None, len(items)))
             if index < len(items):
                 objects.append(items[index].layout)
-        if list(self._edit_blocks.objects) != objects:
-            self._edit_blocks.objects = objects
+        for position, obj in enumerate(objects):
+            self._set_order(obj, position)
+        wanted = {id(obj) for obj in objects}
+        stable = [obj for obj in self._edit_blocks.objects if id(obj) in wanted]
+        seen = {id(obj) for obj in stable}
+        stable.extend(obj for obj in objects if id(obj) not in seen)
+        if list(self._edit_blocks.objects) != stable:
+            self._edit_blocks.objects = stable
 
     def _slot(self, index: int, after: str | None, count: int) -> pn.FlexBox:
         """Return the place to insert a block at *index*, after the block labelled *after*."""
@@ -2106,7 +2219,11 @@ class ReportView(Viewer):
                 pending = turn is not None and turn.status == "pending"
                 item.label.object = "Question, not run yet" if pending else "Answer"
                 objects = self._turn(block["turn"]) or [
-                    self._caption("This question is no longer here.")
+                    self._caption(
+                        "This question is shown above already."
+                        if turn is not None
+                        else "This question is no longer here."
+                    )
                 ]
             if list(item.body.objects) != objects:
                 item.body.objects = objects
@@ -2138,7 +2255,8 @@ class ReportView(Viewer):
     def _heading_anchor(self, item: _EditItem, text: str):
         classes = [c for c in item.heading.css_classes if not c.startswith("fd-report-anchor-")]
         classes.append(self._next_anchor(text))
-        item.heading.css_classes = classes
+        if list(item.heading.css_classes) != classes:
+            item.heading.css_classes = classes
 
     def _menu_items(self, item: _EditItem, index: int, block: dict, count: int) -> list[dict]:
         kind = item.kind

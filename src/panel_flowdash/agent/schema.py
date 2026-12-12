@@ -272,17 +272,30 @@ def dashboard_schema(
     former = defaultdict(list)
     for old, new in (aliases or {}).items():
         former[new].append(old)
+    copied_from_schema = {
+        "type": "object",
+        "required": ["asset", "uid"],
+        "properties": {
+            "asset": {"type": "string", "minLength": 1},
+            "uid": {"type": "string", "minLength": 1},
+        },
+        "additionalProperties": False,
+    }
     node_variants = [
         {
             "type": "object",
             "required": ["component"],
             "properties": {
                 "component": {"enum": [component_id, *sorted(former[component_id])]},
+                "uid": {"type": "string", "minLength": 1},
+                "copied_from": copied_from_schema,
                 "origin": {"$ref": "#/$defs/turn_id"},
                 "group": {"$ref": "#/$defs/group_id"},
                 "config": config_schema(spec),
                 "inputs": inputs_schema(spec),
                 "position": {"$ref": "#/$defs/position"},
+                "preview_output": {"type": "string", "minLength": 1},
+                "collapsed": {"type": "boolean"},
             },
             "patternProperties": _EXTENSIONS,
             "additionalProperties": False,
@@ -296,9 +309,12 @@ def dashboard_schema(
             "required": ["component"],
             "properties": {
                 "component": {"const": "flowdash:restricted"},
+                "uid": {"type": "string", "minLength": 1},
                 "origin": {"$ref": "#/$defs/turn_id"},
                 "group": {"$ref": "#/$defs/group_id"},
                 "position": {"$ref": "#/$defs/position"},
+                "preview_output": {"type": "string", "minLength": 1},
+                "collapsed": {"type": "boolean"},
             },
             "patternProperties": _EXTENSIONS,
             "additionalProperties": False,

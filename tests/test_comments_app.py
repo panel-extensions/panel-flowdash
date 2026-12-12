@@ -152,12 +152,12 @@ def test_an_answer_card_offers_comment_in_its_menu():
 
     opened = []
     card = AnswerCard(title="Revenue", kind="chart", main=None, comment=lambda: opened.append(1))
-    assert {"label": "Comment", "icon": "add_comment", "do": "comment"} in card.more_items
-    card._on_more({"do": "comment"})
+    assert {"label": "Comment", "icon": "add_comment", "action": "comment"} in card._more_items
+    card._handle_msg({"type": "action", "action": "comment"})
     assert opened == [1]
     assert all(
-        item is None or item.get("do") != "comment"
-        for item in AnswerCard(title="Revenue", kind="chart", main=None).more_items
+        item is None or item.get("action") != "comment"
+        for item in AnswerCard(title="Revenue", kind="chart", main=None)._more_items
     )
 
 
@@ -173,12 +173,12 @@ def test_an_answer_card_offers_comment_only_while_it_may_comment():
         comment=lambda: opened.append(1),
         may_comment=lambda: allowed[0],
     )
-    assert all(item is None or item.get("do") != "comment" for item in card.more_items)
-    card._on_more({"do": "comment"})
+    assert all(item is None or item.get("action") != "comment" for item in card._more_items)
+    card._handle_msg({"type": "action", "action": "comment"})
     assert opened == []
     allowed[0] = True
     card.refresh()
-    assert {"label": "Comment", "icon": "add_comment", "do": "comment"} in card.more_items
+    assert {"label": "Comment", "icon": "add_comment", "action": "comment"} in card._more_items
 
 
 def test_anchor_labels_and_names_in_the_panel_are_escaped(cwd, monkeypatch):

@@ -481,7 +481,13 @@ class DataflowGraph:
         self._nodes[target_id].param[target_port]._validate(value)
         port = self._input_port(target_id, target_port)
         if port is not None and port.parameter is not None:
-            port.parameter._validate(value)
+            from panel_flowdash.queryable import accepts_queryable_delivery, is_queryable
+
+            if is_queryable(value) and accepts_queryable_delivery(port.parameter, port.type):
+                if (reason := port.check_value(value)) is not None:
+                    raise ValueError(reason)
+            else:
+                port.parameter._validate(value)
 
     def _incoming(self, target_id: str, target_port: str) -> dict[EdgeKey, Edge]:
         return self._incoming_edges.get((target_id, target_port)) or {}

@@ -21,6 +21,7 @@ import logging
 import typing as t
 import weakref
 
+import narwhals as nw
 import pandas as pd
 import panel as pn
 import panel_material_ui as pmui
@@ -31,13 +32,10 @@ from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
     FilterError,
-    FilterMismatch,
     accepts_filters,
     check_filters,
     check_value,
-    coerce_predicate,
     column_options,
-    column_span,
     comparable_span,
     filter_frame_checked,
     filter_label,
@@ -51,7 +49,19 @@ from panel_flowdash.global_filters import (
     widget_for,
 )
 from panel_flowdash.port_types import normalize_port_type
-from panel_flowdash.selection import Predicate
+from panel_flowdash.queryable import (
+    NarwhalsQueryable,
+    Predicate,
+    Queryable,
+    _port_adapts_queryable,
+    _to_datetime,
+    _to_number,
+    deliver_inputs,
+    is_queryable,
+    queryable_dataset,
+    queryable_span,
+    try_as_queryable,
+)
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.controls_bar import _INLINE, _full_row_on_phone, compact_inputs
 
@@ -191,10 +201,14 @@ class GlobalFilters(param.Parameterized):
         """Return the widget of *entry*: its own, or the one the type of its column gives."""
         if entry.get("widget"):
             return entry["widget"]
-        sample = next(
-            (f[entry["column"]] for f in self.frames() if entry["column"] in f.columns), None
-        )
-        return widget_for(entry, sample)
+        column = entry["column"]
+        meta = None
+        for q in self.queryables():
+            schema = q.schema()
+            if column in schema:
+                meta = schema[column]
+                break
+        return widget_for(entry, meta)
 
     def active(self) -> dict[str, Predicate]:
         """Return the predicates of the filters with a value, by column."""
@@ -246,10 +260,10 @@ class GlobalFilters(param.Parameterized):
                 logger.warning("__flowdash_columns__ of %r failed: %s", instance_id, exc)
                 return None
             return None if declared is None else {str(c) for c in declared}
-        frames = self._inputs(instance_id).values()
-        if not any(isinstance(v, pd.DataFrame) for v in frames):
+        values = list(self._inputs(instance_id).values())
+        if not any(is_queryable(v) for v in values):
             return None
-        return frame_columns(frames)
+        return frame_columns(values)
 
     def summarizes(self, instance_id: str) -> bool:
         """Return whether a view shows numbers worked out upstream, e.g. a KPI, rather than rows.
@@ -271,7 +285,7 @@ class GlobalFilters(param.Parameterized):
         found = False
         for port in spec.inputs:
             value = getattr(state, port.name, None) if port.name in state.param else None
-            if isinstance(value, pd.DataFrame):
+            if is_queryable(value):
                 return False
             if (
                 value is not None
@@ -282,11 +296,20 @@ class GlobalFilters(param.Parameterized):
                 found = True
         return found
 
-    def frames(self) -> list[pd.DataFrame]:
-        """Return the DataFrames arriving at the views, unfiltered, to offer filter choices from."""
+    def queryables(self) -> list[Queryable]:
+        """Return the Queryables arriving at the views, unfiltered, to offer filter choices from."""
+        found: list[Queryable] = []
+        for iid in self.targets():
+            for v in self._inputs(iid).values():
+                if (q := try_as_queryable(v)) is not None:
+                    found.append(q)
+        return found
+
+    def frames(self) -> list[t.Any]:
+        """Return the DataFrames and Queryables arriving at the views, unfiltered."""
         frames = []
         for iid in self.targets():
-            frames += [v for v in self._inputs(iid).values() if isinstance(v, pd.DataFrame)]
+            frames += [v for v in self._inputs(iid).values() if is_queryable(v)]
         return frames
 
     def _declared_values(self, column: str) -> list:
@@ -308,7 +331,7 @@ class GlobalFilters(param.Parameterized):
 
     def options(self, column: str) -> list:
         """Return the values a select filter on *column* offers."""
-        options = dict.fromkeys(column_options(self.frames(), column))
+        options = dict.fromkeys(column_options(self.queryables(), column))
         for values in self._declared_values(column):
             options.update(dict.fromkeys(values))
         try:
@@ -323,7 +346,7 @@ class GlobalFilters(param.Parameterized):
         Views whose column cannot be compared with the others', e.g. text
         where most hold numbers, are left out.
         """
-        spans = [column_span([frame], column) for frame in self.frames()]
+        spans = [queryable_span(q, column) for q in self.queryables()]
         spans += [tuple(v) for v in self._declared_values(column) if len(v) == 2]
         return comparable_span(spans)
 
@@ -347,9 +370,30 @@ class GlobalFilters(param.Parameterized):
         """Filter the DataFrames among *values*, noting the filters a view's column cannot take."""
         mismatched = self._mismatched.setdefault(instance_id, {})
         filtered = {}
+        editor = self.editor
+        instance = editor._component_instances.get(instance_id) if editor else None
+        item = (
+            next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+            if editor
+            else None
+        )
+        spec = editor._component_specs.get(item["component_id"]) if item and editor else None
         for name, value in values.items():
             try:
-                filtered[name], problems = filter_frame_checked(value, predicates)
+                filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
+                if not isinstance(value, Queryable) and isinstance(filtered_val, Queryable):
+                    if isinstance(value, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+                        filtered_val, NarwhalsQueryable
+                    ):
+                        filtered_val = filtered_val.frame
+                    elif isinstance(filtered_val, NarwhalsQueryable):
+                        filtered_val = filtered_val.to_native()
+                    elif getattr(
+                        filtered_val, "_cell_mask", None
+                    ) is None or not _port_adapts_queryable(instance, name, spec):
+                        if (dataset := queryable_dataset(filtered_val)) is not None:
+                            filtered_val = dataset
+                filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
                 filtered[name], problems = value, {}
@@ -399,7 +443,7 @@ class GlobalFilters(param.Parameterized):
         state = self.editor._dataflow_graph.get_state(instance_id)
         if state is None:
             return
-        if not any(isinstance(getattr(state, n, None), pd.DataFrame) for n in names):
+        if not any(is_queryable(getattr(state, n, None)) for n in names):
             # A number arriving at a KPI may give it the hint, or take it away.
             if instance_id in self._targets and (
                 instance_id in self._notes or self.summarizes(instance_id)
@@ -503,17 +547,34 @@ class GlobalFilters(param.Parameterized):
         inputs = {
             name: value
             for name, value in self._inputs(instance_id).items()
-            if isinstance(value, pd.DataFrame) and name in instance.param
+            if is_queryable(value) and name in instance.param
         }
         if not inputs:
             self._mismatched.pop(instance_id, None)
             return
         values = self._filtered(instance_id, inputs, predicates)
+        item = next((i for i in editor._tile_items if i["instance_id"] == instance_id), None)
+        spec = editor._component_specs.get(item["component_id"]) if item else None
+        delivered: dict[str, t.Any] = {}
+        for name, value in values.items():
+            try:
+                delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
+            except Exception as exc:
+                editor._report_input_error(instance_id, name, exc)
+        if not delivered:
+            return
         try:
-            instance.param.update(values)
+            instance.param.update(delivered)
         except Exception as exc:
-            name = next(iter(values))
-            editor._report_input_error(instance_id, name, exc)
+            if len(delivered) == 1:
+                name = next(iter(delivered))
+                editor._report_input_error(instance_id, name, exc)
+            else:
+                for name, value in delivered.items():
+                    try:
+                        setattr(instance, name, value)
+                    except Exception as err:
+                        editor._report_input_error(instance_id, name, err)
 
     def forget(self, instance_id: str):
         """Drop what is kept about a node that went away."""
@@ -838,15 +899,13 @@ class FilterBar(Viewer):
             return
         target = (start, end)
         if value is not None:
-            kind = "pydatetime" if isinstance(widget, pmui.DateRangeSlider) else "number"
             try:
-                bounds = coerce_predicate(
-                    Predicate("value", "range", tuple(value)),
-                    pd.Series([start], dtype=object)
-                    if kind == "pydatetime"
-                    else pd.Series([start]),
-                ).values
-            except (FilterMismatch, TypeError, ValueError):
+                lo, hi = value
+                if isinstance(widget, pmui.DateRangeSlider):
+                    bounds = (_to_datetime(lo, None), _to_datetime(hi, None))
+                else:
+                    bounds = (_to_number(lo), _to_number(hi))
+            except (TypeError, ValueError):
                 bounds = (None, None)
             target = tuple(
                 limit if bound is None else min(max(bound, start), end)

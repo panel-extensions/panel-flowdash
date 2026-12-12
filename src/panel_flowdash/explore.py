@@ -47,7 +47,15 @@ import panel_material_ui as pmui
 import param
 from panel.custom import JSComponent
 from panel.viewable import Viewable, Viewer
-from panel_agents import ActionRegistry, AgentChat, ArtifactAction, Mention, RunState, events as ev
+from panel_agents import (
+    ActionRegistry,
+    AgentChat,
+    ArtifactAction,
+    Mention,
+    RunState,
+    Snackbar,
+    events as ev,
+)
 
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.feedback import feedback_of, rate
@@ -57,7 +65,6 @@ from panel_flowdash.ui.answer_card import (
     MENTION_PATTERN,
     AddTarget,
     AnswerCard,
-    Snackbar,
     answer_kind,
     card_time,
     derive_title,
@@ -210,7 +217,7 @@ _SLOT_CSS = """
 class DropSlot(JSComponent):
     """The dashed slot below the tiles that shows where an answer lands while its Add to this dashboard is hovered.
 
-    The answer card announces the hover in the browser (see ``answer_card.jsx``),
+    The answer card announces the hover in the browser (see ``answer_card.py``),
     so showing and hiding the slot never asks the server. It renders nothing
     until then.
     """
@@ -404,6 +411,7 @@ class ExploreFeed(Viewer):
         self._layout = pn.Column(
             sizing_mode="stretch_both",
             margin=0,
+            min_width=0,
             css_classes=["flowdash-explore"],
             stylesheets=[_narrow_css()],
         )
@@ -1163,11 +1171,10 @@ class ExploreFeed(Viewer):
                 self._chat_row,
                 self.add_target,
                 self.maker,
-                self._trace,
             ]
         if self.docked and not self._in_chat():
             content = [self._dock_header(), *content]
-        content.append(self.snackbar)
+        content.extend([self._trace, self.snackbar])
         if list(self._layout.objects) != content:
             self._layout.objects = content
         self.refresh()
@@ -1613,8 +1620,10 @@ class ExploreFeed(Viewer):
         self._after_copy()
         self.snackbar.show(
             f"Added “{title}” to {model.title}",
-            on_open=partial(self._open_copy, model.asset_id),
-            on_undo=partial(self._undo_add, answer, model, before, previous),
+            actions=[
+                ("Open", partial(self._open_copy, model.asset_id)),
+                ("Undo", partial(self._undo_add, answer, model, before, previous)),
+            ],
         )
 
     def _undo_add(self, answer, model, before, previous):
