@@ -3,7 +3,7 @@
 Exercises core FlowDash workflows end to end with deterministic synthetic
 data, including SQLite store listing, app shell cold session construction,
 medium and large dashboard hydration plus Bokeh Document serialization, global
-filter propagation (categorical and range, pandas and NarwhalsQueryable),
+filter propagation (categorical and date range, pandas and NarwhalsQueryable),
 editor mode and surface switching, sequential node selection across the
 inspector and SpecEditor, authoring operations with history snapshots, and
 20-block report rendering in view and edit modes.
@@ -61,6 +61,7 @@ import panel_material_ui as pmui
 import param
 from bokeh.core.json_encoder import serialize_json
 from bokeh.document import Document
+from panel.io.document import _cleanup_doc
 from panel.io.state import set_curdoc
 from panel.viewable import Viewer
 
@@ -149,50 +150,55 @@ elif sys.platform == "win32":
 _MIB = 1024.0 * 1024.0
 
 
+class MemoryReadError(RuntimeError):
+    """The platform didn't give the process's memory, so no memory metric can be trusted."""
+
+
 def read_rss_mb() -> float:
-    """Return current process resident set size (RSS) in MiB."""
+    """Return current process resident set size (RSS) in MiB, raising MemoryReadError if unavailable."""
     if sys.platform == "darwin":
-        try:
-            libc_path = ctypes.util.find_library("c")
-            if libc_path:
+        libc_path = ctypes.util.find_library("c")
+        if libc_path:
+            try:
                 libc = ctypes.CDLL(libc_path)
+            except OSError:
+                libc = None
+            if libc is not None:
                 info = _MachTaskBasicInfo()
                 count = ctypes.c_uint32(ctypes.sizeof(info) // 4)
                 task = libc.mach_task_self()
                 kr = libc.task_info(task, 20, ctypes.byref(info), ctypes.byref(count))
                 if kr == 0:
                     return float(info.resident_size) / _MIB
-        except Exception:
-            pass
         try:
-            out = subprocess.check_output(
-                ["ps", "-o", "rss=", "-p", str(os.getpid())],
-                text=True,
-            )
+            out = subprocess.check_output(["ps", "-o", "rss=", "-p", str(os.getpid())], text=True)
             return float(out.strip()) / 1024.0
-        except Exception:
-            return 0.0
+        except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+            raise MemoryReadError(f"Neither task_info nor ps gave the RSS: {exc}") from exc
     if sys.platform.startswith("linux"):
         try:
             with open("/proc/self/statm", encoding="utf-8") as fh:
                 resident_pages = int(fh.read().split()[1])
-            page_size = os.sysconf("SC_PAGE_SIZE")
-            return float(resident_pages * page_size) / _MIB
-        except Exception:
-            return 0.0
+        except (OSError, IndexError, ValueError) as exc:
+            raise MemoryReadError(f"Could not read the RSS from /proc/self/statm: {exc}") from exc
+        return float(resident_pages * os.sysconf("SC_PAGE_SIZE")) / _MIB
     if sys.platform == "win32":
         counters = _windows_memory_counters()
-        return float(counters.WorkingSetSize) / _MIB if counters is not None else 0.0
-    return 0.0
+        if counters is None:
+            raise MemoryReadError("K32GetProcessMemoryInfo failed to give the working set")
+        return float(counters.WorkingSetSize) / _MIB
+    raise MemoryReadError(f"Reading the RSS isn't supported on {sys.platform}")
 
 
 def read_peak_rss_mb() -> float:
-    """Return the whole-process peak resident set size in MiB, since the process started."""
+    """Return the whole-process peak RSS in MiB since the process started, raising MemoryReadError if unavailable."""
     if sys.platform == "win32":
         counters = _windows_memory_counters()
-        return float(counters.PeakWorkingSetSize) / _MIB if counters is not None else 0.0
+        if counters is None:
+            raise MemoryReadError("K32GetProcessMemoryInfo failed to give the peak working set")
+        return float(counters.PeakWorkingSetSize) / _MIB
     if resource is None:
-        return 0.0
+        raise MemoryReadError(f"Reading the peak RSS isn't supported on {sys.platform}")
     ru = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
     # ru_maxrss is in bytes on macOS and KiB on Linux.
     divisor = _MIB if sys.platform == "darwin" else 1024.0
@@ -231,6 +237,7 @@ class RunPeakTracker:
     the RSS every ``interval`` seconds; if the run pushes the process
     high-water mark up, that new mark is the exact run peak, otherwise the
     largest sample is used, which can miss spikes shorter than the interval.
+    A failed read raises MemoryReadError on exit rather than giving a peak of 0.
     """
 
     def __init__(self, interval: float = 0.002):
@@ -241,10 +248,15 @@ class RunPeakTracker:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._hwm_before = 0.0
+        self._error: MemoryReadError | None = None
 
     def _sample(self) -> None:
         while not self._stop.wait(self.interval):
-            self._samples_max = max(self._samples_max, read_rss_mb())
+            try:
+                self._samples_max = max(self._samples_max, read_rss_mb())
+            except MemoryReadError as exc:
+                self._error = exc
+                return
 
     def __enter__(self) -> RunPeakTracker:
         """Reset VmHWM, or start sampling the RSS."""
@@ -260,11 +272,16 @@ class RunPeakTracker:
     def __exit__(self, *exc: object) -> None:
         """Read VmHWM, or stop sampling and settle on the run's peak."""
         if self.method == "vmhwm":
-            self.peak_mb = _read_linux_hwm_mb() or 0.0
+            peak = _read_linux_hwm_mb()
+            if peak is None:
+                raise MemoryReadError("VmHWM was readable before the run but not after it")
+            self.peak_mb = peak
             return
         self._stop.set()
         if self._thread is not None:
             self._thread.join()
+        if self._error is not None:
+            raise self._error
         self._samples_max = max(self._samples_max, read_rss_mb())
         hwm_after = read_peak_rss_mb()
         if hwm_after > self._hwm_before:
@@ -279,32 +296,17 @@ class RunPeakTracker:
 # ---------------------------------------------------------------------------
 
 
-class FakeLocation(param.Parameterized):
-    """Minimal stand-in for ``pn.state.location`` outside a live server session."""
-
-    pathname = param.String(default="/")
-    search = param.String(default="")
-
-
 @contextmanager
-def headless_panel_state(pathname: str = "/", search: str = ""):
-    """Temporarily install a fake location and restore Panel global state on exit."""
-    prev_location = pn.state._location
-    location = FakeLocation(pathname=pathname, search=search)
-    pn.state._location = location
-    try:
-        yield location
-    finally:
-        pn.state._location = prev_location
+def session_doc(doc: Document, pathname: str | None = None, search: str = ""):
+    """Make *doc* the current document and, given a *pathname*, route its own location there.
 
-
-def attach_document(viewable: t.Any) -> tuple[Document, t.Any]:
-    """Attach *viewable* to a fresh Bokeh Document and return ``(doc, root)``."""
-    doc = Document()
+    Under ``set_curdoc`` Panel gives each Document its own ``pn.state.location``,
+    so the route has to be set there, before the app reads it.
+    """
     with set_curdoc(doc):
-        root = viewable.get_root(doc)
-        doc.add_root(root)
-    return doc, root
+        if pathname is not None:
+            pn.state.location.param.update(pathname=pathname, search=search)
+        yield doc
 
 
 def serialize_document(doc: Document) -> tuple[int, int]:
@@ -313,25 +315,29 @@ def serialize_document(doc: Document) -> tuple[int, int]:
     return len(doc.models), len(payload.encode("utf-8"))
 
 
+def count_models(doc: Document) -> dict[str, int]:
+    """Count the Vega plots, Tabulators and grid tiles mounted in *doc*."""
+    counts = {"n_vega_plots": 0, "n_tabulators": 0, "n_tile_grids": 0, "n_grid_tiles": 0}
+    for model in doc.models:
+        name = type(model).__name__
+        if name == "VegaPlot":
+            counts["n_vega_plots"] += 1
+        elif name == "DataTabulator":
+            counts["n_tabulators"] += 1
+        elif name.rstrip("0123456789") == "TileGrid":
+            counts["n_tile_grids"] += 1
+        elif name.rstrip("0123456789") == "Tile":
+            counts["n_grid_tiles"] += 1
+    return counts
+
+
 def dispose_doc(doc: Document | None) -> None:
-    """Clear Bokeh Document models, Panel view state, and any scheduled onload hooks."""
+    """Destroy *doc* the way Panel does at session end, removing its views from ``pn.state``."""
     if doc is None:
         return
     pn.state._onload.pop(doc, None)
     pn.state._extensions_.pop(doc, None)
-    for _ref, (pane, root, view_doc, _comm) in list(pn.state._views.items()):
-        if view_doc is doc:
-            try:
-                pane._cleanup(root)
-            except Exception:
-                pass
-    try:
-        doc.delete()
-    except Exception:
-        try:
-            doc.clear()
-        except Exception:
-            pass
+    _cleanup_doc(doc)
 
 
 # ---------------------------------------------------------------------------
@@ -1278,6 +1284,8 @@ class BenchmarkCase:
     setup: Callable[[bool], dict[str, t.Any]]
     run: Callable[[dict[str, t.Any]], tuple[t.Any, dict[str, t.Any]]]
     cleanup_iter: Callable[[dict[str, t.Any], t.Any], None] = lambda _ctx, _res: None
+    # Runs before every run, outside the timing and memory readings.
+    prepare: Callable[[dict[str, t.Any]], None] = lambda _ctx: None
     teardown: Callable[[dict[str, t.Any]], None] = lambda _ctx: None
 
 
@@ -1311,6 +1319,7 @@ def _summarize_samples(samples: list[float]) -> dict[str, float]:
 
 def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str, t.Any]:
     """Measure OS RSS during one run first, then tracemalloc Python heap peak and retention."""
+    case.prepare(ctx)
     gc.collect()
     rss_before_mb = read_rss_mb()
     # Resetting Linux's VmHWM also resets ru_maxrss, so read the process peak first.
@@ -1318,12 +1327,14 @@ def _measure_memory_pass(case: BenchmarkCase, ctx: dict[str, t.Any]) -> dict[str
     with RunPeakTracker() as tracker:
         res_rss, _ = case.run(ctx)
     rss_after_mb = read_rss_mb()
-    peak_rss_mb = max(process_peak_before_mb, read_peak_rss_mb(), tracker.peak_mb)
+    peak_rss_mb = max(process_peak_before_mb, read_peak_rss_mb())
     case.cleanup_iter(ctx, res_rss)
     del res_rss
     gc.collect()
     rss_post_mb = read_rss_mb()
 
+    case.prepare(ctx)
+    gc.collect()
     tracemalloc.start()
     try:
         res, _metrics = case.run(ctx)
@@ -1412,48 +1423,63 @@ def _extract_profile(prof: cProfile.Profile, limit: int = 15) -> dict[str, list[
 # ---------------------------------------------------------------------------
 
 
-def _setup_store_200(quick: bool) -> dict[str, t.Any]:
-    """Create temp SQLite store with 200 (or 40 quick) assets and FlowDashApp views."""
+_BROWSE_ROUTE = ("/", "?view=browse")
+_ALICE = Identity(user="alice", groups=frozenset(["analysts"]))
+
+
+def _setup_seeded_store(quick: bool) -> dict[str, t.Any]:
+    """Create a temp SQLite store seeded with 200 (or 40 quick) dashboards, reports and chats."""
     tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
     tmp_path = pathlib.Path(tmp.name)
     n_assets = 40 if quick else 200
     rows = 1500 if quick else 50_000
-    registry = build_benchmark_registry(rows)
-    store = seed_asset_store(tmp_path / "store.db", count=n_assets, rows=rows)
-    project = Project(
-        str(tmp_path / "flowdash.yaml"),
-        context={"project_dir": tmp_path, "registry": registry},
-    )
-    identity = Identity(user="alice", groups=frozenset(["analysts"]))
-    doc = Document()
-    with headless_panel_state("/", "?view=browse"), set_curdoc(doc):
-        app = FlowDashApp(
-            registry=registry,
-            project_dir=tmp_path,
-            project=project,
-            store=store,
-            home="launcher",
-            notifications=False,
-        )
-        # The Launcher and palette list assets as the session's identity, so
-        # list_accessible must run as the same user for the numbers to agree.
-        app._identity = identity
-        launcher = Launcher(app=app)
-        palette = app._command_palette
     return {
         "tmp": tmp,
         "tmp_path": tmp_path,
-        "registry": registry,
-        "store": store,
-        "project": project,
-        "identity": identity,
-        "app": app,
-        "launcher": launcher,
-        "palette": palette,
-        "doc": doc,
+        "registry": build_benchmark_registry(rows),
+        "store": seed_asset_store(tmp_path / "store.db", count=n_assets, rows=rows),
         "n_assets": n_assets,
         "rows": rows,
     }
+
+
+def _new_app(ctx: dict[str, t.Any], store: AssetStore | None = None) -> FlowDashApp:
+    """Construct a FlowDashApp on the context's registry and store; call it under ``session_doc``."""
+    tmp_path: pathlib.Path = ctx["tmp_path"]
+    project = Project(
+        str(tmp_path / "flowdash.yaml"),
+        context={"project_dir": tmp_path, "registry": ctx["registry"]},
+    )
+    return FlowDashApp(
+        registry=ctx["registry"],
+        project_dir=tmp_path,
+        project=project,
+        store=store if store is not None else ctx["store"],
+        home="launcher",
+        notifications=False,
+    )
+
+
+def _accessible_count(app: FlowDashApp, store: AssetStore, identity: Identity) -> int:
+    default_allow = app._default_allow()
+    return sum(
+        len(store.list_accessible(identity, default_allow=default_allow, kind=kind))
+        for kind in (DASHBOARD_KIND, REPORT_KIND, CHAT_KIND)
+    )
+
+
+def _setup_store_200(quick: bool) -> dict[str, t.Any]:
+    """Seed the store and build one app session, its Launcher and command palette."""
+    ctx = _setup_seeded_store(quick)
+    doc = Document()
+    with session_doc(doc, *_BROWSE_ROUTE):
+        app = _new_app(ctx)
+        # The Launcher and palette list assets as the session's identity, so
+        # list_accessible must run as the same user for the numbers to agree.
+        app._identity = _ALICE
+        launcher = Launcher(app=app)
+    ctx.update(identity=_ALICE, app=app, launcher=launcher, palette=app._command_palette, doc=doc)
+    return ctx
 
 
 def _run_store_list_200(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
@@ -1472,7 +1498,7 @@ def _run_store_list_200(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]
     _filtered = [m for m in dashboards if "sales" in m.title.lower()]
     t1 = time.perf_counter()
 
-    with headless_panel_state("/", "?view=browse"), set_curdoc(ctx["doc"]):
+    with set_curdoc(ctx["doc"]):
         launcher.refresh()
         t2 = time.perf_counter()
         palette_items = palette.items() if palette is not None else []
@@ -1498,53 +1524,26 @@ def _cleanup_tmp(ctx: dict[str, t.Any]) -> None:
     ctx["tmp"].cleanup()
 
 
+def _dispose_app(app: FlowDashApp | None, doc: Document | None) -> None:
+    if app is not None:
+        app._editor.dispose()
+    dispose_doc(doc)
+
+
 def _teardown_app_ctx(ctx: dict[str, t.Any]) -> None:
-    """Dispose editor, document, and temporary directory."""
-    if "app" in ctx and ctx["app"] is not None:
-        ctx["app"]._editor.dispose()
-    dispose_doc(ctx.get("doc"))
+    """Dispose the app session, its document and the temporary directory."""
+    _dispose_app(ctx.get("app"), ctx.get("doc"))
     _cleanup_tmp(ctx)
 
 
-def _setup_app_shell_cold(quick: bool) -> dict[str, t.Any]:
-    """Pre-seed a 200-asset SQLite store before timing cold FlowDashApp session init."""
-    tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-    tmp_path = pathlib.Path(tmp.name)
-    n_assets = 40 if quick else 200
-    rows = 1500 if quick else 50_000
-    registry = build_benchmark_registry(rows)
-    store = seed_asset_store(tmp_path / "store.db", count=n_assets, rows=rows)
-    return {
-        "tmp": tmp,
-        "tmp_path": tmp_path,
-        "registry": registry,
-        "store": store,
-        "n_assets": n_assets,
-        "rows": rows,
-    }
-
-
 def _run_app_shell_cold(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
-    """Construct a FlowDashApp session, load Home/Browse route, build and serialize Document."""
-    tmp_path: pathlib.Path = ctx["tmp_path"]
-    registry = ctx["registry"]
-    project = Project(
-        str(tmp_path / "flowdash.yaml"),
-        context={"project_dir": tmp_path, "registry": registry},
-    )
+    """Construct a FlowDashApp session on Home/Browse, build and serialize its Document."""
     doc = Document()
-    with headless_panel_state("/", "?view=browse"), set_curdoc(doc):
+    with session_doc(doc, *_BROWSE_ROUTE):
         t0 = time.perf_counter()
-        app = FlowDashApp(
-            registry=registry,
-            project_dir=tmp_path,
-            project=project,
-            store=ctx["store"],
-            home="launcher",
-            notifications=False,
-        )
+        app = _new_app(ctx)
         t1 = time.perf_counter()
-        app._identity = Identity(user="alice", groups=frozenset(["analysts"]))
+        app._identity = _ALICE
         asyncio.run(app._load_page_layout())
         t2 = time.perf_counter()
         root = app.__panel__().get_root(doc)
@@ -1552,9 +1551,12 @@ def _run_app_shell_cold(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]
         t3 = time.perf_counter()
         n_models, json_bytes = serialize_document(doc)
         t4 = time.perf_counter()
+        launcher = app._launcher
 
     metrics = {
         "n_assets": ctx["n_assets"],
+        "n_accessible": _accessible_count(app, ctx["store"], _ALICE),
+        "n_launcher_cards": len(launcher.assets) if launcher is not None else 0,
         "app_init_ms": round((t1 - t0) * 1000.0, 3),
         "route_load_ms": round((t2 - t1) * 1000.0, 3),
         "bokeh_root_ms": round((t3 - t2) * 1000.0, 3),
@@ -1570,8 +1572,7 @@ def _cleanup_app_cold(_ctx: dict[str, t.Any], res: t.Any) -> None:
     if not res:
         return
     app, doc, _root = res
-    app._editor.dispose()
-    dispose_doc(doc)
+    _dispose_app(app, doc)
 
 
 def _setup_hydrate(
@@ -1632,17 +1633,19 @@ def _setup_hydrate(
     return {"registry": registry, "model": model, "rows": rows}
 
 
+def _view_editor(registry: dict[str, RegistryEntry], **params: t.Any) -> FlowDash:
+    """Construct a FlowDash in view mode, so the tile grid with its views is what mounts."""
+    return FlowDash(
+        registry, include_builtin_components=True, notifications=False, editable=False, **params
+    )
+
+
 def _run_hydrate(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
-    """Hydrate dashboard model into FlowDash, build Bokeh Document root, and serialize JSON."""
+    """Hydrate a dashboard in view mode, build its Bokeh Document root, and serialize JSON."""
     doc = Document()
     model: AssetModel = ctx["model"]
     with set_curdoc(doc):
-        editor = FlowDash(
-            ctx["registry"],
-            include_builtin_components=True,
-            notifications=False,
-            history=True,
-        )
+        editor = _view_editor(ctx["registry"], history=True)
         t0 = time.perf_counter()
         editor.load_model(model)
         t1 = time.perf_counter()
@@ -1655,7 +1658,8 @@ def _run_hydrate(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
     metrics = {
         "n_nodes": len(model.items),
         "n_edges": len(model.edges),
-        "n_grid_tiles": len(model.tile_layout),
+        "n_layout_tiles": len(model.tile_layout),
+        **count_models(doc),
         "n_rows": ctx["rows"],
         "python_hydrate_ms": round((t1 - t0) * 1000.0, 3),
         "bokeh_root_ms": round((t2 - t1) * 1000.0, 3),
@@ -1676,7 +1680,7 @@ def _cleanup_editor_doc(_ctx: dict[str, t.Any], res: t.Any) -> None:
 
 
 def _setup_global_filter(quick: bool) -> dict[str, t.Any]:
-    """Hydrate a 20-node/10-view dashboard with Queryable push-down attached to a Document."""
+    """Hydrate a 20-node/10-view dashboard in view mode with Queryable push-down on a Document."""
     rows = 1500 if quick else 50_000
     registry = build_benchmark_registry(rows)
     # 20 nodes: 2 sources (1 DatasetSource + 1 QueryableSource), 2 controls,
@@ -1724,15 +1728,21 @@ def _setup_global_filter(quick: bool) -> dict[str, t.Any]:
 
     doc = Document()
     with set_curdoc(doc):
-        editor = FlowDash(
-            registry,
-            include_builtin_components=True,
-            notifications=False,
-        )
+        editor = _view_editor(registry)
         editor.load_model(model)
         root = editor.__panel__().get_root(doc)
         doc.add_root(root)
     return {"editor": editor, "doc": doc, "root": root, "rows": rows}
+
+
+def _filtered_rows(editor: FlowDash) -> dict[str, int]:
+    """Return the rows reaching the first filter transform (pandas) and the Queryable view."""
+    instances = editor._component_instances
+    flt, qview = instances["flt_0"], instances["qview_0"]
+    return {
+        "pandas_rows": 0 if flt.data is None else len(flt.data),
+        "queryable_rows": 0 if qview.queryable is None else len(qview.queryable.to_frame()),
+    }
 
 
 def _run_global_filter(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
@@ -1747,10 +1757,13 @@ def _run_global_filter(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
         t2 = time.perf_counter()
         n_models, json_bytes = serialize_document(doc)
         t3 = time.perf_counter()
+    filtered = _filtered_rows(editor)
     metrics = {
         "n_nodes": len(editor._tile_items),
-        "n_views": 10,
+        **count_models(doc),
         "n_rows": ctx["rows"],
+        "filtered_pandas_rows": filtered["pandas_rows"],
+        "filtered_queryable_rows": filtered["queryable_rows"],
         "categorical_filter_ms": round((t1 - t0) * 1000.0, 3),
         "range_filter_ms": round((t2 - t1) * 1000.0, 3),
         "doc_json_ms": round((t3 - t2) * 1000.0, 3),
@@ -1805,7 +1818,7 @@ def _setup_20_node_editor(quick: bool) -> dict[str, t.Any]:
 
 
 def _run_mode_and_surface_switch(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
-    """Toggle view/edit, Layout/Dataflow/Split, and workspace/report/explore on live Document."""
+    """Toggle view/edit, Layout/Dataflow/Dataflow beside, and the surfaces on a live Document."""
     editor: FlowDash = ctx["editor"]
     doc: Document = ctx["doc"]
     with set_curdoc(doc):
@@ -1813,8 +1826,8 @@ def _run_mode_and_surface_switch(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str
         editor.editable = True
         t1 = time.perf_counter()
         editor.mode = "wiring"
-        editor.mode = "split"
-        editor.mode = "dashboard"
+        editor.param.update(mode="dashboard", split=True)
+        editor.split = False
         t2 = time.perf_counter()
         editor.surface = "report"
         editor.surface = "explore"
@@ -1833,11 +1846,21 @@ def _run_mode_and_surface_switch(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str
     return None, metrics
 
 
+_VIEW_STATE = {"editable": False, "mode": "dashboard", "split": False, "surface": "workspace"}
+
+
+def _setup_mode_and_surface_switch(quick: bool) -> dict[str, t.Any]:
+    """Hydrate the 20-node dashboard and put it in the view state each run starts from."""
+    ctx = _setup_20_node_editor(quick)
+    _cleanup_mode_surface(ctx, None)
+    return ctx
+
+
 def _cleanup_mode_surface(ctx: dict[str, t.Any], _res: t.Any) -> None:
-    """Restore starting view state."""
+    """Restore the starting view state."""
     editor: FlowDash = ctx["editor"]
     with set_curdoc(ctx["doc"]):
-        editor.param.update(editable=False, mode="dashboard", surface="workspace")
+        editor.param.update(**_VIEW_STATE)
 
 
 def _setup_node_selection(quick: bool) -> dict[str, t.Any]:
@@ -1846,7 +1869,7 @@ def _setup_node_selection(quick: bool) -> dict[str, t.Any]:
     editor: FlowDash = ctx["editor"]
     doc: Document = ctx["doc"]
     with set_curdoc(doc):
-        editor.param.update(editable=True, mode="split", surface="workspace")
+        editor.param.update(editable=True, mode="dashboard", split=True, surface="workspace")
         editor._inspector.fold(False)
         # Pick 10 diverse nodes across source, control, transform, chart spec, table, kpi, note.
         preferred = [
@@ -1912,46 +1935,42 @@ def _cleanup_node_selection(ctx: dict[str, t.Any], _res: t.Any) -> None:
 
 
 def _setup_authoring_ops(quick: bool) -> dict[str, t.Any]:
-    """Create a 40-node dashboard stored in SQLite and opened via FlowDashApp + LiveDashboardOps."""
+    """Build the 40-node dashboard each run opens in a fresh store and FlowDashApp session."""
     tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-    tmp_path = pathlib.Path(tmp.name)
     rows = 1500 if quick else 50_000
-    registry = build_benchmark_registry(rows)
-    store = AssetStore(tmp_path / "authoring.db")
-    n_transforms = 6 if quick else 16
-    n_kpis = 3 if quick else 8
-    n_charts = 2 if quick else 6
-    n_tables = 2 if quick else 4
-    n_notes = 1 if quick else 2
     base_model = build_asset_model(
         "authoring-dash",
         "40-Node Authoring Benchmark",
         n_sources=2 if quick else 4,
         n_controls=1 if quick else 2,
-        n_transforms=n_transforms,
-        n_kpis=n_kpis,
-        n_charts=n_charts,
-        n_tables=n_tables,
-        n_notes=n_notes,
+        n_transforms=6 if quick else 14,
+        n_kpis=3 if quick else 8,
+        n_charts=2 if quick else 6,
+        n_tables=2 if quick else 4,
+        n_notes=1 if quick else 2,
         rows=rows,
         with_filters=True,
         with_turns=4,
     )
+    return {
+        "tmp": tmp,
+        "tmp_path": pathlib.Path(tmp.name),
+        "registry": build_benchmark_registry(rows),
+        "base_model": base_model,
+        "rows": rows,
+        "iter_counter": 0,
+    }
+
+
+def _prepare_authoring_ops(ctx: dict[str, t.Any]) -> None:
+    """Open the pristine dashboard in a new store and app, so every run starts with no history."""
+    ctx["iter_counter"] += 1
+    base_model: AssetModel = ctx["base_model"]
+    store = AssetStore(ctx["tmp_path"] / f"authoring-{ctx['iter_counter']}.db")
     store.save_asset(base_model)
-    project = Project(
-        str(tmp_path / "flowdash.yaml"),
-        context={"project_dir": tmp_path, "registry": registry},
-    )
     doc = Document()
-    with headless_panel_state(f"/asset/{base_model.asset_id}", "?edit=true"), set_curdoc(doc):
-        app = FlowDashApp(
-            registry=registry,
-            project_dir=tmp_path,
-            project=project,
-            store=store,
-            home="launcher",
-            notifications=False,
-        )
+    with session_doc(doc, f"/asset/{base_model.asset_id}", "?edit=true"):
+        app = _new_app(ctx, store=store)
         # The session would otherwise be the OS user, who can't edit "bench"'s dashboard.
         app._identity = Identity(user="bench")
         # Disable burst coalescing so every op records a complete history snapshot + YAML diff.
@@ -1959,33 +1978,19 @@ def _setup_authoring_ops(quick: bool) -> dict[str, t.Any]:
         app._load_dashboard_sync(base_model.asset_id, edit=True)
         root = app.__panel__().get_root(doc)
         doc.add_root(root)
-    return {
-        "tmp": tmp,
-        "tmp_path": tmp_path,
-        "store": store,
-        "base_model": base_model,
-        "app": app,
-        "doc": doc,
-        "root": root,
-        "rows": rows,
-        "iter_counter": 0,
-    }
+    ctx.update(store=store, app=app, doc=doc, root=root)
 
 
 def _run_authoring_ops(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
     """Run LiveDashboardOps mutations + full history YAML recording on a 40-node dashboard."""
     app: FlowDashApp = ctx["app"]
     doc: Document = ctx["doc"]
-    ctx["iter_counter"] += 1
-    suffix = ctx["iter_counter"]
-    flt_name = f"bench_flt_{suffix}"
-    chart_name = f"bench_chart_{suffix}"
+    flt_name, chart_name = "bench_flt", "bench_chart"
     ops = LiveDashboardOps(app)
+    nodes_before = len(app._editor._tile_items)
+    versions_before = len(app._editor.edit_history.versions)
 
-    with (
-        headless_panel_state(f"/asset/{ctx['base_model'].asset_id}", "?edit=true"),
-        set_curdoc(doc),
-    ):
+    with set_curdoc(doc):
         t0 = time.perf_counter()
         ops.add_node("Bench/FilterTransform", {"min_revenue": 150.0}, name=flt_name)
         ops.add_node("Bench/VegaChartView", {"title": "Authoring Chart"}, name=chart_name)
@@ -2001,8 +2006,9 @@ def _run_authoring_ops(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
 
     versions = len(app._editor.edit_history.versions)
     metrics = {
-        "base_nodes": len(ctx["base_model"].items),
+        "base_nodes": nodes_before,
         "after_nodes": len(app._editor._tile_items),
+        "history_versions_before": versions_before,
         "history_versions": versions,
         "add_node_ms": round((t1 - t0) * 1000.0, 3),
         "connect_ms": round((t2 - t1) * 1000.0, 3),
@@ -2012,17 +2018,18 @@ def _run_authoring_ops(ctx: dict[str, t.Any]) -> tuple[t.Any, dict[str, t.Any]]:
     return (flt_name, chart_name), metrics
 
 
-def _cleanup_authoring_ops(ctx: dict[str, t.Any], res: t.Any) -> None:
-    """Restore clean 40-node dashboard state after authoring benchmark repeat."""
-    app: FlowDashApp = ctx["app"]
-    if not res:
-        return
-    with (
-        headless_panel_state(f"/asset/{ctx['base_model'].asset_id}", "?edit=true"),
-        set_curdoc(ctx["doc"]),
-    ):
-        app._load_dashboard_sync(ctx["base_model"].asset_id, edit=True)
-        app._editor.history_coalesce = 0
+def _cleanup_authoring_ops(ctx: dict[str, t.Any], _res: t.Any) -> None:
+    """Dispose the run's app, document and store."""
+    _dispose_app(ctx.pop("app", None), ctx.pop("doc", None))
+    ctx.pop("root", None)
+    store = ctx.pop("store", None)
+    if store is not None:
+        store.close()
+
+
+def _teardown_authoring_ops(ctx: dict[str, t.Any]) -> None:
+    _cleanup_authoring_ops(ctx, None)
+    ctx["tmp"].cleanup()
 
 
 def _setup_report_20_blocks(quick: bool) -> dict[str, t.Any]:
@@ -2094,28 +2101,28 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
         BenchmarkCase(
             name="app_shell_cold_session",
             description="FlowDashApp cold session init + Home/Browse route + Document serialize",
-            setup=_setup_app_shell_cold,
+            setup=_setup_seeded_store,
             run=_run_app_shell_cold,
             cleanup_iter=_cleanup_app_cold,
             teardown=_cleanup_tmp,
         ),
         BenchmarkCase(
             name="hydrate_medium_dashboard",
-            description="Hydrate 12-node / 6-tile dashboard + Bokeh Document build & JSON serialize",
+            description="Hydrate 12-node / 6-view dashboard in view mode + Document build & JSON serialize",
             setup=lambda quick: _setup_hydrate(quick=quick, size="medium"),
             run=_run_hydrate,
             cleanup_iter=_cleanup_editor_doc,
         ),
         BenchmarkCase(
             name="hydrate_large_dashboard",
-            description="Hydrate 54-node / 22-tile dashboard + Bokeh Document build & JSON serialize",
+            description="Hydrate 54-node / 22-view dashboard in view mode + Document build & JSON serialize",
             setup=lambda quick: _setup_hydrate(quick=quick, size="large"),
             run=_run_hydrate,
             cleanup_iter=_cleanup_editor_doc,
         ),
         BenchmarkCase(
             name="global_filter_propagate",
-            description="Categorical + range global filter push-down across 20-node / 10-view dashboard",
+            description="Categorical + date range global filter across 20-node / 10-view dashboard",
             setup=_setup_global_filter,
             run=_run_global_filter,
             cleanup_iter=_cleanup_global_filter,
@@ -2123,8 +2130,8 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
         ),
         BenchmarkCase(
             name="editor_mode_and_surface_switch",
-            description="Toggle view/edit, Layout/Dataflow/Split, workspace/report/explore on Document",
-            setup=_setup_20_node_editor,
+            description="Toggle view/edit, Layout/Dataflow/beside, workspace/report/explore on Document",
+            setup=_setup_mode_and_surface_switch,
             run=_run_mode_and_surface_switch,
             cleanup_iter=_cleanup_mode_surface,
             teardown=_teardown_persistent_editor,
@@ -2143,7 +2150,8 @@ def build_benchmark_cases() -> list[BenchmarkCase]:
             setup=_setup_authoring_ops,
             run=_run_authoring_ops,
             cleanup_iter=_cleanup_authoring_ops,
-            teardown=_teardown_app_ctx,
+            prepare=_prepare_authoring_ops,
+            teardown=_teardown_authoring_ops,
         ),
         BenchmarkCase(
             name="report_render_20_blocks",
@@ -2176,11 +2184,13 @@ def run_benchmark(
 
     try:
         # Excluded warmup iteration settles lazy caches before timing starts.
+        case.prepare(ctx)
         warm_res, _ = case.run(ctx)
         case.cleanup_iter(ctx, warm_res)
         del warm_res
 
         for _ in range(repeats):
+            case.prepare(ctx)
             t0 = time.perf_counter()
             res, last_metrics = case.run(ctx)
             t1 = time.perf_counter()
@@ -2195,6 +2205,7 @@ def run_benchmark(
             mem["memory_isolated"] = False
 
         if profile:
+            case.prepare(ctx)
             prof = cProfile.Profile()
             prof.enable()
             res_p, _ = case.run(ctx)
@@ -2229,6 +2240,7 @@ def run_memory_worker(name: str, *, quick: bool) -> dict[str, t.Any]:
     case = cases[name]
     ctx = case.setup(quick)
     try:
+        case.prepare(ctx)
         warm_res, _ = case.run(ctx)
         case.cleanup_iter(ctx, warm_res)
         del warm_res
@@ -2285,10 +2297,44 @@ def format_profile_section(entry: dict[str, t.Any]) -> str:
     return "\n".join(lines)
 
 
+# Settings that change what a case measures; runs that differ in them can't be compared.
+_WORKLOAD_KEYS = ("quick", "seed")
+
+
+class IncompatibleRunsError(ValueError):
+    """Two benchmark runs measured different workloads."""
+
+
+def _pair(b: dict[str, t.Any], c: dict[str, t.Any], key: str, fmt: str) -> str:
+    """Format ``key`` of both entries as ``base/cand``, with ``n/a`` for a missing measurement."""
+
+    def one(entry: dict[str, t.Any]) -> str:
+        value = entry.get(key)
+        # In-process, the process peak only grows from case to case, so it isn't the case's.
+        if value is None or (key == "peak_rss_mb" and not entry.get("memory_isolated")):
+            return "n/a"
+        return format(float(value), fmt)
+
+    return f"{one(b)}/{one(c)}"
+
+
 def compare_reports(baseline_path: pathlib.Path, candidate_path: pathlib.Path) -> str:
-    """Compare baseline and candidate JSON benchmark outputs across timing and memory."""
+    """Compare baseline and candidate JSON benchmark outputs across timing and memory.
+
+    Raises IncompatibleRunsError when the two runs used different workloads.
+    """
     base_data = json.loads(baseline_path.read_text(encoding="utf-8"))
     cand_data = json.loads(candidate_path.read_text(encoding="utf-8"))
+    base_meta, cand_meta = base_data.get("meta") or {}, cand_data.get("meta") or {}
+    mismatched = [
+        f"{key}={base_meta.get(key)!r} vs {cand_meta.get(key)!r}"
+        for key in _WORKLOAD_KEYS
+        if base_meta.get(key) != cand_meta.get(key)
+    ]
+    if mismatched:
+        raise IncompatibleRunsError(
+            f"{baseline_path} and {candidate_path} ran different workloads: {', '.join(mismatched)}"
+        )
     base_map = {b["name"]: b for b in base_data.get("benchmarks", [])}
     cand_map = {b["name"]: b for b in cand_data.get("benchmarks", [])}
     names = list(dict.fromkeys([*base_map.keys(), *cand_map.keys()]))
@@ -2313,22 +2359,19 @@ def compare_reports(baseline_path: pathlib.Path, candidate_path: pathlib.Path) -
             lines.append(f"{name:<30}  (missing in {'baseline' if b is None else 'candidate'})")
             continue
         b_med, c_med = float(b["median_ms"]), float(c["median_ms"])
-        pct = ((c_med - b_med) / b_med * 100.0) if b_med > 0 else 0.0
+        pct = f"{(c_med - b_med) / b_med * 100.0:>+7.1f}%" if b_med > 0 else f"{'n/a':>8}"
         if c_med > 0 and b_med > 0:
             speedups.append(b_med / c_med)
-        pk_rss = f"{b.get('peak_rss_mb', 0):.1f}/{c.get('peak_rss_mb', 0):.1f}"
-        rss_d = f"{b.get('run_peak_growth_mb', 0):+.1f}/{c.get('run_peak_growth_mb', 0):+.1f}"
-        py_pk = f"{b.get('py_peak_mb', 0):.1f}/{c.get('py_peak_mb', 0):.1f}"
         lines.append(
             f"{name:<30} "
             f"{b_med:>8.1f} "
             f"{c_med:>8.1f} "
-            f"{pct:>+7.1f}% "
+            f"{pct} "
             f"{float(b['p95_ms']):>8.1f} "
             f"{float(c['p95_ms']):>8.1f} "
-            f"{pk_rss:>13} "
-            f"{rss_d:>13} "
-            f"{py_pk:>13}"
+            f"{_pair(b, c, 'peak_rss_mb', '.1f'):>13} "
+            f"{_pair(b, c, 'run_peak_growth_mb', '+.1f'):>13} "
+            f"{_pair(b, c, 'py_peak_mb', '.1f'):>13}"
         )
     lines.append(sep)
     if speedups:
@@ -2413,7 +2456,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.compare:
-        print(compare_reports(args.compare[0], args.compare[1]))
+        try:
+            print(compare_reports(args.compare[0], args.compare[1]))
+        except IncompatibleRunsError as exc:
+            print(f"Can't compare: {exc}", file=sys.stderr)
+            return 2
         return 0
 
     repeats = args.repeats if args.repeats is not None else (2 if args.quick else 7)
