@@ -537,9 +537,10 @@ class SpecView(Viewer):
         return self._build_pane(checked_spec, frame, filtered_q)
 
     def _empty_state(self) -> pn.viewable.Viewable:
+        from panel_flowdash.ui.text import markdown_pane
         from panel_flowdash.ui.tokens import m
 
-        message = pn.pane.Markdown(self._empty, margin=m(0, 1))
+        message = markdown_pane(self._empty, margin=m(0, 1))
         editor = self.editor
         if editor is None or not callable(getattr(editor, "edit_spec", None)):
             return pn.Column(
@@ -581,7 +582,11 @@ class SpecView(Viewer):
         return bool(editor.edit_spec(node_id, "spec"))
 
     def _error_state(self) -> pn.viewable.Viewable:
-        return pn.pane.Alert(self._error, alert_type="danger", sizing_mode="stretch_width")
+        from panel_flowdash.ui.text import alert_pane, escape_markdown
+
+        return alert_pane(
+            escape_markdown(self._error), alert_type="danger", sizing_mode="stretch_width"
+        )
 
     def _sync_container(self) -> None:
         if self._error:
@@ -589,10 +594,11 @@ class SpecView(Viewer):
         elif self._rendered is not None:
             body = self._rendered
         elif not self._connected:
+            from panel_flowdash.ui.text import markdown_pane
             from panel_flowdash.ui.tokens import m
 
             body = pn.Column(
-                pn.pane.Markdown(self._waiting, margin=m(0, 1)),
+                markdown_pane(self._waiting, margin=m(0, 1)),
                 sizing_mode="stretch_both",
                 styles={"align-items": "center", "justify-content": "center"},
             )
