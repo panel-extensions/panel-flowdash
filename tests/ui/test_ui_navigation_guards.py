@@ -123,7 +123,9 @@ def test_leaving_for_another_page_asks(page, entry):
     if entry == "rail":
         page.get_by_role("button", name="Components", exact=True).click()
     elif entry == "breadcrumb":
-        page.locator("nav.MuiBreadcrumbs-root").get_by_role("link", name="Up to Home").click()
+        page.locator("nav.MuiBreadcrumbs-root").get_by_role(
+            "link", name="Up to Dashboards"
+        ).click()
     else:
         _palette(page, "All dashboards").press("Enter")
 

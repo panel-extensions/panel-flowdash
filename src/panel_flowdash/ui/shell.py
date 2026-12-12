@@ -23,7 +23,11 @@ from panel_flowdash.sidebar import (
 from panel_flowdash.ui.breadcrumb import Breadcrumb
 from panel_flowdash.ui.chats import CHATS_ROUTE, CHATS_SECTION_ID, own_chats
 from panel_flowdash.ui.compiled import prefixed
-from panel_flowdash.ui.dashboards import DASHBOARDS_SECTION_ID
+from panel_flowdash.ui.dashboards import (
+    DASHBOARD_ICON,
+    DASHBOARDS_ROUTE,
+    DASHBOARDS_SECTION_ID,
+)
 from panel_flowdash.ui.home import HOME_BROWSE, HOME_BROWSE_URL, home_view
 from panel_flowdash.ui.reports import (
     REPORT_ICON,
@@ -246,7 +250,7 @@ class AppShell:
         self._path = _normalize_pathname(location.pathname if location is not None else "")
         self._search = _normalize_search(location.search if location is not None else "")
 
-        self.breadcrumb = Breadcrumb(root=self._root())
+        self.breadcrumb = Breadcrumb()
         self.breadcrumb.on_navigate(self._navigate)
         # Filled by the command palette with its search field.
         self.search_slot = pn.Row(margin=0, align="center")
@@ -813,27 +817,26 @@ class AppShell:
         return _crumbs(self.segments())
 
     def segments(self) -> list[Segment]:
-        """Return the places the breadcrumb shows after the root, the current page last.
+        """Return the places the breadcrumb shows, starting at the asset kind or top-level page.
 
-        The root, the logo and the app's name, is Home, so Home itself has no
-        segment, and an asset sits under the rail destination the rail marks.
+        Home has no trail (the logo and rail already go there); every other
+        route starts at its top-level destination (Dashboards, Chats, Reports,
+        Data, Components, Pages or Admin), whose menu switches between them.
         """
         path = self._path
         if path.startswith(app_module.ASSET_ROUTE_PREFIX):
-            if self._on_chat():
-                return [
-                    Segment("Chats", f"/{CHATS_ROUTE}", "forum"),
-                    self._asset_segment(),
-                ]
-            if self._on_report():
-                return [
-                    Segment("Reports", f"/{REPORTS_ROUTE}", REPORT_ICON),
-                    self._asset_segment(),
-                ]
-            return [self._asset_segment()]
+            asset_id = path[len(app_module.ASSET_ROUTE_PREFIX) :]
+            current = self._app._editor.shown_asset
+            loaded = current is not None and current.asset_id == asset_id
+            if not loaded and asset_id and self._app._refused_asset == asset_id:
+                return [Segment("No access")]
+            kind = current.kind if loaded else None
+            return [self._asset_kind_segment(kind), self._asset_segment()]
         if path == "/":
             if self._app._current_dashboard is not None:
-                return [self._asset_segment()]
+                current = self._app._editor.shown_asset
+                kind = current.kind if current is not None else None
+                return [self._asset_kind_segment(kind), self._asset_segment()]
             if self._app.home_dashboard and home_view(self._search) == HOME_BROWSE:
                 return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
             return []
@@ -842,7 +845,7 @@ class AppShell:
                 return [Segment("Browse", HOME_BROWSE_URL, "space_dashboard")]
             return []
         if path == app_module.COMPONENTS_ROUTE:
-            return [Segment("Components", path, "widgets")]
+            return [Segment("Components", path, "widgets", self._top_level_items("components"))]
         if path.rstrip("/") == app_module.ACCESS_DENIED_ROUTE:
             return [Segment("No access")]
         if self._is_admin_route():
@@ -852,20 +855,100 @@ class AppShell:
             return self._section_segments(sidebar_section, item)
         for entry in self._page_entries():
             if path.strip("/") == entry.page_path.strip("/"):
-                return [Segment("Pages", None, "article"), self._page_segment(entry)]
+                return [
+                    Segment("Pages", None, "article", self._top_level_items("pages")),
+                    self._page_segment(entry),
+                ]
         return [Segment("Page not found")]
 
     def _href(self, path: str) -> str:
         """Return *path* as a link the browser can open in a new tab, under the server's prefix."""
         return path if _is_external_url(path) else prefixed(path)
 
-    def _root(self) -> dict:
-        return {"label": "Home", "path": "/", "href": self._href("/")}
+    def _top_level_items(self, current_key: str | None) -> list[dict] | None:
+        """Return the top-level destinations for the first segment's menu, in rail order."""
+        items: list[dict] = []
+        for section in self._visible_sections():
+            is_current = section.id == current_key
+            path = self._section_landing_path(section)
+            if path is None and not is_current:
+                path = next(
+                    (
+                        item.url
+                        for item in self._section_items_cache.get(section.id, ())
+                        if not _is_external_url(item.url)
+                    ),
+                    None,
+                )
+            if path is None and not is_current:
+                continue
+            items.append(
+                self._menu_item(
+                    section.label,
+                    path,
+                    current=is_current,
+                    icon=section.icon,
+                )
+            )
+        items.append(
+            self._menu_item(
+                "Components",
+                app_module.COMPONENTS_ROUTE,
+                current=current_key == "components",
+                icon="widgets",
+            )
+        )
+        entries = self._page_entries()
+        if entries:
+            is_current = current_key == "pages"
+            items.append(
+                self._menu_item(
+                    "Pages",
+                    None if is_current else entries[0].page_path,
+                    current=is_current,
+                    icon="article",
+                )
+            )
+        if self._app._is_admin:
+            items.append(
+                self._menu_item(
+                    "Admin",
+                    app_module.ADMIN_ROUTE,
+                    current=current_key == "admin",
+                    icon="admin_panel_settings",
+                )
+            )
+        return items or None
+
+    def _asset_kind_segment(self, kind: str | None) -> Segment:
+        if kind == CHAT_KIND:
+            return self._kind_segment(CHATS_SECTION_ID, "Chats", f"/{CHATS_ROUTE}", "forum")
+        if kind == REPORT_KIND:
+            return self._kind_segment(
+                REPORTS_SECTION_ID, "Reports", f"/{REPORTS_ROUTE}", REPORT_ICON
+            )
+        return self._kind_segment(
+            DASHBOARDS_SECTION_ID, "Dashboards", f"/{DASHBOARDS_ROUTE}", DASHBOARD_ICON
+        )
+
+    def _kind_segment(
+        self,
+        section_id: str,
+        default_label: str,
+        default_path: str,
+        default_icon: str,
+    ) -> Segment:
+        section = self._section_by_id(section_id)
+        if section is not None and self._section_visible_cache.get(section.id, False):
+            label, path, icon = section.label, self._section_landing_path(section), section.icon
+        else:
+            label, path, icon = default_label, default_path, default_icon
+        return Segment(label, path, icon, self._top_level_items(section_id))
 
     def _menu_item(
         self,
         label: str,
-        path: str,
+        path: str | None,
         *,
         current: bool,
         icon: str | None = None,
@@ -875,7 +958,7 @@ class AppShell:
         return {
             "label": label,
             "path": path,
-            "href": self._href(path),
+            "href": self._href(path) if path else None,
             "icon": icon,
             "meta": meta,
             "group": group,
@@ -964,9 +1047,18 @@ class AppShell:
     def _admin_segments(self) -> list[Segment]:
         page = self._app._admin_page
         section = page.sections.get(page.section) if page is not None else None
-        admin = Segment("Admin", app_module.ADMIN_ROUTE, "admin_panel_settings")
+        admin = Segment(
+            "Admin",
+            app_module.ADMIN_ROUTE,
+            "admin_panel_settings",
+            self._top_level_items("admin"),
+        )
         if section is None:
-            return [admin._replace(path=None)]
+            items = [
+                {**item, "path": None, "href": None} if item.get("current") else item
+                for item in (admin.items or ())
+            ]
+            return [admin._replace(path=None, items=items or None)]
         items = [
             self._menu_item(
                 label,
@@ -997,7 +1089,7 @@ class AppShell:
         self, section: SidebarSection, item: SidebarItem | None
     ) -> list[Segment]:
         landing = self._section_landing_path(section)
-        head = Segment(section.label, landing, section.icon)
+        head = Segment(section.label, landing, section.icon, self._top_level_items(section.id))
         if section.crumbs is not None and section.route:
             route = f"/{section.route}"
             if self._path == route or self._path.startswith(f"{route}/"):
@@ -1095,10 +1187,7 @@ class AppShell:
         editing = showing and self._app._editor.editable
         fullscreen = showing and self._app._editor.fullscreen
         trail = [self._segment_dict(seg) for seg in segments]
-        root = self._root()
         with pn.io.hold():
-            if self.breadcrumb.root != root:
-                self.breadcrumb.root = root
             if self.breadcrumb.segments != trail:
                 self.breadcrumb.segments = trail
             if self.breadcrumb.compact != editing:

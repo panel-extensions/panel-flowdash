@@ -212,7 +212,12 @@ def test_a_released_model_3_file_migrates_to_the_current_model():
     seed = Path(__file__).parents[1] / "examples" / "wind_energy" / "_dashboards"
     current = json.loads((seed / "wind-overview.json").read_text())
     migrated = export_model(model)
-    # The seed's nodes have moved since rc2, to make room for taller card previews.
+    # The seed's nodes have moved since rc2, to make room for taller card previews,
+    # and loaded models carry deterministic uids for items saved without one.
+    from panel_flowdash.asset_store import default_node_uid
+
+    for item in migrated["items"]:
+        assert item.pop("uid") == default_node_uid("wind-overview", item["instance_id"])
     for doc in (migrated, current):
         for item in doc["items"]:
             del item["x"], item["y"]

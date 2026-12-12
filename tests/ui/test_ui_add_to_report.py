@@ -75,14 +75,14 @@ def test_a_chat_answer_is_added_to_a_new_report_and_opened(page, scheme):
         expect(menu.get_by_text(group, exact=True)).to_be_visible()
     expect(menu.get_by_text("Weekly", exact=True)).to_be_visible()
     menu.get_by_text("New report", exact=True).click()
-    snackbar = page.locator(".fd-snackbar")
+    snackbar = page.locator(".pa-snackbar")
     expect(snackbar).to_contain_text(
         "Added “Write me a note” to Write me a note", timeout=DASHBOARD_LOAD_TIMEOUT
     )
     (made,) = [m for m in store.all_assets(REPORT_KIND) if m.title == "Write me a note"]
     assert [i.instance_id for i in made.items] == ["memo"]
     assert [b["node"] for b in made.report["blocks"]] == ["memo"]
-    expect(card.locator(".answer-card-placed")).to_contain_text("On Write me a note")
+    expect(card.locator(".pa-answer-card-status")).to_contain_text("On Write me a note")
 
     snackbar.get_by_role("button", name="Open").click()
     wait_until(lambda: urlparse(page.url).path == f"/asset/{made.asset_id}", page, timeout=10000)

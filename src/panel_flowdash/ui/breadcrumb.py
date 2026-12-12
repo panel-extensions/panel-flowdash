@@ -2,8 +2,8 @@
 
 The shell computes the trail from FlowDash's route table and any section's
 ``crumbs()`` hook, each segment with its link and its siblings. This module
-turns that trail into a ``NestedBreadcrumbs`` item tree (with the root as its
-first item so compact mode's back arrow reaches Home) and routes clicks back
+turns that trail into a ``NestedBreadcrumbs`` item tree (starting at the first
+segment, the asset kind or top-level destination) and routes clicks back
 through the app's server-side router.
 """
 
@@ -68,19 +68,22 @@ _BREADCRUMB_SX: dict[str, t.Any] = {
 
 
 def build_items(
-    root: dict[str, t.Any], segments: t.Sequence[dict[str, t.Any]]
+    root: dict[str, t.Any] | None, segments: t.Sequence[dict[str, t.Any]]
 ) -> tuple[list[dict[str, t.Any]], tuple[int, ...] | None]:
-    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *root* and *segments*.
+    """Build ``NestedBreadcrumbs`` ``(items, active)`` from *segments* (and optional *root*).
 
-    *root* becomes depth 0 so compact mode's back arrow reaches Home from a
-    top-level destination or dashboard. Ancestors without a route carry
-    ``fallback_path`` pointing to the nearest navigable ancestor so clicking
-    them (or the back arrow on a phone) still moves up rather than doing nothing.
+    When *root* is None or empty, *segments[0]* is placed at depth 0 so the
+    trail starts at the asset kind or top-level destination and compact mode's
+    back arrow goes up to the parent segment (e.g. Dashboards). If an app sets
+    *root*, it is still prepended at depth 0 for backwards compatibility.
+    Ancestors without a route carry ``fallback_path`` pointing to the nearest
+    navigable ancestor so clicking them (or the back arrow on a phone) still
+    moves up rather than doing nothing.
     """
     if not segments:
         return [], None
 
-    root_path = root.get("path") or "/"
+    root_path = (root.get("path") or "/") if root else "/"
     fallbacks: list[str] = []
     last_navigable = root_path
     for seg in segments:
@@ -118,6 +121,8 @@ def build_items(
                     # Keep the live segment label (e.g. an unsaved title edit)
                     # rather than a stale saved title from the store listing.
                     entry["label"] = seg["label"]
+                    if is_ancestor and not entry.get("path"):
+                        entry["fallback_path"] = fallbacks[i]
                 level_items.append(entry)
 
             if selected_idx is None:
@@ -154,17 +159,18 @@ def build_items(
             child_items = [node]
             active_tail.append(0)
 
-    root_node: dict[str, t.Any] = {
-        "label": root.get("label") or "Home",
-        "path": root_path,
-    }
-    if root.get("href"):
-        root_node["href"] = root["href"]
-    if child_items:
-        root_node["items"] = child_items
+    if root:
+        root_node: dict[str, t.Any] = {
+            "label": root.get("label") or "Home",
+            "path": root_path,
+        }
+        if root.get("href"):
+            root_node["href"] = root["href"]
+        if child_items:
+            root_node["items"] = child_items
+        return [root_node], (0, *reversed(active_tail))
 
-    active = (0, *reversed(active_tail))
-    return [root_node], active
+    return child_items or [], tuple(reversed(active_tail))
 
 
 class Breadcrumb(pn.viewable.Viewer):
@@ -176,11 +182,18 @@ class Breadcrumb(pn.viewable.Viewer):
     ``{"label", "path", "href", "icon", "meta", "group", "current"}``.
     """
 
-    segments = param.List(default=[], doc="The trail after the root, the current page last.")
+    segments = param.List(
+        default=[],
+        doc="The trail starting at the top-level destination, the current page last.",
+    )
 
     root = param.Dict(
-        default={"label": "Home", "path": "/", "href": "/"},
-        doc="The root the trail starts from, placed at depth 0 so compact mode's back arrow reaches Home.",
+        default=None,
+        allow_None=True,
+        doc=(
+            "Deprecated optional root prepended at depth 0. Left None by default "
+            "so the trail starts at the first segment; still honoured when set."
+        ),
     )
 
     compact = param.Boolean(

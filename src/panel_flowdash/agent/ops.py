@@ -959,7 +959,9 @@ class DashboardOps:
             )
         restricted = self.editor._restricted_ids(model)
         hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
-        return dashboard_to_yaml(export_model(model, restricted=restricted), hidden)
+        return dashboard_to_yaml(
+            export_model(model, restricted=restricted), hidden, asset_id=model.asset_id
+        )
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
@@ -1866,10 +1868,25 @@ class DashboardOps:
         spec = specs[component_id]
         return spec, self._check_config(spec, config or {})
 
-    def _place_node(self, spec, config, position, name) -> str:
+    def _place_node(
+        self,
+        spec,
+        config,
+        position,
+        name,
+        *,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
+    ) -> str:
         try:
             instance_id = self.editor.add_component(
-                spec.component_id, dict(config or {}), position, instance_id=name, arrange=True
+                spec.component_id,
+                dict(config or {}),
+                position,
+                instance_id=name,
+                arrange=True,
+                uid=uid,
+                copied_from=copied_from,
             )
         except (KeyError, ValueError) as exc:
             raise OperationError(str(exc).strip("'\"")) from exc

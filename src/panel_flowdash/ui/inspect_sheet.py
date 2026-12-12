@@ -31,7 +31,7 @@ _WIDE = 900
 
 _RESERVE_CSS = f"""
 @media (min-width: {_WIDE}px) {{
-  :host(.flowdash-inspecting) {{ padding-right: {SHEET_WIDTH}px; }}
+  :host(.flowdash-inspecting) {{ box-sizing: border-box; padding-right: {SHEET_WIDTH}px; }}
 }}
 """
 

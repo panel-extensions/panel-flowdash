@@ -90,20 +90,20 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
            page_options={"dark_theme": scheme == "dark"})  # fmt: skip
     card = _ask(page, apps)
 
-    expect(card.locator(".answer-card-title")).to_have_text("New capacity by year online")
-    expect(card.locator(".answer-card-caption")).to_have_text(
+    expect(card.locator(".pa-answer-card-title")).to_have_text("New capacity by year online")
+    expect(card.locator(".pa-answer-card-caption")).to_have_text(
         "13 rows · from turbines · line chart"
     )
     # The card is the answer's home: no node name, no kind chip, no Built from links.
     expect(page.locator(".artifact-cell-kind").filter(visible=True)).to_have_count(0)
     expect(page.get_by_text("Built from:")).to_have_count(0)
-    tabs = card.locator(".answer-card-tabs")
+    tabs = card.locator(".pa-answer-card-tabs")
     for name in ("Chart", "Data", "SQL"):
         expect(tabs.get_by_role("button", name=name)).to_be_visible()
     _shot(page, f"chart-{scheme}")
 
     tabs.get_by_role("button", name="Data").click()
-    data = card.locator(".answer-card-data")
+    data = card.locator(".pa-answer-card-data")
     expect(data.get_by_text("New capacity (MW)")).to_be_visible()
     expect(data.get_by_text("new_capacity_mw")).to_be_visible()
     expect(data.get_by_text("17,192.4")).to_be_visible()
@@ -112,9 +112,9 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
     _shot(page, f"data-{scheme}")
 
     tabs.get_by_role("button", name="SQL").click()
-    expect(card.locator(".answer-card-sql")).to_contain_text("GROUP BY p_year")
+    expect(card.locator(".pa-answer-card-sql")).to_contain_text("GROUP BY p_year")
     expect(card.get_by_role("button", name="Copy SQL")).to_be_visible()
-    expect(card.locator(".answer-card-ran")).to_contain_text("on turbines")
+    expect(card.locator(".pa-answer-card-sql-meta")).to_contain_text("on turbines")
     _shot(page, f"sql-{scheme}")
 
     # The hook "What I did" uses to link a step to the query.
@@ -148,10 +148,10 @@ def test_add_to_opens_a_menu_upwards_then_adds_and_undoes_from_the_snackbar(page
     assert box["y"] < button["y"] and box["y"] + box["height"] <= button["y"] + button["height"]
 
     menu.get_by_text("Fleet Overview", exact=True).click()
-    snackbar = page.locator(".fd-snackbar")
+    snackbar = page.locator(".pa-snackbar")
     expect(snackbar).to_contain_text("Added “New capacity by year online” to Fleet Overview")
     _shot(page, "added")
-    placed = card.locator(".answer-card-placed")
+    placed = card.locator(".pa-answer-card-status")
     expect(placed).to_contain_text("On Fleet Overview")
     # A status chip: 22 px, tonal, no outline.
     assert placed.bounding_box()["height"] == 22
@@ -162,7 +162,7 @@ def test_add_to_opens_a_menu_upwards_then_adds_and_undoes_from_the_snackbar(page
 
     snackbar.get_by_role("button", name="Undo").click()
     wait_until(lambda: store._load_any(fleet.asset_id).items == [], page, timeout=10000)
-    expect(card.locator(".answer-card-placed")).to_be_hidden()
+    expect(card.locator(".pa-answer-card-status")).to_be_hidden()
 
 
 def test_refine_puts_the_card_in_the_composer_and_the_follow_up_builds_on_it(page):
@@ -173,9 +173,9 @@ def test_refine_puts_the_card_in_the_composer_and_the_follow_up_builds_on_it(pag
     calls = {"2015": FOLLOW_UP_CALLS, "": TABLE_CALLS}
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True, calls=calls)
     card = _ask(page, apps, "Turbines since 2010 by year")
-    expect(card.locator(".answer-card-title")).to_have_text("Turbines since 2010 by year")
+    expect(card.locator(".pa-answer-card-title")).to_have_text("Turbines since 2010 by year")
     # A table answer shows its rows first.
-    expect(card.locator(".answer-card-data")).to_contain_text("Year online")
+    expect(card.locator(".pa-answer-card-data")).to_contain_text("Year online")
 
     card.get_by_role("button", name="Refine").click()
     composer = page.locator(".flowdash-explore")
@@ -187,7 +187,7 @@ def test_refine_puts_the_card_in_the_composer_and_the_follow_up_builds_on_it(pag
     wait_until(lambda: len(runner.state.runs) >= 2 and not runner.state.running, page,
                timeout=AGENT_RUN_TIMEOUT)  # fmt: skip
     follow_up = page.locator(".answer-card").last
-    expect(follow_up.locator(".answer-card-builds-on")).to_contain_text(
+    expect(follow_up.locator(".pa-answer-card-builds-on")).to_contain_text(
         "Builds on Turbines since 2010 by year"
     )
 
@@ -201,15 +201,15 @@ def test_on_a_phone_add_to_opens_a_sheet_and_the_tabs_move_into_the_menu(page):
     page.set_viewport_size({"width": 390, "height": 844})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
     card = _ask(page, apps)
-    expect(card.locator(".answer-card-tabs")).to_be_hidden()
-    expect(card.locator(".answer-card-copy")).to_be_hidden()
+    expect(card.locator(".pa-answer-card-tabs")).to_be_hidden()
+    expect(card.locator(".pa-answer-card-copy")).to_be_hidden()
     card.get_by_role("button", name="More").click()
     menu = page.get_by_role("menu")
     expect(menu.get_by_role("menuitem", name="Show SQL")).to_be_visible()
-    for name in ("Show chart", "Show data", "Copy the data", "Download CSV"):
+    for name in ("Show chart", "Show data", "Copy data", "Download CSV"):
         expect(menu.get_by_role("menuitem", name=name)).to_be_visible()
     menu.get_by_role("menuitem", name="Show SQL").click()
-    expect(card.locator(".answer-card-sql")).to_be_visible()
+    expect(card.locator(".pa-answer-card-sql")).to_be_visible()
 
     card.get_by_role("button", name="Add to…").click()
     sheet = page.locator(".fd-add-to-sheet")
@@ -225,6 +225,8 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     fleet = store.create_asset(user, "Fleet Overview")
     store.create_asset(user, "Turbine health")
     apps = []
+    warnings = []
+    page.on("console", lambda msg: warnings.append(msg.text) if msg.type == "warning" else None)
     page.emulate_media(color_scheme=scheme)
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{fleet.asset_id}", apps,
@@ -251,13 +253,29 @@ def test_ask_docked_on_a_dashboard_adds_to_this_dashboard(page, scheme):
     expect(slot).to_contain_text("New capacity by year online goes here")
     page.mouse.move(5, 5)
     expect(slot).to_have_count(0)
-    card.get_by_role("button", name="Other dashboards and reports").click()
+    caret = card.get_by_role("button", name="Other dashboards and reports")
+    caret.click()
     menu = page.locator(".fd-add-to-menu .MuiPopover-paper")
+    expect(menu).to_be_visible()
+    box, button = menu.bounding_box(), caret.bounding_box()
+    assert box["y"] < button["y"] and box["y"] + box["height"] <= button["y"] + button["height"]
+    assert box["x"] <= button["x"] + button["width"] and button["x"] <= box["x"] + box["width"]
+    assert not any("no trigger button found" in w for w in warnings)
+    menu.locator(".fd-add-to-search input").press("Escape")
+    expect(menu).to_be_hidden()
+    expect(caret).to_be_focused()
+    # Hover preview still works once SlotBridge shares the overlay row with AddToPicker.
+    add.hover()
+    expect(slot).to_contain_text("New capacity by year online goes here")
+    page.mouse.move(5, 5)
+    expect(slot).to_have_count(0)
+    caret.click()
+    expect(menu).to_be_visible()
     menu.get_by_text("Turbine health", exact=True).click()
-    expect(page.locator(".fd-snackbar")).to_contain_text(
+    expect(page.locator(".pa-snackbar")).to_contain_text(
         "Added “New capacity by year online” to Turbine health"
     )
-    page.locator(".fd-snackbar").get_by_role("button", name="Dismiss").click()
+    page.locator(".pa-snackbar").get_by_role("button", name="Dismiss").click()
     add.click()
     wait_until(lambda: "capacity_chart" in [i["instance_id"] for i in editor._tile_items], page,
                timeout=DASHBOARD_LOAD_TIMEOUT)  # fmt: skip
@@ -270,14 +288,14 @@ def test_a_step_that_ran_sql_opens_the_cards_sql_tab(page):
     page.set_viewport_size({"width": 1440, "height": 900})
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
     card = _ask(page, apps)
-    tabs = card.locator(".answer-card-tabs")
+    tabs = card.locator(".pa-answer-card-tabs")
     expect(tabs.get_by_role("button", name="Chart")).to_have_attribute("aria-pressed", "true")
 
-    page.locator(".fd-what-i-did-summary button").click()
-    page.locator(".fd-sql-on-card button").first.click()
+    page.locator(".pa-step-list-summary button").click()
+    page.locator(".pa-step-link button").first.click()
 
     expect(tabs.get_by_role("button", name="SQL")).to_have_attribute("aria-pressed", "true")
-    expect(card.locator(".answer-card-sql")).to_contain_text("GROUP BY p_year")
+    expect(card.locator(".pa-answer-card-sql")).to_contain_text("GROUP BY p_year")
 
 
 def test_a_tall_add_to_menu_scrolls_its_list_and_keeps_the_search_in_view(page):
@@ -324,7 +342,7 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
     _serve(page, store, f"/asset/{chat.asset_id}", apps, chats=True)
     card = _ask(page, apps)
 
-    card.get_by_role("button", name="Copy the data").click()
+    card.get_by_role("button", name="Copy data").click()
     wait_until(
         # Windows' clipboard hands text back with CRLF line endings.
         lambda: (
@@ -335,7 +353,7 @@ def test_copy_and_download_fetch_the_rows_when_clicked(page):
         page,
     )
     with page.expect_download() as info:
-        card.get_by_role("button", name="Download the data as CSV").click()
+        card.get_by_role("button", name="Download CSV").click()
     download = info.value
     assert download.suggested_filename.endswith(".csv")
     text = Path(download.path()).read_text()
@@ -368,7 +386,7 @@ def test_add_to_filters_in_the_page_and_picks_from_the_keyboard(page):
     )
     search.press("Enter")
     expect(menu).to_be_hidden()
-    expect(page.locator(".fd-snackbar")).to_contain_text("to Dashboard 6")
+    expect(page.locator(".pa-snackbar")).to_contain_text("to Dashboard 6")
     placed = store._load_any(dashboards[6].asset_id).items
     assert "capacity_chart" in [i.instance_id for i in placed]
 

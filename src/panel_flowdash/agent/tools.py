@@ -1530,7 +1530,9 @@ def unsaved_changes(ops: DashboardOps) -> list[str]:
     model = editor.store._load_any(current.asset_id) if current and editor.store else None
     if model is not None:
         restricted = editor._restricted_ids(model)
-        stored = dashboard_to_yaml(export_model(model, restricted=restricted))
+        stored = dashboard_to_yaml(
+            export_model(model, restricted=restricted), asset_id=model.asset_id
+        )
     defaults = editor.settings_class(**editor._layout_defaults())
     lines = []
     for change in dashboard_changes(stored, ops.get_dashboard()):

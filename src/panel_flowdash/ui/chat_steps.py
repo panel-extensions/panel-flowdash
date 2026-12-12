@@ -23,7 +23,7 @@ import typing as t
 import panel as pn
 import panel_material_ui as pmui
 import param
-from panel_agents import AgentChat
+from panel_agents import AgentChat, StepList
 from panel_agents.artifacts.model import root_run_id
 from panel_agents.components.model_picker import ModelChoice
 from panel_agents.state import MessageState, ModelCallState, ToolCallState
@@ -37,7 +37,6 @@ from panel_flowdash.agent.step_text import (
     summary_parts,
 )
 from panel_flowdash.agent.steps import RETRIED
-from panel_flowdash.ui.step_list import StepList
 from panel_flowdash.ui.text import escape_markdown
 
 _STEP_TYPES = (ToolCallState, ModelCallState)
@@ -48,6 +47,7 @@ _EDITING_TOOLS = frozenset(
 )
 
 _STATUSES = frozenset({"success", "failed", "denied", "running", "pending", "stopped"})
+_NOTICE_ICONS = {"info": "filter_alt", "warning": "lock", "error": "error_outline"}
 
 # Follow-ups stack as turns, a divider above each.
 _FOLLOW_UP_CSS = """
@@ -100,7 +100,7 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
         title = f"Tried to {text.running[:1].lower()}{text.running[1:]}"
     else:
         title = text.title
-    step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "title": title}
+    step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "label": title}
     if text.detail:
         step["detail"] = text.detail
     if status in ("failed", "denied") and call.error:
@@ -108,13 +108,14 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
     if (decision := approval_text(call)) is not None:
         step["approval"] = decision
     if call.started_at is not None and call.ended_at is not None:
-        step["seconds"] = call.ended_at - call.started_at
+        step["duration"] = call.ended_at - call.started_at
     elif running and call.started_at is not None:
         step["started"] = call.started_at
     if running and text.sql:
-        step["sql"] = text.sql
+        step["code"] = text.sql
+        step["code_label"] = "Copy the SQL"
     if sql_link:
-        step["sql_link"] = True
+        step["action_label"] = "SQL on the card"
     return step
 
 
@@ -153,6 +154,7 @@ def notice_data(notice: ChatNotice, key: str | None = None) -> dict:
         "title": notice.title,
         "text": notice.text,
         "details": notice.details,
+        "icon": _NOTICE_ICONS.get(notice.severity, ""),
         "actions": actions,
     }
     if key is not None:
@@ -227,7 +229,7 @@ class WhatIDid:
         self._watched: set[int] = set()
         self._notice_keys: list = []
         self.notice_views: list[Notice] = []
-        self.view = StepList()
+        self.view = StepList(trace_label="Open the trace")
         self.view.on_toggle(self._on_toggle)
         self.view.on_action(self._on_action)
         self.message = chat.step_message(self.view, user, css_classes=["fd-what-i-did-message"])
@@ -285,7 +287,7 @@ class WhatIDid:
     def _on_action(self, kind: str, msg: dict):
         if kind == "trace":
             self.chat.open_trace(self.run_id)
-        elif kind == "sql" and self.chat.on_show_sql is not None:
+        elif kind == "step_action" and self.chat.on_show_sql is not None:
             step = msg.get("step")
             call = next((c for c in self.tool_calls if c.tool_call_id == step), None)
             if call is not None:
@@ -383,7 +385,7 @@ class WhatIDid:
             status=status,
             open=expanded,
             started=self._started() if running else None,
-            seconds=None if running else self._seconds(time.time()),
+            duration=None if running else self._seconds(time.time()),
             clock=time.time(),
             steps=[
                 step_data(
@@ -393,7 +395,7 @@ class WhatIDid:
             ],
             model_label=" · ".join([*names[:2], calls]) if models else "",
             model_calls=[_model_line(c) for c in models],
-            trace=self.chat.can_trace(self.run_id),
+            show_trace=self.chat.can_trace(self.run_id),
             notices=[
                 notice_data(view.notice, key)
                 for view, (key, _) in zip(self.notice_views, self._notice_keys, strict=True)

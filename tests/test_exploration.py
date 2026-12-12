@@ -956,8 +956,8 @@ async def test_opening_another_dashboard_during_an_add_leaves_it_alone(store, mo
     store.save_asset(other)
     place = session.ops._place_node
 
-    def switching(spec, config, position, name):
-        added = place(spec, config, position, name)
+    def switching(spec, config, position, name, **kwargs):
+        added = place(spec, config, position, name, **kwargs)
         if added == "quad":
             # As if the person opened another dashboard between two writes.
             editor.load_model(store._load_any(other.asset_id))

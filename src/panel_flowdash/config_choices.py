@@ -132,9 +132,15 @@ def columns_of(value: t.Any, port_type: str | None = None) -> list[tuple[str, st
             for item in listed
         ]
     columns, dtypes = getattr(value, "columns", None), getattr(value, "dtypes", None)
-    if columns is None or dtypes is None:
-        return None
-    return [(str(name), _dtype_name(dtype)) for name, dtype in zip(columns, dtypes, strict=False)]
+    if columns is not None and dtypes is not None:
+        return [
+            (str(name), _dtype_name(dtype)) for name, dtype in zip(columns, dtypes, strict=False)
+        ]
+    from panel_flowdash.queryable import try_as_queryable
+
+    if (queryable := try_as_queryable(value)) is not None:
+        return [(name, meta.kind or meta.dtype) for name, meta in queryable.schema().items()]
+    return None
 
 
 def column_choices(value: t.Any, port_type: str | None = None) -> Choices | None:

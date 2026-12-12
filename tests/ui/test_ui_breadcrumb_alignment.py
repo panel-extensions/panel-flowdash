@@ -88,9 +88,9 @@ def test_separator_and_menu_arrow_are_centred_on_the_text(
     assert abs(_box_middle(arrow, page) - text) <= 1.5
     for i in range(separators.count()):
         assert abs(_box_middle(separators.nth(i), page) - text) <= 1.5
-    home = trail.get_by_role("link", name="Home", exact=True)
-    if home.is_visible():
-        assert abs(_text_middle(home.locator(".nb-label")) - text) <= 1.5
+    dashboards = trail.get_by_role("link", name="Dashboards", exact=True)
+    if dashboards.is_visible():
+        assert abs(_text_middle(dashboards.locator(".nb-label")) - text) <= 1.5
 
     if title == LONG_TITLE:
         # The current segment truncates last, its arrow kept inside it.

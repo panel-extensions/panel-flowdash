@@ -149,7 +149,9 @@ def test_rail_navigates_and_marks_the_route(page):
 
     wait_until(lambda: _path(page) == "/components", page, timeout=10000)
     # The rail item and the breadcrumb's current page.
-    expect(page.get_by_role("button", name="Components", exact=True)).to_have_count(1)
+    expect(
+        page.locator(".pmui-navigation-rail").get_by_role("button", name="Components", exact=True)
+    ).to_have_count(1)
     expect(_current_crumb(page)).to_have_text("Components")
     page.get_by_text("Building blocks for dashboards").wait_for()
     page.get_by_role("button", name="Home", exact=True).last.click()

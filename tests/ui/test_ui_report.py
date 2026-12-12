@@ -391,17 +391,36 @@ def _shown(page, count, timeout=10000):
 _HANDLE_WORD = {"turn": "question", "node": None}
 
 
-def _shown_in_order(page, kinds, timeout=10000):
-    """Wait until the edited report shows blocks of *kinds*, in order.
+def _visual_nth(locator, index):
+    """Return the element of *locator* at visual position *index* (top to bottom)."""
+    dom_index = locator.evaluate_all(
+        """(els, idx) => {
+          const ordered = els
+            .map((el, i) => [el.getBoundingClientRect().top, i])
+            .sort((a, b) => a[0] - b[0]);
+          return ordered[idx]?.[1] ?? idx;
+        }""",
+        index,
+    )
+    return locator.nth(dom_index)
 
-    The blocks are re-rendered a moment after the report changes, so the
-    page can still show the previous order once the report has the new one.
+
+def _shown_in_order(page, kinds, timeout=10000):
+    """Wait until the edited report shows blocks of *kinds*, in visual order.
+
+    The blocks are reordered by CSS flex order a moment after the report
+    changes, so the page can still show the previous order once the report
+    has the new one.
     """
     words = [_HANDLE_WORD.get(kind, kind) for kind in kinds]
     handles = _report(page).locator(".fd-report-handle button")
 
     def shown():
-        labels = handles.evaluate_all("(els) => els.map((el) => el.getAttribute('aria-label'))")
+        labels = handles.evaluate_all(
+            """(els) => [...els]
+                .sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top)
+                .map((el) => el.getAttribute('aria-label'))"""
+        )
         shown = [(label or "").removeprefix("Drag to reorder: ").split(" ")[0] for label in labels]
         return len(shown) == len(words) and all(
             w in (None, s) for w, s in zip(words, shown, strict=True)
@@ -421,9 +440,9 @@ def _undo_redo(page, editor, before, after):
 
 
 def _pick(page, index, label, menu=None):
-    """Pick *label* from the menu of block *index*, or from *menu*, once the menu lists it."""
+    """Pick *label* from the menu of block *index* (in visual order), or from *menu*, once the menu lists it."""
     if menu is None:
-        menu = _report(page).locator(".fd-report-block-menu").nth(index)
+        menu = _visual_nth(_report(page).locator(".fd-report-block-menu"), index)
     item = page.get_by_role("menuitem", name=label)
 
     def picked():
@@ -487,7 +506,8 @@ def test_quick_structural_gestures_undo_one_at_a_time(page):
     report.get_by_role("button", name="Insert a block at the start").click()
     report.locator(".fd-report-insert-bar").get_by_role("button", name="Heading").click()
     _shown(page, 2)
-    report.locator(".fd-report-handle button").first.focus()
+    _shown_in_order(page, ["heading", "group"])
+    _visual_nth(report.locator(".fd-report-handle button"), 0).focus()
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["group", "heading"], page)
 
@@ -577,11 +597,11 @@ def test_reorder_by_drag_and_by_menu(page):
     _undo_redo(
         page, editor, ["text", "heading", "turn", "turn"], ["heading", "text", "turn", "turn"]
     )
-    report.locator(".fd-report-handle button").first.focus()
+    _visual_nth(report.locator(".fd-report-handle button"), 0).focus()
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["text", "heading", "turn", "turn"], page)
     _shown_in_order(page, ["text", "heading", "turn", "turn"])
-    expect(report.locator(".fd-report-handle button").nth(1)).to_be_focused()
+    expect(_visual_nth(report.locator(".fd-report-handle button"), 1)).to_be_focused()
 
 
 def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
@@ -596,7 +616,7 @@ def test_two_quick_arrow_presses_move_a_block_twice_and_are_announced(page):
     page.keyboard.press("ArrowDown")
     wait_until(lambda: _kinds(editor) == ["text", "turn", "heading", "turn"], page)
     _shown_in_order(page, ["text", "turn", "heading", "turn"])
-    expect(report.locator(".fd-report-handle button").nth(2)).to_be_focused()
+    expect(_visual_nth(report.locator(".fd-report-handle button"), 2)).to_be_focused()
     status = page.locator(".fd-report-move-status")
     expect(status).to_have_attribute("aria-live", "polite")
     expect(status).to_have_text(
