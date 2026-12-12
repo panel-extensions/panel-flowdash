@@ -73,7 +73,7 @@ def test_every_builtin_has_a_description_for_the_agent(editor):
         ("Widgets/DateRange", {"selected": "DateRange"}, {"start": "Date", "end": "Date"}),
         ("Widgets/Toggle", {"checked": "Boolean"}, {}),
         ("Widgets/TextInput", {"text": "String"}, {}),
-        ("Widgets/KPI", {}, {"value": "Number", "reference": "Number"}),
+        ("Widgets/KPI", {}, {"value": "Number", "reference": "Number", "data": "Queryable"}),
         ("Widgets/Image", {}, {"url": "String"}),
     ],
 )

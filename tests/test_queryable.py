@@ -960,7 +960,7 @@ class TestFlowDashQueryableIntegration:
         ops.connect("src.data", "md.table")
 
         md = editor._component_instances[ops._instance("md")]
-        assert isinstance(md.table, pd.DataFrame)
+        assert md.table is source_q
         assert "Value: 99" in md._pane.object
         editor.dispose()
 

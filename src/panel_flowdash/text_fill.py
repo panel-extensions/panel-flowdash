@@ -118,16 +118,26 @@ def _series(value: t.Any) -> bool:
     )
 
 
-def _cell(value: t.Any) -> t.Any:
-    """Return a cell as a plain value: a NumPy scalar as Python's, a missing value as None."""
-    if type(value).__module__ == "numpy" and getattr(value, "ndim", None) == 0:
-        try:
-            value = value.item()
-        except Exception:
-            return value
-    if isinstance(value, float) and math.isnan(value):
+def _nw_frame(value: t.Any) -> bool:
+    import narwhals as nw
+
+    return isinstance(value, nw.DataFrame)
+
+
+def _queryable(value: t.Any) -> t.Any | None:
+    if value is None or _frame(value) or _series(value) or _nw_frame(value):
         return None
-    if type(value).__name__ in ("NAType", "NaTType"):
+    from panel_flowdash.queryable import try_as_queryable
+
+    return try_as_queryable(value)
+
+
+def _cell(value: t.Any) -> t.Any:
+    """Return a cell as a plain value: a NumPy/PyArrow scalar as Python's, a missing value as None."""
+    from panel_flowdash.queryable import _unwrap_scalar
+
+    value = _unwrap_scalar(value)
+    if isinstance(value, float) and math.isnan(value):
         return None
     return value
 
@@ -154,6 +164,24 @@ class _Row:
         self.frame, self.index = frame, index
 
 
+class _QueryableColumn:
+    """A column of a lazy Queryable; materializes only requested rows/column on finish or index."""
+
+    __slots__ = ("name", "queryable")
+
+    def __init__(self, queryable: t.Any, name: str):
+        self.queryable, self.name = queryable, name
+
+
+class _QueryableRow:
+    """A row of a lazy Queryable materialized lazily for the columns read from it."""
+
+    __slots__ = ("index", "queryable")
+
+    def __init__(self, queryable: t.Any, index: int):
+        self.queryable, self.index = queryable, index
+
+
 def _position(length: int, index: int) -> int | None:
     position = index + length if index < 0 else index
     return position if 0 <= position < length else None
@@ -174,8 +202,16 @@ def _no_column(frame: t.Any, name: str) -> Missing:
     return missing
 
 
+def _series_at(series: t.Any, position: int) -> t.Any:
+    if hasattr(series, "iloc"):
+        return _cell(series.iloc[position])
+    return _cell(series[position])
+
+
 def _step(value: t.Any, part: str | int, lookup: Lookup) -> t.Any:
     """Return what *part*, a name or row number, picks from *value*: None if nothing, Missing if absent."""
+    from panel_flowdash.queryable import queryable_frame
+
     if value is None:
         return None
     if isinstance(value, Unavailable) or is_failure(value):
@@ -186,20 +222,48 @@ def _step(value: t.Any, part: str | int, lookup: Lookup) -> t.Any:
         column = _column(value.frame, part)
         if column is None:
             return _no_column(value.frame, part)
-        return _cell(column.iloc[value.index])
+        return _series_at(column, value.index)
     if isinstance(value, _Column):
         if not isinstance(part, int):
             return None
         position = _position(len(value.series), part)
         if position is None:
             return Missing(f"[no row {part}]")
-        return _cell(value.series.iloc[position])
-    if _frame(value):
+        return _series_at(value.series, position)
+    if isinstance(value, _QueryableRow):
+        if isinstance(part, int):
+            return None
+        schema = value.queryable.schema()
+        if part not in schema:
+            return _no_column(value.queryable, part)
+        limit = value.index + 1 if value.index >= 0 else None
+        df = queryable_frame(value.queryable, columns=[part], limit=limit)
+        pos = _position(len(df), value.index)
+        if pos is None:
+            return Missing(f"[no row {value.index}]")
+        return _cell(df[part][pos])
+    if isinstance(value, _QueryableColumn):
+        if not isinstance(part, int):
+            return None
+        limit = part + 1 if part >= 0 else None
+        df = queryable_frame(value.queryable, columns=[value.name], limit=limit)
+        pos = _position(len(df), part)
+        if pos is None:
+            return Missing(f"[no row {part}]")
+        return _cell(df[value.name][pos])
+    if _frame(value) or _nw_frame(value):
         if isinstance(part, int):
             position = _position(len(value), part)
             return Missing(f"[no row {part}]") if position is None else _Row(value, position)
         column = _column(value, part)
         return _no_column(value, part) if column is None else _Column(column, part)
+    if (q := _queryable(value)) is not None:
+        if isinstance(part, int):
+            return _QueryableRow(q, part)
+        schema = q.schema()
+        if part not in schema:
+            return _no_column(q, part)
+        return _QueryableColumn(q, part)
     if isinstance(part, int):
         if type(value) in (list, tuple) or _series(value):
             position = _position(len(value), part)
@@ -211,13 +275,28 @@ def _step(value: t.Any, part: str | int, lookup: Lookup) -> t.Any:
 
 
 def _finish(value: t.Any) -> t.Any:
+    from panel_flowdash.queryable import queryable_frame
+
     if isinstance(value, _Column):
         if not len(value.series):
             return Missing("[no rows]")
-        return _cell(value.series.iloc[0])
+        return _series_at(value.series, 0)
     if isinstance(value, _Row):
         names = list(value.frame.columns)[:_MAX_COLUMNS]
-        return {str(n): _cell(value.frame[n].iloc[value.index]) for n in names}
+        return {str(n): _series_at(value.frame[n], value.index) for n in names}
+    if isinstance(value, _QueryableColumn):
+        df = queryable_frame(value.queryable, columns=[value.name], limit=1)
+        if len(df) == 0:
+            return Missing("[no rows]")
+        return _cell(df[value.name][0])
+    if isinstance(value, _QueryableRow):
+        cols = list(value.queryable.schema())[:_MAX_COLUMNS]
+        limit = value.index + 1 if value.index >= 0 else None
+        df = queryable_frame(value.queryable, columns=cols, limit=limit)
+        pos = _position(len(df), value.index)
+        if pos is None:
+            return Missing(f"[no row {value.index}]")
+        return {str(n): _cell(df[n][pos]) for n in df.columns}
     return value
 
 
@@ -242,7 +321,7 @@ def _rows(value: t.Any) -> int | None:
     """Return how many rows a block can repeat over *value*, None if it is not a table or list."""
     if isinstance(value, _Column):
         return len(value.series)
-    if _frame(value) or _series(value) or type(value) in (list, tuple):
+    if _frame(value) or _nw_frame(value) or _series(value) or type(value) in (list, tuple):
         return len(value)
     return None
 
@@ -280,6 +359,8 @@ def prepare(
     added to *problems*, once.
     """
     problems = [] if problems is None else problems
+    # Per-prepare cache of bounded eager slices materialized for {{#each}} over Queryables.
+    work_namespace: dict[str, t.Any] = dict(namespace)
     pattern = placeholder_pattern(root)
     head_args = re.compile(rf"\s+(?P<root>{root})(?P<path>{_PATH})(?P<options>[^{{}}]*)")
     notes: list[str] = []
@@ -325,17 +406,42 @@ def prepare(
                 limit = MAX_ROWS
             else:
                 limit = int(digits)
-        value = resolve(namespace, parts, lookup, finish=False)
+        value = resolve(work_namespace, parts, lookup, finish=False)
         if isinstance(value, Unavailable):
             return note(str(value), None)
         if isinstance(value, Missing):
             return note(f"[each: {value.strip('[]')}]", f"'{tag}': {value.problem}")
         if value is None:
             return ""
-        count = _rows(value)
+        # Materialize lazy Queryables lazily for only the referenced columns and `limit` rows.
+        ref = _ref_text(parts)
+        if isinstance(value, _QueryableColumn):
+            from panel_flowdash.queryable import queryable_frame
+
+            slice_df = queryable_frame(value.queryable, columns=[value.name], limit=limit)
+            alias = f"__fd_each_{len(work_namespace)}"
+            work_namespace[alias] = _Column(slice_df[value.name], value.name)
+            ref = alias
+            count = len(slice_df)
+        elif (q := _queryable(value)) is not None:
+            from panel_flowdash.queryable import queryable_frame
+
+            body_cols = [m.group(2) for m in _BODY_REF.finditer(body) if m.group(2)]
+            schema = q.schema()
+            # Keep only existing columns; missing ones will still report [no column ...] during fill.
+            wanted = list(dict.fromkeys(c for c in body_cols if c in schema))
+            if wanted:
+                slice_df = queryable_frame(q, columns=wanted, limit=limit)
+            else:
+                slice_df = queryable_frame(q, columns=list(schema)[:_MAX_COLUMNS], limit=limit)
+            alias = f"__fd_each_{len(work_namespace)}"
+            work_namespace[alias] = slice_df
+            ref = alias
+            count = len(slice_df)
+        else:
+            count = _rows(value)
         if count is None:
             return note("[each needs a table]", f"'{tag}' names a value that is not a table.")
-        ref = _ref_text(parts)
         if body.startswith("\r\n"):
             body = body[2:]
         elif body.startswith("\n"):
@@ -400,21 +506,31 @@ def prepare(
             problem(f"'{match.group(0)}' reads a row, so it belongs inside {{{{#each}}}}.")
             return Missing("[row outside each]")
         parts = segments(match.group("root"), match.group("path"))
-        value = resolve(namespace, parts, lookup)
+        value = resolve(work_namespace, parts, lookup)
         if isinstance(value, Missing):
             if not isinstance(value, Unavailable):
                 problem(f"'{match.group(0)}': {value.problem}")
             return value
         return _BREAKS.sub(" ", format(value, (match.group("spec") or "").strip()))
 
-    return Filled(template, pattern, fill)
+    return Filled(
+        template,
+        placeholder_pattern(names_pattern(work_namespace))
+        if len(work_namespace) > len(namespace)
+        else pattern,
+        fill,
+    )
 
 
 def columns_hint(value: t.Any) -> str:
-    """Return the addressable column names of a table, for a problem message."""
-    if not _frame(value):
+    """Return the addressable column names of a table or Queryable, for a problem message."""
+    if _frame(value) or _nw_frame(value):
+        raw_cols = list(value.columns)
+    elif (q := _queryable(value)) is not None:
+        raw_cols = list(q.schema())
+    else:
         return ""
-    names = [str(c) for c in list(value.columns)[:20] if _IDENTIFIER.fullmatch(str(c))]
+    names = [str(c) for c in raw_cols[:20] if _IDENTIFIER.fullmatch(str(c))]
     return f" Its columns: {', '.join(names)}." if names else ""
 
 

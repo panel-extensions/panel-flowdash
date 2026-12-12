@@ -279,26 +279,37 @@ def cell_text(value: t.Any, years: bool | None = None) -> str:
 
 
 def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
-    """Return the first *rows* rows of a table-like *value* as pandas, with its length."""
-    try:
-        import pandas as pd
-    except ImportError:
+    """Return the first *rows* rows of a table-like or Queryable *value* as a Narwhals frame, with total length."""
+    import narwhals as nw
+
+    from panel_flowdash.queryable import NarwhalsQueryable, queryable_frame, try_as_queryable
+
+    if hasattr(value, "to_frame") and not isinstance(value, (nw.DataFrame, nw.LazyFrame)):
+        if any(
+            c.__name__ == "Series" and c.__module__.startswith("pandas")
+            for c in type(value).__mro__
+        ):
+            value = value.to_frame()
+    q = try_as_queryable(value)
+    if q is None:
         return None
-    if isinstance(value, pd.Series):
-        value = value.to_frame()
-    if isinstance(value, pd.DataFrame):
-        return value.head(rows), len(value)
-    # Polars, Arrow and other frames that convert themselves.
-    if callable(getattr(value, "to_pandas", None)) and callable(getattr(value, "head", None)):
+    try:
+        head = queryable_frame(q, limit=rows)
+    except Exception:
+        return None
+    total = len(head)
+    if isinstance(q, NarwhalsQueryable) and isinstance(q.frame, nw.DataFrame):
+        total = len(q.frame)
+    elif hasattr(value, "__len__"):
         try:
-            return value.head(rows).to_pandas(), len(value)
+            total = len(value)
         except Exception:
-            return None
-    return None
+            total = len(head)
+    return head, total
 
 
 def table_block(value: t.Any, max_rows: int = MAX_ROWS, caption: str = "") -> Table | Placeholder:
-    """Return a DataFrame's first *max_rows* rows as a :class:`Table`, or a Placeholder if it is none."""
+    """Return a DataFrame or Queryable's first *max_rows* rows as a :class:`Table`, or a Placeholder."""
     if value is None:
         return Placeholder(EMPTY_TEXT)
     frame = _frame(value, max_rows)
@@ -306,16 +317,29 @@ def table_block(value: t.Any, max_rows: int = MAX_ROWS, caption: str = "") -> Ta
         return Placeholder(f"A {type(value).__name__} is not a table, so it is not included.")
     head, total = frame
     columns = [safe_str(c) for c in head.columns]
-    years = [
-        head.iloc[:, i].dtype.kind in "iuf"
-        and all(_year(v) for v in head.iloc[:, i].dropna().tolist())
-        and head.iloc[:, i].notna().any()
-        for i in range(head.shape[1])
-    ]
-    rows = [
-        [cell_text(v, y) for v, y in zip(row, years, strict=True)]
-        for row in head.itertuples(index=False, name=None)
-    ]
+    years = []
+    col_lists = []
+    for c in head.columns:
+        series = head[c]
+        vals = series.to_list()
+        col_lists.append(vals)
+        non_null = [
+            v for v in vals if v is not None and not (isinstance(v, float) and math.isnan(v))
+        ]
+        years.append(
+            bool(series.dtype.is_numeric())
+            and str(series.dtype) != "Boolean"
+            and bool(non_null)
+            and all(_year(v) for v in non_null)
+        )
+    rows = (
+        [
+            [cell_text(v, y) for v, y in zip(row, years, strict=True)]
+            for row in zip(*col_lists, strict=True)
+        ]
+        if col_lists
+        else []
+    )
     return Table(columns=columns, rows=rows, total_rows=total, caption=caption)
 
 
@@ -414,29 +438,24 @@ def _sized(spec: dict) -> dict:
 
 
 def _inline_frames(value: t.Any) -> t.Any:
-    """Return *value* with each DataFrame in it as the records vl-convert reads, as Lumen's charts hold them.
+    """Return *value* with each Narwhals frame or Queryable in it as JSON-safe records for vl-convert.
 
-    Polars, Arrow and other frames that convert themselves to pandas are
-    read too. Dates become ISO strings, missing values null, and any other
-    object its text.
+    Works natively across pandas, Polars, PyArrow, DuckDB, and Queryable
+    inputs without materializing pandas. Dates become ISO strings, missing
+    values null, and any other object its text.
     """
-    import json
-
     if isinstance(value, dict):
         return {k: _inline_frames(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_inline_frames(v) for v in value]
-    if not hasattr(value, "columns"):
+    from panel_flowdash.queryable import try_as_queryable
+
+    q = try_as_queryable(value)
+    if q is None:
         return value
-    try:
-        import pandas as pd
-    except ImportError:
-        return value
-    if not isinstance(value, pd.DataFrame) and callable(getattr(value, "to_pandas", None)):
-        value = value.to_pandas()
-    if not isinstance(value, pd.DataFrame):
-        return value
-    return json.loads(value.to_json(orient="records", date_format="iso", default_handler=str))
+    from panel_flowdash.views.base import frame_to_records
+
+    return frame_to_records(q.to_frame())
 
 
 def _is_vega(spec: dict) -> bool:
