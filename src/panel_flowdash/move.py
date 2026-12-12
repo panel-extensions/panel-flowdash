@@ -1,0 +1,452 @@
+"""Move to… and Copy to…: send a selection of nodes from the open asset to another one.
+
+:func:`panel_flowdash.graph_ops.move_nodes` and
+:func:`~panel_flowdash.graph_ops.copy_into` change two models; this module
+does the rest of the operation against a store: it finds the dashboards and
+reports a person may send nodes to, describes what will happen before
+anything changes, saves the target (creating it for **New dashboard** or
+**New report**) with a version in its edit history, moves the comments
+anchored to moved nodes, and lets the source's undo take the nodes back
+out of the target.
+
+The source's change is made by the editor that shows it, as one edit, see
+:meth:`panel_flowdash.FlowDash.move_to`.
+"""
+
+from __future__ import annotations
+
+import copy
+import dataclasses
+import typing as t
+from collections.abc import Collection, Iterable
+
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
+from panel_flowdash.graph_ops import (
+    DEFAULT_DOWNSTREAM,
+    DOWNSTREAM_CHOICES,
+    DOWNSTREAM_COPY,
+    DOWNSTREAM_DISCONNECT,
+    DOWNSTREAM_INCLUDE,
+    MovePlan,
+    MoveResult,
+    copy_into,
+    move_nodes,
+    plan_copy,
+    plan_move,
+)
+
+if t.TYPE_CHECKING:
+    from panel_flowdash.editor import FlowDash
+
+MOVE, COPY = "move", "copy"
+MODES = (MOVE, COPY)
+
+# Whether the agent's move_nodes and copy_nodes tools only open the dialog,
+# prefilled, for the person to confirm, rather than moving nodes themselves.
+AGENT_PROPOSES_ONLY = True
+
+TARGET_KINDS = (DASHBOARD_KIND, REPORT_KIND)
+KIND_NAMES = {DASHBOARD_KIND: "dashboard", REPORT_KIND: "report"}
+
+DOWNSTREAM_LABELS = {
+    DOWNSTREAM_COPY: "Keep a copy here",
+    DOWNSTREAM_INCLUDE: "Move them too",
+    DOWNSTREAM_DISCONNECT: "Disconnect them",
+}
+
+#: The ``op`` of the edit a move or copy records in both assets' history.
+MOVE_OP = "move_nodes"
+
+
+@dataclasses.dataclass(frozen=True)
+class Target:
+    """Where nodes go: an existing asset by id, or a new one of *kind* titled *title*."""
+
+    asset_id: str | None = None
+    kind: str = DASHBOARD_KIND
+    title: str = ""
+
+    @property
+    def new(self) -> bool:
+        return self.asset_id is None
+
+
+@dataclasses.dataclass
+class Transfer:
+    """What :func:`transfer` did: the source and target as saved, and what moved."""
+
+    source: AssetModel
+    target: AssetModel
+    result: MoveResult
+    label: str
+    target_before: AssetModel | None
+    comments: list[str]
+    target_label: str = ""
+    # The target as undo left it, for redo to check nobody changed it since.
+    taken_back: AssetModel | None = None
+
+
+def _count(n: int, noun: str) -> str:
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}s"
+
+
+def _names(editor: FlowDash | None, ids: Iterable[str]) -> list[str]:
+    if editor is None:
+        return list(ids)
+    return [editor.node_name(iid) or iid for iid in ids]
+
+
+def _quoted(names: list[str]) -> str:
+    quoted = [f"*{name}*" for name in names]
+    if len(quoted) <= 2:
+        return " and ".join(quoted)
+    return ", ".join(quoted[:-1]) + f" and {quoted[-1]}"
+
+
+def plan(
+    source: AssetModel,
+    node_ids: Iterable[str],
+    mode: str = MOVE,
+    downstream: str = DEFAULT_DOWNSTREAM,
+) -> MovePlan:
+    """Return the :class:`~panel_flowdash.graph_ops.MovePlan` of moving or copying *node_ids*."""
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}.")
+    if mode == COPY:
+        return plan_copy(source, node_ids)
+    return plan_move(source, node_ids, downstream=downstream)
+
+
+def describe(
+    source: AssetModel,
+    step: MovePlan,
+    target_title: str,
+    *,
+    target: AssetModel | None = None,
+    editor: FlowDash | None = None,
+) -> list[str]:
+    """Return the sentences that preview *step*, e.g. ``"4 nodes move to *Merchant compromise*."``.
+
+    *target* is the existing asset the nodes go to, None for a new one.
+    """
+    title = target_title or "the new asset"
+    lines = []
+    if step.mode == COPY:
+        lines.append(
+            f"{_count(len(step.copied), 'node')} {'is' if len(step.copied) == 1 else 'are'} "
+            f"copied to *{title}*. *{source.title}* keeps {'it' if len(step.copied) == 1 else 'them'}."
+        )
+    else:
+        verb = "moves" if len(step.moved) == 1 else "move"
+        lines.append(f"{_count(len(step.moved), 'node')} {verb} to *{title}*.")
+        if step.copied:
+            users = _names(editor, step.readers or _users_of(source, step))
+            because = (
+                f" because {_quoted(users[:3])} still {'uses' if len(users) == 1 else 'use'} them"
+                if users
+                else ""
+            )
+            lines.append(
+                f"{_count(len(step.copied), 'upstream node')} "
+                f"{'is' if len(step.copied) == 1 else 'are'} copied{because}."
+            )
+        if step.readers:
+            readers = _quoted(_names(editor, step.readers[:3]))
+            if step.downstream == DOWNSTREAM_COPY and step.kept:
+                lines.append(f"{readers} keep reading from a copy left here.")
+            elif step.downstream == DOWNSTREAM_INCLUDE:
+                lines.append(f"{readers} {'moves' if len(step.included) == 1 else 'move'} too.")
+            elif step.downstream == DOWNSTREAM_DISCONNECT:
+                lines.append(f"{readers} will be disconnected and show nothing.")
+    shown = set(step.shown)
+    filters = [
+        entry.get("label") or entry.get("column")
+        for entry in source.filters
+        if any(iid not in set(entry.get("exclude", ())) for iid in shown)
+    ]
+    if filters:
+        verb = "moves" if step.mode == MOVE else "is copied"
+        plural = "move" if step.mode == MOVE else "are copied"
+        names = _quoted([str(name) for name in filters])
+        lines.append(
+            f"The {names} filter{'s' if len(filters) > 1 else ''} "
+            f"{verb if len(filters) == 1 else plural} with them."
+        )
+    if (
+        target is not None
+        and target.permission != source.permission
+        and not target.permission.is_empty()
+    ):
+        lines.append(f"Everyone who can open *{target.title}* will see these outputs.")
+    return lines
+
+
+def _users_of(source: AssetModel, step: MovePlan) -> list[str]:
+    """Return the nodes left behind that read from the upstream *step* copies."""
+    going = set(step.moved)
+    copied = set(step.copied)
+    return list(
+        dict.fromkeys(
+            edge.target
+            for edge in source.all_edges()
+            if edge.source in copied and edge.target not in going and edge.target not in copied
+        )
+    )
+
+
+def targets(editor: FlowDash, kinds: Collection[str] = TARGET_KINDS) -> list[AssetModel]:
+    """Return the dashboards and reports the person may send nodes to, by title.
+
+    These are their own and those shared with them to edit, never the open asset.
+    """
+    store = editor.store
+    if store is None:
+        return []
+    current = editor.dashboard.asset_id if editor.dashboard is not None else None
+    found = []
+    for kind in kinds:
+        for model in store.all_assets(kind):
+            if model.asset_id == current or not _may_edit(editor, model):
+                continue
+            found.append(model)
+    return sorted(found, key=lambda m: (m.title.casefold(), m.asset_id))
+
+
+def _may_edit(editor: FlowDash, model: AssetModel) -> bool:
+    if not (
+        editor._dashboard_authorized(model, "view") and editor._dashboard_authorized(model, "edit")
+    ):
+        return False
+    user = editor.user
+    return model.owner == user or user in model.permission.allow_edit_users
+
+
+def _scratch(editor: FlowDash) -> FlowDash:
+    """Build an editor that saves the target through the store with its edit history."""
+    from panel_flowdash.editor import copy_context
+
+    return type(editor)(
+        components=editor._registry,
+        include_builtin_components=False,
+        authorize_component=editor.authorize_component,
+        authorize_dashboard=editor.authorize_dashboard,
+        import_unknown_components=editor.import_unknown_components,
+        settings_class=editor.settings_class,
+        notifications=False,
+        user=editor.user,
+        context=copy_context(editor.context),
+        store=editor.store,
+        history=True,
+        history_limit=editor.history_limit,
+    )
+
+
+def save_target(editor: FlowDash, model: AssetModel, label: str) -> AssetModel:
+    """Save *model* over its stored version as one edit labelled *label* in its history."""
+    scratch = _scratch(editor)
+    stored = editor.store.get_asset(model.asset_id)
+    if stored is not None:
+        scratch.load_model(stored)
+    with scratch._quiet_history():
+        scratch.load_model(model)
+    scratch._record_edit(label, op=MOVE_OP)
+    return scratch.save()
+
+
+def _move_comments(
+    store, source_id: str, target_id: str, moved: Collection[str], id_map
+) -> list[str]:
+    """Move the comment threads anchored to the nodes *moved* to the target; return their ids."""
+    taken: list[dict] = []
+
+    def take(document: dict) -> dict:
+        comments = document.get("comments") or []
+        roots = {
+            c["id"]
+            for c in comments
+            if not c.get("thread")
+            and (c.get("anchor") or {}).get("kind") == "node"
+            and c["anchor"].get("id") in moved
+        }
+        keep = []
+        for comment in comments:
+            if comment.get("id") in roots or comment.get("thread") in roots:
+                taken.append(copy.deepcopy(comment))
+            else:
+                keep.append(comment)
+        return {**document, "comments": keep}
+
+    def give(document: dict) -> dict:
+        comments = list(document.get("comments") or [])
+        for comment in taken:
+            anchor = comment.get("anchor")
+            if anchor and anchor.get("kind") == "node" and anchor.get("id") in id_map:
+                comment["anchor"] = {**anchor, "id": id_map[anchor["id"]]}
+            comments.append(comment)
+        return {**document, "comments": comments}
+
+    if not moved or store.update_comments(source_id, take) is None or not taken:
+        return []
+    store.update_comments(target_id, give)
+    return [c["id"] for c in taken if not c.get("thread")]
+
+
+def transfer(
+    editor: FlowDash,
+    source: AssetModel,
+    node_ids: Iterable[str],
+    target: Target,
+    *,
+    mode: str = MOVE,
+    downstream: str = DEFAULT_DOWNSTREAM,
+) -> Transfer:
+    """Move or copy *node_ids* from *source* to *target* and save the target.
+
+    *source* is changed in place but not saved: the editor showing it loads
+    and saves it as one edit. The target is created first when it is new.
+
+    Raises
+    ------
+    PermissionError
+        If the person may not edit the target.
+    KeyError
+        If the target does not exist.
+    ValueError
+        If nothing to move is in *source*, or *mode* or *downstream* is unknown.
+    """
+    store = editor.store
+    if store is None:
+        raise ValueError("Moving nodes to another asset needs a store.")
+    if mode not in MODES:
+        raise ValueError(f"mode must be one of {', '.join(MODES)}, not {mode!r}.")
+    if downstream not in DOWNSTREAM_CHOICES:
+        raise ValueError(f"downstream must be one of {', '.join(DOWNSTREAM_CHOICES)}.")
+    plan(source, node_ids, mode, downstream)
+    before: AssetModel | None = None
+    if target.new:
+        if target.kind not in TARGET_KINDS:
+            raise ValueError(f"A new asset is a dashboard or a report, not {target.kind!r}.")
+        title = target.title.strip() or f"Untitled {KIND_NAMES[target.kind]}"
+        kinded = {} if target.kind == DASHBOARD_KIND else {"kind": target.kind}
+        model = store.create_asset(editor.user, title, **kinded)
+        if target.kind == REPORT_KIND and model.report is None:
+            model.report = {"blocks": []}
+    else:
+        model = store.get_asset(target.asset_id)
+        if model is None:
+            raise KeyError(f"No dashboard or report {target.asset_id!r}.")
+        if model.asset_id == source.asset_id:
+            raise ValueError("Nodes can only be moved or copied to another asset.")
+        if not _may_edit(editor, model):
+            raise PermissionError(f"You may not edit {model.title}.")
+        before = copy.deepcopy(model)
+    resolve = editor._resolve_component_id
+    try:
+        if mode == MOVE:
+            result = move_nodes(
+                source, node_ids, model, downstream=downstream, resolve_component=resolve
+            )
+        else:
+            result = copy_into(source, node_ids, model, resolve_component=resolve)
+    except Exception:
+        if target.new:
+            store.delete_asset(model.user_id, model.asset_id)
+        raise
+    n = len(result.plan.moved if mode == MOVE else result.plan.selected)
+    nodes = _count(n, "node")
+    target_label = (
+        f"Moved {nodes} from {source.title}"
+        if mode == MOVE
+        else f"Copied {nodes} from {source.title}"
+    )
+    saved = save_target(editor, model, target_label)
+    comments = (
+        _move_comments(
+            store, source.asset_id, saved.asset_id, set(result.plan.moved), result.id_map
+        )
+        if mode == MOVE and source.asset_id
+        else []
+    )
+    label = (
+        f"Moved {nodes} to {saved.title}" if mode == MOVE else f"Copied {nodes} to {saved.title}"
+    )
+    return Transfer(
+        source=source,
+        target=saved,
+        result=result,
+        label=label,
+        target_before=before,
+        comments=comments,
+        target_label=target_label,
+    )
+
+
+def take_back(editor: FlowDash, done: Transfer) -> bool:
+    """Undo *done* in its target, if the target has not been edited since; return whether it was.
+
+    A target created by the move is deleted; an existing one gets its
+    version from before the move back, as a new version of its history, and
+    the moved comments go back to the source.
+    """
+    store = editor.store
+    current = store.get_asset(done.target.asset_id) if store is not None else None
+    if current is None or current.revision != done.target.revision:
+        return False
+    if done.comments and done.source.asset_id:
+        moved = set(done.result.plan.moved)
+        back = {v: k for k, v in done.result.id_map.items() if k in moved}
+        _move_comments(store, current.asset_id, done.source.asset_id, set(back), back)
+    if done.target_before is None:
+        store.delete_asset(current.user_id, current.asset_id)
+        done.taken_back = None
+    else:
+        restored = copy.deepcopy(done.target_before)
+        restored.revision = current.revision
+        done.taken_back = save_target(editor, restored, f"Undid: {done.target_label}")
+    return True
+
+
+def give_again(editor: FlowDash, done: Transfer) -> bool:
+    """Redo *done* in its target after :func:`take_back`, if nobody changed the target since."""
+    store = editor.store
+    if store is None:
+        return False
+    current = store.get_asset(done.target.asset_id)
+    model = copy.deepcopy(done.target)
+    if done.target_before is None:
+        if current is not None:
+            return False
+        model.revision = None
+        store.save_asset(model)
+        saved = store.get_asset(model.asset_id)
+    else:
+        if current is None or done.taken_back is None:
+            return False
+        if current.revision != done.taken_back.revision:
+            return False
+        model.revision = current.revision
+        saved = save_target(editor, model, done.target_label)
+    if done.comments and done.source.asset_id:
+        moved = set(done.result.plan.moved)
+        _move_comments(store, done.source.asset_id, saved.asset_id, moved, done.result.id_map)
+    done.target = saved
+    done.taken_back = None
+    return True
+
+
+__all__ = [
+    "AGENT_PROPOSES_ONLY",
+    "COPY",
+    "DOWNSTREAM_LABELS",
+    "MODES",
+    "MOVE",
+    "MOVE_OP",
+    "Target",
+    "Transfer",
+    "describe",
+    "give_again",
+    "plan",
+    "take_back",
+    "targets",
+    "transfer",
+]

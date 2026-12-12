@@ -46,6 +46,7 @@ from panel_flowdash import auto_layout, freshness
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    DASHBOARD_KIND,
     KINDS,
     REPORT_KIND,
     AssetConflictError,
@@ -2205,6 +2206,8 @@ class FlowDash(Viewer):
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
+        # Moves made in this session by their history version id, so undo can reach their target.
+        self._moves: dict[str, t.Any] = {}
         # Defaults set while an edit rewired an input, by node, keys and `_edit_count` then.
         self._pending_defaults: list[tuple[str, list[str], int]] = []
         # Defaults set off the session's event loop, applied on it, see `set_default`.
@@ -10832,6 +10835,99 @@ class FlowDash(Viewer):
         self.param.trigger("saved")
         return model
 
+    def move_to(
+        self,
+        node_ids: t.Iterable[str],
+        target: str | None = None,
+        *,
+        kind: str = DASHBOARD_KIND,
+        title: str = "",
+        mode: str = "move",
+        downstream: str | None = None,
+    ):
+        """Move or copy nodes, with the upstream they need, to another dashboard or report.
+
+        *target* is the id of a dashboard or report the user may edit; None
+        creates a new one of *kind* titled *title*. With *mode* ``"move"``
+        the nodes leave this dashboard, keeping their uids, as one edit that
+        :meth:`undo` takes back, out of the target too as long as nobody has
+        edited it since; both dashboards are saved. *downstream* decides what
+        happens to a node left behind that reads from a moved node, one of
+        ``"copy"``, ``"include"`` or ``"disconnect"``, see
+        :func:`panel_flowdash.graph_ops.plan_move`. With *mode* ``"copy"``
+        this dashboard is left as it is.
+
+        Returns the :class:`panel_flowdash.move.Transfer`.
+
+        Raises
+        ------
+        RuntimeError
+            If :attr:`read_only` is set.
+        PermissionError
+            If the user may not edit the target.
+        ValueError
+            If there is no store or saved dashboard, or nothing to move.
+        """
+        from panel_flowdash import move
+        from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM
+
+        if self.read_only:
+            raise _ReadOnlyEditorError("This dashboard is read-only.")
+        if self.store is None or self.dashboard is None:
+            raise ValueError("Only a saved dashboard or report can send nodes to another one.")
+        self._apply_queued_defaults()
+        self._record_defaults()
+        self._history.flush()
+        model = self.to_model()
+        done = move.transfer(
+            self,
+            model,
+            node_ids,
+            move.Target(target, kind, title),
+            mode=mode,
+            downstream=downstream or DEFAULT_DOWNSTREAM,
+        )
+        if mode != move.MOVE:
+            return done
+        with self._quiet_history():
+            self.load_model(model)
+        self._record_edit(
+            done.label,
+            op=move.MOVE_OP,
+            args={"target": done.target.asset_id, "nodes": len(done.result.plan.moved)},
+        )
+        self.save()
+        applied = self._history.artifact.applied_version if self._history.artifact else None
+        if applied is not None:
+            self._moves[applied.metadata.get("version_id")] = done
+        return done
+
+    def _applied_move(self):
+        artifact = self._history.artifact if self._history.active else None
+        applied = artifact.applied_version if artifact is not None else None
+        return self._moves.get(applied.metadata.get("version_id")) if applied else None
+
+    def _take_back_move(self, done) -> None:
+        """Take what an undone move put in its target back out, if nobody edited the target since."""
+        from panel_flowdash import move
+
+        if move.take_back(self, done):
+            self._notify("info", f"Took the nodes back out of {done.target.title}.")
+        else:
+            self._notify(
+                "warning",
+                f"{done.target.title} was changed after the move, so it keeps its copy of the nodes.",
+            )
+        if self.store is not None and self.dashboard is not None:
+            self.save()
+
+    def _put_back_move(self, done) -> None:
+        """Put a redone move's nodes back in its target."""
+        from panel_flowdash import move
+
+        if move.give_again(self, done):
+            self.save()
+
     # ------------------------------------------------------------------
     # Edit history
     # ------------------------------------------------------------------
@@ -10873,7 +10969,11 @@ class FlowDash(Viewer):
         PermissionError
             If undoing would bring back such a node; nothing changes.
         """
-        return self._history.undo(whole_runs=whole_runs)
+        moved = self._applied_move()
+        undone = self._history.undo(whole_runs=whole_runs)
+        if undone and moved is not None and self._applied_move() is not moved:
+            self._take_back_move(moved)
+        return undone
 
     def redo(self) -> bool:
         """Redo what the last :meth:`undo` undid, all of it, and return whether anything was redone.
@@ -10885,7 +10985,10 @@ class FlowDash(Viewer):
         PermissionError
             As for :meth:`undo`.
         """
-        return self._history.redo()
+        redone = self._history.redo()
+        if redone and (moved := self._applied_move()) is not None:
+            self._put_back_move(moved)
+        return redone
 
     def _restore_version(self, text: str):
         """Make the canvas match a version of its history, as undo, redo and reverting do.

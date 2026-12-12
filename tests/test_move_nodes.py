@@ -347,3 +347,228 @@ def test_moved_nodes_survive_a_store_round_trip(tmp_path):
     reloaded = store.load_asset("u", target.asset_id)
     assert reloaded.node("chart").uid == uid
     assert store.load_asset("u", source.asset_id).node("chart") is None
+
+
+# --------------------------------------------------------------------------
+# Moving from an editor, through a store
+# --------------------------------------------------------------------------
+
+import param
+
+from panel_flowdash import (
+    FlowDash,
+    JSONFolderAssetStore,
+    MemoryAssetStore,
+    move as move_mod,
+    register,
+)
+from panel_flowdash.asset_store import AssetStore
+
+
+class _NumConfig(param.Parameterized):
+    amount = param.Integer(default=1)
+
+
+@register(
+    page=False,
+    component=True,
+    title="Number",
+    config_schema=_NumConfig,
+    provides=[{"key": "value", "type": "int"}],
+)
+def _mv_num(config):
+    config.value = 1
+    return "num"
+
+
+@register(
+    page=False,
+    component=True,
+    title="Doubler",
+    requires=[{"key": "value", "type": "int", "required": True}],
+    provides=[{"key": "doubled", "type": "int"}],
+)
+def _mv_doubler(config):
+    config.doubled = (config.value or 0) * 2
+    return f"doubled={config.doubled}"
+
+
+_COMPONENTS = {"M/num": _mv_num, "M/doubler": _mv_doubler}
+
+
+@pytest.fixture(params=["sqlite", "json", "sql", "memory"])
+def store(request, tmp_path):
+    if request.param == "sqlite":
+        return AssetStore(tmp_path / "move.db")
+    if request.param == "sql":
+        from panel_flowdash.sql_store import SQLAssetStore
+
+        return SQLAssetStore(request.getfixturevalue("sql_database"))
+    if request.param == "json":
+        return JSONFolderAssetStore(tmp_path / "assets")
+    return MemoryAssetStore()
+
+
+@pytest.fixture
+def editor(store):
+    editor = FlowDash(
+        components=_COMPONENTS,
+        include_builtin_components=False,
+        store=store,
+        user="alice",
+        notifications=False,
+    )
+    editor.new_dashboard("Sales")
+    editor.add_component("M/num", instance_id="src")
+    editor.add_component("M/doubler", instance_id="double")
+    editor.add_component("M/doubler", instance_id="other")
+    editor.connect("src", "value", "double", "value")
+    editor.connect("src", "value", "other", "value")
+    editor.save()
+    yield editor
+    editor.dispose()
+
+
+def _stored_ids(store, asset_id):
+    return sorted(item.instance_id for item in store.get_asset(asset_id).nodes())
+
+
+def test_move_to_a_new_dashboard_saves_both_with_history(editor, store):
+    uid = editor.to_model().node("double").uid
+
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+
+    source_id = editor.dashboard.asset_id
+    assert _stored_ids(store, source_id) == ["other", "src"]
+    assert _stored_ids(store, done.target.asset_id) == ["double", "src"]
+    assert store.get_asset(done.target.asset_id).node("double").uid == uid
+    assert done.label == "Moved 1 node to Doubles"
+    target_history = store.load_history(done.target.asset_id)
+    assert any(
+        r.get("metadata", {}).get("label") == "Moved 1 node from Sales" for r in target_history
+    )
+    assert editor._history.undo_label == "Moved 1 node to Doubles"
+
+
+def test_undo_takes_the_nodes_back_out_of_the_target(editor, store):
+    target = store.create_asset("alice", "Existing")
+    done = editor.move_to(["double"], target.asset_id)
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+
+    assert editor.undo()
+
+    assert sorted(item.instance_id for item in editor.to_model().nodes()) == [
+        "double",
+        "other",
+        "src",
+    ]
+    assert _stored_ids(store, target.asset_id) == []
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+    assert editor.redo()
+
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["other", "src"]
+    assert done.taken_back is None
+
+
+def test_undo_deletes_a_target_the_move_created(editor, store):
+    done = editor.move_to(["double"], kind="report", title="Doubles report")
+    assert store.get_asset(done.target.asset_id).kind == "report"
+
+    assert editor.undo()
+
+    assert store.get_asset(done.target.asset_id) is None
+
+
+def test_undo_leaves_a_target_edited_since(editor, store):
+    target = store.create_asset("alice", "Existing")
+    done = editor.move_to(["double"], target.asset_id)
+    edited = store.get_asset(target.asset_id)
+    edited.title = "Existing, renamed"
+    store.save_asset(edited)
+
+    assert editor.undo()
+
+    assert _stored_ids(store, done.target.asset_id) == ["double", "src"]
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+
+
+def test_copy_to_leaves_the_source_unchanged(editor, store):
+    target = store.create_asset("alice", "Existing")
+    before = editor.to_model().to_dict()
+
+    done = editor.move_to(["double"], target.asset_id, mode="copy")
+
+    assert editor.to_model().to_dict()["items"] == before["items"]
+    assert not editor.dirty
+    copied = store.get_asset(target.asset_id).node("double")
+    assert copied.copied_from["asset"] == editor.dashboard.asset_id
+    assert done.label == "Copied 1 node to Existing"
+
+
+def test_comments_on_moved_nodes_move_with_them(editor, store):
+    source_id = editor.dashboard.asset_id
+    store.update_comments(
+        source_id,
+        lambda doc: {
+            "comments": [
+                {
+                    "id": "c1",
+                    "author": "alice",
+                    "body": "hi",
+                    "created": "2026-12-13T00:00:00Z",
+                    "anchor": {"kind": "node", "id": "double"},
+                },
+                {
+                    "id": "c2",
+                    "author": "bob",
+                    "body": "re",
+                    "created": "2026-12-13T00:01:00Z",
+                    "thread": "c1",
+                },
+                {
+                    "id": "c3",
+                    "author": "bob",
+                    "body": "other",
+                    "created": "2026-12-13T00:02:00Z",
+                    "anchor": {"kind": "node", "id": "other"},
+                },
+            ]
+        },
+    )
+    target = store.create_asset("alice", "Existing")
+
+    done = editor.move_to(["double"], target.asset_id)
+
+    assert done.comments == ["c1"]
+    assert [c["id"] for c in store.load_comments(source_id)["comments"]] == ["c3"]
+    assert [c["id"] for c in store.load_comments(target.asset_id)["comments"]] == ["c1", "c2"]
+
+    editor.undo()
+
+    assert sorted(c["id"] for c in store.load_comments(source_id)["comments"]) == [
+        "c1",
+        "c2",
+        "c3",
+    ]
+
+
+def test_targets_are_editable_assets_other_than_the_open_one(editor, store):
+    mine = store.create_asset("alice", "B mine")
+    report = store.create_asset("alice", "A report", kind="report")
+    store.create_asset("bob", "Not mine")
+
+    found = move_mod.targets(editor)
+
+    assert [m.asset_id for m in found] == [report.asset_id, mine.asset_id]
+
+
+def test_preview_explains_shared_upstream():
+    source = _source()
+    step = move_mod.plan(source, ["chart"])
+
+    lines = move_mod.describe(source, step, "Fraud")
+
+    assert lines[0] == "1 node moves to *Fraud*."
+    assert lines[1] == "1 upstream node is copied because *table* still uses them."
