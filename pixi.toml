@@ -107,7 +107,8 @@ test = { cmd = "pytest", depends-on = ["compile"] }
 test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml --cov-report=term-missing", depends-on = ["compile"] }
 
 [feature.agent.pypi-dependencies]
-# 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
+# 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens;
+# the floor follows the base dependency's.
 panel-agents = { version = ">=0.2.0rc1", extras = ["mcp", "pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
