@@ -606,15 +606,6 @@ class ReportView(Viewer):
             css_classes=["fd-report-title-input"],
         )
         self._title_input.param.watch(self._on_title, "value")
-        self._customize = pmui.Button(
-            label="Customize",
-            variant="text",
-            size="small",
-            margin=0,
-            align="center",
-            css_classes=["fd-report-customize"],
-        )
-        self._customize.on_click(lambda _event: self._customize_report())
         self._notice_text = pmui.Typography(
             "",
             variant="body2",
@@ -626,7 +617,6 @@ class ReportView(Viewer):
             pn.FlexBox(
                 _notice_icon("info", "info"),
                 self._notice_text,
-                self._customize,
                 flex_wrap="nowrap",
                 align_items="center",
                 gap="12px",
@@ -666,6 +656,7 @@ class ReportView(Viewer):
         self._insert_index: int | None = None
         self._ask_state: _InlineAsk | None = None
         self._ask_dashboard_id: str | None = None
+        self._ask_picker_key: tuple | None = None
         self._ask_progress_text = text_typography(
             "Asking AI…",
             variant="body2",
@@ -772,7 +763,11 @@ class ReportView(Viewer):
             variant="outlined",
             size="small",
             margin=0,
-            sx={"textTransform": "none", "whiteSpace": "nowrap"},
+            sx={
+                "textTransform": "none",
+                "whiteSpace": "nowrap",
+                "&.MuiButton-sizeSmall": {"py": 0.5},
+            },
             css_classes=["fd-report-edit"],
             visible=False,
         )
@@ -838,7 +833,7 @@ class ReportView(Viewer):
                 self._body,
                 self._drag,
                 self._resize,
-                self._insert_bar._ask_keys,
+                self._insert_bar.ask_keys,
                 margin=0,
                 scroll="y-auto",
                 sizing_mode="stretch_both",
@@ -1123,7 +1118,6 @@ class ReportView(Viewer):
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
-        self._customize.visible = False
 
         if authoring:
             if self._blocks.objects:
@@ -1761,7 +1755,7 @@ class ReportView(Viewer):
         self.editor.show_how_made(instance_id)
 
     def _agent_turn(self, turn_id: str | None) -> AssetTurn | None:
-        if not turn_id:
+        if not self.editor.provenance or not turn_id:
             return None
         turn = next((t for t in self.editor.turns if t.id == turn_id), None)
         return turn if turn is not None and turn.actor == "agent" else None
@@ -1894,10 +1888,6 @@ class ReportView(Viewer):
     def _current_report(self) -> dict[str, t.Any]:
         """Return the dashboard's report, or its derived blocks ready for an implicit first edit."""
         return self.editor.report or {"blocks": report_blocks(self.editor).blocks}
-
-    def _customize_report(self):
-        if self._editing():
-            self.editor.customize_report()
 
     def _on_title(self, event):
         if not self._title_input.visible or not self._editing():
@@ -2335,17 +2325,25 @@ class ReportView(Viewer):
         if list(item.heading.css_classes) != classes:
             item.heading.css_classes = classes
 
+    @staticmethod
+    def _question_heading(question: str | None) -> str:
+        return " ".join((question or "").split())
+
     def _block_question_shown(self, index: int, question: str) -> bool:
         """Whether the block immediately above *index* already shows *question* as a heading."""
+        heading = self._question_heading(question)
         blocks = self._current_report().get("blocks") or []
-        return index > 0 and index <= len(blocks) and blocks[index - 1].get("heading") == question
+        return (
+            bool(heading)
+            and index > 0
+            and index <= len(blocks)
+            and blocks[index - 1].get("heading") == heading
+        )
 
     def _turn_is_redacted(self, turn: AssetTurn, block: dict) -> bool:
         editor = self.editor
         if block_kind(block) == "node":
             return editor._turn_redacted(turn, block["node"])
-        if turn.run is not None and turn.run in editor._own_runs:
-            return False
         return editor.run_redacted(turn.run)
 
     def _menu_items(self, item: _EditItem, index: int, block: dict, count: int) -> list[dict]:
@@ -2371,7 +2369,7 @@ class ReportView(Viewer):
             items.append(
                 {"label": "How was this made?", "icon": "manage_search", "action": "how_made"}
             )
-            if turn.question and not self._turn_is_redacted(turn, block):
+            if self._question_heading(turn.question) and not self._turn_is_redacted(turn, block):
                 if self._block_question_shown(index, turn.question):
                     items.append(
                         {
@@ -2443,11 +2441,13 @@ class ReportView(Viewer):
             self._show_block_how_made(block)
         elif action == "show_question":
             turn = self._block_agent_turn(block)
-            if turn is not None and turn.question and not self._turn_is_redacted(turn, block):
-                self._edit(
-                    insert_block(report, index, {"heading": turn.question, "level": 2}),
-                    "Showed the question",
-                )
+            if turn is not None and not self._turn_is_redacted(turn, block):
+                heading = self._question_heading(turn.question)
+                if heading:
+                    self._edit(
+                        insert_block(report, index, {"heading": heading, "level": 2}),
+                        "Showed the question",
+                    )
         elif action == "hide_question":
             turn = self._block_agent_turn(block)
             if (
@@ -2618,27 +2618,43 @@ class ReportView(Viewer):
     def _sync_ask_controls(self, *_events):
         editor = self.editor
         self._insert_bar.ask_enabled = editor.ask_report is not None and not editor.read_only
-        picker = None
         provider = editor.ask_report_models
-        if provider is not None:
-            info = provider()
-            if info:
-                models, model_id, runner, remember, actions = info
-                if len(models) > 1 and runner is not None:
-                    from panel_agents.components.model_picker import ModelPicker
+        info = provider() if provider is not None else None
+        if not info:
+            if self._ask_picker_key is not None:
+                self._ask_picker_key = None
+                self._insert_bar.set_model_picker(None)
+            return
+        models, model_id, runner, remember, actions = info
+        if len(models) <= 1 or runner is None:
+            if self._ask_picker_key is not None:
+                self._ask_picker_key = None
+                self._insert_bar.set_model_picker(None)
+            return
+        key = (
+            tuple((m.id, getattr(m, "label", None)) for m in models),
+            model_id,
+            id(runner),
+            remember,
+            list(actions),
+        )
+        if key == self._ask_picker_key:
+            return
+        self._ask_picker_key = key
+        from panel_agents.components.model_picker import ModelPicker
 
-                    from panel_flowdash.ui.chips import MODEL_PILL_CSS
+        from panel_flowdash.ui.chips import MODEL_PILL_CSS
 
-                    picker = ModelPicker(
-                        models=models,
-                        value=model_id,
-                        runner=runner,
-                        remember=remember,
-                        actions=actions,
-                    )
-                    view = picker.__panel__()
-                    view.margin = 0
-                    view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
+        picker = ModelPicker(
+            models=models,
+            value=model_id,
+            runner=runner,
+            remember=remember,
+            actions=actions,
+        )
+        view = picker.__panel__()
+        view.margin = 0
+        view.stylesheets = [*view.stylesheets, MODEL_PILL_CSS]
         self._insert_bar.set_model_picker(picker)
 
     def _sync_insert_choices(self):

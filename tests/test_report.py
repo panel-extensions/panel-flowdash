@@ -553,10 +553,10 @@ class TestReportView:
     def test_derived_report_shows_the_notice(self, plain_editor):
         plain_editor.surface = "report"
         view = plain_editor.report_view
-        assert view._notice.visible and not view._customize.visible and view._authoring
+        assert view._notice.visible and view._authoring
         assert view._filters == ["pick"]
         plain_editor.editable = False
-        assert view._notice.visible and not view._customize.visible
+        assert view._notice.visible
         assert view._edit_button.visible
         assert "Edit report" in view._notice_text.object
 
@@ -930,7 +930,6 @@ class TestAuthoringView:
         view.sync()
         assert plain_editor.report is None
         assert view._authoring
-        assert not view._customize.visible
         assert view._notice.visible
         # Inserting directly customizes implicitly without a Customize step.
         view._open_insert(0)
@@ -969,6 +968,144 @@ class TestAuthoringView:
         assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
+
+    def test_show_question_normalizes_multiline_prompt(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-ml", "Summarize\n  the   metrics\nplease"):
+            author.set_report(
+                {"blocks": [{"text": "Metrics are steady."}, *author.report["blocks"]]},
+                label="Added content to the report",
+                coalesce=False,
+            )
+        author.end_agent_turns("run-ml")
+        view = author.report_view
+        view.sync()
+        item = view._edit_items[0]
+        view._on_menu(item, {"action": "show_question"})
+        assert author.report["blocks"][0] == {
+            "heading": "Summarize the metrics please",
+            "level": 2,
+        }
+        view.sync()
+        shifted = view._edit_items[1]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        view._on_menu(shifted, {"action": "hide_question"})
+        assert author.report["blocks"][0]["text"] == "Metrics are steady."
+
+    def test_provenance_disabled_hides_report_turn_actions_and_sheet(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-prov", "Explain the drop"):
+            author.set_report(
+                {"blocks": [{"text": "Drop happened in Q3."}, *author.report["blocks"]]},
+                label="Added content to the report",
+                coalesce=False,
+            )
+        author.end_agent_turns("run-prov")
+        turn_id = author.report["blocks"][0]["origin"]
+        author.provenance = False
+        view = author.report_view
+        view.sync()
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        assert "How was this made?" not in labels
+        assert "Show the question" not in labels
+        author.show_turn_how_made(turn_id, title="Drop happened in Q3.")
+        assert not author._inspect_dialog.open
+        assert author._turn_how_made_shown is None
+
+    def test_view_mode_block_how_made_row_and_redaction(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-view", "Secret quarterly question"):
+            author.set_report(
+                {
+                    "blocks": [
+                        {"heading": "Highlights", "level": 2},
+                        {"text": "Revenue rose 10%."},
+                        *author.report["blocks"],
+                    ]
+                },
+                label="Added content to the report",
+                coalesce=False,
+            )
+        author.end_agent_turns("run-view")
+        turn_id = author.report["blocks"][0]["origin"]
+        author.editable = False
+        view = author.report_view
+        view.sync()
+        # Two consecutive blocks from the same turn share one "How was this made?" row.
+        prov_rows = [
+            obj
+            for obj in view._blocks.objects
+            if "fd-report-block-provenance" in (obj.css_classes or ())
+        ]
+        assert len(prov_rows) == 1
+        button = prov_rows[0][0]
+        button.param.trigger("clicks")
+        assert author._inspect_dialog.open
+        assert author._turn_how_made_shown is not None
+        assert author._turn_how_made_shown[0] == turn_id
+        # Read-only viewer who did not run the request gets redacted provenance.
+        author._close_inspection_dialog()
+        author.read_only = True
+        author.show_turn_how_made(turn_id, title="Highlights")
+        assert author._inspect_dialog.open
+        rendered = " ".join(
+            str(getattr(obj, "object", "")) for obj in author._inspect_dialog.objects
+        )
+        assert "Secret quarterly question" not in rendered
+        # Disabling provenance removes the view-mode row as well.
+        author.provenance = False
+        view.sync()
+        assert not any(
+            "fd-report-block-provenance" in (obj.css_classes or ()) for obj in view._blocks.objects
+        )
+
+    def test_restricted_run_hides_show_question_in_edit_menu(self, author):
+        from panel_flowdash.turns import agent_edits
+
+        with agent_edits("run-secret", "Show restricted numbers"):
+            author.add_component("R/chart", {"label": "Secret"}, instance_id="secret_chart")
+            author.set_report(
+                {"blocks": [{"text": "Restricted summary."}, *author.report["blocks"]]},
+                label="Added restricted summary",
+                coalesce=False,
+            )
+        author.end_agent_turns("run-secret")
+        author.authorize_component = lambda entry: entry.app_id != "R/chart"
+        view = author.report_view
+        view.sync()
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        assert "How was this made?" in labels
+        assert "Show the question" not in labels
+        # Calling show_question directly is also refused when redacted.
+        view._on_menu(view._edit_items[0], {"action": "show_question"})
+        assert author.report["blocks"][0]["text"] == "Restricted summary."
+
+    def test_sync_ask_controls_reuses_model_picker_on_read_only_toggle(self, author):
+        from types import SimpleNamespace
+
+        from panel_agents import ModelChoice
+
+        models = [
+            ModelChoice("m1", label="Fast", model="test:m1"),
+            ModelChoice("m2", label="Deep", model="test:m2"),
+        ]
+        runner = SimpleNamespace(model="test:m1")
+        author.ask_report = lambda *args, **kwargs: lambda: None
+        author.ask_report_models = lambda: (models, "m1", runner, None, [])
+        view = author.report_view
+        picker = view._insert_bar._picker
+        assert picker is not None
+        picker.value = "m2"
+        author.read_only = True
+        assert not view._insert_bar.ask_enabled
+        assert view._insert_bar._picker is picker
+        author.read_only = False
+        assert view._insert_bar.ask_enabled
+        assert view._insert_bar._picker is picker
+        assert picker.value == "m2"
 
     def test_reordering_keeps_edit_blocks_stable_and_reuses_group_and_turn_sections(self, author):
         from panel_flowdash.turns import agent_edits

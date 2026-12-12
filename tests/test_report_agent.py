@@ -850,3 +850,135 @@ async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch)
     await _wait_for(lambda: bool(cancelled))
     assert editor.report["blocks"] == [{"heading": "Start"}]
     assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+
+
+async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
+    from pydantic_ai.models.function import FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        await gate.wait()
+        yield "Finished."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    # Read-only users cannot start inline Ask AI.
+    editor.read_only = True
+    with pytest.raises(PermissionError, match="Only editors"):
+        editor.ask_report("Add a note", 1)
+    editor.read_only = False
+
+    # While a request is running, a second ask_report reports busy and does not mutate the report.
+    first_done = []
+    editor.ask_report("First request", 1, on_done=lambda: first_done.append(True))
+    await _wait_for(lambda: app._agent_session.runner.state.running)
+    busy_errors = []
+    editor.ask_report("Second request", 1, on_error=busy_errors.append)
+    assert busy_errors and "busy" in busy_errors[0].lower()
+    gate.set()
+    await _wait_for(lambda: bool(first_done))
+    assert [b.get("text") for b in editor.report["blocks"] if "text" in b] == ["Finished."]
+
+
+async def test_inline_ask_report_dashboard_switch_does_not_overwrite_target(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp_a"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        await gate.wait()
+        yield "Prose intended only for A."
+
+    store = MemoryAssetStore()
+    asset_a = store.create_asset("alice", "Dashboard A")
+    asset_b = store.create_asset("alice", "Dashboard B")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    editor = app._editor
+    app._load_dashboard_sync(asset_b.asset_id)
+    editor.add_component("P/srca", instance_id="node_b")
+    editor.set_report({"blocks": [{"heading": "Report B"}]}, coalesce=False)
+    editor.save()
+
+    app._load_dashboard_sync(asset_a.asset_id)
+    editor.add_component("P/srca", instance_id="node_a")
+    editor.set_report({"blocks": [{"heading": "Report A"}]}, coalesce=False)
+    editor.save()
+
+    # Case 1: Dashboard switches from A to B while ask_report is running, then cancels.
+    cancelled = []
+    cancel = editor.ask_report("Add to A", 1, on_cancel=lambda: cancelled.append(True))
+    await _wait_for(lambda: "temp_a" in {i["instance_id"] for i in editor._tile_items})
+    app._load_dashboard_sync(asset_b.asset_id)
+    head_b = editor.edit_history._head
+    assert editor.dirty is False
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+    assert editor.dashboard.asset_id == asset_b.asset_id
+    assert {i["instance_id"] for i in editor._tile_items} == {"node_b"}
+    assert editor.report["blocks"] == [{"heading": "Report B"}]
+    assert editor.dirty is False
+    assert editor.edit_history._head == head_b
+
+    # Case 2: Dashboard switches from A to B and the run finishes before cancellation arrives.
+    gate.clear()
+    app._load_dashboard_sync(asset_a.asset_id)
+    done = []
+    cancelled2 = []
+    editor.ask_report(
+        "Complete after switch",
+        1,
+        on_done=lambda: done.append(True),
+        on_cancel=lambda: cancelled2.append(True),
+    )
+    await _wait_for(lambda: "temp_a" in {i["instance_id"] for i in editor._tile_items})
+    app._load_dashboard_sync(asset_b.asset_id)
+    head_b = editor.edit_history._head
+    gate.set()
+    await _wait_for(lambda: bool(done or cancelled2))
+    assert done == [] and cancelled2 == [True]
+    assert editor.dashboard.asset_id == asset_b.asset_id
+    assert {i["instance_id"] for i in editor._tile_items} == {"node_b"}
+    assert editor.report["blocks"] == [{"heading": "Report B"}]
+    assert editor.dirty is False
+    assert editor.edit_history._head == head_b

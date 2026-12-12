@@ -442,7 +442,7 @@ def _undo_redo(page, editor, before, after):
 def _pick(page, index, label, menu=None):
     """Pick *label* from the menu of block *index* (in visual order), or from *menu*, once the menu lists it."""
     if menu is None:
-        menu = _visual_nth(_report(page).locator(".fd-report-block-menu"), index)
+        menu = _visual_nth(_report(page).locator(".fd-report-block-menu button"), index)
     item = page.get_by_role("menuitem", name=label)
 
     def picked():
@@ -898,14 +898,15 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
     expect(report.get_by_text("Peak capacity tracks the plant level directly.")).to_be_visible()
     expect(report.get_by_text(prompt_text)).to_have_count(0)
 
-    # Block menu offers "How was this made?", which opens the sheet with the prompt.
+    # Block menu offers "How was this made?", which opens the visible sheet with the prompt.
     _pick(page, 1, "How was this made?")
-    wait_until(lambda: editor._inspect_dialog.open, page)
+    sheet = page.locator(".flowdash-inspect-sheet")
+    expect(sheet.locator(".sv-question")).to_have_text(prompt_text)
+    assert editor._inspect_dialog.open
     assert editor._turn_how_made_shown is not None
-    turn_id = editor._turn_how_made_shown[0]
-    turn = next(t for t in editor.turns if t.id == turn_id)
-    assert turn.question == prompt_text
     assert editor._span_view is not None
+    page.get_by_role("button", name="Close inspector").click()
+    expect(sheet.locator(".sv-question")).to_be_hidden()
 
     # One Undo removes the entire insertion (both blocks and the created node).
     assert in_session(page, editor, editor.undo)
@@ -930,6 +931,7 @@ def test_inline_ask_ai_inserts_text_and_node_without_prompt_and_undoes_as_one(pa
         page,
     )
     _shown(page, 5)
+    _shown_in_order(page, ["heading", "heading", "text", "node", "text"])
     _pick(page, 2, "Hide the question")
     wait_until(
         lambda: (

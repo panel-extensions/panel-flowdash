@@ -1207,6 +1207,7 @@ class _SessionRunner(AgentRunner):
                 self._session.record_spend(model_id, self, run_id)
 
         before = editor.edit_history.snapshot()
+        artifact_id = editor.edit_history.artifact_id
         dirty = editor.dirty
         self.deps.ops.report_insert = insert
         try:
@@ -1215,25 +1216,46 @@ class _SessionRunner(AgentRunner):
                     output = await super().run(prompt, **kwargs)
                 except asyncio.CancelledError:
                     self._last_cancelled = True
-                    editor.edit_history.rollback_request(run_id, *before, dirty=dirty)
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
                     raise
                 except Exception:
-                    editor.edit_history.rollback_request(run_id, *before, dirty=dirty)
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
                     raise
                 if _run_was_cancelled(self.state, run_id):
                     self._last_cancelled = True
-                    editor.edit_history.rollback_request(run_id, *before, dirty=dirty)
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
                     return None
                 if self.error:
-                    editor.edit_history.rollback_request(run_id, *before, dirty=dirty)
+                    editor.edit_history.rollback_request(
+                        run_id, *before, dirty=dirty, artifact_id=artifact_id
+                    )
                     return None
-                _finalize_report_insert(
-                    editor,
-                    insert,
-                    run_id,
-                    prompt if isinstance(prompt, str) else None,
-                    output,
-                )
+                if (
+                    editor.edit_history.artifact_id == artifact_id
+                    and self.deps.check_pin(run_id) is None
+                ):
+                    _finalize_report_insert(
+                        editor,
+                        insert,
+                        run_id,
+                        prompt if isinstance(prompt, str) else None,
+                        output,
+                    )
+                else:
+                    self._last_cancelled = True
+                    if editor.edit_history.artifact_id != artifact_id:
+                        editor.edit_history.rollback_request(
+                            run_id, *before, dirty=dirty, artifact_id=artifact_id
+                        )
+                    else:
+                        editor.edit_history.drop_requests(run_id)
+                    return None
                 return output
         finally:
             self.deps.ops.report_insert = None

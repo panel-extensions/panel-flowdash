@@ -3806,16 +3806,14 @@ class FlowDash(Viewer):
         self._render_turn_how_made(turn_id, title, open_sheet=True)
 
     def _render_turn_how_made(self, turn_id: str, title: str | None, *, open_sheet: bool):
+        if not self.provenance:
+            return
         turn = next((t for t in self._turn_log.turns if t.id == turn_id), None)
         if turn is None or turn.actor != "agent":
             return
         self._release_span()
         state = self._run_state(turn.run)
-        redacted = (
-            False
-            if turn.run is not None and turn.run in self._own_runs
-            else self.run_redacted(turn.run)
-        )
+        redacted = self.run_redacted(turn.run)
         body, self._span_view = provenance_objects(turn, state, redacted=redacted)
         caption = "How this was made"
         heading = title or "Report block"
@@ -3831,8 +3829,7 @@ class FlowDash(Viewer):
             return
         self._how_made_caption = caption
         self._inspect_dialog.param.update(objects=objects, open=True)
-        if not self.editable:
-            reserve_space(self._workspace_area, True)
+        reserve_space(self._ask_row, True)
 
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):

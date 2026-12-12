@@ -793,7 +793,7 @@ class InsertBar(Viewer):
             css_classes=["fd-insert-ask-add"],
         )
         ask.on_click(lambda _event: self._ask())
-        self._ask_keys = AskPromptKeys(on_cancel=self._on_close)
+        self.ask_keys = AskPromptKeys(on_cancel=self._on_close)
         self.empty = pmui.Typography(
             "", variant="body2", margin=(4, 0), sx={"color": "text.secondary"}
         )
@@ -885,7 +885,7 @@ class InsertBar(Viewer):
         self._node_panel.visible = panel == "node"
         self._group_panel.visible = panel == "group"
         self._ask_panel.visible = panel == "ask"
-        self._ask_keys.active = panel == "ask"
+        self.ask_keys.active = panel == "ask"
         self.empty.object = ""
         for kind, button in self._kinds.items():
             button.variant = "contained" if kind == panel else "outlined"
@@ -961,4 +961,11 @@ class InsertBar(Viewer):
             self._on_ask(text, self.selected_model_id)
 
 
-__all__ = ["BlockDrag", "BlockResize", "InsertBar", "MarkdownArea", "TextBlockEditor"]
+__all__ = [
+    "AskPromptKeys",
+    "BlockDrag",
+    "BlockResize",
+    "InsertBar",
+    "MarkdownArea",
+    "TextBlockEditor",
+]

@@ -947,8 +947,21 @@ class EditHistory:
             self._held_runs.discard(run_id)
             self.end_requests(run_id)
 
-    def rollback_request(self, run_id: str | None, value: str, revision: str, *, dirty: bool):
+    def rollback_request(
+        self,
+        run_id: str | None,
+        value: str,
+        revision: str,
+        *,
+        dirty: bool,
+        artifact_id: str | None = None,
+    ):
         """Discard request *run_id*'s unpublished edits and restore the canvas to *value*."""
+        if artifact_id is not None and artifact_id != self.artifact_id:
+            for key, request in list(self._requests.items()):
+                if request.run_id == run_id:
+                    del self._requests[key]
+            return
         self.drop_requests(run_id)
         if self.snapshot()[1] != revision:
             self._applying = True
