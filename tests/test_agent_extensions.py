@@ -15,6 +15,7 @@ from panel_flowdash.agent import AgentTools
 from panel_flowdash.agent.assistant import create_agent, create_explore_agent
 from panel_flowdash.agent.exploration import ExplorationOps
 from panel_flowdash.agent.extensions import (
+    PROFILES,
     ExtensionTools,
     _running_tool,
     _RunningTool,
@@ -294,7 +295,7 @@ async def test_a_tool_the_run_is_given_already_is_not_added_twice(tmp_path, monk
 def test_agent_tools_take_toolsets_lists_and_callables():
     toolset = _cells_toolset()
     (tools,) = as_agent_tools(toolset)
-    assert tools.toolset is toolset and tools.surfaces == ("assistant", "explore")
+    assert tools.toolset is toolset and tools.surfaces == PROFILES
     assert [t.toolset for t in as_agent_tools(lambda: [toolset, AgentTools(toolset)])] == [
         toolset,
         toolset,
