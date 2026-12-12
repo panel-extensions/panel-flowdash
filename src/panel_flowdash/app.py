@@ -4715,7 +4715,9 @@ class FlowDashApp(Viewer):
             return None
         title = unique_title(self.store, self._user_id, parsed.title, parsed.kind)
         try:
-            model = copy_dashboard(self.store, parsed, self._user_id, title)
+            model = copy_dashboard(
+                self.store, parsed, self._user_id, title, record_provenance=False
+            )
         except Exception as exc:
             self._notify_store_failure("import", exc)
             return None
@@ -4980,7 +4982,7 @@ class FlowDashApp(Viewer):
         title = unique_title(self.store, self._user_id, title)
         model = document_model(doc, self._user_id, title)
         self._editor._guard_restricted(model, None)
-        created = copy_dashboard(self.store, model, self._user_id, title)
+        created = copy_dashboard(self.store, model, self._user_id, title, record_provenance=False)
         self._refresh_sidebar_dashboards()
         # It opens once navigation loads it, see _load_dashboard_sync.
         self._fresh_dashboard = (created.asset_id, template)

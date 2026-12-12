@@ -43,6 +43,7 @@ import param
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
 from panel_flowdash.auth import can_edit
 from panel_flowdash.config_check import CheckResult
+from panel_flowdash.graph_ops import copy_nodes
 from panel_flowdash.home import ADD_TARGET_SETTING, MADE_SETTING, note_on_chat
 from panel_flowdash.turns import agent_edits
 from panel_flowdash.ui import tile_layout
@@ -51,7 +52,7 @@ from .ops import DashboardOps, NothingChanged, OperationError
 from .yaml_format import node_names
 
 if t.TYPE_CHECKING:
-    from panel_flowdash.asset_store import AssetModel
+    from panel_flowdash.asset_store import AssetItem, AssetModel
     from panel_flowdash.auth import Identity
     from panel_flowdash.editor import FlowDash
 
@@ -332,7 +333,12 @@ class Exploration:
                 node, instance_id, component, config_hash(component, item.get("config") or {})
             )
             try:
-                editor._place(component, node, copy.deepcopy(item.get("config") or {}))
+                editor._place(
+                    component,
+                    node,
+                    copy.deepcopy(item.get("config") or {}),
+                    uid=item.get("uid"),
+                )
             except Exception:
                 logger.exception("Could not mirror the dashboard node %s", instance_id)
                 self.mirrors.pop(node)
@@ -764,47 +770,56 @@ class ExplorationOps(DashboardOps):
             return copies[instance_id]
         exploration = self.exploration()
         editor = exploration.editor
-        edges = editor.graph.edges
-        # The node and the earlier nodes it is built from, upstream first.
-        chain, queue = [instance_id], [instance_id]
-        while queue:
-            node = queue.pop(0)
-            for edge in edges:
-                source = edge["source"]
-                if edge["target"] == node and source not in chain and source not in copies:
-                    if self._earlier(source):
-                        chain.append(source)
-                        queue.append(source)
         items = exploration._items()
         names = node_names(editor._tile_items)
         taken = set(items) | set(exploration.mirrors)
+        source_model = editor.to_model()
+        for item in source_model.items:
+            item.inputs = copy.deepcopy(editor.graph.literals(item.instance_id))
+        reuse = {
+            **copies,
+            **{iid: iid for iid in items if not self._earlier(iid) and iid not in copies},
+        }
+        preferred = {node: re.sub(r"_\d+$", "", names.get(node, node)) for node in items}
+        copied = copy_nodes(
+            source_model,
+            [instance_id],
+            source_model,
+            reuse=reuse,
+            taken_names=taken,
+            preferred_names=preferred,
+            source_asset_id=exploration.asset_id,
+            record_provenance=exploration.chat and bool(exploration.asset_id),
+        )
+        created_ids = {item.instance_id for item in copied.items}
+        dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
+        chain = list(dst_to_src.values())
         made = []
-        for node in reversed(chain):
-            # A copy of a copy is named after the original: s2_3, not s2_2_2.
-            new = _free_name(re.sub(r"_\d+$", "", names.get(node, node)), taken)
-            taken.add(new)
-            item = items[node]
+        for new_item in copied.items:
+            node = dst_to_src[new_item.instance_id]
+            new = new_item.instance_id
             editor.add_component(
-                item["component_id"],
-                copy.deepcopy(item.get("config") or {}),
+                new_item.component_id,
+                copy.deepcopy(new_item.config),
                 instance_id=new,
                 arrange=True,
+                uid=new_item.uid,
+                copied_from=new_item.copied_from,
             )
             copies[node] = new
             self._undo.append(lambda node=node, new=new: self._forget_copy(run, node, new))
             made.append((names.get(node, node), new))
-        for node in reversed(chain):
-            for edge in [e for e in edges if e["target"] == node]:
-                editor.connect(
-                    copies.get(edge["source"], edge["source"]),
-                    edge["source_port"],
-                    copies[node],
-                    edge["target_port"],
-                    edge.get("transform") or None,
-                )
-            literals = editor.graph.literals(node)
-            if literals:
-                editor._set_inputs(copies[node], literals)
+        for copied_edge in copied.edges:
+            editor.connect(
+                copied_edge.source,
+                copied_edge.source_port,
+                copied_edge.target,
+                copied_edge.target_port,
+                copied_edge.transform or None,
+            )
+        for new_item in copied.items:
+            if new_item.inputs:
+                editor._set_inputs(new_item.instance_id, new_item.inputs)
         # This request's own nodes that read an original read its copy now: within a
         # request, an edit applies to the answer being built. Earlier answers keep theirs.
         rewired = []
@@ -1140,39 +1155,56 @@ class ExplorationOps(DashboardOps):
             if target is self.dashboard
             else {}
         )
-        copied = [iid for iid in closure if iid not in live]
-        incoming: dict[str, list[dict]] = {iid: [] for iid in copied}
-        for edge in source.graph.edges:
-            if edge["target"] in incoming:
-                incoming[edge["target"]].append(edge)
-        # Upstream first, so each node's inputs are on the dashboard before it.
-        order: list[str] = []
-        pending = list(reversed(copied))
-        while pending:
-            ready = next(
-                iid
-                for iid in pending
-                if all(e["source"] in order or e["source"] not in copied for e in incoming[iid])
-            )
-            pending.remove(ready)
-            order.append(ready)
-        on_dashboard = dict(live)
+        source_model = source.to_model()
+        for item in source_model.items:
+            item.inputs = copy.deepcopy(source._dataflow_graph.literals(item.instance_id))
+        target_model = target.editor.to_model()
+        placeholders = {i["instance_id"] for i in target.editor._tile_items if "placeholder" in i}
+        for item in target_model.items:
+            if item.instance_id not in placeholders:
+                item.inputs = copy.deepcopy(
+                    target.editor._dataflow_graph.literals(item.instance_id)
+                )
         taken = set(target._names().values()) | {
             i["instance_id"] for i in target.editor._tile_items
         }
-        create: list[tuple[str, str]] = []
-        ours = exploration._items()
-        for iid in order:
-            literals = source._dataflow_graph.literals(iid)
-            found = self._same_node(target, ours[iid], incoming[iid], literals, on_dashboard)
-            if found is not None:
-                on_dashboard[iid] = found
-                continue
-            name = _free_name(names.get(iid, iid), taken)
-            taken.add(name)
-            on_dashboard[iid] = name
-            create.append((iid, name))
-        return _Plan(create, incoming, on_dashboard)
+        copied = copy_nodes(
+            source_model,
+            shown,
+            target_model,
+            deduplicate=True,
+            reuse=live,
+            resolve_component=target.editor._resolve_component_id,
+            taken_names=taken,
+            preferred_names=names,
+            exclude_target_ids=placeholders,
+            source_asset_id=exploration.asset_id,
+            record_provenance=exploration.chat and bool(exploration.asset_id),
+        )
+        created_ids = {item.instance_id for item in copied.items}
+        dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
+        if not exploration.chat and exploration.asset_id:
+            source_uids = {item.instance_id: item.uid for item in source_model.items}
+            for item in copied.items:
+                src_iid = dst_to_src[item.instance_id]
+                if (
+                    exploration.is_mirror(src_iid)
+                    and exploration.mirrors[src_iid].status == LIVE
+                    and source_uids.get(src_iid)
+                ):
+                    item.copied_from = {
+                        "asset": exploration.asset_id,
+                        "uid": source_uids[src_iid],
+                    }
+        create: list[tuple[str, str]] = [
+            (dst_to_src[item.instance_id], item.instance_id) for item in copied.items
+        ]
+        copied_by_source = {dst_to_src[item.instance_id]: item for item in copied.items}
+        incoming: dict[str, list[dict]] = {iid: [] for iid in copied_by_source}
+        for edge in source.graph.edges:
+            if edge["target"] in incoming:
+                incoming[edge["target"]].append(edge)
+        return _Plan(create, incoming, copied.id_map, copied_by_source)
 
     async def _check(self, exploration: Exploration, plan: _Plan):
         """Run the config checks of the nodes *plan* creates, off the event loop, before any write.
@@ -1233,7 +1265,15 @@ class ExplorationOps(DashboardOps):
                 config = copy.deepcopy(item.get("config") or {})
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                added = target._place_node(spec, config, None, name)
+                copied_item = plan.copied.get(iid)
+                added = target._place_node(
+                    spec,
+                    config,
+                    None,
+                    name,
+                    uid=copied_item.uid if copied_item is not None else None,
+                    copied_from=copied_item.copied_from if copied_item is not None else None,
+                )
                 written.append(added)
                 for edge in plan.incoming[iid]:
                     upstream = target._names()[plan.on_dashboard[edge["source"]]]
@@ -1686,52 +1726,6 @@ class ExplorationOps(DashboardOps):
             added.setdefault(answer.run, {})[answer.node] = asset_id
         note_on_chat(editor, ADDED_SETTING, added)
 
-    @staticmethod
-    def _same_node(
-        target: DashboardOps,
-        item: dict,
-        edges: list[dict],
-        literals: dict[str, t.Any],
-        on_dashboard: dict[str, str],
-    ) -> str | None:
-        """Return the dashboard node with *item*'s component, config and inputs, if there is one.
-
-        Inputs are compared as a set, edges and literal values alike, since
-        the order they were made in does not change what the node computes.
-        """
-        from .tools import _dumps
-
-        editor = target.editor
-        component = editor._resolve_component_id(item["component_id"])
-        config = _dumps(item.get("config") or {})
-        wanted = {
-            (
-                on_dashboard.get(e["source"]),
-                e["source_port"],
-                e["target_port"],
-                _dumps(e.get("transform") or []),
-            )
-            for e in edges
-        } | {(None, None, port, _dumps(value)) for port, value in literals.items()}
-        for other in editor._tile_items:
-            if "placeholder" in other:
-                continue
-            if editor._resolve_component_id(other["component_id"]) != component:
-                continue
-            if _dumps(other.get("config") or {}) != config:
-                continue
-            inputs = {
-                (e["source"], e["source_port"], e["target_port"], _dumps(e.get("transform") or []))
-                for e in editor.graph.edges
-                if e["target"] == other["instance_id"]
-            } | {
-                (None, None, port, _dumps(value))
-                for port, value in editor.graph.literals(other["instance_id"]).items()
-            }
-            if inputs == wanted:
-                return other["instance_id"]
-        return None
-
 
 @dataclass
 class _Plan:
@@ -1741,6 +1735,8 @@ class _Plan:
     incoming: dict[str, list[dict]]
     #: Each node of the closure as the dashboard names it, or will once created.
     on_dashboard: dict[str, str]
+    #: Copied AssetItems (carrying fresh uid and copied_from) keyed by source instance id.
+    copied: dict[str, AssetItem] = field(default_factory=dict)
 
 
 def _open_id(editor: FlowDash) -> str | None:

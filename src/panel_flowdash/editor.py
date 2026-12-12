@@ -55,6 +55,7 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    new_node_uid,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -916,7 +917,7 @@ def export_model(
         }
         data["items"] = [
             {
-                **{k: v for k, v in item.items() if k != "inputs"},
+                **{k: v for k, v in item.items() if k not in ("inputs", "uid", "copied_from")},
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -942,12 +943,18 @@ def export_filename(title: str, extension: str = "json") -> str:
     return f"{stem}.{extension}"
 
 
-def export_text(data: dict, extension: str = "json", restricted_edges=()) -> str:
+def export_text(
+    data: dict,
+    extension: str = "json",
+    restricted_edges=(),
+    *,
+    asset_id: str | None = None,
+) -> str:
     """Return a dashboard export as the text of a JSON or YAML file."""
     if extension == "yaml":
         from panel_flowdash.agent.yaml_format import dashboard_to_yaml
 
-        return dashboard_to_yaml(data, restricted_edges)
+        return dashboard_to_yaml(data, restricted_edges, asset_id=asset_id)
     return json.dumps(data, indent=2)
 
 
@@ -7856,7 +7863,7 @@ class FlowDash(Viewer):
             names = [n for n in names if self._parameters[n].expects is None]
         if not names:
             return
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         names = [n for n in names if n in (doc.get("parameters") or {})]
         for name, expects in compute_expects(doc, names, self._contract, self.context).items():
             self._parameters[name].expects = expects
@@ -7898,7 +7905,7 @@ class FlowDash(Viewer):
 
         for name in values:
             self._visible_parameter(name)
-        doc = dashboard_to_dict(export_model(self.to_model()))
+        doc = dashboard_to_dict(self.to_model())
         bound = bind_document(doc, values)
         return bound, check_contracts(bound, list(values), self._contract, self.context)
 
@@ -8556,6 +8563,8 @@ class FlowDash(Viewer):
         instance_id: str | None = None,
         *,
         arrange: bool = False,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Place a component on the canvas and return its instance id.
 
@@ -8621,6 +8630,8 @@ class FlowDash(Viewer):
             instance_id or self._new_instance_id(component_id),
             config or {},
             position,
+            uid=uid,
+            copied_from=copied_from,
         )
         if automatic:
             self._floating_nodes.add(instance_id)
@@ -8795,6 +8806,8 @@ class FlowDash(Viewer):
         *,
         preview_output: str | None = None,
         collapsed: bool = False,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
     ) -> str:
         """Instantiate a component and add it to the graph, canvas and tile list.
 
@@ -8899,13 +8912,15 @@ class FlowDash(Viewer):
         self._card_heights[instance_id] = card.height
         self._sync_card_bridge()
 
-        self._tile_items.append(
-            {
-                "instance_id": instance_id,
-                "component_id": component_id,
-                "config": dict(config),
-            }
-        )
+        tile_item: dict[str, t.Any] = {
+            "instance_id": instance_id,
+            "component_id": component_id,
+            "config": dict(config),
+            "uid": uid or new_node_uid(),
+        }
+        if copied_from is not None:
+            tile_item["copied_from"] = copy.deepcopy(copied_from)
+        self._tile_items.append(tile_item)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
         if self.propagate_failures:
@@ -8917,6 +8932,22 @@ class FlowDash(Viewer):
             )
         self._sync_toolbar_state()
         return instance_id
+
+    def _set_item_identity(
+        self,
+        instance_id: str,
+        *,
+        uid: str | None = None,
+        copied_from: dict[str, str] | None = None,
+    ) -> None:
+        """Update the stored uid and copy provenance of a placed tile item."""
+        for item in self._tile_items:
+            if item["instance_id"] == instance_id:
+                if uid:
+                    item["uid"] = uid
+                if copied_from is not None:
+                    item["copied_from"] = copy.deepcopy(copied_from)
+                return
 
     def _default_position(self) -> dict:
         """Pick a free spot near the top-left of the visible canvas."""
@@ -9919,6 +9950,8 @@ class FlowDash(Viewer):
                     if item["instance_id"] in cards and "placeholder" not in item
                     else bool(item.get("collapsed", False))
                 ),
+                uid=item.get("uid") or new_node_uid(),
+                copied_from=copy.deepcopy(item.get("copied_from")),
             )
             for item in self._tile_items
         ]
@@ -10220,6 +10253,8 @@ class FlowDash(Viewer):
                             {"x": item.x, "y": item.y},
                             preview_output=item.preview_output,
                             collapsed=item.collapsed,
+                            uid=item.uid,
+                            copied_from=item.copied_from,
                         )
                         self._set_inputs(item.instance_id, item.inputs)
                         self._sync_card_connections(item.instance_id)
@@ -10367,17 +10402,19 @@ class FlowDash(Viewer):
         ).to_dict()
         node["view"] = placeholder_card(placeholder)
         self._add_canvas_node(node)
-        self._tile_items.append(
-            {
-                "instance_id": item.instance_id,
-                "component_id": item.component_id,
-                "config": copy.deepcopy(item.config),
-                "inputs": copy.deepcopy(item.inputs),
-                "preview_output": item.preview_output,
-                "collapsed": item.collapsed,
-                "placeholder": placeholder,
-            }
-        )
+        placeholder_item: dict[str, t.Any] = {
+            "instance_id": item.instance_id,
+            "component_id": item.component_id,
+            "config": copy.deepcopy(item.config),
+            "inputs": copy.deepcopy(item.inputs),
+            "preview_output": item.preview_output,
+            "collapsed": item.collapsed,
+            "uid": item.uid,
+            "placeholder": placeholder,
+        }
+        if item.copied_from is not None:
+            placeholder_item["copied_from"] = copy.deepcopy(item.copied_from)
+        self._tile_items.append(placeholder_item)
         self._tile_objects.append(view)
         self._sync_toolbar_state()
         return item.instance_id
@@ -10598,6 +10635,17 @@ class FlowDash(Viewer):
         self._record_defaults()
         model = self.to_model(title=title)
         model.permission = Permission()
+        source_id = self.dashboard.asset_id if self.dashboard is not None else None
+        if source_id is not None and model.items:
+            from panel_flowdash.graph_ops import copy_nodes
+
+            copied = copy_nodes(
+                model,
+                [item.instance_id for item in model.items],
+                source_asset_id=source_id,
+            )
+            model.items = copied.items
+            model.edges = copied.edges
         if self.store is not None:
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
@@ -10606,6 +10654,11 @@ class FlowDash(Viewer):
         else:
             model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
             model.revision = None
+        if source_id is not None and model.items:
+            for item in model.items:
+                self._set_item_identity(
+                    item.instance_id, uid=item.uid, copied_from=item.copied_from
+                )
         self.dashboard = model
         self.dirty = False
         self._history.opened()
@@ -10775,11 +10828,18 @@ class FlowDash(Viewer):
                     {"x": item.x, "y": item.y},
                     preview_output=item.preview_output,
                     collapsed=item.collapsed,
+                    uid=item.uid,
+                    copied_from=item.copied_from,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
+                tile = next(i for i in self._tile_items if i["instance_id"] == iid)
+                tile["uid"] = after[iid].uid
+                if after[iid].copied_from is not None:
+                    tile["copied_from"] = copy.deepcopy(after[iid].copied_from)
+                else:
+                    tile.pop("copied_from", None)
                 if iid in placeholders:
-                    tile = next(i for i in self._tile_items if i["instance_id"] == iid)
                     tile["preview_output"] = after[iid].preview_output
                 else:
                     self._set_config(iid, after[iid].config)
@@ -11164,7 +11224,7 @@ class FlowDash(Viewer):
         from panel_flowdash.agent.yaml_format import dashboard_to_dict
 
         unplaced: set[str] = set()
-        model = self._imported_model(data, unplaced)
+        model = self._imported_model(data, unplaced, preserve_uids=keep_turns)
         before = dashboard_to_dict(self)
         automatic = self._keep_automatic_layout(model, unplaced)
         if not keep_turns:
@@ -11310,7 +11370,11 @@ class FlowDash(Viewer):
         )
 
     def _imported_model(
-        self, data: dict | str | bytes, unplaced: set[str] | None = None
+        self,
+        data: dict | str | bytes,
+        unplaced: set[str] | None = None,
+        *,
+        preserve_uids: bool = False,
     ) -> AssetModel:
         """Parse an export into a model that takes the loaded dashboard's identity.
 
@@ -11347,6 +11411,12 @@ class FlowDash(Viewer):
             )
         except (AttributeError, KeyError, TypeError) as exc:
             raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
+        if not preserve_uids:
+            canvas_uids = {item["instance_id"]: item.get("uid") for item in self._tile_items}
+            for item in model.items:
+                if canvas_uids.get(item.instance_id) != item.uid:
+                    item.uid = new_node_uid()
+                    item.copied_from = None
         if current is not None:
             model.permission = current.permission
             model.revision = current.revision
@@ -11511,7 +11581,10 @@ class FlowDash(Viewer):
         if extension == "yaml":
             from panel_flowdash.agent.yaml_format import editor_restricted_edges
 
-            return io.StringIO(export_text(data, "yaml", editor_restricted_edges(self)))
+            asset_id = self.dashboard.asset_id if self.dashboard is not None else None
+            return io.StringIO(
+                export_text(data, "yaml", editor_restricted_edges(self), asset_id=asset_id)
+            )
         return io.StringIO(export_text(data))
 
     def _on_files_dropped(self, files: list[dict]):
