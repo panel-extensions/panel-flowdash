@@ -4883,7 +4883,7 @@ class FlowDashApp(Viewer):
         """Open the current dashboard on its wiring canvas, from a tile's "Show in editor"."""
         if self._current_dashboard is None:
             return
-        if self._editor.mode != "split":
+        if not self._editor.split or self._editor._phone:
             self._editor.mode = "wiring"
         self._show_edit_mode()
 

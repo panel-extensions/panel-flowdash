@@ -98,8 +98,8 @@ def test_new_report_opens_the_report_editor_without_a_tile_grid(page, tmp_path):
     wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     expect(page.locator(".fd-output-switch")).to_have_count(0)
-    expect(page.get_by_role("button", name="Split")).to_have_count(0)
-    expect(page.get_by_role("button", name="Dataflow")).to_be_visible()
+    expect(page.get_by_role("button", name="Show the dataflow beside")).to_be_enabled()
+    expect(page.get_by_role("button", name="Dataflow", exact=True)).to_be_visible()
 
 
 def test_a_report_opens_from_the_reports_rail_item(page, tmp_path):

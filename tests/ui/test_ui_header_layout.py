@@ -27,7 +27,7 @@ VIEW_ACTIONS = [
 EDIT_ACTIONS = [
     "Dataflow",
     "Layout",
-    "Split",
+    "Show the dataflow beside",
     "Settings",
     "Share",
     "More actions",

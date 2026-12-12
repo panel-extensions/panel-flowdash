@@ -93,7 +93,7 @@ class TestGridToCanvas:
         inspector = editor._inspector
         assert inspector._shown == ("node", chart_id)
         # A tile clicked in the Layout tab shows its options first.
-        tab = "Tile" if editor.mode == "dashboard" else "Settings"
+        tab = "Tile" if editor.mode == "dashboard" and not editor._is_split else "Settings"
         assert inspector._tab_labels[inspector._node_tabs.active] == tab
 
     async def test_closed_tile_keeps_its_node_selected(self, placed):

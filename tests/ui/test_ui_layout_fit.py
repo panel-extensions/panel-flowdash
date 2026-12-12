@@ -85,8 +85,10 @@ def test_split_tab_reflows_for_the_pane_width(page):
     editor, (heading_id, kpi_id) = _editor()
     page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     assert editor._tile_grid.preview_band is None
 
     # The pane is too narrow for the KPI's 300px beside the heading, so the

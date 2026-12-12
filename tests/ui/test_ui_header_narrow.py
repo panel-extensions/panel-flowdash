@@ -63,7 +63,7 @@ ASK = "Ask about this dashboard"
 # The outlined controls, which share one height, and the text buttons, which share another.
 _OUTLINED = {
     False: ["Ask", "Edit", "Refresh now", "Update automatically"],
-    True: ["Dataflow", "Layout", "Split", "Ask"],
+    True: ["Dataflow", "Layout", "Show the dataflow beside", "Ask"],
 }
 _TEXT = {
     False: ["Full screen", "More actions"],
@@ -170,7 +170,6 @@ def test_top_bar_buttons_keep_their_height_without_labels(page, width, edit):
             {
                 "Dataflow": "Dataflow",
                 "Layout": "Layout",
-                "Split": "Split",
                 "Ask": ASK,
             },
         ),

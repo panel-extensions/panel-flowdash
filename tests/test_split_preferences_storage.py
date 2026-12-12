@@ -51,7 +51,7 @@ class TestStoredSplit:
     def test_reopens_the_split(self):
         editor = _editor()
         _load(editor)
-        assert editor.mode == "split"
+        assert (editor.mode, editor.split) == ("dashboard", True)
         assert editor._split_view.split.sizes == (70.0, 30.0)
 
     def test_an_explicit_mode_wins(self):
@@ -72,7 +72,7 @@ class TestStoredSplit:
         _load(editor)
         assert editor.mode == "wiring"
         editor.editable = True
-        assert editor.mode == "split"
+        assert (editor.mode, editor.split) == ("dashboard", True)
 
     def test_applies_once_per_session(self):
         editor = _editor()

@@ -88,8 +88,10 @@ def _open(page):
     editor.connect(rows, "data", chart, "data")
     page.set_viewport_size({"width": 1440, "height": 900})
     serve_component(page, editor)
-    page.get_by_role("button", name="Split").click()
-    wait_until(lambda: editor.mode == "split", page, timeout=8000)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page, timeout=8000)
+    page.get_by_role("button", name="Show the dataflow beside").click()
+    wait_until(lambda: editor._is_split, page, timeout=8000)
     node = page.locator(f".react-flow__node[data-id='{chart}']")
     # The canvas moves into the split's pane and fits its view, so a click
     # made while it settles can miss the node.

@@ -417,8 +417,13 @@ class CommandPaletteController:
         editor = self._editor
         return (
             editor.editable
-            and editor.mode != "dashboard"
-            and getattr(editor, "surface", "workspace") == "workspace"
+            and (
+                editor._is_split
+                or (
+                    editor.mode != "dashboard"
+                    and getattr(editor, "surface", "workspace") == "workspace"
+                )
+            )
             and getattr(editor, "_status_bar", None) is not None
         )
 
@@ -612,16 +617,16 @@ class CommandPaletteController:
                         }
                     )
                     actions.extend(self._history_items())
-                splitting = editor.mode == "split"
+                splitting = editor._is_split
                 actions.append(
                     {
                         "id": "action:split",
                         "label": "Close split view" if splitting else "Split view",
-                        "description": "Back to one tab"
+                        "description": "Hide the dataflow beside"
                         if splitting
-                        else "Dataflow and Layout side by side",
+                        else "Show the dataflow beside the current view",
                         "icon": "vertical_split",
-                        "keywords": "split side by side canvas grid layout dataflow",
+                        "keywords": "split side by side beside canvas grid layout report explore dataflow",
                         "shortcut": ["S"],
                     }
                 )
