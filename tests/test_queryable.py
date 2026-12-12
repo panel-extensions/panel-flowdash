@@ -1014,3 +1014,30 @@ class TestFlowDashQueryableIntegration:
 
         # Dispose must not crash even with a failing Queryable wired into a pandas consumer.
         editor.dispose()
+
+    def test_is_queryable_fast_paths_and_combined_narwhals_predicates(self):
+        for scalar in (None, 0, 42, 3.14, True, "hello", b"bytes", {"a": 1}, [1, 2]):
+            assert not is_queryable(scalar)
+        assert is_queryable(FLEET_PD)
+        q = NarwhalsQueryable(FLEET_PD)
+        assert is_queryable(q)
+
+        filtered_q, unapplied = q.apply_filters(
+            [
+                Predicate("state", "in", ("TX", "CA")),
+                Predicate("year", "range", (2005, 2020)),
+                Predicate("year", "range", ("not-a-number", "still-bad")),
+            ]
+        )
+        assert len(unapplied) == 1
+        assert unapplied[0].column == "year"
+        assert filtered_q.to_frame()["mw"].to_list() == [3.0, 4.0]
+
+        clean_q, clean_unapplied = q.apply_filters(
+            [
+                Predicate("state", "in", ("TX", "CA")),
+                Predicate("year", "range", (2005, 2020)),
+            ]
+        )
+        assert clean_unapplied == []
+        assert clean_q.to_frame()["mw"].to_list() == [3.0, 4.0]

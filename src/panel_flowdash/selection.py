@@ -104,7 +104,7 @@ class Selection:
 
         from panel_flowdash.queryable import (
             NarwhalsQueryable,
-            Queryable,
+            _implements_queryable,
             as_queryable,
             is_queryable,
             queryable_dataset,
@@ -147,7 +147,7 @@ class Selection:
                 raise ValueError(
                     f"The selection on {first.column!r} could not be applied: {first.reason}"
                 )
-            if isinstance(frame, Queryable):
+            if _implements_queryable(frame):
                 return filtered_q
             if isinstance(frame, (nw.DataFrame, nw.LazyFrame)) and isinstance(
                 filtered_q, NarwhalsQueryable
