@@ -1121,15 +1121,16 @@ class PlacementRefused(PermissionError, ValueError):
 
 def _drop_repeated_ids(model: AssetModel) -> int:
     """Keep only the first item of *model* with each instance id, returning how many were dropped."""
+    nodes = model.nodes()
     seen: set[str] = set()
     unique = []
-    for item in model.items:
+    for item in nodes:
         if item.instance_id not in seen:
             seen.add(item.instance_id)
             unique.append(item)
-    dropped = len(model.items) - len(unique)
+    dropped = len(nodes) - len(unique)
     if dropped:
-        model.items = unique
+        model.replace_nodes(unique)
     return dropped
 
 
@@ -1369,12 +1370,13 @@ def _same_signature(before: tuple | None, after: tuple) -> bool:
         return False
 
 
-_GRAPH_FIELDS = ("items", "edges", "turns", "groups", "tile_layout", "responsive_layouts")
+_GRAPH_FIELDS = ("turns", "groups", "tile_layout", "responsive_layouts")
 
 
 def _without_graph(model: AssetModel) -> AssetModel:
     """Return a copy of *model* with no nodes, edges, turns, groups or tiles."""
     shown = copy.copy(model)
+    shown.replace_nodes([], [])
     for name in _GRAPH_FIELDS:
         setattr(shown, name, type(getattr(model, name))())
     return shown
@@ -1382,6 +1384,7 @@ def _without_graph(model: AssetModel) -> AssetModel:
 
 def _copy_graph(source: AssetModel, target: AssetModel):
     """Give *target* the nodes, edges, turns, groups and tiles of *source*."""
+    target.replace_nodes(copy.deepcopy(source.nodes()), copy.deepcopy(source.all_edges()))
     for name in _GRAPH_FIELDS:
         setattr(target, name, copy.deepcopy(getattr(source, name)))
 
@@ -5259,7 +5262,7 @@ class FlowDash(Viewer):
         self.drop_loading_view()
         # Those already imported, so their kinds and sizes are known.
         self._register_specs(
-            sorted({item.component_id for item in model.items} & set(self._component_entries))
+            sorted({item.component_id for item in model.nodes()} & set(self._component_entries))
         )
         if model.kind == REPORT_KIND:
             self._show_loading_report(model)
@@ -5315,7 +5318,7 @@ class FlowDash(Viewer):
         """
         aliases = self._component_aliases()
         items = {}
-        for item in model.items:
+        for item in model.nodes():
             component_id = self._resolve_component_id(item.component_id, aliases)
             placeholder = self._item_placeholder(item, component_id)
             entry = {"instance_id": item.instance_id, "component_id": component_id}
@@ -9939,7 +9942,7 @@ class FlowDash(Viewer):
             for node in self._flow.nodes
             if isinstance(card := node.get("view"), NodeCard)
         }
-        model.items = [
+        items = [
             AssetItem(
                 instance_id=item["instance_id"],
                 component_id=item["component_id"],
@@ -9964,7 +9967,7 @@ class FlowDash(Viewer):
             for item in self._tile_items
         ]
         model.turns = self._turn_log.snapshot()
-        placed = {item.instance_id for item in model.items}
+        placed = {item.instance_id for item in items}
         model.groups = [
             dataclasses.replace(group, nodes=[n for n in group.nodes if n in placed])
             for group in self._groups.values()
@@ -9982,7 +9985,7 @@ class FlowDash(Viewer):
             {turn.id for turn in model.turns},
         )
         model.filters = map_filters(self._global_filters.filters, {iid: iid for iid in placed})
-        model.edges = [
+        edges = [
             AssetEdge(
                 source=edge["source"],
                 source_port=edge["source_port"],
@@ -9992,6 +9995,7 @@ class FlowDash(Viewer):
             )
             for edge in self._dataflow_graph.edges
         ] + [copy.deepcopy(unresolved.edge) for unresolved in self._unresolved_edges]
+        model.replace_nodes(items, edges)
         if model.kind == REPORT_KIND:
             # A report has no tile grid, so it keeps no layout for one.
             return model
@@ -10041,7 +10045,7 @@ class FlowDash(Viewer):
     @staticmethod
     def _model_component_ids(model: AssetModel) -> set[str]:
         """Return the ids of the components a dashboard model places."""
-        return {item.component_id for item in model.items}
+        return {item.component_id for item in model.nodes()}
 
     def _hydrate_model(self, model: AssetModel, keep_open_turns: bool = False):
         """Populate the canvas from *model*, assuming its components are loaded.
@@ -10239,16 +10243,15 @@ class FlowDash(Viewer):
         self._turn_log.reset(model.turns, keep_open=keep_open_turns)
         self._parameters = copy.deepcopy(model.parameters)
         known = {turn.id for turn in model.turns}
-        self._origins = {
-            item.instance_id: item.origin for item in model.items if item.origin in known
-        }
+        nodes = model.nodes()
+        self._origins = {item.instance_id: item.origin for item in nodes if item.origin in known}
         # After the previous components are disposed, so none of them reacts to the
         # new values, and before these are placed, so they see this dashboard's.
         self._apply_settings(model.settings)
         self.dashboard = model
         aliases = self._component_aliases()
         with self._muted_canvas(), self._batched_canvas(), self._dataflow_graph.batch():
-            for item in model.items:
+            for item in nodes:
                 component_id = self._resolve_component_id(item.component_id, aliases)
                 placeholder = self._item_placeholder(item, component_id)
                 if placeholder is None:
@@ -10278,7 +10281,7 @@ class FlowDash(Viewer):
                         )
                 self._place_placeholder(item, placeholder)
             placeholders = self._placeholders()
-            for edge in model.edges:
+            for edge in model.all_edges():
                 if edge.source in placeholders or edge.target in placeholders:
                     result = "One of its components could not be restored."
                 else:
@@ -10486,7 +10489,7 @@ class FlowDash(Viewer):
         aliases = self._component_aliases()
         titles = []
         for cid in dict.fromkeys(
-            self._resolve_component_id(item.component_id, aliases) for item in model.items
+            self._resolve_component_id(item.component_id, aliases) for item in model.nodes()
         ):
             entry = self._component_entries.get(cid)
             if entry is not None and self._placement_refusal(cid) == TURNED_OFF:
@@ -10517,7 +10520,7 @@ class FlowDash(Viewer):
         """
         ids = []
         aliases = self._component_aliases()
-        for item in model.items:
+        for item in model.nodes():
             entry = self._component_entries.get(
                 self._resolve_component_id(item.component_id, aliases)
             )
@@ -10605,12 +10608,12 @@ class FlowDash(Viewer):
                 model.permission = stored.permission
                 if model.kind == CHAT_KIND and not self._loads_chat_graph:
                     # A chat's answers are stored by its exploration; this editor never loaded them.
-                    if model.items:
+                    if nodes := model.nodes():
                         logger.debug(
                             "Saving chat %s keeps its stored answers; the %d nodes put on its "
                             "canvas are not stored",
                             model.asset_id,
-                            len(model.items),
+                            len(nodes),
                         )
                     _copy_graph(stored, model)
                 renamed = model.title != self._stored_title and self.may_rename()
@@ -10644,16 +10647,15 @@ class FlowDash(Viewer):
         model = self.to_model(title=title)
         model.permission = Permission()
         source_id = self.dashboard.asset_id if self.dashboard is not None else None
-        if source_id is not None and model.items:
+        if source_id is not None and (nodes := model.nodes()):
             from panel_flowdash.graph_ops import copy_nodes
 
             copied = copy_nodes(
                 model,
-                [item.instance_id for item in model.items],
+                [item.instance_id for item in nodes],
                 source_asset_id=source_id,
             )
-            model.items = copied.items
-            model.edges = copied.edges
+            model.replace_nodes(copied.items, copied.edges)
         if self.store is not None:
             created = self.store.create_asset(self.user, title)
             model.asset_id, model.user_id = created.asset_id, created.user_id
@@ -10662,8 +10664,8 @@ class FlowDash(Viewer):
         else:
             model.asset_id, model.user_id = uuid.uuid4().hex[:12], self.user
             model.revision = None
-        if source_id is not None and model.items:
-            for item in model.items:
+        if source_id is not None and (saved_nodes := model.nodes()):
+            for item in saved_nodes:
                 self._set_item_identity(
                     item.instance_id, uid=item.uid, copied_from=item.copied_from
                 )
@@ -10774,8 +10776,8 @@ class FlowDash(Viewer):
             return False
         placeholders = self._placeholders()
         aliases = self._component_aliases()
-        before = {item.instance_id: item for item in current.items}
-        after = {item.instance_id: item for item in model.items}
+        before = {item.instance_id: item for item in current.nodes()}
+        after = {item.instance_id: item for item in model.nodes()}
 
         def resolved(item):
             return self._resolve_component_id(item.component_id, aliases)
@@ -10804,7 +10806,7 @@ class FlowDash(Viewer):
         self._parameters = copy.deepcopy(model.parameters)
         known = {turn.id for turn in model.turns}
         self._origins = {
-            item.instance_id: item.origin for item in model.items if item.origin in known
+            item.instance_id: item.origin for item in model.nodes() if item.origin in known
         }
         # Nodes move back to the top level, at the positions the model gives,
         # and the model's groups are drawn around them at the end.
@@ -10813,8 +10815,8 @@ class FlowDash(Viewer):
             self._apply_settings(model.settings)
         self.dashboard = model
         edge_key = lambda e: (e.source, e.source_port, e.target, e.target_port)
-        old_edges = {edge_key(e): e for e in current.edges}
-        new_edges = {edge_key(e): e for e in model.edges}
+        old_edges = {edge_key(e): e for e in current.all_edges()}
+        new_edges = {edge_key(e): e for e in model.all_edges()}
         with self._muted_canvas(), self._batched_canvas(), self._dataflow_graph.batch():
             for key, edge in old_edges.items():
                 if key not in new_edges and edge.source in before and edge.target in before:
@@ -10926,7 +10928,7 @@ class FlowDash(Viewer):
 
     def _match_order(self, model: AssetModel):
         """Put the canvas's nodes and edges in *model*'s order, which its YAML, and so its revision, follows."""
-        rank = {item.instance_id: i for i, item in enumerate(model.items)}
+        rank = {item.instance_id: i for i, item in enumerate(model.nodes())}
         order = sorted(
             range(len(self._tile_items)),
             key=lambda i: rank.get(self._tile_items[i]["instance_id"], len(rank) + i),
@@ -10938,7 +10940,7 @@ class FlowDash(Viewer):
                 self._tile_objects = [objects[i] for i in order]
         edge_rank = {
             (e.source, e.source_port, e.target, e.target_port): i
-            for i, e in enumerate(model.edges)
+            for i, e in enumerate(model.all_edges())
         }
         edges = self._dataflow_graph._edges
         keys = sorted(edges, key=lambda key: edge_rank.get(key, len(edge_rank)))
@@ -11133,25 +11135,25 @@ class FlowDash(Viewer):
         )
         model.permission, model.revision = current.permission, current.revision
         reference = self._restricted_reference(current)
-        known = {item.instance_id for item in reference.items}
+        known = {item.instance_id for item in reference.nodes()}
         refused = [
             iid
             for iid in self._restricted_ids(model, unknown=not self.import_unknown_components)
             if iid not in known
         ]
         if refused:
-            names = node_names([item.to_dict() for item in model.items])
+            names = node_names([item.to_dict() for item in model.nodes()])
             listed = ", ".join(repr(names.get(iid, iid)) for iid in refused)
             raise PermissionError(
                 f"That would bring back {listed}, which you may not use here, so nothing was changed."
             )
-        origins = {item.instance_id: item.origin for item in model.items}
+        origins = {item.instance_id: item.origin for item in model.nodes()}
         notifications, self.notifications = self.notifications, self.notifications and notify
         try:
             self._guard_restricted(model, reference)
         finally:
             self.notifications = notifications
-        for item in model.items:
+        for item in model.nodes():
             item.origin = origins.get(item.instance_id)
         return model
 
@@ -11161,18 +11163,22 @@ class FlowDash(Viewer):
         The user cannot place such a node, so these are the only ones a
         version may bring back, as they were then.
         """
-        on_canvas = {item.instance_id for item in current.items}
+        current_nodes = current.nodes()
+        on_canvas = {item.instance_id for item in current_nodes}
         extra = [
             copy.deepcopy(item)
             for iid, item in self._restricted_seen.items()
             if iid not in on_canvas
         ]
-        edges = list(current.edges) + [
+        current_edges = current.all_edges()
+        edges = current_edges + [
             copy.deepcopy(edge)
             for edge in self._restricted_seen_edges
-            if edge not in current.edges
+            if edge not in current_edges
         ]
-        return dataclasses.replace(current, items=[*current.items, *extra], edges=edges)
+        ref = dataclasses.replace(current)
+        ref.replace_nodes([*current_nodes, *extra], edges)
+        return ref
 
     def _note_restricted(self):
         """Remember the restricted nodes on the canvas as opened, for undo to bring back."""
@@ -11180,12 +11186,12 @@ class FlowDash(Viewer):
         model = self.to_model() if private else None
         self._restricted_seen = {
             item.instance_id: copy.deepcopy(item)
-            for item in (model.items if model else [])
+            for item in (model.nodes() if model else ())
             if item.instance_id in private
         }
         self._restricted_seen_edges = [
             copy.deepcopy(edge)
-            for edge in (model.edges if model else [])
+            for edge in (model.all_edges() if model else ())
             if {edge.source, edge.target} & private
         ]
 
@@ -11247,7 +11253,7 @@ class FlowDash(Viewer):
         model.parameters = self._kept_parameters(model.parameters)
         model.turns = self._turn_log.snapshot()
         present = {item["instance_id"] for item in self._tile_items}
-        for item in model.items:
+        for item in model.nodes():
             item.origin = self._origins.get(item.instance_id)
         model.report = self._kept_block_origins(model.report)
         self.ensure_components_loaded(self._model_component_ids(model))
@@ -11262,7 +11268,9 @@ class FlowDash(Viewer):
         self._record_edit(
             *labels,
             op="replace",
-            created=[item.instance_id for item in model.items if item.instance_id not in present],
+            created=[
+                item.instance_id for item in model.nodes() if item.instance_id not in present
+            ],
         )
         return model
 
@@ -11301,7 +11309,8 @@ class FlowDash(Viewer):
         """
         positions = self._absolute_positions()
         floating = set(unplaced)
-        for item in model.items:
+        nodes = model.nodes()
+        for item in nodes:
             position = positions.get(item.instance_id)
             if position is None:
                 continue
@@ -11321,7 +11330,7 @@ class FlowDash(Viewer):
         # A tile the file gives no layout keeps the one it has, unless the editor chose it.
         kept = {item["instance_id"] for item in self._tile_items} - self._auto_tiles
         kept -= self._deferred_tiles or set()
-        unarranged = {item.instance_id for item in model.items} - laid_out - kept
+        unarranged = {item.instance_id for item in nodes} - laid_out - kept
         return floating, set(self._auto_tiles), entries, unarranged
 
     def _apply_automatic_layout(
@@ -11372,7 +11381,7 @@ class FlowDash(Viewer):
             op="import",
             created=[
                 item.instance_id
-                for item in model.items
+                for item in model.nodes()
                 if item.instance_id not in present and item.instance_id not in self._origins
             ],
         )
@@ -11421,7 +11430,7 @@ class FlowDash(Viewer):
             raise ValueError(f"Malformed dashboard export: {exc!r}") from exc
         if not preserve_uids:
             canvas_uids = {item["instance_id"]: item.get("uid") for item in self._tile_items}
-            for item in model.items:
+            for item in model.nodes():
                 if canvas_uids.get(item.instance_id) != item.uid:
                     item.uid = new_node_uid()
                     item.copied_from = None
@@ -11440,7 +11449,7 @@ class FlowDash(Viewer):
         """
         aliases = self._component_aliases()
         restricted = set()
-        for item in model.items:
+        for item in model.nodes():
             component_id = self._resolve_component_id(item.component_id, aliases)
             offered = component_id in self._component_entries
             if (
@@ -11461,10 +11470,10 @@ class FlowDash(Viewer):
         aliases = self._component_aliases()
         before = {
             item.instance_id: self._resolve_component_id(item.component_id, aliases)
-            for item in (reference.items if reference is not None else ())
+            for item in (reference.nodes() if reference is not None else ())
         }
         refused = []
-        for item in model.items:
+        for item in model.nodes():
             cid = self._resolve_component_id(item.component_id, aliases)
             if cid not in self._component_entries or before.get(item.instance_id) == cid:
                 continue
@@ -11504,12 +11513,12 @@ class FlowDash(Viewer):
         restricted = self._restricted_ids(model, unknown=unknown)
         if not restricted:
             return
-        stored = {item.instance_id: item for item in reference.items} if reference else {}
+        stored = {item.instance_id: item for item in reference.nodes()} if reference else {}
         stored_restricted = (
             self._restricted_ids(reference, unknown=unknown) if reference else set()
         )
         items, kept = [], set()
-        for item in model.items:
+        for item in model.nodes():
             iid = item.instance_id
             original = stored.get(iid)
             if iid not in restricted:
@@ -11520,14 +11529,14 @@ class FlowDash(Viewer):
                 items.append(dataclasses.replace(copy.deepcopy(original), x=item.x, y=item.y))
                 kept.add(iid)
         present = {item.instance_id for item in items}
-        edges = [e for e in model.edges if not {e.source, e.target} & restricted]
+        edges = [e for e in model.all_edges() if not {e.source, e.target} & restricted]
         if reference is not None:
             edges += [
                 copy.deepcopy(edge)
-                for edge in reference.edges
+                for edge in reference.all_edges()
                 if {edge.source, edge.target} & kept and {edge.source, edge.target} <= present
             ]
-        model.items, model.edges = items, edges
+        model.replace_nodes(items, edges)
         dropped = len(restricted) - len(kept)
         if dropped:
             self._notify(
@@ -11615,7 +11624,7 @@ class FlowDash(Viewer):
             return
         self._pending_import = model
         self._import_message.object = (
-            f"Replace the canvas with the {len(model.items)} components in "
+            f"Replace the canvas with the {len(model.nodes())} components in "
             f"**{escape_markdown(file['name'])}**? Unsaved work will be lost."
         )
         self._import_dialog.open = True
@@ -11640,7 +11649,7 @@ class FlowDash(Viewer):
             return
         self._record_import(model, before, present)
         if not self._placeholders() and not self._unresolved_edges:
-            self._notify("success", f"Loaded {len(model.items)} components.", duration=3000)
+            self._notify("success", f"Loaded {len(model.nodes())} components.", duration=3000)
 
     def _add_dropped(self, payload):
         """Add a component dropped from the palette, wiring it to the port it landed on."""

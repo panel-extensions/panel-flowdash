@@ -3519,7 +3519,7 @@ class FlowDashApp(Viewer):
                 # loop. The editor palette needs no imports (it is built from the
                 # scanned metadata) and `add_component` imports on demand, so even
                 # edit mode does not pay for the whole catalog.
-                placed = {item.component_id for item in dashboard.items}
+                placed = {item.component_id for item in dashboard.nodes()}
                 await self._ensure_components_loaded(
                     placed | (self._preset_component_ids() if edit else set())
                 )
@@ -4814,10 +4814,10 @@ class FlowDashApp(Viewer):
         except Exception:
             logger.exception("Failed to load dashboard %s for the delete dialog", asset_id)
             model = None
-        if model is None or not (model.items or model.edges):
+        if model is None or not (model.nodes() or model.all_edges()):
             subject = "It is"
         else:
-            n_items, n_edges = len(model.items), len(model.edges)
+            n_items, n_edges = len(model.nodes()), len(model.all_edges())
             subject = (
                 f"Its {n_items} component{'s' * (n_items != 1)} and "
                 f"{n_edges} connection{'s' * (n_edges != 1)} are"
