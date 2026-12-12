@@ -1380,6 +1380,7 @@ class FlowDashApp(Viewer):
         from panel_agents.components import Snackbar
 
         self._snackbar = Snackbar(bottom=24)
+        self._editor.explore_feed.use_snackbar(self._snackbar)
         self._page_dialogs.append(self._snackbar)
         self._editor.param.watch(
             self._sync_leave_page_guard, ["dashboard", "dirty", "code_drafts"]
@@ -1666,6 +1667,7 @@ class FlowDashApp(Viewer):
         bar.on_create_dashboard = (
             self._open_create_dashboard_dialog if DASHBOARD_KIND in kinds else None
         )
+        bar.refresh_related()
         self._set_sections(self.sections)
         if getattr(self, "_menu_list", None) is not None:
             self._refresh_sidebar_dashboards()
@@ -3869,40 +3871,60 @@ class FlowDashApp(Viewer):
         current = self._current_dashboard
         if current is None or current.kind != DASHBOARD_KIND or not self._kind_on(REPORT_KIND):
             return None
-        source = self._copyable_dashboard(current.asset_id)
-        if source is None:
+        if self._copyable_dashboard(current.asset_id) is None:
             return None
-        default_title = unique_title(
-            self.store, self._user_id, f"{source.title} report", REPORT_KIND
-        )
-        return open_create_copy_dialog(
-            source,
-            REPORT_KIND,
-            default_title=default_title,
-            validate_title=lambda title: self._validate_copy_title(title, REPORT_KIND),
-            on_create=lambda title, empty: self._make_standalone_report(title=title, empty=empty),
-        )
+
+        def _open():
+            cur = self._current_dashboard
+            if cur is None or cur.kind != DASHBOARD_KIND or not self._kind_on(REPORT_KIND):
+                return None
+            source = self._copyable_dashboard(cur.asset_id)
+            if source is None:
+                return None
+            default_title = unique_title(
+                self.store, self._user_id, f"{source.title} report", REPORT_KIND
+            )
+            return open_create_copy_dialog(
+                source,
+                REPORT_KIND,
+                default_title=default_title,
+                validate_title=lambda title: self._validate_copy_title(title, REPORT_KIND),
+                on_create=lambda title, empty: self._make_standalone_report(
+                    title=title, empty=empty
+                ),
+            )
+
+        return self._confirm_unsaved(_open, discard_on_leave=True)
 
     def _open_create_dashboard_dialog(self):
         """Open the 'Create a dashboard' dialog for the open report."""
         current = self._current_dashboard
         if current is None or current.kind != REPORT_KIND or not self._kind_on(DASHBOARD_KIND):
             return None
-        source = self._copyable_dashboard(current.asset_id)
-        if source is None:
+        if self._copyable_dashboard(current.asset_id) is None:
             return None
-        default_title = unique_title(
-            self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
-        )
-        return open_create_copy_dialog(
-            source,
-            DASHBOARD_KIND,
-            default_title=default_title,
-            validate_title=lambda title: self._validate_copy_title(title, DASHBOARD_KIND),
-            on_create=lambda title, empty: self._create_dashboard_from_report(
-                title=title, empty=empty
-            ),
-        )
+
+        def _open():
+            cur = self._current_dashboard
+            if cur is None or cur.kind != REPORT_KIND or not self._kind_on(DASHBOARD_KIND):
+                return None
+            source = self._copyable_dashboard(cur.asset_id)
+            if source is None:
+                return None
+            default_title = unique_title(
+                self.store, self._user_id, f"{source.title} dashboard", DASHBOARD_KIND
+            )
+            return open_create_copy_dialog(
+                source,
+                DASHBOARD_KIND,
+                default_title=default_title,
+                validate_title=lambda title: self._validate_copy_title(title, DASHBOARD_KIND),
+                on_create=lambda title, empty: self._create_dashboard_from_report(
+                    title=title, empty=empty
+                ),
+            )
+
+        return self._confirm_unsaved(_open, discard_on_leave=True)
 
     def _undo_created_copy(
         self,
@@ -3915,20 +3937,85 @@ class FlowDashApp(Viewer):
     ) -> None:
         """Delete a newly copied asset and return to its source asset."""
         try:
-            self.store.delete_asset(created_owner, created_id)
             if restored_report is not None:
                 source = self.store._load_any(source_id)
-                if source is not None:
-                    source.report = copy.deepcopy(restored_report)
-                    self.store.save_asset(source)
+                if source is None:
+                    self._notify(
+                        "error",
+                        "Could not restore the report because the source dashboard no longer exists.",
+                    )
+                    return
+                if not self._can_edit_dashboard(source):
+                    self._notify(
+                        "error",
+                        "You no longer have edit access to the source dashboard, so undo was cancelled.",
+                    )
+                    return
+                source.report = copy.deepcopy(restored_report)
+                self.store.save_asset(source)
+            self.store.delete_asset(created_owner, created_id)
         except Exception as exc:
             self._notify_store_failure("undo", exc)
             return
         if self._current_dashboard is not None and self._current_dashboard.asset_id == created_id:
             self._editor.dirty = False
         self._refresh_sidebar_dashboards()
+        self._editor._dashboard_bar.refresh_related()
         self._navigate_to(f"{ASSET_ROUTE_PREFIX}{source_id}")
         self._snackbar.show(f'Undid creating "{created_title}".')
+
+    def _finish_created_copy(
+        self,
+        source: AssetModel,
+        title: str,
+        kind: str,
+        build_model: t.Callable[[AssetModel], AssetModel],
+        *,
+        pending_edit_mode: str | None = None,
+        after_save: t.Callable[[AssetModel], None] | None = None,
+        restored_report: dict | None = None,
+    ) -> AssetModel | None:
+        """Create, persist, navigate to and offer Undo for a newly copied asset."""
+        try:
+            created = self.store.create_asset(self._user_id, title, kind=kind)
+            model = build_model(created)
+            model.revision = created.revision
+            try:
+                self.store.save_asset(model)
+            except Exception:
+                self.store.delete_asset(created.user_id, created.asset_id)
+                raise
+            if after_save is not None:
+                try:
+                    after_save(model)
+                except Exception:
+                    self.store.delete_asset(created.user_id, created.asset_id)
+                    raise
+        except Exception as exc:
+            self._notify_store_failure("create", exc)
+            return None
+        self._refresh_sidebar_dashboards()
+        self._editor._dashboard_bar.refresh_related()
+        if pending_edit_mode is not None:
+            self._pending_edit_mode = (model.asset_id, pending_edit_mode)
+        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
+        self._snackbar.show(
+            f'Created "{model.title}" from {source.title}',
+            actions=[
+                (
+                    "Undo",
+                    partial(
+                        self._undo_created_copy,
+                        model.asset_id,
+                        model.user_id,
+                        model.title,
+                        source.asset_id,
+                        restored_report=restored_report,
+                    ),
+                )
+            ],
+        )
+        return model
 
     def _make_standalone_report(
         self, *, title: str | None = None, empty: bool = False
@@ -3958,42 +4045,18 @@ class FlowDashApp(Viewer):
             if isinstance(title, str) and title.strip()
             else unique_title(self.store, self._user_id, f"{source.title} report", REPORT_KIND)
         )
-        try:
-            created = self.store.create_asset(self._user_id, chosen, kind=REPORT_KIND)
-            model = standalone_report(
+        return self._finish_created_copy(
+            source,
+            chosen,
+            REPORT_KIND,
+            lambda created: standalone_report(
                 source,
                 blocks,
                 asset_id=created.asset_id,
                 user_id=created.user_id,
                 title=created.title,
-            )
-            model.revision = created.revision
-            try:
-                self.store.save_asset(model)
-            except Exception:
-                self.store.delete_asset(created.user_id, created.asset_id)
-                raise
-        except Exception as exc:
-            self._notify_store_failure("create", exc)
-            return None
-        self._refresh_sidebar_dashboards()
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
-        self._snackbar.show(
-            f'Created "{model.title}" from {source.title}',
-            actions=[
-                (
-                    "Undo",
-                    partial(
-                        self._undo_created_copy,
-                        model.asset_id,
-                        model.user_id,
-                        model.title,
-                        source.asset_id,
-                    ),
-                )
-            ],
+            ),
         )
-        return model
 
     def _create_dashboard_from_report(
         self, *, title: str | None = None, empty: bool = False
@@ -4018,9 +4081,11 @@ class FlowDashApp(Viewer):
             item["instance_id"]: self._editor._tile_box(item) for item in self._editor._tile_items
         }
         ref_width = int(self._editor._tile_bands()[0])
-        try:
-            created = self.store.create_asset(self._user_id, chosen, kind=DASHBOARD_KIND)
-            model = dashboard_from_report(
+        return self._finish_created_copy(
+            source,
+            chosen,
+            DASHBOARD_KIND,
+            lambda created: dashboard_from_report(
                 source,
                 asset_id=created.asset_id,
                 user_id=created.user_id,
@@ -4028,35 +4093,9 @@ class FlowDashApp(Viewer):
                 tile_boxes=tile_boxes,
                 empty=empty,
                 reference_width=ref_width,
-            )
-            model.revision = created.revision
-            try:
-                self.store.save_asset(model)
-            except Exception:
-                self.store.delete_asset(created.user_id, created.asset_id)
-                raise
-        except Exception as exc:
-            self._notify_store_failure("create", exc)
-            return None
-        self._refresh_sidebar_dashboards()
-        self._pending_edit_mode = (model.asset_id, "dashboard")
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
-        self._snackbar.show(
-            f'Created "{model.title}" from {source.title}',
-            actions=[
-                (
-                    "Undo",
-                    partial(
-                        self._undo_created_copy,
-                        model.asset_id,
-                        model.user_id,
-                        model.title,
-                        source.asset_id,
-                    ),
-                )
-            ],
+            ),
+            pending_edit_mode="dashboard",
         )
-        return model
 
     def _open_embedded_report(self) -> AssetModel | None:
         """Open a legacy embedded report carried by the open dashboard.
@@ -4069,7 +4108,7 @@ class FlowDashApp(Viewer):
         if current is None or current.kind != DASHBOARD_KIND or current.report is None:
             return None
         if self._can_edit_dashboard(current) and self._kind_on(REPORT_KIND):
-            return self._promote_embedded_report()
+            return self._confirm_unsaved(self._promote_embedded_report, discard_on_leave=True)
         self._editor.surface = "report"
         return None
 
@@ -4093,62 +4132,60 @@ class FlowDashApp(Viewer):
         raw_title = (original_report.get("title") or "").strip()
         base_title = raw_title or f"{source.title} report"
         chosen = unique_title(self.store, self._user_id, base_title, REPORT_KIND)
-        try:
-            created = self.store.create_asset(self._user_id, chosen, kind=REPORT_KIND)
-            model = standalone_report(
-                source,
-                original_report.get("blocks") or [],
-                asset_id=created.asset_id,
-                user_id=created.user_id,
-                title=created.title,
-            )
-            model.revision = created.revision
-            try:
-                self.store.save_asset(model)
-            except Exception:
-                self.store.delete_asset(created.user_id, created.asset_id)
-                raise
+
+        def _clear_embedded(model: AssetModel) -> None:
+            prev_report = copy.deepcopy(self._editor.report)
+            prev_dirty = self._editor.dirty
+            report_cleared = False
             try:
                 self._editor.set_report(
                     None,
                     label=f'Moved report to "{model.title}"',
                     coalesce=False,
                 )
+                report_cleared = True
                 self._editor.save()
             except Exception:
-                self.store.delete_asset(created.user_id, created.asset_id)
+                if report_cleared:
+                    undone = False
+                    try:
+                        undone = self._editor.undo(whole_runs=False)
+                    except Exception:
+                        undone = False
+                    if not undone or self._editor.report != prev_report:
+                        self._editor._report = prev_report
+                    self._editor.dirty = prev_dirty
+                    self._editor._dashboard_bar.sync()
                 raise
-        except Exception as exc:
-            self._notify_store_failure("create", exc)
-            return None
-        self._refresh_sidebar_dashboards()
-        self._request_navigation(f"{ASSET_ROUTE_PREFIX}{model.asset_id}", search="?edit=true")
-        self._snackbar.show(
-            f'Created "{model.title}" from {source.title}',
-            actions=[
-                (
-                    "Undo",
-                    partial(
-                        self._undo_created_copy,
-                        model.asset_id,
-                        model.user_id,
-                        model.title,
-                        source.asset_id,
-                        restored_report=original_report,
-                    ),
-                )
-            ],
+
+        return self._finish_created_copy(
+            source,
+            chosen,
+            REPORT_KIND,
+            lambda created: standalone_report(
+                source,
+                original_report.get("blocks") or [],
+                asset_id=created.asset_id,
+                user_id=created.user_id,
+                title=created.title,
+            ),
+            after_save=_clear_embedded,
+            restored_report=original_report,
         )
-        return model
 
     def _duplicate_current_asset(self) -> AssetModel | None:
         """Duplicate the open dashboard or report from its overflow menu."""
         current = self._current_dashboard
-        if current is None:
+        if current is None or not self._kind_on(current.kind):
             return None
         return self._duplicate_dashboard(current.asset_id)
 
-    def _related_assets(self, model: AssetModel) -> list:
+    def _related_assets(
+        self,
+        model: AssetModel,
+        *,
+        prefetched: t.Mapping[str, list[AssetModel]] | None = None,
+    ) -> list:
         """Return accessible dashboards and reports linked to *model* by source/copied_from."""
         from panel_flowdash.standalone_report import related_assets
 
@@ -4156,18 +4193,17 @@ class FlowDashApp(Viewer):
             return []
         candidates: list[AssetModel] = []
         default_allow = self._default_allow()
-        if self._kind_on(DASHBOARD_KIND):
-            candidates.extend(
-                self.store.list_accessible(
-                    self._identity, default_allow=default_allow, kind=DASHBOARD_KIND
+        for kind in (DASHBOARD_KIND, REPORT_KIND):
+            if not self._kind_on(kind):
+                continue
+            if prefetched is not None and kind in prefetched:
+                candidates.extend(prefetched[kind])
+            else:
+                candidates.extend(
+                    self.store.list_accessible(
+                        self._identity, default_allow=default_allow, kind=kind
+                    )
                 )
-            )
-        if self._kind_on(REPORT_KIND):
-            candidates.extend(
-                self.store.list_accessible(
-                    self._identity, default_allow=default_allow, kind=REPORT_KIND
-                )
-            )
         return related_assets(model, candidates, allowed_kinds=self._asset_kinds)
 
     def _find_sibling_report(self, dashboard_id: str) -> AssetModel | None:
@@ -4205,7 +4241,7 @@ class FlowDashApp(Viewer):
         )
         if source is None or source.kind != DASHBOARD_KIND:
             return None
-        return (source.asset_id, source.title, format_short_date(report.updated_at))
+        return (source.asset_id, source.title, format_short_date(report.created_at))
 
     def _open_related_asset(self, asset_id: str):
         if asset_id:
@@ -5763,11 +5799,13 @@ class FlowDashApp(Viewer):
         # The (path, search) the pending action navigates to, if it navigates.
         self._pending_navigation: tuple[str, str] | None = None
         self._pending_action: t.Callable[[], object] | None = None
+        self._pending_discard: bool = False
 
         def _take_pending():
             pending = self._pending_action
             self._pending_action = None
             self._pending_navigation = None
+            self._pending_discard = False
             return pending
 
         def _on_leave():
@@ -5777,8 +5815,11 @@ class FlowDashApp(Viewer):
                 if pending:
                     pending()
                 return
+            discard = self._pending_discard
             self._dirty = False
             self._editor.drop_code_drafts()
+            if discard:
+                self._editor._dashboard_bar.discard()
             pending = _take_pending()
             if pending:
                 pending()
@@ -5895,21 +5936,28 @@ class FlowDashApp(Viewer):
         self._menu_list.active = None
 
     def _confirm_unsaved(
-        self, action: t.Callable[[], object], navigation: tuple[str, str] | None = None
+        self,
+        action: t.Callable[[], object],
+        navigation: tuple[str, str] | None = None,
+        *,
+        discard_on_leave: bool = False,
     ):
         """Run *action*, after the unsaved-changes dialog if the dashboard has unsaved changes.
 
         Every navigation or mode change that would discard edits goes through
         here. "Leave without saving" and "Save and leave" run *action*;
         "Keep editing" drops it. *navigation* is the ``(path, search)`` that
-        *action* navigates to, if it navigates.
+        *action* navigates to, if it navigates. When *discard_on_leave* is True,
+        "Leave without saving" reloads the saved model into the editor before
+        running *action*.
         """
         if not self._has_unsaved_changes():
-            action()
-            return
+            return action()
         self._pending_action = action
         self._pending_navigation = navigation
+        self._pending_discard = discard_on_leave
         self._unsaved_view.show(self._unsaved_changes())
+        return None
 
     def _request_navigation(self, path: str, search: str = ""):
         self._confirm_unsaved(partial(self._navigate_to, path, search), (path, search))

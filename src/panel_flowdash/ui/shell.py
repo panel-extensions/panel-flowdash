@@ -1030,7 +1030,7 @@ class AppShell:
             reverse=True,
         )
         related = (
-            app._related_assets(current)
+            app._related_assets(current, prefetched={kind: assets})
             if loaded and current is not None and kind in (DASHBOARD_KIND, REPORT_KIND)
             else []
         )

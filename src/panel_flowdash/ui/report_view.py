@@ -660,6 +660,7 @@ class ReportView(Viewer):
             },
             css_classes=["fd-report-title-input"],
         )
+        self._syncing_title = False
         self._title_input.param.watch(self._on_title, "value")
         self._origin_prefix = pmui.Typography(
             "Made from the dashboard",
@@ -1098,7 +1099,11 @@ class ReportView(Viewer):
         self._title.visible = not authoring
         self._title_input.visible = authoring
         if authoring and self._title_input.value != resolved.title:
-            self._title_input.value = resolved.title
+            self._syncing_title = True
+            try:
+                self._title_input.value = resolved.title
+            finally:
+                self._syncing_title = False
         self._sync_origin()
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
@@ -1913,7 +1918,7 @@ class ReportView(Viewer):
             self.editor.customize_report()
 
     def _on_title(self, event):
-        if not self._title_input.visible or not self._editing():
+        if self._syncing_title or not self._title_input.visible or not self._editing():
             return
         report = self.editor.report
         if report is None:

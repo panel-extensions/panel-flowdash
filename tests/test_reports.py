@@ -1,5 +1,6 @@
 """Tests for standalone reports: assets of kind "report", their listings and "Make a standalone report"."""
 
+import datetime as dt
 import json
 import sqlite3
 import sys
@@ -8,6 +9,7 @@ from contextlib import closing
 import panel as pn
 import pytest
 
+from panel_flowdash import auto_layout
 from panel_flowdash.agent.yaml_format import (
     dashboard_from_dict,
     dashboard_to_dict,
@@ -16,6 +18,7 @@ from panel_flowdash.agent.yaml_format import (
 )
 from panel_flowdash.app import ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
+    CHAT_KIND,
     DASHBOARD_KIND,
     REPORT_KIND,
     AssetEdge,
@@ -798,3 +801,297 @@ class TestApp:
         assert app._dialog_confirm_button.label == "Delete report"
         app._open_rename_dialog(report.asset_id, report.title)
         assert app._dialog.title == "Rename report"
+
+    async def test_undo_promoted_report_preserves_copy_on_restore_failure_or_revoked_edit(
+        self, app
+    ):
+        fleet = _save_fleet(app)
+        original_report = dict(fleet.report)
+        app._load_dashboard_sync(fleet.asset_id)
+        promoted = app._open_embedded_report()
+        assert promoted is not None
+        assert app.store._load_any(fleet.asset_id).report is None
+
+        # Revoked edit access on the source dashboard fails closed without deleting the report.
+        orig_can_edit = app._can_edit_dashboard
+        app._can_edit_dashboard = lambda _a: False
+        try:
+            app._undo_created_copy(
+                promoted.asset_id,
+                promoted.user_id,
+                promoted.title,
+                fleet.asset_id,
+                restored_report=original_report,
+            )
+            assert app.store._load_any(promoted.asset_id) is not None
+            assert app.store._load_any(fleet.asset_id).report is None
+        finally:
+            app._can_edit_dashboard = orig_can_edit
+
+        # A store save failure while restoring the source dashboard also keeps the report intact.
+        orig_save = app.store.save_asset
+
+        def _failing_save(model):
+            if model.asset_id == fleet.asset_id:
+                raise RuntimeError("conflict on source")
+            return orig_save(model)
+
+        app.store.save_asset = _failing_save
+        try:
+            app._undo_created_copy(
+                promoted.asset_id,
+                promoted.user_id,
+                promoted.title,
+                fleet.asset_id,
+                restored_report=original_report,
+            )
+            assert app.store._load_any(promoted.asset_id) is not None
+            assert app.store._load_any(fleet.asset_id).report is None
+        finally:
+            app.store.save_asset = orig_save
+
+    async def test_promote_embedded_report_rolls_back_editor_when_save_fails(self, app):
+        fleet = _save_fleet(app)
+        expected_report = dict(fleet.report)
+        app._load_dashboard_sync(fleet.asset_id, edit=True)
+        assert app._editor.report == expected_report
+        assert not app._editor.dirty
+
+        orig_editor_save = app._editor.save
+
+        def _failing_editor_save(*args, **kwargs):
+            raise RuntimeError("conflict saving dashboard")
+
+        app._editor.save = _failing_editor_save
+        try:
+            assert app._promote_embedded_report() is None
+        finally:
+            app._editor.save = orig_editor_save
+
+        assert app.store.list_assets(app._user_id, REPORT_KIND) == []
+        assert app._editor.report == expected_report
+        assert not app._editor.dirty
+        assert app.store._load_any(fleet.asset_id).report == expected_report
+
+    async def test_unsaved_changes_confirm_before_create_dialog_and_promotion(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id, edit=True)
+        app._editor.settings.description = "Unsaved draft note"
+        app._editor.dirty = True
+
+        # Opening Create report while dirty pauses on the unsaved-changes dialog.
+        assert app._open_create_report_dialog() is None
+        assert app._unsaved_dialog.open
+        assert app.store.list_assets(app._user_id, REPORT_KIND) == []
+        # Clicking "Keep editing" drops the pending action and keeps the dirty edit.
+        app._unsaved_view.stay_button.clicks += 1
+        assert not app._unsaved_dialog.open
+        assert app._editor.dirty
+        assert app.store.list_assets(app._user_id, REPORT_KIND) == []
+
+        # Opening the embedded report while dirty also confirms first; "Leave without saving"
+        # discards the unrelated canvas edit before clearing report and saving.
+        assert app._open_embedded_report() is None
+        assert app._unsaved_dialog.open
+        app._unsaved_view.leave_button.clicks += 1
+        (promoted,) = app.store.list_assets(app._user_id, REPORT_KIND)
+        assert promoted.source == fleet.asset_id
+        saved_fleet = app.store._load_any(fleet.asset_id)
+        assert saved_fleet.report is None
+        assert saved_fleet.settings.get("description") != "Unsaved draft note"
+
+    async def test_dashboard_bar_sync_does_not_rescan_related_assets(self, app):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Q3 review")
+        bar = app._editor._dashboard_bar
+        related_calls = 0
+        source_calls = 0
+        orig_related = bar.related_assets
+        orig_source = bar.report_source
+
+        def _counting_related(model):
+            nonlocal related_calls
+            related_calls += 1
+            return orig_related(model)
+
+        def _counting_source(model):
+            nonlocal source_calls
+            source_calls += 1
+            return orig_source(model)
+
+        bar.related_assets = _counting_related
+        bar.report_source = _counting_source
+        related_calls = 0
+        source_calls = 0
+
+        app._load_dashboard_sync(report.asset_id)
+        assert related_calls == 1
+        assert source_calls == 0
+
+        # Repeated bar syncs reuse cached related siblings without scanning the store.
+        bar.sync()
+        bar.sync()
+        assert related_calls == 1
+        assert source_calls == 0
+
+        # Explicit refresh re-queries once.
+        bar.refresh_related()
+        assert related_calls == 2
+
+    async def test_report_origin_uses_created_at_not_updated_at(self, app, tmp_path):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Q3 review")
+        loaded = app.store._load_any(report.asset_id)
+        assert loaded.created_at is not None
+
+        # Simulate a later edit on a different day: origin keeps created_at, not updated_at.
+        created_day = dt.datetime(2026, 3, 5, 10, 0, tzinfo=dt.UTC)
+        later_day = dt.datetime(2026, 4, 20, 15, 0, tzinfo=dt.UTC)
+        loaded.created_at = created_day
+        loaded.updated_at = later_day
+        assert app._report_origin_info(loaded) == (fleet.asset_id, fleet.title, "Mar 5")
+
+        # SQLiteAssetStore populates created_at from the table and preserves it across saves.
+        sqlite_store = AssetStore(db_path=str(tmp_path / "created.db"))
+        row = sqlite_store.create_asset("alice", "SQLite report", kind=REPORT_KIND)
+        first = sqlite_store._load_any(row.asset_id)
+        assert first.created_at is not None
+        first.title = "SQLite report v2"
+        sqlite_store.save_asset(first)
+        second = sqlite_store._load_any(row.asset_id)
+        assert second.created_at == first.created_at
+
+        # JSONFolderAssetStore has no creation timestamp, so created_at is None and date is empty.
+        json_store = JSONFolderAssetStore(tmp_path / "json_store")
+        jrow = json_store.create_asset("alice", "JSON report", kind=REPORT_KIND)
+        jloaded = json_store._load_any(jrow.asset_id)
+        assert jloaded.created_at is None
+        jloaded.source = fleet.asset_id
+        assert app._report_origin_info(jloaded) == (fleet.asset_id, fleet.title, "")
+
+    async def test_menu_items_skip_copy_and_duplicate_for_chats_and_disabled_kinds(self, app):
+        chat = app.store.create_asset(app._user_id, "My chat", kind=CHAT_KIND)
+        app._load_dashboard_sync(chat.asset_id)
+        bar = app._editor._dashboard_bar
+        chat_actions = {i["action"] for i in bar._overflow_items() if i}
+        assert "create_report" not in chat_actions
+        assert "create_dashboard" not in chat_actions
+        assert "duplicate" not in chat_actions
+
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        assert "duplicate" in {i["action"] for i in bar._overflow_items() if i}
+        app._use_asset_kinds(frozenset({REPORT_KIND}))
+        assert "duplicate" not in {i["action"] for i in bar._overflow_items() if i}
+        assert app._duplicate_current_asset() is None
+
+    async def test_disabling_dashboard_kind_hides_create_dashboard_and_excludes_from_related(
+        self, app
+    ):
+        fleet = _save_fleet(app)
+        app._load_dashboard_sync(fleet.asset_id)
+        report = app._make_standalone_report(title="Q3 review")
+        app._load_dashboard_sync(report.asset_id)
+        bar = app._editor._dashboard_bar
+        assert bar.sibling_chip.visible
+        assert "create_dashboard" in {i["action"] for i in bar._overflow_items() if i}
+        assert "action:create_dashboard" in {i["id"] for i in app._command_palette.items()}
+
+        app._use_asset_kinds(frozenset({REPORT_KIND}))
+        assert "create_dashboard" not in {i["action"] for i in bar._overflow_items() if i}
+        assert "action:create_dashboard" not in {i["id"] for i in app._command_palette.items()}
+        assert app._create_dashboard_from_report(title="Blocked") is None
+        assert app._related_assets(report) == []
+        assert not bar.sibling_chip.visible
+
+    async def test_private_sibling_report_is_hidden_from_related_and_legacy_redirect(
+        self, app, monkeypatch
+    ):
+        monkeypatch.setattr(app, "_default_allow", lambda: False)
+        fleet = _save_fleet(app)
+        stored = app.store._load_any(fleet.asset_id)
+        stored.report = None
+        app.store.save_asset(stored)
+
+        # Another user's private report referencing fleet must not leak to the current user.
+        private_report = app.store.create_asset("bob", "Secret review", kind=REPORT_KIND)
+        private_report.source = fleet.asset_id
+        private_report.permission = Permission(allow_users=frozenset({"bob"}))
+        app.store.save_asset(private_report)
+
+        app._load_dashboard_sync(fleet.asset_id)
+        assert app._related_assets(stored) == []
+        bar = app._editor._dashboard_bar
+        assert not bar.sibling_chip.visible
+        app._shell.sync(f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}")
+        seg = app._shell._asset_segment()
+        assert [i for i in seg.items if i.get("group") == "Related"] == []
+
+        # Legacy ?output=report URL lands on the dashboard rather than redirecting to bob's report.
+        pn.state.location.param.update(
+            pathname=f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}", search="?output=report"
+        )
+        await app._show_route()
+        assert pn.state.location.pathname == f"{ASSET_ROUTE_PREFIX}{fleet.asset_id}"
+        assert pn.state.location.search == ""
+        assert app._editor.surface == "workspace"
+
+    def test_dashboard_from_report_with_tile_boxes_keeps_controls_hides_data_and_arranges(self):
+        source = AssetModel(
+            asset_id="rep1",
+            user_id="alice",
+            title="Metrics report",
+            kind=REPORT_KIND,
+            items=[
+                AssetItem(instance_id="raw", component_id="Data/source"),
+                AssetItem(instance_id="region", component_id=SELECTOR),
+                AssetItem(instance_id="rev_chart", component_id=CHART),
+                AssetItem(instance_id="unused_chart", component_id=CHART),
+            ],
+            edges=[
+                AssetEdge(
+                    source="raw", source_port="data", target="rev_chart", target_port="data"
+                ),
+                AssetEdge(
+                    source="region", source_port="value", target="rev_chart", target_port="region"
+                ),
+            ],
+            report={"blocks": [{"node": "rev_chart"}]},
+        )
+        tile_boxes = {
+            "raw": auto_layout.TileBox(id="raw", kind="data"),
+            "region": auto_layout.TileBox(
+                id="region", kind="control", default_size={"width": 260, "height": 90}
+            ),
+            "rev_chart": auto_layout.TileBox(
+                id="rev_chart", kind="chart", default_size={"width": 600, "height": 360}
+            ),
+            "unused_chart": auto_layout.TileBox(
+                id="unused_chart", kind="chart", default_size={"width": 600, "height": 360}
+            ),
+        }
+        dash = dashboard_from_report(
+            source,
+            asset_id="dash1",
+            user_id="alice",
+            title="Metrics dashboard",
+            tile_boxes=tile_boxes,
+            reference_width=1200,
+        )
+        by_id = {entry["instance_id"]: entry for entry in dash.tile_layout}
+        # Block node and control node are laid out visibly with positive arrange_tiles dimensions.
+        assert by_id["rev_chart"].get("visible", True) is True
+        assert by_id["region"].get("visible", True) is True
+        assert by_id["rev_chart"]["width"] > 0 and by_id["rev_chart"]["height"] > 0
+        assert by_id["region"]["width"] > 0 and by_id["region"]["height"] > 0
+        # Data node and unreferenced chart stay in the graph but start hidden on the tile grid.
+        assert by_id["raw"]["visible"] is False
+        assert by_id["unused_chart"]["visible"] is False
+        assert {item.instance_id for item in dash.items} == {
+            "raw",
+            "region",
+            "rev_chart",
+            "unused_chart",
+        }

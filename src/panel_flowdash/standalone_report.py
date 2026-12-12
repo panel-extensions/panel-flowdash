@@ -105,6 +105,56 @@ def report_node_order(model: AssetModel) -> list[str]:
     return ordered
 
 
+@dataclasses.dataclass(frozen=True)
+class _CopiedGraph:
+    """Whole-graph components copied from a source asset via :func:`copy_nodes`."""
+
+    items: list
+    edges: list
+    kept: set[str]
+    groups: list
+    turns: list
+    parameters: dict
+    filters: list
+
+
+def _copy_graph_parts(source: AssetModel, *, extra_turn_ids: Collection[str] = ()) -> _CopiedGraph:
+    """Copy every node, edge, group, turn, parameter and filter from *source*."""
+    copied = copy_nodes(source, [item.instance_id for item in source.items])
+    items = copied.items
+    edges = copied.edges
+    kept = set(copied.id_map)
+    groups = [
+        dataclasses.replace(group, nodes=[iid for iid in group.nodes if iid in kept])
+        for group in source.groups
+    ]
+    groups = [group for group in groups if group.nodes]
+    turn_ids = {item.origin for item in items if item.origin} | set(extra_turn_ids)
+    turns = [copy.deepcopy(turn) for turn in source.turns if turn.id in turn_ids]
+    parameters = {
+        name: copy.deepcopy(parameter)
+        for name, parameter in source.parameters.items()
+        if parameter.node in kept
+    }
+    filters = []
+    for entry in source.filters:
+        entry = copy.deepcopy(entry)
+        if "exclude" in entry:
+            entry["exclude"] = [iid for iid in entry["exclude"] if iid in kept]
+            if not entry["exclude"]:
+                del entry["exclude"]
+        filters.append(entry)
+    return _CopiedGraph(
+        items=items,
+        edges=edges,
+        kept=kept,
+        groups=groups,
+        turns=turns,
+        parameters=parameters,
+        filters=filters,
+    )
+
+
 def standalone_report(
     source: AssetModel,
     blocks: Iterable[Mapping[str, t.Any]],
@@ -122,48 +172,26 @@ def standalone_report(
     shared, and sets ``source`` to ``source.asset_id``.
     """
     blocks = [dict(block) for block in blocks]
-    copied = copy_nodes(source, [item.instance_id for item in source.items])
-    kept = set(copied.id_map)
-    items = copied.items
-    edges = copied.edges
-    groups = [
-        dataclasses.replace(group, nodes=[iid for iid in group.nodes if iid in kept])
-        for group in source.groups
-    ]
-    groups = [group for group in groups if group.nodes]
-    turn_ids = {item.origin for item in items if item.origin} | report_turns({"blocks": blocks})
-    turns = [copy.deepcopy(turn) for turn in source.turns if turn.id in turn_ids]
+    parts = _copy_graph_parts(source, extra_turn_ids=report_turns({"blocks": blocks}))
     document = map_report(
         {"blocks": blocks},
-        {iid: iid for iid in kept},
-        {group.id for group in groups},
-        {turn.id for turn in turns},
+        {iid: iid for iid in parts.kept},
+        {group.id for group in parts.groups},
+        {turn.id for turn in parts.turns},
     )
-    filters = []
-    for entry in source.filters:
-        entry = copy.deepcopy(entry)
-        if "exclude" in entry:
-            entry["exclude"] = [iid for iid in entry["exclude"] if iid in kept]
-            if not entry["exclude"]:
-                del entry["exclude"]
-        filters.append(entry)
     return AssetModel(
         asset_id=asset_id,
         user_id=user_id,
         title=title,
-        items=items,
-        edges=edges,
+        items=parts.items,
+        edges=parts.edges,
         permission=Permission(),
         settings=copy.deepcopy(source.settings),
-        turns=turns,
-        parameters={
-            name: copy.deepcopy(parameter)
-            for name, parameter in source.parameters.items()
-            if parameter.node in kept
-        },
-        groups=groups,
+        turns=parts.turns,
+        parameters=parts.parameters,
+        groups=parts.groups,
         report=document,
-        filters=filters,
+        filters=parts.filters,
         kind=REPORT_KIND,
         source=source.asset_id,
     )
@@ -188,25 +216,8 @@ def dashboard_from_report(
     True, every copied node starts hidden so the dashboard opens with an empty
     tile grid over the copied dataflow.
     """
-    copied = copy_nodes(source, [item.instance_id for item in source.items])
-    items = copied.items
-    edges = copied.edges
-    kept = set(copied.id_map)
-    groups = [
-        dataclasses.replace(group, nodes=[iid for iid in group.nodes if iid in kept])
-        for group in source.groups
-    ]
-    groups = [group for group in groups if group.nodes]
-    turn_ids = {item.origin for item in items if item.origin}
-    turns = [copy.deepcopy(turn) for turn in source.turns if turn.id in turn_ids]
-    filters = []
-    for entry in source.filters:
-        entry = copy.deepcopy(entry)
-        if "exclude" in entry:
-            entry["exclude"] = [iid for iid in entry["exclude"] if iid in kept]
-            if not entry["exclude"]:
-                del entry["exclude"]
-        filters.append(entry)
+    parts = _copy_graph_parts(source)
+    items = parts.items
 
     if empty:
         tile_layout = [
@@ -254,20 +265,16 @@ def dashboard_from_report(
         user_id=user_id,
         title=title,
         items=items,
-        edges=edges,
+        edges=parts.edges,
         tile_layout=tile_layout,
         reference_width=reference_width,
         permission=Permission(),
         settings=copy.deepcopy(source.settings),
-        turns=turns,
-        parameters={
-            name: copy.deepcopy(parameter)
-            for name, parameter in source.parameters.items()
-            if parameter.node in kept
-        },
-        groups=groups,
+        turns=parts.turns,
+        parameters=parts.parameters,
+        groups=parts.groups,
         report=None,
-        filters=filters,
+        filters=parts.filters,
         kind=DASHBOARD_KIND,
         source=source.asset_id,
     )

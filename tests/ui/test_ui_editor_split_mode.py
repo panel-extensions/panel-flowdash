@@ -6,8 +6,8 @@ import re
 import pytest
 from panel.tests.util import wait_until
 
+from panel_flowdash.asset_store import REPORT_KIND, AssetModel
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.models import REPORT_KIND, AssetModel
 from panel_flowdash.ui.split_view import STORAGE_KEY
 from tests.test_ui_layout_tab import CHART, MAP, ChartView, MapView
 from tests.ui.test_ui_command_palette import _serve_app, _store_with
@@ -234,7 +234,9 @@ def test_clicking_a_tile_pans_to_its_off_screen_node(page):
 
 def test_split_on_report_shows_canvas_resizes_and_collapses(page):
     editor, (map_id, chart_id) = _editor()
-    editor.dashboard = AssetModel(asset_id="split-report", title="Summary", kind=REPORT_KIND)
+    editor.dashboard = AssetModel(
+        asset_id="split-report", user_id="test", title="Summary", kind=REPORT_KIND
+    )
     editor.set_report(
         {"title": "Summary", "blocks": [{"node": map_id}, {"node": chart_id}]},
         label="Author report",
@@ -311,7 +313,7 @@ def test_split_on_report_links_selection_and_scrolls(page):
     page.set_viewport_size({"width": 1440, "height": 700})
     editor, (map_id, chart_id) = _editor()
     editor.dashboard = AssetModel(
-        asset_id="split-report-long", title="Long report", kind=REPORT_KIND
+        asset_id="split-report-long", user_id="test", title="Long report", kind=REPORT_KIND
     )
     filler = "\n\n".join(f"Paragraph {i}: summary commentary." for i in range(25))
     editor.set_report(

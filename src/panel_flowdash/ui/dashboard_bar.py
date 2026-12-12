@@ -14,6 +14,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
@@ -869,6 +870,8 @@ class DashboardBar(Viewer):
         editor.param.watch(self._on_saved, "saved")
         # The overflow menu offers Comments while the host does.
         editor.param.watch(lambda _event: self.sync(), "on_comments")
+        editor.param.watch(lambda _event: self._sync_overflow(), "asset_kinds")
+        self.param.watch(lambda _event: self.refresh_related(), "related_assets")
         editor.settings.param.watch(self._sync_view_meta, ["description", "refresh_period"])
         self.health.param.watch(self._sync_view_meta, ["tiles"])
 
@@ -1112,12 +1115,13 @@ class DashboardBar(Viewer):
         top: list[dict] = []
         if dashboard is not None:
             can_copy = self._can_copy(dashboard)
+            kind_enabled = dashboard.kind in editor.asset_kinds
             if editor.is_report:
                 if self.on_create_dashboard is not None and can_copy:
                     top.append(_CREATE_DASHBOARD)
-                if self.on_duplicate is not None and can_copy:
+                if self.on_duplicate is not None and can_copy and kind_enabled:
                     top.append(_DUPLICATE_REPORT)
-            else:
+            elif dashboard.kind == DASHBOARD_KIND:
                 if self.on_create_report is not None and can_copy:
                     top.append(_CREATE_REPORT)
                 if dashboard.report is not None:
@@ -1125,7 +1129,7 @@ class DashboardBar(Viewer):
                         top.append(_BACK_TO_DASHBOARD)
                     elif self.on_embedded_report is not None:
                         top.append(_EMBEDDED_REPORT)
-                if self.on_duplicate is not None and can_copy:
+                if self.on_duplicate is not None and can_copy and kind_enabled:
                     top.append(_DUPLICATE_DASHBOARD)
 
         related = self._related_menu_items()
@@ -1138,6 +1142,9 @@ class DashboardBar(Viewer):
             if editor._tile_items:
                 rest += [None, _CLEAR]
 
+        # pmui.MenuButton renders dividers (None) only and has no non-interactive
+        # section headers, so related links are separated by a divider here while
+        # the breadcrumb menu groups them under "Related".
         sections = [section for section in (top, related, rest) if section]
         items: list[dict] = []
         for idx, section in enumerate(sections):
@@ -1203,7 +1210,7 @@ class DashboardBar(Viewer):
     # ------------------------------------------------------------------
 
     def _sync_queries(self, editing: bool):
-        """Drop the labels of the output switch and Ask where the actions of the mode do theirs.
+        """Drop the label of Ask where the actions of the mode do theirs.
 
         In a host header the bar's items follow the header, the ``fd-bar``
         container. In the bar's own row they follow the window, as the
@@ -1245,7 +1252,7 @@ class DashboardBar(Viewer):
             },
         )
         self._update_view_meta()
-        self._refresh_related()
+        self._sync_sibling_chip()
         self.health_popover.sync()
         self._sync_lead()
         # The hidden download button rides along with the actions, which are always rendered.
@@ -1318,14 +1325,24 @@ class DashboardBar(Viewer):
         finally:
             self._syncing = False
 
-    def _refresh_related(self):
-        """Refresh the related siblings list and the top-bar sibling link chip."""
-        editor = self.editor
-        asset = editor.dashboard
+    def _load_related(self):
+        """Query related siblings for the open asset and cache them on the bar."""
+        asset = self.editor.dashboard
         if asset is not None and self.related_assets is not None:
             self._related = list(self.related_assets(asset) or ())
         else:
             self._related = []
+
+    def refresh_related(self):
+        """Re-fetch related siblings and update the sibling chip and overflow menu."""
+        self._load_related()
+        self._sync_sibling_chip()
+        self._sync_lead()
+        self._sync_overflow()
+
+    def _sync_sibling_chip(self):
+        """Update the top-bar sibling link chip from the cached related siblings."""
+        editor = self.editor
         if self._related and self.on_open_asset is not None:
             primary = self._related[0]
             self._primary_sibling_id = primary.asset_id
@@ -1452,9 +1469,10 @@ class DashboardBar(Viewer):
         editor = self.editor
         self._source_title = (
             self.report_source(editor.dashboard)
-            if editor.is_report and self.report_source is not None
+            if editor.is_report and self.related_assets is None and self.report_source is not None
             else None
         )
+        self._load_related()
         self.sync()
 
     def _on_saved(self, _event):

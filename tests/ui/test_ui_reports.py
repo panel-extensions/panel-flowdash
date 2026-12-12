@@ -184,9 +184,18 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
         "Report: Plant report", timeout=DASHBOARD_LOAD_TIMEOUT
     )
 
-    # Follow the Related link in the ⋮ menu back to the report, then create a dashboard from it.
+    # Follow the Related link in the ⋮ menu back to the report, verify clicking the
+    # origin link navigates back to the dashboard, then return and create an empty dashboard.
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Report: Plant report").click()
+    wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    page.locator(".fd-report-origin-link").click()
+    wait_until(lambda: f"/asset/{plant.asset_id}" in page.url, page)
+    expect(page.locator(".fd-sibling-chip")).to_contain_text(
+        "Report: Plant report", timeout=DASHBOARD_LOAD_TIMEOUT
+    )
+    page.locator(".fd-sibling-chip").click()
     wait_until(lambda: f"/asset/{report.asset_id}" in page.url, page)
     expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
 
@@ -210,6 +219,23 @@ def test_create_report_from_dashboard_and_create_dashboard_from_report(page, tmp
     expect(page.locator(".fd-sibling-chip")).to_contain_text("Report: Plant report")
     expect(page.locator(".fd-output-switch")).to_have_count(0)
 
+    # Also exercise the "An empty report" radio option in the create-report dialog.
+    page.get_by_role("button", name="More actions").click()
+    page.get_by_role("menuitem", name="Create report from this dashboard").click()
+    dialog = page.get_by_role("dialog")
+    dialog.get_by_label("An empty report").click()
+    dialog.get_by_role("button", name="Create report").click()
+    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 2, page)
+    empty_report = next(
+        r for r in store.list_assets(_user(), REPORT_KIND) if r.asset_id != report.asset_id
+    )
+    assert empty_report.report == {"blocks": []}
+    assert {item.instance_id for item in empty_report.items} == {
+        item.instance_id for item in new_dash.items
+    }
+    wait_until(lambda: f"/asset/{empty_report.asset_id}" in page.url, page)
+    expect(page.locator(".flowdash-report")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+
 
 def test_embedded_report_promotes_and_no_toggle_on_desktop_or_phone(page, tmp_path):
     store, routes = _serve(page, tmp_path)
@@ -225,7 +251,13 @@ def test_embedded_report_promotes_and_no_toggle_on_desktop_or_phone(page, tmp_pa
     # Opening the embedded report from ⋮ promotes it into a report asset and clears the dashboard's.
     page.get_by_role("button", name="More actions").click()
     page.get_by_role("menuitem", name="Report", exact=True).click()
-    wait_until(lambda: len(store.list_assets(_user(), REPORT_KIND)) == 1, page)
+    wait_until(
+        lambda: (
+            len(store.list_assets(_user(), REPORT_KIND)) == 1
+            and store._load_any(plant.asset_id).report is None
+        ),
+        page,
+    )
     (promoted,) = store.list_assets(_user(), REPORT_KIND)
     assert promoted.title == "Plant review"
     assert promoted.source == plant.asset_id
