@@ -2570,8 +2570,48 @@ class FlowDash(Viewer):
             # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
             | {"codeeditor", "tabulator"}
         )
-        if extensions:
-            pn.extension(*extensions)
+        if not extensions:
+            return
+        from bokeh.core.has_props import _default_resolver
+        from panel.config import panel_extension
+        from panel.reactive import ReactiveHTMLMetaclass
+
+        loaded_imports = set(panel_extension._loaded_extensions)
+        loaded_reactive = ReactiveHTMLMetaclass._loaded_extensions
+        known_modules = {
+            getattr(m, "__module__", None) for m in _default_resolver.known_models.values()
+        }
+
+        missing_global: list[str] = []
+        for ext in extensions:
+            mod = panel_extension._imports.get(ext)
+            if mod is not None:
+                if ext not in loaded_imports or mod not in known_modules:
+                    missing_global.append(ext)
+            elif ext not in loaded_reactive:
+                missing_global.append(ext)
+
+        if pn.config.notifications and "notifications" not in loaded_reactive:
+            missing_global.append("notifications")
+
+        if missing_global or not panel_extension._loaded:
+            pn.extension(*(missing_global or extensions))
+
+        curdoc = pn.state.curdoc
+        if curdoc is not None:
+            doc_exts = pn.state._extensions_.get(curdoc)
+            if doc_exts is None:
+                doc_exts = pn.state._extensions_[curdoc] = []
+            # Register already-loaded extensions on this document without re-calling
+            # pn.extension, which appends duplicates to _loaded_extensions.
+            known_reactive = loaded_reactive | ReactiveHTMLMetaclass._loaded_extensions
+            for ext in extensions:
+                if (
+                    ext in panel_extension._imports or ext in known_reactive
+                ) and ext not in doc_exts:
+                    doc_exts.append(ext)
+            if pn.config.notifications and "notifications" not in doc_exts:
+                doc_exts.append("notifications")
 
     def _make_palette(self):
         self._palette_fold_button = fold_button()
