@@ -948,15 +948,26 @@ _ADAPTERS: list[Callable[[t.Any], Queryable | None]] = []
 _SCALAR_NON_QUERYABLE_TYPES = (str, bytes, bytearray, int, float, bool, complex)
 
 
+def _is_scalar(obj: t.Any) -> bool:
+    return obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES
+
+
 def _implements_queryable(obj: t.Any) -> bool:
-    # Protocol.__instancecheck__ walks the MRO via inspect.getattr_static on every miss.
-    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
+    # Protocol.__instancecheck__ walks the MRO via inspect.getattr_static on every miss,
+    # whereas issubclass() hits ABCMeta's cache and respects Queryable.register().
+    if _is_scalar(obj):
         return False
-    if type(obj) is NarwhalsQueryable:
+    cls = type(obj)
+    if cls is NarwhalsQueryable:
         return True
-    if getattr(obj, "apply_filters", None) is None and not getattr(Queryable, "_abc_registry", ()):
+    if issubclass(cls, Queryable):
+        return True
+    try:
+        inst_dict = object.__getattribute__(obj, "__dict__")
+        has_apply = "apply_filters" in inst_dict
+    except (AttributeError, TypeError):
         return False
-    return isinstance(obj, Queryable)
+    return isinstance(obj, Queryable) if has_apply else False
 
 
 def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> None:
@@ -967,7 +978,7 @@ def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> 
 
 def try_as_queryable(obj: t.Any) -> Queryable | None:
     """Return *obj* as a :class:`Queryable` if supported, otherwise ``None``."""
-    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
+    if _is_scalar(obj):
         return None
     if _implements_queryable(obj):
         return obj
@@ -982,7 +993,7 @@ def try_as_queryable(obj: t.Any) -> Queryable | None:
 
 def is_queryable(obj: t.Any) -> bool:
     """Return whether *obj* is a :class:`Queryable` or can be adapted to one."""
-    if obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES:
+    if _is_scalar(obj):
         return False
     if (
         _implements_queryable(obj)

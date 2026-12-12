@@ -803,6 +803,8 @@ class TestSharedChips:
         assert calls == []
         assert notes(ops, "regional")[1] == "Not filtered by state"
 
+
+class TestBatching:
     def test_load_model_coalesces_filter_bar_sync_once(self, monkeypatch):
         from panel_flowdash.ui.global_filters import FilterBar
 
@@ -839,6 +841,61 @@ class TestSharedChips:
         assert len(table_views) == 6
         assert all(inst.table["mw"].tolist() == [2.0, 3.0] for inst in table_views)
         target.dispose()
+
+        # Also coalesce to a single sync when a Filter node feeds every view (shared chip).
+        shared_src = FlowDash(COMPONENTS, notifications=False)
+        shared_ops = DashboardOps(shared_src)
+        shared_ops.add_node("T/Fleet", {}, name="fleet")
+        shared_ops.add_node("T/Recent", {}, name="recent")
+        shared_ops.connect("fleet.data", "recent.data")
+        for name in ("a", "b", "c"):
+            shared_ops.add_node("T/Table", {}, name=name)
+            shared_ops.connect("recent.filtered", f"{name}.table")
+        shared_src.set_filters([{"column": "state", "value": ["TX", "CA"]}])
+        shared_model = AssetModel.from_dict(
+            {**dashboard_from_yaml(shared_ops.get_dashboard()), "asset_id": "d2", "user_id": "u"}
+        )
+        shared_src.dispose()
+
+        shared_target = FlowDash(COMPONENTS, notifications=False)
+        shared_bar = FilterBar(filters=shared_target._global_filters)
+        shared_sync_calls = []
+        orig_shared_sync = shared_bar.sync
+        monkeypatch.setattr(
+            shared_bar, "sync", lambda: shared_sync_calls.append(1) or orig_shared_sync()
+        )
+
+        shared_target.load_model(shared_model)
+        assert len(shared_sync_calls) == 1
+        assert [title for _, title in shared_target._global_filters.shared] == ["Recent"]
+        assert [o.label for o in shared_bar._row if "fd-filter-shared" in o.css_classes] == [
+            "Recent · all views"
+        ]
+        shared_target.dispose()
+
+    def test_hold_exception_does_not_flush_or_mask_error(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        filters = editor._global_filters
+        bar = FilterBar(filters=filters)
+        monkeypatch.setattr(
+            bar, "sync", lambda: (_ for _ in ()).throw(AssertionError("should not sync"))
+        )
+
+        with pytest.raises(RuntimeError, match="hydrate aborted"):
+            with filters.hold():
+                filters._held_bar_sync = True
+                filters._held_revision = True
+                filters._held_chips = True
+                raise RuntimeError("hydrate aborted")
+
+        assert filters._hold_depth == 0
+        assert filters._batch_filter_cache is None
+        assert not filters._held_bar_sync
+        assert not filters._held_revision
+        assert not filters._held_chips
+        editor.dispose()
 
     def test_shared_upstream_frame_is_filtered_and_scanned_once_across_views(self, monkeypatch):
         import panel_flowdash.ui.global_filters as ui_gf

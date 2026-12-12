@@ -42,6 +42,7 @@ from panel_flowdash.global_filters import (
 from panel_flowdash.port_types import port_types_compatible, single_number
 from panel_flowdash.queryable import (
     _ADAPTERS,
+    _implements_queryable,
     deliver_for_port,
     queryable_dataset,
     queryable_span,
@@ -1015,13 +1016,47 @@ class TestFlowDashQueryableIntegration:
         # Dispose must not crash even with a failing Queryable wired into a pandas consumer.
         editor.dispose()
 
-    def test_is_queryable_fast_paths_and_combined_narwhals_predicates(self):
+    def test_is_queryable_fast_paths(self):
         for scalar in (None, 0, 42, 3.14, True, "hello", b"bytes", {"a": 1}, [1, 2]):
             assert not is_queryable(scalar)
+            assert try_as_queryable(scalar) is None
         assert is_queryable(FLEET_PD)
         q = NarwhalsQueryable(FLEET_PD)
         assert is_queryable(q)
+        assert try_as_queryable(q) is q
 
+        class RegisteredQueryable:
+            pass
+
+        Queryable.register(RegisteredQueryable)
+        virt = RegisteredQueryable()
+        assert _implements_queryable(virt)
+        assert is_queryable(virt)
+        assert try_as_queryable(virt) is virt
+
+        class DynamicQueryable:
+            def __init__(self):
+                self.schema = dict
+                self.distinct_values = lambda col, limit=200: []
+                self.apply_filters = lambda predicates: (self, [])
+                self.to_frame = lambda *, limit=None: nw.from_native(FLEET_PD)
+
+        dyn = DynamicQueryable()
+        assert _implements_queryable(dyn)
+        assert is_queryable(dyn)
+        assert try_as_queryable(dyn) is dyn
+
+        class RaisingGetAttr:
+            def __getattr__(self, name):
+                raise RuntimeError(f"unexpected lookup {name!r}")
+
+        obj = RaisingGetAttr()
+        assert not _implements_queryable(obj)
+        assert not is_queryable(obj)
+        assert try_as_queryable(obj) is None
+
+    def test_combined_narwhals_predicates(self):
+        q = NarwhalsQueryable(FLEET_PD)
         filtered_q, unapplied = q.apply_filters(
             [
                 Predicate("state", "in", ("TX", "CA")),
@@ -1041,3 +1076,22 @@ class TestFlowDashQueryableIntegration:
         )
         assert clean_unapplied == []
         assert clean_q.to_frame()["mw"].to_list() == [3.0, 4.0]
+
+    def test_combined_narwhals_predicates_fallback_attributes_backend_error(self):
+        df = pd.DataFrame({"a": [1, 2, 3], "m": pd.Series([1, "x", 2.5], dtype=object)})
+        preds = [Predicate("a", "range", (1, 2)), Predicate("m", "range", (1, 2))]
+
+        q = NarwhalsQueryable(df)
+        filtered_q, unapplied = q.apply_filters(preds)
+        assert filtered_q.to_frame()["a"].to_list() == [1, 2]
+        assert unapplied == [
+            UnappliedFilter("m", "holds values the filter's cannot be compared with")
+        ]
+
+        # Result matches applying each predicate one by one.
+        step_q, step_unapplied = q, []
+        for pred in preds:
+            step_q, one_unapplied = step_q.apply_filters([pred])
+            step_unapplied.extend(one_unapplied)
+        assert filtered_q.to_frame()["a"].to_list() == step_q.to_frame()["a"].to_list()
+        assert unapplied == step_unapplied

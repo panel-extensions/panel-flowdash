@@ -138,9 +138,7 @@ class GlobalFilters(param.Parameterized):
         self._held_bar_sync = False
         self._syncing_bars_now = False
         self._bars: weakref.WeakSet[FilterBar] = weakref.WeakSet()
-        self._batch_filter_cache: (
-            dict[t.Any, tuple[t.Any, t.Any, t.Any, dict[str, str]]] | None
-        ) = None
+        self._batch_filter_cache: dict[t.Any, tuple[t.Any, t.Any, dict[str, str]]] | None = None
         self._batch_items: dict[str, dict[str, t.Any]] | None = None
         self.param.watch(lambda *_: self.apply(), ["filters", "values"])
         GlobalFilters._live.add(self)
@@ -156,39 +154,61 @@ class GlobalFilters(param.Parameterized):
             self._batch_items = None
         try:
             yield
-        finally:
+        except BaseException:
+            self._hold_depth -= 1
+            if outer:
+                self._held_chips = False
+                self._held_notes.clear()
+                self._held_revision = False
+                self._held_bar_sync = False
+            raise
+        else:
             self._hold_depth -= 1
             if owns_cache:
                 self._batch_filter_cache = None
                 self._batch_items = None
             if outer:
-                editor = self.editor
-                if self._held_chips:
-                    self._held_chips = False
-                    if editor is not None:
-                        self._sync_chips(list(self._targets))
-                if self._held_notes:
-                    pending_notes, self._held_notes = list(self._held_notes), set()
-                    if editor is not None:
-                        for iid in pending_notes:
-                            if iid in self._targets or iid in self._notes:
-                                self._sync_notes(iid)
-                had_rev = self._held_revision
-                had_bar = self._held_bar_sync
-                self._held_revision = False
-                self._held_bar_sync = False
-                if had_bar:
-                    if had_rev:
-                        self._syncing_bars_now = True
-                        try:
-                            self.revision += 1
-                        finally:
-                            self._syncing_bars_now = False
-                    for bar in list(self._bars):
-                        bar._pending = False
-                        bar.sync()
-                elif had_rev:
+                self._flush_held()
+        finally:
+            if owns_cache:
+                self._batch_filter_cache = None
+                self._batch_items = None
+
+    def _flush_held(self):
+        editor = self.editor
+        had_chips = self._held_chips
+        pending_notes = list(self._held_notes)
+        had_rev = self._held_revision
+        had_bar = self._held_bar_sync
+        self._held_chips = False
+        self._held_notes.clear()
+        self._held_revision = False
+        self._held_bar_sync = False
+        if had_chips and editor is not None:
+            prev_shared = self.shared
+            self._syncing_bars_now = True
+            try:
+                self._sync_chips(list(self._targets))
+            finally:
+                self._syncing_bars_now = False
+            if self.shared != prev_shared:
+                had_bar = True
+        if pending_notes and editor is not None:
+            for iid in pending_notes:
+                if iid in self._targets or iid in self._notes:
+                    self._sync_notes(iid)
+        if had_bar:
+            if had_rev:
+                self._syncing_bars_now = True
+                try:
                     self.revision += 1
+                finally:
+                    self._syncing_bars_now = False
+            for bar in list(self._bars):
+                bar._pending = False
+                bar.sync()
+        elif had_rev:
+            self.revision += 1
 
     @classmethod
     def request(cls, component) -> bool:
@@ -380,7 +400,10 @@ class GlobalFilters(param.Parameterized):
         return [(q, count) for _v, q, count in by_id.values() if q is not None]
 
     def queryables(self) -> list[Queryable]:
-        """Return the Queryables arriving at the views, unfiltered, to offer filter choices from."""
+        """Return the Queryables arriving at the views, unfiltered, to offer filter choices from.
+
+        A frame feeding multiple views is repeated once per view.
+        """
         found: list[Queryable] = []
         for q, count in self._unique_queryables():
             found.extend([q] * count)
@@ -470,45 +493,37 @@ class GlobalFilters(param.Parameterized):
                 pred_key = None
         for name, value in values.items():
             try:
+                # Sibling views sharing an upstream frame and predicates share the
+                # resulting filtered frame object, matching unfiltered inputs.
                 cached_entry = (
                     cache.get((id(value), pred_key))
                     if (cache is not None and pred_key is not None)
                     else None
                 )
                 if cached_entry is not None and cached_entry[0] is value:
-                    _, filtered_val, cached_native, problems = cached_entry
+                    _, filtered_val, problems = cached_entry
                 else:
                     filtered_val, problems = filter_frame_checked(value, predicates, unwrap=False)
-                    cached_native = None
-                    if (
-                        not _implements_queryable(value)
-                        and not isinstance(value, (nw.DataFrame, nw.LazyFrame))
-                        and isinstance(filtered_val, NarwhalsQueryable)
-                    ):
-                        cached_native = filtered_val.to_native()
-                    if cache is not None and pred_key is not None:
-                        cache[(id(value), pred_key)] = (
-                            value,
-                            filtered_val,
-                            cached_native,
-                            problems,
-                        )
-                if not _implements_queryable(value) and _implements_queryable(filtered_val):
-                    if isinstance(value, (nw.DataFrame, nw.LazyFrame)) and isinstance(
+                    if not _implements_queryable(value) and isinstance(
                         filtered_val, NarwhalsQueryable
                     ):
-                        filtered_val = filtered_val.frame
-                    elif isinstance(filtered_val, NarwhalsQueryable):
                         filtered_val = (
-                            cached_native
-                            if cached_native is not None
+                            filtered_val.frame
+                            if isinstance(value, (nw.DataFrame, nw.LazyFrame))
                             else filtered_val.to_native()
                         )
-                    elif getattr(
-                        filtered_val, "_cell_mask", None
-                    ) is None or not _port_adapts_queryable(instance, name, spec):
-                        if (dataset := queryable_dataset(filtered_val)) is not None:
-                            filtered_val = dataset
+                    if cache is not None and pred_key is not None:
+                        cache[(id(value), pred_key)] = (value, filtered_val, problems)
+                if (
+                    not _implements_queryable(value)
+                    and _implements_queryable(filtered_val)
+                    and (
+                        getattr(filtered_val, "_cell_mask", None) is None
+                        or not _port_adapts_queryable(instance, name, spec)
+                    )
+                ):
+                    if (dataset := queryable_dataset(filtered_val)) is not None:
+                        filtered_val = dataset
                 filtered[name] = filtered_val
             except Exception as exc:
                 logger.error("Filtering input %r of %r failed: %s", name, instance_id, exc)
@@ -877,7 +892,7 @@ class FilterBar(Viewer):
 
     def _on_filters(self, *events):
         # New data arrives at every view in turn, so the choices are read again once for all.
-        if getattr(self.filters, "_syncing_bars_now", False):
+        if self.filters._syncing_bars_now:
             return
         if self.filters._hold_depth > 0:
             if any(e.name in ("filters", "shared") for e in events):
