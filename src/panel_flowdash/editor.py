@@ -3261,6 +3261,29 @@ class FlowDash(Viewer):
                 )
         except ImportError:
             pass
+        from panel_flowdash.queryable import try_as_queryable
+
+        if (queryable := try_as_queryable(value)) is not None:
+            try:
+                head_pd = queryable.to_frame(limit=10).to_pandas()
+                cols = len(queryable.schema())
+            except Exception as exc:
+                return pmui.Alert(
+                    text_typography(
+                        failure_text(param.ReactiveError(exc)), variant="body2", margin=0
+                    ),
+                    severity="error",
+                    variant="outlined",
+                    margin=0,
+                )
+            return pn.Column(
+                markdown_pane(
+                    f"{type(value).__name__} · {cols} cols (first {len(head_pd)} rows)",
+                    margin=m(b=3),
+                ),
+                pn.pane.DataFrame(safe_frame(head_pd), sizing_mode="stretch_width"),
+                sizing_mode="stretch_width",
+            )
         if isinstance(value, (pn.viewable.Viewable, Viewer)):
             return value
         if (chart := holoviews_pane(value, height=320)) is not None:
@@ -4510,19 +4533,30 @@ class FlowDash(Viewer):
                 except Exception as exc:
                     # A global filter must never keep a view from its data.
                     logger.error("Global filters of %r failed: %s", node_id, exc)
+            from panel_flowdash.queryable import deliver_inputs
+
+            delivered: dict[str, t.Any] = {}
+            for name, value in values.items():
+                try:
+                    delivered[name] = deliver_inputs(instance, {name: value}, spec)[name]
+                except Exception as exc:
+                    if (owner := editor()) is not None:
+                        owner._report_input_error(node_id, name, exc)
+            if not delivered:
+                return
             try:
-                instance.param.update(values)
+                instance.param.update(delivered)
                 if (owner := editor()) is not None:
-                    owner._global_filters.inputs_changed(node_id, values)
+                    owner._global_filters.inputs_changed(node_id, delivered)
                 return
             except Exception as exc:
-                if len(values) == 1:
+                if len(delivered) == 1:
                     if (owner := editor()) is not None:
-                        owner._report_input_error(node_id, first, exc)
+                        owner._report_input_error(node_id, next(iter(delivered)), exc)
                     return
             # A component rejecting a value, or a watcher of its own raising,
             # must not abort the dispatch to the node's other consumers.
-            for name, exc in _apply_each(instance, values):
+            for name, exc in _apply_each(instance, delivered):
                 if (owner := editor()) is not None:
                     owner._report_input_error(node_id, name, exc)
 

@@ -367,6 +367,48 @@ def single_number(frame: Any) -> Any:
     ``SELECT SUM(x) FROM t``, can register ``register_converter("my.Query",
     "Number", lambda query: single_number(query.fetch()))`` to feed a KPI.
     """
+    from panel_flowdash.queryable import Queryable, _is_pandas_dataframe, try_as_queryable
+
+    if isinstance(frame, Queryable):
+        cols = len(frame.schema())
+        if cols != 1:
+            raise ValueError(
+                f"A number needs a result of one row of one number, got ? rows of {cols} "
+                f"column{'' if cols == 1 else 's'}."
+            )
+        nw_df = frame.to_frame(limit=2)
+        rows = len(nw_df)
+        if rows != 1:
+            raise ValueError(
+                f"A number needs a result of one row of one number, got "
+                f"{'more than 1 row' if rows > 1 else '0 rows'} of 1 column."
+            )
+        frame = nw_df.to_pandas()
+    elif not _is_pandas_dataframe(frame) and (q := try_as_queryable(frame)) is not None:
+        shape = getattr(frame, "shape", None)
+        if isinstance(shape, tuple) and len(shape) == 2:
+            if shape != (1, 1):
+                rows, columns = shape
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got {rows} row"
+                    f"{'' if rows == 1 else 's'} of {columns} column{'' if columns == 1 else 's'}."
+                )
+            frame = q.to_frame(limit=2).to_pandas()
+        else:
+            cols = len(q.schema())
+            if cols != 1:
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got ? rows of {cols} "
+                    f"column{'' if cols == 1 else 's'}."
+                )
+            nw_df = q.to_frame(limit=2)
+            rows = len(nw_df)
+            if rows != 1:
+                raise ValueError(
+                    f"A number needs a result of one row of one number, got "
+                    f"{'more than 1 row' if rows > 1 else '0 rows'} of 1 column."
+                )
+            frame = nw_df.to_pandas()
     shape = getattr(frame, "shape", None)
     if shape != (1, 1):
         rows, columns = shape if isinstance(shape, tuple) and len(shape) == 2 else ("?", "?")
@@ -386,15 +428,27 @@ def single_number(frame: Any) -> Any:
     return value
 
 
+def _queryable_columns(value: Any) -> dict[str, str | None] | None:
+    from panel_flowdash.queryable import try_as_queryable
+
+    q = try_as_queryable(value)
+    if q is None:
+        return None
+    return {name: meta.kind or meta.dtype for name, meta in q.schema().items()}
+
+
 def _register_builtin(
     name: str,
     *,
     aliases: Iterable[str] = (),
     subtype_of: Iterable[str] = (),
+    columns: Callable | None = None,
     light: str,
     dark: str,
 ):
-    canonical = register_port_type(name, aliases=aliases, subtype_of=subtype_of, color=light)
+    canonical = register_port_type(
+        name, aliases=aliases, subtype_of=subtype_of, columns=columns, color=light
+    )
     _BUILTIN_LIGHT_COLORS[canonical] = light
     _BUILTIN_DARK_COLORS[canonical] = dark
 
@@ -485,8 +539,40 @@ def _register_builtin_types():
     )
     _register_builtin("callable", aliases=["Callable", "Action"], light="#059669", dark="#34D399")
     _register_builtin(
+        "Queryable",
+        aliases=[
+            "panel_flowdash.Queryable",
+            "panel_flowdash.queryable.Queryable",
+            "NarwhalsQueryable",
+            "nw.DataFrame",
+            "nw.LazyFrame",
+            "narwhals.DataFrame",
+            "narwhals.LazyFrame",
+            "pl.DataFrame",
+            "polars.DataFrame",
+            "pl.LazyFrame",
+            "polars.LazyFrame",
+            "pa.Table",
+            "pyarrow.Table",
+            "duckdb.DuckDBPyRelation",
+            "DuckDBPyRelation",
+            "ibis.Table",
+        ],
+        subtype_of=["DataFrame"],
+        columns=_queryable_columns,
+        light="#2A9D8F",
+        dark="#3FB8A9",
+    )
+    _register_builtin(
         "DataFrame",
-        aliases=["pd.DataFrame", "pandas.DataFrame", "pandas.core.frame.DataFrame"],
+        aliases=[
+            "pd.DataFrame",
+            "pandas.DataFrame",
+            "pandas.core.frame.DataFrame",
+            "DataFrameLike",
+        ],
+        subtype_of=["Queryable"],
+        columns=_queryable_columns,
         light="#2A9D8F",
         dark="#3FB8A9",
     )

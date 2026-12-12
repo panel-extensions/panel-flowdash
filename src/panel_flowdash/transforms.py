@@ -16,6 +16,7 @@ import typing as t
 import pandas as pd
 import param
 
+from panel_flowdash.queryable import is_queryable, to_pandas_frame
 from panel_flowdash.util import is_failure
 
 TRANSFORMS: dict[str, type[Transform]] = {}
@@ -26,7 +27,11 @@ class StepInputError(TypeError):
 
 
 def _is_frame(value) -> bool:
-    return isinstance(value, pd.DataFrame)
+    return isinstance(value, pd.DataFrame) or is_queryable(value)
+
+
+def _as_pandas(value):
+    return value if isinstance(value, pd.DataFrame) else to_pandas_frame(value)
 
 
 def _is_sequence(value) -> bool:
@@ -160,7 +165,7 @@ class Column(Transform):
         return _is_frame(value)
 
     def apply(self, value):
-        return _detached(value[self.column])
+        return _detached(_as_pandas(value)[self.column])
 
     def summary(self) -> str:
         return self.column
@@ -196,9 +201,10 @@ class Filter(Transform):
         return _is_frame(value)
 
     def apply(self, value):
+        frame = _as_pandas(value)
         if self.value is None:
-            return _detached(value)
-        return value[_COMPARISONS[self.comparison](value[self.column], self.value)]
+            return _detached(frame)
+        return frame[_COMPARISONS[self.comparison](frame[self.column], self.value)]
 
     def summary(self) -> str:
         return f"{self.column} {self.comparison} {self.value!r}"
@@ -219,7 +225,7 @@ class Sort(Transform):
 
     def apply(self, value):
         if _is_frame(value):
-            return value.sort_values(self.column, ascending=self.ascending)
+            return _as_pandas(value).sort_values(self.column, ascending=self.ascending)
         if isinstance(value, pd.Series):
             return value.sort_values(ascending=self.ascending)
         return sorted(value, reverse=not self.ascending)
@@ -244,6 +250,10 @@ class Head(Transform):
     def apply(self, value):
         if isinstance(value, (pd.DataFrame, pd.Series)):
             return _detached(value.head(self.n))
+        if is_queryable(value):
+            from panel_flowdash.queryable import as_queryable
+
+            return as_queryable(value).to_frame(limit=self.n).to_pandas()
         return list(value[: self.n])
 
     def summary(self) -> str:
@@ -299,7 +309,8 @@ class Group(Transform):
         return _is_frame(value)
 
     def apply(self, value):
-        grouped = value.groupby(self.by, sort=False, dropna=True, observed=True)[self.column]
+        frame = _as_pandas(value)
+        grouped = frame.groupby(self.by, sort=False, dropna=True, observed=True)[self.column]
         totals = getattr(grouped, self.how)().sort_values(ascending=False)
         if self.top:
             totals = totals.head(self.top)

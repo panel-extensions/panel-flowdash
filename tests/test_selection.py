@@ -79,9 +79,9 @@ def test_open_ended_range():
 @pytest.mark.parametrize(
     "kwargs, error",
     [
-        ({"op": "like", "values": ("a",)}, "op is 'range' or 'in'"),
+        ({"op": "like", "values": ("a",)}, "Unsupported predicate op"),
         ({"op": "range", "values": (1, 2, 3)}, r"takes \(start, end\)"),
-        ({"op": "range", "values": (1, 2), "closed": "right"}, "closed on 'both' ends"),
+        ({"op": "range", "values": (1, 2), "closed": "invalid"}, "closed on 'both'"),
     ],
 )
 def test_invalid_predicates_are_refused(kwargs, error):
