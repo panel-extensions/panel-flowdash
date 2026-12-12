@@ -1056,11 +1056,8 @@ class EditHistory:
             artifact is not None and any(v.run_id == run_id for v in artifact.versions)
         ) or (has_unpublished and not reverted_tail)
         if has_kept_edits:
-            self._applying = True
-            try:
-                self.editor._release_tile_layout(run_id)
-            finally:
-                self._applying = False
+            # The kept tiles' layout becomes a small version of the run on top of the person's edit.
+            self.end_requests(run_id)
             if self._saved is not None:
                 self._set_dirty(self.snapshot()[1] != self._saved)
         else:

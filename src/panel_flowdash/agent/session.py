@@ -1367,7 +1367,7 @@ def _run_was_cancelled(state: RunState, run_id: str) -> bool:
     )
 
 
-#: Bare acknowledgements ignored as report prose when inline Ask AI already added views.
+#: Bare acknowledgements never pasted into the report as prose by inline Ask AI.
 _REPORT_INSERT_NO_PROSE = frozenset({"done", "ok", "okay", "none"})
 
 
@@ -1405,7 +1405,7 @@ def _finalize_report_insert(
     prose: list[dict[str, t.Any]] = []
     if not insert.explicit_blocks and isinstance(output, str) and output.strip():
         normalized = output.strip().rstrip(".!").strip().lower()
-        if not ((insert.inserted > 0 or tail) and normalized in _REPORT_INSERT_NO_PROSE):
+        if normalized not in _REPORT_INSERT_NO_PROSE:
             prose = blocks_from_markdown(output)
 
     if not prose and not tail:

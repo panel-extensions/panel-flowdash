@@ -1048,6 +1048,12 @@ async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypat
     # and undo steps back cleanly one version at a time.
     assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
     assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
+    # The kept tile's placement is a version of its own, so undo/redo keeps it.
+    assert editor.undo()
+    assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert editor.redo()
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
+    assert editor.undo()
     assert editor.undo()
     assert any(b.get("text") == "Original" for b in editor.report["blocks"])
     assert "temp" in {i["instance_id"] for i in editor._tile_items}
@@ -1056,7 +1062,9 @@ async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypat
     assert "temp" not in {i["instance_id"] for i in editor._tile_items}
     assert editor.redo()
     assert editor.redo()
+    assert editor.redo()
     assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
 
 
 async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit(monkeypatch):
@@ -1392,6 +1400,35 @@ def test_report_insert_instructions_state_final_reply_becomes_prose(ops):
     assert "final reply is inserted into the report" in text
     assert 'reply with just "Done."' in text
     assert "instead of an empty message" in text
+
+
+async def test_inline_ask_report_drops_bare_done_reply_when_nothing_added(monkeypatch):
+    """A bare 'Done.' reply from a run that added nothing leaves the report unchanged."""
+    from pydantic_ai.models.function import FunctionModel
+
+    async def stream(messages, info):
+        yield "Done."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Nothing fits", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+
+    assert editor.report["blocks"] == [{"heading": "Start"}]
 
 
 async def test_inline_ask_report_drops_bare_done_reply_when_views_added(monkeypatch):
