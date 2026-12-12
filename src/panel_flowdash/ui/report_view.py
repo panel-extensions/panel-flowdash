@@ -674,6 +674,7 @@ class ReportView(Viewer):
             css_classes=["fd-report-title-input"],
         )
         self._title_input.param.watch(self._on_title, "value")
+        self._syncing_title = False
         self._notice_text = pmui.Typography(
             "",
             variant="body2",
@@ -1184,7 +1185,11 @@ class ReportView(Viewer):
         self._title.visible = not authoring
         self._title_input.visible = authoring
         if authoring and self._title_input.value != resolved.title:
-            self._title_input.value = resolved.title
+            self._syncing_title = True
+            try:
+                self._title_input.value = resolved.title
+            finally:
+                self._syncing_title = False
         self._notice.visible = resolved.derived
         hint = CUSTOMIZE_HINT if editing else "" if editor.read_only else EDIT_HINT
         self._notice_text.object = escape_markdown(f"{DERIVED_NOTICE} {hint}".strip())
@@ -2043,13 +2048,13 @@ class ReportView(Viewer):
         return self.editor.report or {"blocks": report_blocks(self.editor).blocks}
 
     def _on_title(self, event):
-        if not self._title_input.visible or not self._editing():
+        if self._syncing_title or not self._title_input.visible or not self._editing():
             return
         report = self._current_report()
         title = (event.new or "").strip()
         current = report.get("title")
         dashboard = self.editor.dashboard
-        own = dashboard.title if dashboard is not None else None
+        own = dashboard.title if dashboard is not None else "Untitled"
         wanted = None if not title or title == own else title
         if wanted != current:
             self._edit(set_title(report, wanted), "Renamed the report", coalesce=True)

@@ -1204,6 +1204,25 @@ class TestAuthoringView:
         assert view._turn_sections[turn_id]["empty"] not in section.objects
         assert len(view._contents_items) == 1
 
+    def test_derived_report_without_saved_dashboard_stays_derived_and_renders_nodes(self):
+        editor = FlowDash(COMPONENTS, notifications=False, include_builtin_components=False)
+        first = editor.add_component("R/chart", {"label": "First"})
+        second = editor.add_component("R/chart", {"label": "Second"})
+        editor.surface = "report"
+        view = editor.report_view
+        view.sync()
+
+        assert editor.dashboard is None
+        assert editor.report is None
+        assert view._authoring is True
+        assert view._title_input.value == "Untitled"
+        assert set(view._node_wrappers) == {first, second}
+        assert all(
+            item.body.objects[0] is view._node_wrappers[item.ident]
+            for item in view._edit_items
+            if item.kind == "node"
+        )
+
 
 class TestBlockResize:
     def test_messages_are_checked_and_clamped(self):
