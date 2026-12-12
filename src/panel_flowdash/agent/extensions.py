@@ -24,8 +24,43 @@ logger = logging.getLogger(__name__)
 #: Module attribute a component library sets to declare the agent tools it offers.
 AGENT_TOOLS_ATTRIBUTE = "__flowdash_agent_tools__"
 
-#: The agents of a FlowDash session.
-SURFACES = ("assistant", "explore")
+#: What an agent run is for, each with its own set of tools: a project chat, questions about the
+#: open asset, editing a dashboard, editing a report, and inserting at one place in a report.
+PROFILES = ("chat", "explore", "dashboard_edit", "report_edit", "report_insert")
+
+#: The former surfaces, the agents of a FlowDash session, and the profiles each stands for.
+SURFACE_PROFILES = {
+    "assistant": ("dashboard_edit", "report_edit", "report_insert"),
+    "explore": ("chat", "explore"),
+}
+
+#: The former names of what ``AgentTools.surfaces`` takes.
+SURFACES = tuple(SURFACE_PROFILES)
+
+
+def as_profiles(names: str | t.Iterable[str]) -> tuple[str, ...]:
+    """Return the profiles *names* stand for, profiles or the former surfaces, in ``PROFILES`` order.
+
+    ``"explore"`` stands for both the Explore view's profile and chats', as
+    the surface of that name did.
+    """
+    names = (names,) if isinstance(names, str) else tuple(names)
+    unknown = [n for n in names if n not in PROFILES and n not in SURFACE_PROFILES]
+    if unknown:
+        raise ValueError(
+            f"AgentTools surfaces must be among {', '.join(PROFILES)} "
+            f"(or {', '.join(SURFACES)}), not {unknown[0]!r}."
+        )
+    wanted = {p for n in names for p in SURFACE_PROFILES.get(n, (n,))}
+    return tuple(p for p in PROFILES if p in wanted)
+
+
+def surface_of(profile: str) -> str:
+    """Return the former surface *profile* belongs to, ``"assistant"`` or ``"explore"``."""
+    for surface, profiles in SURFACE_PROFILES.items():
+        if profile in profiles:
+            return surface
+    raise ValueError(f"Unknown agent profile {profile!r}; they are {', '.join(PROFILES)}.")
 
 
 @dataclass(frozen=True)
@@ -44,8 +79,11 @@ class AgentTools:
     instructions
         Added to the instructions of every run the toolset is offered to.
     surfaces
-        The agents offered the toolset: ``"assistant"``, the drawer's, and
-        ``"explore"``, the Explore view's and chats'.
+        The profiles of the runs offered the toolset, see ``PROFILES``:
+        ``"chat"``, ``"explore"``, ``"dashboard_edit"``, ``"report_edit"``
+        and ``"report_insert"``. The former surfaces still name theirs:
+        ``"assistant"`` the three editing profiles and ``"explore"`` both
+        ``"chat"`` and ``"explore"``. Kept as the profiles they stand for.
     places
         The component each tool places, by tool name, so placing one the app
         treats as sensitive needs the person's approval, as ``add_node`` of
@@ -56,18 +94,12 @@ class AgentTools:
 
     toolset: t.Any = None
     instructions: str = ""
-    surfaces: tuple[str, ...] = SURFACES
+    surfaces: tuple[str, ...] = PROFILES
     places: t.Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
-        """Check the surfaces and keep them, and *places*, as a tuple and a dict."""
-        surfaces = (self.surfaces,) if isinstance(self.surfaces, str) else tuple(self.surfaces)
-        unknown = [s for s in surfaces if s not in SURFACES]
-        if unknown:
-            raise ValueError(
-                f"AgentTools surfaces must be among {', '.join(SURFACES)}, not {unknown[0]!r}."
-            )
-        object.__setattr__(self, "surfaces", surfaces)
+        """Keep the profiles the surfaces stand for, and *places*, as a tuple and a dict."""
+        object.__setattr__(self, "surfaces", as_profiles(self.surfaces))
         object.__setattr__(self, "places", dict(self.places))
 
 
@@ -175,7 +207,10 @@ class ExtensionTools:
         sensitive: t.Callable[[str], bool] | None = None,
         offered: t.Sequence[t.Any] = (),
     ) -> list[t.Any]:
-        """Return the toolsets for a run of *agent* on *surface*.
+        """Return the toolsets for a run of *agent* in profile *surface*.
+
+        A former surface, ``"assistant"`` or ``"explore"``, stands for its
+        first profile, ``"dashboard_edit"`` or ``"chat"``.
 
         A toolset with a tool the agent, or one of the toolsets *offered* to
         the run already, has, e.g. from a host's agent factory that still
@@ -184,13 +219,14 @@ class ExtensionTools:
         the app treats as sensitive: while a tool runs, the operations refuse
         to place one but the component it declares in ``AgentTools.places``.
         """
+        profile = SURFACE_PROFILES.get(surface, (surface,))[0]
         own = _tool_names(agent)
         for toolset in offered:
             own |= _tool_names(toolset)
         extensions: set[str] = set()
         added = []
         for tools, toolset in self._built():
-            if surface not in tools.surfaces:
+            if profile not in tools.surfaces:
                 continue
             names = _tool_names(toolset)
             if clash := names & extensions:

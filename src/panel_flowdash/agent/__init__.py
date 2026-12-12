@@ -10,7 +10,7 @@ FlowDash always installs. The agent itself (`create_agent`, `FlowDashDeps`,
 
 from typing import TYPE_CHECKING
 
-from panel_flowdash.agent.extensions import AgentTools
+from panel_flowdash.agent.extensions import PROFILES, AgentTools
 from panel_flowdash.agent.models import parse_models
 from panel_flowdash.agent.ops import (
     DashboardOps,
@@ -57,12 +57,15 @@ if TYPE_CHECKING:
     )
     from panel_flowdash.agent.tools import (
         LAYOUT_TOOLS,
+        PROFILE_TOOLS,
         REPORT_TOOLS,
         TOOLS,
         FlowDashDeps,
         approval_policy,
         dashboard_toolset,
+        offered_in,
         open_model,
+        profile_tools,
     )
 
 # The names that need the agent extra, by the module that defines them.
@@ -71,6 +74,7 @@ _AGENT_NAMES = {
     "FlowDashDeps": "tools",
     "LAYOUT_TOOLS": "tools",
     "MCPApprovalRule": "mcp",
+    "PROFILE_TOOLS": "tools",
     "REPORT_TOOLS": "tools",
     "ResilientMCPToolset": "mcp",
     "TOOLS": "tools",
@@ -83,7 +87,9 @@ _AGENT_NAMES = {
     "create_explore_agent": "assistant",
     "dashboard_toolset": "tools",
     "mcp_approval_rules": "mcp",
+    "offered_in": "tools",
     "open_model": "tools",
+    "profile_tools": "tools",
     "register_tool_labels": "chrome",
 }
 
@@ -108,6 +114,8 @@ def __getattr__(name):
 __all__ = [
     "FORMAT_VERSION",
     "LAYOUT_TOOLS",
+    "PROFILES",
+    "PROFILE_TOOLS",
     "REFUSAL_PREFIXES",
     "REPORT_TOOLS",
     "SCHEMA_ID",
@@ -143,11 +151,13 @@ __all__ = [
     "dashboard_toolset",
     "default_starter_questions",
     "mcp_approval_rules",
+    "offered_in",
     "open_model",
     "own_name",
     "palette_actions",
     "parse_models",
     "parse_yaml",
+    "profile_tools",
     "read_revision",
     "register_chat_notice",
     "register_notice_action",

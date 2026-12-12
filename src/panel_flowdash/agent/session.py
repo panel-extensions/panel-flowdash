@@ -49,6 +49,7 @@ from .ops import OperationError, read_revision
 from .starters import StarterQuestions
 from .tools import (
     ARTIFACT_KIND,
+    PALETTE_PROFILES,
     AgentEditLock,
     FlowDashDeps,
     _sensitive_matcher,
@@ -185,7 +186,12 @@ class AgentSession:
         self.camera = self.ops.camera = DashboardCamera()
         # With the Explore view's agent too, one request at a time edits the dashboard.
         self.edit_lock = AgentEditLock() if explore_agent is not None else None
-        deps = FlowDashDeps(self.ops, edit_lock=self.edit_lock, on_edit_wait=self._on_drawer_wait)
+        deps = FlowDashDeps(
+            self.ops,
+            edit_lock=self.edit_lock,
+            on_edit_wait=self._on_drawer_wait,
+            surface="assistant",
+        )
         self.actions = palette_actions(app, deps=deps)
         editor = app._editor
         settings = {"model_settings": app.agent_model_settings} if app.agent_model_settings else {}
@@ -216,7 +222,7 @@ class AgentSession:
                 self,
                 explore_agent,
                 RunState(),
-                deps=FlowDashDeps(self.explorations),
+                deps=FlowDashDeps(self.explorations, surface="explore"),
                 approval_policy=self.approval_policy(),
                 run_kwargs=dict(settings),
             )
@@ -492,7 +498,7 @@ class AgentSession:
         return sensitive
 
     def _extension_toolsets(self, surface: str, agent, offered: list) -> list:
-        """Return the app's and component libraries' toolsets for a run of *agent* on *surface*."""
+        """Return the app's and component libraries' toolsets for a run of *agent* in profile *surface*."""
         patterns = self._sensitive_components()
         sensitive = _sensitive_matcher(patterns, self.ops) if patterns else None
         return self.extensions.for_run(surface, agent, sensitive, offered)
@@ -1067,14 +1073,18 @@ class _SessionRunner(AgentRunner):
             self.agent = agent
             # The host's agent runs on the model it was built with, e.g. one it wrapped.
             kwargs["model"] = getattr(agent, "model", None) or kwargs.get("model", self.model)
+        profile = self.deps.profile
         base_toolsets = list(self.run_kwargs.get("toolsets") or ())
+        palette = [ts for ts in base_toolsets if isinstance(ts, ActionToolset)]
+        if palette and profile not in PALETTE_PROFILES:
+            base_toolsets = [ts for ts in base_toolsets if ts not in palette]
         extra_toolsets = list(kwargs.get("toolsets") or ())
         offered = [*base_toolsets, *extra_toolsets, *mcp_toolsets]
         added = [
             *mcp_toolsets,
-            *self._session._extension_toolsets(self._surface, self.agent, offered),
+            *self._session._extension_toolsets(profile, self.agent, offered),
         ]
-        if added:
+        if added or (palette and profile not in PALETTE_PROFILES):
             kwargs = {**kwargs, "toolsets": [*base_toolsets, *extra_toolsets, *added]}
         self._session.ops.editor.end_turn()
         self._session.publish_user_edits()

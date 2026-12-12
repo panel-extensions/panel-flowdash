@@ -15,7 +15,15 @@ from panel_flowdash.home import scope_instructions
 from .models import MODEL_ENV, default_model
 from .ops import DashboardOps
 from .steps import failure_instructions
-from .tools import FlowDashDeps, dashboard_toolset, open_model, unsaved_instructions
+from .tools import (
+    ASKING_TOOLS,
+    PALETTE_PROFILES,
+    FlowDashDeps,
+    dashboard_toolset,
+    in_profile,
+    open_model,
+    unsaved_instructions,
+)
 
 _GENERAL = """\
 You help people build and change FlowDash dashboards in the app they are using.
@@ -154,6 +162,20 @@ _REVISION = """\
   replace_dashboard; if it was refused as outdated, read the dashboard again.
 """
 
+# The parts of _GENERAL about opening and creating dashboards, left out where no tool does that.
+_OPEN_OR_NEW = """; if no dashboard is open,
+  create a blank one with new_dashboard or open an existing one with
+  open_dashboard before placing nodes"""
+
+_NEW_DASHBOARD = """\
+- When asked to build a new dashboard, start from a blank dashboard with
+  new_dashboard by default. Use list_templates and new_dashboard_from_template
+  only when the user names a template or a template clearly fits: its layout
+  matches the requested views and every required slot fits the requested data
+  and columns without substituting unrelated views or deleting most of its
+  tiles afterwards.
+"""
+
 # What every agent is told, also one with its own instructions only.
 SAFETY = _SAVING + _RIGHTS + _UNTRUSTED
 
@@ -170,8 +192,8 @@ The open asset is the report {title!r}: a document of headings, prose and node
 outputs, with no tile grid. You are editing this report, not a dashboard. A
 chart or table you add gets a block at the end of the report; move it and write
 about it with {writer}. Data sources and transforms stay off the page. Never
-build a dashboard here: when the user asks for one, offer to start a new
-dashboard and start it only once they confirm.
+build a dashboard here, and you cannot start one from a report: when the user
+asks for one, say they can start a new dashboard themselves.
 """
 
 
@@ -219,15 +241,7 @@ How to work:
 """
 
 #: The dashboard tools the Explore agent gets: reading the dashboard and adding its own nodes.
-EXPLORE_TOOLS = (
-    "list_components",
-    "get_dashboard",
-    "preview_dashboard",
-    "add_node",
-    "set_config",
-    "connect",
-    "set_transform",
-)
+EXPLORE_TOOLS = ASKING_TOOLS
 
 
 NO_MODEL = (
@@ -336,7 +350,9 @@ def create_agent(
         pydantic-ai model settings for every request, e.g. ``{"temperature": 0}``.
     tools
         Names of the dashboard tools to offer, see :func:`dashboard_toolset`;
-        defaults to all of them. An agent added to a dashboard for one job,
+        defaults to all of them. Each run is offered those of them its
+        profile offers (``PROFILE_TOOLS``), e.g. no tile tools while editing
+        a report. An agent added to a dashboard for one job,
         e.g. answering questions about data, can do with a few. This selects
         tools; it is not a restriction of what the agent may do: approvals
         and the user's rights apply as before, and an `AgentSession` adds the
@@ -356,7 +372,8 @@ def create_agent(
         them with the filter bar; when edit_report or set_report is, so do
         the rule that prose about the dashboard goes in the report rather
         than in text tiles and, at each run, the note naming the open
-        standalone report. The line about the command
+        standalone report. A tool counts as offered when the run's profile
+        offers it too, see ``PROFILE_TOOLS``. The line about the command
         palette is left out, since create_agent cannot tell whether a
         session adds those tools.
     catalogue
@@ -383,23 +400,43 @@ def create_agent(
         raise ValueError(NO_MODEL)
     if catalogue not in _CATALOGUES:
         raise ValueError(f"catalogue must be one of {', '.join(_CATALOGUES)}, not {catalogue!r}.")
-    if default_instructions:
-        text = INSTRUCTIONS + (f"\n{instructions}" if instructions else "")
-    else:
-        text = (f"{instructions}\n\n" if instructions else "") + SAFETY
-        if tools is None or "replace_dashboard" in tools:
-            text += _REVISION
-        if tools is None or "set_title" in tools:
-            text += _TITLE
-        if tools is None or "add_filter" in tools:
-            text += _FILTERS
-        if tools is None or any(name in tools for name in _REPORT_WRITERS):
-            text += _REPORT
+    configured = None if tools is None else set(tools)
+
+    def text_for(deps: t.Any) -> str:
+        def offered(name: str) -> bool:
+            return (configured is None or name in configured) and in_profile(deps, name)
+
+        writes_report = any(offered(name) for name in _REPORT_WRITERS)
+        if default_instructions:
+            commands = not isinstance(deps, FlowDashDeps) or deps.profile in PALETTE_PROFILES
+            general = _GENERAL
+            if not offered("new_dashboard"):
+                general = general.replace(_OPEN_OR_NEW, "").replace(_NEW_DASHBOARD, "")
+            return (
+                general
+                + (_TITLE if offered("set_title") else "")
+                + (_FILTERS if offered("add_filter") else "")
+                + (_REPORT if writes_report else "")
+                + _SAVING
+                + (_COMMANDS if commands else "")
+                + _RIGHTS
+                + _UNTRUSTED
+                + (_REVISION if offered("replace_dashboard") else "")
+                + (f"\n{instructions}" if instructions else "")
+            )
+        return (
+            (f"{instructions}\n\n" if instructions else "")
+            + SAFETY
+            + (_REVISION if offered("replace_dashboard") else "")
+            + (_TITLE if offered("set_title") else "")
+            + (_FILTERS if offered("add_filter") else "")
+            + (_REPORT if writes_report else "")
+        )
+
     agent = Agent(
         model,
         deps_type=FlowDashDeps,
         name=kwargs.pop("name", "FlowDash"),
-        instructions=text or None,
         toolsets=[
             dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
             *kwargs.pop("toolsets", []),
@@ -407,6 +444,11 @@ def create_agent(
         model_settings=model_settings,
         **kwargs,
     )
+
+    # Written at each run, so the rules about tools name only those the run's profile offers.
+    @agent.instructions
+    def general(ctx: RunContext[FlowDashDeps]) -> str:
+        return text_for(ctx.deps).strip()
 
     if catalogue != "none":
         compact = catalogue == "compact"
