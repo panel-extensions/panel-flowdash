@@ -8765,13 +8765,21 @@ class FlowDash(Viewer):
     def node_description(self, instance_id: str) -> str:
         """Return the one-line description stored on node *instance_id*, or ``""``."""
         item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
-        return item.get("description", "") if item is not None else ""
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return ""
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return ""
+        return item.get("description", "")
 
     def set_node_description(self, instance_id: str, description: str | None) -> None:
         """Set the one-line description of node *instance_id*, as one edit."""
+        if self.read_only:
+            raise PermissionError("You may only view this dashboard, so it cannot be changed.")
         item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
         if item is None:
             raise KeyError(f"Unknown node '{instance_id}'.")
+        if "placeholder" in item or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            raise PermissionError(f"You may not edit '{instance_id}'.")
         cleaned = normalize_description(description)
         if cleaned == item.get("description", ""):
             return
@@ -8786,7 +8794,11 @@ class FlowDash(Viewer):
     def node_output_schema(self, instance_id: str) -> dict[str, list[dict[str, str]]]:
         """Return a copy of the cached ``{port: [{"name", "type"}]}`` schema for *instance_id*."""
         item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
-        return copy.deepcopy(item.get("output_schema") or {}) if item is not None else {}
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return {}
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return {}
+        return copy.deepcopy(item.get("output_schema") or {})
 
     def _capture_port_schema(self, instance_id: str, port: str, value: t.Any) -> None:
         if is_failure(value) or is_skipped(value):

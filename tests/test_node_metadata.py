@@ -45,10 +45,6 @@ from panel_flowdash.util import Skipped
 from .test_agent_ops import COMPONENTS as BASE_COMPONENTS
 
 
-class FrameConfig(param.Parameterized):
-    mode = param.Selector(default="sales", objects=["sales", "profit", "fail"])
-
-
 @register(
     page=False,
     component=True,
@@ -812,7 +808,7 @@ class TestOutputSchema:
         editor.new_dashboard("Async")
         editor.add_component("T/async_frame", instance_id="weather")
         editor.dirty = False
-        await asyncio.sleep(0.05)
+        assert await DashboardOps(editor).settled()
         schema = editor.node_output_schema("weather")
         assert "table" in schema
         assert [c["name"] for c in schema["table"]] == ["city", "temp"]
@@ -920,6 +916,14 @@ class TestOutputSchema:
         )
         store.save_asset(model)
 
+        # Record a history version from an authorized editor updating the restricted node's description
+        authorized = _editor(store=store)
+        authorized.load_model(store.load_asset("alice", "r1"))
+        authorized.set_node_description("payroll", "Top secret salaries")
+        authorized.edit_history.flush()
+        authorized.save()
+        authorized.dispose()
+
         editor = _editor(
             store=store,
             authorize_component=lambda entry: entry.app_id != "T/secret_frame",
@@ -934,6 +938,201 @@ class TestOutputSchema:
         ]
         assert ops.node_output_schemas() == {}
         yaml_text = ops.get_dashboard()
-        assert "Private salaries" not in yaml_text
+        assert "Top secret salaries" not in yaml_text
         assert "ssn" not in yaml_text
+
+        # (a) Public FlowDash accessors fail closed on restricted nodes and read_only
+        assert editor.node_description("payroll") == ""
+        assert editor.node_output_schema("payroll") == {}
+        assert editor.node_description("pub") == "Public count"
+        with pytest.raises(PermissionError):
+            editor.set_node_description("payroll", "Overwritten")
+        # Saving after an edit on pub preserves the hidden restricted description intact
+        editor.set_node_description("pub", "Updated public count")
+        editor.save()
+        reloaded = store.load_asset("alice", "r1")
+        by_id = {item.instance_id: item for item in reloaded.items}
+        assert by_id["payroll"].description == "Top secret salaries"
+        assert by_id["pub"].description == "Updated public count"
+
+        editor.read_only = True
+        with pytest.raises(PermissionError):
+            editor.set_node_description("pub", "Blocked by read_only")
+        assert editor.node_description("pub") == "Updated public count"
+        editor.read_only = False
+
+        # (b) EditHistory._redact strips restricted node's description from stored history
+        versions = editor.edit_history.versions
+        assert versions
+        for version in versions:
+            assert "Top secret salaries" not in (version.value or "")
+            assert "Private salaries" not in (version.value or "")
+            assert "Top secret salaries" not in str(version.metadata)
+
+        # (c) preview_editor hides restricted node's description and output schema
+        preview = preview_editor(editor, ops._names())
+        assert preview["nodes"]["payroll"]["status"] == "restricted"
+        assert "description" not in preview["nodes"]["payroll"]
+        assert "output_schema" not in preview["nodes"]["payroll"]
+        assert "Top secret salaries" not in str(preview["nodes"]["payroll"])
+        assert "ssn" not in str(preview["nodes"]["payroll"])
+        assert preview["nodes"]["pub"]["description"] == "Updated public count"
+        editor.dispose()
+
+    def test_history_models_cache_bounded_and_noop_skips_deepcopy(self, monkeypatch):
+        import copy as copy_mod
+
+        editor = _editor(history_limit=5)
+        editor.new_dashboard("Bounded")
+        editor.add_component("T/number", instance_id="n1")
+        editor.edit_history.flush()
+
+        # No-op record() must not deep-copy the model or call to_model() a second time
+        deepcopies = 0
+        original_deepcopy = copy_mod.deepcopy
+
+        def counting_deepcopy(obj, *args, **kwargs):
+            nonlocal deepcopies
+            if isinstance(obj, AssetModel):
+                deepcopies += 1
+            return original_deepcopy(obj, *args, **kwargs)
+
+        monkeypatch.setattr(copy_mod, "deepcopy", counting_deepcopy)
+        editor.edit_history.record("edit", {}, "No-op", None)
+        assert deepcopies == 0
+        monkeypatch.setattr(copy_mod, "deepcopy", original_deepcopy)
+
+        # Many flushed edits past history_limit prune _models to live versions + pinned
+        for i in range(25):
+            editor.set_node_description("n1", f"Version {i}")
+        assert len(editor.edit_history._models) <= 10
+
+        # Coalesced burst intermediate ticks are pruned on flush
+        editor.history_coalesce = 10.0
+        for i in range(25, 45):
+            editor.set_node_description("n1", f"Burst {i}")
+        editor.edit_history.flush()
+        assert len(editor.edit_history._models) <= 10
+
+        # Even with history_limit=None, _models stays capped by the LRU floor (64 + pinned)
+        editor.history_coalesce = 0
+        editor.history_limit = None
+        for i in range(80):
+            editor.set_node_description("n1", f"Unlimited {i}")
+        assert len(editor.edit_history._models) <= 68
+        editor.dispose()
+
+    async def test_explore_promotion_and_copy_preserve_description(self, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        from .test_exploration import _agent, _follow_up, _open
+
+        store = MemoryAssetStore()
+        app, _ = _open(
+            store,
+            monkeypatch,
+            explore_agent=_agent(
+                (
+                    "add_node",
+                    {
+                        "component": "T/scaled",
+                        "name": "sc",
+                        "description": "Initial scale step",
+                    },
+                ),
+                ("connect", {"source": "base.value", "target": "sc.value"}),
+                (
+                    "add_node",
+                    {
+                        "component": "T/scaled",
+                        "name": "s2",
+                        "description": "Final scaled answer",
+                    },
+                ),
+                ("connect", {"source": "sc.out", "target": "s2.value"}),
+            ),
+        )
+        session = app._agent_session
+        editor = app._editor
+        runner = session.explore_runner
+        await runner.run("Scale with descriptions")
+
+        # 1. Copy-on-edit (_copy_earlier) preserves descriptions on copied nodes
+        second = await _follow_up(runner, ("set_config", {"name": "s2", "config": {"factor": 3}}))
+        exploration = session.explorations.exploration()
+        assert exploration.editor.node_description("sc_2") == "Initial scale step"
+        assert exploration.editor.node_description("s2_2") == "Final scaled answer"
+
+        # 2. Promoting the answer to the dashboard (_write) preserves descriptions
+        feed = editor.explore_feed
+        feed.shown = True
+        feed.sync()
+        card = next(a for a in feed.state.artifacts if a.artifact_id == f"explore:{second}:s2_2")
+        await feed.actions.invoke("add_to_dashboard", feed._placement(card))
+        assert editor.node_description("sc_2") == "Initial scale step"
+        assert editor.node_description("s2_2") == "Final scaled answer"
+        editor.dispose()
+
+    def test_inspector_description_handles_stale_removal_and_read_only_sync(self):
+        editor = _editor()
+        editor.new_dashboard("InspectorGuard")
+        editor.add_component("T/number", instance_id="n1", description="Initial")
+        field = editor._inspector._description_field("n1")
+        assert field.disabled is False
+        assert field.visible is True
+
+        # Syncing read_only updates field.disabled and field.visible
+        editor.read_only = True
+        editor.param.trigger("edited")
+        assert field.disabled is True
+        assert field.visible is True
+
+        editor.read_only = False
+        editor.param.trigger("edited")
+        assert field.disabled is False
+
+        # Stale browser commit after node removal does not raise KeyError
+        editor.remove_component("n1")
+        field.value = "Late stale edit"
+        editor.dispose()
+
+    async def test_get_dashboard_tool_loads_stored_dashboard_once(self, tmp_path, monkeypatch):
+        pytest.importorskip("pydantic_ai")
+        from panel_agents import RunState
+        from panel_agents.adapters.pydantic_ai import AgentRunner
+        from pydantic_ai import Agent
+
+        from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
+
+        from .test_agent_tools import scripted
+
+        store = AssetStore(tmp_path / "single_load.db")
+        editor = _editor(store=store)
+        editor.new_dashboard("Stored")
+        ops = DashboardOps(editor)
+        ops.add_node("T/frame", name="sales", description="Regional sales")
+        editor.save()
+        saved_id = editor.dashboard.asset_id
+
+        # Open a different dashboard so get_dashboard(saved_id) hits the stored path
+        editor.new_dashboard("Other")
+        loads = 0
+        orig_load_any = store._load_any
+
+        def counting_load(asset_id):
+            nonlocal loads
+            loads += 1
+            return orig_load_any(asset_id)
+
+        monkeypatch.setattr(store, "_load_any", counting_load)
+
+        toolset = dashboard_toolset(tools=["get_dashboard"])
+        agent = Agent(
+            scripted(("get_dashboard", {"dashboard_id": saved_id})),
+            deps_type=FlowDashDeps,
+            toolsets=[toolset],
+        )
+        runner = AgentRunner(agent, RunState(flush_interval=0), deps=FlowDashDeps(ops))
+        await runner.run("Read stored")
+        assert runner.error is None
+        assert loads == 1
         editor.dispose()

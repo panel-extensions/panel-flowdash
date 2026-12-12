@@ -1816,7 +1816,10 @@ class Inspector(Viewer):
         def on_value(event):
             if syncing[0] or editor.read_only:
                 return
-            editor.set_node_description(instance_id, event.new)
+            try:
+                editor.set_node_description(instance_id, event.new)
+            except (KeyError, PermissionError):
+                return
             cleaned = editor.node_description(instance_id)
             if cleaned != field.value:
                 syncing[0] = True
@@ -1833,6 +1836,7 @@ class Inspector(Viewer):
                     field.value = latest
                 finally:
                     syncing[0] = False
+            field.disabled = editor.read_only
             field.visible = not editor.read_only or bool(latest)
 
         def on_refreshed(only):

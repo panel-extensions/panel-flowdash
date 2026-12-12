@@ -662,6 +662,59 @@ class EditHistory:
         value, revision = self.snapshot()
         return value, revision, copy.deepcopy(self.editor.to_model())
 
+    def _model_cache_limit(self) -> int:
+        return max(self.editor.history_limit or 64, 64)
+
+    def _pinned_revisions(self) -> set[str]:
+        pinned: set[str] = set()
+        for rev in (self._head, self._saved):
+            if rev is not None:
+                pinned.add(rev)
+        if self._baseline is not None:
+            pinned.add(self._baseline[1])
+        if self._pending is not None:
+            if self._pending.base is not None:
+                pinned.add(self._pending.base)
+            pinned.add(self._pending.revision)
+        for request in self._requests.values():
+            if request.revision is not None:
+                pinned.add(request.revision)
+        return pinned
+
+    def _cache_model(self, revision: str, model: AssetModel) -> None:
+        self._models.pop(revision, None)
+        self._models[revision] = model
+        limit = self._model_cache_limit()
+        if len(self._models) <= limit:
+            return
+        pinned = self._pinned_revisions()
+        for key in list(self._models):
+            if len(self._models) <= limit:
+                break
+            if key not in pinned:
+                del self._models[key]
+
+    def _prune_models(self) -> None:
+        if not self._models:
+            return
+        keep = self._pinned_revisions()
+        if (artifact := self.artifact) is not None:
+            for version in artifact.versions:
+                if not getattr(version, "dropped", False):
+                    if (rev := _value_revision(version.value)) is not None:
+                        keep.add(rev)
+        for key in list(self._models):
+            if key not in keep:
+                del self._models[key]
+        limit = self._model_cache_limit()
+        if len(self._models) > limit:
+            pinned = self._pinned_revisions()
+            for key in list(self._models):
+                if len(self._models) <= limit:
+                    break
+                if key not in pinned:
+                    del self._models[key]
+
     def _before_model(
         self,
         base: str | None,
@@ -673,7 +726,9 @@ class EditHistory:
         if base is None:
             return None
         if base in self._models:
-            return self._models[base]
+            model = self._models.pop(base)
+            self._models[base] = model
+            return model
         if fallback is not None:
             return fallback
         if prev_yaml is None and (artifact := self.artifact) is not None:
@@ -711,8 +766,8 @@ class EditHistory:
         if self.active:
             value, revision, model = self._capture()
             self._baseline = (value, revision)
-            self._models[revision] = model
             self._head = self._saved = revision
+            self._cache_model(revision, model)
         if self.shown:
             self.load()
 
@@ -744,8 +799,9 @@ class EditHistory:
         self._close_requests()
         if self.active and self.artifact is not None:
             # Saving can rename the dashboard, which its YAML holds.
-            value, revision, model = self._capture()
+            value, revision = self.snapshot()
             if revision != self._head:
+                model = copy.deepcopy(self.editor.to_model())
                 before_model = self._before_model(self._head, model)
                 self._publish(
                     value,
@@ -765,8 +821,9 @@ class EditHistory:
                     run_id=None,
                     tool_call_id=None,
                 )
-                self._models[revision] = model
                 self._head = revision
+                self._cache_model(revision, model)
+                self._prune_models()
         self._saved = self._head
         self._mark_saved()
 
@@ -842,11 +899,11 @@ class EditHistory:
             self._record_request(agent.run, op, args, label, turn)
             return
         self._close_requests()
-        value, revision, model = self._capture()
-        actor = "user" if agent is None else "agent"
-        run_id = current_run_id() if agent is None else agent.run
-        tool_call_id = None if agent is None else current_tool_call_id()
-        user = self._user() if agent is None else None
+        value, revision = self.snapshot()
+        actor = "user"
+        run_id = current_run_id()
+        tool_call_id = None
+        user = self._user()
         turn_id = turn.id if turn is not None else None
         key = (actor, user, run_id, turn_id)
         now = self._clock()
@@ -857,15 +914,21 @@ class EditHistory:
             and pending.key == key
             and (self._grouping or now - pending.last <= window)
         ):
+            model = (
+                pending.model
+                if revision == pending.revision and pending.model is not None
+                else copy.deepcopy(self.editor.to_model())
+            )
             pending.extend(value, revision, op, args, label, now, model=model)
-            self._models[revision] = model
             self._head = revision
+            self._cache_model(revision, model)
             if not self._grouping:
                 self._schedule()
             return
         self.flush()
         if revision == self._head:
             return
+        model = copy.deepcopy(self.editor.to_model())
         self._ensure_base()
         before_model = self._before_model(self._head, model)
         current = self.editor.dashboard
@@ -896,8 +959,8 @@ class EditHistory:
             model=model,
             before_model=before_model,
         )
-        self._models[revision] = model
         self._head = revision
+        self._cache_model(revision, model)
         if self._grouping:
             return
         if window > 0:
@@ -954,10 +1017,16 @@ class EditHistory:
             self._snapshot_request(request)
 
     def _snapshot_request(self, request: _Request):
-        request.value, request.revision, request.model = self._capture()
-        self._models[request.revision] = request.model
+        value, revision = self.snapshot()
+        model = (
+            request.model
+            if revision == request.revision and request.model is not None
+            else copy.deepcopy(self.editor.to_model())
+        )
+        request.value, request.revision, request.model = value, revision, model
         request.stale = False
-        self._head = request.revision
+        self._head = revision
+        self._cache_model(revision, model)
 
     @contextmanager
     def grouped(self, *, atomic: bool = False):
@@ -1141,11 +1210,15 @@ class EditHistory:
             tool_call_id=None,
         )
         request.before_model = request.model
+        self._prune_models()
 
     def flush(self):
         """Publish the edit in progress, if any, as a version."""
         pending, self._pending = self._pending, None
-        if pending is None or pending.revision == pending.base:
+        if pending is None:
+            return
+        if pending.revision == pending.base:
+            self._prune_models()
             return
         before_model = self._before_model(
             pending.base, pending.model, fallback=pending.before_model
@@ -1161,6 +1234,7 @@ class EditHistory:
             tool_call_id=pending.tool_call_id,
         )
         self._bound()
+        self._prune_models()
 
     def _bound(self):
         """Keep the values of at most about ``history_limit`` versions of the open dashboard in memory.
@@ -1176,6 +1250,7 @@ class EditHistory:
             self.state.drop_artifact_versions(
                 self.artifact_id, before=len(artifact.versions) - limit + 1
             )
+            self._prune_models()
 
     def _publish(self, value: str, metadata: dict[str, t.Any], *, title: str | None, **fields):
         # The event is built here rather than with `publish_artifact`, which
@@ -1360,9 +1435,9 @@ class EditHistory:
         finally:
             self._applying = False
         _, self._head, model = self._capture()
-        self._models[self._head] = model
+        self._cache_model(self._head, model)
         if (applied_rev := _value_revision(version.value)) is not None:
-            self._models[applied_rev] = model
+            self._cache_model(applied_rev, model)
         if self._head == self._saved:
             self.editor.dirty = False
         else:
@@ -1438,7 +1513,7 @@ class EditHistory:
         ):
             if self._head is not None and self._head in self._models:
                 if (applied_rev := _value_revision(applied.value)) is not None:
-                    self._models[applied_rev] = self._models[self._head]
+                    self._cache_model(applied_rev, self._models[self._head])
             self._baseline = None
 
     def _retain(self, asset_id: str) -> list[dict]:

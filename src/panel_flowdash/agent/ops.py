@@ -904,6 +904,62 @@ class DashboardOps:
                 "Only people who can edit this dashboard may read its definition."
             )
 
+    def _is_open_dashboard(self, dashboard_id: str | None) -> bool:
+        return dashboard_id is None or (
+            self.has_open_dashboard
+            and self.editor.dashboard is not None
+            and dashboard_id == self.editor.dashboard.asset_id
+        )
+
+    def _stored_exported(
+        self, dashboard_id: str
+    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str]]:
+        model = self._stored(dashboard_id)
+        if not self._can_read_source(model):
+            raise PermissionError(
+                "Only people who can edit this dashboard may read its definition."
+            )
+        restricted = self.editor._restricted_ids(model)
+        hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
+        return export_model(model, restricted=restricted), hidden, restricted
+
+    def _schemas_from_items(
+        self, items: list[dict[str, t.Any]], *, restricted: set[str] | None = None
+    ) -> dict[str, dict[str, list[dict[str, str]]]]:
+        names = node_names(items)
+        if restricted is None:
+            live = {i["instance_id"]: i for i in self.editor._tile_items}
+            schemas: dict[str, dict[str, list[dict[str, str]]]] = {}
+            for item in items:
+                iid = item["instance_id"]
+                placeholder = live.get(iid, {}).get("placeholder")
+                if placeholder is not None and placeholder.private:
+                    continue
+                if item.get("output_schema"):
+                    schemas[names[iid]] = copy.deepcopy(item["output_schema"])
+            return schemas
+        return {
+            names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
+            for item in items
+            if item["instance_id"] not in restricted and item.get("output_schema")
+        }
+
+    def _get_dashboard_with_schemas(
+        self, dashboard_id: str | None = None
+    ) -> tuple[str, dict[str, dict[str, list[dict[str, str]]]]]:
+        if dashboard_id is None:
+            self._require_open_dashboard()
+        if self._is_open_dashboard(dashboard_id):
+            self._require_source()
+            text = dashboard_to_yaml(self.editor)
+            yaml_text = f"# revision: {_revision(text)}\n{text}"
+            return yaml_text, self._schemas_from_items(self._export()["items"])
+        exported, hidden, restricted = self._stored_exported(dashboard_id)
+        return (
+            dashboard_to_yaml(exported, hidden),
+            self._schemas_from_items(exported["items"], restricted=restricted),
+        )
+
     def get_dashboard(self, dashboard_id: str | None = None) -> str:
         """Return a dashboard as YAML.
 
@@ -927,22 +983,12 @@ class DashboardOps:
         """
         if dashboard_id is None:
             self._require_open_dashboard()
-        if dashboard_id is None or (
-            self.has_open_dashboard
-            and self.editor.dashboard is not None
-            and dashboard_id == self.editor.dashboard.asset_id
-        ):
+        if self._is_open_dashboard(dashboard_id):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
             return f"# revision: {_revision(text)}\n{text}"
-        model = self._stored(dashboard_id)
-        if not self._can_read_source(model):
-            raise PermissionError(
-                "Only people who can edit this dashboard may read its definition."
-            )
-        restricted = self.editor._restricted_ids(model)
-        hidden = [e.to_dict() for e in model.edges if {e.source, e.target} & restricted]
-        return dashboard_to_yaml(export_model(model, restricted=restricted), hidden)
+        exported, hidden, _ = self._stored_exported(dashboard_id)
+        return dashboard_to_yaml(exported, hidden)
 
     def node_output_schemas(
         self, dashboard_id: str | None = None
@@ -950,37 +996,11 @@ class DashboardOps:
         """Return cached ``{node_name: {port: [{"name", "type"}]}}`` for visible nodes."""
         if dashboard_id is None:
             self._require_open_dashboard()
-        if dashboard_id is None or (
-            self.has_open_dashboard
-            and self.editor.dashboard is not None
-            and dashboard_id == self.editor.dashboard.asset_id
-        ):
+        if self._is_open_dashboard(dashboard_id):
             self._require_source()
-            items = self._export()["items"]
-            names = node_names(items)
-            live = {i["instance_id"]: i for i in self.editor._tile_items}
-            schemas: dict[str, dict[str, list[dict[str, str]]]] = {}
-            for item in items:
-                iid = item["instance_id"]
-                placeholder = live.get(iid, {}).get("placeholder")
-                if placeholder is not None and placeholder.private:
-                    continue
-                if item.get("output_schema"):
-                    schemas[names[iid]] = copy.deepcopy(item["output_schema"])
-            return schemas
-        model = self._stored(dashboard_id)
-        if not self._can_read_source(model):
-            raise PermissionError(
-                "Only people who can edit this dashboard may read its definition."
-            )
-        restricted = self.editor._restricted_ids(model)
-        items = export_model(model, restricted=restricted)["items"]
-        names = node_names(items)
-        return {
-            names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
-            for item in items
-            if item["instance_id"] not in restricted and item.get("output_schema")
-        }
+            return self._schemas_from_items(self._export()["items"])
+        exported, _, restricted = self._stored_exported(dashboard_id)
+        return self._schemas_from_items(exported["items"], restricted=restricted)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""

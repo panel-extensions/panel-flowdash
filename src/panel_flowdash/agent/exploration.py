@@ -797,6 +797,7 @@ class ExplorationOps(DashboardOps):
                 copy.deepcopy(item.get("config") or {}),
                 instance_id=new,
                 arrange=True,
+                description=item.get("description") or None,
             )
             copies[node] = new
             self._undo.append(lambda node=node, new=new: self._forget_copy(run, node, new))
@@ -1241,7 +1242,9 @@ class ExplorationOps(DashboardOps):
                 config = copy.deepcopy(item.get("config") or {})
                 pinned()
                 spec, _ = target._new_node(item["component_id"], config)
-                added = target._place_node(spec, config, None, name)
+                added = target._place_node(
+                    spec, config, None, name, description=item.get("description") or None
+                )
                 written.append(added)
                 for edge in plan.incoming[iid]:
                     upstream = target._names()[plan.on_dashboard[edge["source"]]]
