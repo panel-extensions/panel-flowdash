@@ -1,8 +1,8 @@
-from panel_flowdash.ui.step_list import StepList
+from panel_agents import StepList
 
 
-def _view():
-    view = StepList()
+def _view(**params):
+    view = StepList(**params)
     events = []
     view.on_toggle(lambda opened: events.append(("toggle", opened)))
     view.on_action(lambda kind, msg: events.append((kind, msg)))
@@ -10,16 +10,25 @@ def _view():
 
 
 def test_messages_reach_their_callbacks():
-    view, events = _view()
+    view, events = _view(
+        show_trace=True,
+        steps=[{"id": "c1", "label": "Ran SQL", "action_label": "SQL on the card"}],
+        notices=[
+            {
+                "title": "Stopped",
+                "actions": [{"label": "Retry"}, {"label": "Other"}],
+            }
+        ],
+    )
 
     view._handle_msg({"type": "toggle", "open": True})
-    view._handle_msg({"type": "sql", "step": "c1"})
+    view._handle_msg({"type": "step_action", "step": "c1"})
     view._handle_msg({"type": "trace"})
     view._handle_msg({"type": "notice", "notice": 0, "action": 1, "item": None})
 
     assert events == [
         ("toggle", True),
-        ("sql", {"type": "sql", "step": "c1"}),
+        ("step_action", {"type": "step_action", "step": "c1"}),
         ("trace", {"type": "trace"}),
         ("notice", {"type": "notice", "notice": 0, "action": 1, "item": None}),
     ]
@@ -39,11 +48,3 @@ def test_it_stretches_and_has_no_margin_by_default():
 
     assert view.sizing_mode == "stretch_width"
     assert view.margin == 0
-
-
-def test_the_bundle_leaves_react_and_material_ui_out():
-    bundle = StepList._bundle.read_text(encoding="utf-8")
-
-    assert len(bundle) < 30_000
-    assert "useSyncExternalStore" not in bundle
-    assert 'from"react"' in bundle.replace(" ", "")

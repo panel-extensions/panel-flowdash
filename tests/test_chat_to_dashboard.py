@@ -420,7 +420,7 @@ async def test_a_read_only_session_copies_no_answer_from_a_dashboard_hiding_outp
     assert feed._answer_placement((run, "twice")) is None
     target = next(t for t in feed._add_targets() if t.asset_id == mine.asset_id)
     await feed._add_answer((run, "twice"), target)
-    assert "Nothing was added" in feed.snackbar.text.object
+    assert "Nothing was added" in feed.snackbar._text.object
     assert _nodes(store._load_any(mine.asset_id)) == []
     # Once the dashboard lets viewers inspect its outputs, a copy is theirs to take.
     app._editor.settings.viewers_can_inspect = True
