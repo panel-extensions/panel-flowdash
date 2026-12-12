@@ -65,8 +65,9 @@ panel-splitjs = ">=0.4.0"
 # TODO: Add these to conda-forge / pyviz
 panel_reactflow = ">=0.6.0"
 panel_tiles = ">=0.7.0"
-# 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth.
-panel-agents = ">=0.2.0rc0"
+# 0.2.0rc0 adds StepList, AnswerCard, Snackbar and panel_agents.oauth; 0.2.0rc1 previews
+# an answer's first 10 rows with a Show more toggle.
+panel-agents = ">=0.2.0rc1"
 
 [feature.test.dependencies]
 pytest = ">=6"
@@ -107,7 +108,7 @@ test-coverage = { cmd = "pytest -n logical --cov=panel_flowdash --cov-report=xml
 
 [feature.agent.pypi-dependencies]
 # 0.2.0rc0 has panel_agents.oauth, which authenticates OAuth MCP servers with stored tokens.
-panel-agents = { version = ">=0.2.0rc0", extras = ["mcp", "pydantic-ai"] }
+panel-agents = { version = ">=0.2.0rc1", extras = ["mcp", "pydantic-ai"] }
 pydantic-ai-slim = { version = "*", extras = ["mcp"] }
 # Tests spin up in-process, HTTP and stdio FastMCP servers.
 fastmcp-slim = { version = ">=3.3.0", extras = ["server"] }
