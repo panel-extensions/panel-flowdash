@@ -330,6 +330,8 @@ def ops(store):
     editor = ops_editor(store)
     editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="base")
+    # With its report on screen, the assistant is offered the report tools.
+    editor.surface = "report"
     yield DashboardOps(editor)
     editor.dispose()
 

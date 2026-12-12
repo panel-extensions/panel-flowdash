@@ -117,6 +117,7 @@ def test_a_chart_answer_has_a_title_caption_and_chart_data_sql_tabs(page, scheme
     expect(foot).to_have_text("13 rows")
     data.get_by_role("button", name="Show less").click()
     expect(foot).to_have_text("Showing 10 of 13 rows")
+    expect(data.get_by_text("17,192.4")).to_have_count(0)
 
     tabs.get_by_role("button", name="SQL").click()
     expect(card.locator(".pa-answer-card-sql")).to_contain_text("GROUP BY p_year")
