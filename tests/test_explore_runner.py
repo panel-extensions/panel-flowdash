@@ -6,6 +6,7 @@ pytest.importorskip("pydantic_ai")
 
 from panel_agents import ModelChoice
 from pydantic_ai import Agent
+from pydantic_ai.messages import ModelResponse, TextPart
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
@@ -208,9 +209,22 @@ async def test_the_default_explore_agent_shares_the_assistants_model(store, monk
     assert explore.name == "Explore"
     assert explore.model is not None and explore.model.model_name == "test"
     assert _tools(explore) == set(EXPLORE_TOOLS)
-    assert EXPLORE_INSTRUCTIONS.splitlines()[0] in str(explore._instructions)
+    assert EXPLORE_INSTRUCTIONS.splitlines()[0] in await _told(explore, session.explore_runner)
     # The assistant is told that analysis questions belong in the Explore view.
-    assert EDITING.splitlines()[0] in str(session.runner.agent._instructions)
+    assert EDITING.splitlines()[0] in await _told(session.runner.agent, session.runner)
+
+
+async def _told(agent, runner):
+    """Return the instructions *agent* is given at a run with *runner*'s deps."""
+    seen = {}
+
+    def respond(messages, info):
+        seen["instructions"] = info.instructions or ""
+        return ModelResponse(parts=[TextPart("ok")])
+
+    with agent.override(model=FunctionModel(respond)):
+        await agent.run("Hi", deps=runner.deps)
+    return seen["instructions"]
 
 
 async def test_turning_explore_off_leaves_the_assistant_as_it_was(store, monkeypatch):

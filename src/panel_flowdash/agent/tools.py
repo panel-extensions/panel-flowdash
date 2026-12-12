@@ -25,7 +25,7 @@ from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash._deprecated import warn_deprecated
-from panel_flowdash.asset_store import DASHBOARD_KIND
+from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND
 from panel_flowdash.config_check import CheckResult
 from panel_flowdash.editor import export_model
 from panel_flowdash.history import ARTIFACT_KIND, artifact_id_for
@@ -36,6 +36,7 @@ from panel_flowdash.value_text import error_text
 
 from .camera import CaptureUnavailable, look
 from .diff import dashboard_changes
+from .extensions import PROFILES, SURFACE_PROFILES
 from .live import LiveDashboardOps
 from .ops import (
     _NO_OPEN_DASHBOARD,
@@ -172,6 +173,23 @@ def open_model(ops: t.Any) -> AssetModel | None:
     return getattr(editor, "dashboard", None)
 
 
+def run_profile(ops: t.Any, surface: str | None = None) -> str:
+    """Return the profile of a run of the agent *surface* on *ops*, see ``FlowDashDeps.profile``."""
+    if surface is None:
+        surface = "explore" if getattr(ops, "dashboard", None) is not None else "assistant"
+    if surface in PROFILES and surface != "explore":
+        return surface
+    if surface not in SURFACE_PROFILES:
+        raise ValueError(f"Unknown agent surface {surface!r}.")
+    current = open_model(ops)
+    if surface == "explore":
+        return "chat" if current is not None and current.kind == CHAT_KIND else "explore"
+    if getattr(ops, "report_insert", None) is not None:
+        return "report_insert"
+    editor = getattr(ops, "editor", None)
+    return "report_edit" if getattr(editor, "is_report", False) else "dashboard_edit"
+
+
 @dataclass
 class FlowDashDeps:
     """What the dashboard tools run against: the operations of one user's session.
@@ -209,6 +227,22 @@ class FlowDashDeps:
     #: Called with what a request waits for while it waits to edit, then with None.
     on_edit_wait: t.Callable[[str | None], None] | None = field(default=None, repr=False)
     _locked: str | None = field(default=None, repr=False)
+    #: The agent the runs are of, ``"assistant"`` or ``"explore"``; None tells it by *ops*,
+    #: ``"explore"`` for an exploration's.
+    surface: str | None = field(default=None, repr=False)
+
+    @property
+    def profile(self) -> str:
+        """The profile of the run, which decides the tools it is offered, see ``PROFILE_TOOLS``.
+
+        The Explore agent's runs are ``"chat"`` in a chat and ``"explore"``
+        on a dashboard or report. The assistant's are ``"report_insert"``
+        while it inserts at a place in a report, ``"report_edit"`` on a
+        standalone report and ``"dashboard_edit"`` otherwise, also when no
+        asset is open. A host's tools can offer themselves by it, see
+        :func:`offered_in`.
+        """
+        return run_profile(self.ops, self.surface)
 
     @property
     def scope(self) -> list[DataChip]:
@@ -1854,6 +1888,131 @@ LAYOUT_TOOLS = (
 )
 
 
+_TOOL_NAMES = tuple(func.__name__ for func in TOOLS)
+
+#: Reading the open asset and adding nodes of one's own, what every profile may do, and
+#: the tools of the default Explore agent.
+ASKING_TOOLS = (
+    "list_components",
+    "get_dashboard",
+    "preview_dashboard",
+    "add_node",
+    "set_config",
+    "connect",
+    "set_transform",
+)
+
+# What only a dashboard has: tiles, the filter bar, and its YAML, which has no report blocks.
+_DASHBOARD_ONLY = (
+    "validate_dashboard",
+    "place_tile",
+    "arrange_tiles",
+    "add_filter",
+    "remove_filter",
+    "replace_dashboard",
+)
+
+# What opens or creates another asset, which an agent editing a report does not do.
+_OTHER_ASSETS = (
+    "list_dashboards",
+    "open_dashboard",
+    "new_dashboard",
+    "list_templates",
+    "new_dashboard_from_template",
+)
+
+#: The dashboard tools each profile may offer, by profile; see ``FlowDashDeps.profile``.
+#: An agent offers those of its own tools its run's profile has: the Explore view and
+#: chats read the asset and add, change and remove nodes of their own, editing a dashboard has every tool,
+#: editing a report all but those of tiles, the filter bar and other assets, and
+#: inserting at a place in a report only what writes there. On a dashboard the
+#: ``REPORT_TOOLS`` are offered only while it has a report of its own or it is on screen.
+# An exploration keeps the asset's own nodes and earlier answers, so removing and
+# disconnecting there change only the run's own nodes.
+_EXPLORING = tuple(
+    name for name in _TOOL_NAMES if name in (*ASKING_TOOLS, "remove_node", "disconnect")
+)
+
+PROFILE_TOOLS: dict[str, tuple[str, ...]] = {
+    "chat": _EXPLORING,
+    "explore": _EXPLORING,
+    "dashboard_edit": _TOOL_NAMES,
+    "report_edit": tuple(
+        name for name in _TOOL_NAMES if name not in _DASHBOARD_ONLY + _OTHER_ASSETS
+    ),
+    "report_insert": tuple(
+        name
+        for name in _TOOL_NAMES
+        if name
+        in (*ASKING_TOOLS, "remove_node", "disconnect", "get_report", "report_text", "edit_report")
+    ),
+}
+
+#: The profiles the command palette's tools are offered in: those that edit a whole asset.
+PALETTE_PROFILES = ("dashboard_edit", "report_edit")
+
+
+def profile_tools(profile: str) -> tuple[str, ...]:
+    """Return the names of the dashboard tools *profile* offers, e.g. for ``create_agent(tools=...)``."""
+    if profile not in PROFILE_TOOLS:
+        raise ValueError(f"Unknown agent profile {profile!r}; they are {', '.join(PROFILES)}.")
+    return PROFILE_TOOLS[profile]
+
+
+def offered_in(*profiles: str):
+    """Return a pydantic-ai ``prepare`` function offering a tool only in runs of *profiles*.
+
+    A host's tool for one kind of run, e.g. a filter control only a dashboard
+    has, passes it as ``prepare``. A run without ``FlowDashDeps`` gets the tool.
+    """
+    unknown = [p for p in profiles if p not in PROFILES]
+    if unknown:
+        raise ValueError(f"Unknown agent profile {unknown[0]!r}; they are {', '.join(PROFILES)}.")
+
+    async def prepare(ctx: RunContext[t.Any], tool_def: ToolDefinition) -> ToolDefinition | None:
+        return tool_def if _profile(ctx) in (None, *profiles) else None
+
+    return prepare
+
+
+def _profile(ctx: RunContext[t.Any]) -> str | None:
+    return ctx.deps.profile if isinstance(ctx.deps, FlowDashDeps) else None
+
+
+def _has_report(ops: t.Any) -> bool:
+    """Whether the dashboard open in *ops* has a report of its own, or its report is on screen."""
+    editor = getattr(ops, "editor", None)
+    return (
+        getattr(editor, "_report", None) is not None
+        or getattr(editor, "surface", None) == "report"
+    )
+
+
+def in_profile(deps: t.Any, name: str) -> bool:
+    """Whether a run with *deps* may be offered dashboard tool *name*, by its profile.
+
+    Always, without ``FlowDashDeps``. The tool's own conditions, e.g. a
+    vision model for view_dashboard, apply besides.
+    """
+    if not isinstance(deps, FlowDashDeps):
+        return True
+    profile = deps.profile
+    if name not in PROFILE_TOOLS[profile]:
+        return False
+    return not (profile == "dashboard_edit" and name in REPORT_TOOLS and not _has_report(deps.ops))
+
+
+def _in_profile(name: str, prepare):
+    """Return *prepare* for tool *name*, leaving the tool out of runs whose profile lacks it."""
+
+    async def offer(ctx: RunContext[t.Any], tool_def: ToolDefinition) -> ToolDefinition | None:
+        if not in_profile(ctx.deps, name):
+            return None
+        return tool_def if prepare is None else await prepare(ctx, tool_def)
+
+    return offer
+
+
 async def _while_dashboards_on(
     ctx: RunContext[FlowDashDeps], tool_def: ToolDefinition
 ) -> ToolDefinition | None:
@@ -1913,6 +2072,7 @@ def dashboard_toolset(
 
     The tools that change the dashboard run one at a time when the model
     calls several at once; the tools that only read it run in parallel.
+    Each run is offered only those its profile has, see ``PROFILE_TOOLS``.
 
     Raises
     ------
@@ -1941,7 +2101,7 @@ def dashboard_toolset(
             _guarded(func, local_filter if func is add_filter else None),
             takes_ctx=True,
             name=func.__name__,
-            prepare=_PREPARE.get(func),
+            prepare=_in_profile(func.__name__, _PREPARE.get(func)),
             sequential=func in SEQUENTIAL_TOOLS,
         )
     return toolset

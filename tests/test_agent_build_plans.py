@@ -284,8 +284,9 @@ async def test_open_dashboard_read_and_check_tools_guard_when_none_open(monkeypa
     assert previewed["status"] == "ok" and "n" in previewed["nodes"]
     assert "stale" not in previewed["nodes"]
 
-    # Through the agent toolset, each open-dashboard read/check tool reports _NO_OPEN_DASHBOARD.
-    for tool_name in ("validate_dashboard", "preview_dashboard", "get_report", "report_text"):
+    # Through the agent toolset, each open-dashboard read/check tool reports _NO_OPEN_DASHBOARD;
+    # the report's are not offered without a dashboard that has a report.
+    for tool_name in ("validate_dashboard", "preview_dashboard"):
         agent = Agent(
             scripted((tool_name, {}), ("get_dashboard", {})),
             deps_type=FlowDashDeps,
