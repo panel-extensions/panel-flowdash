@@ -41,7 +41,7 @@ class OutputSwitch:
 
     In edit mode the report's Layout tab is its block editor, and the
     Dataflow tab, which both outputs share, keeps the output it was opened
-    from, so Layout goes back to it. The report has no Split tab.
+    from, so Layout goes back to it.
     """
 
     def __init__(self, editor: FlowDash, **params: t.Any):
@@ -74,18 +74,14 @@ class OutputSwitch:
         return editor.mode if editor.surface == "workspace" else None
 
     def tabs(self, tabs: dict[str, str]) -> dict[str, str]:
-        """Return the edit *tabs* offered for the output on screen: the report has no Split."""
-        if self.output != "report":
-            return tabs
-        return {label: tab for label, tab in tabs.items() if tab != "split"}
+        """Return the edit *tabs* offered for the output on screen."""
+        return tabs
 
     def choose_tab(self, tab: str) -> bool:
         """Show the report's block editor for its Layout tab, returning whether *tab* was the report's."""
         if tab == "dashboard" and self.output == "report":
             self.editor.surface = "report"
             return True
-        if tab == "split":
-            self._edited = "dashboard"
         return False
 
     def edit(self):

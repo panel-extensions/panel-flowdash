@@ -56,11 +56,16 @@ def _labels(editor):
 class TestDashboardBarSections:
     async def test_edit_section(self, editor):
         bar = editor._dashboard_bar
-        assert bar._actions.objects[:2] == [bar.output_toggle, bar.mode_tabs]
+        assert bar._actions.objects[:3] == [bar.output_toggle, bar.mode_tabs, bar.split_button]
         # Without a host's assistant, Ask is offered in view mode only.
         assert bar.ask_button not in bar._actions.objects
         editor.assistant = True
-        assert bar._actions.objects[:3] == [bar.output_toggle, bar.mode_tabs, bar.ask_button]
+        assert bar._actions.objects[:4] == [
+            bar.output_toggle,
+            bar.mode_tabs,
+            bar.split_button,
+            bar.ask_button,
+        ]
         for item in (bar.settings_button, bar.overflow, bar.discard_button, bar.done_button):
             assert item in bar._actions.objects
         assert bar._actions.objects[-3:] == [

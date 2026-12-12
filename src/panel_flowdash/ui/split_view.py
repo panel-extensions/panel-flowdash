@@ -24,7 +24,12 @@ from panel.custom import JSComponent
 from panel.viewable import Viewer
 from panel_splitjs import HSplit
 
-from panel_flowdash.ui.sidecar import SIDECAR_MAX_WIDTH, SIDECAR_MIN_WIDTH, SIDECAR_WIDTH
+from panel_flowdash.ui.sidecar import (
+    CONTENT_MIN_WIDTH,
+    SIDECAR_MAX_WIDTH,
+    SIDECAR_MIN_WIDTH,
+    SIDECAR_WIDTH,
+)
 
 STORAGE_KEY = "panel-flowdash.editor.split"
 
@@ -50,6 +55,9 @@ def storage_key() -> str:
 
 
 DEFAULT_SIZES = (55.0, 45.0)
+
+#: The narrowest width the report pane takes when docked beside the canvas, letting the canvas shrink first.
+REPORT_MIN_WIDTH = 540
 
 #: The width of the Ask panel docked left of a dashboard, until the person drags it.
 ASK_WIDTH = 480
@@ -201,6 +209,34 @@ def valid_sizes(sizes: t.Any) -> tuple[float, float] | None:
     return left, right
 
 
+def sizes_for_min_right(
+    sizes: tuple[float, float],
+    available: int | None,
+    min_right: int,
+    *,
+    min_left: int = CONTENT_MIN_WIDTH,
+    gutter: int = 8,
+) -> tuple[float, float]:
+    """Return *sizes* widened on the right so the right pane gets at least *min_right* px.
+
+    The left pane shrinks first down to *min_left* px; when *available* is unknown or
+    the right pane already meets *min_right*, *sizes* is returned unchanged.
+    """
+    if available is None or min_right <= 0:
+        return sizes
+    usable = available - gutter
+    if usable <= 0:
+        return sizes
+    needed = 100.0 * min_right / usable
+    cap = 100.0 * max(0, usable - min_left) / usable
+    target_right = min(max(sizes[1], min(needed, cap)), 90.0)
+    if target_right <= sizes[1]:
+        return sizes
+    right = round(target_right, 2)
+    left = round(100.0 - right, 2)
+    return left, right
+
+
 def is_collapsed(collapsed: int | None, sizes: t.Any) -> int | None:
     """Return which pane (0 left, 1 right) the split shows collapsed, or None."""
     if collapsed in (0, 1):
@@ -327,6 +363,8 @@ class SplitView(Viewer):
             margin=0,
         )
         self.split.param.watch(self._on_split_changed, ["sizes", "collapsed"])
+        # Programmatic floor sizes applied for a narrow report pane, kept separate from preferences.
+        self._floor_sizes: tuple[float, float] | None = None
         self.events = SplitEvents(on_resize=on_resize)
         # Applied once: a re-render must not pull in what another tab stored since.
         self.loaded = False
@@ -356,24 +394,64 @@ class SplitView(Viewer):
         split = self.split
         collapsed = is_collapsed(split.collapsed, split.sizes)
         if collapsed is not None:
+            self._floor_sizes = None
             if self.on_collapse is not None:
                 self.on_collapse(collapsed)
             return
         sizes = valid_sizes(split.sizes)
-        if sizes is None or sizes == self.preferences.sizes:
+        if sizes is None:
+            return
+        if (
+            self._floor_sizes is not None
+            and abs(sizes[0] - self._floor_sizes[0]) < 1.0
+            and abs(sizes[1] - self._floor_sizes[1]) < 1.0
+        ):
+            return
+        self._floor_sizes = None
+        if sizes == self.preferences.sizes:
             return
         self.preferences.sizes = sizes
         split.expanded_sizes = sizes
         if self.on_resize is not None:
             self.on_resize()
 
-    def show(self, left: list, right: list):
-        """Put *left* (the canvas) and *right* (the grid and its controls) in the panes."""
-        self.left[:] = [*left, self.events]
-        self.right[:] = right
+    def apply_min_right(self, available: int | None, min_right: int):
+        """Ensure the right pane gets at least *min_right* px without overwriting stored preferences."""
+        if self.split.collapsed is not None:
+            return
+        base = self.preferences.sizes
+        target = sizes_for_min_right(base, available, min_right, gutter=self.split.gutter_size)
+        self._floor_sizes = target if target != base else None
+        if self.split.sizes != target or self.split.expanded_sizes != target:
+            self.split.param.update(sizes=target, expanded_sizes=target)
+
+    def show(
+        self,
+        left: list,
+        right: list,
+        *,
+        scroll: t.Literal["both-auto", "y-auto", "x-auto", "both", "x", "y"] | bool = "both-auto",
+    ):
+        """Put *left* (the canvas) and *right* (the open view) in the panes."""
+        if self.right.scroll != scroll:
+            self.right.scroll = scroll
+        new_left = [*left, self.events]
+        if list(self.left) != new_left:
+            self.left[:] = new_left
+        new_right = list(right)
+        if list(self.right) != new_right:
+            self.right[:] = new_right
+
+    def clear(self):
+        """Empty both panes while the split is not on screen."""
+        if self.left.objects:
+            self.left[:] = []
+        if self.right.objects:
+            self.right[:] = []
 
     def restore(self):
         """Open both panes at the remembered sizes, e.g. after one was collapsed."""
+        self._floor_sizes = None
         sizes = self.preferences.sizes
         self.split.param.update(collapsed=None, sizes=sizes, expanded_sizes=sizes)
 

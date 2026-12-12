@@ -39,8 +39,11 @@ def _nodes(editor):
 def _open(page, editor, tab):
     page.set_viewport_size({"width": 1700, "height": 1000})
     serve_component(page, editor)
-    page.get_by_role("button", name=tab).click()
-    wait_until(lambda: editor.mode == {"Layout": "dashboard", "Split": "split"}[tab], page)
+    page.get_by_role("button", name="Layout").click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    if tab == "Split":
+        page.get_by_role("button", name="Show the dataflow beside").click()
+        wait_until(lambda: editor._is_split, page)
     expect(page.locator(".muuri-grid-item")).to_have_count(2)
 
 
@@ -60,7 +63,7 @@ def test_clicking_a_tile_in_the_layout_tab_selects_its_node(page):
     assert not editor.dirty
 
     # The node stays selected on the canvas when switching tabs.
-    page.get_by_role("button", name="Dataflow").click()
+    page.get_by_role("button", name="Dataflow", exact=True).click()
     expect(page.locator(f".react-flow__node[data-id='{map_id}']")).to_have_class(
         re.compile(r"\bselected\b")
     )
