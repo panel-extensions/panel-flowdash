@@ -211,7 +211,9 @@ def usage_index(
     usage: dict[str, list[DashboardRef]] = {}
     for model in dashboards:
         ref = DashboardRef(model.asset_id, model.title, model.kind)
-        for cid in dict.fromkeys(aliases.get(i.component_id, i.component_id) for i in model.items):
+        for cid in dict.fromkeys(
+            aliases.get(i.component_id, i.component_id) for i in model.nodes()
+        ):
             usage.setdefault(cid, []).append(ref)
     return usage
 
