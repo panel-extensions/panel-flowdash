@@ -17,7 +17,7 @@ import time
 import uuid
 import weakref
 from abc import ABC, abstractmethod
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -400,6 +400,119 @@ class AssetModel:
     def owner(self) -> str:
         """The owner principal: the creating user, unless an admin gave it to someone else."""
         return self.user_id
+
+    def nodes(self) -> list[AssetItem]:
+        """Return a shallow list of this model's nodes, in stored order."""
+        return list(self.items)
+
+    def node(self, instance_id: str) -> AssetItem | None:
+        """Return the node with *instance_id*, or None if it is not present."""
+        return next((item for item in self.items if item.instance_id == instance_id), None)
+
+    def node_by_uid(self, uid: str) -> AssetItem | None:
+        """Return the node with globally unique *uid*, or None if it is not present."""
+        return next((item for item in self.items if item.uid == uid), None)
+
+    def all_edges(self) -> list[AssetEdge]:
+        """Return a shallow list of this model's edges, in stored order."""
+        return list(self.edges)
+
+    def edges_into(self, instance_id: str) -> list[AssetEdge]:
+        """Return every edge whose target is *instance_id*, in stored order."""
+        return [edge for edge in self.edges if edge.target == instance_id]
+
+    def edges_from(self, instance_id: str) -> list[AssetEdge]:
+        """Return every edge whose source is *instance_id*, in stored order."""
+        return [edge for edge in self.edges if edge.source == instance_id]
+
+    def upstream(self, ids: str | Iterable[str]) -> set[str]:
+        """Return *ids* and every node of this model that feeds one of them, directly or not."""
+        sources: dict[str, set[str]] = {}
+        for edge in self.edges:
+            sources.setdefault(edge.target, set()).add(edge.source)
+        found = {ids} if isinstance(ids, str) else set(ids)
+        pending = list(found)
+        while pending:
+            for source in sources.get(pending.pop(), ()):
+                if source not in found:
+                    found.add(source)
+                    pending.append(source)
+        return found
+
+    def downstream(self, ids: str | Iterable[str]) -> set[str]:
+        """Return *ids* and every node of this model fed by them, directly or not."""
+        targets: dict[str, set[str]] = {}
+        for edge in self.edges:
+            targets.setdefault(edge.source, set()).add(edge.target)
+        found = {ids} if isinstance(ids, str) else set(ids)
+        pending = list(found)
+        while pending:
+            for target in targets.get(pending.pop(), ()):
+                if target not in found:
+                    found.add(target)
+                    pending.append(target)
+        return found
+
+    def add_node(self, item: AssetItem) -> AssetItem:
+        """Append *item* to this model's nodes, raising ValueError if its instance id already exists."""
+        if self.node(item.instance_id) is not None:
+            raise ValueError(
+                f"Node {item.instance_id!r} already exists in model {self.asset_id!r}."
+            )
+        if not item.uid:
+            item.uid = default_node_uid(self.asset_id, item.instance_id)
+        self.items.append(item)
+        return item
+
+    def remove_node(self, instance_id: str) -> AssetItem | None:
+        """Remove the node with *instance_id* and any edges touching it; return the item, or None."""
+        removed: AssetItem | None = None
+        kept: list[AssetItem] = []
+        for item in self.items:
+            if removed is None and item.instance_id == instance_id:
+                removed = item
+            else:
+                kept.append(item)
+        if removed is None:
+            return None
+        self.items = kept
+        if not any(item.instance_id == instance_id for item in kept):
+            self.edges = [
+                edge
+                for edge in self.edges
+                if edge.source != instance_id and edge.target != instance_id
+            ]
+        return removed
+
+    def replace_nodes(
+        self,
+        nodes: Iterable[AssetItem],
+        edges: Iterable[AssetEdge] | None = None,
+    ) -> None:
+        """Replace this model's nodes, and optionally its edges when *edges* is given."""
+        new_items = list(nodes)
+        for item in new_items:
+            if not item.uid:
+                item.uid = default_node_uid(self.asset_id, item.instance_id)
+        self.items = new_items
+        if edges is not None:
+            self.edges = list(edges)
+
+    def add_edge(self, edge: AssetEdge) -> AssetEdge:
+        """Append *edge* to this model's edges and return it."""
+        self.edges.append(edge)
+        return edge
+
+    def remove_edge(self, source: str, source_port: str, target: str, target_port: str) -> bool:
+        """Remove any edge matching *(source, source_port, target, target_port)*; return whether any was removed."""
+        before = len(self.edges)
+        self.edges = [
+            edge
+            for edge in self.edges
+            if (edge.source, edge.source_port, edge.target, edge.target_port)
+            != (source, source_port, target, target_port)
+        ]
+        return len(self.edges) < before
 
     def to_dict(self) -> dict[str, Any]:
         data = {
