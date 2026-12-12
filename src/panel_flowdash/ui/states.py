@@ -381,7 +381,7 @@ def _dashboard_skeleton(model: AssetModel) -> list[Viewable]:
     top = [entry for entry in shown if entry.get("area") == "top"]
     grid = [entry for entry in shown if entry.get("area") in (None, "grid")]
     if not model.tile_layout:
-        grid = [{}] * min(len(model.items) or 4, 4)
+        grid = [{}] * min(len(model.nodes()) or 4, 4)
     objects = []
     if top:
         objects.append(
@@ -686,9 +686,9 @@ class StartCard(Viewer):
 
 
 def _instance_title(model: AssetModel, instance_id: str, titles: dict[str, str]) -> str:
-    for item in model.items:
-        if item.instance_id == instance_id:
-            return item.config.get("title") or titles.get(item.component_id, item.component_id)
+    item = model.node(instance_id)
+    if item is not None:
+        return item.config.get("title") or titles.get(item.component_id, item.component_id)
     return instance_id
 
 
@@ -709,8 +709,8 @@ def describe_changes(
     component ids to their titles.
     """
     titles = titles or {}
-    before = {item.instance_id: item for item in saved.items} if saved is not None else {}
-    after = {item.instance_id: item for item in current.items}
+    before = {item.instance_id: item for item in saved.nodes()} if saved is not None else {}
+    after = {item.instance_id: item for item in current.nodes()}
     changes: list[tuple[str, str]] = []
 
     def name(model, instance_id):
@@ -728,8 +728,8 @@ def describe_changes(
         if (old.x, old.y) != (new.x, new.y):
             moved = True
 
-    old_edges = {_edge_key(e): e for e in saved.edges} if saved is not None else {}
-    new_edges = {_edge_key(e): e for e in current.edges}
+    old_edges = {_edge_key(e): e for e in saved.all_edges()} if saved is not None else {}
+    new_edges = {_edge_key(e): e for e in current.all_edges()}
 
     def connection(model, key):
         source, _source_port, target, target_port = key

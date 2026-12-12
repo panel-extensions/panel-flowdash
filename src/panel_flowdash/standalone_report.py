@@ -29,7 +29,7 @@ from panel_flowdash.report import block_kind, map_report, placeholder_refs, repo
 def _node_names(model: AssetModel) -> dict[str, str]:
     from panel_flowdash.agent.yaml_format import node_names
 
-    return node_names([item.to_dict() for item in model.items])
+    return node_names([item.to_dict() for item in model.nodes()])
 
 
 def used_nodes(model: AssetModel, blocks: Iterable[Mapping[str, t.Any]]) -> set[str]:
@@ -39,7 +39,8 @@ def used_nodes(model: AssetModel, blocks: Iterable[Mapping[str, t.Any]]) -> set[
     block the nodes its turn made; a text block reads the nodes its
     placeholders name.
     """
-    present = {item.instance_id for item in model.items}
+    nodes = model.nodes()
+    present = {item.instance_id for item in nodes}
     groups = {group.id: group.nodes for group in model.groups}
     ids_by_name = {name: iid for iid, name in _node_names(model).items()}
     used: set[str] = set()
@@ -50,7 +51,7 @@ def used_nodes(model: AssetModel, blocks: Iterable[Mapping[str, t.Any]]) -> set[
         elif kind == "group":
             used.update(groups.get(block["group"], ()))
         elif kind == "turn":
-            used.update(item.instance_id for item in model.items if item.origin == block["turn"])
+            used.update(item.instance_id for item in nodes if item.origin == block["turn"])
         elif kind == "text":
             used.update(
                 ids_by_name[name]
@@ -62,17 +63,7 @@ def used_nodes(model: AssetModel, blocks: Iterable[Mapping[str, t.Any]]) -> set[
 
 def with_upstream(model: AssetModel, nodes: Collection[str]) -> set[str]:
     """Return *nodes* and every node of *model* that feeds one of them, directly or not."""
-    sources: dict[str, set[str]] = {}
-    for edge in model.edges:
-        sources.setdefault(edge.target, set()).add(edge.source)
-    found = set(nodes)
-    pending = list(found)
-    while pending:
-        for source in sources.get(pending.pop(), ()):
-            if source not in found:
-                found.add(source)
-                pending.append(source)
-    return found
+    return model.upstream(nodes)
 
 
 def standalone_report(

@@ -264,14 +264,15 @@ class AssetsAdmin(Viewer):
 
     def _issues(self, model: AssetModel) -> tuple[int, tuple[str, ...]]:
         app = self._app
+        nodes = model.nodes()
         if app is None:
-            return len(model.items), ()
+            return len(nodes), ()
         editor = app._editor
         entries = editor._component_entries
         aliases = editor._component_aliases()
         settings = app._component_settings() or {}
         issues = []
-        for item in model.items:
+        for item in nodes:
             cid = editor._resolve_component_id(item.component_id, aliases)
             entry = entries.get(cid)
             if entry is None:
@@ -280,7 +281,7 @@ class AssetsAdmin(Viewer):
                 issues.append(f"{item.instance_id}: {entry.title} failed to load")
             elif placement_refusal(settings, cid, None) == TURNED_OFF:
                 issues.append(f"{item.instance_id}: {entry.title} is {TURNED_OFF}")
-        return len(model.items), tuple(issues)
+        return len(nodes), tuple(issues)
 
     def _access(self, model: AssetModel) -> tuple[tuple[str, ...], bool]:
         """Return who can view *model*, as chips, and whether only its owner can."""
@@ -961,7 +962,9 @@ class AssetsAdmin(Viewer):
                 downloaded.append(did)
                 restricted = self._app._editor._restricted_ids(model)
                 hidden = [
-                    e.to_dict() for e in model.edges if {e.source, e.target} & set(restricted)
+                    e.to_dict()
+                    for e in model.all_edges()
+                    if {e.source, e.target} & set(restricted)
                 ]
                 text = export_text(
                     export_model(model, restricted), "yaml", hidden, asset_id=model.asset_id
