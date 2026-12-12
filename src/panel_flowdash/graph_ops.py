@@ -283,7 +283,7 @@ def copy_nodes(
         Instance ids of the nodes in *source* to copy.
     target
         Optional destination asset model. When given, copied items and edges
-        are appended to ``target.items`` and ``target.edges``, existing target
+        are added to *target* via ``add_node`` and ``add_edge``, existing target
         ids are avoided on collision, and *deduplicate* matches against
         existing target nodes.
     deduplicate

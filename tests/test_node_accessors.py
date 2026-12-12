@@ -249,6 +249,23 @@ class TestAssetModelAccessors:
         assert [(e.source, e.target) for e in model.all_edges()] == [("agg", "chart")]
         assert model.remove_node("flt") is None
 
+        # Legacy duplicate instance_ids keep incident edges until the last copy is removed.
+        dup_model = _sample_model()
+        dup_copy = AssetItem("flt", "Filter", uid="uid-flt-dup")
+        dup_model.items.append(dup_copy)
+        first_removed = dup_model.remove_node("flt")
+        assert first_removed is not None
+        assert first_removed.uid == "uid-flt"
+        assert dup_model.node("flt") is dup_copy
+        assert len(dup_model.edges_into("flt")) == 1
+        assert len(dup_model.edges_from("flt")) == 2
+        second_removed = dup_model.remove_node("flt")
+        assert second_removed is dup_copy
+        assert dup_model.node("flt") is None
+        assert dup_model.edges_into("flt") == []
+        assert dup_model.edges_from("flt") == []
+        assert [(e.source, e.target) for e in dup_model.all_edges()] == [("agg", "chart")]
+
     def test_replace_nodes_with_and_without_edges(self):
         model = _sample_model()
         new_item = AssetItem(instance_id="only", component_id="Text", uid="")
