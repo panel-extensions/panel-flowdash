@@ -768,6 +768,19 @@ class BaseAssetStore(ABC):
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         """Delete a dashboard owned by *user_id*. Returns whether one was removed."""
 
+    def delete_asset_unless_discussed(self, user_id: str, asset_id: str) -> bool:
+        """Delete a dashboard owned by *user_id* unless it has comment threads.
+
+        Returns whether one was removed. Stores that can check and delete
+        in one transaction override this, so a comment written meanwhile is
+        never deleted unseen.
+        """
+        with _memory_comments_lock:
+            document = self.load_comments(asset_id) or {}
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            return self.delete_asset(user_id, asset_id)
+
     @abstractmethod
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         """Retitle a dashboard owned by *user_id*. Returns whether one was updated."""
@@ -1664,6 +1677,24 @@ class AssetStore(BaseAssetStore):
             cursor = conn.execute(
                 "DELETE FROM assets WHERE asset_id = ? AND user_id = ?",
                 (asset_id, user_id),
+            )
+            if cursor.rowcount > 0:
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
+        return cursor.rowcount > 0
+
+    def delete_asset_unless_discussed(self, user_id: str, asset_id: str) -> bool:
+        with self._get_conn() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            document = _decode_comments(row["document_json"] if row else None)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            cursor = conn.execute(
+                "DELETE FROM assets WHERE asset_id = ? AND user_id = ?", (asset_id, user_id)
             )
             if cursor.rowcount > 0:
                 conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))

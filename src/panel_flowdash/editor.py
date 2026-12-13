@@ -2217,6 +2217,7 @@ class FlowDash(Viewer):
         self._edit_count = 0
         # Moves made in this session by their history version id, so undo can reach their target.
         self._moves: dict[str, t.Any] = {}
+        self._separate_uids = True
         # Whether the tiles' menus were last offered Move to… and Copy to…, see `_sync_move_actions`.
         self._offered_move: bool | None = None
         # Defaults set while an edit rewired an input, by node, keys and `_edit_count` then.
@@ -10927,6 +10928,7 @@ class FlowDash(Viewer):
         self._record_defaults()
         self._history.flush()
         model = self.to_model()
+        uids = {item.instance_id: item.uid for item in model.nodes()}
         done = move.transfer(
             self,
             model,
@@ -10937,14 +10939,27 @@ class FlowDash(Viewer):
         )
         if mode != move.MOVE:
             return done
-        with self._quiet_history():
-            self.load_model(model)
-        self._record_edit(
-            done.label,
-            op=move.MOVE_OP,
-            args={"target": done.target.asset_id, "nodes": len(done.result.plan.moved)},
-        )
-        self.save()
+        uid_map = done.result.uid_map
+        args = {
+            "target": done.target.asset_id,
+            "nodes": len(done.result.plan.moved),
+            "uids": {
+                iid: [uids[iid], uid_map.get(uids[iid], uids[iid])]
+                for iid in done.result.plan.moved
+                if iid in uids
+            },
+        }
+        try:
+            # Atomic: a source that cannot save is put back as it was, with no version of the move.
+            with self._history.grouped(atomic=True):
+                with self._quiet_history():
+                    self.load_model(model)
+                self._record_edit(done.label, op=move.MOVE_OP, args=args)
+                self.save()
+        except BaseException:
+            move.revert(self, done)
+            raise
+        move.settle(self, done)
         applied = self._history.artifact.applied_version if self._history.artifact else None
         if applied is not None:
             self._moves[applied.metadata.get("version_id")] = done
@@ -10995,17 +11010,47 @@ class FlowDash(Viewer):
             and stored.revision == self.dashboard.revision
         )
 
-    def _detach_moved(self, done) -> None:
-        """Give the nodes an undone move put back here fresh uids, as its target keeps the originals."""
-        for iid in done.result.plan.moved:
-            for item in self._tile_items:
-                if item["instance_id"] == iid and item.get("uid"):
-                    self._set_item_identity(
-                        iid,
-                        uid=new_node_uid(),
-                        copied_from={"asset": done.target.asset_id, "uid": item["uid"]},
-                    )
-                    break
+    def _separate_moved_uids(self, model: AssetModel) -> list[tuple[str, str, dict[str, str]]]:
+        """Give nodes of *model* that a move left in its target a uid of their own; return the changes.
+
+        A node a move sent to another asset keeps its uid there. When a
+        version from before the move, or one after an undo that left the
+        target as it was, puts the node back here, it gets a uid derived from
+        the original and this dashboard, the same every time, and
+        ``copied_from`` pointing at the node the target holds, so no two
+        nodes share a uid whichever versions are restored, in this session
+        or a later one.
+        """
+        from panel_flowdash import move
+
+        artifact = self._history.artifact if self._history.active else None
+        if self.store is None or artifact is None or not self._separate_uids:
+            return []
+        changes = []
+        held: dict[str, set[str]] = {}
+        for version in artifact.versions:
+            metadata = version.metadata
+            args = metadata.get("args") or {}
+            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
+                continue
+            target_id = args.get("target")
+            if target_id not in held:
+                other = self.store._load_any(target_id)
+                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+            for iid, (uid, target_uid) in args["uids"].items():
+                item = model.node(iid)
+                if item is None or item.uid != uid or target_uid not in held[target_id]:
+                    continue
+                item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
+                item.copied_from = {"asset": target_id, "uid": target_uid}
+                changes.append((iid, item.uid, item.copied_from))
+        return changes
+
+    def _separate_canvas_uids(self) -> None:
+        """Apply :meth:`_separate_moved_uids` to the canvas without making an edit of it."""
+        for iid, uid, copied_from in self._separate_moved_uids(self.to_model()):
+            self._set_item_identity(iid, uid=uid, copied_from=copied_from)
+        self._history._head = self._history.snapshot()[1]
 
     def _take_back_move(self, done) -> bool:
         """Put the nodes of an undone move back here, and take them out of its target if it is unchanged.
@@ -11019,14 +11064,14 @@ class FlowDash(Viewer):
             return False
         keeps = not move.can_take_back(self, done)
         if keeps:
-            self._detach_moved(done)
+            self._separate_canvas_uids()
         try:
             self.save()
         except (AssetStoreError, RuntimeError, PermissionError):
             return False
         if keeps or not move.take_back(self, done):
             if not keeps:
-                self._detach_moved(done)
+                self._separate_canvas_uids()
                 self.save()
             self._notify(
                 "warning",
@@ -11055,6 +11100,7 @@ class FlowDash(Viewer):
         else:
             try:
                 self.save()
+                move.settle(self, done)
                 return True
             except (AssetStoreError, RuntimeError, PermissionError):
                 move.take_back(self, done)
@@ -11105,7 +11151,12 @@ class FlowDash(Viewer):
             If undoing would bring back such a node; nothing changes.
         """
         moved = self._applied_move()
-        undone = self._history.undo(whole_runs=whole_runs)
+        # The target may still be taken back, so the nodes keep their uids until it is known.
+        self._separate_uids = moved is None
+        try:
+            undone = self._history.undo(whole_runs=whole_runs)
+        finally:
+            self._separate_uids = True
         if undone and moved is not None and self._applied_move() is not moved:
             if not self._take_back_move(moved):
                 self._history.redo()
@@ -11140,6 +11191,7 @@ class FlowDash(Viewer):
         dashboard was opened, and never with what the version says of it.
         """
         model = self._restore_model(text)
+        self._separate_moved_uids(model)
         title = self._renamed_title(model.title)
         model.title = self.dashboard.title if self.dashboard is not None else title
         # Loading the whole model replaces the dashboard, whose stored title stays as it was.

@@ -275,8 +275,13 @@ class MoveDialog(Viewer):
         """Take the move back, out of the target too if nobody has edited it since."""
         if self._done is None or not self._editor.can_undo:
             return
-        self._editor.undo()
-        self.status.object = "Moved back."
+        if not self._editor.undo():
+            self._fail(
+                "Could not move the nodes back, so they stay in "
+                f"{self._done.target.title}. Check that you can still edit {self._editor.dashboard.title}."
+            )
+            return
+        self.status.param.update(object="Moved back.", sx={})
         self.undo_button.visible = False
         self.open_button.visible = False
 

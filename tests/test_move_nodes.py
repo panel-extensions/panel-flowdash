@@ -1139,9 +1139,244 @@ def test_undo_keeps_the_threads_when_the_store_refuses_to_delete_the_target(
     source_id = editor.dashboard.asset_id
     _add_comments(store, source_id, _comment("c1", "double"))
     done = editor.move_to(["double"], kind="dashboard", title="Doubles")
-    monkeypatch.setattr(store, "delete_asset", lambda *args: False)
+    monkeypatch.setattr(store, "delete_asset_unless_discussed", lambda *args: False)
 
     assert editor.undo()
 
     assert _comment_ids(store, done.target.asset_id) == ["c1"]
     assert _comment_ids(store, source_id) == []
+
+
+def _conflicting_source_save(editor, store, monkeypatch):
+    """Make the first save of the open dashboard after this call fail as if saved elsewhere."""
+    from panel_flowdash.asset_store import AssetConflictError
+
+    source_id = editor.dashboard.asset_id
+    real = store.save_asset
+
+    def save(model):
+        if model.asset_id == source_id:
+            monkeypatch.setattr(store, "save_asset", real)
+            raise AssetConflictError(model.asset_id, model.revision, (model.revision or 0) + 1)
+        return real(model)
+
+    monkeypatch.setattr(store, "save_asset", save)
+
+
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_source_that_cannot_save_leaves_the_move_undone_everywhere(
+    editor, store, monkeypatch, existing
+):
+    from panel_flowdash.asset_store import AssetConflictError
+
+    source_id = editor.dashboard.asset_id
+    _add_comments(store, source_id, _comment("c1", "double"))
+    target = store.create_asset("alice", "Existing") if existing else None
+    before = {a.asset_id for a in store.all_assets()}
+    undo_label = editor._history.undo_label
+    _conflicting_source_save(editor, store, monkeypatch)
+
+    with pytest.raises(AssetConflictError):
+        if existing:
+            editor.move_to(["double"], target.asset_id)
+        else:
+            editor.move_to(["double"], kind="dashboard", title="Doubles")
+
+    assert _stored_ids(store, source_id) == ["double", "other", "src"]
+    assert _comment_ids(store, source_id) == ["c1"]
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+    assert editor._moves == {}
+    assert editor._history.undo_label == undo_label
+    if existing:
+        assert _stored_ids(store, target.asset_id) == []
+        assert _comment_ids(store, target.asset_id) == []
+    else:
+        assert {a.asset_id for a in store.all_assets()} == before
+
+
+def test_undo_with_a_refused_copy_back_keeps_the_target(editor, store, monkeypatch):
+    source_id = editor.dashboard.asset_id
+    _add_comments(store, source_id, _comment("c1", "double"))
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    real = store.update_comments
+    monkeypatch.setattr(
+        store,
+        "update_comments",
+        lambda aid, change: None if aid == source_id else real(aid, change),
+    )
+
+    assert editor.undo()
+
+    assert _stored_ids(store, done.target.asset_id) == ["double", "src"]
+    assert _comment_ids(store, done.target.asset_id) == ["c1"]
+
+
+def test_a_thread_started_before_the_delete_keeps_the_created_target(editor, store, monkeypatch):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    target_id = done.target.asset_id
+    real = store.delete_asset_unless_discussed
+
+    def late(user_id, asset_id):
+        _add_comments(store, asset_id, _comment("late", "double"))
+        return real(user_id, asset_id)
+
+    monkeypatch.setattr(store, "delete_asset_unless_discussed", late)
+
+    assert editor.undo()
+
+    assert store.get_asset(target_id) is not None
+    assert _comment_ids(store, target_id) == ["late"]
+
+
+def test_redo_recreating_a_target_checks_access_and_records_history(editor, store):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    target_id = done.target.asset_id
+    assert editor.undo()
+    assert store.get_asset(target_id) is None
+
+    assert editor.redo()
+
+    assert _stored_ids(store, target_id) == ["double", "src"]
+    labels = [r.get("metadata", {}).get("label") for r in store.load_history(target_id)]
+    assert "Moved 1 node from Sales" in labels
+
+
+def test_redo_does_not_recreate_a_target_the_person_may_no_longer_use(editor, store):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    target_id = done.target.asset_id
+    assert editor.undo()
+    editor.authorize_dashboard = _deny(target_id, "view", "edit")
+
+    assert not editor.redo()
+
+    assert store.get_asset(target_id) is None
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+
+def test_undo_keeps_a_target_whose_removed_nodes_have_new_discussions(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    _add_comments(store, target.asset_id, _comment("n1", "double", "started later"))
+
+    assert editor.undo()
+
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+    assert _comment_ids(store, target.asset_id) == ["n1"]
+
+
+def test_redo_is_refused_when_the_leaving_nodes_have_new_discussions(editor, store):
+    source_id = editor.dashboard.asset_id
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    assert editor.undo()
+    _add_comments(store, source_id, _comment("n1", "double", "after the undo"))
+
+    assert not editor.redo()
+
+    assert _stored_ids(store, target.asset_id) == []
+    assert _comment_ids(store, source_id) == ["n1"]
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+
+
+def _uids(editor):
+    return {item.instance_id: item.uid for item in editor.to_model().nodes()}
+
+
+def test_source_only_undo_keeps_distinct_uids_across_history_and_sessions(editor, store):
+    target = store.create_asset("alice", "Existing")
+    original = _uids(editor)["double"]
+    editor.move_to(["double"], target.asset_id)
+    editor.authorize_dashboard = _deny(target.asset_id, "edit")
+    versions = len(editor._history.versions)
+
+    assert editor.undo()
+
+    separate = _uids(editor)["double"]
+    assert separate != original
+    assert editor.to_model().node("double").copied_from == {
+        "asset": target.asset_id,
+        "uid": original,
+    }
+    assert store.get_asset(target.asset_id).node("double").uid == original
+    # The identity change is no step of its own: undo added no version.
+    assert len(editor._history.versions) == versions
+
+    # Going further back, and forward again, never brings the target's uid back.
+    while editor.can_undo and editor.undo():
+        assert _uids(editor).get("double") != original
+    while editor.can_redo and editor.redo():
+        assert _uids(editor).get("double") != original
+
+    reopened = FlowDash(
+        components=_COMPONENTS,
+        include_builtin_components=False,
+        store=store,
+        user="alice",
+        notifications=False,
+        authorize_dashboard=_deny(target.asset_id, "edit"),
+    )
+    try:
+        reopened.load_model(store.get_asset(editor.dashboard.asset_id))
+        while reopened.can_undo and reopened.undo():
+            assert _uids(reopened).get("double") != original
+    finally:
+        reopened.dispose()
+
+
+def test_a_second_session_undoing_the_move_gets_a_distinct_uid(editor, store):
+    target = store.create_asset("alice", "Existing")
+    original = _uids(editor)["double"]
+    editor.move_to(["double"], target.asset_id)
+    fresh = FlowDash(
+        components=_COMPONENTS,
+        include_builtin_components=False,
+        store=store,
+        user="alice",
+        notifications=False,
+        authorize_dashboard=_deny(target.asset_id, "edit"),
+    )
+    try:
+        fresh.load_model(store.get_asset(editor.dashboard.asset_id))
+        assert fresh.undo()
+        assert "double" in _uids(fresh)
+        assert _uids(fresh)["double"] != original
+    finally:
+        fresh.dispose()
+
+
+def test_deduplicated_upstream_provenance_uses_the_target_uid(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["src"], target.asset_id, mode="copy")
+    held = {item.instance_id: item.uid for item in store.get_asset(target.asset_id).nodes()}
+    assert len(held) == 1
+    ((_, held_uid),) = held.items()
+    editor.move_to(["double", "other"], target.asset_id)
+    editor.authorize_dashboard = _deny(target.asset_id, "edit")
+
+    assert editor.undo()
+
+    in_target = {i.instance_id: i.uid for i in store.get_asset(target.asset_id).nodes()}
+    for item in editor.to_model().nodes():
+        if item.copied_from and item.copied_from["asset"] == target.asset_id:
+            assert item.copied_from["uid"] in in_target.values()
+            assert item.uid not in in_target.values()
+    assert held_uid in in_target.values()
+
+
+def test_the_move_dialog_does_not_report_success_for_a_refused_undo(editor, store):
+    from panel_flowdash.ui.move_dialog import MoveDialog
+
+    target = store.create_asset("alice", "Existing")
+    done = editor.move_to(["double"], target.asset_id)
+    dialog = editor._move_dialog
+    dialog._done = done
+    dialog.undo_button.visible = True
+    editor.authorize_dashboard = _deny(editor.dashboard.asset_id, "edit")
+
+    dialog.undo()
+
+    assert dialog.status.object != "Moved back."
+    assert dialog.undo_button.visible
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+    assert isinstance(dialog, MoveDialog)
