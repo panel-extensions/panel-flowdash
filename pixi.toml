@@ -104,6 +104,9 @@ geopandas = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"
+# The prompt-cache test reads the request body an OpenRouter model sends.
+httpx = "*"
+openai = "*"
 
 [feature.test.tasks]
 test = { cmd = "pytest", depends-on = ["compile"] }

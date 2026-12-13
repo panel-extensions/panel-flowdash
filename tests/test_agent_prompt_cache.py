@@ -35,7 +35,6 @@ async def test_the_instructions_start_with_a_literal_part(ops, factory):  # noqa
         first = parts[0]
         assert not first.dynamic
         assert "get_dashboard" in first.content and "Components you may place" not in first.content
-        assert all(part.dynamic for part in parts[1:])
 
 
 async def test_the_literal_instructions_follow_the_profile_of_each_run(ops):  # noqa: F811

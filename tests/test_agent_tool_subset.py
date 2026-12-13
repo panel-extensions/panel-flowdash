@@ -5,7 +5,7 @@ import pytest
 pytest.importorskip("pydantic_ai")
 
 from panel_agents.adapters.pydantic_ai import AgentRunner
-from pydantic_ai.messages import ModelResponse, TextPart
+from pydantic_ai.messages import ModelResponse, TextPart, ToolCallPart
 from pydantic_ai.models.function import FunctionModel
 
 from panel_flowdash import MemoryAssetStore
@@ -78,6 +78,30 @@ async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their
     assert instructions + "\n" == INSTRUCTIONS.replace(_REPORT, "")
     own = await _request(surface="workspace", default_instructions=False, catalogue="none")
     assert own["instructions"] == (SAFETY + _REVISION + _TITLE + _FILTERS).strip()
+
+
+async def test_the_instructions_are_written_once_per_run_while_the_tools_follow_the_asset():
+    # The instructions are literal text so they keep the prompt-cache breakpoint; they are
+    # rendered at the start of a run, the tools offered are re-read at every request.
+    seen = []
+    editor = FlowDash()
+    editor.surface = "report"
+
+    def respond(messages, info):
+        seen.append(([tool.name for tool in info.function_tools], info.instructions))
+        if len(seen) == 1:
+            editor.surface = "workspace"
+            return ModelResponse(parts=[ToolCallPart("get_dashboard", {})])
+        return ModelResponse(parts=[TextPart("ok")])
+
+    try:
+        agent = create_agent(FunctionModel(respond))
+        await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
+    finally:
+        editor.dispose()
+    (first_tools, first), (second_tools, second) = seen
+    assert "edit_report" in first_tools and "edit_report" not in second_tools
+    assert first == second
 
 
 async def test_subset_keeps_tool_order_and_collapses_duplicates():
