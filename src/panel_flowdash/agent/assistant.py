@@ -457,8 +457,8 @@ def create_agent(
     # Written at the start of each run, so the rules about tools name only those the run's
     # profile offers, and sent as literal text, so the provider's prompt cache keeps them:
     # pydantic-ai places the instructions' cache breakpoint after the literal parts only,
-    # and an instructions function's part never counts as one. They change only with the
-    # profile, which changes the tools too, so the cache is cold then anyway.
+    # and an instructions function's part never counts as one. They change only when the
+    # tools offered do, and those come first in the prompt, so the cache is cold then anyway.
     def general(ctx: RunContext[FlowDashDeps]) -> Capability[FlowDashDeps]:
         return Capability(instructions=text_for(ctx.deps).strip())
 
