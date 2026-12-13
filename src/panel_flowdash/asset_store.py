@@ -1435,6 +1435,8 @@ def _clone_item(item: AssetItem) -> AssetItem:
     cf = d["copied_from"]
     if cf is not None:
         d["copied_from"] = cf.copy()
+    schema = d["output_schema"]
+    d["output_schema"] = _clone_json(schema) if schema else {}
     cloned.__dict__ = d
     return cloned
 
