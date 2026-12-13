@@ -8,6 +8,7 @@ import pytest
 from panel_agents import RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
 
+from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.step_text import (
     NOTICE_ACTIONS,
     NOTICES,
@@ -23,7 +24,7 @@ from panel_flowdash.agent.step_text import (
 )
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
-from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
+from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data
 
 STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
@@ -149,6 +150,73 @@ def test_adding_or_changing_a_query_node_is_a_step_that_ran_sql():
 def test_an_undescribed_tool_falls_back_on_its_label_then_its_name():
     assert describe(_state_call("get_report", {})).title == "Read the report"
     assert describe(_state_call("frobnicate_rows", {})).title == "Frobnicate rows"
+
+
+_STEP_ARGS = {
+    "name": "q",
+    "node": "q",
+    "source": "a.x",
+    "target": "b.y",
+    "component": "Views/kpi",
+    "command": "refresh",
+    "title": "Sales",
+    "template": "flowdash:kpis",
+    "column": "region",
+    "field": "limit",
+    "nodes": ["a", "b"],
+    "settings": {"theme": "dark"},
+}
+
+
+@pytest.mark.parametrize("status", ["failed", "denied", "stopped"])
+@pytest.mark.parametrize(
+    "tool",
+    sorted({*STEP_TEXT, *TOOL_LABELS, "frobnicate_rows"}),
+)
+def test_a_step_that_did_not_finish_says_what_it_could_not_do(tool, status):
+    call = _state_call(
+        tool, dict(_STEP_ARGS), None, "failed" if status != "stopped" else "running"
+    )
+    if status == "denied":
+        call.status = "denied"
+    label = step_data(call, live=status != "stopped")["label"]
+    first, verb, *_ = label.split()
+    assert first == "Couldn't" and not verb.endswith("ing"), label
+    assert verb == verb.lower(), label
+
+
+@pytest.mark.parametrize(
+    ("args", "label"),
+    [
+        ({"component": "Test/sql", "config": {"sql": "SELECT 1"}}, "Couldn't run the query"),
+        ({"component": "Sources/table"}, "Couldn't look at table"),
+        ({"component": "Views/kpi"}, "Couldn't draw kpi"),
+        ({"component": "Transforms/filter"}, "Couldn't shape the data with filter"),
+        ({"component": "Widgets/select"}, "Couldn't add select"),
+    ],
+    ids=["sql", "sources", "views", "transforms", "other"],
+)
+def test_a_node_that_could_not_be_added_says_what_kind_it_was(args, label):
+    call = _state_call("add_node", {"name": "q", **args}, None, "failed")
+    assert step_data(call)["label"] == label
+
+
+def test_a_host_words_what_its_step_could_not_do():
+    register_step_text(
+        {
+            "add_metric": lambda args, _result: StepText(
+                f"Used the metric {args['metric']}",
+                running=f"Reading the metric {args['metric']}",
+                failed=f"Couldn't read the metric {args['metric']}",
+            ),
+            "list_tables": StepText("Listed the tables", running="Listing the tables"),
+        }
+    )
+    metric = _state_call("add_metric", {"metric": "transactions"}, None, "failed")
+    assert step_data(metric)["label"] == "Couldn't read the metric transactions"
+    # Without its own wording the step says it from the tool's name, never from the gerund.
+    tables = _state_call("list_tables", {}, None, "failed")
+    assert step_data(tables)["label"] == "Couldn't list tables"
 
 
 def test_a_host_describes_its_own_tools():
@@ -298,7 +366,7 @@ def test_a_failed_step_opens_the_steps_and_says_it_was_fixed():
     assert group.open
     assert group.view.note == "1 failed and was fixed" and group.view.status == "failed"
     failed = group.view.steps[0]
-    assert failed["label"] == "Tried to connect a to b"
+    assert failed["label"] == "Couldn't connect a to b"
     assert failed["error"].startswith("Refused: no port x.")
 
 

@@ -188,6 +188,71 @@ def check_revision(dashboard: AssetModel, stored: int | None) -> int:
     return max(stored or 0, expected or 0) + 1
 
 
+def normalize_description(value: Any) -> str:
+    """Normalize a node description to a single stripped line, or ``""``."""
+    if not isinstance(value, str):
+        return ""
+    return " ".join(value.splitlines()).strip()
+
+
+def decode_output_schema(value: Any) -> dict[str, list[dict[str, str]]]:
+    """Return a clean copy of a stored ``{port: [{"name", "type"}]}`` schema mapping."""
+    if not isinstance(value, dict):
+        return {}
+    out: dict[str, list[dict[str, str]]] = {}
+    for port, cols in value.items():
+        if not isinstance(port, str) or not isinstance(cols, list):
+            continue
+        parsed = [
+            {"name": col["name"], "type": col["type"]}
+            for col in cols
+            if isinstance(col, dict)
+            and isinstance(col.get("name"), str)
+            and isinstance(col.get("type"), str)
+        ]
+        if parsed:
+            out[port] = parsed
+    return out
+
+
+def extract_frame_schema(value: Any) -> list[dict[str, str]] | None:
+    """Extract ``[{"name": ..., "type": ...}]`` from a dataframe-like *value*, or None.
+
+    Uses ``narwhals`` when available (supporting pandas, polars, pyarrow, duckdb
+    and lazy frames without collecting data), falling back to ``pandas`` dtypes.
+    Returns None for non-dataframe values or frames with no columns.
+    """
+    if value is None or isinstance(
+        value, (str, bytes, bytearray, int, float, bool, dict, list, tuple, set, frozenset)
+    ):
+        return None
+    try:
+        import narwhals as nw
+    except ImportError:
+        nw = None
+    if nw is not None:
+        try:
+            wrapped = nw.from_native(value, pass_through=True)
+            if isinstance(wrapped, (nw.DataFrame, nw.LazyFrame)):
+                schema = (
+                    wrapped.collect_schema()
+                    if hasattr(wrapped, "collect_schema")
+                    else wrapped.schema
+                )
+                cols = [{"name": str(col), "type": str(dtype)} for col, dtype in schema.items()]
+                return cols or None
+        except Exception:
+            pass
+    try:
+        import pandas as pd
+    except ImportError:
+        pd = None
+    if pd is not None and isinstance(value, pd.DataFrame):
+        cols = [{"name": str(col), "type": str(dtype)} for col, dtype in value.dtypes.items()]
+        return cols or None
+    return None
+
+
 #: Fixed namespace for deriving deterministic node uids when loading nodes saved
 #: without one: ``uuid5(NODE_UID_NAMESPACE, f"{asset_id}\0{instance_id}")``.
 NODE_UID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "https://panel-flowdash.holoviz.org/node-uid")
@@ -226,6 +291,8 @@ class AssetItem:
     Grid layout (widths, heights, visibility) lives in AssetModel.tile_layout.
     origin is the id of the turn that created the item, see AssetModel.turns.
     inputs holds literal values of unconnected inputs, by port; a connection wins over them.
+    description is an optional one-line description of what the node computes or shows.
+    output_schema caches ``{port: [{"name", "type"}]}`` for dataframe-like outputs after a run.
     uid is a globally unique, stable id per node (uuid4 for new nodes, deterministic
     uuid5 on load for nodes persisted without one).
     copied_from records ``{"asset": asset_id, "uid": uid}`` when copied from another node.
@@ -240,6 +307,8 @@ class AssetItem:
     inputs: dict[str, Any] = field(default_factory=dict)
     preview_output: str | None = None
     collapsed: bool = False
+    description: str = ""
+    output_schema: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     uid: str = field(default_factory=new_node_uid)
     copied_from: dict[str, str] | None = None
 
@@ -263,6 +332,10 @@ class AssetItem:
             data["preview_output"] = self.preview_output
         if self.collapsed:
             data["collapsed"] = True
+        if self.description:
+            data["description"] = self.description
+        if self.output_schema:
+            data["output_schema"] = copy.deepcopy(self.output_schema)
         return data
 
     @classmethod
@@ -295,6 +368,8 @@ class AssetItem:
                 preview_output if isinstance(preview_output, str) and preview_output else None
             ),
             collapsed=collapsed if isinstance(collapsed, bool) else False,
+            description=normalize_description(data.get("description")),
+            output_schema=decode_output_schema(data.get("output_schema")),
             uid=uid,
             copied_from=_decode_copied_from(data.get("copied_from")),
         )

@@ -48,13 +48,27 @@ class WaitingPlaceholder(pn.Column):
             **params,
         )
 
-    def show(self, missing: list[str], message: str | None = None):
-        """Say that the tile needs the *missing* inputs, led by a custom *message* if given."""
-        needs = escape_markdown(f"This tile needs {join_labels(missing)}")
-        how = (
-            "It appears once a connected component provides a value, "
-            "or once one is connected in the editor."
-        )
+    def show(
+        self, missing: list[str], message: str | None = None, waiting_on: list[str] | None = None
+    ):
+        """Say that the tile needs the *missing* inputs, led by a custom *message* if given.
+
+        *waiting_on* names the nodes connected to them: the inputs are then
+        connected and only wait for those nodes, e.g. a query still running,
+        so the tile says that rather than asking for a connection.
+        """
+        if waiting_on:
+            needs = escape_markdown(f"Waiting for {join_labels(missing)}")
+            how = escape_markdown(
+                f"It appears once {join_labels(waiting_on)} "
+                f"{'has' if len(waiting_on) == 1 else 'have'} a value."
+            )
+        else:
+            needs = escape_markdown(f"This tile needs {join_labels(missing)}")
+            how = (
+                "It appears once a connected component provides a value, "
+                "or once one is connected in the editor."
+            )
         if message:
             self.headline.object = escape_markdown(message)
             self.hint.object = f"{needs}. {how}"
