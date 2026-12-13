@@ -197,12 +197,29 @@ asks for one, say they can start a new dashboard themselves.
 """
 
 
+#: What an agent that writes reports is told during an inline Ask AI request in the Report view.
+REPORT_INSERT = """\
+The user invoked inline Ask AI in the Report view to insert content at block index {index}.
+Any views or groups you create are placed at that position. If you insert text or heading blocks
+with {writer}, reply briefly (for example "Done."); that reply is not added to the report.
+Otherwise, your final reply is inserted into the report at that position as written: write it
+as report prose for the reader and never describe or confirm what you did. If the views you
+added need no text, reply with just "Done." instead of an empty message. Add a heading only
+when the content calls for one. Do not repeat the user's prompt as a heading and do not call
+ask_in_report; the prompt is kept automatically as the blocks' provenance.
+"""
+
+
 def asset_instructions(ops: DashboardOps, *, writer: str = "edit_report") -> str:
     """Return what the agent is told about the kind of asset open in *ops*, ``""`` for a dashboard."""
+    parts: list[str] = []
     current = open_model(ops)
-    if current is None or current.kind != REPORT_KIND:
-        return ""
-    return REPORT_OPEN.format(title=current.title, writer=writer)
+    if current is not None and current.kind == REPORT_KIND:
+        parts.append(REPORT_OPEN.format(title=current.title, writer=writer))
+    insert = getattr(ops, "report_insert", None)
+    if insert is not None:
+        parts.append(REPORT_INSERT.format(index=insert.index, writer=writer))
+    return "\n".join(parts)
 
 
 #: Added to the assistant's instructions when the Explore view has an agent of its own.
@@ -285,7 +302,7 @@ def _signature(component: dict[str, t.Any]) -> str:
 
 
 # Characters of instructions the catalogue may take; past it only ids and titles are listed.
-CATALOGUE_LIMIT = 12_000
+CATALOGUE_LIMIT = 13_500
 
 
 def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> str:

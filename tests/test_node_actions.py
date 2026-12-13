@@ -339,8 +339,9 @@ def test_a_dict_provenance_takes_its_level():
 def test_the_sidecar_shows_the_provenance_under_its_header_and_follows_edits(editor):
     inspector = editor._inspector
     objects = inspector._node_view("card")
-    inspector._node_tabs = objects[2]
-    row = objects[1]
+    inspector._node_tabs = objects[3]
+    assert "fd-inspector-description" in objects[1].css_classes
+    row = objects[2]
     assert "fd-inspector-provenance" in row.css_classes
     assert row.visible and row[0].label == "Metric: capacity"
     editor._component_instances["source"].label = "Metric: other"

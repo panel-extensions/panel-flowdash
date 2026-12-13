@@ -180,6 +180,8 @@ class TestStatesAndPlaceholders:
         placeholder = WaitingPlaceholder()
         placeholder.show(["Company"], PAYLOAD)
         _assert_shown_as_text(placeholder.headline)
+        placeholder.show(["Company"], waiting_on=[PAYLOAD])
+        _assert_shown_as_text(placeholder.hint)
 
 
 class TestApp:

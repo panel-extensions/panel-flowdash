@@ -822,3 +822,155 @@ class TestSharedChips:
             filters.notes(ops._instance(name))
         assert calls == []
         assert notes(ops, "regional")[1] == "Not filtered by state"
+
+
+class TestBatching:
+    def test_load_model_coalesces_filter_bar_sync_once(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for idx in range(6):
+            ops.add_node("T/Table", {}, name=f"t{idx}")
+            ops.connect("fleet.data", f"t{idx}.table")
+        editor.set_filters(
+            [
+                {"column": "state", "value": ["TX", "OK"]},
+                {"column": "year", "widget": "range", "value": [2005, 2021]},
+            ]
+        )
+        model = AssetModel.from_dict(
+            {**dashboard_from_yaml(ops.get_dashboard()), "asset_id": "d", "user_id": "u"}
+        )
+        editor.dispose()
+
+        target = FlowDash(COMPONENTS, notifications=False)
+        bar = FilterBar(filters=target._global_filters)
+        sync_calls = []
+        orig_sync = bar.sync
+        monkeypatch.setattr(bar, "sync", lambda: sync_calls.append(1) or orig_sync())
+
+        target.load_model(model)
+        assert len(sync_calls) == 1
+        assert target._global_filters.options("state") == ["CA", "IA", "OK", "TX"]
+        assert target._global_filters.span("year") == (2001, 2021)
+        table_views = [
+            inst for inst in target._component_instances.values() if isinstance(inst, Table)
+        ]
+        assert len(table_views) == 6
+        assert all(inst.table["mw"].tolist() == [2.0, 3.0] for inst in table_views)
+        target.dispose()
+
+        # Also coalesce to a single sync when a Filter node feeds every view (shared chip).
+        shared_src = FlowDash(COMPONENTS, notifications=False)
+        shared_ops = DashboardOps(shared_src)
+        shared_ops.add_node("T/Fleet", {}, name="fleet")
+        shared_ops.add_node("T/Recent", {}, name="recent")
+        shared_ops.connect("fleet.data", "recent.data")
+        for name in ("a", "b", "c"):
+            shared_ops.add_node("T/Table", {}, name=name)
+            shared_ops.connect("recent.filtered", f"{name}.table")
+        shared_src.set_filters([{"column": "state", "value": ["TX", "CA"]}])
+        shared_model = AssetModel.from_dict(
+            {**dashboard_from_yaml(shared_ops.get_dashboard()), "asset_id": "d2", "user_id": "u"}
+        )
+        shared_src.dispose()
+
+        shared_target = FlowDash(COMPONENTS, notifications=False)
+        shared_bar = FilterBar(filters=shared_target._global_filters)
+        shared_sync_calls = []
+        orig_shared_sync = shared_bar.sync
+        monkeypatch.setattr(
+            shared_bar, "sync", lambda: shared_sync_calls.append(1) or orig_shared_sync()
+        )
+
+        shared_target.load_model(shared_model)
+        assert len(shared_sync_calls) == 1
+        assert [title for _, title in shared_target._global_filters.shared] == ["Recent"]
+        assert [o.label for o in shared_bar._row if "fd-filter-shared" in o.css_classes] == [
+            "Recent · all views"
+        ]
+        shared_target.dispose()
+
+    def test_hold_exception_does_not_flush_or_mask_error(self, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        filters = editor._global_filters
+        bar = FilterBar(filters=filters)
+        monkeypatch.setattr(
+            bar, "sync", lambda: (_ for _ in ()).throw(AssertionError("should not sync"))
+        )
+
+        with pytest.raises(RuntimeError, match="hydrate aborted"):
+            with filters.hold():
+                filters._held_bar_sync = True
+                filters._held_revision = True
+                filters._held_chips = True
+                raise RuntimeError("hydrate aborted")
+
+        assert filters._hold_depth == 0
+        assert filters._batch_filter_cache is None
+        assert not filters._held_bar_sync
+        assert not filters._held_revision
+        assert not filters._held_chips
+        editor.dispose()
+
+    def test_shared_upstream_frame_is_filtered_and_scanned_once_across_views(self, monkeypatch):
+        import panel_flowdash.ui.global_filters as ui_gf
+
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="fleet")
+        for name in ("a", "b", "c", "d"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("fleet.data", f"{name}.table")
+
+        filters = editor._global_filters
+        filter_calls = []
+        orig_ffc = ui_gf.filter_frame_checked
+
+        def counting_ffc(*args, **kwargs):
+            filter_calls.append(1)
+            return orig_ffc(*args, **kwargs)
+
+        monkeypatch.setattr(ui_gf, "filter_frame_checked", counting_ffc)
+        editor.set_filters([{"column": "state", "value": ["TX"]}])
+        assert len(filter_calls) == 1
+        assert filters._batch_filter_cache is None
+
+        tables = [
+            editor._component_instances[ops._instance(n)].table for n in ("a", "b", "c", "d")
+        ]
+        assert all(t["mw"].tolist() == [1.0, 3.0] for t in tables)
+        assert all(t is tables[0] for t in tables[1:])
+
+        span_calls = []
+        orig_qspan = ui_gf.queryable_span
+        monkeypatch.setattr(
+            ui_gf,
+            "queryable_span",
+            lambda q, col: span_calls.append(1) or orig_qspan(q, col),
+        )
+        assert filters.span("year") == (2001, 2021)
+        assert len(span_calls) == 1
+        editor.dispose()
+
+    def test_deduplicated_span_preserves_view_majority_kind(self):
+        editor = FlowDash(COMPONENTS, notifications=False)
+        ops = DashboardOps(editor)
+        ops.add_node("T/Fleet", {}, name="nums")
+        ops.add_node("T/Fleet", {}, name="dates")
+        editor._component_instances[ops._instance("nums")].data = pd.DataFrame({"x": [10, 20]})
+        editor._component_instances[ops._instance("dates")].data = pd.DataFrame(
+            {"x": pd.to_datetime(["2020-01-01", "2021-01-01"])}
+        )
+        for name in ("v1", "v2", "v3"):
+            ops.add_node("T/Table", {}, name=name)
+            ops.connect("nums.data", f"{name}.table")
+        ops.add_node("T/Table", {}, name="v4")
+        ops.connect("dates.data", "v4.table")
+
+        assert editor._global_filters.span("x") == (10, 20)
+        editor.dispose()
