@@ -4,6 +4,7 @@ Every test here runs against every store backend, so the in-memory, JSON folder
 and SQLAlchemy stores are held to exactly the same contract as the SQLite one.
 """
 
+import dataclasses
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import sqlite3
 import threading
 import warnings
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 
@@ -801,3 +803,407 @@ class TestSQLiteRobustness:
             conn.execute("UPDATE assets SET title = 'changed' WHERE asset_id = 'd1'")
             conn.execute("INSERT INTO assets (asset_id, user_id, title) VALUES ('d1', 'u', 'T')")
         assert store.load_asset("u", "d1").title == "T"
+
+
+def _rich_model(asset_id: str = "rich-1", user_id: str = "alice") -> AssetModel:
+    from panel_flowdash.groups import DashboardGroup
+    from panel_flowdash.parameters import DashboardParameter
+    from panel_flowdash.turns import AssetTurn
+
+    return AssetModel(
+        asset_id=asset_id,
+        user_id=user_id,
+        title="Rich Dashboard",
+        items=[
+            AssetItem(
+                instance_id="chart",
+                component_id="Comp/chart",
+                x=10,
+                y=20,
+                config={"title": "Chart", "nested": {"k": "v", "cols": ["a", "b"]}},
+                origin="t1",
+                inputs={"port": ["x"]},
+                preview_output="out",
+                collapsed=False,
+                uid="uid-chart",
+                copied_from={"asset": "src-1", "uid": "src-uid"},
+            )
+        ],
+        edges=[
+            AssetEdge(
+                source="src",
+                source_port="out",
+                target="chart",
+                target_port="data",
+                transform=[{"op": "sort", "column": "a"}],
+            )
+        ],
+        tile_layout=[{"instance_id": "chart", "width": 50, "index": 0}],
+        breakpoints=[768],
+        responsive_layouts={"sm": [{"instance_id": "chart", "width": 100, "index": 0}]},
+        reference_width=1200,
+        permission=Permission.from_spec(allow_users=["bob"], allow_groups=["eng"]),
+        settings={"theme": "light", "nested": {"tags": ["a"]}},
+        turns=[
+            AssetTurn(
+                id="t1",
+                actor="agent",
+                at="2026-12-01T10:00:00Z",
+                summary="Added chart.",
+            )
+        ],
+        parameters={
+            "p": DashboardParameter(
+                node="chart",
+                field="title",
+                type="string",
+                expects={"cols": ["a"]},
+            )
+        },
+        groups=[DashboardGroup(id="g1", label="Group 1", nodes=["chart"])],
+        report={"title": "Report", "blocks": [{"node": "chart"}]},
+        filters=[{"column": "region", "widget": "select", "value": ["US"]}],
+    )
+
+
+class TestSQLiteRowCache:
+    def test_row_cache_hits_skip_redecode_and_preserve_equality(self, tmp_path, monkeypatch):
+        store = AssetStore(tmp_path / "cache.db")
+        try:
+            model = _rich_model()
+            store.save_asset(model)
+
+            decode_calls = 0
+            orig_row_to_model = store._row_to_model
+
+            def spy(row):
+                nonlocal decode_calls
+                decode_calls += 1
+                return orig_row_to_model(row)
+
+            monkeypatch.setattr(store, "_row_to_model", spy)
+
+            first = store.load_asset("alice", "rich-1")
+            assert decode_calls == 1
+            assert first == model
+
+            listed = store.list_accessible(_identity("alice"))
+            assert decode_calls == 1
+            assert len(listed) == 1
+            assert listed[0] == model
+
+            all_models = store.all_assets()
+            assert decode_calls == 1
+            assert all_models[0] == model
+
+            by_ref = store.find_by_id_or_title("Rich Dashboard", _identity("alice"))
+            assert decode_calls == 1
+            assert by_ref == model
+        finally:
+            store.close()
+
+    def test_row_cache_is_bounded_and_evicts_lru(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(asset_store, "_ROW_CACHE_MAX", 3)
+        store = AssetStore(tmp_path / "evict.db")
+        try:
+            for idx in range(5):
+                store.save_asset(AssetModel(asset_id=f"d{idx}", user_id="alice", title=f"D{idx}"))
+
+            listed = store.list_assets("alice")
+            assert len(listed) == 5
+            assert len(store._row_cache) == 3
+
+            for idx in range(5):
+                loaded = store.load_asset("alice", f"d{idx}")
+                assert loaded is not None
+                assert loaded.title == f"D{idx}"
+                assert len(store._row_cache) <= 3
+        finally:
+            store.close()
+
+    def test_row_cache_invalidates_across_multiple_stores_and_raw_updates(self, tmp_path):
+        db_path = tmp_path / "shared.db"
+        reader = AssetStore(db_path)
+        writer = AssetStore(db_path)
+        try:
+            model = _rich_model()
+            writer.save_asset(model)
+
+            assert reader.load_asset("alice", "rich-1").title == "Rich Dashboard"
+            assert [m.title for m in reader.list_accessible(_identity("alice"))] == [
+                "Rich Dashboard"
+            ]
+
+            writer.rename_asset("alice", "rich-1", "Renamed Title")
+            assert reader.load_asset("alice", "rich-1").title == "Renamed Title"
+            assert [m.title for m in reader.list_accessible(_identity("alice"))] == [
+                "Renamed Title"
+            ]
+
+            writer.set_permission("rich-1", Permission.from_spec(allow_users=["carol"]))
+            assert reader.load_for_access(_identity("carol"), "rich-1") is not None
+            assert reader.load_for_access(_identity("bob"), "rich-1", default_allow=False) is None
+
+            saved = writer.load_asset("alice", "rich-1")
+            saved.items[0].config["title"] = "Updated Chart"
+            writer.save_asset(saved)
+            assert reader.load_asset("alice", "rich-1").items[0].config["title"] == "Updated Chart"
+
+            # Raw SQLite update without changing revision or updated_at must still invalidate.
+            with closing(sqlite3.connect(db_path)) as conn, conn:
+                conn.execute(
+                    "UPDATE assets SET settings_json = ? WHERE asset_id = ?",
+                    (json.dumps({"theme": "dark"}), "rich-1"),
+                )
+            assert reader.load_asset("alice", "rich-1").settings == {"theme": "dark"}
+
+            writer.set_owner("rich-1", "carol")
+            assert reader.load_asset("alice", "rich-1") is None
+            assert reader.load_asset("carol", "rich-1") is not None
+
+            writer.delete_asset("carol", "rich-1")
+            assert reader.load_asset("carol", "rich-1") is None
+            assert reader.list_accessible(_identity("carol")) == []
+        finally:
+            reader.close()
+            writer.close()
+
+    def test_returned_models_are_isolated_from_cache_and_other_callers(self, tmp_path):
+        store = AssetStore(tmp_path / "isolation.db")
+        try:
+            original = _rich_model()
+            store.save_asset(original)
+
+            # Mutate the model returned on cache miss AND cache hit via both load and list.
+            for fetch in (
+                lambda: store.load_asset("alice", "rich-1"),
+                lambda: store.list_accessible(_identity("alice"))[0],
+                lambda: store.load_asset("alice", "rich-1"),
+                lambda: store.list_accessible(_identity("alice"))[0],
+            ):
+                m = fetch()
+                m.title = "Mutated"
+                m.items[0].config["title"] = "Mutated"
+                m.items[0].config["nested"]["cols"].append("extra")
+                m.items[0].inputs["port"].append("extra")
+                m.items[0].copied_from["asset"] = "other"
+                m.items.append(AssetItem(instance_id="extra", component_id="X/y"))
+                m.edges[0].transform[0]["op"] = "mutated"
+                m.edges.append(AssetEdge(source="a", source_port="o", target="b", target_port="i"))
+                m.tile_layout[0]["width"] = 999
+                m.breakpoints.append(999)
+                m.responsive_layouts["sm"][0]["width"] = 999
+                m.settings["nested"]["tags"].append("extra")
+                m.turns[0].summary = "Mutated"
+                m.parameters["p"].expects["cols"].append("extra")
+                m.groups[0].nodes.append("extra")
+                m.report["blocks"].append({"text": "extra"})
+                m.filters[0]["value"].append("EU")
+
+                fresh = store.load_asset("alice", "rich-1")
+                assert fresh == original
+                assert fresh.items[0].config["nested"]["cols"] == ["a", "b"]
+                assert fresh.items[0].inputs == {"port": ["x"]}
+                assert fresh.items[0].copied_from == {"asset": "src-1", "uid": "src-uid"}
+                assert fresh.edges[0].transform == [{"op": "sort", "column": "a"}]
+                assert fresh.tile_layout == [{"instance_id": "chart", "width": 50, "index": 0}]
+                assert fresh.breakpoints == [768]
+                assert fresh.responsive_layouts == {
+                    "sm": [{"instance_id": "chart", "width": 100, "index": 0}]
+                }
+                assert fresh.settings == {"theme": "light", "nested": {"tags": ["a"]}}
+                assert fresh.turns[0].summary == "Added chart."
+                assert fresh.parameters["p"].expects == {"cols": ["a"]}
+                assert fresh.groups[0].nodes == ["chart"]
+                assert fresh.report == {"title": "Report", "blocks": [{"node": "chart"}]}
+                assert fresh.filters == [{"column": "region", "widget": "select", "value": ["US"]}]
+        finally:
+            store.close()
+
+    def test_row_cache_stores_digest_and_bounds_by_bytes(self, tmp_path, monkeypatch):
+        """Cache entries keep a 16-byte digest and evict LRU once the byte budget is hit."""
+        store = AssetStore(tmp_path / "bytes.db")
+        try:
+            payload = "x" * 2000
+            for idx in range(5):
+                store.save_asset(
+                    AssetModel(
+                        asset_id=f"d{idx}",
+                        user_id="alice",
+                        title=f"D{idx}",
+                        items=[
+                            AssetItem(
+                                instance_id="n1",
+                                component_id="Comp/a",
+                                config={"blob": payload},
+                            )
+                        ],
+                    )
+                )
+
+            # Seed one entry to measure its tracked raw byte size, then cap at ~2.5 entries.
+            store.load_asset("alice", "d0")
+            entry = store._row_cache["d0"]
+            assert isinstance(entry[0], bytes)
+            assert len(entry[0]) == 16
+            single_bytes = entry[2]
+            assert store._row_cache_bytes == single_bytes
+
+            cap = int(single_bytes * 2.5)
+            monkeypatch.setattr(asset_store, "_ROW_CACHE_MAX_BYTES", cap)
+
+            for idx in range(1, 5):
+                store.load_asset("alice", f"d{idx}")
+                assert store._row_cache_bytes <= cap
+                assert len(store._row_cache) <= 2
+
+            # Most recent two entries remain; oldest were evicted.
+            assert list(store._row_cache.keys()) == ["d3", "d4"]
+
+            # A single oversized row skips caching and removes any stale entry for its id.
+            oversized = store.load_asset("alice", "d4")
+            oversized.items[0].config["blob"] = "y" * (cap + 1000)
+            with closing(sqlite3.connect(tmp_path / "bytes.db")) as conn, conn:
+                conn.execute(
+                    "UPDATE assets SET items_json = ? WHERE asset_id = ?",
+                    (json.dumps([oversized.items[0].to_dict()]), "d4"),
+                )
+            loaded = store.load_asset("alice", "d4")
+            assert loaded is not None
+            assert len(loaded.items[0].config["blob"]) == cap + 1000
+            assert "d4" not in store._row_cache
+            assert store._row_cache_bytes == single_bytes
+
+            # Deleting an entry decrements tracked bytes; close() zeroes them.
+            store.delete_asset("alice", "d3")
+            assert store._row_cache_bytes == 0
+            store.load_asset("alice", "d0")
+            assert store._row_cache_bytes == single_bytes
+            store.close()
+            assert store._row_cache_bytes == 0
+            assert len(store._row_cache) == 0
+        finally:
+            store.close()
+
+    def test_clone_isolates_every_dataclass_field_recursively(self, tmp_path):
+        """Walk all dataclass fields so future mutable fields cannot leak through clones."""
+        immutable_leaves = (type(None), bool, int, float, str, bytes, datetime)
+
+        def assert_isolated(a, b, path="model", seen=None):
+            if seen is None:
+                seen = set()
+            if isinstance(a, immutable_leaves):
+                return
+            if isinstance(a, frozenset):
+                for elem in a:
+                    assert isinstance(elem, immutable_leaves), (
+                        f"Non-immutable frozenset element {type(elem).__name__} at {path}"
+                    )
+                return
+            if id(a) in seen:
+                return
+            seen.add(id(a))
+            if isinstance(a, (dict, list, set)):
+                assert a is not b, f"Shared {type(a).__name__} at {path}"
+                if isinstance(a, dict):
+                    assert isinstance(b, dict) and a.keys() == b.keys()
+                    for k in a:
+                        assert_isolated(a[k], b[k], f"{path}[{k!r}]", seen)
+                elif isinstance(a, list):
+                    assert isinstance(b, list) and len(a) == len(b)
+                    for idx, (x, y) in enumerate(zip(a, b, strict=True)):
+                        assert_isolated(x, y, f"{path}[{idx}]", seen)
+                else:
+                    assert isinstance(b, set) and a == b
+                    for elem in a:
+                        assert isinstance(elem, immutable_leaves), (
+                            f"Non-immutable set element {type(elem).__name__} at {path}"
+                        )
+                return
+            if isinstance(a, tuple):
+                assert isinstance(b, tuple) and len(a) == len(b)
+                for idx, (x, y) in enumerate(zip(a, b, strict=True)):
+                    assert_isolated(x, y, f"{path}[{idx}]", seen)
+                return
+            if dataclasses.is_dataclass(a) and not isinstance(a, type):
+                if not a.__dataclass_params__.frozen:
+                    assert a is not b, f"Shared mutable dataclass {type(a).__name__} at {path}"
+                for f in dataclasses.fields(a):
+                    assert_isolated(
+                        getattr(a, f.name), getattr(b, f.name), f"{path}.{f.name}", seen
+                    )
+                return
+            raise AssertionError(
+                f"Unrecognized type {type(a).__name__} at {path}; update _clone_asset_model"
+            )
+
+        store = AssetStore(tmp_path / "walk.db")
+        try:
+            model = _rich_model()
+            model.source = "parent-asset"
+            model.items[0].inputs = {"port": {"nested": ["x"]}}
+            model.edges[0].transform = [{"op": "sort", "column": "a", "args": [1]}]
+            model.tile_layout = [{"instance_id": "chart", "width": 50, "extra": {"k": [1]}}]
+            model.responsive_layouts = {
+                "sm": [{"instance_id": "chart", "width": 100, "extra": [1]}]
+            }
+            model.turns[0].run = "run-1"
+            model.turns[0].question = "Add chart"
+            model.parameters["p"].description = "Title parameter"
+            model.parameters["p"].expects = {"cols": ["a"], "nested": {"k": [1]}}
+            model.groups[0].collapsed = True
+            store.save_asset(model)
+
+            cache_miss = store.load_asset("alice", "rich-1")
+            template = store._row_cache["rich-1"][1]
+            cache_hit = store.load_asset("alice", "rich-1")
+
+            assert_isolated(cache_miss, template)
+            assert_isolated(cache_hit, template)
+            assert_isolated(cache_miss, cache_hit)
+
+            # Confirm the walker rejects both shared containers and unknown mutable types.
+            shared_box = [1]
+            with pytest.raises(AssertionError, match="Shared list"):
+                assert_isolated({"k": shared_box}, {"k": shared_box})
+
+            class CustomMutable:
+                pass
+
+            with pytest.raises(AssertionError, match="Unrecognized type CustomMutable"):
+                assert_isolated({"k": CustomMutable()}, {"k": CustomMutable()})
+        finally:
+            store.close()
+
+    def test_from_dict_preserves_defensive_copy_by_default(self):
+        from panel_flowdash.parameters import decode_parameters
+
+        raw_item = {
+            "instance_id": "n1",
+            "component_id": "Comp/a",
+            "inputs": {"a": [1, 2]},
+        }
+        item = AssetItem.from_dict(raw_item)
+        raw_item["inputs"]["a"].append(3)
+        assert item.inputs == {"a": [1, 2]}
+
+        raw_edge = {
+            "source": "a",
+            "source_port": "o",
+            "target": "b",
+            "target_port": "i",
+            "transform": [{"op": "sort"}],
+        }
+        edge = AssetEdge.from_dict(raw_edge)
+        raw_edge["transform"][0]["op"] = "mutated"
+        assert edge.transform == [{"op": "sort"}]
+
+        raw_settings = {"nested": [1]}
+        settings = asset_store.decode_settings(raw_settings)
+        raw_settings["nested"].append(2)
+        assert settings == {"nested": [1]}
+
+        raw_params = {"p": {"node": "a", "field": "x", "expects": {"cols": ["c1"]}}}
+        params = decode_parameters(raw_params)
+        raw_params["p"]["expects"]["cols"].append("c2")
+        assert params["p"].expects == {"cols": ["c1"]}

@@ -330,6 +330,8 @@ def ops(store):
     editor = ops_editor(store)
     editor.new_dashboard("Mine")
     editor.add_component("T/number", instance_id="base")
+    # With its report on screen, the assistant is offered the report tools.
+    editor.surface = "report"
     yield DashboardOps(editor)
     editor.dispose()
 
@@ -630,3 +632,855 @@ def test_the_apps_report_hooks_reach_the_sessions_ops(monkeypatch):
     assert ops.report_context_text() == "catalogue"
     explore = ExplorationOps(ops)
     assert explore.placeholder_hint is hint and explore.report_context is context
+
+
+async def _wait_for(predicate, limit=200):
+    for _ in range(limit):
+        if predicate():
+            return
+        await asyncio.sleep(0.01)
+    assert predicate()
+
+
+async def test_inline_ask_report_inserts_prose_and_nodes_at_index_without_prompt(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "summary_view"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        if len(results) == 1:
+            yield {
+                0: DeltaToolCall(
+                    name="connect",
+                    json_args=json.dumps({"source": "rows.text", "target": "summary_view.table"}),
+                    tool_call_id="c2",
+                )
+            }
+            return
+        yield "Output doubled cleanly."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    errors = []
+    progress = []
+    editor.ask_report(
+        "Show the summary view and explain it",
+        1,
+        on_progress=progress.append,
+        on_done=lambda: done.append(True),
+        on_error=errors.append,
+    )
+    await _wait_for(lambda: bool(done or errors))
+    assert errors == [] and done == [True]
+    blocks = editor.report["blocks"]
+    assert [next(iter(b)) for b in blocks] == ["heading", "text", "node", "heading"]
+    assert blocks[1]["text"] == "Output doubled cleanly."
+    # The prompt never appears in the report body, only on the turn's provenance.
+    assert "Show the summary view" not in str(blocks)
+    origin = blocks[1]["origin"]
+    assert blocks[2]["origin"] == origin
+    turn = next(t for t in editor.turns if t.id == origin)
+    assert turn.actor == "agent" and turn.question == "Show the summary view and explain it"
+    assert progress
+
+    # One undo removes both inserted blocks and the newly created node.
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"heading": "End"}]
+    assert "summary_view" not in {i["instance_id"] for i in editor._tile_items}
+
+
+async def test_inline_ask_report_explicit_edit_report_does_not_duplicate(monkeypatch):
+    from .test_agent_tools import WITH_FETCH
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        scripted(
+            ("add_node", {"component": "P/sink", "name": "summary_view"}),
+            (
+                "edit_report",
+                {
+                    "operations": [
+                        {"op": "insert", "block": {"text": "Explicitly written."}},
+                        {"op": "insert", "block": {"node": "summary_view"}},
+                    ]
+                },
+            ),
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    errors = []
+    editor.ask_report(
+        "Add summary_view with a note",
+        1,
+        on_done=lambda: done.append(True),
+        on_error=errors.append,
+    )
+    await _wait_for(lambda: bool(done or errors))
+    assert errors == [] and done == [True]
+    blocks = editor.report["blocks"]
+    assert [next(iter(b)) for b in blocks] == ["heading", "text", "node", "heading"]
+    assert blocks[1]["text"] == "Explicitly written."
+    # The final "Done: ..." chat confirmation from scripted() was not inserted.
+    assert all("Done:" not in b.get("text", "") for b in blocks)
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"heading": "End"}]
+
+
+async def test_inline_ask_report_groups_nodes_into_group_block(monkeypatch):
+    from .test_agent_tools import WITH_FETCH
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        scripted(
+            ("add_node", {"component": "P/sink", "name": "k1"}),
+            ("add_node", {"component": "P/sink", "name": "k2"}),
+            ("group_nodes", {"nodes": ["k1", "k2"], "label": "Metrics", "name": "metrics"}),
+        ),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"heading": "End"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Group two metrics", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+    blocks = editor.report["blocks"]
+    assert any(b.get("group") == "metrics" for b in blocks)
+    assert not any(b.get("node") in ("k1", "k2") for b in blocks)
+
+
+async def test_inline_ask_report_failure_and_cancel_roll_back_edits(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+    mode = {"fail": True}
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        if mode["fail"]:
+            raise RuntimeError("Model blew up")
+        await gate.wait()
+        yield "Never reached"
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    errors = []
+    editor.ask_report("Fail midway", 1, on_error=errors.append)
+    await _wait_for(lambda: bool(errors))
+    assert "Model blew up" in errors[0]
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+
+    # Cancel midway also rolls back the partial node edit.
+    mode["fail"] = False
+    cancelled = []
+    cancel = editor.ask_report("Cancel midway", 1, on_cancel=lambda: cancelled.append(True))
+    await _wait_for(lambda: "temp" in {i["instance_id"] for i in editor._tile_items})
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+
+
+async def test_inline_ask_report_refuses_read_only_and_busy_runner(monkeypatch):
+    from pydantic_ai.models.function import FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        await gate.wait()
+        yield "Finished."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    agent = Agent(
+        FunctionModel(stream_function=stream),
+        deps_type=FlowDashDeps,
+        toolsets=[dashboard_toolset()],
+    )
+    app = _app(store, monkeypatch, components=WITH_FETCH, agent=agent)
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    # Read-only users cannot start inline Ask AI.
+    editor.read_only = True
+    with pytest.raises(PermissionError, match="Only editors"):
+        editor.ask_report("Add a note", 1)
+    editor.read_only = False
+
+    # While a request is running, a second ask_report reports busy and does not mutate the report.
+    first_done = []
+    editor.ask_report("First request", 1, on_done=lambda: first_done.append(True))
+    await _wait_for(lambda: app._agent_session.runner.state.running)
+    busy_errors = []
+    editor.ask_report("Second request", 1, on_error=busy_errors.append)
+    assert busy_errors and "busy" in busy_errors[0].lower()
+    gate.set()
+    await _wait_for(lambda: bool(first_done))
+    assert [b.get("text") for b in editor.report["blocks"] if "text" in b] == ["Finished."]
+
+
+async def test_inline_ask_report_dashboard_switch_does_not_overwrite_target(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp_a"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        await gate.wait()
+        yield "Prose intended only for A."
+
+    store = MemoryAssetStore()
+    asset_a = store.create_asset("alice", "Dashboard A")
+    asset_b = store.create_asset("alice", "Dashboard B")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    editor = app._editor
+    app._load_dashboard_sync(asset_b.asset_id)
+    editor.add_component("P/srca", instance_id="node_b")
+    editor.set_report({"blocks": [{"heading": "Report B"}]}, coalesce=False)
+    editor.save()
+
+    app._load_dashboard_sync(asset_a.asset_id)
+    editor.add_component("P/srca", instance_id="node_a")
+    editor.set_report({"blocks": [{"heading": "Report A"}]}, coalesce=False)
+    editor.save()
+
+    # Case 1: Dashboard switches from A to B while ask_report is running, then cancels.
+    cancelled = []
+    cancel = editor.ask_report("Add to A", 1, on_cancel=lambda: cancelled.append(True))
+    await _wait_for(lambda: "temp_a" in {i["instance_id"] for i in editor._tile_items})
+    app._load_dashboard_sync(asset_b.asset_id)
+    head_b = editor.edit_history._head
+    assert editor.dirty is False
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+    assert editor.dashboard.asset_id == asset_b.asset_id
+    assert {i["instance_id"] for i in editor._tile_items} == {"node_b"}
+    assert editor.report["blocks"] == [{"heading": "Report B"}]
+    assert editor.dirty is False
+    assert editor.edit_history._head == head_b
+
+    # Case 2: Dashboard switches from A to B and the run finishes before cancellation arrives.
+    gate.clear()
+    app._load_dashboard_sync(asset_a.asset_id)
+    done = []
+    cancelled2 = []
+    editor.ask_report(
+        "Complete after switch",
+        1,
+        on_done=lambda: done.append(True),
+        on_cancel=lambda: cancelled2.append(True),
+    )
+    await _wait_for(lambda: "temp_a" in {i["instance_id"] for i in editor._tile_items})
+    app._load_dashboard_sync(asset_b.asset_id)
+    head_b = editor.edit_history._head
+    gate.set()
+    await _wait_for(lambda: bool(done or cancelled2))
+    assert done == [] and cancelled2 == [True]
+    assert editor.dashboard.asset_id == asset_b.asset_id
+    assert {i["instance_id"] for i in editor._tile_items} == {"node_b"}
+    assert editor.report["blocks"] == [{"heading": "Report B"}]
+    assert editor.dirty is False
+    assert editor.edit_history._head == head_b
+
+
+async def test_inline_ask_report_cancel_preserves_concurrent_user_edit(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        await gate.wait()
+        yield "Never reached"
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"text": "Original"}]}, coalesce=False)
+
+    cancelled = []
+    cancel = editor.ask_report(
+        "Cancel after user edit", 1, on_cancel=lambda: cancelled.append(True)
+    )
+    await _wait_for(lambda: "temp" in {i["instance_id"] for i in editor._tile_items})
+
+    # A person edits a text block while the inline run is still in flight.
+    blocks = list(editor.report["blocks"])
+    text_idx = next(i for i, b in enumerate(blocks) if b.get("text") == "Original")
+    blocks[text_idx] = {"text": "Person edit"}
+    editor.set_report({"blocks": blocks}, label="Edited text", coalesce=False)
+
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+
+    # The person's edit survives cancellation, kept agent tiles get their layout,
+    # and undo steps back cleanly one version at a time.
+    assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
+    # The kept tile's placement is a version of its own, so undo/redo keeps it.
+    assert editor.undo()
+    assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert editor.redo()
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
+    assert editor.undo()
+    assert editor.undo()
+    assert any(b.get("text") == "Original" for b in editor.report["blocks"])
+    assert "temp" in {i["instance_id"] for i in editor._tile_items}
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"text": "Original"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+    assert editor.redo()
+    assert editor.redo()
+    assert editor.redo()
+    assert any(b.get("text") == "Person edit" for b in editor.report["blocks"])
+    assert any(entry.get("instance_id") == "temp" for entry in editor.layout)
+
+
+async def test_inline_ask_report_cancel_reverts_unpublished_tail_after_user_edit(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    before_tool = asyncio.Event()
+    after_tool = asyncio.Event()
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            await before_tool.wait()
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        await after_tool.wait()
+        yield "Never reached"
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}, {"text": "Original"}]}, coalesce=False)
+
+    cancelled = []
+    cancel = editor.ask_report("Edit after user", 1, on_cancel=lambda: cancelled.append(True))
+    await _wait_for(lambda: app._agent_session.runner.state.running)
+
+    # Person edits before the agent makes any tool edit; then agent adds temp and cancels.
+    editor.set_report(
+        {"blocks": [{"heading": "Start"}, {"text": "Person edit"}]},
+        label="Edited text",
+        coalesce=False,
+    )
+    before_tool.set()
+    await _wait_for(lambda: "temp" in {i["instance_id"] for i in editor._tile_items})
+    cancel()
+    await _wait_for(lambda: bool(cancelled))
+
+    # Person's edit survives, the agent's unpublished tail is reverted, and undo takes back only the person's edit.
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"text": "Person edit"}]
+    assert "temp" not in {i["instance_id"] for i in editor._tile_items}
+    assert all(entry.get("instance_id") != "temp" for entry in editor.layout)
+    assert editor.undo()
+    assert editor.report["blocks"] == [{"heading": "Start"}, {"text": "Original"}]
+
+
+async def test_inline_ask_report_shifts_slot_on_insert_remove_and_move_above(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    def agent_with_ops(operations, prose):
+        async def stream(messages, info):
+            results = [
+                part
+                for m in messages
+                for part in getattr(m, "parts", [])
+                if part.part_kind == "tool-return"
+            ]
+            if len(results) == 0:
+                yield {
+                    0: DeltaToolCall(
+                        name="edit_report",
+                        json_args=json.dumps({"operations": operations}),
+                        tool_call_id="c1",
+                    )
+                }
+                return
+            yield prose
+
+        return Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        )
+
+    # 1. Insert above slot: [A, B], slot 1 -> insert H at 0 -> prose lands as [H, A, P, B].
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops(
+            [{"op": "insert", "block": {"heading": "H"}, "index": 0}],
+            "P",
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "A"}, {"heading": "B"}]}, coalesce=False)
+    done = []
+    editor.ask_report(
+        "Insert heading at top and prose at slot", 1, on_done=lambda: done.append(True)
+    )
+    await _wait_for(lambda: bool(done))
+    assert [b.get("heading") or b.get("text") for b in editor.report["blocks"]] == [
+        "H",
+        "A",
+        "P",
+        "B",
+    ]
+
+    # 2. Remove above slot: [A, B], slot 1 -> remove 0 -> prose lands at 0: [P, B].
+    app2 = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops([{"op": "remove", "index": 0}], "P"),
+    )
+    app2._load_dashboard_sync(asset.asset_id)
+    editor2 = app2._editor
+    editor2.set_report({"blocks": [{"heading": "A"}, {"heading": "B"}]}, coalesce=False)
+    done2 = []
+    editor2.ask_report("Remove A and add prose", 1, on_done=lambda: done2.append(True))
+    await _wait_for(lambda: bool(done2))
+    assert [b.get("heading") or b.get("text") for b in editor2.report["blocks"]] == ["P", "B"]
+
+    # 3. Move above slot down past slot: [A, B], slot 1 -> move 0 to 1 -> prose lands at 0: [P, B, A].
+    app3 = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops([{"op": "move", "index": 0, "to": 1}], "P"),
+    )
+    app3._load_dashboard_sync(asset.asset_id)
+    editor3 = app3._editor
+    editor3.set_report({"blocks": [{"heading": "A"}, {"heading": "B"}]}, coalesce=False)
+    done3 = []
+    editor3.ask_report("Move A below B and add prose", 1, on_done=lambda: done3.append(True))
+    await _wait_for(lambda: bool(done3))
+    assert [b.get("heading") or b.get("text") for b in editor3.report["blocks"]] == ["P", "B", "A"]
+
+    # 4. Move above slot staying above slot: [A, B, C], slot 2 -> move 0 to 1 -> prose stays at 2: [B, A, P, C].
+    app4 = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops([{"op": "move", "index": 0, "to": 1}], "P"),
+    )
+    app4._load_dashboard_sync(asset.asset_id)
+    editor4 = app4._editor
+    editor4.set_report(
+        {"blocks": [{"heading": "A"}, {"heading": "B"}, {"heading": "C"}]}, coalesce=False
+    )
+    done4 = []
+    editor4.ask_report("Reorder above slot and add prose", 2, on_done=lambda: done4.append(True))
+    await _wait_for(lambda: bool(done4))
+    assert [b.get("heading") or b.get("text") for b in editor4.report["blocks"]] == [
+        "B",
+        "A",
+        "P",
+        "C",
+    ]
+
+    # 5. Move from below slot to slot start after an in-slot insert:
+    # [A, B, C], slot 1 -> insert node at slot -> [A, v, B, C] (slot [1, 2))
+    # -> move C (3) to 1 -> [A, C, v, B] (slot shifts to [2, 3)) -> prose P lands at 2: [A, C, P, v, B].
+    app5 = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=agent_with_ops(
+            [
+                {"op": "insert", "block": {"node": "v"}},
+                {"op": "move", "index": 3, "to": 1},
+            ],
+            "P",
+        ),
+    )
+    app5._load_dashboard_sync(asset.asset_id)
+    editor5 = app5._editor
+    editor5.add_component("P/sink", instance_id="v")
+    editor5.set_report(
+        {"blocks": [{"heading": "A"}, {"heading": "B"}, {"heading": "C"}]}, coalesce=False
+    )
+    done5 = []
+    editor5.ask_report(
+        "Insert node, move C above slot, and add prose", 1, on_done=lambda: done5.append(True)
+    )
+    await _wait_for(lambda: bool(done5))
+    assert [
+        b.get("heading") or b.get("text") or b.get("node") for b in editor5.report["blocks"]
+    ] == ["A", "C", "P", "v", "B"]
+
+
+async def test_inline_ask_report_abandoned_pin_same_artifact_rolls_back(monkeypatch):
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "temp_pin"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        await gate.wait()
+        yield "Should not land."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.add_component("P/srca", instance_id="rows")
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+    editor.save()
+
+    cancelled = []
+    done = []
+    editor.ask_report(
+        "Pin abandoned",
+        1,
+        on_done=lambda: done.append(True),
+        on_cancel=lambda: cancelled.append(True),
+    )
+    await _wait_for(lambda: "temp_pin" in {i["instance_id"] for i in editor._tile_items})
+    # Simulate pin abandoned while the same artifact remains open.
+    monkeypatch.setattr(app._agent_session.runner.deps, "check_pin", lambda _run_id: "abandoned")
+    gate.set()
+    await _wait_for(lambda: bool(cancelled or done))
+    assert done == [] and cancelled == [True]
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+    assert "temp_pin" not in {i["instance_id"] for i in editor._tile_items}
+    assert editor.dirty is False
+
+
+async def test_inline_ask_report_stale_cancel_does_not_cancel_later_chat_run(monkeypatch):
+    from pydantic_ai.models.function import FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    gate = asyncio.Event()
+    calls = {"n": 0}
+
+    async def stream(messages, info):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            yield "Inline prose."
+            return
+        await gate.wait()
+        yield "Chat reply."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    done = []
+    stale_cancel = editor.ask_report("First inline", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+
+    # Start a subsequent chat run, then invoke the stale cancel callable from the finished inline run.
+    chat_task = asyncio.create_task(app._agent_session.runner.run("Follow-up chat question"))
+    await _wait_for(lambda: app._agent_session.runner.state.running)
+    stale_cancel()
+    gate.set()
+    chat_out = await chat_task
+    assert chat_out == "Chat reply."
+    assert not app._agent_session.runner._last_cancelled
+
+
+def test_report_insert_instructions_state_final_reply_becomes_prose(ops):
+    from panel_flowdash.agent.assistant import asset_instructions
+    from panel_flowdash.agent.ops import ReportInsertion
+
+    ops.report_insert = ReportInsertion(index=2)
+    text = asset_instructions(ops)
+    assert "block index 2" in text
+    assert "final reply is inserted into the report" in text
+    assert 'reply with just "Done."' in text
+    assert "instead of an empty message" in text
+
+
+async def test_inline_ask_report_drops_bare_done_reply_when_nothing_added(monkeypatch):
+    """A bare 'Done.' reply from a run that added nothing leaves the report unchanged."""
+    from pydantic_ai.models.function import FunctionModel
+
+    async def stream(messages, info):
+        yield "Done."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Nothing fits", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+
+    assert editor.report["blocks"] == [{"heading": "Start"}]
+
+
+async def test_inline_ask_report_drops_bare_done_reply_when_views_added(monkeypatch):
+    """A bare 'Done.' reply after adding a view is not inserted as report prose."""
+    import json
+
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .test_agent_tools import WITH_FETCH
+
+    async def stream(messages, info):
+        results = [
+            part
+            for m in messages
+            for part in getattr(m, "parts", [])
+            if part.part_kind == "tool-return"
+        ]
+        if len(results) == 0:
+            yield {
+                0: DeltaToolCall(
+                    name="add_node",
+                    json_args=json.dumps({"component": "P/sink", "name": "view_only"}),
+                    tool_call_id="c1",
+                )
+            }
+            return
+        yield "Done."
+
+    store = MemoryAssetStore()
+    asset = store.create_asset("alice", "Plant")
+    app = _app(
+        store,
+        monkeypatch,
+        components=WITH_FETCH,
+        agent=Agent(
+            FunctionModel(stream_function=stream),
+            deps_type=FlowDashDeps,
+            toolsets=[dashboard_toolset()],
+        ),
+    )
+    app._load_dashboard_sync(asset.asset_id)
+    editor = app._editor
+    editor.set_report({"blocks": [{"heading": "Start"}]}, coalesce=False)
+
+    done = []
+    editor.ask_report("Add a view only", 1, on_done=lambda: done.append(True))
+    await _wait_for(lambda: bool(done))
+
+    assert [next(k for k in b if k != "origin") for b in editor.report["blocks"]] == [
+        "heading",
+        "node",
+    ]
+    assert editor.report["blocks"][1]["node"] == "view_only"

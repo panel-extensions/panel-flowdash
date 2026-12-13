@@ -11,6 +11,8 @@ from panel_flowdash.ui.answer_card import (
     AddTarget,
     AddToMenu,
     answer_kind,
+    answer_title,
+    asks,
     derive_title,
     find_sql,
     format_value,
@@ -94,6 +96,61 @@ def test_titles_come_from_the_question_without_its_mentions():
     assert derive_title('@"New capacity" only since 2015') == "Only since 2015"
     assert derive_title("") is None
     assert derive_title("word " * 30).endswith("…")
+
+
+def test_a_request_asks_when_it_is_a_question():
+    assert asks("Which merchants have the highest fraud rate this quarter?")
+    assert asks("how windy is it")
+    assert asks('@"Fraud rate" what about last quarter?')
+    assert not asks("Pipeline isn't connected")
+    assert not asks("Use bars instead")
+    assert not asks("")
+
+
+def test_a_follow_up_that_asks_nothing_is_titled_by_its_chart_else_its_node():
+    spec = {"spec": {"title": "Fraud rate by merchant", "mark": "bar"}}
+    question = "Pipeline isn't connected"
+    assert answer_title(spec, question, "rates_chart", follow_up=True) == "Fraud rate by merchant"
+    assert answer_title({}, question, "q4_rates_chart", follow_up=True) == "Q4 rates chart"
+    titled = {"spec": {"title": {"text": ["Fraud rate", "by merchant"]}}}
+    assert answer_title(titled, question, "x", follow_up=True) == "Fraud rate by merchant"
+    # A question, or the chat's first request, still titles its answer.
+    assert answer_title(spec, "Which merchants?", "x", follow_up=True) == "Which merchants"
+    assert answer_title(spec, "Show me the card testing bursts", "x") == (
+        "Show me the card testing bursts"
+    )
+    # A title of the node's own always wins.
+    assert answer_title({"title": "Top merchants"}, question, "x", follow_up=True) == (
+        "Top merchants"
+    )
+
+
+@pytest.mark.parametrize(
+    "chart_title",
+    [
+        "Avg. Fraud Rate by Merchant",
+        "Q4 vs. Q3 Fraud Rate",
+        "U.S. Merchant Fraud",
+        "iOS vs Android",
+    ],
+)
+def test_a_chart_title_keeps_its_abbreviations_and_casing(chart_title):
+    spec = {"spec": {"title": chart_title}}
+    assert answer_title(spec, "Use bars", "x", follow_up=True) == chart_title
+
+
+def test_a_long_chart_title_is_shortened_at_a_word():
+    spec = {"spec": {"title": "Fraud rate by merchant category, card network and issuing bank"}}
+    assert answer_title(spec, "Use bars", "x", follow_up=True, limit=30) == (
+        "Fraud rate by merchant…"
+    )
+
+
+def test_a_node_name_title_has_single_spaces_and_skips_blank_chart_lines():
+    assert answer_title({}, "Use bars", "rates__chart_", follow_up=True) == "Rates chart"
+    blank = {"spec": {"title": [None, " ", "Fraud rate"]}}
+    assert answer_title(blank, "Use bars", "x", follow_up=True) == "Fraud rate"
+    assert answer_title({"spec": {"title": [None]}}, "Use bars", "x", follow_up=True) == "X"
 
 
 def test_an_answers_kind():
