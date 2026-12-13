@@ -537,7 +537,7 @@ class TestDialog:
         app._open_create_dialog()
         picker = app._template_picker
         assert picker.visible and picker.selected == ""
-        assert app._dialog_confirm_button.label == "Create"
+        assert app._dialog_confirm_button.label == "Create dashboard"
         assert list(picker._list.options) == [
             "Blank",
             "KPI overview",
@@ -609,7 +609,7 @@ class TestDialogRobustness:
         app._open_create_dialog()
         assert app._dialog.open and picker.step == "choose" and picker.selected == ""
         assert app._dialog.title == "Create dashboard"
-        assert app._dialog_confirm_button.label == "Create"
+        assert app._dialog_confirm_button.label == "Create dashboard"
 
     async def test_turning_templates_off_is_rechecked_at_create(self, app):
         app._open_create_dialog()

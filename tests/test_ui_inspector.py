@@ -359,7 +359,7 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        labels = [item["label"] for item in menu.items]
+        labels = [item["label"] for item in menu.items if item]
         assert labels == ["Duplicate", "Remove from dashboard"]
         editor._inspector._on_node_menu(table, menu.items[-1])
         assert editor._tile_items == []
@@ -410,7 +410,10 @@ class TestInspector:
             for b in body.select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Duplicate", "Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == [
+            "Duplicate",
+            "Remove from dashboard",
+        ]
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile", "History"]
         mine = editor.add_component(TABLE)
         select_on_canvas(editor._flow, node_id=mine)
@@ -535,9 +538,9 @@ class TestInspector:
         inspector.collapse_button.clicks += 1
         assert inspector.collapsed and inspector.current_width < 60
         inspector.expand_button.clicks += 1
-        assert not inspector.collapsed and inspector.current_width == 367
+        assert not inspector.collapsed and inspector.current_width == 360
         inspector.width = 480
-        assert inspector.__panel__().styles["width"] == "487px"
+        assert inspector.__panel__().styles["width"] == "480px"
 
     async def test_placeholder_selection(self, editor):
         editor.load_model(
@@ -556,7 +559,7 @@ class TestInspector:
             for b in pn.Column(*editor._inspector._body).select(pn.viewable.Viewable)
             if "fd-inspector-menu" in getattr(b, "css_classes", [])
         )
-        assert [item["label"] for item in menu.items] == ["Remove from dashboard"]
+        assert [item["label"] for item in menu.items if item] == ["Remove from dashboard"]
 
     @pytest.mark.parametrize("component_id", ["Gone/widget", SELECTOR])
     async def test_placeholder_node_and_tile_are_separate_views(self, component_id):

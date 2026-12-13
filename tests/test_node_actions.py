@@ -110,7 +110,7 @@ def ran():
 
 
 def _menu_actions(items):
-    return [item["action"] for item in items]
+    return [item["action"] for item in items if item]
 
 
 def test_an_admin_only_action_is_offered_only_to_admins_and_where_it_applies(editor, admin, ran):
