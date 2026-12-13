@@ -116,6 +116,7 @@ def _ids(store, asset_id):
 
 
 def _shot(page, name):
+    expect(page.locator(".fd-move-confirm button")).to_be_enabled()
     if SHOTS:
         page.locator(".fd-move-dialog .MuiDialog-paper").screenshot(
             path=os.path.join(SHOTS, f"{name}.png")
@@ -201,3 +202,31 @@ def test_a_move_copies_upstream_that_stays_in_use_and_undo_takes_it_back(page, t
     expect(page.locator(".react-flow__node[data-id='output']")).to_have_count(1)
     wait_until(lambda: _ids(store, target.asset_id) == [], page)
     wait_until(lambda: _ids(store, model.asset_id) == ["level", "output", "spare"], page)
+
+
+def test_nodes_left_behind_reading_from_the_selection_offer_a_choice(page, tmp_path, store):
+    model = _plant(store)
+    _open(page, tmp_path, store, model)
+
+    dialog = _tile_menu(page, "Level", "Move to…")
+    _pick_target(page, dialog, "New report")
+    preview = dialog.locator(".fd-move-preview")
+    expect(preview).to_contain_text("1 node moves to Untitled report.")
+    expect(preview).to_contain_text("output and spare keep reading from a copy left here.")
+    choice = dialog.locator(".fd-move-downstream")
+    expect(choice).to_be_visible()
+    _shot(page, "move-downstream-choice")
+
+    choice.get_by_label("Move them too").check()
+    expect(preview).to_contain_text("3 nodes move to Untitled report.")
+    dialog.locator(".fd-move-confirm button").click()
+
+    expect(dialog.locator(".fd-move-status")).to_have_text("Moved 3 nodes to Untitled report.")
+    (report,) = store.all_assets(REPORT_KIND)
+    assert _ids(store, report.asset_id) == ["level", "output", "spare"]
+    assert store.get_asset(report.asset_id).report["blocks"] == [
+        {"node": "level"},
+        {"node": "output"},
+        {"node": "spare"},
+    ]
+    assert _ids(store, model.asset_id) == []
