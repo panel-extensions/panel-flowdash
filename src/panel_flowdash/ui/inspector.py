@@ -95,7 +95,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.component_spec import ComponentSpec
 
 INSPECTOR_WIDTH = SIDECAR_WIDTH
-HANDLE_WIDTH = 7
 
 SETTINGS, SPEC, DATA, TILE, HISTORY = "Settings", "Spec", "Data", "Tile", "History"
 
@@ -946,15 +945,13 @@ class Inspector(Viewer):
             margin=0,
             sx=_PANEL_SX,
         )
-        # It resizes the frame holding it and the panel, so its sizes count itself.
         self.handle = DockHandle(
             orientation="vertical",
-            min_size=SIDECAR_MIN_WIDTH + HANDLE_WIDTH,
-            max_size=SIDECAR_MAX_WIDTH + HANDLE_WIDTH,
+            min_size=SIDECAR_MIN_WIDTH,
+            max_size=SIDECAR_MAX_WIDTH,
             max_ratio=0.5,
             label="Resize the side panel",
             sizing_mode="stretch_height",
-            width=HANDLE_WIDTH,
             margin=0,
         )
         self.handle.param.watch(self._on_resized, "size")
@@ -1003,7 +1000,7 @@ class Inspector(Viewer):
 
     def _on_resized(self, event):
         if event.new:
-            width = int(event.new) - HANDLE_WIDTH
+            width = int(event.new)
             self.width = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
 
     @property
@@ -1011,7 +1008,7 @@ class Inspector(Viewer):
         """The width the panel takes beside the canvas: open, folded or 0 when hidden."""
         if not self.visible:
             return 0
-        return FOLDED_WIDTH if self.collapsed else self.width + HANDLE_WIDTH
+        return FOLDED_WIDTH if self.collapsed else self.width
 
     def open_tab(self, instance_id: str, tab: str, turn_id: str | None = None):
         """Show *tab* of the component *instance_id*, now if it is shown or else once selected.
@@ -2601,7 +2598,7 @@ class Inspector(Viewer):
         self.expand_button.visible = collapsed
         self.handle.visible = not collapsed
         self._panel.width = FOLDED_WIDTH if collapsed else self.width
-        width = FOLDED_WIDTH if collapsed else self.width + HANDLE_WIDTH
+        width = FOLDED_WIDTH if collapsed else self.width
         self._frame.styles = {"flex": "none", "width": f"{width}px", "min-width": f"{width}px"}
         self._sync_badge()
 

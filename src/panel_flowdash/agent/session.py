@@ -110,6 +110,28 @@ def resolve_explore_agent(
     return explore_agent
 
 
+# panel-agents 0.2.0rc1 lays the drawer's resize handle beside its content, an 8px
+# strip that offsets the content from the drawer's border. This lays it over the
+# edge instead, as panel-agents#80 does; drop it once a release has that.
+_HANDLE_OVERLAY = """
+:host { position: absolute; top: 0; bottom: 0; left: 0; width: 6px; z-index: 2; cursor: col-resize; }
+.pa-drawer-handle { position: relative; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.pa-drawer-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 2px; height: auto;
+  border-radius: 0; background: transparent; transition: background-color 120ms; }
+.pa-drawer-handle:hover::after, .pa-drawer-handle:focus-visible::after, .pa-drawer-handle.dragging::after {
+  background: var(--mui-palette-primary-main, #0072b5); }
+"""
+
+
+def _overlay_resize_handle(drawer: AgentDrawer):
+    """Lay the drawer's resize handle over its edge, so its content starts at its border."""
+    handle, frame = getattr(drawer, "_handle", None), getattr(drawer, "_frame", None)
+    if handle is None or frame is None:
+        return
+    handle.stylesheets = [*handle.stylesheets, _HANDLE_OVERLAY]
+    frame.styles = {**frame.styles, "position": "relative"}
+
+
 class AgentSession:
     """Connects an agent to one user's FlowDashApp session.
 
@@ -260,6 +282,7 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        _overlay_resize_handle(self.drawer)
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.

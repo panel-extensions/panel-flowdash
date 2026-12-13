@@ -4874,7 +4874,6 @@ class FlowDash(Viewer):
             max_ratio=ASK_MAX_RATIO,
             label="Resize Ask",
             region="Ask",
-            width=7,
             margin=0,
             sizing_mode="stretch_height",
         )
@@ -6355,7 +6354,7 @@ class FlowDash(Viewer):
         """The :class:`~panel_flowdash.ui.code_panel.CodePanel` docked under the canvas, made on first use."""
         if self._code_panel is None:
             panel = self._code_panel = CodePanel(editor=self, on_close=self.close_code_panel)
-            self._code_handle = DockHandle(sizing_mode="stretch_width", height=7, margin=0)
+            self._code_handle = DockHandle(sizing_mode="stretch_width", margin=0)
             self._code_handle.param.watch(self._on_code_dock_resized, "size")
             self._sync_code_dock_side()
             panel.param.watch(self._on_code_dock_moved, "dock")
