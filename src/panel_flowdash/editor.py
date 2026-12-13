@@ -1854,11 +1854,11 @@ class FlowDash(Viewer):
         default=True,
         doc="""
         Whether a node an agent's request created offers "How was this
-        made?", in its tile's More menu and in the inspector, opening a side
-        sheet with that request: its question, model calls, tool calls and
-        the versions it published, from the run the node's origin turn
-        names. People who may not edit the dashboard see the request's
-        shape without its content.""",
+        made?", in its tile's More menu and in the inspector, showing that
+        request: its question, model calls, tool calls and the versions it
+        published, from the run the node's origin turn names. Where it opens
+        is up to :meth:`show_how_made`. People who may not edit the
+        dashboard see the request's shape without its content.""",
     )
 
     project = param.ClassSelector(
@@ -3790,8 +3790,9 @@ class FlowDash(Viewer):
         It shows the request's span (question, model calls, tool calls and
         published versions) while :attr:`agent_state` holds the run's steps,
         and what the turn records otherwise, followed by the turns that
-        changed the node later. In edit mode it opens the sidecar's History tab
-        for the node; in view mode it opens the side sheet. Requests are
+        changed the node later. While the sidecar is on screen (editing the
+        workspace, or split beside Report or Explore) it opens the node's
+        History tab there; otherwise it opens the side sheet. Requests are
         redacted as :meth:`run_redacted` decides, and when the node's
         component is one the person may not use.
         """
@@ -3833,8 +3834,9 @@ class FlowDash(Viewer):
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
-        # Over the Report view the side sheet shows it, as in view mode.
-        if self._inspector.visible and self.surface == "workspace":
+        # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
+        # show history there; otherwise use the side sheet.
+        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3857,9 +3859,17 @@ class FlowDash(Viewer):
         reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
+    def _close_sheet_on_view_mode(self):
+        # Leaving edit mode on the workspace closes the sheet; entering edit mode hands
+        # over from _apply_mode_state once _inspector.visible is set.
+        if not self.editable and self.surface == "workspace":
+            self._close_inspection_dialog()
+
     def _close_sheet_for_mode(self):
-        # The sheet belongs to the mode it was opened in: in edit mode it would cover
-        # the dashboard bar's Save and Done, so the sidecar takes over what it showed.
+        # On the workspace surface, edit mode's dashboard bar holds Save and Done under
+        # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
+        # keep using the sheet unless split docks the canvas and sidecar beside them;
+        # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
         was_open = self._inspect_dialog.open
         self._close_inspection_dialog()
@@ -3879,8 +3889,11 @@ class FlowDash(Viewer):
             self._sidecar.user_toggle(True)
         self._select_node(instance_id)
 
-    @param.depends("read_only", watch=True)
+    @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
+        # The History tab redacts and is offered as the sheet is.
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.refresh_history()
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
@@ -4286,11 +4299,16 @@ class FlowDash(Viewer):
         """Whether this session may inspect outputs: editors always, viewers if the dashboard allows."""
         return self.inspect_outputs and (not self.read_only or self.settings.viewers_can_inspect)
 
+    def _close_sheet_without_rights(self):
+        """Close the sheet if this session may no longer see what it shows."""
+        allowed = self.provenance if self._how_made_shown is not None else self._can_inspect()
+        if self._inspect_dialog.open and not allowed:
+            self._close_inspection_dialog()
+
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
     def _sync_inspect_buttons(self):
         self._sync_tile_actions()
-        if not self._can_inspect() and self._how_made_shown is None:
-            self._close_inspection_dialog()
+        self._close_sheet_without_rights()
 
     def _show_inspection(self, key, title, value, position, flow, leftward=False):
         self._inspection_key = key
@@ -4808,9 +4826,8 @@ class FlowDash(Viewer):
         self._side_panel.css_classes = [*self._side_panel.css_classes, _SIDE_PANEL_CLASS]
         self._start_card = StartCard(editor=self)
         self._empty_hint = self._start_card.__panel__()
-        # No minimum inferred from its children, or the closed dialogs it holds (Clear
-        # canvas, a tile's full screen view) would keep the canvas their width, push
-        # the inspector off screen and keep the dashboard wider than a phone.
+        # No minimum inferred from its children, so wide content does not push the
+        # inspector off screen or keep the dashboard wider than a phone.
         self._workspace_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
@@ -6191,6 +6208,8 @@ class FlowDash(Viewer):
     @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
     def _sync_dialogs(self):
         """Host the modal dialogs and inspection sheet alongside every surface."""
+        # Closed before it may be unmounted below, so the span and reserved space are released.
+        self._close_sheet_without_rights()
         dialogs: list[Viewable] = [
             self._clear_dialog,
             self._import_dialog,
