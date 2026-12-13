@@ -145,7 +145,8 @@ def describe(
         if step.copied:
             users = _names(editor, step.readers or _users_of(source, step))
             because = (
-                f" because {_quoted(users[:3])} still {'uses' if len(users) == 1 else 'use'} them"
+                f" because {_quoted(users[:3])} still {'uses' if len(users) == 1 else 'use'} "
+                f"{'it' if len(step.copied) == 1 else 'them'}"
                 if users
                 else ""
             )

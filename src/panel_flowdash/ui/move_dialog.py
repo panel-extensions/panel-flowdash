@@ -77,6 +77,13 @@ class MoveDialog(Viewer):
         self.confirm = pmui.Button(
             label="Move", color="primary", variant="contained", css_classes=["fd-move-confirm"]
         )
+        self.undo_button = pmui.Button(
+            label="Undo",
+            icon="undo",
+            variant="text",
+            visible=False,
+            css_classes=["fd-move-undo"],
+        )
         self.open_button = pmui.Button(
             label="Open",
             icon="open_in_new",
@@ -88,8 +95,10 @@ class MoveDialog(Viewer):
         self.cancel.on_click(lambda _event: self.close())
         self.confirm.on_click(lambda _event: self.submit())
         self.open_button.on_click(lambda _event: self.open_result())
+        self.undo_button.on_click(lambda _event: self.undo())
         for widget in (self.target, self.title, self.mode, self.downstream):
             widget.param.watch(self._update, "value")
+        self.title.param.watch(self._update, "value_input")
         self.dialog = pmui.Dialog(
             objects=[
                 self.target,
@@ -99,7 +108,7 @@ class MoveDialog(Viewer):
                 self.preview,
                 self.status,
             ],
-            actions=[self.cancel, self.confirm, self.open_button],
+            actions=[self.cancel, self.undo_button, self.confirm, self.open_button],
             title="Move to…",
             open=False,
             width=520,
@@ -148,6 +157,7 @@ class MoveDialog(Viewer):
         self._targets = self._target_options()
         self.status.param.update(object="", visible=False)
         self.open_button.visible = False
+        self.undo_button.visible = False
         self.confirm.param.update(visible=True, loading=False, disabled=False)
         self.cancel.label = "Cancel"
         by_value = {v: k for k, v in self._targets.items()}
@@ -169,7 +179,10 @@ class MoveDialog(Viewer):
         if key is None:
             return None
         if key in _NEW:
-            return move.Target(None, _NEW[key], self.title.value or "")
+            title = (
+                self.title.value_input if self.title.value_input is not None else self.title.value
+            )
+            return move.Target(None, _NEW[key], title or "")
         return move.Target(key)
 
     def _update(self, *_events):
@@ -181,9 +194,8 @@ class MoveDialog(Viewer):
         self.confirm.label = noun
         target = self._selected_target()
         self.title.visible = target is not None and target.new
-        if target is not None and target.new and not self.title.value:
-            self.title.value = f"Untitled {move.KIND_NAMES[target.kind]}"
-            return
+        if target is not None and target.new:
+            self.title.placeholder = f"Untitled {move.KIND_NAMES[target.kind]}"
         source = self._editor.to_model()
         try:
             step = move.plan(source, self._nodes, mode, self.downstream.value)
@@ -197,7 +209,11 @@ class MoveDialog(Viewer):
             self.confirm.disabled = True
             return
         existing = None if target.new else self._editor.store.get_asset(target.asset_id)
-        title = target.title if target.new else (existing.title if existing else "")
+        title = (
+            (target.title or self.title.placeholder)
+            if target.new
+            else (existing.title if existing else "")
+        )
         lines = move.describe(source, step, title, target=existing, editor=self._editor)
         self.preview.object = "\n\n".join(lines)
         self.confirm.disabled = False
@@ -239,6 +255,16 @@ class MoveDialog(Viewer):
             label=f"Open {move.KIND_NAMES.get(self._done.target.kind, 'dashboard')}",
             visible=self._editor.open_asset is not None,
         )
+        self.undo_button.visible = self._done.result.plan.mode == move.MOVE
+
+    def undo(self):
+        """Take the move back, out of the target too if nobody has edited it since."""
+        if self._done is None or not self._editor.can_undo:
+            return
+        self._editor.undo()
+        self.status.object = "Moved back."
+        self.undo_button.visible = False
+        self.open_button.visible = False
 
     def open_result(self):
         """Open the dashboard or report the nodes went to."""

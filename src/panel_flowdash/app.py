@@ -1239,7 +1239,7 @@ class FlowDashApp(Viewer):
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
         self._editor.open_asset = lambda did: self._request_navigation(
-            f"{ASSET_ROUTE_PREFIX}{did}", "?edit=true"
+            f"{ASSET_ROUTE_PREFIX}{did}"
         )
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)

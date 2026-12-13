@@ -571,7 +571,7 @@ def test_preview_explains_shared_upstream():
     lines = move_mod.describe(source, step, "Fraud")
 
     assert lines[0] == "1 node moves to *Fraud*."
-    assert lines[1] == "1 upstream node is copied because *table* still uses them."
+    assert lines[1] == "1 upstream node is copied because *table* still uses it."
 
 
 def test_agent_proposes_a_move_in_the_dialog_without_moving(editor, store):
@@ -621,7 +621,7 @@ def test_dialog_previews_and_moves(editor, store):
     dialog.target.value = next(k for k, v in dialog._targets.items() if v == target.asset_id)
 
     assert dialog.preview.object.splitlines()[0] == "1 node moves to *Fraud overview*."
-    assert "*other* still uses them" in dialog.preview.object
+    assert "*other* still uses it" in dialog.preview.object
     assert not dialog.downstream.visible
     dialog.submit()
 

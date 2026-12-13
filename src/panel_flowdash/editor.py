@@ -2217,6 +2217,8 @@ class FlowDash(Viewer):
         self._edit_count = 0
         # Moves made in this session by their history version id, so undo can reach their target.
         self._moves: dict[str, t.Any] = {}
+        # Whether the tiles' menus were last offered Move to… and Copy to…, see `_sync_move_actions`.
+        self._offered_move: bool | None = None
         # Defaults set while an edit rewired an input, by node, keys and `_edit_count` then.
         self._pending_defaults: list[tuple[str, list[str], int]] = []
         # Defaults set off the session's event loop, applied on it, see `set_default`.
@@ -4050,9 +4052,16 @@ class FlowDash(Viewer):
         "provenance_labels",
         watch=True,
     )
+    @param.depends("dashboard", watch=True)
+    def _sync_move_actions(self):
+        """Offer Move to… and Copy to… in the tiles' menus once the dashboard is saved, and not before."""
+        if self.may_move() != self._offered_move:
+            self._sync_tile_actions()
+
     def _sync_tile_actions(self, only: t.Collection[str] | None = None):
         """Offer each tile's actions and provenance anew, or only those of the nodes in *only*."""
         self._tile_signatures = self._node_signatures()
+        self._offered_move = self.may_move()
         mode = self._action_mode()
         admin = any(a.admin_only and mode in a.modes for a in node_actions()) and self.is_admin()
         for item in self._tile_items:
@@ -10922,10 +10931,12 @@ class FlowDash(Viewer):
         return done
 
     def may_move(self) -> bool:
-        """Whether Move to… and Copy to… are offered: an editable, saved dashboard or report in a store."""
+        """Whether Move to… and Copy to… are offered: a saved dashboard or report the user may edit.
+
+        Also in view mode, where a tile's menu offers them.
+        """
         return (
-            self.editable
-            and not self.read_only
+            not self.read_only
             and self.store is not None
             and self.dashboard is not None
             and self.dashboard.kind != CHAT_KIND
