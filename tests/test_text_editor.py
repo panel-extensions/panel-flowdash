@@ -12,15 +12,15 @@ from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
 def _press(editor: TextEditor, name: str, value: str):
     """Press a bound key in the browser: the engine commits *value* and calls the key's callbacks."""
     key = {"submit": "Mod-Enter", "cancel": "Escape"}[name]
-    editor.editor.value = value
-    for callback in editor.editor._key_callbacks[name]:
+    editor.engine.value = value
+    for callback in editor.engine._key_callbacks[name]:
         callback(KeyEvent(name=name, key=key, value=value, line=0, ch=len(value)))
 
 
 class TestTextEditor:
     def test_an_open_editor_is_a_compact_markdown_editor(self):
         editor = TextEditor(value="Hi", placeholder="Say something", toolbar=["bold", "list"])
-        engine = editor.editor
+        engine = editor.engine
         assert isinstance(engine, MarkdownEditor)
         assert engine.compact and not engine.on_keyup and not engine.lazy
         assert engine.toolbar == ["bold", "unordered-list"]
@@ -33,15 +33,15 @@ class TestTextEditor:
 
     def test_typing_and_committing(self):
         editor = TextEditor(value="a")
-        editor.editor.value_input = "ab"
+        editor.engine.value_input = "ab"
         assert (editor.value, editor.value_input) == ("a", "ab")
-        editor.editor.value = "ab"
+        editor.engine.value = "ab"
         assert (editor.value, editor.value_input) == ("ab", "ab")
 
     def test_a_value_set_from_python_reaches_the_engine(self):
         editor = TextEditor(value="a")
         editor.value = "b"
-        assert (editor.editor.value, editor.value_input) == ("b", "b")
+        assert (editor.engine.value, editor.value_input) == ("b", "b")
 
     def test_mod_enter_submits_and_escape_cancels(self):
         submitted, cancelled = [], []
@@ -54,23 +54,23 @@ class TestTextEditor:
     def test_disabled_reaches_the_engine(self):
         editor = TextEditor()
         editor.disabled = True
-        assert editor.editor.disabled
+        assert editor.engine.disabled
 
     def test_clear_empties_the_typed_text(self):
         editor = TextEditor()
-        editor.editor.value_input = "draft"
+        editor.engine.value_input = "draft"
         editor.clear()
-        assert (editor.value, editor.value_input, editor.editor.value_input) == ("", "", "")
+        assert (editor.value, editor.value_input, editor.engine.value_input) == ("", "", "")
 
     def test_insert_without_engine_support_appends(self):
         editor = TextEditor(value="Total")
         editor.insert("{{ a.b }}")
-        assert editor.value == "Total {{ a.b }}" == editor.editor.value
+        assert editor.value == "Total {{ a.b }}" == editor.engine.value
 
     def test_insert_uses_the_engine_when_it_can(self, monkeypatch):
         editor = TextEditor(value="Total")
         inserted = []
-        monkeypatch.setattr(editor.editor, "insert", inserted.append, raising=False)
+        monkeypatch.setattr(editor.engine, "insert", inserted.append, raising=False)
         editor.insert("@ana ")
         assert inserted == ["@ana "]
 
@@ -78,14 +78,14 @@ class TestTextEditor:
 class TestInlineTextEditor:
     def test_the_engine_is_created_on_first_open(self):
         editor = TextEditor(value="**Hi**", html="<p><strong>Hi</strong></p>", inline=True)
-        assert editor.editor is None
+        assert editor.engine is None
         assert editor._layout.objects == [editor._view]
         assert editor._view.html == "<p><strong>Hi</strong></p>"
 
         editor.open()
-        assert editor.active and editor.editor.autofocus
-        assert editor._layout.objects == [editor.editor]
-        assert editor.editor.value == "**Hi**"
+        assert editor.active and editor.engine.autofocus
+        assert editor._layout.objects == [editor.engine]
+        assert editor.engine.value == "**Hi**"
 
         editor.close()
         assert not editor.active
@@ -96,10 +96,10 @@ class TestInlineTextEditor:
         editor = TextEditor(value="a", inline=True)
         editor.param.watch(lambda e: commits.append(e.new), "value")
         editor.open()
-        editor.editor.value_input = "ab"
+        editor.engine.value_input = "ab"
         editor.close()
         assert commits == ["ab"]
-        assert editor.editor.value == "ab"
+        assert editor.engine.value == "ab"
 
     def test_keys_commit_and_close(self):
         submitted = []
@@ -114,7 +114,7 @@ class TestInlineTextEditor:
     def test_a_disabled_editor_does_not_open(self):
         editor = TextEditor(inline=True, disabled=True)
         editor.open()
-        assert not editor.active and editor.editor is None
+        assert not editor.active and editor.engine is None
         assert not editor._view.editable
 
     def test_disabling_closes_it(self):
@@ -126,9 +126,9 @@ class TestInlineTextEditor:
     def test_a_value_set_while_open_keeps_the_engine(self):
         editor = TextEditor(value="a", inline=True)
         editor.open()
-        engine = editor.editor
+        engine = editor.engine
         editor.value = "a and more"
-        assert editor.editor is engine and engine.value == "a and more"
+        assert editor.engine is engine and engine.value == "a and more"
 
     def test_the_rendered_view_opens_on_its_message(self):
         editor = TextEditor(inline=True)
@@ -141,7 +141,7 @@ class TestRenderMarkdownHtml:
         assert render_markdown_html("<b>x</b>") == "<p>&lt;b&gt;x&lt;/b&gt;</p>\n"
 
     def test_images_only_when_asked(self):
-        assert "<img" not in render_markdown_html("![a](https://x.test/a.png)")
+        assert render_markdown_html("![a <b>](https://x.test/a.png)") == "<p>a &lt;b&gt;</p>\n"
         assert "<img" in render_markdown_html("![a](https://x.test/a.png)", images=True)
 
     def test_unsafe_links_stay_text(self):
@@ -163,7 +163,7 @@ def test_opening_an_inline_editor_closes_the_open_one():
     first = TextEditor(value="a", inline=True)
     second = TextEditor(value="b", inline=True)
     first.open()
-    first.editor.value_input = "a typed"
+    first.engine.value_input = "a typed"
     second.open()
     assert second.active and not first.active
     assert first.value == "a typed"

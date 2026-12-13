@@ -161,7 +161,7 @@ def test_comment_text_is_escaped_and_mentions_are_marked():
             'rel="noopener noreferrer nofollow">docs</a></p>',
         ),
         ("[x](javascript:alert(1))", "<p>[x](javascript:alert(1))</p>"),
-        ("![pic](https://evil.test/a.png)", "evil.test/a.png"),
+        ("![pic](https://evil.test/a.png)", "<p>pic</p>"),
         ("<img src=x onerror=alert(1)>", "<p>&lt;img src=x onerror=alert(1)&gt;</p>"),
     ],
 )
@@ -172,6 +172,7 @@ def test_comment_bodies_are_sanitized_markdown(body, shown):
     text = comment_html(comment)
     assert shown in text
     assert "<img" not in text and "<script" not in text
+    assert "evil.test" not in text
 
 
 def test_an_answer_card_offers_comment_in_its_menu():

@@ -153,7 +153,7 @@ class CommentsPanel(Viewer):
             min_rows=3,
             max_rows=12,
             on_submit=lambda _text: self.post(),
-            on_cancel=lambda _text: self._reset_composer(),
+            on_cancel=self._cancel_composer,
             css_classes=["fd-comment-input"],
         )
         self.mention = pmui.AutocompleteInput(
@@ -345,6 +345,10 @@ class CommentsPanel(Viewer):
         self._context.object = "Editing your comment"
         self._context.visible = self._cancel_button.visible = True
         self.post_button.label = "Save"
+
+    def _cancel_composer(self, _text: str = ""):
+        if self._reply_to or self._editing:
+            self._reset_composer()
 
     def _reset_composer(self):
         self._reply_to = self._editing = None

@@ -1047,7 +1047,9 @@ def notes_markdown(markup: str) -> str:
     return "\n".join(lines).strip()
 
 
-_NOTES_HTML = re.compile(r"^\s*<(p|h[1-3]|ul|ol|li|blockquote|br|strong|em|u|s|code|a)\b", re.I)
+_NOTES_BLOCKS = "p|h[1-3]|ol|ul|blockquote|pre"
+# Quill wrapped everything in elements, so only text that opens with a block and ends with a closing tag is its HTML.
+_NOTES_HTML = re.compile(rf"^\s*<({_NOTES_BLOCKS})\b.*</\w+>\s*$", re.I | re.S)
 
 
 def is_notes_html(text: str) -> bool:

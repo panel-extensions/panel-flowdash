@@ -21,6 +21,8 @@ from markdown_it import MarkdownIt
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.text import markdown_renderer
+
 #: The formatting actions a :class:`TextEditor` toolbar offers, by FlowDash's names.
 ACTIONS: dict[str, str] = {
     "bold": "bold",
@@ -43,19 +45,16 @@ _OPEN: weakref.WeakValueDictionary[t.Any, TextEditor] = weakref.WeakValueDiction
 
 
 def _renderer(breaks: bool, images: bool) -> MarkdownIt:
-    md = MarkdownIt("commonmark", {"html": False, "breaks": breaks, "linkify": False})
+    md = markdown_renderer("commonmark", breaks=breaks, nofollow=True)
     md.enable(["table", "strikethrough"])
     if not images:
-        md.disable("image")
-
-    def link_open(renderer, tokens, idx, options, env):
-        token = tokens[idx]
-        if not str(token.attrGet("href") or "").startswith("#"):
-            token.attrSet("target", "_blank")
-            token.attrSet("rel", "noopener noreferrer nofollow")
-        return renderer.renderToken(tokens, idx, options, env)
-
-    md.add_render_rule("link_open", link_open)
+        # A picture is shown as its alt text rather than as a stray "!" and a link.
+        md.add_render_rule(
+            "image",
+            lambda renderer, tokens, idx, options, env: html.escape(
+                renderer.renderInlineAsText(tokens[idx].children or [], options, env), quote=False
+            ),
+        )
     return md
 
 
@@ -291,7 +290,7 @@ class TextEditor(Viewer):
         return self._layout
 
     @property
-    def editor(self) -> t.Any:
+    def engine(self) -> t.Any:
         """The engine's widget while one exists: panel-mde's ``MarkdownEditor``."""
         return self._editor
 

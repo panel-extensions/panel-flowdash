@@ -363,6 +363,10 @@ class TestNotes:
             ("plain text", False),
             ("**md** <p>later</p>", False),
             ("<div>not notes</div>", False),
+            ("<u>Important</u>\n\n- a\n- b\n\n## Next", False),
+            ("<code>x</code> is\n\n1. one\n2. two", False),
+            ("<br>\n# Title", False),
+            ("<p>a</p><p>b</p>", True),
             ("", False),
         ],
     )
