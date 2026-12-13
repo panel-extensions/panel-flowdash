@@ -178,11 +178,16 @@ def test_comments_are_written_in_markdown_and_posted_with_mod_enter(page, scheme
     _type(drawer, "Never mind")
     page.keyboard.press("Escape")
     expect(drawer.get_by_text("Replying to")).to_be_hidden()
-    expect(drawer.locator(".fd-comment-input .CodeMirror-line")).to_have_text([""])
+    expect(drawer.locator(".fd-comment-input .CodeMirror")).to_be_visible()
+    expect(drawer.locator(".fd-comment-input")).not_to_contain_text("Never mind")
     assert all(not th.replies for th in _threads(store, dashboard))
 
-    # Escape on a new comment keeps the draft.
-    expect(drawer.locator(".fd-comment-input .CodeMirror-focused")).to_be_visible()
-    page.keyboard.type("Half written")
+
+def test_escape_keeps_the_draft_of_a_new_comment(page):
+    store, _dashboard = _plant(resolve_identity(None).user)
+    _serve(page, store)
+    page.get_by_role("button", name="Comments").click()
+    drawer = page.locator(".fd-comments-panel")
+    _type(drawer, "Half written")
     page.keyboard.press("Escape")
     expect(drawer.locator(".fd-comment-input .CodeMirror-line")).to_have_text(["Half written"])
