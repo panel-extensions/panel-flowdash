@@ -37,6 +37,7 @@ from panel_flowdash.input_literals import takes_literal
 from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
+from panel_flowdash.ui.column_types import column_icon_html
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
@@ -655,14 +656,22 @@ def _is_raw_repr(text: str) -> bool:
     return stripped.startswith("<") and stripped.endswith(">")
 
 
-def _table_summary_html(rows: int | None, cols: t.Sequence[str]) -> str:
+def _table_summary_html(
+    rows: int | None, cols: t.Sequence[str], types: t.Sequence[t.Any] | None = None
+) -> str:
+    """Summarise a table: its size and its first columns, each after its type's icon."""
     parts: list[str] = []
     if rows is not None:
         parts.append(f"{rows:,} rows \u00d7 {len(cols)}")
     else:
         parts.append(f"{len(cols):,} {'column' if len(cols) == 1 else 'columns'}")
     if cols:
-        parts.append(_code_list(cols))
+        types = list(types) if types is not None else [None] * len(cols)
+        shown = [
+            f"{column_icon_html(kind)}<code>{_esc(str(name))}</code>"
+            for name, kind in zip(cols[:_MAX_SUMMARY_ITEMS], types, strict=False)
+        ]
+        parts.append(", ".join(shown) + (" …" if len(cols) > _MAX_SUMMARY_ITEMS else ""))
     body = " · ".join(parts)
     return (
         '<div class="fd-inp-data">'
@@ -708,7 +717,9 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
         )
     if _is_table(value):
         cols = [safe_str(c) for c in value.columns]
-        return _table_summary_html(int(value.shape[0]), cols)
+        dtypes = getattr(value, "dtypes", None)
+        types = list(dtypes) if dtypes is not None else None
+        return _table_summary_html(int(value.shape[0]), cols, types)
 
     try:
         cols_info = columns_of(value, port_type)
@@ -716,13 +727,14 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
         cols_info = None
     if cols_info:
         cols = [name for name, _ in cols_info]
+        types = [kind for _, kind in cols_info]
         shape = getattr(value, "shape", None)
         rows = (
             int(shape[0])
             if isinstance(shape, tuple) and len(shape) == 2 and isinstance(shape[0], int)
             else None
         )
-        return _table_summary_html(rows, cols)
+        return _table_summary_html(rows, cols, types)
 
     tables = held_table_names(value)
     if tables:

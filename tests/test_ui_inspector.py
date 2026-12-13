@@ -419,6 +419,19 @@ class TestInspector:
         select_on_canvas(editor._flow, node_id=mine)
         assert editor._inspector._tab_labels == ["Settings", "Data", "Tile"]
 
+    async def test_summarize_input_html_for_a_table_without_dtypes(self):
+        from panel_flowdash.ui.inspector import summarize_input_html
+
+        class Grid:
+            shape = (3, 2)
+            columns = ("a", "b")
+
+            def head(self, n=5):
+                return self
+
+        html = summarize_input_html(Grid())
+        assert "3 rows" in html and "<code>a</code>" in html and "<code>b</code>" in html
+
     async def test_summarize_input_html_for_rich_types(self, monkeypatch):
         from panel_flowdash import port_types
         from panel_flowdash.port_types import register_port_type

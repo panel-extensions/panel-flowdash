@@ -15,10 +15,12 @@ from collections.abc import Callable
 import param
 from panel.custom import Children
 
+from .column_types import COLUMN_ICON_CSS
 from .compiled import DIST_PATH, CompiledComponent
 
 #: Styles the one-line value summaries of :func:`panel_flowdash.ui.inspector.summarize_input_html`.
-INPUT_DATA_CSS = """
+INPUT_DATA_CSS = (
+    """
 .fd-inp-data {
   display: flex;
   align-items: center;
@@ -72,7 +74,10 @@ INPUT_DATA_CSS = """
   text-overflow: ellipsis;
 }
 .fd-inp-err { color: var(--mui-palette-error-main, #d32f2f); }
+.fd-inp-data .fd-column-icon { margin-right: 2px; }
 """
+    + COLUMN_ICON_CSS
+)
 
 
 def _offers(row: dict) -> frozenset[str]:
