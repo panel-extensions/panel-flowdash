@@ -15,7 +15,27 @@ pixi run compile
 ```
 
 The `test` and `test-ui` tasks run it first, and the tests stop at once when
-a bundle is missing.
+a bundle is missing. `pixi install`, or `pip install -e .` with esbuild and npm
+on the PATH, sets the bundles up. A clone from before the bundles left git
+loses them on its next pull, so run `pixi run compile` (or reinstall) once
+after that.
+
+An sdist ships the bundles, so building from it needs no esbuild or npm, and
+`PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda
+recipe; a build that would package no bundles fails instead.
+
+## Docs screenshots
+
+The examples gallery in the docs shows a thumbnail of each project in
+`examples/`. After an example changes how it looks, take its thumbnail again
+with `pixi run -e test-ui docs-thumbnails <example>`, which serves it with
+`flowdash serve` and screenshots it; without arguments it takes all of them.
+
+The README and the docs landing page use the light and dark screenshots in
+`docs/assets/images/landing/`, taken at twice the pixel density from the
+Energy Transition Tracker example. The README links them by commit, so it
+renders on PyPI too; point those links at the new commit when you replace
+them.
 
 ## Release notes
 

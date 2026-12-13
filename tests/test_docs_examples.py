@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import textwrap
 from pathlib import Path
 
 import panel as pn
@@ -16,7 +17,11 @@ ROOT = Path(__file__).parents[1]
 DOCS = ROOT / "docs"
 PAGES = sorted([ROOT / "README.md", *DOCS.rglob("*.md")])
 
-_BLOCK = re.compile(r"^```(?P<lang>\w+)(?P<info>[^\n]*)\n(?P<code>.*?)^```", re.S | re.M)
+# Blocks may be indented, inside a tab or a card, and end at a fence of the same indent.
+_BLOCK = re.compile(
+    r"^(?P<indent>[ \t]*)```(?P<lang>\w+)(?P<info>[^\n]*)\n(?P<code>.*?)^(?P=indent)```",
+    re.S | re.M,
+)
 _TITLE = re.compile(r'title="(?P<title>[^"]+)"')
 _FILE_COMMENT = re.compile(r"#\s*(?P<title>[\w/]+\.py)\s*$")
 
@@ -27,7 +32,7 @@ def code_blocks(page: Path, lang: str = "python") -> list[tuple[str | None, str]
     for match in _BLOCK.finditer(page.read_text(encoding="utf-8")):
         if match["lang"] != lang:
             continue
-        code = match["code"]
+        code = textwrap.dedent(match["code"])
         title = _TITLE.search(match["info"])
         if title is None:
             title = _FILE_COMMENT.match(code.splitlines()[0]) if code.strip() else None
@@ -99,9 +104,8 @@ def test_python_blocks_compile(page):
         compile(code, str(page), "exec")
 
 
-@pytest.mark.parametrize("page", ["docs/quickstart.md", "README.md"])
-def test_quickstart_selector_drives_chart(project, page):
-    editor = FlowDash(str(project(ROOT / page)), store=MemoryAssetStore())
+def test_quickstart_selector_drives_chart(project):
+    editor = FlowDash(str(project(DOCS / "quickstart.md")), store=MemoryAssetStore())
     selector = editor.add_component("Analytics/selector")
     chart = editor.add_component("Analytics/chart")
 
@@ -126,13 +130,24 @@ def test_quickstart_wiring_in_python(project):
 
 def test_index_component_publishes_its_selection():
     namespace = run(snippets(DOCS / "index.md")[0])
-    editor = FlowDash({"Market/ticker": namespace["app"]})
-    ticker = editor.add_component("Market/ticker")
-    assert editor.graph.get_state(ticker).ticker == "AAPL"
+    editor = FlowDash({"Analytics/selector": namespace["app"]})
+    selector = editor.add_component("Analytics/selector")
+    assert editor.graph.get_state(selector).company == "ACME"
 
-    (select,) = tile_view(editor, ticker).select(pmui.Select)
-    select.value = "MSFT"
-    assert editor.graph.get_state(ticker).ticker == "MSFT"
+    (select,) = tile_view(editor, selector).select(pmui.Select)
+    select.value = "Globex"
+    assert editor.graph.get_state(selector).company == "Globex"
+
+
+@pytest.mark.parametrize("page", ["README.md", "docs/index.md"])
+def test_project_selector_publishes_its_selection(project, page):
+    editor = FlowDash(str(project(ROOT / page)), store=MemoryAssetStore())
+    selector = editor.add_component("Analytics/selector")
+    assert editor.graph.get_state(selector).company == "ACME"
+
+    (select,) = tile_view(editor, selector).select(pmui.Select)
+    select.value = "Globex"
+    assert editor.graph.get_state(selector).company == "Globex"
 
 
 def test_pipeline_components(project):

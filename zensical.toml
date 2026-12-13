@@ -7,6 +7,7 @@ site_dir = "builtdocs"
 repo_url = "https://github.com/panel-extensions/panel-flowdash"
 repo_name = "panel-extensions/panel-flowdash"
 edit_uri = "edit/main/docs/"
+extra_css = ["assets/stylesheets/landing.css"]
 nav = [
   {"Home" = "index.md"},
   {"Quickstart" = "quickstart.md"},

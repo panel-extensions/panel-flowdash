@@ -1,135 +1,93 @@
-# panel-flowdash
+# FlowDash
 
 [![CI](https://img.shields.io/github/actions/workflow/status/panel-extensions/panel-flowdash/ci.yml?style=flat-square&branch=main)](https://github.com/panel-extensions/panel-flowdash/actions/workflows/ci.yml)
-[![conda-forge](https://img.shields.io/conda/vn/conda-forge/panel-flowdash?logoColor=white&logo=conda-forge&style=flat-square)](https://prefix.dev/channels/conda-forge/packages/panel-flowdash)
 [![pypi-version](https://img.shields.io/pypi/v/panel-flowdash.svg?logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/panel-flowdash)
-[![python-version](https://img.shields.io/pypi/pyversions/panel-flowdash?logoColor=white&logo=python&style=flat-square)](https://pypi.org/project/panel-flowdash)
+[![conda-forge](https://img.shields.io/conda/vn/conda-forge/panel-flowdash?logoColor=white&logo=conda-forge&style=flat-square)](https://prefix.dev/channels/conda-forge/packages/panel-flowdash)
+[![docs](https://img.shields.io/badge/docs-panel--extensions.github.io-1B7F5B?style=flat-square)](https://panel-extensions.github.io/panel-flowdash/)
+[![license](https://img.shields.io/badge/license-BSD--3-blue?style=flat-square)](LICENSE.txt)
 
-A dataflow-driven dashboard builder for [Panel](https://panel.holoviz.org). Define reusable components with typed input/output ports, wire them together visually, and persist layouts to SQLite, JSON files or a store of your own.
+**Dashboards, reports and a chat over your data, built from plain Python components.**
 
-## Features
+FlowDash (`panel-flowdash`) is a [Panel](https://panel.holoviz.org) framework and app.
+You write components as Python functions or classes with typed ports, wire and
+arrange them in the browser, ask questions about the data, and serve the project
+to your team.
 
-- **Component registry** with the `@register` decorator for metadata-driven discovery
-- **Typed ports** with automatic introspection from `param.output` decorators and Viewer params
-- **Dataflow engine** with cycle detection, type checking, single-source-per-input validation, and runtime error reporting
-- **Edge transforms** that reshape the value carried along a connection (pick a column, filter, sort, aggregate, format) without writing a component
-- **Persistence** of dashboard layouts, edges, and tile configurations to SQLite, a folder of JSON files, or your own store
-- **CLI** (`flowdash serve`) to launch a project directory as a full dashboard app
-- **Embeddable editor** (`FlowDash`) for using the canvas and layout editor inside your own Panel app
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/hero-dark.webp">
+  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/hero-light.webp">
+</picture>
 
-## Installation
+## Why FlowDash
+
+- **Build in the browser.** Place components, wire their ports on a canvas and arrange the tiles. Every dashboard also reads as a report you can export to HTML or Word.
+- **Components are plain Python.** A function or a Panel `Viewer` with `@register`. Ports are typed and checked as you wire them.
+- **Ask your data.** Ask a question about a dashboard and get a table or chart you can add to it. The assistant builds and edits dashboards from a request, with the model of your choice.
+- **Serve it for a team.** Sign-in, groups and permissions, sharing, comments, scheduled reports, model spend limits and an audit log, all set up from the admin view.
+- **Open and inspectable.** A dashboard downloads as readable YAML you can review, keep in git and load again. The code panel shows each node's spec, and each change the agent makes is kept with the request behind it.
+
+## Install
 
 ```bash
-pip install panel-flowdash
+pip install panel-flowdash            # or: conda install -c conda-forge panel-flowdash
 ```
 
-panel-flowdash needs Python 3.12 or newer and Panel 1.12 or newer.
+FlowDash needs Python 3.12 or newer. Add the `agent` extra (`pip install "panel-flowdash[agent]"`) for Ask and the assistant.
 
 ## Quickstart
 
-Create a project directory with component modules:
+Serve the example in the screenshot; it ships its data and runs offline:
 
-```
-my_project/
-    Analytics/
-        selector.py
-        chart.py
+```bash
+git clone https://github.com/panel-extensions/panel-flowdash
+flowdash serve panel-flowdash/examples/energy_transition
 ```
 
-Define components with typed ports:
+Or write a component of your own. Save this as `Analytics/selector.py` in a new project directory `my_project/`:
 
 ```python
 # Analytics/selector.py
 from panel_flowdash import register
 
-@register(page=False, component=True, provides=[{"key": "company", "type": "str"}])
+@register(component=True, page=False, provides=[{"key": "company", "type": "str"}])
 def app(config):
     import panel_material_ui as pmui
 
     select = pmui.Select(label="Company", options=["ACME", "Globex"])
-    config.company = select.param.value  # publish the selection on the output port
+    config.company = select.param.value  # publish the selection on the `company` port
     return select
 ```
 
-```python
-# Analytics/chart.py
-from panel_flowdash import register
+Then run `flowdash serve my_project/` and place it on a dashboard. The
+[quickstart](https://panel-extensions.github.io/panel-flowdash/quickstart/)
+wires it to a second component.
 
-@register(page=False, component=True, requires=[{"key": "company", "type": "str"}])
-def app(config):
-    import panel as pn
+## A closer look
 
-    def title(company):
-        return f"# Chart for {company}"
+<table>
+  <tr>
+    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
+    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+  </tr>
+  <tr>
+    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
+  </tr>
+</table>
 
-    return pn.pane.Markdown(pn.bind(title, config.param.company))
-```
+## Learn more
 
-`config` holds one parameter per port. A component publishes an output by assigning to it, and reacts to an input by depending on `config.param.<port>`.
+- [Documentation](https://panel-extensions.github.io/panel-flowdash/), with learning paths for analysts, builders, admins and developers
+- [Examples gallery](https://panel-extensions.github.io/panel-flowdash/examples/)
+- [Register components](https://panel-extensions.github.io/panel-flowdash/how-to/register-components/), including `Viewer` classes, and [embed the editor](https://panel-extensions.github.io/panel-flowdash/how-to/embed-the-editor/) in your own Panel app
+- [Serve a project](https://panel-extensions.github.io/panel-flowdash/how-to/serve-project/) and the [command line reference](https://panel-extensions.github.io/panel-flowdash/reference/generated/cli/)
 
-Serve it:
+[Lumen](https://github.com/holoviz/lumen) is the data and AI layer built on FlowDash: sources such as DuckDB, Snowflake and BigQuery, SQL pipelines and analyses, and `lumen serve --flowdash` to open Explore over your own data.
 
-```bash
-flowdash serve my_project/
-```
+## Contributing
 
-## Using Viewer classes
-
-Components can also be Panel `Viewer` subclasses. Ports are introspected automatically from params and `@param.output` decorators:
-
-```python
-import param
-import panel as pn
-import panel_material_ui as pmui
-from panel_flowdash import register
-
-@register(component=True)
-class StockFilter(pn.viewable.Viewer):
-    ticker = param.String(default="AAPL")
-
-    @param.output(param.DataFrame)
-    def filtered_data(self):
-        ...
-
-    def __panel__(self):
-        return pmui.TextInput.from_param(self.param.ticker)
-```
-
-## Embedding the editor
-
-The project-directory workflow is optional. `FlowDash` is the editor on its own, without the routing, pages and navigation that `flowdash serve` layers on top:
-
-```python
-from panel_flowdash import FlowDash
-
-editor = FlowDash("my_project/", store="dashboards.db")
-
-src = editor.add_component("Analytics/selector")
-dst = editor.add_component("Analytics/chart")
-editor.connect(src, "company", dst, "company")
-
-editor.servable()
-```
-
-Components can be passed as decorated functions, `Viewer` subclasses, a mapping of explicit ids, a project directory, or any mix. See [Embed the Editor](https://panel-extensions.github.io/panel-flowdash/how-to/embed-the-editor/) for building dashboards in code, persistence, and read-only viewers.
-
-## CLI
-
-```bash
-flowdash serve <project-dir> [options]
-```
-
-| Option | Description |
-|--------|-------------|
-| `--port` | Port to serve on (default: 5006) |
-| `--db-path` | SQLite database path (default: `<project-dir>/dashboards.db`) |
-| `--title` | Browser tab title |
-| `--dev` | Enable autoreload |
-| `--admin` | Enable Panel admin interface |
-
-Run `flowdash serve --help` for the full list.
-
-## Development
+Contributions are welcome. Clone the repository and run the tests with
+[pixi](https://pixi.sh):
 
 ```bash
 git clone https://github.com/panel-extensions/panel-flowdash
@@ -137,13 +95,6 @@ cd panel-flowdash
 pixi run test
 ```
 
-The compiled component bundles (`src/panel_flowdash/dist/`) are not in git. Installing or building the package compiles them with esbuild and npm (`hatch_build.py`), so `pixi install`, or `pip install -e .` with esbuild and npm on the PATH, sets them up, and the tests stop at once when they are missing. A clone from before the bundles left git loses them on its next pull, so run `pixi run compile` (or reinstall) once after that. After editing a component's `.jsx` or `.js` source, run `pixi run compile`, which recompiles the bundles whose source changed; the `test` and `test-ui` tasks run it first. An sdist ships the bundles, so building from it needs no esbuild or npm, and `PANEL_FLOWDASH_SKIP_COMPILE=1` skips the compile step there, e.g. in a conda recipe; a build that would package no bundles fails instead.
-
-The examples gallery in the docs shows a thumbnail of each project in
-`examples/`. After an example changes how it looks, take its thumbnail again
-with `pixi run -e test-ui docs-thumbnails <example>`, which serves it with
-`flowdash serve` and screenshots it; without arguments it takes all of them.
-
-## Contributing
-
-Contributions are welcome! Please fork the repository, create a feature branch, and open a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md), which also says how to write release notes.
+[CONTRIBUTING.md](CONTRIBUTING.md) covers the compiled component bundles, the
+docs screenshots and how to write release notes. FlowDash is BSD-3 licensed
+and part of the [HoloViz](https://holoviz.org) ecosystem.

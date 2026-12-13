@@ -1,70 +1,195 @@
-# Build Dataflow Dashboards in Python
+---
+hide:
+  - toc
+---
 
-**panel-flowdash is a framework for building visual, dataflow-driven dashboards
-with Panel.** Define components with typed ports, wire them together, and persist
-layouts to SQLite, JSON files or a store of your own.
+# Dataflow dashboards, reports and a chat over your data
 
-![The FlowDash wiring canvas with components connected by typed ports](assets/images/wiring-canvas.png)
+**FlowDash is a [Panel](https://panel.holoviz.org) framework and app.** You
+write components as plain Python with typed ports, build dashboards and
+reports from them in the browser, ask questions about the data and serve the
+project to your team.
 
-!!! tip "Quick Demo"
-    New to FlowDash? **[Try the quickstart &rarr;](quickstart.md)** or
-    **[pick a learning path &rarr;](paths/index.md)**
+[Get started](quickstart.md){ .md-button .md-button--primary }
+[Examples](examples/index.md){ .md-button }
 
-## Why FlowDash?
+![The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar](assets/images/landing/hero-light.webp#only-light){ .fd-shot }
+![The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar](assets/images/landing/hero-dark.webp#only-dark){ .fd-shot }
 
-- **Component-first architecture**: define reusable building blocks with `@register` or as Viewer subclasses.
-- **Typed dataflow**: ports carry type information for compile-time and runtime validation.
-- **Visual wiring**: connect components in a node editor, with cycle detection and single-source enforcement.
-- **Edge transforms**: reshape a value along a connection, picking a column, filtering rows or aggregating, without writing a component.
-- **Persistence**: dashboard layouts, edges, and grid positions are stored in SQLite, as JSON files, in memory, or in a store you implement.
-- **One command to serve**: `flowdash serve my_project/` scans, registers, and launches.
-- **Or no command at all**: embed the `FlowDash` editor in an app you are already building.
+## What you can do
+
+<div class="grid cards" markdown>
+
+-   :material-graph-outline:{ .lg .middle } **Build in the browser**
+
+    ---
+
+    ![The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector](assets/images/landing/build-light.webp#only-light){ .fd-shot }
+    ![The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector](assets/images/landing/build-dark.webp#only-dark){ .fd-shot }
+
+    Place components, wire their ports on the canvas and arrange the tiles.
+    The inspector holds each node's settings and the code panel its spec.
+    Every dashboard also reads as a report you can export to HTML or Word.
+
+    [:octicons-arrow-right-24: Builder path](paths/builder.md)
+
+-   :material-language-python:{ .lg .middle } **Write components in Python**
+
+    ---
+
+    ```python
+    from panel_flowdash import register
+
+    @register(
+        component=True,
+        page=False,
+        provides=[{"key": "company", "type": "str"}],
+    )
+    def app(config):
+        import panel_material_ui as pmui
+
+        select = pmui.Select(
+            label="Company", options=["ACME", "Globex"]
+        )
+        config.company = select.param.value
+        return select
+    ```
+
+    A function or a Panel `Viewer` becomes a component. Ports are typed and
+    checked as you wire them, and edges can reshape a value on the way.
+
+    [:octicons-arrow-right-24: Developer path](paths/developer.md)
+
+-   :material-chat-question-outline:{ .lg .middle } **Ask your data**
+
+    ---
+
+    ![Ask beside the dashboard, answering a question with a table and an Add to this dashboard button](assets/images/landing/ask-light.webp#only-light){ .fd-shot }
+    ![Ask beside the dashboard, answering a question with a table and an Add to this dashboard button](assets/images/landing/ask-dark.webp#only-dark){ .fd-shot }
+
+    Ask a question about a dashboard and add the answer to it. The assistant
+    builds and edits dashboards from a request, with the model you choose.
+
+    [:octicons-arrow-right-24: Analyst path](paths/analyst.md)
+
+-   :material-account-group-outline:{ .lg .middle } **Serve it for a team**
+
+    ---
+
+    ![The admin view's General settings: administrators, assets and Explore defaults](assets/images/landing/admin-light.webp#only-light){ .fd-shot }
+    ![The admin view's General settings: administrators, assets and Explore defaults](assets/images/landing/admin-dark.webp#only-dark){ .fd-shot }
+
+    Sign-in, groups and permissions, sharing, comments, scheduled reports,
+    model spend limits and an audit log, set up from the admin view.
+
+    [:octicons-arrow-right-24: Admin path](paths/admin.md)
+
+</div>
 
 ## Quickstart
 
-```python
-from panel_flowdash import register
+=== "Run the example"
 
-@register(component=True, page=False, provides=[{"key": "ticker", "type": "str"}])
-def app(config):
-    import panel_material_ui as pmui
+    The example in the screenshots ships its data and runs offline.
 
-    select = pmui.Select(label="Ticker", options=["AAPL", "GOOG", "MSFT"])
-    config.ticker = select.param.value  # publish the selection on the `ticker` output
-    return select
-```
+    ```bash
+    pip install panel-flowdash
+    git clone https://github.com/panel-extensions/panel-flowdash
+    flowdash serve panel-flowdash/examples/energy_transition
+    ```
 
-```bash
-flowdash serve my_project/ --port 5006
-```
+    Add the `agent` extra and a model for Ask and the assistant; see
+    [Enable the AI Agent](how-to/enable-the-agent.md).
 
-## Where to start
+=== "Write a component"
 
-Pick the path for what you do. Each takes about ten minutes, on the same
-example project, and links to the guides below for the details.
+    Put this in `my_project/Analytics/selector.py`:
 
-- [Analyst](paths/analyst.md): read dashboards and reports, filter them and ask questions about the data
-- [Builder](paths/builder.md): make dashboards and reports in the browser
-- [Admin](paths/admin.md): serve a project for others, with sign-in, models, spend limits, permissions and the audit log
-- [Developer](paths/developer.md): write components, configure the app, hook into the host and plug in your own store
+    ```python title="Analytics/selector.py"
+    from panel_flowdash import register
+
+    @register(component=True, page=False, provides=[{"key": "company", "type": "str"}])
+    def app(config):
+        import panel_material_ui as pmui
+
+        select = pmui.Select(label="Company", options=["ACME", "Globex"])
+        config.company = select.param.value  # publish the selection on the `company` port
+        return select
+    ```
+
+    ```bash
+    flowdash serve my_project/
+    ```
+
+    The [quickstart](quickstart.md) wires it to a second component.
+
+=== "Embed the editor"
+
+    `FlowDash` is the editor on its own, for use inside a Panel app you are
+    already building:
+
+    ```python
+    from panel_flowdash import FlowDash
+
+    editor = FlowDash("my_project/", store="dashboards.db")
+    src = editor.add_component("Analytics/selector")
+    dst = editor.add_component("Analytics/chart")
+    editor.connect(src, "company", dst, "company")
+    editor.servable()
+    ```
+
+    See [Embed the Editor](how-to/embed-the-editor.md).
+
+## Who it's for
+
+Pick the path for what you do. Each takes about ten minutes on the same
+example project and links to the guides for the details.
+
+<div class="grid cards" markdown>
+
+-   **[Analyst](paths/analyst.md)**
+
+    Read dashboards and reports, filter them and ask questions about the data.
+
+-   **[Builder](paths/builder.md)**
+
+    Make dashboards and reports in the browser.
+
+-   **[Admin](paths/admin.md)**
+
+    Serve a project for others, with sign-in, models, spend limits,
+    permissions and the audit log.
+
+-   **[Developer](paths/developer.md)**
+
+    Write components, configure the app, hook into the host and plug in
+    your own store.
+
+</div>
 
 The [Concepts](concepts/index.md) pages explain what FlowDash stores, how
-values move through the node graph, what the agent may do and who may do what.
-If you are evaluating FlowDash for your organisation, the [Trust](trust/index.md)
-pages cover data handling, the security model, the audit log, sizing and the
-upgrade policy.
+values move through the node graph, what the agent may do and who may do
+what. If you are evaluating FlowDash for your organisation, the
+[Trust](trust/index.md) pages cover data handling, the security model, the
+audit log, sizing and the upgrade policy. The [how-to guides](how-to/index.md)
+hold the steps for one task each, and the [reference](reference/panel_flowdash.md)
+covers the API, the [project file](reference/project-file.md), the
+[dashboard YAML format](reference/dashboard-yaml.md) and the
+[command line](reference/generated/cli.md).
 
-## How-to guides
+## More
 
-The [how-to guides](how-to/index.md) hold the steps for one task each,
-grouped like the paths: using dashboards, building them, running a project
-and extending FlowDash in Python.
+<div class="grid cards" markdown>
 
-## Examples
+-   :material-database-search-outline: **[Lumen](https://lumen.holoviz.org)**
 
-- [Examples gallery](examples/index.md)
+    The data and AI layer built on FlowDash: sources, SQL pipelines and
+    `lumen serve --flowdash` for Explore over your own data.
 
-## Reference
+-   :fontawesome-brands-github: **[GitHub](https://github.com/panel-extensions/panel-flowdash)**
 
-- [API reference](reference/panel_flowdash.md)
-- [Release notes](releases.md)
+    Source, issues and [release notes](releases.md). Ask questions on the
+    [HoloViz Discourse](https://discourse.holoviz.org/c/panel/) or
+    [Discord](https://discord.com/invite/rb6gPXbdAr).
+
+</div>
