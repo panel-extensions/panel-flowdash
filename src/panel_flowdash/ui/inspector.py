@@ -64,7 +64,7 @@ from panel_flowdash.ui.node_preview import (
     holoviews_pane,
     run_off_loop,
 )
-from panel_flowdash.ui.provenance import provenance_chip
+from panel_flowdash.ui.provenance import provenance_chip, update_provenance_chip
 from panel_flowdash.ui.sidecar import (
     FOLDED_WIDTH,
     SIDECAR_MAX_WIDTH,
@@ -1839,14 +1839,28 @@ class Inspector(Viewer):
 
         watcher = tabs.param.watch(on_tab, "active")
         self._releases.append(partial(tabs.param.unwatch, watcher))
-        provenance = pn.Row(margin=m(0, 5, 3), css_classes=["fd-inspector-provenance"])
+        provenance = pn.Row(
+            margin=m(0, 5, 3), visible=False, css_classes=["fd-inspector-provenance"]
+        )
+
+        shown: list[t.Any] = [None]
 
         def show_provenance(*_events):
             if (owner := inspector()) is None or owner._node_tabs is not tabs:
                 return
             found = editor.node_provenance(instance_id)
-            provenance[:] = [] if found is None else [provenance_chip(found[0])]
-            provenance.visible = found is not None
+            if found is None and editor._keeps_provenance(instance_id):
+                return
+            label = None if found is None else found[0]
+            if label == shown[0]:
+                return
+            shown[0] = label
+            if label is not None and len(provenance):
+                # In place, as a new chip would leave the row empty until it renders.
+                update_provenance_chip(provenance[0], label)
+            elif label is not None:
+                provenance[:] = [provenance_chip(label)]
+            provenance.visible = label is not None
 
         def refreshed(only):
             if only is None or instance_id in only:

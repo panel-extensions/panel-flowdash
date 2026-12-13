@@ -538,6 +538,11 @@ class Tile(CompiledComponent):
             update["css_classes"] = classes
         self.param.update(update)
 
+    @property
+    def provenance(self) -> tuple[t.Any, t.Any]:
+        """The provenance label and the warning the tile shows, as :meth:`set_provenance` set them."""
+        return self._provenance
+
     def set_provenance(self, provenance: t.Any, warning: t.Any = None):
         """Show where the view's numbers come from as a quiet chip, and a warning about them, before its filter notes.
 

@@ -166,6 +166,14 @@ def provenance_chip(provenance: Provenance, **params: t.Any) -> pmui.Chip:
     )
 
 
+def update_provenance_chip(chip: pmui.Chip, provenance: Provenance) -> None:
+    """Show *provenance* on a chip from :func:`provenance_chip` in place, so the page does not lay it out anew."""
+    fresh = provenance_chip(provenance)
+    chip.param.update(
+        {name: getattr(fresh, name) for name in ("label", "icon", "description", "css_classes")}
+    )
+
+
 #: The quiet look of a warning's chip outside tiles: its icon in the warning color, its label as text.
 WARNING_CHIP_SX = {
     "border": "none",

@@ -633,6 +633,10 @@ class ControlsBar(Viewer):
             return
         editor = self.editor
         provenance = editor._provenance_notes(instance_id)
+        if shown[0] is not None and editor._keeps_provenance(instance_id):
+            provenance = tuple(
+                now or before for now, before in zip(provenance, shown[0], strict=True)
+            )
         filters = editor._global_filters.shown_notes(instance_id)
         notes = (provenance, filters)
         if notes == shown:

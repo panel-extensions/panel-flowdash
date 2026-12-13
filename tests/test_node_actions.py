@@ -4,7 +4,7 @@ import param
 import pytest
 from panel.viewable import Viewer
 
-from panel_flowdash import FlowDash
+from panel_flowdash import FlowDash, register
 from panel_flowdash.agent import DashboardOps
 from panel_flowdash.node_actions import (
     NodeAction,
@@ -718,6 +718,76 @@ def test_refresh_provenance_follows_state_outside_the_dashboard(editor):
     editor._component_instances["source"].label = "Metric: capacity"
     editor.refresh_provenance()
     assert sidecar_chip() == ["Metric: capacity"]
+
+
+def test_views_keep_their_provenance_while_the_code_panel_reruns_the_node(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    inspector = editor._inspector
+    inspector.visible = True
+    editor._flow.selection = {"nodes": ["card"], "edges": []}
+    inspector.refresh()
+    row = next(o for o in inspector._body if "fd-inspector-provenance" in o.css_classes)
+    chip = row[0]
+    source = editor._component_instances["source"]
+    assert editor.edit_spec("source")
+    # A rerun of the node edited upstream labels nothing until its result lands.
+    source.label = ""
+    editor.refresh_provenance(["source"])
+    assert row.visible and row[0] is chip and chip.label == "Metric: capacity"
+    assert _chip_labels(editor._inspect_tiles["card"]) == ["Metric: capacity"]
+    # A new label shows on the same chip, so the row keeps its height.
+    source.label = "Metric: other"
+    editor.refresh_provenance(["source"])
+    assert row[0] is chip and chip.label == "Metric: other"
+    assert _chip_labels(editor._inspect_tiles["card"]) == ["Metric: other"]
+    source.label = ""
+    editor.refresh_provenance(["source"])
+    assert row.visible
+    editor.close_code_panel()
+    assert not row.visible
+    assert _chip_labels(editor._inspect_tiles["card"]) == []
+
+
+def test_a_node_not_edited_shows_that_its_provenance_is_gone_at_once(editor):
+    editor.editable = True
+    editor._rebuild_tile_grid()
+    editor.add_component("T/card", instance_id="other")
+    assert editor.edit_spec("other")
+    editor._component_instances["source"].label = ""
+    editor.refresh_provenance(["source"])
+    assert _chip_labels(editor._inspect_tiles["card"]) == []
+
+
+@register(page=False, component=True, sidebar=True, title="Labelled filter")
+class LabelledFilter(Viewer):
+    """A control that reports where its choices come from."""
+
+    state = param.String(default="TX")
+
+    label = param.String(default="Metric: states")
+
+    def __flowdash_provenance__(self):
+        return {"label": self.label} if self.label else None
+
+    def __panel__(self):
+        return "filter"
+
+
+def test_a_control_keeps_its_provenance_while_the_code_panel_reruns_it():
+    editor = FlowDash({"T/filter": LabelledFilter}, notifications=False)
+    control = editor.add_component("T/filter")
+    editor.editable = True
+    editor.mode = "split"
+    controls = editor._view_controls
+    note = controls._provenance[control][1]
+    assert [c.label for c in note] == ["Metric: states"]
+    assert editor.edit_spec(control)
+    editor._component_instances[control].label = ""
+    editor.refresh_provenance([control])
+    assert note.visible and [c.label for c in note] == ["Metric: states"]
+    editor.close_code_panel()
+    assert not note.visible
 
 
 def test_a_nested_config_changed_in_place_is_seen(editor):
