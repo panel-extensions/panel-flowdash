@@ -182,6 +182,11 @@ cmd = 'python scripts/gallery_thumbnails.py'
 depends-on = ["compile", "_install-ui"]
 description = "Take the examples gallery's thumbnails by serving each example"
 
+[feature.test-ui.tasks.docs-landing]
+cmd = 'python scripts/landing_screenshots.py'
+depends-on = ["compile", "_install-ui"]
+description = "Take the README and docs landing page screenshots from the energy transition example"
+
 [feature.docs.dependencies]
 zensical = "*"
 mkdocstrings-python = "*"
