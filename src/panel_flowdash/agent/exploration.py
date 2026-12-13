@@ -780,9 +780,23 @@ class ExplorationOps(DashboardOps):
         source_model = editor.to_model()
         for item in source_model.nodes():
             item.inputs = copy.deepcopy(editor.graph.literals(item.instance_id))
+        # The earlier nodes the copy reads are copied with it, except data sources: a
+        # second node for the same data would be a second source of the same tables.
         reuse = {
             **copies,
-            **{iid: iid for iid in items if not self._earlier(iid) and iid not in copies},
+            **{
+                iid: iid
+                for iid, item in items.items()
+                if iid not in copies
+                and (
+                    not self._earlier(iid)
+                    or (
+                        iid != instance_id
+                        and editor._node_role(editor._resolve_component_id(item["component_id"]))
+                        == "source"
+                    )
+                )
+            },
         }
         preferred = {node: re.sub(r"_\d+$", "", names.get(node, node)) for node in items}
         copied = copy_nodes(
@@ -790,10 +804,12 @@ class ExplorationOps(DashboardOps):
             [instance_id],
             source_model,
             reuse=reuse,
+            resolve_component=editor._resolve_component_id,
             taken_names=taken,
             preferred_names=preferred,
             source_asset_id=exploration.asset_id,
             record_provenance=exploration.chat and bool(exploration.asset_id),
+            renamed_config=editor._renamed_config,
         )
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
@@ -1185,6 +1201,7 @@ class ExplorationOps(DashboardOps):
             exclude_target_ids=placeholders,
             source_asset_id=exploration.asset_id,
             record_provenance=exploration.chat and bool(exploration.asset_id),
+            renamed_config=target.editor._renamed_config,
         )
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}

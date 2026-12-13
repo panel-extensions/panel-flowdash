@@ -86,7 +86,37 @@ def _restricted(config):
     return "restricted"
 
 
-_COMPONENTS = {"G/num": _num, "G/doubler": _doubler, "G/restricted": _restricted}
+class _NamedConfig(param.Parameterized):
+    table = param.String(default="")
+
+
+@register(
+    page=False,
+    component=True,
+    title="Named result",
+    config_schema=_NamedConfig,
+    requires=[{"key": "value", "type": "int", "required": False}],
+    provides=[{"key": "out", "type": "int"}],
+)
+def _named(config):
+    return "named"
+
+
+def _follow_renames(config, original, renamed):
+    """Name the result after the node, as a node whose table was its name did."""
+    if original in renamed and config.get("table") == original:
+        return {**config, "table": renamed[original].name}
+    return None
+
+
+_named.__flowdash_renamed__ = _follow_renames
+
+_COMPONENTS = {
+    "G/num": _num,
+    "G/doubler": _doubler,
+    "G/restricted": _restricted,
+    "G/named": _named,
+}
 
 
 @pytest.fixture(params=["sqlite", "memory", "json", "sql"])
@@ -723,6 +753,57 @@ class TestCopyNodes:
             }
             assert res.uid_map[orig_by_id[src_id].uid] == copied_item.uid
 
+    def test_renamed_config_adjusts_every_copy_to_the_renamed_nodes(self):
+        src = AssetModel(
+            asset_id="src-dash",
+            user_id="alice",
+            title="Source",
+            items=[
+                AssetItem("num", "G/num", config={"amount": 3}),
+                AssetItem("same", "G/num", config={"amount": 1}),
+                AssetItem("q", "G/named", config={"table": "q"}),
+            ],
+            edges=[
+                AssetEdge("num", "value", "q", "value"),
+                AssetEdge("same", "value", "num", "value"),
+            ],
+        )
+        dst = AssetModel(
+            asset_id="dst-dash",
+            user_id="alice",
+            title="Dest",
+            items=[
+                AssetItem("q", "G/num"),
+                AssetItem("other", "G/num", config={"amount": 1}),
+            ],
+        )
+        calls = []
+
+        def renamed_config(item, original, renamed):
+            calls.append((item.instance_id, original, dict(renamed)))
+            return _follow_renames(item.config, original, renamed)
+
+        res = copy_nodes(src, ["q"], dst, deduplicate=True, renamed_config=renamed_config)
+        assert res.id_map == {"q": "q_2", "num": "num", "same": "other"}
+        renamed = {
+            "q": ("q_2", "G/named", {"table": "q"}, None),
+            "same": ("other", "G/num", {"amount": 1}, {"amount": 1}),
+        }
+        assert calls == [("num", "num", renamed), ("q_2", "q", renamed)]
+        assert {i.instance_id: i.config for i in res.items}["q_2"] == {"table": "q_2"}
+        assert src.items[2].config == {"table": "q"}
+
+    def test_renamed_config_is_not_called_without_renames(self):
+        src = AssetModel(
+            asset_id="src-dash",
+            user_id="alice",
+            title="Source",
+            items=[AssetItem("q", "G/named", config={"table": "q"})],
+        )
+        dst = AssetModel(asset_id="dst-dash", user_id="alice", title="Dest")
+        res = copy_nodes(src, ["q"], dst, renamed_config=lambda *args: pytest.fail("called"))
+        assert res.items[0].config == {"table": "q"}
+
     def test_deduplicates_matching_upstream_regardless_of_config_key_order(self):
         src = AssetModel(
             asset_id="chat-1",
@@ -1201,6 +1282,59 @@ class TestCopyPathsProvenance:
             )
             assert copied_item.uid != earlier_uid
             assert copied_item.copied_from == {"asset": chat.asset_id, "uid": earlier_uid}
+            ops.dispose()
+        finally:
+            editor.dispose()
+
+    def test_chat_copy_earlier_reuses_the_earlier_source_and_renames_by_the_component(
+        self, monkeypatch
+    ):
+        pytest.importorskip("pydantic_ai")
+        from panel_flowdash.agent.exploration import ExplorationOps
+        from panel_flowdash.agent.ops import DashboardOps
+        from panel_flowdash.turns import AssetTurn, agent_edits
+
+        store = MemoryAssetStore()
+        chat = store.create_asset("alice", "Chat", kind=CHAT_KIND)
+        chat.turns = [
+            AssetTurn(id="t1", actor="agent", at="2026-01-01T00:00:00Z", summary="", run="run-1")
+        ]
+        chat.items = [
+            AssetItem("data", "G/num", config={"amount": 2}, origin="t1"),
+            AssetItem("dist", "G/named", config={"table": "dist"}, origin="t1"),
+            AssetItem("peak", "G/named", config={"table": "peak"}, origin="t1"),
+        ]
+        chat.edges = [
+            AssetEdge("data", "value", "dist", "value"),
+            AssetEdge("dist", "out", "peak", "value"),
+        ]
+        store.save_asset(chat)
+
+        editor = FlowDash(
+            components=_COMPONENTS,
+            include_builtin_components=False,
+            store=store,
+            user="alice",
+            notifications=False,
+        )
+        try:
+            editor.load(chat.asset_id)
+            ops = ExplorationOps(DashboardOps(editor))
+            exploration = ops.exploration(chat.asset_id)
+            monkeypatch.setattr("panel_agents.current_run_id", lambda: "run-2")
+            with agent_edits("run-2", "Copy earlier"):
+                assert ops._copy_earlier("peak") == "peak_2"
+            model = exploration.editor.to_model()
+            configs = {i.instance_id: i.config for i in model.items}
+            assert set(configs) == {"data", "dist", "peak", "dist_2", "peak_2"}
+            assert configs["dist_2"] == {"table": "dist_2"}
+            assert configs["peak_2"] == {"table": "peak_2"}
+            assert configs["dist"] == {"table": "dist"} and configs["peak"] == {"table": "peak"}
+            edges = {(e.source, e.target) for e in model.all_edges()}
+            assert {("data", "dist_2"), ("dist_2", "peak_2")} <= edges
+            # The source itself is copied when it is the node changed.
+            with agent_edits("run-2", "Copy earlier"):
+                assert ops._copy_earlier("data") == "data_2"
             ops.dispose()
         finally:
             editor.dispose()

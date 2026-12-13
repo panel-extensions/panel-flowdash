@@ -1492,6 +1492,7 @@ class Inspector(Viewer):
             preferred_names={instance_id: copy_name} if copy_name is not None else None,
             source_asset_id=editor.dashboard.asset_id if editor.dashboard is not None else None,
             record_provenance=editor.dashboard is not None,
+            renamed_config=editor._renamed_config,
         )
         new_item = copied.items[0]
         node = next((n for n in self._flow.nodes if n["id"] == instance_id), None)

@@ -418,10 +418,21 @@ def transfer(
     try:
         if mode == MOVE:
             result = move_nodes(
-                source, node_ids, model, downstream=downstream, resolve_component=resolve
+                source,
+                node_ids,
+                model,
+                downstream=downstream,
+                resolve_component=resolve,
+                renamed_config=editor._renamed_config,
             )
         else:
-            result = copy_into(source, node_ids, model, resolve_component=resolve)
+            result = copy_into(
+                source,
+                node_ids,
+                model,
+                resolve_component=resolve,
+                renamed_config=editor._renamed_config,
+            )
         n = len(result.plan.moved if mode == MOVE else result.plan.selected)
         nodes = _count(n, "node")
         verb = "Moved" if mode == MOVE else "Copied"

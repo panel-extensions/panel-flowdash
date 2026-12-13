@@ -46,6 +46,25 @@ DEFAULT_DOWNSTREAM = DOWNSTREAM_COPY
 _CANVAS_GAP = 160
 
 
+class RenamedNode(t.NamedTuple):
+    """A node of a copy whose instance id changed, as :func:`copy_nodes` tells *renamed_config*."""
+
+    #: Its instance id in the target.
+    name: str
+    #: Its component id, resolved when :func:`copy_nodes` got *resolve_component*.
+    component: str
+    #: Its config in the source.
+    config: dict[str, t.Any]
+    #: The config of the target node it was deduplicated or reused onto, None for a new copy.
+    target_config: dict[str, t.Any] | None
+
+
+#: Called for each new copy as ``renamed_config(item, original, renamed)``: the
+#: copied item, its source instance id and the copy's :class:`RenamedNode`
+#: by source instance id. Returns the item's new config, or None to keep it.
+RenamedConfig = Callable[[AssetItem, str, Mapping[str, RenamedNode]], "dict[str, t.Any] | None"]
+
+
 @dataclasses.dataclass
 class CopyResult:
     """Result of :func:`copy_nodes`.
@@ -283,6 +302,7 @@ def copy_nodes(
     include_upstream: bool = True,
     keep_uids: Collection[str] = (),
     no_deduplicate: Collection[str] = (),
+    renamed_config: RenamedConfig | None = None,
 ) -> CopyResult:
     """Copy *node_ids* (and their needed upstream) from *source* into *target*.
 
@@ -335,6 +355,11 @@ def copy_nodes(
     no_deduplicate
         Source instance ids that are always added, never deduplicated onto an
         equivalent node *target* already has.
+    renamed_config
+        When some node of the copy ends up under another instance id, called
+        for every new copy to adjust its config to the new names (see
+        :data:`RenamedConfig`), e.g. a query that reads a renamed node's
+        result by its name.
     """
     # Snapshot source upfront so `source is target` works safely.
     source_list = source.nodes()
@@ -499,6 +524,17 @@ def copy_nodes(
         id_map[src_iid] = new_iid
         uid_map[src_item.uid] = new_uid
 
+    if renamed_config is not None and new_items:
+        _rename_configs(
+            new_items,
+            [iid for iid in to_copy if iid in created_src_ids],
+            source_items,
+            id_map,
+            target_items_by_id,
+            renamed_config,
+            resolve_component,
+        )
+
     new_edges = [
         dataclasses.replace(
             copy.deepcopy(edge),
@@ -521,6 +557,37 @@ def copy_nodes(
         id_map=id_map,
         uid_map=uid_map,
     )
+
+
+def _rename_configs(
+    new_items: list[AssetItem],
+    originals: list[str],
+    source_items: Mapping[str, AssetItem],
+    id_map: Mapping[str, str],
+    target_items: Mapping[str, AssetItem],
+    renamed_config: RenamedConfig,
+    resolve_component: Callable[[str], str] | None,
+):
+    created = set(originals)
+    renamed = {}
+    for src_iid, dst_iid in id_map.items():
+        if src_iid == dst_iid:
+            continue
+        item = source_items[src_iid]
+        existing = None if src_iid in created else target_items.get(dst_iid)
+        component = item.component_id
+        renamed[src_iid] = RenamedNode(
+            dst_iid,
+            resolve_component(component) if resolve_component is not None else component,
+            copy.deepcopy(item.config),
+            copy.deepcopy(existing.config) if existing is not None else None,
+        )
+    if not renamed:
+        return
+    for item, original in zip(new_items, originals, strict=True):
+        config = renamed_config(item, original, renamed)
+        if config is not None:
+            item.config = config
 
 
 # --------------------------------------------------------------------------
@@ -867,6 +934,7 @@ def _transfer(
     *,
     deduplicate: bool,
     resolve_component: Callable[[str], str] | None,
+    renamed_config: RenamedConfig | None = None,
 ) -> MoveResult:
     if source is target or source.asset_id == target.asset_id:
         raise ValueError("Nodes can only be moved or copied to another asset.")
@@ -880,6 +948,7 @@ def _transfer(
         include_upstream=False,
         keep_uids=plan.moved,
         no_deduplicate=plan.selected,
+        renamed_config=renamed_config,
     )
     _place_canvas(existing, copied.items)
     created = {item.instance_id for item in copied.items}
@@ -951,6 +1020,7 @@ def move_nodes(
     downstream: str = DEFAULT_DOWNSTREAM,
     deduplicate: bool = True,
     resolve_component: Callable[[str], str] | None = None,
+    renamed_config: RenamedConfig | None = None,
 ) -> MoveResult:
     """Move *node_ids* and the upstream they need from *source* into *target*, changing both.
 
@@ -982,7 +1052,12 @@ def move_nodes(
     """
     plan = plan_move(source, node_ids, downstream=downstream)
     result = _transfer(
-        source, target, plan, deduplicate=deduplicate, resolve_component=resolve_component
+        source,
+        target,
+        plan,
+        deduplicate=deduplicate,
+        resolve_component=resolve_component,
+        renamed_config=renamed_config,
     )
     _remove_moved(source, target, plan)
     return result
@@ -995,6 +1070,7 @@ def copy_into(
     *,
     deduplicate: bool = True,
     resolve_component: Callable[[str], str] | None = None,
+    renamed_config: RenamedConfig | None = None,
 ) -> MoveResult:
     """Copy *node_ids* and their upstream from *source* into *target*, leaving *source* as it is.
 
@@ -1009,7 +1085,12 @@ def copy_into(
     """
     plan = plan_copy(source, node_ids)
     return _transfer(
-        source, target, plan, deduplicate=deduplicate, resolve_component=resolve_component
+        source,
+        target,
+        plan,
+        deduplicate=deduplicate,
+        resolve_component=resolve_component,
+        renamed_config=renamed_config,
     )
 
 
@@ -1020,6 +1101,8 @@ __all__ = [
     "CopyResult",
     "MovePlan",
     "MoveResult",
+    "RenamedConfig",
+    "RenamedNode",
     "copy_into",
     "copy_nodes",
     "default_node_uid",

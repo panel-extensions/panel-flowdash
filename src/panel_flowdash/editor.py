@@ -325,10 +325,14 @@ if t.TYPE_CHECKING:
     from panel.viewable import Viewable
 
     from panel_flowdash.component_spec import ComponentSpec, InputPort, OutputPort
+    from panel_flowdash.graph_ops import RenamedNode
 
 logger = logging.getLogger("panel_flowdash")
 
 PlacementReason = t.Literal["new", "load", "restore"]
+
+#: The component class method a copy whose nodes were renamed adjusts its config with.
+RENAMED_HOOK = "__flowdash_renamed__"
 
 
 def _no_editor(data, schema, *, id, type, on_patch):
@@ -2500,6 +2504,27 @@ class FlowDash(Viewer):
         if aliases is None:
             aliases = self._component_aliases()
         return aliases.get(component_id, component_id)
+
+    def _renamed_config(
+        self, item: AssetItem, original: str, renamed: t.Mapping[str, RenamedNode]
+    ) -> dict[str, t.Any] | None:
+        """Return the config of the copy *item* of *original* once its copy renamed nodes.
+
+        A component class adjusts the config of its copies to the names
+        they and the nodes they read got with ``__flowdash_renamed__(config,
+        original, renamed)``, returning the new config or None, e.g. a query
+        that names the table of a node it reads. See
+        :func:`panel_flowdash.graph_ops.copy_nodes`.
+        """
+        entry = self._component_entries.get(self._resolve_component_id(item.component_id))
+        hook = getattr(entry.app if entry is not None else None, RENAMED_HOOK, None)
+        if not callable(hook):
+            return None
+        try:
+            return hook(copy.deepcopy(item.config), original, renamed)
+        except Exception:
+            logger.exception("Could not adjust the config of the copy %s", item.instance_id)
+            return None
 
     def _unimported_ids(self, wanted: list[str]) -> list[str]:
         """Of *wanted*, the ids whose module has not been imported yet.

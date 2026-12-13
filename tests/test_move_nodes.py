@@ -841,6 +841,27 @@ def test_copy_into_always_adds_the_selection_even_when_the_target_has_its_equal(
     assert [entry["instance_id"] for entry in target.tile_layout] == ["chart_2"]
 
 
+@pytest.mark.parametrize("transfer", ["copy", "move"])
+def test_a_renamed_node_tells_the_copies_their_new_names(transfer):
+    target = _target(items=[_item("sql", "other")])
+    seen = []
+
+    def renamed_config(item, original, renamed):
+        seen.append((item.instance_id, original, {k: v.name for k, v in renamed.items()}))
+        return {**item.config, "table": item.instance_id} if original == "sql" else None
+
+    if transfer == "copy":
+        result = copy_into(_source(), ["chart"], target, renamed_config=renamed_config)
+    else:
+        result = move_nodes(_source(), ["chart"], target, renamed_config=renamed_config)
+
+    assert seen == [("sql_2", "sql", {"sql": "sql_2"}), ("chart", "chart", {"sql": "sql_2"})]
+    assert {item.instance_id: item.config for item in result.items}["sql_2"] == {
+        "query": "select 1",
+        "table": "sql_2",
+    }
+
+
 def test_a_node_kept_by_a_copy_downstream_keeps_its_tile_block_and_group():
     source = AssetModel(
         asset_id="src",
