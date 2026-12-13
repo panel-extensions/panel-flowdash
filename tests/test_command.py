@@ -232,7 +232,7 @@ class TestBuildRegistryPackage:
         routes = FlowDashApp.build_routes(
             project_dir=project_dir, package=package, store=MemoryAssetStore()
         )
-        assert "/PkgSection/overview" in routes
+        assert routes["/"]()._is_route("/PkgSection/overview")
 
     async def test_serve_imports_project_init_as_the_package(self, package_project):
         package, project_dir = package_project
@@ -388,10 +388,11 @@ class TestFlowDashApp:
         finally:
             sys.path.remove(str(tmp_path))
 
-        assert "/" in routes
-        assert "/components" in routes
-        assert "/asset/[^/]+" in routes
-        assert "/Analytics/page" in routes
+        assert list(routes) == ["/"]
+        app = routes["/"]()
+        for path in ("/", "/components", "/asset/abc", "/admin/general", "/Analytics/page"):
+            assert app._is_route(path), path
+        assert not app._is_route("/nowhere")
 
     async def test_db_defaults_to_project_dir(self, tmp_path):
         _create_project(tmp_path)

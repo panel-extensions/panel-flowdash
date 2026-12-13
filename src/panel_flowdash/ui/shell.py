@@ -13,6 +13,7 @@ from panel.custom import JSComponent
 # The app module imports this one; its route constants are only read at runtime.
 from panel_flowdash import app as app_module
 from panel_flowdash.asset_store import CHAT_KIND, DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.routing import route_path
 from panel_flowdash.sidebar import (
     BreadcrumbSegment,
     SidebarAction,
@@ -247,7 +248,7 @@ class AppShell:
     def __init__(self, app: FlowDashApp):
         self._app = app
         location = pn.state.location
-        self._path = _normalize_pathname(location.pathname if location is not None else "")
+        self._path = route_path(location)
         self._search = _normalize_search(location.search if location is not None else "")
 
         self.breadcrumb = Breadcrumb()
@@ -335,10 +336,7 @@ class AppShell:
             self._path = _normalize_pathname(path)
             if search is None:
                 location = pn.state.location
-                same_path = (
-                    location is not None
-                    and _normalize_pathname(location.pathname or "") == self._path
-                )
+                same_path = location is not None and route_path(location) == self._path
                 self._search = _normalize_search(location.search or "") if same_path else ""
             else:
                 self._search = _normalize_search(search)

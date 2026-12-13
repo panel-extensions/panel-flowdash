@@ -102,6 +102,7 @@ from panel_flowdash.project import (
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
+from panel_flowdash.routing import Route, navigate, relative_route, route_path, sync_route
 from panel_flowdash.schedules import (
     ReportScheduler,
     ScheduleContext,
@@ -1439,7 +1440,64 @@ class FlowDashApp(Viewer):
         self.param.watch(self._apply_title, "default_title")
         self._page.server_doc = self._page_server_doc(self._page.server_doc)
         self._sync_document_title()
+        self._follow_url()
         pn.state.onload(self._load_page_layout)
+
+    def _follow_url(self):
+        """Sync the route with the URL path, follow Back and Forward, and answer unknown paths with 404.
+
+        The app is served on every path below its root, so it sets the status
+        of a path no page serves itself; the page still renders "not found".
+        """
+        self._route = Route()
+        if not sync_route(self._route):
+            return
+        pn.state.location.param.watch(self._on_history, ["pathname", "search"])
+        if not self._is_route(route_path()):
+            pn.state.set_response_status(404)
+
+    def _is_route(self, path: str) -> bool:
+        """Whether a page of the app serves the route *path*."""
+        if path in ("/", ACCESS_DENIED_ROUTE, COMPONENTS_ROUTE, ADMIN_ROUTE, *LAUNCHER_ROUTES):
+            return True
+        for prefix in (ASSET_ROUTE_PREFIX, DASH_ROUTE_PREFIX, f"{ADMIN_ROUTE}/"):
+            if path.startswith(prefix):
+                return "/" not in path[len(prefix) :]
+        if self._section_for_path(path) is not None or self._turned_off_at(path) is not None:
+            return True
+        return any(entry.page_path == path for entry in self._page_entries.values())
+
+    def _on_history(self, *events):
+        """Show the page the browser's Back or Forward button moved to."""
+        location = pn.state.location
+        if location is None or not location.navigating:
+            return
+        old = {event.name: event.old for event in events}
+        previous = (
+            relative_route(location, old.get("pathname", location.pathname)),
+            old.get("search", location.search) or "",
+        )
+        path, search = route_path(), location.search or ""
+        if (path, search) == previous:
+            return
+        if self._has_unsaved_changes(previous[0]):
+            # A browser cannot cancel the move, so return to the edits and ask.
+            navigate(*previous)
+            self._request_navigation(path, search)
+            return
+        current = self._current_dashboard
+        if (
+            path == previous[0]
+            and current is not None
+            and path == f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
+        ):
+            # Only the mode changed, e.g. Back from edit mode.
+            if "edit=true" in search:
+                self._show_edit_mode()
+            else:
+                self._show_view_mode()
+            return
+        self._navigate_to(path, search)
 
     def _configure(self, registry: dict[str, RegistryEntry] | None, params: t.Mapping) -> None:
         """Resolve the registry, project, settings and stores, which need no session."""
@@ -2007,11 +2065,7 @@ class FlowDashApp(Viewer):
         if new_project:
             # The first admin of a project with no settings yet is walked through setup.
             self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
-        elif (
-            not was_admin
-            and location is not None
-            and (location.pathname or "").startswith(ADMIN_ROUTE)
-        ):
+        elif not was_admin and location is not None and route_path().startswith(ADMIN_ROUTE):
             pn.state.execute(self._load_page_layout)
 
     @property
@@ -2926,7 +2980,9 @@ class FlowDashApp(Viewer):
             )
             if entry is not None:
                 if self._can_access_entry(entry):
-                    pn.state.execute(partial(self._navigate_to, requested), schedule=True)
+                    pn.state.execute(
+                        partial(self._navigate_to, requested, replace=True), schedule=True
+                    )
                     return LoadingSkeleton()
                 return self._access_denied_view(entry.title)
         return page_not_found(pathname, on_home=go_home)
@@ -3368,13 +3424,14 @@ class FlowDashApp(Viewer):
             self._refresh_sidebar_dashboards()
         if location is None:
             return
-        if not location.pathname.startswith(ASSET_ROUTE_PREFIX):
+        shown = route_path()
+        if not shown.startswith(ASSET_ROUTE_PREFIX):
             return
         path = f"{ASSET_ROUTE_PREFIX}{current.asset_id}"
-        if location.pathname.rstrip("/") == path:
+        if shown == path:
             return
         self._refresh_sidebar_dashboards()
-        location.param.update(pathname=path, search="?edit=true")
+        navigate(path, "?edit=true")
         self._sync_menu_active(path)
         self._apply_layout_config(self._component_view, path)
 
@@ -3425,17 +3482,18 @@ class FlowDashApp(Viewer):
     def _dirty(self, value):
         self._editor.dirty = value
 
-    def _has_unsaved_changes(self) -> bool:
-        if self._admin_dirty():
+    def _has_unsaved_changes(self, path: str | None = None) -> bool:
+        """Whether leaving the page at the route *path*, the one shown by default, discards edits."""
+        if self._admin_dirty(path):
             return True
         unsaved = self._dirty or self._editor.code_drafts
         return unsaved and self._current_dashboard is not None
 
-    def _admin_dirty(self) -> bool:
-        """Whether the admin page is shown with unsaved settings."""
+    def _admin_dirty(self, path: str | None = None) -> bool:
+        """Whether the admin page is shown, at *path* or the current route, with unsaved settings."""
         if self._admin_page is None or not self._admin_page.dirty or pn.state.location is None:
             return False
-        path = pn.state.location.pathname or ""
+        path = route_path() if path is None else path
         return path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
 
     def _on_page_breakpoint(self, *_events):
@@ -3767,11 +3825,7 @@ class FlowDashApp(Viewer):
         self._notify("success", f'Created new dashboard "{dashboard.title}".', duration=3000)
         # Leave the launcher's route first, so the menus refresh without
         # rebuilding the launcher's cards only for the editor to replace them.
-        if pn.state.location:
-            pn.state.location.param.update(
-                pathname=f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}",
-                search="?edit=true",
-            )
+        navigate(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}", "?edit=true")
         self._refresh_sidebar_dashboards()
         self._show_edit_mode()
         self._sync_menu_active(f"{ASSET_ROUTE_PREFIX}{dashboard.asset_id}")
@@ -3961,7 +4015,7 @@ class FlowDashApp(Viewer):
             self._navigate_to("/")
         elif self._on_launcher():
             self._page.main = [
-                self._nav_content(self._home_content(pn.state.location.pathname)),
+                self._nav_content(self._home_content(route_path())),
                 self._dialog,
                 self._unsaved_dialog,
                 *self._page_dialogs,
@@ -4026,10 +4080,9 @@ class FlowDashApp(Viewer):
 
     def _on_launcher(self) -> bool:
         """Whether the launcher is the page shown now."""
-        location = pn.state.location
         return (
-            location is not None
-            and location.pathname in ("/", *LAUNCHER_ROUTES)
+            pn.state.location is not None
+            and route_path() in ("/", *LAUNCHER_ROUTES)
             and self._current_dashboard is None
         )
 
@@ -4222,7 +4275,8 @@ class FlowDashApp(Viewer):
     async def _show_route(self):
         if pn.state.location is None:
             return
-        pathname = pn.state.location.pathname
+        pathname = route_path()
+        # Deprecated routes redirect, replacing their history entry.
         if pathname.startswith(DASH_ROUTE_PREFIX):
             warn_deprecated(
                 f"The {DASH_ROUTE_PREFIX}<id> route",
@@ -4230,20 +4284,20 @@ class FlowDashApp(Viewer):
                 category=FutureWarning,
             )
             pathname = ASSET_ROUTE_PREFIX + pathname[len(DASH_ROUTE_PREFIX) :]
-            pn.state.location.param.update(pathname=pathname)
+            navigate(pathname, pn.state.location.search or "", replace=True)
         elif pathname in LAUNCHER_ROUTES:
             if pathname in LAUNCHER_ALIASES:
                 warn_deprecated(f"The {pathname} route", HOME_BROWSE_URL, category=FutureWarning)
             pathname = "/"
             search = home_view_search(pn.state.location.search, HOME_BROWSE)
-            pn.state.location.param.update(pathname=pathname, search=search)
+            navigate(pathname, search, replace=True)
             self._sync_menu_active(pathname, search)
         if self._wizard_due:
             self._wizard_due = False
             # Only the home page gives way to the wizard, so a shared link
             # still opens what it points at.
             if pathname in ("/", *LAUNCHER_ROUTES):
-                self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}")
+                self._navigate_to(f"{ADMIN_ROUTE}/{SETUP_SECTION}", replace=True)
                 return
         generation = self._begin_navigation()
         search = pn.state.location.search or ""
@@ -4268,7 +4322,7 @@ class FlowDashApp(Viewer):
             self._notify(
                 "info", f"{_KIND_PLURALS[off]} are turned off in this app.", duration=4000
             )
-            self._navigate_to("/")
+            self._navigate_to("/", replace=True)
             return
 
         if pathname in ("/", *LAUNCHER_ROUTES):
@@ -4334,7 +4388,7 @@ class FlowDashApp(Viewer):
                 old = next((o for o, n in OLD_SECTION_NAMES.items() if n == section), None)
                 redirect = self.admin_section_redirects.get(old) if old else None
             if redirect:
-                self._navigate_url(redirect)
+                self._navigate_url(redirect, replace=True)
                 return
             self._leave_dashboard()
             self._reset_canvas()
@@ -4477,7 +4531,7 @@ class FlowDashApp(Viewer):
         """Drop ``?kiosk=1`` once the full screen layout it opened is left."""
         location = pn.state.location
         if not event.new and location is not None and _is_kiosk(location.search):
-            location.search = _without_query(location.search, "kiosk")
+            navigate(route_path(), _without_query(location.search, "kiosk"), replace=True)
 
     def _on_dashboard_bar_mode(self, mode: str):
         """Switch modes from the dashboard bar, keeping ``?edit=true`` in step.
@@ -4489,7 +4543,7 @@ class FlowDashApp(Viewer):
         if mode == "edit":
             self._show_edit_mode()
         elif self._has_unsaved_changes() and location is not None:
-            self._request_navigation(location.pathname)
+            self._request_navigation(route_path())
         else:
             self._show_view_mode()
 
@@ -4740,8 +4794,7 @@ class FlowDashApp(Viewer):
         if self._has_unsaved_changes():
             self._request_navigation(target_path, search="?edit=true")
             return
-        if pn.state.location:
-            pn.state.location.param.update(pathname=target_path, search="?edit=true")
+        navigate(target_path, "?edit=true")
         pn.state.execute(partial(self._load_dashboard_edit, asset_id))
 
     @pn.io.with_lock
@@ -5445,13 +5498,14 @@ class FlowDashApp(Viewer):
             changes.append(("code", "Edits in the code panel that were not run"))
         return changes
 
-    def _navigate_to(self, path: str, search: str = ""):
+    def _navigate_to(self, path: str, search: str = "", replace: bool = False):
+        """Show the route *path*, adding a browser history entry, or replacing it with *replace*."""
         if pn.state.location is None:
             return
         self._navigation_requests += 1
         self._pending_navigation = self._navigation_requests
         self._sync_page_sx()
-        pn.state.location.param.update(pathname=path, search=search)
+        navigate(path, search, replace=replace)
         self._sync_menu_active(path, search)
         doc = pn.state.curdoc
         if doc is not None and doc.session_context is not None:
@@ -5477,7 +5531,7 @@ class FlowDashApp(Viewer):
         if self._shell is not None:
             self._shell.open_url(url)
 
-    def _navigate_url(self, url: str):
+    def _navigate_url(self, url: str, replace: bool = False):
         """Navigate to *url*, opening ``http(s)://`` links externally and routes in-app."""
         if url.startswith(("http://", "https://")):
             self._open_external_url(url)
@@ -5487,14 +5541,17 @@ class FlowDashApp(Viewer):
         search = f"?{query}" if sep and query else ""
         if pn.state.location is None:
             return
-        current_path = "/" + (pn.state.location.pathname or "").strip("/")
+        current_path = route_path()
         current_search = pn.state.location.search or ""
         if route == current_path and search == current_search:
             return
         if route == current_path and not search and "edit=true" in current_search:
             self._on_nav_click({"path": route})
             return
-        self._request_navigation(route, search=search)
+        if replace:
+            self._request_navigation(route, search=search, replace=True)
+        else:
+            self._request_navigation(route, search=search)
 
     def _sync_menu_active(self, path: str, search: str = ""):
         if self._shell is not None:
@@ -5527,8 +5584,13 @@ class FlowDashApp(Viewer):
         self._pending_navigation = navigation
         self._unsaved_view.show(self._unsaved_changes())
 
-    def _request_navigation(self, path: str, search: str = ""):
-        self._confirm_unsaved(partial(self._navigate_to, path, search), (path, search))
+    def _request_navigation(self, path: str, search: str = "", replace: bool = False):
+        navigation = (
+            partial(self._navigate_to, path, search, replace=True)
+            if replace
+            else partial(self._navigate_to, path, search)
+        )
+        self._confirm_unsaved(navigation, (path, search))
 
     _SECTION_ICONS: t.ClassVar[dict[str, str]] = {
         "components": "widgets",
@@ -5582,9 +5644,8 @@ class FlowDashApp(Viewer):
         return menu_items
 
     def _initial_menu_active(self, menu_items: list[dict]):
-        """Index of the menu item matching the current pathname, if any."""
-        current_path = pn.state.location.pathname if pn.state.location is not None else ""
-        pathname = "/" + current_path.strip("/")
+        """Index of the menu item matching the current route, if any."""
+        pathname = route_path()
         for si, s in enumerate(menu_items):
             if s.get("path") == pathname:
                 return (si,)
@@ -5605,13 +5666,13 @@ class FlowDashApp(Viewer):
             self._navigate_url(path)
             return
         current_search = pn.state.location.search or ""
-        if path == pn.state.location.pathname:
+        if path == route_path():
             if "edit=true" in current_search:
                 # Back to view mode, asking about unsaved changes first like Done.
                 if self._has_unsaved_changes():
                     self._request_navigation(path)
                     return
-                pn.state.location.param.update(search="")
+                pn.state.location.search = ""
                 self._show_view_mode()
                 return
             if not current_search:
@@ -5762,8 +5823,7 @@ class FlowDashApp(Viewer):
 
     def _page_labels(self, crumbs: t.Sequence[Crumb] | None = None) -> list[str]:
         """Return the labels naming the page shown, innermost first; none for the home page."""
-        location = pn.state.location
-        path = "/" + (location.pathname if location is not None else "").strip("/")
+        path = route_path()
         admin = path == ADMIN_ROUTE or path.startswith(f"{ADMIN_ROUTE}/")
         current = self._current_dashboard
         if path == "/" or (
@@ -5803,14 +5863,22 @@ class FlowDashApp(Viewer):
         registry: dict[str, RegistryEntry] | None = None,
         **params,
     ) -> dict[str, t.Any]:
-        """Generate route mapping for ``pn.serve``.
+        """Generate the route mapping for ``pn.serve``: the app on ``/``.
 
-        Registers HTTP routes for the built-in views, every registered page,
-        and every routed :class:`~panel_flowdash.SidebarSection` supplied via
-        ``sections`` (as a sequence or a zero-argument callable returning one)
-        or defined on ``cls.param.sections.default``. Routed sections added
-        later inside a session with :meth:`add_section` work for in-session
-        navigation only and return 404 on direct load or reload.
+        Serve it on every path below its root, so that a page's URL can be
+        reloaded and shared::
+
+            pn.serve(FlowDashApp.build_routes(...), subpaths=True)
+
+        Each session reads its page from the URL path (``/asset/<id>``,
+        ``/admin/<section>``, a page or a routed
+        :class:`~panel_flowdash.SidebarSection`) and follows the browser's
+        Back and Forward buttons. A path no page serves renders the app's
+        "not found" page with the status 404. Routed sections supplied via
+        ``sections`` (a sequence or a zero-argument callable returning one) or
+        defined on ``cls.param.sections.default`` are checked for clashes
+        here; sections added later with :meth:`add_section` load on reload
+        too, once the session added them.
         """
         if registry is None:
             if project_dir is None:
@@ -5851,28 +5919,7 @@ class FlowDashApp(Viewer):
         def factory():
             return cls(registry=registry, **params)
 
-        routes: dict[str, t.Any] = {
-            "/": factory,
-            ACCESS_DENIED_ROUTE: factory,
-            COMPONENTS_ROUTE: factory,
-            **dict.fromkeys(LAUNCHER_ROUTES, factory),
-            ADMIN_ROUTE: factory,
-            f"{ADMIN_ROUTE}/[^/]+": factory,
-            f"{ASSET_ROUTE_PREFIX}[^/]+": factory,
-            f"{DASH_ROUTE_PREFIX}[^/]+": factory,
-        }
-        for section in section_list:
-            if section.route:
-                prefix = f"/{section.route}"
-                routes[prefix] = factory
-                # Exclude Bokeh's per-app endpoints and static assets from the catch-all subpath.
-                routes[
-                    f"{prefix}/(?:(?!static/)[^/]+/)*(?!ws$|autoload\\.js$|metadata$|static$)[^/]+"
-                ] = factory
-        for app_id, v in registry.items():
-            if v.metadata.page:
-                routes[f"/{app_id}"] = factory
-        return routes
+        return {"/": factory}
 
     @classmethod
     def oauth_patterns(

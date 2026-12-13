@@ -313,7 +313,7 @@ class TestApp:
     async def test_the_reports_route_is_served(self, tmp_path):
         _create_project(tmp_path)
         routes = FlowDashApp.build_routes(tmp_path, store=MemoryAssetStore())
-        assert "/reports" in routes
+        assert routes["/"]()._is_route("/reports")
 
     async def test_the_reports_page_is_browse_with_only_reports(self, app):
         app.store.create_asset(app._user_id, "Fleet")

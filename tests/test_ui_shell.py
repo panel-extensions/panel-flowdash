@@ -1385,8 +1385,9 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=lambda: [reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            app = routes["/"]()
+            assert app._is_route("/reports")
+            assert app._is_route("/reports/2026/q4")
 
             clashing = SidebarSection(
                 id="analytics_ext",
@@ -1466,11 +1467,11 @@ class TestSidebarSections:
             routes = FlowDashApp.build_routes(
                 project_dir=tmp_path, store=store, sections=[reports]
             )
-            assert "/reports" in routes
-            assert any(pattern.startswith("/reports/") for pattern in routes)
+            assert list(routes) == ["/"]
 
             pn.state.location.pathname = "/reports/q4"
-            app = routes["/reports"]()
+            app = routes["/"]()
+            assert app._is_route("/reports/q4")
             # Section routes never appear in Pages.
             pages_entry = next(i for i in app._shell.rail_items() if i["key"] == "pages")
             assert all("/reports" not in i["path"] for i in pages_entry["items"] if i)

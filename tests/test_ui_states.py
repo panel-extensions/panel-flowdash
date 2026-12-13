@@ -1,5 +1,6 @@
 """Tests for the empty, error and system states: not found, access denied, loading, unsaved."""
 
+import argparse
 import asyncio
 import sys
 import typing as t
@@ -8,6 +9,7 @@ from functools import partial
 import panel as pn
 import panel_material_ui as pmui
 import pytest
+from panel.io.routes import subpath_param
 
 from panel_flowdash.app import ACCESS_DENIED_ROUTE, ASSET_ROUTE_PREFIX, FlowDashApp
 from panel_flowdash.asset_store import (
@@ -19,7 +21,6 @@ from panel_flowdash.asset_store import (
 )
 from panel_flowdash.auth import AuthConfig, Permission, make_authorize_callback
 from panel_flowdash.command import serve as serve_module
-from panel_flowdash.command.serve import _NotFoundHandler
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import build_registry
 from panel_flowdash.ui.states import (
@@ -232,7 +233,9 @@ class TestRoutes:
 
     async def test_access_denied_route_for_an_allowed_page_opens_it(self, app, monkeypatch):
         navigated = []
-        monkeypatch.setattr(app, "_navigate_to", lambda path, search="": navigated.append(path))
+        monkeypatch.setattr(
+            app, "_navigate_to", lambda path, search="", replace=False: navigated.append(path)
+        )
         monkeypatch.setattr(pn.state, "execute", lambda callback, schedule=False: callback())
         pn.state.location.param.update(
             pathname=ACCESS_DENIED_ROUTE, search="?page=%2FAnalytics%2Fpage"
@@ -248,7 +251,7 @@ class TestRoutes:
     def test_build_routes_serves_the_access_denied_route(self, tmp_path):
         _create_project(tmp_path)
         routes = FlowDashApp.build_routes(tmp_path, store=MemoryAssetStore())
-        assert ACCESS_DENIED_ROUTE in routes
+        assert routes["/"]()._is_route(ACCESS_DENIED_ROUTE)
 
 
 class TestAuthorizeRedirect:
@@ -281,32 +284,28 @@ class TestAuthorizeRedirect:
         assert cb(None, "/Analytics/finance") is False
 
 
-class TestNotFoundHandler:
-    class _Request:
-        def __init__(self, path):
-            self.path = path
+class TestServedOnSubpaths:
+    def test_serve_serves_the_app_on_every_path_below_its_root(self):
+        serve = serve_module.Serve(parser=argparse.ArgumentParser())
+        app = object()
+        serve._apps = {"/": app}
+        args = argparse.Namespace(index=None, server="tornado")
 
-    def test_websocket_requests_get_the_websocket_handler(self, monkeypatch):
-        made = []
-        monkeypatch.setattr(
-            serve_module, "_NotFoundWSHandler", lambda app, request, **kw: made.append(request)
-        )
-        request = self._Request("/nowhere/ws")
-        _NotFoundHandler.__new__(_NotFoundHandler, object(), request)
-        assert made == [request]
+        apps = serve.customize_applications(args, {})
 
-    def test_page_requests_get_the_document_handler(self):
-        handler = _NotFoundHandler.__new__(_NotFoundHandler, object(), self._Request("/nowhere"))
-        assert type(handler) is _NotFoundHandler
+        assert list(apps.values()) == [app]
+        assert subpath_param(next(iter(apps))) == "subpath"
 
-    def test_serve_installs_it_as_the_default_handler(self, monkeypatch):
+    def test_serve_adds_no_handlers_for_paths_the_app_serves(self, monkeypatch):
         monkeypatch.setattr(
             serve_module._PanelServe, "customize_kwargs", lambda self, args, kw: {**kw}
         )
-        kwargs = serve_module.Serve.customize_kwargs(
-            object.__new__(serve_module.Serve), None, {"extra_patterns": []}
-        )
-        assert kwargs["default_handler_class"] is _NotFoundHandler
+        serve = object.__new__(serve_module.Serve)
+        serve._current_auth_config = None
+        serve._oauth_patterns = []
+        kwargs = serve_module.Serve.customize_kwargs(serve, None, {"extra_patterns": []})
+        assert kwargs["extra_patterns"] == []
+        assert "default_handler_class" not in kwargs
 
 
 class TestLoading:
