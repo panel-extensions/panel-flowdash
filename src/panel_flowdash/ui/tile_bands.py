@@ -40,6 +40,16 @@ def band_labels(breakpoints: list[int]) -> list[str]:
     return [_LABELS[i] if i < len(_LABELS) else f"bp{i}" for i in range(len(breakpoints) + 1)]
 
 
+def band_max_width(breakpoints: list[int], label: str | None) -> int | None:
+    """Return the widest screen of band *label*, or None for the widest band, which has no limit."""
+    labels = band_labels(breakpoints)
+    if label not in labels:
+        return None
+    index = labels.index(label)
+    edges = sorted(breakpoints)
+    return edges[index] if index < len(edges) else None
+
+
 def band_for_width(breakpoints: list[int], width: float) -> str | None:
     """Return the label of the band *width* falls in, or None without breakpoints."""
     labels = band_labels(breakpoints)
