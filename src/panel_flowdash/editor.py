@@ -4042,6 +4042,12 @@ class FlowDash(Viewer):
             for button in tile.view.actions:
                 button.visible = show_in_editor
 
+    @param.depends("dashboard", watch=True)
+    def _sync_move_actions(self):
+        """Offer Move to… and Copy to… in the tiles' menus once the dashboard is saved, and not before."""
+        if self.may_move() != self._offered_move:
+            self._sync_tile_actions()
+
     @param.depends(
         "editable",
         "inspect_outputs",
@@ -4052,12 +4058,6 @@ class FlowDash(Viewer):
         "provenance_labels",
         watch=True,
     )
-    @param.depends("dashboard", watch=True)
-    def _sync_move_actions(self):
-        """Offer Move to… and Copy to… in the tiles' menus once the dashboard is saved, and not before."""
-        if self.may_move() != self._offered_move:
-            self._sync_tile_actions()
-
     def _sync_tile_actions(self, only: t.Collection[str] | None = None):
         """Offer each tile's actions and provenance anew, or only those of the nodes in *only*."""
         self._tile_signatures = self._node_signatures()

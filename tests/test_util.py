@@ -480,11 +480,12 @@ class TestLayout:
             editor._import_dialog,
             editor._settings_dialog,
             editor._transform_offer.dialog,
+            editor._move_dialog.dialog,
         ]
 
     def test_editor_constructed_before_a_session_mounts_page_dialog_when_rendered(self):
         editor = FlowDash({}, notifications=False)
-        assert len([o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]) == 4
+        assert len([o for o in editor._dialogs.objects if isinstance(o, pmui.Dialog)]) == 5
 
         doc = Document()
         token = pn.state._curdoc.set(doc)
