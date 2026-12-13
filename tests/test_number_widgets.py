@@ -223,13 +223,22 @@ class TestCheck:
     def test_the_kpi_names_a_column_its_data_cannot_aggregate(self):
         import pandas as pd
 
-        data = pd.DataFrame({"n": [1, 2], "s": ["a", "b"]})
+        data = pd.DataFrame({"n": [1, 2], "s": ["a", "b"], "flag": [True, False]})
         assert check_kpi({"column": "n", "aggregation": "sum"}, {"data": data}) == []
+        for aggregation in ("sum", "mean"):
+            assert check_kpi({"column": "flag", "aggregation": aggregation}, {"data": data}) == []
         [missing] = check_kpi({"column": "zz", "aggregation": "sum"}, {"data": data})
         assert "no column 'zz'" in missing
         [text] = check_kpi({"column": "s", "aggregation": "sum"}, {"data": data})
         assert "numeric" in text
         assert check_kpi({"column": "s", "aggregation": "count"}, {"data": data}) == []
+
+    def test_the_missing_column_message_caps_the_column_list(self):
+        import pandas as pd
+
+        data = pd.DataFrame({f"c{i}": [1] for i in range(30)})
+        [text] = check_kpi({"column": "zz", "aggregation": "sum"}, {"data": data})
+        assert "c19" in text and "c20" not in text and "and 10 more" in text
 
     def test_the_kpi_allows_a_column_whose_kind_is_unknown(self, monkeypatch):
         import panel_flowdash.queryable as queryable
