@@ -2,7 +2,6 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/panel-extensions/panel-flowdash/ci.yml?style=flat-square&branch=main)](https://github.com/panel-extensions/panel-flowdash/actions/workflows/ci.yml)
 [![pypi-version](https://img.shields.io/pypi/v/panel-flowdash.svg?logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/panel-flowdash)
-[![conda-forge](https://img.shields.io/conda/vn/conda-forge/panel-flowdash?logoColor=white&logo=conda-forge&style=flat-square)](https://prefix.dev/channels/conda-forge/packages/panel-flowdash)
 [![docs](https://img.shields.io/badge/docs-panel--extensions.github.io-1B7F5B?style=flat-square)](https://panel-extensions.github.io/panel-flowdash/)
 [![license](https://img.shields.io/badge/license-BSD--3-blue?style=flat-square)](LICENSE.txt)
 
@@ -29,7 +28,7 @@ to your team.
 ## Install
 
 ```bash
-pip install panel-flowdash            # or: conda install -c conda-forge panel-flowdash
+pip install panel-flowdash
 ```
 
 FlowDash needs Python 3.12 or newer. Add the `agent` extra (`pip install "panel-flowdash[agent]"`) for Ask and the assistant.
