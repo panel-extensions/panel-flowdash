@@ -41,10 +41,6 @@ if t.TYPE_CHECKING:
 MOVE, COPY = "move", "copy"
 MODES = (MOVE, COPY)
 
-# Whether the agent's move_nodes and copy_nodes tools only open the dialog,
-# prefilled, for the person to confirm, rather than moving nodes themselves.
-AGENT_PROPOSES_ONLY = True
-
 TARGET_KINDS = (DASHBOARD_KIND, REPORT_KIND)
 KIND_NAMES = {DASHBOARD_KIND: "dashboard", REPORT_KIND: "report"}
 
@@ -435,7 +431,6 @@ def give_again(editor: FlowDash, done: Transfer) -> bool:
 
 
 __all__ = [
-    "AGENT_PROPOSES_ONLY",
     "COPY",
     "DOWNSTREAM_LABELS",
     "MODES",

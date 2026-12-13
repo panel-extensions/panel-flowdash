@@ -22,6 +22,7 @@ from panel_agents import ApprovalPolicy, ApprovalRule, current_run_id, register_
 from panel_agents.adapters.pydantic_ai import artifact_return
 from panel_agents.artifacts import Change, StructuredDiff, register_diff
 from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
+from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash._deprecated import warn_deprecated
@@ -933,18 +934,15 @@ async def add_node(
     return _artifact(ops, message)
 
 
-def _offer_move(
-    ctx: RunContext[FlowDashDeps],
-    mode: str,
-    nodes: list[str],
-    target: str | None,
-    new: str | None,
-    title: str | None,
-    downstream: str | None,
+def _propose_move(
+    ctx: RunContext[FlowDashDeps], mode: str, nodes: list[str], **proposal: t.Any
 ) -> str:
-    return ctx.deps.ops.offer_move(
-        nodes, mode, target=target, new=new, title=title, downstream=downstream
-    )
+    ops = ctx.deps.ops
+    if not ctx.tool_call_approved:
+        # Checked first, so a wrong name fails here rather than in front of the person.
+        ops.plan_move(nodes, mode, **proposal)
+        raise ApprovalRequired()
+    return ops.move_nodes(nodes, mode, **proposal)
 
 
 def move_nodes(
@@ -957,10 +955,10 @@ def move_nodes(
 ) -> str:
     """Propose moving nodes, with the upstream they need, to another dashboard or report.
 
-    Opens the Move to… dialog prefilled, with a preview, for the user to
-    confirm; nothing moves until they do. Upstream that nodes left here still
-    use is copied rather than moved. Use it when the user asks to split a
-    dashboard or send part of it elsewhere.
+    The user sees a card in the chat with a preview and confirms, changes or
+    cancels it; nothing moves until they confirm. Upstream that nodes left
+    here still use is copied rather than moved. Use it when the user asks to
+    split a dashboard or send part of it elsewhere.
 
     Args:
         nodes: The names of the nodes to move, from the dashboard YAML.
@@ -971,7 +969,9 @@ def move_nodes(
             keeps a copy of what they read (the default), "include" moves them too,
             "disconnect" leaves them without input.
     """
-    return _offer_move(ctx, "move", nodes, target, new, title, downstream)
+    return _propose_move(
+        ctx, "move", nodes, target=target, new=new, title=title, downstream=downstream
+    )
 
 
 def copy_nodes(
@@ -983,8 +983,8 @@ def copy_nodes(
 ) -> str:
     """Propose copying nodes, with the upstream they need, to another dashboard or report.
 
-    Opens the Copy to… dialog prefilled, with a preview, for the user to
-    confirm; this dashboard stays as it is.
+    The user sees a card in the chat with a preview and confirms, changes or
+    cancels it; this dashboard stays as it is.
 
     Args:
         nodes: The names of the nodes to copy, from the dashboard YAML.
@@ -992,7 +992,7 @@ def copy_nodes(
         new: Make a new "dashboard" or "report" instead of naming a target.
         title: The title of the new dashboard or report.
     """
-    return _offer_move(ctx, "copy", nodes, target, new, title, None)
+    return _propose_move(ctx, "copy", nodes, target=target, new=new, title=title)
 
 
 def remove_node(ctx: RunContext[FlowDashDeps], name: str) -> t.Any:

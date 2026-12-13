@@ -574,33 +574,102 @@ def test_preview_explains_shared_upstream():
     assert lines[1] == "1 upstream node is copied because *table* still uses it."
 
 
-def test_agent_proposes_a_move_in_the_dialog_without_moving(editor, store):
-    from panel_flowdash.agent.ops import DashboardOps
+class _Ctx:
+    def __init__(self, editor, approved=False):
+        from types import SimpleNamespace
 
-    message = DashboardOps(editor).offer_move(["double"], "move", new="report", title="Doubles")
+        from panel_flowdash.agent.ops import DashboardOps
 
-    assert "Nothing has changed" in message
+        self.deps = SimpleNamespace(ops=DashboardOps(editor))
+        self.tool_call_approved = approved
+
+
+def test_the_agent_only_proposes_until_the_person_confirms(editor, store):
+    from pydantic_ai.exceptions import ApprovalRequired
+
+    from panel_flowdash.agent.tools import move_nodes as move_tool
+
+    with pytest.raises(ApprovalRequired):
+        move_tool(_Ctx(editor), ["double"], new="report", title="Doubles")
+
+    assert store.all_assets("report") == []
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+    message = move_tool(_Ctx(editor, approved=True), ["double"], new="report", title="Doubles")
+
+    assert message == "Moved 1 node to Doubles."
+    assert [m.title for m in store.all_assets("report")] == ["Doubles"]
+
+
+def test_a_proposal_naming_an_unknown_node_or_target_fails_before_asking(editor, store):
+    from panel_flowdash.agent.ops import OperationError
+    from panel_flowdash.agent.tools import copy_nodes as copy_tool
+
+    with pytest.raises(OperationError):
+        copy_tool(_Ctx(editor), ["nope"], new="dashboard")
+    with pytest.raises(OperationError, match="No dashboard or report"):
+        copy_tool(_Ctx(editor), ["double"], target="Nowhere")
+
+
+class _State:
+    def __init__(self):
+        self.decisions = []
+
+    def resolve_approval(self, tool_call_id, approved, args=None, reason=None, user=None):
+        self.decisions.append((approved, reason))
+        self.request.param.update(status="approved" if approved else "denied", reason=reason)
+
+
+def _proposal(editor, tool, **args):
+    from panel_agents.state import ApprovalRequest
+
+    from panel_flowdash.ui.move_dialog import move_approvals
+
+    state = _State()
+    state.request = ApprovalRequest(tool_call_id="c1", tool_name=tool, args=args)
+    return move_approvals(editor)(state.request, state), state
+
+
+def test_the_proposal_card_previews_and_confirms(editor, store):
+    target = store.create_asset("alice", "Fraud overview")
+    card, state = _proposal(editor, "copy_nodes", nodes=["double"], target="Fraud overview")
+
+    assert card.preview.object.startswith("**Copy to *Fraud overview*?**")
+    assert "1 node is copied to *Fraud overview*" in card.preview.object
+    card.decide(True)
+
+    assert state.decisions == [(True, None)]
+    assert not card.actions.visible
+    assert card.outcome.object == "Confirmed."
+    assert store.get_asset(target.asset_id).nodes() == []
+
+
+def test_change_opens_the_dialog_prefilled_and_cancels_the_call(editor, store):
+    card, state = _proposal(editor, "move_nodes", nodes=["double"], new="report", title="Doubles")
+
+    card.decide(False, change=True)
+
+    assert state.decisions[0][0] is False
+    assert "Move to… dialog" in state.decisions[0][1]
+    assert card.outcome.object == "Changed in the Move to… dialog."
     dialog = editor._move_dialog
     assert dialog.dialog.open
     assert dialog.target.value == "New report"
     assert dialog.title.value == "Doubles"
-    assert dialog.mode.value == "move"
-    assert [m.title for m in store.all_assets("report")] == []
-    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+    assert store.all_assets("report") == []
 
 
-def test_agent_names_an_existing_target_by_title(editor, store):
-    from panel_flowdash.agent.ops import DashboardOps
+def test_other_approvals_keep_their_own_card(editor):
+    from panel_agents import RunState
+    from panel_agents.components.approval import ApprovalCard
+    from panel_agents.state import ApprovalRequest
 
-    target = store.create_asset("alice", "Fraud overview")
-    DashboardOps(editor).offer_move(["double"], "copy", target="fraud overview")
+    from panel_flowdash.ui.move_dialog import move_approvals
 
-    dialog = editor._move_dialog
-    assert dialog.mode.value == "copy"
-    assert dialog._targets[dialog.target.value] == target.asset_id
-    assert dialog.preview.object.startswith(
-        "1 node is copied to *Fraud overview*, with the 1 upstream node needed."
-    )
+    request = ApprovalRequest(tool_call_id="c1", tool_name="save_dashboard", args={})
+    card = move_approvals(editor)(request, RunState())
+
+    assert isinstance(card, ApprovalCard)
 
 
 def test_agent_tools_are_offered_where_assets_are_edited():

@@ -1857,7 +1857,7 @@ class DashboardOps:
             raise OperationError(str(exc).strip("'\"")) from exc
         return self._names()[instance_id]
 
-    def offer_move(
+    def plan_move(
         self,
         names: t.Sequence[str],
         mode: str = "move",
@@ -1866,16 +1866,17 @@ class DashboardOps:
         new: str | None = None,
         title: str | None = None,
         downstream: str | None = None,
-    ) -> str:
-        """Propose moving or copying nodes to another asset in the Move to… dialog.
+    ) -> dict[str, t.Any]:
+        """Check a proposed move or copy of nodes to another asset and return it resolved.
 
-        Opens the dialog prefilled for the user to confirm, unless
-        :data:`panel_flowdash.move.AGENT_PROPOSES_ONLY` is off, when the nodes
-        go at once. *target* is a dashboard or report by id or title, *new*
-        ``"dashboard"`` or ``"report"`` for a new one titled *title*.
+        *target* is a dashboard or report by id or title, *new*
+        ``"dashboard"`` or ``"report"`` for a new one titled *title*. The
+        result holds the nodes' ``ids``, the ``target`` id or None,
+        ``kind``, ``title``, ``mode`` and ``downstream``, as
+        :meth:`FlowDash.move_to` takes them.
         """
         from panel_flowdash import move
-        from panel_flowdash.graph_ops import DOWNSTREAM_CHOICES
+        from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM, DOWNSTREAM_CHOICES
 
         self._require_edit()
         editor = self.editor
@@ -1888,8 +1889,9 @@ class DashboardOps:
         ids = [self._instance(name) for name in names]
         if not ids:
             raise OperationError("Name at least one node.")
-        picked: str | None = None
-        kind = DASHBOARD_KIND
+        if bool(target) == bool(new):
+            raise OperationError("Give either a target dashboard or report, or new.")
+        kind, target_id = DASHBOARD_KIND, None
         if target:
             found = move.targets(editor)
             match = next((m for m in found if m.asset_id == target), None) or next(
@@ -1900,22 +1902,30 @@ class DashboardOps:
                     f"No dashboard or report you may edit is called {target!r}. "
                     "Use list_dashboards, or new to make one."
                 )
-            picked = match.asset_id
-        elif new:
-            if new not in move.TARGET_KINDS:
-                raise OperationError("new must be 'dashboard' or 'report'.")
-            picked, kind = f"new:{new}", new
-        verb = "Move" if mode == move.MOVE else "Copy"
-        what = f"{len(ids)} node{'s' if len(ids) != 1 else ''}"
-        if move.AGENT_PROPOSES_ONLY or picked is None:
-            editor.offer_move(ids, mode, target=picked, title=title or "", downstream=downstream)
-            return (
-                f"Opened the {verb} to… dialog for {what}, with a preview of what will happen. "
-                "Nothing has changed: the user confirms or cancels it there."
-            )
-        target_id = None if picked.startswith("new:") else picked
-        done = editor.move_to(
-            ids, target_id, kind=kind, title=title or "", mode=mode, downstream=downstream
+            kind, target_id = match.kind, match.asset_id
+        elif new not in move.TARGET_KINDS:
+            raise OperationError("new must be 'dashboard' or 'report'.")
+        else:
+            kind = new
+        return {
+            "ids": ids,
+            "target": target_id,
+            "kind": kind,
+            "title": title or "",
+            "mode": mode,
+            "downstream": downstream or DEFAULT_DOWNSTREAM,
+        }
+
+    def move_nodes(self, names: t.Sequence[str], mode: str = "move", **proposal) -> str:
+        """Move or copy nodes to another asset as :meth:`plan_move` resolves them; return what happened."""
+        planned = self.plan_move(names, mode, **proposal)
+        done = self.editor.move_to(
+            planned["ids"],
+            planned["target"],
+            kind=planned["kind"],
+            title=planned["title"],
+            mode=planned["mode"],
+            downstream=planned["downstream"],
         )
         return f"{done.label}."
 
