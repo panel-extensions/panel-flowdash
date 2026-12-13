@@ -151,34 +151,33 @@ def _overlap(a, b):
     return max(0, min(a["y"] + a["height"], b["y"] + b["height"]) - max(a["y"], b["y"]))
 
 
-def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example):
-    page.set_viewport_size({"width": 1440, "height": 900})
+@pytest.mark.parametrize("width", [1440, 900])
+def test_controls_bar_holds_the_state_select_above_the_tiles(page, serve_example, width):
+    page.set_viewport_size({"width": width, "height": 900})
     serve_example("wind-data-quality")
 
     gate = page.get_by_text("Gate status", exact=True).filter(visible=True).first
     expect(gate).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
 
-    for width in (1440, 900):
-        page.set_viewport_size({"width": width, "height": 900})
-        bar, select, tile = stable_boxes(
-            [
-                page.locator(".fd-controls-bar"),
-                page.locator(".MuiFormControl-root").filter(has_text="State").first,
-                gate,
-            ],
-            page,
-        )
+    bar, select, tile = stable_boxes(
+        [
+            page.locator(".fd-controls-bar"),
+            page.locator(".MuiFormControl-root").filter(has_text="State").first,
+            gate,
+        ],
+        page,
+    )
 
-        # A small select, which still holds its floating label inside the bar.
-        assert select["height"] >= 30, width
-        assert bar["y"] <= select["y"], width
-        assert select["y"] + select["height"] <= bar["y"] + bar["height"], width
-        assert bar["y"] + bar["height"] <= tile["y"], width
-        # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
-        tiles = page.locator(".flowdash-tile").filter(visible=True)
-        assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= (
-            130 + TILE_GUTTER
-        ), width
+    # A small select, which still holds its floating label inside the bar.
+    assert select["height"] >= 30
+    assert bar["y"] <= select["y"]
+    assert select["y"] + select["height"] <= bar["y"] + bar["height"]
+    assert bar["y"] + bar["height"] <= tile["y"]
+    # The top bar, a gutter and one row of small inputs leave the tiles close to the top.
+    tiles = page.locator(".flowdash-tile").filter(visible=True)
+    assert min(tiles.nth(i).bounding_box()["y"] for i in range(tiles.count())) <= (
+        130 + TILE_GUTTER
+    )
 
 
 def _bar_button(page, label):
@@ -221,39 +220,36 @@ _SCROLL_REGION = """
 """
 
 
-def test_palette_hint_never_covers_an_entry(page, serve_example):
-    page.set_viewport_size({"width": 1440, "height": 900})
+@pytest.mark.parametrize("height", [900, 768])
+def test_palette_hint_never_covers_an_entry(page, serve_example, height):
+    page.set_viewport_size({"width": 1440, "height": height})
     serve_example("wind-data-quality", edit=True)
     search = page.get_by_placeholder("Search components")
     expect(search).to_be_visible(timeout=EXAMPLE_LOAD_TIMEOUT)
 
     hint_loc = page.locator(".MuiPaper-root").filter(has_text="Drag onto the canvas")
-    for height in (900, 768):
-        page.set_viewport_size({"width": 1440, "height": height})
-        for query in ("", "map"):
-            search.fill(query)
-            if query:
-                expect(page.get_by_text("Data Table", exact=True)).to_have_count(0)
-            else:
-                expect(page.get_by_text("Data Table", exact=True).first).to_be_visible()
+    for query in ("", "map"):
+        search.fill(query)
+        if query:
+            expect(page.get_by_text("Data Table", exact=True)).to_have_count(0)
+        else:
+            expect(page.get_by_text("Data Table", exact=True).first).to_be_visible()
 
-            # The hint's text can render after the list, shrinking the list's region and
-            # leaving an entry scrolled to before it below the region's end.
-            last = page.locator(".MuiListItemButton-root").last
-            last.scroll_into_view_if_needed()
-            hint, box = stable_boxes([hint_loc, last], page)
-            region = last.evaluate(_SCROLL_REGION)
-            # Entries scroll in a region of their own, which ends above the hint.
-            assert region is not None, (height, query)
-            assert _overlap(region, hint) == 0, (height, query)
-            # Within a pixel, as scrolling to the end lands on a fractional offset.
-            assert box["y"] >= region["y"] - 1, (height, query)
-            assert (
-                box["y"] + box["height"] <= min(region["y"] + region["height"], hint["y"]) + 1
-            ), (
-                height,
-                query,
-            )
+        # The hint's text can render after the list, shrinking the list's region and
+        # leaving an entry scrolled to before it below the region's end.
+        last = page.locator(".MuiListItemButton-root").last
+        last.scroll_into_view_if_needed()
+        hint, box = stable_boxes([hint_loc, last], page)
+        region = last.evaluate(_SCROLL_REGION)
+        # Entries scroll in a region of their own, which ends above the hint.
+        assert region is not None, (height, query)
+        assert _overlap(region, hint) == 0, (height, query)
+        # Within a pixel, as scrolling to the end lands on a fractional offset.
+        assert box["y"] >= region["y"] - 1, (height, query)
+        assert box["y"] + box["height"] <= min(region["y"] + region["height"], hint["y"]) + 1, (
+            height,
+            query,
+        )
 
 
 def _tile_by_id(page, editor, instance_id):

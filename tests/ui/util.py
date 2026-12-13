@@ -2,6 +2,7 @@
 
 import re
 import uuid
+import warnings
 from contextlib import contextmanager
 
 from panel.io.state import state
@@ -120,17 +121,17 @@ def serve_module_app(app, **kwargs):
         _PERSISTENT_SERVERS.discard(server_id)
         thread = state._threads.pop(server_id, None)
         entry = state._servers.pop(server_id, None)
-        if thread is not None:
-            try:
+        try:
+            if thread is not None:
                 thread.stop()
-            except Exception:
-                pass
-        elif entry is not None:
-            server = entry[0]
-            try:
-                server.stop()
-            except Exception:
-                pass
+            elif entry is not None:
+                entry[0].stop()
+        except (RuntimeError, OSError) as exc:
+            warnings.warn(
+                f"Failed to stop module server {server_id}: {exc}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
 
 
 def goto_served(page, base_url, suffix="", wait=True):

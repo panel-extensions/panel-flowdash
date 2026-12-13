@@ -100,7 +100,11 @@ def pytest_addoption(parser):
         action="store",
         default=None,
         metavar="PATH",
-        help="Write measured per-test durations (setup + call + teardown) to PATH as JSON.",
+        help=(
+            "Write fresh per-test durations (setup + call + teardown) to PATH as JSON. "
+            "To refresh tests/ui/durations.json from CI, download and merge the "
+            "ui_durations_Linux_* artifacts."
+        ),
     )
 
 
@@ -155,6 +159,8 @@ def _partition_shards(items, count: int, durations: dict[str, float] | None = No
     When *durations* contains timings for at least one collected item, groups are
     assigned with Longest Processing Time (LPT) bin-packing and ordered heaviest
     first inside each shard so xdist workers start the slowest tests first.
+    Modules with module-scoped fixtures must carry an ``xdist_group`` marker so
+    heaviest-first ordering does not interleave their tests and rebuild the fixture.
     Otherwise groups are interleaved round-robin across shards.
     """
     units = _group_items(items)
@@ -212,22 +218,14 @@ class _DurationRecorder:
         phases[report.when] = float(report.duration)
 
     def pytest_sessionfinish(self, session, exitstatus):
-        if hasattr(session.config, "workerinput") or not self._recorded:
+        if not self._recorded:
             return
-        existing = {}
-        if self._out_path.is_file():
-            try:
-                loaded = json.loads(self._out_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    existing = loaded
-            except (OSError, ValueError):
-                pass
-        for nodeid, phases in self._recorded.items():
-            existing[nodeid] = round(sum(phases.values()), 2)
+        durations = {
+            nodeid: round(sum(phases.values()), 2)
+            for nodeid, phases in sorted(self._recorded.items())
+        }
         self._out_path.parent.mkdir(parents=True, exist_ok=True)
-        self._out_path.write_text(
-            json.dumps(dict(sorted(existing.items())), indent=2) + "\n", encoding="utf-8"
-        )
+        self._out_path.write_text(json.dumps(durations, indent=2) + "\n", encoding="utf-8")
 
 
 def pytest_configure(config):

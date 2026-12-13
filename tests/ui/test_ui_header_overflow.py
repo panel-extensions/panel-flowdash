@@ -63,11 +63,16 @@ def _store(title=LONG_TITLE):
 
 @pytest.fixture(scope="module")
 def _overflow_server():
-    store, dash = _store()
+    template_store, dash = _store()
+    template = template_store.load_asset(resolve_identity().user, dash)
     registry = normalize_components(COMPONENTS)
 
     def factory():
-        return FlowDashApp(registry=registry, store=store, notifications=False)
+        return FlowDashApp(
+            registry=registry,
+            store=MemoryAssetStore({dash: template}),
+            notifications=False,
+        )
 
     with serve_module_app({"/": factory, "/asset/[^/]+": factory}) as base_url:
         yield base_url, dash
@@ -104,14 +109,11 @@ def _assert_on_top_and_inside(page, names):
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-def test_every_action_stays_on_screen_with_a_long_title(page, _overflow_server, edit):
-    widths = (1024, 1200, 1440, 1536)
-    _serve(page, _overflow_server, widths[0], edit)
-    names = (EDIT_ACTIONS if edit else VIEW_ACTIONS) + TOP_BAR
+@pytest.mark.parametrize("width", [1024, 1200, 1440, 1536])
+def test_every_action_stays_on_screen_with_a_long_title(page, _overflow_server, width, edit):
+    _serve(page, _overflow_server, width, edit)
 
-    for width in widths:
-        page.set_viewport_size({"width": width, "height": 900})
-        _assert_on_top_and_inside(page, names)
+    _assert_on_top_and_inside(page, (EDIT_ACTIONS if edit else VIEW_ACTIONS) + TOP_BAR)
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
@@ -126,17 +128,16 @@ def test_the_title_truncates_and_keeps_the_full_title_in_a_tooltip(page, _overfl
     expect(title).to_have_attribute("title", LONG_TITLE)
 
 
-def test_settings_shows_its_icon(page, _overflow_server):
-    _serve(page, _overflow_server, 1024, edit=True)
+@pytest.mark.parametrize("width", [1024, 1199, 1535])
+def test_settings_shows_its_icon(page, _overflow_server, width):
+    _serve(page, _overflow_server, width, edit=True)
     settings = page.get_by_role("button", name="Settings", exact=True)
 
-    for width in (1024, 1199, 1535):
-        page.set_viewport_size({"width": width, "height": 900})
-        box = stable_box(settings, page)
-        assert box["width"] >= 24 and box["height"] >= 24, width
-        icon = settings.locator(".material-icons, .MuiIcon-root, svg").first
-        icon_box = icon.bounding_box()
-        assert icon_box["width"] > 0 and icon_box["height"] > 0, width
+    box = stable_box(settings, page)
+    assert box["width"] >= 24 and box["height"] >= 24
+    icon = settings.locator(".material-icons, .MuiIcon-root, svg").first
+    icon_box = icon.bounding_box()
+    assert icon_box["width"] > 0 and icon_box["height"] > 0
 
 
 # The visible text of a button, without the ligatures of its icons.

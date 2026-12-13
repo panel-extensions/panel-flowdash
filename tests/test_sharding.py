@@ -3,8 +3,16 @@
 from types import SimpleNamespace
 
 import pytest
+from panel.io.state import state
 
-from tests.conftest import _DurationRecorder, _load_durations, _partition_shards, _select_shard
+from tests.conftest import (
+    _PERSISTENT_SERVERS,
+    _DurationRecorder,
+    _load_durations,
+    _partition_shards,
+    _select_shard,
+    server_cleanup,
+)
 
 
 def _item(nodeid: str, group: str | None = None):
@@ -131,8 +139,10 @@ def test_select_shard_rejects_bad_spec():
         _select_shard(_Config("0/3"), [])
 
 
-def test_duration_recorder_merges_phases_and_load_durations_reads_it(tmp_path):
+def test_duration_recorder_writes_fresh_file_and_drops_stale_keys(tmp_path):
+    """Recording durations writes a fresh file so renamed or deleted tests do not accumulate."""
     out = tmp_path / "durations.json"
+    out.write_text('{"stale::removed_test": 99.0}\n', encoding="utf-8")
     recorder = _DurationRecorder(str(out))
     for nodeid, when, dur in [
         ("a::t1", "setup", 0.5),
@@ -150,3 +160,53 @@ def test_duration_recorder_merges_phases_and_load_durations_reads_it(tmp_path):
 
     loaded = _load_durations(_Config())
     assert loaded == {"a::t1": 4.0, "a::t2": 1.5}
+
+
+def test_server_cleanup_preserves_persistent_servers_and_stops_transient_ones():
+    """Module-scoped servers registered in _PERSISTENT_SERVERS survive function-scoped server_cleanup."""
+    stopped = []
+
+    class _FakeServer:
+        def __init__(self, sid):
+            self.sid = sid
+
+        def stop(self):
+            stopped.append(("server", self.sid))
+
+    class _FakeThread:
+        def __init__(self, sid):
+            self.sid = sid
+
+        def stop(self):
+            stopped.append(("thread", self.sid))
+
+    keep_id = "persistent-test-server"
+    drop_id = "transient-test-server"
+    keep_server = (_FakeServer(keep_id), None, None)
+    keep_thread = _FakeThread(keep_id)
+    drop_server = (_FakeServer(drop_id), None, None)
+    drop_thread = _FakeThread(drop_id)
+
+    _PERSISTENT_SERVERS.add(keep_id)
+    state._servers[keep_id] = keep_server
+    state._threads[keep_id] = keep_thread
+    state._servers[drop_id] = drop_server
+    state._threads[drop_id] = drop_thread
+    try:
+        gen = server_cleanup.__wrapped__()
+        next(gen)
+        with pytest.raises(StopIteration):
+            next(gen)
+
+        assert state._servers.get(keep_id) is keep_server
+        assert state._threads.get(keep_id) is keep_thread
+        assert drop_id not in state._servers
+        assert drop_id not in state._threads
+        assert ("server", keep_id) not in stopped
+        assert ("thread", keep_id) not in stopped
+    finally:
+        _PERSISTENT_SERVERS.discard(keep_id)
+        state._servers.pop(keep_id, None)
+        state._threads.pop(keep_id, None)
+        state._servers.pop(drop_id, None)
+        state._threads.pop(drop_id, None)

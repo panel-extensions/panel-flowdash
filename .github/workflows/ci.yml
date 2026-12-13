@@ -223,7 +223,7 @@ jobs:
           WORKERS: ${{ matrix.workers }}
         run: |
           FAIL="--screenshot only-on-failure --full-page-screenshot --output ui_screenshots --tracing retain-on-failure"
-          pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" $FAIL
+          pixi run -e "${ENV}" test-ui --shard "${SHARD}" -n "${WORKERS}" --write-durations ui_durations.json $FAIL
 
       - name: Upload UI Screenshots
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
@@ -231,6 +231,18 @@ jobs:
         with:
           name: ui_screenshots_${{ runner.os }}_${{ matrix.shard }}
           path: ./ui_screenshots
+          if-no-files-found: ignore
+
+      # Refresh tests/ui/durations.json from a CI run by downloading and merging
+      # the Linux shard artifacts:
+      #   gh run download <run-id> -p 'ui_durations_Linux_*' -D /tmp/ui-durations
+      #   python -c "import glob, json, pathlib; merged = {}; [merged.update(json.loads(pathlib.Path(p).read_text())) for p in sorted(glob.glob('/tmp/ui-durations/*/ui_durations.json'))]; pathlib.Path('tests/ui/durations.json').write_text(json.dumps(dict(sorted(merged.items())), indent=2) + '\n')"
+      - name: Upload UI Durations
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always()
+        with:
+          name: ui_durations_${{ runner.os }}_${{ matrix.shard }}
+          path: ./ui_durations.json
           if-no-files-found: ignore
 
   ui_visual:

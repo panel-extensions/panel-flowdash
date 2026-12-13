@@ -11,6 +11,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
@@ -29,6 +30,7 @@ from .test_ui_view_header import COMPONENTS
 from .util import (
     DASHBOARD_LOAD_TIMEOUT,
     goto_served,
+    serve_component,
     serve_module_app,
     stable_box,
     stable_boxes,
@@ -120,13 +122,14 @@ def _wait_for_bar(page, width: int, edit: bool) -> list[str]:
 
 @pytest.fixture(scope="module")
 def _header_server():
-    store, dash = _described_store()
+    template_store, dash = _described_store()
+    template = template_store.load_asset(resolve_identity().user, dash)
     registry = normalize_components(COMPONENTS)
 
     def factory():
         return FlowDashApp(
             registry=registry,
-            store=store,
+            store=MemoryAssetStore({dash: template}),
             notifications=False,
             agent=_agent(),
         )
@@ -145,24 +148,19 @@ def _serve(page, server, width: int, edit: bool):
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-def test_top_bar_items_never_overlap(page, _header_server, edit):
-    widths = (640, 899, 900, 1199, 1200, 1535, 1536)
-    _serve(page, _header_server, widths[0], edit)
+@pytest.mark.parametrize("width", [640, 899, 900, 1199, 1200, 1535, 1536])
+def test_top_bar_items_never_overlap(page, _header_server, width, edit):
+    names = _serve(page, _header_server, width, edit)
 
-    for width in widths:
-        page.set_viewport_size({"width": width, "height": 900})
-        names = _wait_for_bar(page, width, edit)
-        items = sorted(page.evaluate(_TOP_BAR_ITEMS), key=lambda item: item["left"])
-        if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
-            assert "All changes saved" in [item["name"] for item in items], width
-        assert items[0]["left"] >= 0, width
-        assert items[-1]["right"] <= width, width
-        for before, after in pairwise(items):
-            assert before["right"] <= after["left"] + 1, (
-                f"{before['name']} overlaps {after['name']} at {width}"
-            )
-        for name in names:
-            assert _button(page, name).evaluate(_HITS_ITSELF), f"{name} is covered at {width}"
+    items = sorted(page.evaluate(_TOP_BAR_ITEMS), key=lambda item: item["left"])
+    if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
+        assert "All changes saved" in [item["name"] for item in items]
+    assert items[0]["left"] >= 0
+    assert items[-1]["right"] <= width
+    for before, after in pairwise(items):
+        assert before["right"] <= after["left"] + 1, f"{before['name']} overlaps {after['name']}"
+    for name in names:
+        assert _button(page, name).evaluate(_HITS_ITSELF), f"{name} is covered"
 
 
 @pytest.mark.parametrize("width", [640, 899])
@@ -181,25 +179,21 @@ def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(
 
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
-def test_top_bar_buttons_keep_their_height_without_labels(page, _header_server, edit):
-    _serve(page, _header_server, 900, edit)
+@pytest.mark.parametrize("width", [900, 1440])
+def test_top_bar_buttons_keep_their_height_without_labels(page, _header_server, width, edit):
+    _serve(page, _header_server, width, edit)
 
-    for width in (900, 1440):
-        page.set_viewport_size({"width": width, "height": 900})
-        _wait_for_bar(page, width, edit)
-        shown = [_OUTLINED[edit], _TEXT[edit]]
-        if width < SETTINGS_MENU_BREAKPOINT:
-            shown = [[n for n in group if n != "Settings"] for group in shown]
-        group_boxes = [
-            stable_boxes([_button(page, name) for name in group], page) for group in shown
-        ]
-        for group, boxes in zip(shown, group_boxes, strict=True):
-            heights = {name: box["height"] for name, box in zip(group, boxes, strict=True)}
-            assert max(heights.values()) - min(heights.values()) <= 1, (width, heights)
-        outlined = group_boxes[0][0]["height"]
-        text = group_boxes[1][0]["height"]
-        assert outlined == pytest.approx(36.75, abs=1), width
-        assert text == pytest.approx(34.75, abs=1), width
+    shown = [_OUTLINED[edit], _TEXT[edit]]
+    if width < SETTINGS_MENU_BREAKPOINT:
+        shown = [[n for n in group if n != "Settings"] for group in shown]
+    group_boxes = [stable_boxes([_button(page, name) for name in group], page) for group in shown]
+    for group, boxes in zip(shown, group_boxes, strict=True):
+        heights = {name: box["height"] for name, box in zip(group, boxes, strict=True)}
+        assert max(heights.values()) - min(heights.values()) <= 1, heights
+    outlined = group_boxes[0][0]["height"]
+    text = group_boxes[1][0]["height"]
+    assert outlined == pytest.approx(36.75, abs=1)
+    assert text == pytest.approx(34.75, abs=1)
 
 
 @pytest.mark.parametrize(
@@ -244,24 +238,24 @@ def test_icon_only_controls_show_their_name_on_hover(page, _header_server, edit,
         wait_until(lambda b=button, n=name: b.evaluate(_TOOLTIP) == f'"{n}"', page)
 
 
-def test_crumbs_give_way_before_the_title_truncates(page):
+@pytest.mark.parametrize("width", [1200, 1535])
+def test_crumbs_give_way_before_the_title_truncates(page, width):
     store, dash = _store(title="Fleet Overview")
-    registry = normalize_components(COMPONENTS)
+    page.set_viewport_size({"width": width, "height": 900})
 
     def factory():
-        return FlowDashApp(registry=registry, store=store, notifications=False)
+        return FlowDashApp(
+            registry=normalize_components(COMPONENTS), store=store, notifications=False
+        )
 
-    with serve_module_app({"/": factory, "/asset/[^/]+": factory}) as base_url:
-        page.set_viewport_size({"width": 1200, "height": 900})
-        goto_served(page, base_url, suffix=f"/asset/{dash}")
-        title = page.locator('nav.MuiBreadcrumbs-root [aria-current="page"]')
-        for width in (1200, 1535):
-            page.set_viewport_size({"width": width, "height": 900})
-            expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-            stable_box(title, page)
-            # The trail gives way before the dashboard's title truncates.
-            text = title.locator(".nb-label")
-            assert text.evaluate("el => el.scrollWidth <= el.clientWidth"), width
+    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=f"/asset/{dash}")
+    title = page.locator('nav.MuiBreadcrumbs-root [aria-current="page"]')
+    expect(title).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    stable_box(title, page)
+
+    # The trail gives way before the dashboard's title truncates.
+    text = title.locator(".nb-label")
+    assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
 def test_tapping_an_icon_only_control_leaves_no_tooltip_open(browser, _header_server):

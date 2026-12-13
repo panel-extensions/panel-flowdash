@@ -52,8 +52,7 @@ def _energy_server(tmp_path_factory):
         project = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(project)
         project.store.close()
-        store = MemoryAssetStore()
-        project.seed_dashboards(store, resolve_identity().user)
+        owner = resolve_identity().user
         registry = build_registry(EXAMPLE)
 
         def factory():
@@ -61,6 +60,8 @@ def _energy_server(tmp_path_factory):
             args = pn.state.session_args
             asset_id = args.get("asset", [b"energy-overview"])[0].decode()
             dark = args.get("dark", [b"0"])[0].decode() == "1"
+            store = MemoryAssetStore()
+            project.seed_dashboards(store, owner)
             return FlowDashApp(
                 registry=registry,
                 store=store,
@@ -149,13 +150,9 @@ _KPI_TILES = """() => {
 
 
 def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example):
-    page.set_viewport_size({"width": 390, "height": 844})
-    serve_example("energy-overview")
-    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
     tiles = page.locator(".flowdash-tile").filter(visible=True)
 
-    for width in (390, 700, 767, 768, 800, 850, 899, 900):
-        page.set_viewport_size({"width": width, "height": 844})
+    def check_width(width: int):
         # Two KPIs to a row in the narrow band, each inside the window with the grid's gutter.
         wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
 
@@ -166,9 +163,9 @@ def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example):
         # The grid animates tiles into place after the sidebar settles.
         wait_until(first_two_share_a_row, page)
 
-        def kpis_inside_the_window(w=width):
+        def kpis_inside_the_window():
             boxes = [tiles.nth(i).bounding_box() for i in range(4)]
-            return all(box is not None and box["x"] + box["width"] <= w - 8 for box in boxes)
+            return all(box is not None and box["x"] + box["width"] <= width - 8 for box in boxes)
 
         # Under load the grid can still be moving the tiles when they first share a row.
         wait_until(kpis_inside_the_window, page)
@@ -176,6 +173,19 @@ def test_overview_kpis_fit_a_phone_and_a_tablet(page, serve_example):
             # A band too narrow for a KPI's 150 px min_size wraps the row rather than squeeze it.
             assert tiles.nth(i).bounding_box()["width"] >= 150, width
         assert [k["text"] for k in page.evaluate(_KPI_TILES) if k["clipped"]] == [], width
+
+    # Cold-load the narrowest and widest band edges; resize across the widths in between.
+    page.set_viewport_size({"width": 390, "height": 844})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(390)
+    for width in (700, 767, 768, 800, 850, 899):
+        page.set_viewport_size({"width": width, "height": 844})
+        check_width(width)
+    page.set_viewport_size({"width": 900, "height": 844})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(900)
 
 
 # Where the provenance and filter notes overlap a KPI's label or a picker's label.
@@ -290,31 +300,29 @@ _HEADING_NOTES = """() => {
 
 
 @pytest.mark.parametrize("dark", [False, True], ids=["light", "dark"])
+@pytest.mark.parametrize("width", [1440, 390])
 @pytest.mark.parametrize("asset_id", ["energy-overview", "country-profile"])
-def test_notes_sit_beside_a_views_own_heading(page, serve_example, asset_id, dark):
-    page.set_viewport_size({"width": 1440, "height": 900})
+def test_notes_sit_beside_a_views_own_heading(page, serve_example, asset_id, width, dark):
+    page.set_viewport_size({"width": width, "height": 900})
     serve_example(asset_id, dark=dark)
     page.locator(".flowdash-tile-noted").filter(visible=True).first.wait_for(timeout=LOAD_TIMEOUT)
+    wait_until(lambda: len(page.evaluate(_HEADING_NOTES)) >= 2, page)
 
-    for width in (1440, 390):
-        page.set_viewport_size({"width": width, "height": 900})
-        wait_until(lambda: len(page.evaluate(_HEADING_NOTES)) >= 2, page)
-
-        def notes_settled():
-            tiles = page.evaluate(_HEADING_NOTES)
-            return len(tiles) >= 2 and all(
-                t["band"] <= 16 and not t["overlaps"] and t["under"] <= 1 for t in tiles
-            )
-
-        try:
-            wait_until(notes_settled, page, timeout=5000)
-        except TimeoutError:
-            pass
+    def notes_settled():
         tiles = page.evaluate(_HEADING_NOTES)
-        # The heading starts at the top of the tile, as on a tile without notes, not below a band.
-        assert [t["heading"] for t in tiles if t["band"] > 16] == [], (asset_id, width, dark)
-        assert [t["overlaps"] for t in tiles if t["overlaps"]] == [], (asset_id, width, dark)
-        assert [t["heading"] for t in tiles if t["under"] > 1] == [], (asset_id, width, dark)
+        return len(tiles) >= 2 and all(
+            t["band"] <= 16 and not t["overlaps"] and t["under"] <= 1 for t in tiles
+        )
+
+    try:
+        wait_until(notes_settled, page, timeout=5000)
+    except TimeoutError:
+        pass
+    tiles = page.evaluate(_HEADING_NOTES)
+    # The heading starts at the top of the tile, as on a tile without notes, not below a band.
+    assert [t["heading"] for t in tiles if t["band"] > 16] == []
+    assert [t["overlaps"] for t in tiles if t["overlaps"]] == []
+    assert [t["heading"] for t in tiles if t["under"] > 1] == []
 
 
 def test_controls_follow_the_dashboard_switcher(page, serve_example):
@@ -382,20 +390,28 @@ def _gutters(layout):
 
 
 def test_overview_tiles_keep_one_gutter_at_every_width(page, serve_example):
-    page.set_viewport_size({"width": 390, "height": 900})
-    serve_example("energy-overview")
-    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
-
     def one_gutter():
         between, edges = _gutters(page.evaluate(_GRID_TILES))
         return between and all(abs(gap - TILE_GUTTER) <= 1 for gap in between + edges)
 
-    for width in (390, 1024, 1440, 1920):
-        page.set_viewport_size({"width": width, "height": 900})
+    def check_width(width: int):
         wait_until(lambda: past_right_edge(page, ["tabulator"]) == [], page)
         # The grid animates tiles into place after the sidebar settles.
         wait_until(one_gutter, page)
         assert page.evaluate("document.documentElement.scrollWidth") <= width, width
+
+    # Cold-load the narrowest and widest widths; resize across the intermediate widths.
+    page.set_viewport_size({"width": 390, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(390)
+    for width in (1024, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        check_width(width)
+    page.set_viewport_size({"width": 1920, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(1920)
 
 
 # The elements inside a tile, bigger than a chip, that paint a background other than the tile's.
@@ -493,14 +509,8 @@ def _settled_kpis(page):
 
 
 def test_overview_kpis_are_sized_to_their_content_and_line_up(page, serve_example):
-    page.set_viewport_size({"width": 390, "height": 900})
-    serve_example("energy-overview")
-    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
-
-    for width in (390, 1024, 1440, 1920):
-        page.set_viewport_size({"width": width, "height": 900})
+    def check_width(width: int):
         kpis = _settled_kpis(page)
-
         # The stored 130 px (120 px in the 768 px band) no longer sets their height.
         rows: dict[int, set] = {}
         for kpi in kpis:
@@ -513,21 +523,34 @@ def test_overview_kpis_are_sized_to_their_content_and_line_up(page, serve_exampl
         ), width
         assert page.evaluate("document.documentElement.scrollWidth") <= width, width
 
+    # Cold-load the narrowest and widest widths; resize across the intermediate widths.
+    page.set_viewport_size({"width": 390, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(390)
+    for width in (1024, 1440):
+        page.set_viewport_size({"width": width, "height": 900})
+        check_width(width)
+    page.set_viewport_size({"width": 1920, "height": 900})
+    serve_example("energy-overview")
+    expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
+    check_width(1920)
+
 
 @pytest.mark.xfail(
     strict=True,
     reason="panel-tiles 0.7.0 adds 20 px to every measured content height, whatever the gap",
 )
-def test_overview_kpi_tiles_are_no_taller_than_their_content_and_padding(page, serve_example):
-    page.set_viewport_size({"width": 390, "height": 900})
+@pytest.mark.parametrize("width", [390, 1440])
+def test_overview_kpi_tiles_are_no_taller_than_their_content_and_padding(
+    page, serve_example, width
+):
+    page.set_viewport_size({"width": width, "height": 900})
     serve_example("energy-overview")
     expect(shown(page, "37,048 Mt")).to_be_visible(timeout=LOAD_TIMEOUT)
-
-    for width in (390, 1440):
-        page.set_viewport_size({"width": width, "height": 900})
-        kpis = _settled_kpis(page)
-        # The tile's padding below the KPI and its 1 px frame.
-        assert all(k["height"] <= k["content"] + TILE_GUTTER + 1 + 1 for k in kpis), (width, kpis)
+    kpis = _settled_kpis(page)
+    # The tile's padding below the KPI and its 1 px frame.
+    assert all(k["height"] <= k["content"] + TILE_GUTTER + 1 + 1 for k in kpis), kpis
 
 
 # The headline group's frame and the node around it, its cards and the edge labels on the

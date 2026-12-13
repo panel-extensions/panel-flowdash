@@ -122,31 +122,29 @@ def test_the_breadcrumb_is_the_only_title(page):
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
-def test_every_view_action_is_reachable(page, header_layout):
+@pytest.mark.parametrize("width", [1440, 1024])
+def test_every_view_action_is_reachable(page, width, header_layout):
     store, dash = _store()
-    _serve(page, store, dash, width=1440, header_layout=header_layout)
+    _serve(page, store, dash, width=width, header_layout=header_layout)
 
-    for width in (1440, 1024):
-        page.set_viewport_size({"width": width, "height": 900})
-        _assert_reachable(page, VIEW_ACTIONS + TOP_BAR)
-        lefts = [
-            box["x"]
-            for box in stable_boxes(
-                [_button(page, name) for name in ("Dashboard", "Ask", "Edit")], page
-            )
-        ]
-        assert lefts == sorted(lefts), width
+    _assert_reachable(page, VIEW_ACTIONS + TOP_BAR)
+    lefts = [
+        box["x"]
+        for box in stable_boxes(
+            [_button(page, name) for name in ("Dashboard", "Ask", "Edit")], page
+        )
+    ]
+    assert lefts == sorted(lefts)
 
 
 @pytest.mark.parametrize("header_layout", ["compact", "full"])
-def test_every_edit_action_is_reachable(page, header_layout):
+@pytest.mark.parametrize("width", [1440, 1024])
+def test_every_edit_action_is_reachable(page, width, header_layout):
     store, dash = _store()
-    _serve(page, store, dash, width=1440, edit=True, header_layout=header_layout)
+    _serve(page, store, dash, width=width, edit=True, header_layout=header_layout)
 
-    for width in (1440, 1024):
-        page.set_viewport_size({"width": width, "height": 900})
-        expect(page.get_by_text("All changes saved")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-        _assert_reachable(page, EDIT_ACTIONS + TOP_BAR)
+    expect(page.get_by_text("All changes saved")).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    _assert_reachable(page, EDIT_ACTIONS + TOP_BAR)
 
 
 def test_full_layout_has_its_own_row_and_the_search_field(page):
