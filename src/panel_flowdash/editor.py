@@ -10959,10 +10959,14 @@ class FlowDash(Viewer):
         except BaseException:
             move.revert(self, done)
             raise
-        move.settle(self, done)
         applied = self._history.artifact.applied_version if self._history.artifact else None
         if applied is not None:
             self._moves[applied.metadata.get("version_id")] = done
+        try:
+            move.settle(self, done)
+        except Exception:
+            # The move is saved in both assets; leftover thread copies in the source are harmless.
+            logger.warning("Could not drop the moved threads from the source", exc_info=True)
         return done
 
     def may_move(self) -> bool:
@@ -11039,7 +11043,7 @@ class FlowDash(Viewer):
                 held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
             for iid, (uid, target_uid) in args["uids"].items():
                 item = model.node(iid)
-                if item is None or item.uid != uid or target_uid not in held[target_id]:
+                if item is None or item.uid != uid or uid not in held[target_id]:
                     continue
                 item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
                 item.copied_from = {"asset": target_id, "uid": target_uid}

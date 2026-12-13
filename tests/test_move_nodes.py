@@ -1216,9 +1216,9 @@ def test_a_thread_started_before_the_delete_keeps_the_created_target(editor, sto
     target_id = done.target.asset_id
     real = store.delete_asset_unless_discussed
 
-    def late(user_id, asset_id):
+    def late(user_id, asset_id, *rest):
         _add_comments(store, asset_id, _comment("late", "double"))
-        return real(user_id, asset_id)
+        return real(user_id, asset_id, *rest)
 
     monkeypatch.setattr(store, "delete_asset_unless_discussed", late)
 
@@ -1380,3 +1380,62 @@ def test_the_move_dialog_does_not_report_success_for_a_refused_undo(editor, stor
     assert dialog.undo_button.visible
     assert _stored_ids(store, target.asset_id) == ["double", "src"]
     assert isinstance(dialog, MoveDialog)
+
+
+def test_a_successful_take_back_does_not_rename_a_reused_upstream_later(editor, store):
+    target = store.create_asset("alice", "Existing")
+    before = {i.instance_id: (i.uid, i.copied_from) for i in editor.to_model().nodes()}
+    editor.move_to(["src"], target.asset_id, mode="copy")
+    editor.move_to(["double", "other"], target.asset_id)
+    assert editor.undo()
+    editor.add_component("M/num", instance_id="extra")
+    assert editor.undo()
+    editor.save()
+
+    model = store.get_asset(editor.dashboard.asset_id)
+    after = {i.instance_id: (i.uid, i.copied_from) for i in model.nodes()}
+    assert after["src"] == before["src"]
+    assert after["src"][1] is None
+
+
+def test_deleting_a_created_target_keeps_one_saved_since(editor, store):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    current = store.get_asset(done.target.asset_id)
+
+    assert not store.delete_asset_unless_discussed(
+        current.user_id, current.asset_id, current.revision + 1
+    )
+    assert store.get_asset(current.asset_id) is not None
+
+
+def test_deleting_a_discussed_target_is_refused_whichever_store(editor, store):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    current = store.get_asset(done.target.asset_id)
+    _add_comments(store, current.asset_id, _comment("late", "double"))
+
+    assert not store.delete_asset_unless_discussed(
+        current.user_id, current.asset_id, current.revision
+    )
+    assert store.get_asset(current.asset_id) is not None
+
+
+def test_a_failing_settle_still_registers_the_move_for_undo(editor, store, monkeypatch):
+    from panel_flowdash import move
+
+    def boom(*args, **kwargs):
+        raise OSError("disk")
+
+    monkeypatch.setattr(move, "settle", boom)
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+
+    assert editor.undo()
+    assert store.get_asset(done.target.asset_id) is None
+
+
+def test_json_store_delete_is_atomic_against_a_second_store(tmp_path):
+    first = JSONFolderAssetStore(tmp_path / "a")
+    second = JSONFolderAssetStore(tmp_path / "a")
+    asset = first.create_asset("alice", "T")
+    _add_comments(second, asset.asset_id, _comment("early", "n"))
+    assert not first.delete_asset_unless_discussed("alice", asset.asset_id, asset.revision)
+    assert first.get_asset(asset.asset_id) is not None

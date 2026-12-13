@@ -554,7 +554,9 @@ def take_back(editor: FlowDash, done: Transfer) -> bool:
         # One step in the store: nothing is deleted that has a thread the move did not bring.
         if copied:
             _drop_threads(store, current.asset_id, _thread_ids(store, current.asset_id, back))
-        if not store.delete_asset_unless_discussed(current.user_id, current.asset_id):
+        if not store.delete_asset_unless_discussed(
+            current.user_id, current.asset_id, current.revision
+        ):
             if copied:
                 _shift_comments(store, source_id, current.asset_id, forward, back)
             return False
