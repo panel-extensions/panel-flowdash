@@ -117,7 +117,7 @@ def heading_css(scale: str, rendered: str, editing: str = "") -> str:
         )
         if editing:
             rules.append(
-                f"{editing} .cm-header-{n} {{ font-size: {size}em; line-height: 1.3; margin-bottom: 0; }}"
+                f"{editing} .cm-header-{n} {{ font-size: {size}em; font-weight: 600; line-height: 1.3; margin-bottom: 0; }}"
             )
     return "\n".join(rules)
 
@@ -233,14 +233,15 @@ class RenderedText(JSComponent):
 
 _EDITOR_CSS = """
 :host { width: 100%; }
-.pnmde-root { font-size: var(--fd-text-lg, 0.875rem); }
+.pnmde-root, .pnmde-root.pnmde-compact { font-size: FONT_SIZE; --pnmde-font-size: FONT_SIZE; }
 """
 
 
-def _editor_css(headings: str) -> str:
-    return _EDITOR_CSS + heading_css(
-        headings, ".pnmde-root .editor-preview", ".pnmde-root .cm-s-easymde"
-    )
+def _editor_css(headings: str, font_size: str = "", line_height: str = "") -> str:
+    css = _EDITOR_CSS.replace("FONT_SIZE", font_size or "var(--fd-text-lg, 0.875rem)")
+    if line_height:
+        css += f".pnmde-root.pnmde-root .CodeMirror, .pnmde-root.pnmde-root .editor-preview {{ line-height: {line_height}; }}\n"
+    return css + heading_css(headings, ".pnmde-root .editor-preview", ".pnmde-root .cm-s-easymde")
 
 
 class TextEditor(Viewer):
@@ -270,8 +271,19 @@ class TextEditor(Viewer):
 
     headings = param.Selector(
         default="body",
+        constant=True,
         objects=list(_HEADING_SCALES),
         doc="The heading scale relative to the body text; 'small' suits comments.",
+    )
+
+    font_size = param.String(
+        default="",
+        constant=True,
+        doc="Body font size of the editor; set it to match the host's rendered text.",
+    )
+
+    line_height = param.String(
+        default="", constant=True, doc="Body line height of the editor, if it differs."
     )
 
     compact = param.Boolean(default=True, doc="A body font and a height growing with the text.")
@@ -356,7 +368,7 @@ class TextEditor(Viewer):
             spellcheck=True,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_editor_css(self.headings)],
+            stylesheets=[_editor_css(self.headings, self.font_size, self.line_height)],
         )
         self._editor.on_key("submit", lambda event: self._key(event, self._on_submit))
         self._editor.on_key("cancel", lambda event: self._key(event, self._on_cancel))

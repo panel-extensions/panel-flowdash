@@ -1159,3 +1159,30 @@ def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
 
     view.click()
     expect(editor_box).to_have_count(1)
+
+
+def test_report_text_keeps_its_size_when_the_editor_opens(page):
+    editor = _author()
+    editor.set_report({"blocks": [{"text": "# One\n\n## Two\n\n### Three\n\nBody"}]})
+    serve_component(page, editor)
+    _open_report(page)
+    text = _report(page).locator(".fd-report-block-text")
+
+    def px(locator, prop="fontSize"):
+        return locator.first.evaluate(f"e => parseFloat(getComputedStyle(e).{prop})")
+
+    view = text.locator(".fd-text-view")
+    expect(view.locator("h1")).to_be_visible()
+    rendered = [px(view.locator(sel)) for sel in ("p", "h1", "h2", "h3")]
+    rendered_line = px(view.locator("p"), "lineHeight")
+
+    view.click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    editing = [
+        px(text.locator(".CodeMirror-line").nth(6)),
+        *(px(text.locator(f".cm-header-{n}")) for n in (1, 2, 3)),
+    ]
+    assert editing == pytest.approx(rendered, abs=0.5)
+    assert px(text.locator(".CodeMirror-line").nth(6), "lineHeight") == pytest.approx(
+        rendered_line, abs=1.5
+    )

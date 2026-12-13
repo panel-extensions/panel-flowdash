@@ -238,6 +238,7 @@ def test_headings_are_restrained_and_match_while_editing(page, scheme):
     assert rendered[0] <= 1.6 and rendered[0] > rendered[1] > rendered[2] >= 1.0
 
     _open(tile)
+    expect(tile.locator(".cm-header-3").first).to_be_visible()
     editing_body = size(tile.locator(".CodeMirror-line").nth(6))
     editing = [size(tile.locator(f".cm-header-{n}")) / editing_body for n in (1, 2, 3)]
     for before, after in zip(rendered, editing, strict=True):

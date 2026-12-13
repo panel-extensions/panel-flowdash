@@ -479,6 +479,8 @@ class TextBlockEditor(Viewer):
             value=text,
             html=html,
             inline=True,
+            font_size="1rem",
+            line_height="1.7",
             toolbar=["bold", "italic", "link", "list"],
             placeholder="Write something…",
             min_rows=3,
