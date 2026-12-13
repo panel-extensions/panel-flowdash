@@ -954,7 +954,7 @@ class TestAuthoringView:
         view = author.report_view
         view.sync()
         item = view._edit_items[0]
-        labels = [entry["label"] for entry in item.menu.items]
+        labels = [entry["label"] for entry in item.menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" in labels
         view._on_menu(item, {"action": "how_made"})
@@ -965,7 +965,7 @@ class TestAuthoringView:
         # Block shifted to index 1; its menu now offers Hide the question.
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -989,7 +989,7 @@ class TestAuthoringView:
         }
         view.sync()
         shifted = view._edit_items[1]
-        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items]
+        assert "Hide the question" in [entry["label"] for entry in shifted.menu.items if entry]
         view._on_menu(shifted, {"action": "hide_question"})
         assert author.report["blocks"][0]["text"] == "Metrics are steady."
 
@@ -1007,7 +1007,7 @@ class TestAuthoringView:
         author.provenance = False
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" not in labels
         assert "Show the question" not in labels
         author.show_turn_how_made(turn_id, title="Drop happened in Q3.")
@@ -1076,7 +1076,7 @@ class TestAuthoringView:
         author.authorize_component = lambda entry: entry.app_id != "R/chart"
         view = author.report_view
         view.sync()
-        labels = [entry["label"] for entry in view._edit_items[0].menu.items]
+        labels = [entry["label"] for entry in view._edit_items[0].menu.items if entry]
         assert "How was this made?" in labels
         assert "Show the question" not in labels
         # Calling show_question directly is also refused when redacted.
