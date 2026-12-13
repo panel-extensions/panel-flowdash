@@ -448,6 +448,10 @@ class Queryable(t.Protocol):
     Implementations may optionally implement
     ``column_span(col: str) -> tuple[Any, Any] | None`` to supply numeric or
     temporal bounds for range filters without enumerating distinct values.
+    Implementations may also implement ``select(columns: Sequence[str]) ->
+    Queryable`` returning a new ``Queryable`` limited to those columns;
+    :func:`queryable_frame` calls it to project before fetching rows, so it must
+    not mean anything else (such as row selection).
     """
 
     def schema(self) -> dict[str, ColumnMeta]:

@@ -1043,7 +1043,34 @@ def check_kpi(config, inputs):
         for problem in thresholds_problems([pair]):
             problem = problem.replace("Threshold 1", f"Threshold {index}", 1)
             problems.append(CheckWarning(problem) if pair in kept else problem)
+    problems.extend(_kpi_data_problems(config, inputs))
     return problems
+
+
+def _kpi_data_problems(config, inputs):
+    """Name a ``column`` or ``aggregation`` the wired ``data`` cannot produce a number from."""
+    from panel_flowdash.queryable import try_as_queryable
+    from panel_flowdash.util import is_failure
+
+    data = inputs.get("data")
+    column = config.get("column")
+    if data is None or is_failure(data) or not column or inputs.get("value") is not None:
+        return []
+    q = try_as_queryable(data)
+    if q is None:
+        return []
+    schema = q.schema()
+    meta = schema.get(column)
+    if meta is None:
+        return [
+            f"The data has no column {column!r}. Its columns are: {', '.join(map(str, schema))}."
+        ]
+    aggregation = config.get("aggregation") or "first"
+    if aggregation in ("sum", "mean", "median") and meta.kind not in ("integer", "number"):
+        return [
+            f"{aggregation} needs a numeric column, but {column!r} is {meta.kind or meta.dtype}."
+        ]
+    return []
 
 
 @register(
@@ -1133,6 +1160,7 @@ class KPI(Viewer):
     )
 
     def __init__(self, **params):
+        self._aggregated = None
         super().__init__(**params)
         # As tall as its text, so the dashboard grid sizes a KPI's tile to it.
         self._pane = pn.pane.HTML(
@@ -1150,13 +1178,18 @@ class KPI(Viewer):
 
         if is_failure(self.data):
             return None
-        q = try_as_queryable(self.data)
-        if q is None:
-            return None
-        try:
-            scalar = queryable_aggregate(q, self.column or None, self.aggregation)
-        except Exception:
-            return None
+        key = (id(self.data), self.column, self.aggregation)
+        if self._aggregated is not None and self._aggregated[0] == key:
+            scalar = self._aggregated[1]
+        else:
+            q = try_as_queryable(self.data)
+            if q is None:
+                return None
+            try:
+                scalar = queryable_aggregate(q, self.column or None, self.aggregation)
+            except Exception:
+                return None
+            self._aggregated = (key, scalar, self.data)
         if scalar is None or isinstance(scalar, bool):
             return None
         try:
