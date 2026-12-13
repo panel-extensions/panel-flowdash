@@ -938,6 +938,18 @@ class NarwhalsQueryable:
             return self
         return NarwhalsQueryable(self._frame.select(keep))
 
+    def sorted(self, order: Sequence[tuple[str, bool]]) -> NarwhalsQueryable:
+        """Return a new :class:`NarwhalsQueryable` sorted by ``(column, descending)`` pairs, nulls last."""
+        nw_schema = self._frame.collect_schema()
+        order = [(str(c), bool(d)) for c, d in order if str(c) in nw_schema]
+        if not order:
+            return self
+        return NarwhalsQueryable(
+            self._frame.sort(
+                [c for c, _ in order], descending=[d for _, d in order], nulls_last=True
+            )
+        )
+
     def to_frame(
         self,
         *,
@@ -1091,8 +1103,16 @@ def queryable_frame(
     *,
     columns: Sequence[str] | None = None,
     limit: int | None = None,
+    sort: Sequence[tuple[str, bool]] | None = None,
 ) -> nw.DataFrame[t.Any]:
-    """Materialize *q* as an eager Narwhals DataFrame, pushing *columns* and *limit* down when supported."""
+    """Materialize *q* as an eager Narwhals DataFrame, pushing *columns*, *sort* and *limit* down when supported.
+
+    *sort* is a sequence of ``(column, descending)`` pairs applied before *limit* when *q* has a
+    ``sorted`` method; queryables without one ignore it.
+    """
+    sorter = getattr(q, "sorted", None)
+    if sort and callable(sorter):
+        q = sorter(sort)
     keep: list[str] | None = None
     if columns is not None:
         schema = q.schema()

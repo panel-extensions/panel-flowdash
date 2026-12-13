@@ -38,6 +38,16 @@ from panel_flowdash.views.extensions import (
     optional_extension_views,
     register_optional_view,
 )
+from panel_flowdash.views.table import (
+    FORMATTERS as TABLE_FORMATTERS,
+    TABLE_ID,
+    TABLE_SETTINGS,
+    TABULATOR_LAYOUTS,
+    Table,
+    check_table,
+    table_fields,
+    tabulator_options,
+)
 from panel_flowdash.views.vegalite import (
     COLOR_SCHEMES,
     VEGA_LITE_SETTINGS,
@@ -55,6 +65,7 @@ from panel_flowdash.views.vegalite import (
 
 VIEW_COMPONENTS = {
     VEGALITE_ID: VegaLite,
+    TABLE_ID: Table,
     **optional_extension_views(),
 }
 
@@ -65,6 +76,10 @@ __all__ = [
     "NUMBER_FORMAT",
     "OTHER",
     "PREVIEW_ROWS",
+    "TABLE_FORMATTERS",
+    "TABLE_ID",
+    "TABLE_SETTINGS",
+    "TABULATOR_LAYOUTS",
     "TOP_CATEGORIES",
     "VEGALITE_ID",
     "VEGA_LITE_SETTINGS",
@@ -72,9 +87,11 @@ __all__ = [
     "YEARS",
     "OptionalViewSpec",
     "SpecView",
+    "Table",
     "VegaLite",
     "bars_drawn",
     "chart_notes",
+    "check_table",
     "check_vegalite",
     "check_view_spec",
     "derived_title",
@@ -96,6 +113,8 @@ __all__ = [
     "schema_kinds",
     "selection_warnings",
     "spec_param",
+    "table_fields",
+    "tabulator_options",
     "themed_spec",
     "top_categories",
     "unregister_chart_design_hook",

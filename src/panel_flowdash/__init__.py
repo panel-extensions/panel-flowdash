@@ -119,10 +119,13 @@ from panel_flowdash.turns import AssetTurn, agent_edits
 from panel_flowdash.ui.node_preview import PreviewCaller, preview_context, preview_off_loop
 from panel_flowdash.ui.tile import VIEW_HEADING_CLASS, VIEW_HEADING_STYLESHEET
 from panel_flowdash.views import (
+    TABLE_SETTINGS,
     VEGA_LITE_SETTINGS,
     SpecView,
+    Table,
     VegaLite,
     chart_notes,
+    check_table,
     check_vegalite,
     derived_title,
     drawn_chart,
@@ -130,6 +133,7 @@ from panel_flowdash.views import (
     register_chart_design_hook,
     register_optional_view,
     responsive_spec,
+    tabulator_options,
     themed_spec,
     vega_lite_default,
 )
@@ -152,6 +156,7 @@ except importlib.metadata.PackageNotFoundError as e:  # pragma: no cover
 
 __all__: list[str] = [
     "SELECTION_TYPE",
+    "TABLE_SETTINGS",
     "VEGA_LITE_SETTINGS",
     "VIEW_HEADING_CLASS",
     "VIEW_HEADING_STYLESHEET",
@@ -213,6 +218,7 @@ __all__: list[str] = [
     "SpecSetting",
     "SpecView",
     "Suggestion",
+    "Table",
     "Transform",
     "UnappliedFilter",
     "Upstream",
@@ -229,6 +235,7 @@ __all__: list[str] = [
     "can_edit",
     "chart_notes",
     "check_requirements",
+    "check_table",
     "check_vegalite",
     "columns_of",
     "conversion",
@@ -264,6 +271,7 @@ __all__: list[str] = [
     "request_filters",
     "resolve_identity",
     "responsive_spec",
+    "tabulator_options",
     "themed_spec",
     "unregister_node_action",
     "using_dashboard",
