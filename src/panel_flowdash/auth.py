@@ -278,11 +278,11 @@ class Identity:
 
     def in_groups(self, groups: Iterable[str]) -> bool:
         """Whether the identity belongs to any of *groups*."""
-        return bool(self.groups & frozenset(groups))
+        return bool(groups) and not self.groups.isdisjoint(groups)
 
     def is_user(self, users: Iterable[str]) -> bool:
         """Whether the identity matches any of *users* (OAuth or system name)."""
-        return bool(self.user_names & frozenset(users))
+        return bool(users) and not self.user_names.isdisjoint(users)
 
 
 def _is_uuid(value: str) -> bool:
