@@ -29,6 +29,7 @@ import panel_material_ui as pmui
 import param
 from panel.viewable import Viewer
 
+from panel_flowdash.config_choices import columns_of
 from panel_flowdash.dataflow_engine import exception_text
 from panel_flowdash.global_filters import (
     MAX_OPTIONS,
@@ -49,7 +50,7 @@ from panel_flowdash.global_filters import (
     skipped_filters,
     widget_for,
 )
-from panel_flowdash.port_types import normalize_port_type
+from panel_flowdash.port_types import column_reader, normalize_port_type
 from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
@@ -305,6 +306,28 @@ class GlobalFilters(param.Parameterized):
                 schemas.setdefault(column, meta)
         return schemas
 
+    def column_types(self, schemas: dict[str, ColumnMeta] | None = None) -> dict[str, t.Any]:
+        """Return what tells the type of each column the views' data holds, by column.
+
+        That is its :class:`ColumnMeta` from *schemas* (see :meth:`column_schemas`), or
+        else the type the ``columns`` reader of the port type it arrives at gives, as for
+        a view declaring its own columns from data that is no Queryable, e.g. a pipeline.
+        """
+        types: dict[str, t.Any] = dict(self.column_schemas() if schemas is None else schemas)
+        for iid in self.targets():
+            for port, value in self._port_values(iid):
+                if value is None or is_queryable(value) or column_reader(port.type) is None:
+                    continue
+                try:
+                    columns = columns_of(value, port.type) or []
+                except Exception as exc:
+                    logger.warning("Reading the column types of %r failed: %s", iid, exc)
+                    continue
+                for name, kind in columns:
+                    if kind:
+                        types.setdefault(name, kind)
+        return types
+
     def active(self) -> dict[str, Predicate]:
         """Return the predicates of the filters with a value, by column."""
         active = {}
@@ -346,13 +369,17 @@ class GlobalFilters(param.Parameterized):
 
     def _inputs(self, instance_id: str) -> dict[str, t.Any]:
         """Return the values at the inputs of a node, as they arrive, before any global filter."""
+        return {port.name: value for port, value in self._port_values(instance_id)}
+
+    def _port_values(self, instance_id: str) -> list[tuple[t.Any, t.Any]]:
+        """Return each input port of a node with the value arriving at it."""
         editor = self.editor
         state = editor._dataflow_graph.get_state(instance_id)
         item = self._tile_item(editor, instance_id)
         spec = editor._component_specs.get(item["component_id"]) if item else None
         if state is None or spec is None:
-            return {}
-        return {p.name: getattr(state, p.name, None) for p in spec.inputs if p.name in state.param}
+            return []
+        return [(p, getattr(state, p.name, None)) for p in spec.inputs if p.name in state.param]
 
     def columns(self, instance_id: str) -> set[str] | None:
         """Return the columns a view can be filtered on, None while it does not know them."""
@@ -950,15 +977,16 @@ class FilterBar(Viewer):
         objects = []
         live = set()
         schemas = state.column_schemas()
+        types = state.column_types(schemas)
         for entry in state.filters:
             column = entry["column"]
             live.add(column)
             kind = state.widget(entry, schemas)
-            meta = schemas.get(column)
-            key = (kind, filter_label(entry), column_type(meta))
+            dtype = types.get(column)
+            key = (kind, filter_label(entry), column_type(dtype))
             cached = self._widgets.get(column)
             if cached is None or getattr(cached[0], "_fd_key", None) != key:
-                widget = self._make_widget(entry, kind, meta)
+                widget = self._make_widget(entry, kind, dtype)
                 widget._fd_key = key
                 remove = pmui.IconButton(
                     icon="close",
@@ -995,7 +1023,7 @@ class FilterBar(Viewer):
         for column in [c for c in self._widgets if c not in live]:
             del self._widgets[column]
         available = state.available_columns() if self.editable else []
-        self._add.items = [self._add_item(column, schemas.get(column)) for column in available]
+        self._add.items = [self._add_item(column, types.get(column)) for column in available]
         self._add.visible = bool(available)
         if self._add.visible:
             objects.append(self._add)
@@ -1004,11 +1032,11 @@ class FilterBar(Viewer):
             self._row[:] = objects
         self.has_content = bool(objects)
 
-    def _add_item(self, column: str, meta: ColumnMeta | None) -> dict:
+    def _add_item(self, column: str, dtype: t.Any) -> dict:
         """Return the Add filter menu's item for *column*, its type's icon before it."""
         # No tooltip: MUI names a menu item by its tooltip while it shows, so
         # moving through the menu would read out types instead of columns.
-        return {"label": column_label(column, meta), "column": column}
+        return {"label": column_label(column, dtype), "column": column}
 
     def _shared_chips(self, shared: list) -> list:
         """Return a chip for each Filter node feeding every view, reusing those already made."""
@@ -1029,9 +1057,9 @@ class FilterBar(Viewer):
         self._chips = {key: c for key, c in self._chips.items() if key in set(map(tuple, shared))}
         return chips
 
-    def _make_widget(self, entry: dict, kind: str, meta: ColumnMeta | None):
+    def _make_widget(self, entry: dict, kind: str, dtype: t.Any):
         column = entry["column"]
-        label = column_label(filter_label(entry), meta)
+        label = column_label(filter_label(entry), dtype)
         if kind == "range":
             span = self.filters.span(column)
             dates = span is not None and isinstance(span[0], (dt.date, pd.Timestamp))
