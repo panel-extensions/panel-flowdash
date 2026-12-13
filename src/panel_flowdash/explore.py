@@ -69,6 +69,9 @@ from panel_flowdash.ui.answer_card import (
     answer_title,
     card_time,
     find_sql,
+    is_table_view,
+    table_view_labels,
+    table_view_rows,
 )
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
 from panel_flowdash.ui.approval import ChatApprovalCard
@@ -1302,7 +1305,12 @@ class ExploreFeed(Viewer):
         data_node = next(
             (n for n in chain if n in items and self._tabular(items[n], editor)), None
         )
-        kind = answer_kind(entry_title, component, editor._node_role(component), data_node == node)
+        tags = entry.metadata.tags if entry is not None and data_node is not None else ()
+        kind = answer_kind(
+            entry_title, component, editor._node_role(component), data_node == node, tags
+        )
+        spec = (item.get("config") or {}).get("spec") if is_table_view(tags) else None
+        spec = spec if isinstance(spec, dict) else None
         names = self._names(editor)
         sources = []
         for iid in chain:
@@ -1364,7 +1372,11 @@ class ExploreFeed(Viewer):
             kind=kind,
             main=None if kind == "data" else self._output(node, editor, key=f"explore:{node}"),
             kind_label=entry_title.lower() if entry_title else "",
-            data=(lambda: self._node_value(editor, data_node)) if data_node else None,
+            data=(
+                (lambda: table_view_rows(self._node_value(editor, data_node), spec))
+                if data_node
+                else None
+            ),
             sources=sources,
             sql=sql,
             ran=ran,
@@ -1400,7 +1412,7 @@ class ExploreFeed(Viewer):
             may_comment=self._may_comment,
             phone=lambda: bool(getattr(self.editor, "_phone", False)),
             compact=self.docked,
-            labels=self.column_labels,
+            labels=table_view_labels(spec, self.column_labels),
             filename=_file_slug(title),
             key=_card_key(answer),
         )

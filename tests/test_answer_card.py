@@ -18,8 +18,11 @@ from panel_flowdash.ui.answer_card import (
     format_value,
     frame_text,
     humanize,
+    is_table_view,
     sql_html,
     table_html,
+    table_view_labels,
+    table_view_rows,
 )
 
 pytest.importorskip("pydantic_ai")
@@ -31,7 +34,7 @@ from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 
 from ._docs import LockedDoc
-from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS
+from .answer_components import CHART_CALLS, COMPONENTS, SQL, TABLE_CALLS, TABLE_VIEW_CALLS
 from .test_agent_tools import _app, scripted
 
 
@@ -160,6 +163,50 @@ def test_an_answers_kind():
     assert answer_kind("Doubler", "T/doubler", "transform", False) == "number"
 
 
+def test_a_table_views_answer_is_its_data():
+    assert answer_kind("Table", "Views/Table", "view", False, ["view", "table"]) == "data"
+    assert answer_kind("Lumen Tabulator view", "Lumen/table_view", "view", False, ["Table"]) == (
+        "data"
+    )
+    # Without its rows (no tags passed) a table view still shows itself.
+    assert answer_kind("Table", "Views/Table", "view", False) == "chart"
+    # A KPI or a map tagged otherwise keeps its kind.
+    assert answer_kind("KPI", "Test/kpi", "view", False, ["view", "kpi"]) == "number"
+    assert answer_kind("Map", "Views/DeckGL", "view", False, ["view", "map"]) == "chart"
+    # The table tag only counts on a view: a query's rows are data anyway.
+    assert answer_kind("Doubler", "T/doubler", "transform", False, ["table"]) == "number"
+
+
+def test_the_built_in_table_view_is_tagged_as_a_table():
+    from panel_flowdash import FlowDash
+    from panel_flowdash.views.table import TABLE_ID
+
+    editor = FlowDash({}, notifications=False)
+    assert is_table_view(editor._component_entries[TABLE_ID].metadata.tags)
+    assert editor._node_role(TABLE_ID) == "view"
+
+
+def test_a_table_views_rows_are_sorted_without_hidden_columns():
+    frame = pd.DataFrame({"year": [2010, 2012, 2011], "mw": [1.0, 3.0, 2.0], "note": list("abc")})
+    spec = {"sorters": [{"field": "year", "dir": "desc"}, {"field": "gone"}],
+            "hidden_columns": ["note", "gone"]}  # fmt: skip
+    rows = table_view_rows(frame, spec)
+    assert list(rows.columns) == ["year", "mw"] and list(rows["year"]) == [2012, 2011, 2010]
+    assert list(frame.columns) == ["year", "mw", "note"]
+    assert table_view_rows(frame, None) is frame and table_view_rows(frame, {}) is frame
+    assert table_view_rows("rows", spec) == "rows"
+    mixed = pd.DataFrame({"a": [1, "x", None]})
+    assert list(table_view_rows(mixed, {"sorters": [{"field": "a"}]})["a"]) == [1, "x", None]
+
+
+def test_a_table_views_titles_label_its_columns():
+    labels = table_view_labels({"titles": {"mw": "Added (MW)", "blank": " "}}, str.upper)
+    assert labels("mw") == "Added (MW)" and labels("blank") == "BLANK" and labels("x") == "X"
+    assert table_view_labels({"titles": {"mw": "MW"}}, None)("year") is None
+    assert table_view_labels({}, str.upper) is str.upper
+    assert table_view_labels(None, None) is None
+
+
 @pytest.fixture(autouse=True)
 def no_model(monkeypatch):
     monkeypatch.delenv("FLOWDASH_AGENT_MODEL", raising=False)
@@ -222,6 +269,16 @@ async def test_a_table_answer_shows_its_rows_titled_from_the_question(store, mon
     assert card.kind == "data" and card.tabs == ["data", "sql"]
     assert card.title == "Turbines since 2010 by year"
     assert "<div>Year online</div>" in card._data_html
+
+
+async def test_a_table_view_answer_shows_only_its_data_and_sql(store, monkeypatch):
+    _app, _feed, card, _run = await _asked(store, monkeypatch, TABLE_VIEW_CALLS)
+    assert card.kind == "data" and card.tabs == ["data", "sql"] and card.tab == "data"
+    assert card.object is None
+    assert "<div>Added (MW)</div>" in card._data_html
+    # Newest first, as the table sorts them: the first ten rows run from 2022 down to 2013.
+    assert card._data_html.index(">2022<") < card._data_html.index(">2013<")
+    assert ">2010<" not in card._data_html
 
 
 async def test_adding_from_a_chat_remembers_the_pick_and_undo_takes_it_back(store, monkeypatch):

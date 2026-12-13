@@ -5,6 +5,7 @@ import panel as pn
 import param
 
 from panel_flowdash import register
+from panel_flowdash.views.table import TABLE_ID, Table
 
 YEARS = list(range(2010, 2023))
 CAPACITY = [5214.5, 6810.2, 12936.0, 1089.4, 4855.0, 8590.1, 8203.3, 9142.7, 7588.0, 9137.6,
@@ -106,6 +107,7 @@ COMPONENTS = {
     "Test/sql": query,
     "Test/line": line_chart,
     "Test/kpi": kpi,
+    TABLE_ID: Table,
 }
 
 #: The calls of an answer: a query on the table and a line chart of it, titled by the agent.
@@ -121,6 +123,15 @@ CHART_CALLS = (
 
 #: The calls of a table answer: the query alone.
 TABLE_CALLS = CHART_CALLS[:3]
+
+#: The calls of an answer drawn as FlowDash's Table view, sorted newest first with a titled column.
+TABLE_VIEW_CALLS = (
+    *TABLE_CALLS,
+    ("add_node", {"component": "Views/Table", "name": "capacity_table",
+                  "config": {"spec": {"sorters": [{"field": "year_online", "dir": "desc"}],
+                                      "titles": {"new_capacity_mw": "Added (MW)"}}}}),
+    ("connect", {"source": "capacity_by_year.result", "target": "capacity_table.data"}),
+)  # fmt: skip
 
 #: The calls of a follow-up refining the table answer: the rows since 2015.
 FOLLOW_UP_CALLS = (
