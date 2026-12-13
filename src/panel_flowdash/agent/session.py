@@ -25,7 +25,7 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.explore import COMPOSER_CSS, EXPLORE_RUN_PREFIX, is_explore_run
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.util import confirm
@@ -260,6 +260,8 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        composer = self.drawer.chat.feed.active_widget
+        composer.stylesheets = [*composer.stylesheets, COMPOSER_CSS]
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.

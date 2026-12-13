@@ -36,8 +36,8 @@ function rootSx(thumbHeight, columns) {
   return (theme) => {
     const p = theme.palette
     const ellipsis = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}
-    const fill = p.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)"
     const dark = p.mode === "dark"
+    const fill = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)"
     const card = `var(--fd-surface-card, ${p.background.paper})`
     // A thumbnail's tiles and sheet are surfaces on the card. In light mode the
     // preview is a tinted well holding paper-white tiles; in dark mode a lighter

@@ -196,6 +196,7 @@ def dashboard_not_found(
             margin=0,
             max_width=420,
             sizing_mode="stretch_width",
+            sx={"bgcolor": SURFACE_CARD},
         )
         body.append(
             pn.Row(

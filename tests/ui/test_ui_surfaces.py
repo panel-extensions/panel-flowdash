@@ -208,3 +208,25 @@ def test_framed_tiles_and_the_report_sheet_are_raised_off_the_page_in_dark_mode(
     block = _surface(page.locator(".fd-report-node .MuiPaper-root").first)
     assert block["own"] == TRANSPARENT
     assert block["shown"] == sheet["card"]
+
+
+def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page, serve_dark):
+    serve_dark("clean-electricity")
+    _edit(page)
+
+    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    report = page.locator(".flowdash-report").filter(visible=True).first
+    customize = report.get_by_role("button", name="Customize")
+    start = report.get_by_role("button", name="Insert a block at the start")
+    expect(customize.or_(start)).to_be_visible(timeout=LOAD_TIMEOUT)
+    if customize.is_visible():
+        customize.click()
+    start.click()
+    bar = _surface(report.locator(".fd-report-insert-bar").first)
+    assert bar["own"] == TRANSPARENT
+    assert bar["shown"] == bar["card"]
+
+    report.locator(".fd-report-insert-bar").get_by_role("button", name="Text").click()
+    area = _surface(report.locator(".fd-md-area").first)
+    assert area["own"] == TRANSPARENT
+    assert area["shown"] == area["card"]

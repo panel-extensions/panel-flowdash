@@ -49,7 +49,7 @@ def test_a_table_a_view_draws_anew_inside_a_frame_is_flush():
 
 
 def _frozen_css(stylesheets):
-    return [css for css in stylesheets if "--pmui-paper" in getattr(css, "css", str(css))]
+    return [css for css in stylesheets if FRAME_SURFACE in getattr(css, "css", str(css))]
 
 
 def test_frozen_columns_of_a_table_in_a_frame_take_the_frames_surface():
@@ -61,9 +61,45 @@ def test_frozen_columns_of_a_table_in_a_frame_take_the_frames_surface():
 
     (css,) = _frozen_css(inside.stylesheets)
     assert f"var({FRAME_SURFACE}, var(--mui-palette-background-paper" in css
-    assert _frozen_css(_model(inside, root).stylesheets)
+    assert len(_frozen_css(_model(inside, root).stylesheets)) == 1
     assert not _frozen_css(outside.stylesheets)
+    assert not _frozen_css(_model(outside, root).stylesheets)
 
     # Drawn again, the table keeps the one rule.
-    pn.Row(frame).get_root()
+    again = pn.Row(frame).get_root()
     assert len(_frozen_css(inside.stylesheets)) == 1
+    assert len(_frozen_css(_model(inside, again).stylesheets)) == 1
+
+
+def test_the_frozen_column_rule_comes_after_the_tables_own_stylesheets():
+    inside = pn.widgets.Tabulator(ROWS, frozen_columns=["n"])
+    frame = pn.Column(inside, css_classes=[FLUSH_TABLES_CLASS])
+
+    root = frame.get_root()
+
+    sheets = [getattr(css, "css", css) for css in _model(inside, root).stylesheets]
+    theme = next(
+        i
+        for i, css in enumerate(sheets)
+        if "panel-material-ui theme for Panel's Tabulator" in str(css)
+    )
+    (frozen,) = [i for i, css in enumerate(sheets) if FRAME_SURFACE in str(css)]
+    assert frozen > theme
+
+
+def test_a_frozen_table_a_view_draws_anew_inside_a_frame_takes_the_frames_surface():
+    class Rows(param.Parameterized):
+        count = param.Integer(default=2)
+
+    rows = Rows()
+    view = pn.bind(
+        lambda count: pn.widgets.Tabulator(ROWS.head(count), frozen_columns=["n"]),
+        rows.param.count,
+    )
+    frame = pn.Column(pn.panel(view), css_classes=[FLUSH_TABLES_CLASS])
+    root = frame.get_root()
+
+    rows.count = 3
+
+    (table,) = frame.select(pn.widgets.Tabulator)
+    assert len(_frozen_css(_model(table, root).stylesheets)) == 1

@@ -478,7 +478,7 @@ class MarkdownArea(JSComponent):
       display: block; box-sizing: border-box; width: 100%; resize: none; overflow: hidden;
       font: 400 var(--fd-text-lg, 0.875rem)/1.6 "Roboto Mono", monospace; padding: 8px 12px; border-radius: var(--fd-radius-sm, 4px);
       color: var(--mui-palette-text-primary, #212121);
-      background: var(--mui-palette-background-paper, #fff);
+      background: transparent;
       border: 1px solid var(--mui-palette-primary-main, #0072b5);
     }
     .fd-md-area:focus { outline: 1px solid var(--mui-palette-primary-main, #0072b5); }
@@ -743,7 +743,13 @@ class InsertBar(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "8px", "borderColor": "primary.main", "borderStyle": "dashed"},
+            sx={
+                "p": 1.5,
+                "gap": "8px",
+                "borderColor": "primary.main",
+                "borderStyle": "dashed",
+                "bgcolor": "transparent",
+            },
             css_classes=["fd-report-insert-bar"],
         )
 

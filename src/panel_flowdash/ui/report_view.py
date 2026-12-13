@@ -219,7 +219,7 @@ _ARTICLE_CSS = f"""
   }}
 }}
 @media {_PHONE} {{
-  :host {{ max-width: 100%; {FRAME_SURFACE}: var(--fd-surface-page); }}
+  :host {{ max-width: 100%; {FRAME_SURFACE}: var(--fd-surface-page, var(--mui-palette-background-default)); }}
   :host .MuiPaper-root {{
     padding-left: {px(5)};
     padding-right: {px(5)};

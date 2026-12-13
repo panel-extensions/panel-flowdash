@@ -88,7 +88,7 @@ SHADOW = MappingProxyType({"overlay": 8, "dialog": 24})
 
 #: How much white, in percent, a raised surface mixes into MUI's paper colour:
 #: the overlay MUI paints on a dark Paper at elevation 1 (a card) and 8 (an
-#: overlay). In dark mode a raised surface is so lighter than what it sits on,
+#: overlay). In dark mode a raised surface is lighter than what it sits on,
 #: never darker; on light mode's white paper the mix changes nothing.
 SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
 

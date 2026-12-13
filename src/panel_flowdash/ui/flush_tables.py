@@ -61,7 +61,13 @@ def flush_table(table: Tabulator, root: Model | None = None) -> None:
     model = table._models.get(root.ref["id"], (None,))[0] if root is not None else None
     if model is not None:
         props = table._process_param_change({"margin": 0, "theme_classes": table.theme_classes})
-        model.update(**{k: v for k, v in props.items() if getattr(model, k) != v})
+        updates = {k: v for k, v in props.items() if getattr(model, k) != v}
+        # Appended to the model's own list: processing ``stylesheets`` would drop
+        # the ones the design injects, such as panel-material-ui's tabulator.css.
+        if not any(getattr(sheet, "css", sheet) == _FROZEN_CSS for sheet in model.stylesheets):
+            updates["stylesheets"] = [*model.stylesheets, _FROZEN_CSS]
+        if updates:
+            model.update(**updates)
 
 
 def flush_framed_tables(

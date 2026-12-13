@@ -145,8 +145,8 @@ _FEED_PARAMS = {"card_params": {"elevation": 0}, "sx": {"bgcolor": "transparent"
 # which in dark mode is the page's own colour.
 _CELL_CSS = f":host {{ background: {SURFACE_CARD}; }}"
 
-# The composer is a card on the page too, not a hole cut into it.
-_COMPOSER_CSS = f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}"
+#: The composer is a card on the page too, not a hole cut into it.
+COMPOSER_CSS = f".MuiOutlinedInput-root {{ background-color: {SURFACE_CARD}; }}"
 
 #: The height of a card showing a component's view, when its size hints give none.
 CARD_HEIGHT = 320
@@ -651,7 +651,7 @@ class ExploreFeed(Viewer):
         if composer:
             self._follow_model(chat)
             widget = chat.feed.active_widget
-            widget.stylesheets = [*widget.stylesheets, _COMPOSER_CSS]
+            widget.stylesheets = [*widget.stylesheets, COMPOSER_CSS]
         return chat
 
     def model_options(self) -> tuple[list, str | None, t.Any]:
