@@ -77,7 +77,9 @@ class TestRevokedEditRights:
 
         with set_curdoc(Document()):
             app._editor._dashboard_bar._confirm_leave()
-            save = next(b for b in page_dialog().select(pmui.Button) if b.label == "Save")
+            save = next(
+                b for b in page_dialog().select(pmui.Button) if b.label == "Save and leave"
+            )
             save.clicks += 1
 
         _assert_refused(app, store, did, notices, revision)

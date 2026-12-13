@@ -192,7 +192,8 @@ function MenuButton({label, icon, items, onPick, sx, variant = "outlined", color
           <Divider key={`divider-${index}`} component="li"/>
         ) : (
           <MenuItem key={`${item.label}-${index}`} onClick={() => { setAnchor(null); onPick(item, index) }}>
-            {item.icon ? <ListItemIcon><MIcon>{item.icon}</MIcon></ListItemIcon> : null}
+            {item.icon ? <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon> : null}
+            {!item.icon && items.some((other) => other && other.icon) ? <ListItemIcon/> : null}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         )))}

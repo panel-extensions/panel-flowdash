@@ -110,6 +110,43 @@ def resolve_explore_agent(
     return explore_agent
 
 
+# panel-agents 0.2.0rc1 lays the drawer's resize handle beside its content, an 8px
+# strip that offsets the content from the drawer's border. This lays it over the
+# edge instead, as panel-agents#80 does; drop it once a release has that. The strip
+# straddles the drawer's 1px border, 3px either side, with its line over the border.
+_HANDLE_OVERLAY = """
+:host { position: absolute; top: 0; bottom: 0; left: -4px; width: 7px; z-index: 2; cursor: col-resize; }
+.pa-drawer-handle { position: relative; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.pa-drawer-handle::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; height: auto;
+  border-radius: 0; background: transparent; transition: background-color 120ms; }
+.pa-drawer-handle:hover::after, .pa-drawer-handle:focus-visible::after, .pa-drawer-handle.dragging::after {
+  background: var(--mui-palette-primary-main, #0072b5); }
+"""
+
+# The inline drawer's wrapper hides the paper as it slides in and out; clipping a
+# few pixels outside the wrapper instead keeps that and lets the handle reach past
+# the border, where `overflow: hidden` would cut its outer half off.
+_DRAWER_CLIP = (
+    "div:has(> .MuiDrawer-root) { overflow: clip !important; overflow-clip-margin: 4px; }"
+)
+
+
+def _overlay_resize_handle(drawer: AgentDrawer):
+    """Lay the drawer's resize handle over its edge, so its content starts at its border."""
+    handle = getattr(drawer, "_handle", None)
+    frame = getattr(drawer, "_frame", None)
+    mui_drawer = getattr(drawer, "_drawer", None)
+    if handle is None or frame is None or mui_drawer is None:
+        return
+    handle.stylesheets = [*handle.stylesheets, _HANDLE_OVERLAY]
+    frame.styles = {**frame.styles, "position": "relative"}
+    # The drawer's paper scrolls nothing itself (its content does), so it need not clip the handle.
+    mui_drawer.param.update(
+        sx={**(mui_drawer.sx or {}), "overflow": "visible"},
+        stylesheets=[*mui_drawer.stylesheets, _DRAWER_CLIP],
+    )
+
+
 class AgentSession:
     """Connects an agent to one user's FlowDashApp session.
 
@@ -260,6 +297,7 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        _overlay_resize_handle(self.drawer)
         if self.explore_runner is not None:
             if explore_models is not None:
                 # Explore is offered other models than the assistant, so it keeps its own pick.
@@ -1111,6 +1149,7 @@ class AgentSession:
             on_cancel=decide(False),
             confirm_label="Apply and drop changes",
             cancel_label="Keep my changes",
+            destructive=True,
         )
         return await answer
 

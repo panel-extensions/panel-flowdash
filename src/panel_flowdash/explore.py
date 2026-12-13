@@ -81,6 +81,8 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, m
 from panel_flowdash.util import is_failure
@@ -464,11 +466,12 @@ class ExploreFeed(Viewer):
             self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
         )
         self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._trace = pmui.Dialog(
+        self._trace = make_dialog(
             self._trace_body,
             title="The trace of this answer",
+            size="large",
+            focus=False,
             close_on_click=True,
-            width=900,
             css_classes=["fd-answer-trace"],
         )
         editor.param.watch(self._on_dashboard, "dashboard")
@@ -2233,7 +2236,10 @@ class ExploreFeed(Viewer):
             items += [None, {"label": "Delete chat", "icon": "delete", "action": "delete"}]
         while items and items[0] is None:
             items.pop(0)
-        bar.menu.param.update(items=items, visible=bool(items))
+        deletes = bool(items) and items[-1].get("action") == "delete"
+        bar.menu.param.update(
+            items=items, visible=bool(items), stylesheets=menu_stylesheets(danger_last=deletes)
+        )
         self.outline.items = [
             {"label": title, "icon": _ANSWER_ICONS.get(kind, "insights"), "key": aid}
             for aid, title, kind in answers

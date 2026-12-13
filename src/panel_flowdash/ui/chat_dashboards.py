@@ -21,6 +21,7 @@ import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
@@ -94,29 +95,19 @@ class _ChatDialog(Viewer):
             margin=m(3, 4, 0, 4),
             css_classes=["fd-chat-status"],
         )
-        self.cancel = pmui.Button(label="Cancel", variant="text")
-        self.confirm = pmui.Button(
-            label=self.confirm_label,
-            color="primary",
-            variant="contained",
-            css_classes=["fd-chat-confirm"],
-        )
-        self.open_button = pmui.Button(
-            label="Open",
-            icon="open_in_new",
-            color="primary",
-            variant="contained",
-            visible=False,
-            css_classes=["fd-chat-open"],
+        self.cancel = cancel_button()
+        self.confirm = primary_button(self.confirm_label, css_classes=["fd-chat-confirm"])
+        self.open_button = primary_button(
+            "Open", icon="open_in_new", visible=False, css_classes=["fd-chat-open"]
         )
         self.cancel.on_click(lambda _event: self.close())
         self.confirm.on_click(lambda _event: pn.state.execute(self.submit))
         self.open_button.on_click(lambda _event: self.open_result())
-        self.dialog = pmui.Dialog(
-            objects=self._body(),
-            actions=[self.cancel, self.confirm, self.open_button],
+        self.dialog = make_dialog(
+            *self._body(),
             title=dialog_title,
-            open=False,
+            primary=self.confirm,
+            actions=[self.cancel, self.confirm, self.open_button],
             css_classes=[css_class],
         )
 
