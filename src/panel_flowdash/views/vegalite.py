@@ -207,12 +207,22 @@ def _raw_field_references(spec: t.Any) -> set[str]:
     return refs
 
 
+def _all_strings(value: t.Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _all_strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _all_strings(v)]
+    return []
+
+
 def _expression_strings(spec: t.Any) -> list[str]:
     found: list[str] = []
     if isinstance(spec, dict):
         for key, value in spec.items():
-            if key in _EXPRESSION_KEYS and isinstance(value, str):
-                found.append(value)
+            if key in _EXPRESSION_KEYS:
+                found.extend(_all_strings(value))
             else:
                 found.extend(_expression_strings(value))
     elif isinstance(spec, list):
@@ -997,7 +1007,7 @@ def _chart_summary(
         return prefix
     n = len(frame)
     text = f"{prefix}, {n:,} row{'' if n == 1 else 's'}"
-    return f"{text} (the first {truncated:,} only)" if truncated else text
+    return f"{prefix}, first {n:,} rows (more not shown)" if truncated else text
 
 
 @register_view(
@@ -1143,6 +1153,13 @@ class VegaLite(SpecView):
             caption=self.truncation_note or "",
         )
 
+    def _truncated_caption(self, spec: dict[str, t.Any]) -> str:
+        title = _get_title(spec)
+        note = f"first {self._truncated:,} rows"
+        return (
+            f"{title} · {note}" if isinstance(title, str) and title.strip() else note.capitalize()
+        )
+
     def __flowdash_preview__(self, output: str | None = None) -> t.Any:
         """Return a chart preview dict when the host supports it, else a one-line summary."""
         if self._error:
@@ -1158,7 +1175,7 @@ class VegaLite(SpecView):
             "format": "vega-lite",
             "spec": copy.deepcopy(spec),
             "data": frame_to_records(frame.head(PREVIEW_ROWS)),
-            **({"caption": self.truncation_note} if self._truncated else {}),
+            **({"caption": self._truncated_caption(spec)} if self._truncated else {}),
         }
 
 

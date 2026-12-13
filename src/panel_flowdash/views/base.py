@@ -643,8 +643,9 @@ class SpecView(Viewer):
         if frame is None:
             return title
         n = len(frame)
-        text = f"{title}, {n:,} row{'' if n == 1 else 's'}"
-        return f"{text} (the first {self._truncated:,} only)" if self._truncated else text
+        if self._truncated:
+            return f"{title}, first {n:,} rows (more not shown)"
+        return f"{title}, {n:,} row{'' if n == 1 else 's'}"
 
     def __flowdash_preview__(self, output: str | None = None) -> t.Any:
         """Return a lightweight preview for the node card without rematerializing."""

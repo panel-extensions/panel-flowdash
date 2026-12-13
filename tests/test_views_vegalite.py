@@ -633,7 +633,9 @@ class TestTruncationAndProjection:
         assert len(view._rendered.object["data"]["values"]) == 100
         note = view.truncation_note
         assert note is not None and "first 100 rows" in note
-        assert view.__flowdash_preview__()["caption"] == note
+        assert view.__flowdash_preview__()["caption"] == "First 100 rows"
+        titled = VegaLite(data=pdf, spec={**_bar_sum_spec(), "title": "Sales"}, row_limit=100)
+        assert titled.__flowdash_preview__()["caption"] == "Sales · first 100 rows"
         assert any(isinstance(o, pn.pane.Alert) for o in view._container.objects)
 
     def test_a_chart_within_the_limit_reports_nothing(self):
@@ -648,6 +650,12 @@ class TestTruncationAndProjection:
             ([{"calculate": "datum.a / datum.b", "as": "ratio"}], "c", "ratio"),
             ([{"calculate": "datum['a'] + datum[\"b\"]", "as": "ratio"}], "c", "ratio"),
             ([{"filter": "datum.a > 1"}], "c", "b"),
+            (
+                [{"filter": {"and": ["datum.a > 1", {"field": "c", "equal": "y"}]}}],
+                "c",
+                "b",
+            ),
+            ([{"filter": {"not": "datum.a > 1"}}], "c", "b"),
         ],
     )
     def test_columns_read_only_by_expressions_are_kept(self, transform, x, y):
@@ -708,12 +716,31 @@ class TestTruncationAndProjection:
 
 
 class TestPerspectiveSpec:
-    def test_the_perspective_view_refuses_keys_outside_its_allow_list(self):
-        pytest.importorskip("panel_perspective")
-        view_cls = optional_extension_views()["Views/Perspective"]
+    def test_the_perspective_view_refuses_keys_outside_its_allow_list(self, monkeypatch):
+        import sys
+        import types
+
+        from panel_flowdash.views import extensions as ext
+
+        class Perspective(pn.pane.HTML):
+            seen: t.ClassVar[list[dict]] = []
+
+            def __init__(self, obj=None, **kw):
+                Perspective.seen.append(kw)
+                super().__init__("perspective", sizing_mode=kw.get("sizing_mode"))
+
+        stub = types.ModuleType("panel_perspective")
+        stub.Perspective = Perspective
+        monkeypatch.setitem(sys.modules, "panel_perspective", stub)
+        view_cls = ext._build_perspective_view()
         with pytest.raises(ValueError, match="stylesheets"):
             view_cls.check_spec({"stylesheets": ["@import url(x)"]}, [])
         assert view_cls.check_spec({"group_by": ["a"]}, []) == {"group_by": ["a"]}
+
+        pdf = pd.DataFrame({"a": [1, 2]})
+        bad = view_cls(data=pdf, spec={"group_by": ["a"], "stylesheets": ["@import url(x)"]})
+        assert "stylesheets" in bad._error
+        assert not any("stylesheets" in kw for kw in Perspective.seen)
 
     def test_an_optional_view_registered_after_import_reaches_the_builtins(self):
         from panel_flowdash.views import VIEW_COMPONENTS, extensions as ext

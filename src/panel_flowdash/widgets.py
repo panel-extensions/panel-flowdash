@@ -1066,7 +1066,11 @@ def _kpi_data_problems(config, inputs):
             f"The data has no column {column!r}. Its columns are: {', '.join(map(str, schema))}."
         ]
     aggregation = config.get("aggregation") or "first"
-    if aggregation in ("sum", "mean", "median") and meta.kind not in ("integer", "number"):
+    if (
+        aggregation in ("sum", "mean", "median")
+        and meta.kind is not None
+        and meta.kind not in ("integer", "number")
+    ):
         return [
             f"{aggregation} needs a numeric column, but {column!r} is {meta.kind or meta.dtype}."
         ]

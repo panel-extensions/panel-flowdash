@@ -231,6 +231,16 @@ class TestCheck:
         assert "numeric" in text
         assert check_kpi({"column": "s", "aggregation": "count"}, {"data": data}) == []
 
+    def test_the_kpi_allows_a_column_whose_kind_is_unknown(self, monkeypatch):
+        import panel_flowdash.queryable as queryable
+
+        class Stub:
+            def schema(self):
+                return {"x": queryable.ColumnMeta(name="x", dtype="float64")}
+
+        monkeypatch.setattr(queryable, "try_as_queryable", lambda data: Stub())
+        assert check_kpi({"column": "x", "aggregation": "sum"}, {"data": object()}) == []
+
     def test_a_cosmetic_change_does_not_aggregate_again(self, monkeypatch):
         import pandas as pd
 
