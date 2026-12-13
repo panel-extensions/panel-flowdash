@@ -659,3 +659,23 @@ def test_a_move_out_of_a_dashboard_changed_elsewhere_is_refused(editor, store):
         editor.move_to(["double"], kind="dashboard", title="Doubles")
 
     assert [m.title for m in store.all_assets("dashboard")] == ["Sales, renamed"]
+
+
+def test_moved_uids_survive_the_yaml_format():
+    from panel_flowdash.agent import dashboard_from_yaml, dashboard_to_yaml
+    from panel_flowdash.asset_store import default_node_uid
+
+    source = _source()
+    for item in source.items:
+        item.uid = default_node_uid("src", item.instance_id)
+    target = _target()
+
+    move_nodes(source, ["chart"], target)
+
+    parsed = dashboard_from_yaml(dashboard_to_yaml(target))
+    restored = AssetModel.from_dict({**parsed, "asset_id": "dst", "user_id": "u"})
+    assert restored.node("chart").uid == default_node_uid("src", "chart")
+    assert restored.node("sql").copied_from == {
+        "asset": "src",
+        "uid": default_node_uid("src", "sql"),
+    }
