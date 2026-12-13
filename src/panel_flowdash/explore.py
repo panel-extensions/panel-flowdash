@@ -66,8 +66,8 @@ from panel_flowdash.ui.answer_card import (
     AddTarget,
     AnswerCard,
     answer_kind,
+    answer_title,
     card_time,
-    derive_title,
     find_sql,
 )
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
@@ -1320,9 +1320,16 @@ class ExploreFeed(Viewer):
                 )
                 if p
             )
-        title = (item.get("config") or {}).get("title")
-        if not isinstance(title, str) or not title.strip():
-            title = derive_title(question) or entry_title
+        runs = exploration.runs()
+        title = (
+            answer_title(
+                item.get("config"),
+                question,
+                names.get(node, node),
+                follow_up=bool(runs) and run_id != runs[0],
+            )
+            or entry_title
+        )
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None

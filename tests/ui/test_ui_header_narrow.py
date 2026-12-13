@@ -11,6 +11,7 @@ expect = pytest.importorskip("playwright.sync_api").expect
 
 from pydantic_ai import Agent
 
+from panel_flowdash import MemoryAssetStore
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
 from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
@@ -22,12 +23,24 @@ from panel_flowdash.ui.dashboard_bar import (
 )
 
 from ..test_agent_tools import scripted
+from .conftest import _CDN, _from_cache
 from .test_ui_header_layout import EDIT_ACTIONS, TOP_BAR, VIEW_ACTIONS
 from .test_ui_header_overflow import _HITS_ITSELF, _button, _store
 from .test_ui_view_header import COMPONENTS
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, stable_box
+from .util import (
+    DASHBOARD_LOAD_TIMEOUT,
+    goto_served,
+    serve_component,
+    serve_module_app,
+    stable_box,
+    stable_boxes,
+)
 
-pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
+pytestmark = [
+    pytest.mark.ui,
+    pytest.mark.xdist_group("header_narrow"),
+    pytest.mark.filterwarnings("ignore:reference already known"),
+]
 
 # The boxes of the visible buttons, chips and texts in the top bar: the
 # actions, crumbs, health chip and save state. A text inside a button counts
@@ -84,20 +97,7 @@ def _described_store():
     return store, dash
 
 
-def _serve(page, width, edit):
-    store, dash = _described_store()
-    page.set_viewport_size({"width": width, "height": 900})
-
-    def factory():
-        return FlowDashApp(
-            registry=normalize_components(COMPONENTS),
-            store=store,
-            notifications=False,
-            agent=_agent(),
-        )
-
-    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
-    serve_component(page, {"/": factory, "/asset/[^/]+": factory}, suffix=suffix)
+def _expected_names(width: int, edit: bool) -> list[str]:
     # With an assistant, edit mode has Ask too, which opens it.
     names = [*([*EDIT_ACTIONS, "Ask"] if edit else VIEW_ACTIONS), *TOP_BAR]
     if not edit:
@@ -107,18 +107,50 @@ def _serve(page, width, edit):
     if width < SETTINGS_MENU_BREAKPOINT:
         # Settings is in the overflow menu, so the title keeps its room.
         names = [name for name in names if name != "Settings"]
+    return names
+
+
+def _wait_for_bar(page, width: int, edit: bool) -> list[str]:
+    names = _expected_names(width, edit)
     for name in names:
         expect(_button(page, name)).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
-        stable_box(_button(page, name), page)
+    stable_boxes([_button(page, name) for name in names], page)
     if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
         expect(page.get_by_text("All changes saved")).to_be_visible()
     return names
 
 
+@pytest.fixture(scope="module")
+def _header_server():
+    template_store, dash = _described_store()
+    template = template_store.load_asset(resolve_identity().user, dash)
+    registry = normalize_components(COMPONENTS)
+
+    def factory():
+        return FlowDashApp(
+            registry=registry,
+            store=MemoryAssetStore({dash: template}),
+            notifications=False,
+            agent=_agent(),
+        )
+
+    routes = {"/": factory, "/asset/[^/]+": factory}
+    with serve_module_app(routes) as base_url:
+        yield base_url, dash
+
+
+def _serve(page, server, width: int, edit: bool):
+    base_url, dash = server
+    page.set_viewport_size({"width": width, "height": 900})
+    suffix = f"/asset/{dash}" + ("?edit=true" if edit else "")
+    goto_served(page, base_url, suffix=suffix)
+    return _wait_for_bar(page, width, edit)
+
+
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
 @pytest.mark.parametrize("width", [640, 899, 900, 1199, 1200, 1535, 1536])
-def test_top_bar_items_never_overlap(page, width, edit):
-    names = _serve(page, width, edit)
+def test_top_bar_items_never_overlap(page, _header_server, width, edit):
+    names = _serve(page, _header_server, width, edit)
 
     items = sorted(page.evaluate(_TOP_BAR_ITEMS), key=lambda item: item["left"])
     if edit and width >= SAVE_STATE_TEXT_BREAKPOINT:
@@ -132,8 +164,10 @@ def test_top_bar_items_never_overlap(page, width, edit):
 
 
 @pytest.mark.parametrize("width", [640, 899])
-def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(page, width):
-    _serve(page, width, False)
+def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(
+    page, _header_server, width
+):
+    _serve(page, _header_server, width, False)
 
     for name in ("Comments", "Full screen"):
         expect(_button(page, name)).to_be_hidden()
@@ -146,17 +180,18 @@ def test_a_narrow_window_finds_comments_and_full_screen_in_the_overflow_menu(pag
 
 @pytest.mark.parametrize("edit", [False, True], ids=["view", "edit"])
 @pytest.mark.parametrize("width", [900, 1440])
-def test_top_bar_buttons_keep_their_height_without_labels(page, width, edit):
-    _serve(page, width, edit)
+def test_top_bar_buttons_keep_their_height_without_labels(page, _header_server, width, edit):
+    _serve(page, _header_server, width, edit)
 
     shown = [_OUTLINED[edit], _TEXT[edit]]
     if width < SETTINGS_MENU_BREAKPOINT:
         shown = [[n for n in group if n != "Settings"] for group in shown]
-    for group in shown:
-        heights = {name: stable_box(_button(page, name), page)["height"] for name in group}
+    group_boxes = [stable_boxes([_button(page, name) for name in group], page) for group in shown]
+    for group, boxes in zip(shown, group_boxes, strict=True):
+        heights = {name: box["height"] for name, box in zip(group, boxes, strict=True)}
         assert max(heights.values()) - min(heights.values()) <= 1, heights
-    outlined = stable_box(_button(page, shown[0][0]), page)["height"]
-    text = stable_box(_button(page, shown[1][0]), page)["height"]
+    outlined = group_boxes[0][0]["height"]
+    text = group_boxes[1][0]["height"]
     assert outlined == pytest.approx(36.75, abs=1)
     assert text == pytest.approx(34.75, abs=1)
 
@@ -176,8 +211,8 @@ def test_top_bar_buttons_keep_their_height_without_labels(page, width, edit):
     ],
     ids=["view", "edit"],
 )
-def test_icon_only_controls_show_their_name_on_hover(page, edit, names):
-    _serve(page, 800, edit)
+def test_icon_only_controls_show_their_name_on_hover(page, _header_server, edit, names):
+    _serve(page, _header_server, 800, edit)
 
     for name, tooltip in names.items():
         button = _button(page, name)
@@ -222,14 +257,15 @@ def test_crumbs_give_way_before_the_title_truncates(page, width):
     assert text.evaluate("el => el.scrollWidth <= el.clientWidth")
 
 
-def test_tapping_an_icon_only_control_leaves_no_tooltip_open(browser):
+def test_tapping_an_icon_only_control_leaves_no_tooltip_open(browser, _header_server):
     context = browser.new_context(
         viewport={"width": 800, "height": 900}, has_touch=True, is_mobile=True
     )
+    context.route(_CDN, _from_cache)
     page = context.new_page()
     try:
         for edit, name in ((False, "Ask"), (True, "Dataflow")):
-            _serve(page, 800, edit)
+            _serve(page, _header_server, 800, edit)
             button = _button(page, name)
             button.tap()
             page.wait_for_timeout(800)

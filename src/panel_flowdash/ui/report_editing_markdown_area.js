@@ -28,6 +28,12 @@ export function render({ model, el }) {
       empty.textContent = model.placeholder
       preview.append(empty)
     }
+    if (model.disabled && model.active) {
+      model.active = false
+    }
+    preview.setAttribute("aria-disabled", model.disabled ? "true" : "false")
+    preview.tabIndex = model.disabled ? -1 : 0
+    area.disabled = !!model.disabled
     preview.hidden = model.active
     area.hidden = !model.active
     if (model.active) {
@@ -38,11 +44,13 @@ export function render({ model, el }) {
     }
   }
   const open = (event) => {
+    if (model.disabled) { return }
     if (event.target.closest && event.target.closest("a")) { return }
     model.active = true
   }
   preview.addEventListener("click", open)
   preview.addEventListener("keydown", (event) => {
+    if (model.disabled) { return }
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); model.active = true }
   })
   area.addEventListener("input", grow)
@@ -98,5 +106,6 @@ export function render({ model, el }) {
   })
   model.on("html", show)
   model.on("active", show)
+  model.on("disabled", show)
   show()
 }

@@ -77,8 +77,8 @@ from panel_flowdash.queryable import (
     ColumnMeta,
     NarwhalsQueryable,
     Predicate,
-    Queryable,
     UnappliedFilter,
+    _implements_queryable,
     _is_number,
     queryable_dataset,
     queryable_span,
@@ -403,7 +403,7 @@ def filter_frame_checked(
         return frame, {}
     filtered_q, unapplied = q.apply_filters(applicable)
     problems = {u.column: u.reason for u in unapplied}
-    if isinstance(frame, Queryable):
+    if _implements_queryable(frame):
         return filtered_q, problems
     if filtered_q is q:
         return frame, problems
