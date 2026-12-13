@@ -310,3 +310,40 @@ def test_a_phone_gives_a_filter_the_whole_row(page):
     )
     assert abs(outline.bounding_box()["x"] - tile.bounding_box()["x"]) <= 2
     assert page.evaluate("document.documentElement.scrollWidth") == 390
+
+
+def test_the_filter_label_keeps_icon_name_and_value_on_one_line(page):
+    editor = _editor(editable=True)
+    editor.set_filters([{"column": "year"}])
+    serve_component(page, editor)
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
+    widget = page.locator(".fd-filter-widget").first
+    expect(widget.locator(".MuiIcon-root")).to_have_text("numbers", timeout=DASHBOARD_LOAD_TIMEOUT)
+    boxes = widget.locator("label").first.evaluate(
+        """label => {
+            const box = (node, from, to) => {
+                const range = document.createRange();
+                range.setStart(node, from);
+                range.setEnd(node, to);
+                const r = range.getBoundingClientRect();
+                return {top: r.top, bottom: r.bottom, size: parseFloat(getComputedStyle(node.parentElement).fontSize)};
+            };
+            const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT);
+            const text = {};
+            for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+                const s = n.textContent;
+                if (s.includes('year')) text.name = box(n, s.indexOf('year'), s.indexOf('year') + 4);
+                if (s.trim() === ':') text.colon = box(n, s.indexOf(':'), s.indexOf(':') + 1);
+                if (s.includes('2001')) text.value = box(n, s.indexOf('2001'), s.indexOf('2001') + 4);
+            }
+            const icon = label.querySelector('.MuiIcon-root').getBoundingClientRect();
+            text.icon = {top: icon.top, bottom: icon.bottom};
+            return text;
+        }"""
+    )
+    centre = lambda b: (b["top"] + b["bottom"]) / 2
+    assert abs(centre(boxes["name"]) - centre(boxes["colon"])) <= 1
+    assert abs(centre(boxes["name"]) - centre(boxes["value"])) <= 1.5
+    assert abs(centre(boxes["name"]) - centre(boxes["icon"])) <= 2
+    assert boxes["name"]["size"] == boxes["value"]["size"]

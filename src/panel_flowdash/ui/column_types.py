@@ -59,6 +59,18 @@ COLUMN_ICON_CSS = """
 .MuiIcon-colorFdmuted, .fd-column-icon {
   color: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.95));
 }
+/* In a widget's label the icon and name are an inline-flex box, whose baseline is the
+   icon's, so the colon after it and the value sat lower: make them plain inline text. */
+.MuiFormLabel-root > span:has(.MuiIcon-colorFdmuted),
+.MuiFormLabel-root > span:has(.MuiIcon-colorFdmuted) > span {
+  display: inline !important;
+}
+.MuiFormLabel-root .MuiIcon-colorFdmuted {
+  vertical-align: -0.125em;
+  margin-right: 0.25em;
+  font-size: 1.1em !important;
+  line-height: 1;
+}
 .fd-column-icon {
   font-family: "Material Icons";
   font-weight: normal;
