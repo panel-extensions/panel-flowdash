@@ -86,3 +86,39 @@ def test_vegalite_kpi_markdown_shared_lazyframe_and_global_filter_opt_out(page):
     assert page.locator(".vega-embed").count() == 2
     # Opted-out chart displays the "Not filtered by State" hint
     expect(page.get_by_text("Not filtered by State")).to_be_visible(timeout=20000)
+
+
+def test_vegalite_tile_warns_when_the_row_limit_truncates_the_data(page):
+    data = pl.DataFrame({"k": [f"k{i}" for i in range(50)], "v": list(range(50))})
+
+    @register(
+        page=False,
+        component=True,
+        title="Big Source",
+        provides=[{"key": "data", "type": "Queryable"}],
+    )
+    class BigSource(Viewer):
+        @param.output("data", param.Parameter)
+        def data_out(self):
+            return data
+
+        def __panel__(self):
+            return pn.pane.Str("big")
+
+    editor = FlowDash({"Test/Big": BigSource}, notifications=False)
+    ops = DashboardOps(editor)
+    spec = {
+        "mark": "point",
+        "encoding": {
+            "x": {"field": "k", "type": "nominal"},
+            "y": {"field": "v", "type": "quantitative"},
+        },
+    }
+    ops.add_node("Test/Big", {}, name="src")
+    ops.add_node(VEGALITE_ID, {"spec": spec, "row_limit": 10}, name="chart")
+    ops.connect("src.data", "chart.data")
+    editor.mode = "dashboard"
+    serve_component(page, editor)
+
+    expect(page.get_by_text("Showing the first 10 rows")).to_be_visible(timeout=20000)
+    expect(page.locator(".vega-embed").first).to_be_visible(timeout=20000)
