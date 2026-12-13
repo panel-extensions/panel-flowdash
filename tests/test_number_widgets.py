@@ -220,6 +220,45 @@ class TestCheck:
         ]
         assert check_kpi({"format": ",d", "thresholds": [[1, "red"], [2, "danger"]]}, {}) == []
 
+    def test_the_kpi_names_a_column_its_data_cannot_aggregate(self):
+        import pandas as pd
+
+        data = pd.DataFrame({"n": [1, 2], "s": ["a", "b"]})
+        assert check_kpi({"column": "n", "aggregation": "sum"}, {"data": data}) == []
+        [missing] = check_kpi({"column": "zz", "aggregation": "sum"}, {"data": data})
+        assert "no column 'zz'" in missing
+        [text] = check_kpi({"column": "s", "aggregation": "sum"}, {"data": data})
+        assert "numeric" in text
+        assert check_kpi({"column": "s", "aggregation": "count"}, {"data": data}) == []
+
+    def test_the_kpi_allows_a_column_whose_kind_is_unknown(self, monkeypatch):
+        import panel_flowdash.queryable as queryable
+
+        class Stub:
+            def schema(self):
+                return {"x": queryable.ColumnMeta(name="x", dtype="float64")}
+
+        monkeypatch.setattr(queryable, "try_as_queryable", lambda data: Stub())
+        assert check_kpi({"column": "x", "aggregation": "sum"}, {"data": object()}) == []
+
+    def test_a_cosmetic_change_does_not_aggregate_again(self, monkeypatch):
+        import pandas as pd
+
+        import panel_flowdash.queryable as queryable
+
+        calls = []
+        real = queryable.queryable_aggregate
+        monkeypatch.setattr(
+            queryable, "queryable_aggregate", lambda *a, **k: calls.append(1) or real(*a, **k)
+        )
+        kpi = KPI(data=pd.DataFrame({"n": [1, 2, 3]}), column="n", aggregation="sum")
+        assert len(calls) == 1
+        kpi.label = "Total"
+        kpi.prefix = "$"
+        assert len(calls) == 1
+        kpi.aggregation = "mean"
+        assert len(calls) == 2
+
     async def test_a_kpi_saved_with_unreadable_values_stays_editable(self):
         from panel_flowdash.agent import DashboardOps
         from panel_flowdash.asset_store import AssetItem, AssetModel

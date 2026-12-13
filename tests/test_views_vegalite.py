@@ -368,7 +368,7 @@ class TestVegaLiteView:
         spy = SpyQueryable(nw.from_native(pdf))
         view = VegaLite(data=spy, spec=spec, row_limit=3)
         assert ("select", ("state", "capacity")) in spy.log
-        assert ("to_frame", 3) in spy.log
+        assert ("to_frame", 4) in spy.log
         assert len(view._rendered.object["data"]["values"]) == 3
 
     def test_shared_upstream_queryable_global_filters_opt_out_and_unapplied_hint(self):
@@ -609,3 +609,167 @@ class TestKPIAndMarkdownQueryable:
         md = Markdown(text="State: {{ table.state }}", table=pl_lf)
         assert "TX" in md._pane.object
         assert md.__export__(ExportContext()).markdown == "State: TX"
+
+
+# ---------------------------------------------------------------------------
+# Review fixes: truncation, expression columns, transform outputs, Perspective
+# ---------------------------------------------------------------------------
+
+
+def _bar_sum_spec() -> dict[str, t.Any]:
+    return {
+        "mark": "bar",
+        "encoding": {
+            "x": {"field": "g", "type": "nominal"},
+            "y": {"field": "v", "type": "quantitative", "aggregate": "sum"},
+        },
+    }
+
+
+class TestTruncationAndProjection:
+    def test_a_chart_over_more_rows_than_the_limit_says_so(self):
+        pdf = pd.DataFrame({"g": ["a", "b"] * 75, "v": 1})
+        view = VegaLite(data=pdf, spec=_bar_sum_spec(), row_limit=100)
+        assert len(view._rendered.object["data"]["values"]) == 100
+        note = view.truncation_note
+        assert note is not None and "first 100 rows" in note
+        assert view.__flowdash_preview__()["caption"] == "First 100 rows"
+        titled = VegaLite(data=pdf, spec={**_bar_sum_spec(), "title": "Sales"}, row_limit=100)
+        assert titled.__flowdash_preview__()["caption"] == "Sales · first 100 rows"
+        assert any(isinstance(o, pn.pane.Alert) for o in view._container.objects)
+
+    def test_a_chart_within_the_limit_reports_nothing(self):
+        pdf = pd.DataFrame({"g": ["a", "b"] * 5, "v": 1})
+        view = VegaLite(data=pdf, spec=_bar_sum_spec(), row_limit=10)
+        assert view.truncation_note is None
+        assert len(view._container.objects) == 1
+
+    @pytest.mark.parametrize(
+        ("transform", "x", "y"),
+        [
+            ([{"calculate": "datum.a / datum.b", "as": "ratio"}], "c", "ratio"),
+            ([{"calculate": "datum['a'] + datum[\"b\"]", "as": "ratio"}], "c", "ratio"),
+            ([{"filter": "datum.a > 1"}], "c", "b"),
+            (
+                [{"filter": {"and": ["datum.a > 1", {"field": "c", "equal": "y"}]}}],
+                "c",
+                "b",
+            ),
+            ([{"filter": {"not": "datum.a > 1"}}], "c", "b"),
+        ],
+    )
+    def test_columns_read_only_by_expressions_are_kept(self, transform, x, y):
+        pdf = pd.DataFrame({"a": [1, 2, 3], "b": [4, 5, 6], "c": ["x", "y", "z"], "d": [0, 0, 0]})
+        spec = {
+            "mark": "point",
+            "transform": transform,
+            "encoding": {
+                "x": {"field": x, "type": "nominal"},
+                "y": {"field": y, "type": "quantitative"},
+            },
+        }
+        view = VegaLite(data=pdf, spec=spec)
+        assert view._error == ""
+        columns = set(view._rendered.object["data"]["values"][0])
+        assert {"a", "b", "c"} <= columns
+        assert "d" not in columns
+
+    def test_an_expression_using_bare_datum_keeps_every_column(self):
+        pdf = pd.DataFrame({"a": [1, 2], "b": [3, 4], "c": ["x", "y"]})
+        spec = {
+            "mark": "point",
+            "transform": [{"calculate": "datum[var]", "as": "v"}],
+            "encoding": {"x": {"field": "c", "type": "nominal"}},
+        }
+        view = VegaLite(data=pdf, spec=spec)
+        assert set(view._rendered.object["data"]["values"][0]) == {"a", "b", "c"}
+
+    @pytest.mark.parametrize(
+        ("transform", "fields"),
+        [
+            ([{"density": "a"}], ("value", "density")),
+            ([{"fold": ["a", "b"]}], ("key", "value")),
+            ([{"quantile": "a"}], ("prob", "value")),
+        ],
+    )
+    def test_transform_outputs_with_default_names_are_known(self, transform, fields):
+        spec = {
+            "mark": "area",
+            "transform": transform,
+            "encoding": {
+                "x": {"field": fields[0], "type": "quantitative"},
+                "y": {"field": fields[1], "type": "quantitative"},
+            },
+        }
+        assert check_vegalite(spec, ["a", "b"])
+
+    def test_a_pivot_skips_the_unknown_field_check_and_the_projection(self):
+        pdf = pd.DataFrame({"k": ["p", "q"], "val": [1, 2], "z": [0, 0]})
+        spec = {
+            "mark": "bar",
+            "transform": [{"pivot": "k", "value": "val"}],
+            "encoding": {"x": {"field": "p", "type": "quantitative"}},
+        }
+        assert check_vegalite(spec, list(pdf.columns))
+        view = VegaLite(data=pdf, spec=spec)
+        assert set(view._rendered.object["data"]["values"][0]) == {"k", "val", "z"}
+
+
+class TestPerspectiveSpec:
+    def test_the_perspective_view_refuses_keys_outside_its_allow_list(self, monkeypatch):
+        import sys
+        import types
+
+        from panel_flowdash.views import extensions as ext
+
+        class Perspective(pn.pane.HTML):
+            seen: t.ClassVar[list[dict]] = []
+
+            def __init__(self, obj=None, **kw):
+                Perspective.seen.append(kw)
+                super().__init__("perspective", sizing_mode=kw.get("sizing_mode"))
+
+        stub = types.ModuleType("panel_perspective")
+        stub.Perspective = Perspective
+        monkeypatch.setitem(sys.modules, "panel_perspective", stub)
+        view_cls = ext._build_perspective_view()
+        with pytest.raises(ValueError, match="stylesheets"):
+            view_cls.check_spec({"stylesheets": ["@import url(x)"]}, [])
+        assert view_cls.check_spec({"group_by": ["a"]}, []) == {"group_by": ["a"]}
+
+        pdf = pd.DataFrame({"a": [1, 2]})
+        bad = view_cls(data=pdf, spec={"group_by": ["a"], "stylesheets": ["@import url(x)"]})
+        assert "stylesheets" in bad._error
+        assert not any("stylesheets" in kw for kw in Perspective.seen)
+
+    def test_an_optional_view_registered_after_import_reaches_the_builtins(self):
+        from panel_flowdash.views import VIEW_COMPONENTS, extensions as ext
+        from panel_flowdash.widgets import BUILTIN_COMPONENTS
+
+        sentinel = type("LateView", (), {})
+        try:
+            register_optional_view("Views/LateTest", "pandas", lambda: sentinel)
+            assert BUILTIN_COMPONENTS["Views/LateTest"] is sentinel
+            assert VIEW_COMPONENTS["Views/LateTest"] is sentinel
+        finally:
+            BUILTIN_COMPONENTS.pop("Views/LateTest", None)
+            VIEW_COMPONENTS.pop("Views/LateTest", None)
+            ext._OPTIONAL_VIEWS[:] = [
+                s for s in ext._OPTIONAL_VIEWS if s.component_id != "Views/LateTest"
+            ]
+
+    def test_a_failing_optional_view_factory_is_logged(self, caplog):
+        from panel_flowdash.views import extensions as ext
+
+        def broken():
+            raise RuntimeError("boom")
+
+        try:
+            register_optional_view("Views/BrokenTest", "pandas", broken)
+            with caplog.at_level("WARNING", logger="panel_flowdash"):
+                assert "Views/BrokenTest" not in optional_extension_views()
+            assert "Views/BrokenTest" in caplog.text
+        finally:
+            ext._OPTIONAL_VIEWS[:] = [
+                s for s in ext._OPTIONAL_VIEWS if s.component_id != "Views/BrokenTest"
+            ]

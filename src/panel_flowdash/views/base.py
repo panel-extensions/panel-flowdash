@@ -281,6 +281,7 @@ class SpecView(Viewer):
         self._last_frame: nw.DataFrame[t.Any] | None = None
         self._last_spec: dict[str, t.Any] | None = None
         self._last_queryable: Queryable | None = None
+        self._truncated: int | None = None
         self._container = pn.Column(sizing_mode="stretch_both", margin=0)
         super().__init__(**params)
         editor = self.editor
@@ -400,7 +401,26 @@ class SpecView(Viewer):
     ) -> nw.DataFrame[t.Any]:
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
-        return queryable_frame(q, columns=cols, limit=self.row_limit)
+        limit = self.row_limit
+        if not limit:
+            self._truncated = None
+            return queryable_frame(q, columns=cols, limit=limit)
+        frame = queryable_frame(q, columns=cols, limit=limit + 1)
+        if len(frame) > limit:
+            self._truncated = limit
+            return frame.head(limit)
+        self._truncated = None
+        return frame
+
+    @property
+    def truncation_note(self) -> str | None:
+        """Return a sentence saying the view shows only the first rows, or None if it shows all."""
+        if self._truncated is None:
+            return None
+        return (
+            f"Showing the first {self._truncated:,} rows; totals and other aggregates "
+            "cover those rows only."
+        )
 
     def _build_pane(
         self,
@@ -470,6 +490,7 @@ class SpecView(Viewer):
     @param.depends("data", "spec", "filter_selection", "row_limit", "_global_filters", watch=True)
     def _refresh(self, *_events: t.Any) -> None:
         raw = self.data
+        self._truncated = None
         self._connected = raw is not None
         if raw is None:
             self._unapplied_filters = {}
@@ -604,7 +625,16 @@ class SpecView(Viewer):
             )
         else:
             body = self._empty_state()
-        self._container.objects = [body]
+        note = self.truncation_note if body is self._rendered else None
+        if note:
+            from panel_flowdash.ui.text import alert_pane
+
+            self._container.objects = [
+                body,
+                alert_pane(note, alert_type="warning", sizing_mode="stretch_width", margin=0),
+            ]
+        else:
+            self._container.objects = [body]
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
         title = (
@@ -613,6 +643,8 @@ class SpecView(Viewer):
         if frame is None:
             return title
         n = len(frame)
+        if self._truncated:
+            return f"{title}, first {n:,} rows (more not shown)"
         return f"{title}, {n:,} row{'' if n == 1 else 's'}"
 
     def __flowdash_preview__(self, output: str | None = None) -> t.Any:

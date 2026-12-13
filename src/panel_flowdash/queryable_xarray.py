@@ -1167,6 +1167,11 @@ class XarrayQueryable:
         keep_vars = [name for name in self._dataset.data_vars if str(name) in wanted]
         if not keep_vars or len(keep_vars) == len(self._dataset.data_vars):
             return self
+        # Dropping a variable that is the only one spanning a dimension would collapse that
+        # dimension in the frame, changing its row count and so any aggregate over it.
+        spanned = {dim for name in keep_vars for dim in self._dataset[name].dims}
+        if spanned != set(self._dataset.dims):
+            return self
         subset = self._dataset[keep_vars]
         return XarrayQueryable(
             subset,
