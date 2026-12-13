@@ -66,6 +66,7 @@ from panel_flowdash.queryable import (
 )
 from panel_flowdash.ui.chips import chip as role_chip
 from panel_flowdash.ui.controls_bar import _INLINE, _full_row_on_phone, compact_inputs
+from panel_flowdash.ui.menus import menu_stylesheets
 
 logger = logging.getLogger(__name__)
 
@@ -869,6 +870,7 @@ class FilterBar(Viewer):
             align="center",
             sx={"textTransform": "none"},
             css_classes=["fd-filter-add"],
+            stylesheets=menu_stylesheets(),
         )
         self._add.on_click(self._on_add)
         # Its widgets are laid out in the row of controls the bar is shown in.

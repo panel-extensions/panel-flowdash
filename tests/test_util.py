@@ -96,6 +96,14 @@ class TestPageDialog:
         assert ref() is None
 
 
+def _content(dialog):
+    """The objects shown in the page dialog, without its focus helper."""
+    from panel_flowdash.ui.dialogs import DialogFocus
+
+    objects = [obj for obj in dialog.objects if not isinstance(obj, DialogFocus)]
+    return [child for column in objects for child in column.objects]
+
+
 class TestOpenDialog:
     def test_shows_title_and_content(self, doc):
         content = pn.pane.Markdown("body")
@@ -104,7 +112,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Details"
-        assert dialog.objects == [content]
+        assert _content(dialog) == [content]
 
     def test_replaces_title_and_content_of_an_open_dialog(self, doc):
         open_dialog("First", pn.pane.Markdown("one"))
@@ -114,7 +122,7 @@ class TestOpenDialog:
         dialog = page_dialog()
         assert dialog.open is True
         assert dialog.title == "Second"
-        assert dialog.objects == [second]
+        assert _content(dialog) == [second]
 
     def test_is_dismissible_by_the_user(self, doc):
         open_dialog("Details", "body")
@@ -151,12 +159,24 @@ class TestConfirm:
         assert dialog.title == "Save?"
         assert calls == []
 
-    def test_is_only_dismissed_by_its_buttons(self, doc):
+    def test_is_not_dismissed_by_a_click_outside(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
         dialog = page_dialog()
         assert dialog.close_on_click is False
-        assert dialog.show_close_button is False
-        assert dialog.close_on_escape is False
+        assert dialog.show_close_button is True
+        assert dialog.close_on_escape is True
+
+    def test_escape_counts_as_cancel(self, doc):
+        seen = []
+        confirm("Save?", on_confirm=lambda _event: seen.append("confirm"), on_cancel=seen.append)
+        page_dialog().open = False
+        assert len(seen) == 1 and seen[0] != "confirm"
+
+    def test_destructive_confirmation_is_red(self, doc):
+        confirm(
+            "Delete?", on_confirm=lambda _event: None, confirm_label="Delete", destructive=True
+        )
+        assert _button(page_dialog(), "Delete").color == "error"
 
     def test_a_later_dialog_is_dismissible_with_escape_again(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
@@ -188,7 +208,7 @@ class TestConfirm:
 
     def test_content_is_optional(self, doc):
         confirm("Save?", on_confirm=lambda _event: None)
-        assert page_dialog().objects == []
+        assert _content(page_dialog()) == []
         assert [b.label for b in page_dialog().actions] == ["Cancel", "Confirm"]
 
     def test_custom_labels(self, doc):

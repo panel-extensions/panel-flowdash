@@ -28,6 +28,7 @@ from panel_flowdash.editor import export_filename, export_model, export_text
 from panel_flowdash.home import chat_scope
 from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
+from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
 from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, m, page_column, px
 
@@ -744,18 +745,17 @@ class Launcher(Viewer):
         self._browser.on_action(self._on_action)
         self._browser.on_new(self._on_new)
         self._import_input = self._make_import_input("Choose a file")
-        self._import_dialog = pmui.Dialog(
+        self._import_dialog = make_dialog(
             pmui.Typography(
-                "A dashboard or report file, as Download or Download as YAML writes it.",
+                "A dashboard or report file, as Download as file or Download as YAML writes it.",
                 variant="body2",
                 sx={"color": "text.secondary"},
                 margin=(0, 0, 12, 0),
             ),
             self._import_input,
             title="Import a file",
+            size="small",
             close_on_click=True,
-            show_close_button=True,
-            open=False,
             css_classes=["flowdash-import-dialog"],
         )
         self._layout = pn.Column(

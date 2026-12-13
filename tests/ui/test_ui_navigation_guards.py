@@ -144,7 +144,7 @@ def test_leaving_for_another_page_asks(page, entry):
 def _create_from_dialog(page, title):
     dialog = page.get_by_role("dialog").filter(has_text="Create dashboard")
     dialog.get_by_label("Name", exact=True).fill(title)
-    dialog.get_by_role("button", name="Create", exact=True).click()
+    dialog.get_by_role("button", name="Create dashboard", exact=True).click()
 
 
 def test_drawer_new_dashboard_asks_then_leaves(page):

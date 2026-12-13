@@ -176,6 +176,12 @@ from panel_flowdash.ui.dashboard_bar import (
     fullscreen_toolbar,
     hide_on_phone,
 )
+from panel_flowdash.ui.dialogs import (
+    cancel_button,
+    dialog_actions,
+    make_dialog,
+    primary_button,
+)
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.drag_guard import GRID_DRAG_CSS, DragGuard
 from panel_flowdash.ui.global_filters import GlobalFilters
@@ -5721,8 +5727,8 @@ class FlowDash(Viewer):
                 self._mark_rearranged()
 
     def _build_clear_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Clear canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Clear canvas", destructive=True)
 
         def _on_confirm(_event):
             self._clear_dialog.open = False
@@ -5730,21 +5736,19 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._clear_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        return pmui.Dialog(
-            objects=[
-                markdown_pane(
-                    "Remove every component and connection from the canvas? "
-                    "Unsaved work will be lost."
-                ),
-            ],
-            actions=[cancel, confirm],
-            title="Clear canvas",
-            open=False,
+        return make_dialog(
+            markdown_pane(
+                "Remove every component and connection from the canvas? Unsaved work will be lost."
+            ),
+            title="Clear the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
 
     def _build_import_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Replace canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Replace canvas", destructive=True)
 
         def _on_confirm(_event):
             model, self._pending_import = self._pending_import, None
@@ -5759,13 +5763,12 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._import_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        dialog = pmui.Dialog(
-            objects=[
-                self._import_message,
-            ],
-            actions=[cancel, confirm],
-            title="Load dashboard file",
-            open=False,
+        dialog = make_dialog(
+            self._import_message,
+            title="Replace the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
         dialog.param.watch(_on_closed, "open")
         return dialog
@@ -9062,8 +9065,7 @@ class FlowDash(Viewer):
         open_dialog(
             self.node_name(instance_id),
             pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
-            width="lg",
-            full_width=True,
+            width="xlarge",
         )
 
         def deliver(result):
@@ -9126,8 +9128,7 @@ class FlowDash(Viewer):
                 min_width=_POPOUT_MIN_WIDTH,
                 margin=0,
             ),
-            width="lg",
-            full_width=True,
+            width="xlarge",
         )
 
     def node_description(self, instance_id: str) -> str:
@@ -12207,9 +12208,9 @@ class FlowDash(Viewer):
 
     def _show_save_conflict(self):
         """Offer to reload the stored dashboard or save the canvas as a copy."""
-        keep = pmui.Button(label="Keep editing", variant="text")
-        reload = pmui.Button(label="Reload", color="danger", variant="outlined")
-        copy = pmui.Button(label="Save as copy", color="primary")
+        keep = cancel_button("Keep editing")
+        reload = pmui.Button(label="Reload", color="error", variant="text")
+        copy = primary_button("Save as copy")
         # Under threaded Panel two clicks can be dispatched concurrently, and a
         # second "Save as copy" must not create a second copy.
         answered = threading.Lock()
@@ -12234,9 +12235,9 @@ class FlowDash(Viewer):
                     "and shows the latest version. **Save as copy** keeps your "
                     "changes in a new dashboard."
                 ),
-                pn.Row(pn.layout.HSpacer(), keep, reload, copy, sizing_mode="stretch_width"),
                 sizing_mode="stretch_width",
             ),
+            actions=dialog_actions(copy, keep, extra=[reload]),
         )
 
     def _dashboard_authorized(self, model: AssetModel, access: str) -> bool:

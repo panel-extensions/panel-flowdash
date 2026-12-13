@@ -42,6 +42,7 @@ from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.node_card import (
     STATUS_TEXT,
     component_icon,
@@ -317,17 +318,6 @@ _PANEL_SX = {"borderLeft": 1, "borderColor": "divider", "bgcolor": "background.p
 # In a bottom sheet on a touch screen the header's buttons are 44 px touch targets.
 _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
-# MenuButton items take no colour, so the destructive last entry is styled by position.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type {
-  color: var(--mui-palette-error-main);
-}
-li.MuiMenuItem-root:last-of-type:not(:first-of-type) {
-  border-top: 1px solid var(--mui-palette-divider);
-  margin-top: 4px;
-  padding-top: 8px;
-}
-"""
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
@@ -1366,14 +1356,14 @@ class Inspector(Viewer):
                 icon="more_vert",
                 icon_size="18px",
                 description="More actions",
-                items=menu_items,
+                items=with_danger_last(menu_items),
                 size="small",
                 variant="text",
                 color="default",
                 margin=0,
                 align="center",
                 sx={**_OVERFLOW_SX, **_SHEET_TARGET_SX} if self.sheet else _OVERFLOW_SX,
-                stylesheets=[_DANGER_LAST_ITEM],
+                stylesheets=menu_stylesheets(danger_last=True),
                 css_classes=["fd-inspector-menu"],
             )
             if on_menu is not None:

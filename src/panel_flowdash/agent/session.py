@@ -1149,6 +1149,7 @@ class AgentSession:
             on_cancel=decide(False),
             confirm_label="Apply and drop changes",
             cancel_label="Keep my changes",
+            destructive=True,
         )
         return await answer
 
