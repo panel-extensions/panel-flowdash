@@ -144,6 +144,45 @@ def test_a_table_in_a_report_block_is_flush(page):
     _expect_flush(page.locator(".flowdash-report .fd-report-node .tabulator"))
 
 
+@register(component=True, page=False, title="Frozen", tags=["view", "table"])
+class FTFrozen(Viewer):
+    def __panel__(self):
+        rows = pd.DataFrame({"region": [f"R{i}" for i in range(3)], "mw": range(3)})
+        return pn.widgets.Tabulator(rows, show_index=False, frozen_columns=["region"])
+
+
+FROZEN_DOC = """\
+flowdash: 1
+title: Fleet
+nodes:
+  rows: {component: T/Frozen, position: [0, 0]}
+layout:
+  tiles:
+  - {node: rows, width: 50, height: 300, framed: true}
+"""
+
+
+def test_frozen_columns_in_a_framed_tile_take_the_tiles_surface_in_dark_mode(page):
+    import panel_material_ui as pmui
+
+    from panel_flowdash.ui.tokens import TOKEN_CSS
+
+    editor = FlowDash({"T/Frozen": FTFrozen}, notifications=False, editable=False)
+    editor.import_dashboard(FROZEN_DOC)
+    serve_component(page, pmui.Page(main=[editor], dark_theme=True, raw_css=[TOKEN_CSS]))
+
+    tile = page.locator(".flowdash-tile-framed")
+    cell = tile.locator('.tabulator-row .tabulator-frozen[tabulator-field="region"]').first
+    expect(cell).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    tile_bg = tile.evaluate("el => getComputedStyle(el).backgroundColor")
+    page_bg = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+    assert tile_bg != page_bg
+    # Not a darker strip of MUI's paper down the card.
+    wait_until(
+        lambda: cell.evaluate("el => getComputedStyle(el).backgroundColor") == tile_bg, page=page
+    )
+
+
 @pytest.fixture(
     params=[
         "material",

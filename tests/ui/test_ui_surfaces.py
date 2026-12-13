@@ -11,7 +11,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.registry import build_registry
 
-from .util import serve_component
+from .util import brightness, serve_component
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -173,7 +173,7 @@ def test_the_inspector_rows_and_the_transform_editor_in_dark_mode(page, serve_da
     page.mouse.click(*path.evaluate(_EDGE_MIDDLE))
     page.get_by_role("button", name="Add step").click()
     operations = _surface(page.locator(".fd-transform-operations .MuiPaper-root").first)
-    assert operations["card"] == operations["page"]
+    assert brightness(operations["card"]) > brightness(operations["page"])
     assert operations["own"] == operations["card"]
     assert operations["shadow"] == "none"
 
@@ -188,6 +188,45 @@ def test_the_start_card_in_dark_mode(page, serve_dark):
     _edit(page)
 
     card = _surface(page.locator(".flowdash-start-card .MuiPaper-root").first)
-    assert card["card"] == card["page"]
+    assert brightness(card["card"]) > brightness(card["page"])
     assert card["own"] == card["card"]
     assert card["radius"] == card["radiusMd"]
+
+
+def test_framed_tiles_and_the_report_sheet_are_raised_off_the_page_in_dark_mode(page, serve_dark):
+    serve_dark("clean-electricity")
+
+    # A raised surface is lighter than the page in dark mode, never darker.
+    tile = _surface(page.locator(".flowdash-tile-framed").first)
+    assert tile["own"] == tile["card"]
+    assert brightness(tile["card"]) > brightness(tile["page"]) + 5
+
+    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    sheet = _surface(page.locator(".fd-report-article .MuiPaper-root").first)
+    assert sheet["own"] == sheet["card"]
+    # A framed block is a line around content on the sheet, not a darker well in it.
+    block = _surface(page.locator(".fd-report-node .MuiPaper-root").first)
+    assert block["own"] == TRANSPARENT
+    assert block["shown"] == sheet["card"]
+
+
+def test_the_report_editor_draws_no_darker_wells_on_the_sheet_in_dark_mode(page, serve_dark):
+    serve_dark("clean-electricity")
+    _edit(page)
+
+    page.get_by_role("button", name="Report", exact=True).filter(visible=True).first.click()
+    report = page.locator(".flowdash-report").filter(visible=True).first
+    customize = report.get_by_role("button", name="Customize")
+    start = report.get_by_role("button", name="Insert a block at the start")
+    expect(customize.or_(start)).to_be_visible(timeout=LOAD_TIMEOUT)
+    if customize.is_visible():
+        customize.click()
+    start.click()
+    bar = _surface(report.locator(".fd-report-insert-bar").first)
+    assert bar["own"] == TRANSPARENT
+    assert bar["shown"] == bar["card"]
+
+    report.locator(".fd-report-insert-bar").get_by_role("button", name="Text").click()
+    area = _surface(report.locator(".fd-md-area").first)
+    assert area["own"] == TRANSPARENT
+    assert area["shown"] == area["card"]

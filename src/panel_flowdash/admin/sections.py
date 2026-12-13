@@ -54,6 +54,7 @@ from panel_flowdash.project import (
     ProjectSection,
     register_section,
 )
+from panel_flowdash.ui.tokens import SURFACE_CARD
 
 _MB = 2**20
 
@@ -767,7 +768,7 @@ class ThemePreview(Viewer):
             margin=(16, 0, 0, 0),
             sizing_mode="stretch_width",
             styles={"flex": "1 1 420px", "min-width": "0", "max-width": "520px"},
-            sx={"p": 2},
+            sx={"p": 2, "bgcolor": SURFACE_CARD},
             css_classes=["flowdash-theme-preview"],
         )
         self.refresh()

@@ -46,7 +46,8 @@ function rootSx(theme) {
     },
     "& .flowdash-gallery-card": {
       boxSizing: "border-box", border: `1px solid ${p.divider}`, borderRadius: `${theme.shape.borderRadius}px`,
-      background: p.background.paper, overflow: "hidden", transition: "box-shadow 0.15s, border-color 0.15s",
+      background: `var(--fd-surface-card, ${p.background.paper})`, overflow: "hidden",
+      transition: "box-shadow 0.15s, border-color 0.15s",
     },
     "& .flowdash-gallery-card:hover": {boxShadow: "0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14)"},
     "& .flowdash-gallery-card.selected": {borderColor: p.primary.main, boxShadow: `0 0 0 1px ${p.primary.main}`},

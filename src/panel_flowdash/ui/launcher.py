@@ -30,7 +30,7 @@ from panel_flowdash.ui import roles
 from panel_flowdash.ui.asset_browser import OPEN, AssetBrowser
 from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.settings_dialog import entries_from_permission
-from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, below, m, page_column, px
+from panel_flowdash.ui.tokens import PAGE_COLUMN_CLASS, SURFACE_CARD, below, m, page_column, px
 
 if t.TYPE_CHECKING:
     from panel_flowdash.app import FlowDashApp
@@ -129,12 +129,12 @@ _LAYOUT_CSS = f"""
 }}
 """
 
-_PAPER_CSS = """
-:host { position: relative; }
-:host .MuiPaper-root { transition: box-shadow 0.15s; overflow: hidden; }
-:host(:hover) .MuiPaper-root {
+_PAPER_CSS = f"""
+:host {{ position: relative; }}
+:host .MuiPaper-root {{ transition: box-shadow 0.15s; overflow: hidden; background-color: {SURFACE_CARD}; }}
+:host(:hover) .MuiPaper-root {{
   box-shadow: 0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14);
-}
+}}
 """
 
 _GRID_CSS = """

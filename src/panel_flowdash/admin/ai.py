@@ -77,6 +77,7 @@ from panel_flowdash.secret_store import (
 )
 from panel_flowdash.ui.data_table import DataTable
 from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
+from panel_flowdash.ui.tokens import SURFACE_CARD
 from panel_flowdash.util import models_changed
 from panel_flowdash.value_text import error_text
 
@@ -493,6 +494,7 @@ class AISettings(Viewer):
             styles={"flex": "1 1 220px", "min-width": "220px", "max-width": "100%", "margin": "0"},
             sx={
                 "p": 2,
+                "bgcolor": SURFACE_CARD,
                 **({"borderColor": "error.main"} if status.rejected else {}),
             },
             css_classes=["flowdash-admin-provider", f"flowdash-admin-provider-{name}"],

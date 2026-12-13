@@ -299,7 +299,12 @@ class CommentsPanel(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "8px", "opacity": 0.75 if thread.resolved else 1},
+            sx={
+                "p": 1.5,
+                "gap": "8px",
+                "bgcolor": "transparent",
+                "opacity": 0.75 if thread.resolved else 1,
+            },
             css_classes=classes,
         )
 

@@ -19,6 +19,7 @@ from panel.viewable import Viewer
 from panel_flowdash.component_spec import ComponentSpec, _ports_from_metadata
 from panel_flowdash.registry import RegistryEntry
 from panel_flowdash.ui.roles import ROLE_ICONS, component_role
+from panel_flowdash.ui.tokens import SURFACE_CARD
 
 logger = logging.getLogger(__name__)
 
@@ -499,7 +500,7 @@ class ComponentPalette(Viewer):
             variant="outlined",
             sizing_mode="stretch_width",
             margin=(12, 12),
-            sx={"p": 1, "borderRadius": 2, "bgcolor": "background.default"},
+            sx={"p": 1, "borderRadius": 2, "bgcolor": SURFACE_CARD},
         )
         # The list scrolls in its own region between the search field and the
         # hint, so neither scrolls away and the hint never covers an entry.

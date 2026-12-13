@@ -61,7 +61,7 @@ from panel_flowdash.ui.controls_bar import (
     _loading_control,
     _row_width,
 )
-from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS, FRAME_SURFACE
 from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
@@ -78,7 +78,17 @@ from panel_flowdash.ui.states import (
     view_loading,
 )
 from panel_flowdash.ui.text import escape_markdown, text_typography
-from panel_flowdash.ui.tokens import BREAKPOINTS, GUTTER, WIDTH, below, m, notice_sx, px
+from panel_flowdash.ui.tokens import (
+    BREAKPOINTS,
+    GUTTER,
+    SURFACE_CARD,
+    SURFACE_OVERLAY,
+    WIDTH,
+    below,
+    m,
+    notice_sx,
+    px,
+)
 
 if t.TYPE_CHECKING:
     from panel_flowdash.asset_store import AssetModel
@@ -131,6 +141,10 @@ _HIDE_BELOW_LG = f"@media {below('lg')} {{ :host {{ display: none !important; }}
 # A view that stretches makes its frame stretch too, to the height of the section
 # it is in; blocks, sections and frames take the height of their content instead.
 _HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important; }"
+
+# A block's optional frame: a line around content that sits on the sheet, not
+# a second surface on it.
+_FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
 
 _LAYOUT_CSS = """
 :host {
@@ -193,6 +207,7 @@ _ARTICLE_CSS = f"""
   flex: 1 1 auto;
   min-width: 0;
   max-width: {COLUMN_WIDTH}px;
+  {FRAME_SURFACE}: {SURFACE_CARD};
 }}
 :host .MuiPaper-root {{
   padding-left: {px(8)};
@@ -205,7 +220,7 @@ _ARTICLE_CSS = f"""
   }}
 }}
 @media {_PHONE} {{
-  :host {{ max-width: 100%; }}
+  :host {{ max-width: 100%; {FRAME_SURFACE}: var(--fd-surface-page, var(--mui-palette-background-default)); }}
   :host .MuiPaper-root {{
     padding-left: {px(5)};
     padding-right: {px(5)};
@@ -344,7 +359,7 @@ class ReportContents(JSComponent):
     .fd-contents-chip .fd-contents-list {
       position: fixed; z-index: 1300; min-width: 240px; max-width: calc(100vw - 16px);
       max-height: calc(100vh - 120px); overflow-y: auto; box-sizing: border-box;
-      background: var(--mui-palette-background-paper, #fff); border-radius: var(--fd-radius-sm, 4px);
+      background: SURFACE_OVERLAY; border-radius: var(--fd-radius-sm, 4px);
       padding: 4px 0;
       box-shadow: var(--mui-shadows-8, 0 5px 5px -3px rgba(0,0,0,.2), 0 8px 10px 1px rgba(0,0,0,.14));
     }
@@ -356,7 +371,7 @@ class ReportContents(JSComponent):
       color: var(--mui-palette-text-primary, #212121); background: transparent;
       border: 1px solid var(--mui-palette-divider, #c4c4c4);
     }
-    """
+    """.replace("SURFACE_OVERLAY", SURFACE_OVERLAY)
     ]
 
 
@@ -870,6 +885,8 @@ class ReportView(Viewer):
                 "borderRadius": {"xs": 0, "sm": 1},
                 "border": {"xs": 0, "sm": 1},
                 "borderColor": {"sm": "divider"},
+                # The sheet is a card on the page; on a phone it is the page.
+                "bgcolor": {"xs": "transparent", "sm": SURFACE_CARD},
             },
             css_classes=["fd-report-article"],
             stylesheets=[_ARTICLE_CSS],
@@ -1138,7 +1155,7 @@ class ReportView(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+            sx=_FRAME_SX,
             css_classes=["fd-report-node"],
             stylesheets=[_HOST_FITS_CONTENT],
         )
@@ -1538,7 +1555,7 @@ class ReportView(Viewer):
                 variant="outlined",
                 margin=0,
                 sizing_mode="stretch_width",
-                sx={"p": 1, "gap": "8px", "overflow": "hidden"},
+                sx=_FRAME_SX,
                 css_classes=classes,
                 stylesheets=[_HOST_FITS_CONTENT, _SELECTED_CSS],
             )
@@ -2371,7 +2388,7 @@ class ReportView(Viewer):
                     "cursor": "ns-resize",
                     "touchAction": "none",
                     "color": "text.secondary",
-                    "bgcolor": "background.paper",
+                    "bgcolor": SURFACE_OVERLAY,
                     "width": "28px",
                     "height": "20px",
                     "borderRadius": "var(--fd-radius-full, 999px)",

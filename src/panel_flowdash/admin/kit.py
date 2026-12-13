@@ -10,7 +10,7 @@ import panel as pn
 import panel_material_ui as pmui
 from panel.util import edit_readonly
 
-from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, m
+from panel_flowdash.ui.tokens import MUI_SPACING_UNIT, SURFACE_CARD, m
 
 KIT_CSS = """
 :host { min-width: 0; }
@@ -224,7 +224,7 @@ class Table(pn.viewable.Viewer):
             margin=0,
             sizing_mode="stretch_width",
             css_classes=["flowdash-admin-table", *css_classes],
-            sx={"overflow": "hidden"},
+            sx={"overflow": "hidden", "bgcolor": SURFACE_CARD},
         )
 
     def _min_width(self) -> int:

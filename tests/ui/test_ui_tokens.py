@@ -10,7 +10,7 @@ from panel_flowdash.app import FlowDashApp
 from panel_flowdash.auth import resolve_identity
 from panel_flowdash.component_library import normalize_components
 
-from .util import serve_component
+from .util import brightness, serve_component
 
 pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference already known")]
 
@@ -50,6 +50,29 @@ def _root(page, *names):
     )
 
 
+_COLOURS = {
+    "page": "var(--fd-surface-page)",
+    "card": "var(--fd-surface-card)",
+    "overlay": "var(--fd-surface-overlay)",
+    "paper": "var(--mui-palette-background-paper)",
+}
+
+
+def _colours(page, *names):
+    """The colours the surface tokens resolve to on the page, as computed backgrounds."""
+    return page.evaluate(
+        """(values) => values.map((value) => {
+            const el = document.createElement("div");
+            el.style.backgroundColor = value;
+            document.body.appendChild(el);
+            const color = getComputedStyle(el).backgroundColor;
+            el.remove();
+            return color;
+        })""",
+        [_COLOURS[name] for name in names],
+    )
+
+
 def _radius(page, name):
     return page.evaluate(
         """name => {
@@ -84,24 +107,16 @@ def test_radii_follow_the_corner_radius_setting(page):
 def test_colour_tokens_follow_the_scheme(page):
     page.emulate_media(color_scheme="light")
     toggle = _serve(page)
-    muted, mui_muted, card, paper = _root(
-        page,
-        "--fd-muted",
-        "--mui-palette-text-secondary",
-        "--fd-surface-card",
-        "--mui-palette-background-paper",
-    )
+    muted, mui_muted = _root(page, "--fd-muted", "--mui-palette-text-secondary")
     assert muted == mui_muted
-    assert card == paper
+    # On light mode's white paper a raised surface is the paper itself.
+    card, overlay, paper = (brightness(c) for c in _colours(page, "card", "overlay", "paper"))
+    assert card == overlay == paper == 255
 
     toggle.click()
     wait_until(lambda: _root(page, "--fd-muted", "--mui-palette-text-secondary")[0] != muted, page)
-    dark_muted, dark_mui_muted, dark_card, page_bg = _root(
-        page,
-        "--fd-muted",
-        "--mui-palette-text-secondary",
-        "--fd-surface-card",
-        "--mui-palette-background-default",
-    )
+    dark_muted, dark_mui_muted = _root(page, "--fd-muted", "--mui-palette-text-secondary")
     assert dark_muted == dark_mui_muted
-    assert dark_card == page_bg
+    # In dark mode each raised surface is lighter than the one it sits on.
+    page_bg, card, overlay = (brightness(c) for c in _colours(page, "page", "card", "overlay"))
+    assert page_bg < card < overlay

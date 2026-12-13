@@ -777,7 +777,13 @@ class InsertBar(Viewer):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 1.5, "gap": "8px", "borderColor": "primary.main", "borderStyle": "dashed"},
+            sx={
+                "p": 1.5,
+                "gap": "8px",
+                "borderColor": "primary.main",
+                "borderStyle": "dashed",
+                "bgcolor": "transparent",
+            },
             css_classes=["fd-report-insert-bar"],
         )
         self._sync_ask_enabled()

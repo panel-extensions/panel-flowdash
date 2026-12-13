@@ -36,7 +36,14 @@ function rootSx(thumbHeight, columns) {
   return (theme) => {
     const p = theme.palette
     const ellipsis = {whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis"}
-    const fill = p.mode === "dark" ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)"
+    const dark = p.mode === "dark"
+    const fill = dark ? "rgba(255, 255, 255, 0.08)" : "rgba(0, 0, 0, 0.07)"
+    const card = `var(--fd-surface-card, ${p.background.paper})`
+    // A thumbnail's tiles and sheet are surfaces on the card. In light mode the
+    // preview is a tinted well holding paper-white tiles; in dark mode a lighter
+    // surface means raised, so the well goes and the tiles are lighter than the card.
+    const thumbBg = dark ? "transparent" : p.action.hover
+    const raised = dark ? `var(--fd-surface-overlay, ${p.background.paper})` : p.background.paper
     const tint = `color-mix(in srgb, ${p.primary.main} 12%, transparent)`
     return {
       width: "100%",
@@ -54,7 +61,7 @@ function rootSx(thumbHeight, columns) {
       "& .flowdash-dashboard-card": {position: "relative"},
       "& .fd-browse-grid > .flowdash-dashboard-card": {
         boxSizing: "border-box", border: `1px solid ${p.divider}`,
-        borderRadius: `${theme.shape.borderRadius}px`, background: p.background.paper,
+        borderRadius: `${theme.shape.borderRadius}px`, background: card,
         overflow: "hidden", transition: "box-shadow 0.15s",
       },
       "& .fd-browse-grid > .flowdash-dashboard-card:hover": {boxShadow: "0 4px 8px 3px rgba(0, 0, 0, 0.1), 0 1px 3px rgba(0, 0, 0, 0.14)"},
@@ -63,14 +70,14 @@ function rootSx(thumbHeight, columns) {
       // The preview draws fills only, so the card's outline is its only border.
       "& .thumb": {
         position: "relative", height: thumbHeight, overflow: "hidden", boxSizing: "border-box",
-        borderBottom: `1px solid ${p.divider}`, background: p.action.hover,
+        borderBottom: `1px solid ${p.divider}`, background: thumbBg,
       },
       "& .thumb .inner": {position: "absolute", inset: "12px"},
       "& .thumb.badged .inner": {top: BADGED_TOP},
       "& .thumb .tile": {position: "absolute", boxSizing: "border-box", padding: "4px"},
       "& .thumb .tile > div": {
         width: "100%", height: "100%", boxSizing: "border-box", display: "flex", alignItems: "center",
-        justifyContent: "center", background: p.background.paper,
+        justifyContent: "center", background: raised,
         borderRadius: "var(--fd-radius-sm, 4px)", color: p.text.secondary, overflow: "hidden",
       },
       "& .thumb .tile .mi": {fontSize: "1rem"},
@@ -83,12 +90,12 @@ function rootSx(thumbHeight, columns) {
       "& .thumb .badge": {
         position: "absolute", top: 8, left: 8, zIndex: 1, display: "inline-flex", alignItems: "center",
         gap: "4px", height: 22, padding: "0 8px", borderRadius: "var(--fd-radius-full, 999px)", fontSize: "var(--fd-text-sm, 0.75rem)",
-        background: p.background.paper, border: `1px solid ${p.divider}`, color: p.text.secondary, boxSizing: "border-box",
+        background: raised, border: `1px solid ${p.divider}`, color: p.text.secondary, boxSizing: "border-box",
       },
       "& .thumb .badge .mi": {fontSize: "0.875rem"},
       "& .thumb .sheet": {
         position: "absolute", left: "14%", right: "14%", top: 16, bottom: 0, boxSizing: "border-box", padding: "12px",
-        background: p.background.paper, borderRadius: "4px 4px 0 0",
+        background: raised, borderRadius: "4px 4px 0 0",
         display: "flex", flexDirection: "column", gap: "8px", overflow: "hidden",
       },
       "& .thumb.badged .sheet": {top: 36},
@@ -111,7 +118,7 @@ function rootSx(thumbHeight, columns) {
       },
       "& .chat .answer": {
         flex: 1, borderRadius: "var(--fd-radius-sm, 4px) var(--fd-radius-sm, 4px) 0 0",
-        background: p.background.paper, display: "flex", flexDirection: "column", alignItems: "center",
+        background: raised, display: "flex", flexDirection: "column", alignItems: "center",
         justifyContent: "center", gap: "4px", padding: "0 12px", textAlign: "center",
         color: p.primary.main, fontSize: "var(--fd-text-xs, 0.6875rem)", minHeight: 0,
       },
