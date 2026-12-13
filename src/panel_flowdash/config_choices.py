@@ -58,8 +58,9 @@ class Choices:
         Whether only these values are allowed. With ``False`` the field
         suggests them while accepting other text.
     types
-        A short type name per value, e.g. ``{"year": "integer"}`` for columns,
-        shown beside each value.
+        A short type name per value, e.g. ``{"year": "integer"}`` for columns.
+        A column type, see :func:`~panel_flowdash.ui.column_label.column_type`,
+        is shown as an icon before the value, any other name beside it.
     schema
         The JSON schema of a field that holds a mapping, e.g. a Tool node's
         arguments, for a form with one input per property.
@@ -71,18 +72,29 @@ class Choices:
     schema: dict[str, t.Any] | None = None
 
     def labelled(self) -> dict[str, t.Any]:
-        """Return the options as ``{label: value}``, each label showing the value's type if known."""
+        """Return the options as ``{label: value}``, each label showing the value's type if known.
+
+        A widget showing the labels needs
+        :data:`~panel_flowdash.ui.column_label.COLUMN_ICON_CSS` to mute their icons.
+        """
         if isinstance(self.options, dict):
             return dict(self.options)
         types = self.types or {}
-        return {
-            f"{value} ({types[value]})" if types.get(value) else str(value): value
-            for value in self.options
-        }
+        return {_typed_label(value, types.get(value)): value for value in self.options}
 
     def values(self) -> list[t.Any]:
         """Return the values, without labels."""
         return list(self.options.values() if isinstance(self.options, dict) else self.options)
+
+
+def _typed_label(value: t.Any, type_name: str | None) -> str:
+    from panel_flowdash.ui.column_label import column_label, known_type
+
+    if not type_name:
+        return str(value)
+    if known_type(type_name) is None:
+        return f"{value} ({type_name})"
+    return column_label(value, type_name)
 
 
 def as_choices(value: t.Any) -> Choices | None:
@@ -100,14 +112,18 @@ def as_choices(value: t.Any) -> Choices | None:
 
 def _dtype_name(dtype: t.Any) -> str:
     kind = getattr(dtype, "kind", None)
+    if type(dtype).__name__ == "CategoricalDtype":
+        return "categorical"
     if kind == "b":
         return "boolean"
     if kind in ("i", "u"):
         return "integer"
     if kind in ("f", "c"):
         return "number"
-    if kind in ("M", "m"):
+    if kind == "M":
         return "datetime"
+    if kind == "m":
+        return "duration"
     return "string" if kind in ("O", "U", "S") or str(dtype) == "string" else str(dtype)
 
 

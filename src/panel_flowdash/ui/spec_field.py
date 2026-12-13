@@ -51,6 +51,7 @@ from panel_flowdash.spec_settings import (
     unrepresented_paths,
 )
 from panel_flowdash.ui.code_field import ACE_THEME_CSS
+from panel_flowdash.ui.column_label import COLUMN_ICON_CSS
 from panel_flowdash.ui.tokens import m
 from panel_flowdash.value_text import error_text
 
@@ -393,7 +394,7 @@ class SpecEditor(CompositeWidget):
                 options=[],
                 size="small",
                 sizing_mode="stretch_width",
-                **common,
+                **{**common, "stylesheets": [*common["stylesheets"], COLUMN_ICON_CSS]},
             )
         if setting.widget == "integer":
             widget = OptionalIntInput

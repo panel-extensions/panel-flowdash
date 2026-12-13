@@ -10,6 +10,7 @@ import typing as t
 import panel as pn
 import panel_material_ui as pmui
 
+from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_icon_html
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
 from panel_flowdash.ui.tokens import m
@@ -274,11 +275,12 @@ def dataframe_preview(frame, filename: str) -> pn.Column:
     """Columns with their dtypes, the first rows and export actions; never the whole frame."""
     chips = [
         pmui.Typography(
-            f"{escape_markdown(column)} <span style='opacity: 0.7'>"
-            f"{escape_markdown(short_dtype(frame[column]))}</span>",
+            f"{column_icon_html(frame[column])}{escape_markdown(column)} "
+            f"<span style='opacity: 0.7'>{escape_markdown(short_dtype(frame[column]))}</span>",
             variant="caption",
             margin=m(r=2, b=2),
             sx=_CHIP_SX,
+            stylesheets=[COLUMN_ICON_CSS],
         )
         for column in list(frame.columns)[:MAX_COLUMN_CHIPS]
     ]

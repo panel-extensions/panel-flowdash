@@ -184,6 +184,32 @@ def test_filters_are_added_in_edit_mode_and_shown_in_the_report(page):
     expect(report.get_by_text("By state: 1 rows")).to_be_visible()
 
 
+def test_the_add_filter_menu_shows_the_type_of_each_column(page):
+    editor = _editor(editable=True)
+    editor.set_filters([])
+    serve_component(page, editor)
+    editor.mode = "dashboard"
+    add = page.locator(".fd-filter-add").get_by_role("button")
+    expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    add.click()
+    expected = {
+        "mw": "numbers",
+        "region": "text_fields",
+        "state": "text_fields",
+        "year": "numbers",
+    }
+    for column, icon in expected.items():
+        item = page.get_by_role("menuitem", name=column, exact=True)
+        expect(item.locator(".MuiIcon-root")).to_have_text(icon)
+    year = page.get_by_role("menuitem", name="year", exact=True)
+    muted = year.locator(".MuiIcon-root").evaluate("e => getComputedStyle(e).color")
+    text = year.evaluate("e => getComputedStyle(e).color")
+    assert muted != text
+    year.click()
+    wait_until(lambda: [f["column"] for f in editor.filters] == ["year"], page)
+    expect(page.locator(".fd-filter-widget").locator(".MuiIcon-root")).to_have_text("numbers")
+
+
 def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):
     pytest.importorskip("pydantic_ai")
     import re

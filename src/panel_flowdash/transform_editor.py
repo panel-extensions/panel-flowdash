@@ -28,6 +28,7 @@ from panel_flowdash.transforms import (
     Transform,
     parse_transform,
 )
+from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_label
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px
@@ -669,14 +670,20 @@ class TransformEditor(Viewer):
         if name == "column":
             if not isinstance(value, pd.DataFrame):
                 return None
-            names = [str(column) for column in value.columns]
+            dtypes = {str(column): dtype for column, dtype in value.dtypes.items()}
+            names = list(dtypes)
             if current and current not in names:
                 names.append(current)
             # An explicit empty choice, as a select would otherwise show the
             # first column although none is chosen yet.
             empty = None if parameter.allow_None else ""
-            options = {_CHOOSE: empty, **{name: name for name in names}}
-            widget = pmui.Select(options=options, value=current or empty, **common)
+            options = {_CHOOSE: empty, **{column_label(n, dtypes.get(n)): n for n in names}}
+            widget = pmui.Select(
+                options=options,
+                value=current or empty,
+                stylesheets=[COLUMN_ICON_CSS],
+                **common,
+            )
         elif isinstance(step, Filter) and name == "value":
             widget = pmui.TextInput(
                 value=_value_text(current),
