@@ -4,7 +4,6 @@ import re
 
 import pytest
 from panel_mde import MarkdownEditor
-from panel_mde.editor import KeyEvent
 
 from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
 
@@ -13,8 +12,9 @@ def _press(editor: TextEditor, name: str, value: str):
     """Press a bound key in the browser: the engine commits *value* and calls the key's callbacks."""
     key = {"submit": "Mod-Enter", "cancel": "Escape"}[name]
     editor.engine.value = value
-    for callback in editor.engine._key_callbacks[name]:
-        callback(KeyEvent(name=name, key=key, value=value, line=0, ch=len(value)))
+    editor.engine._handle_msg(
+        {"kind": "key", "name": name, "key": key, "value": value, "line": 0, "ch": len(value)}
+    )
 
 
 class TestTextEditor:
