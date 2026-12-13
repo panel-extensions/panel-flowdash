@@ -104,7 +104,8 @@ def band_edges_css(width: int | None) -> str:
     band is at least as wide as the pane, outlines the whole dashboard. Instead
     a faint line marks each side of the screen down the full height of the
     pane, and only while the pane is wider than the screen, so there is an
-    edge to see.
+    edge to see. panel-tiles#32 makes this TileGrid's own default; this can go
+    once FlowDash requires a panel-tiles release with it.
     """
     if width is None:
         return ""
