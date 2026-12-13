@@ -494,6 +494,7 @@ def gate_view(
     state: param.Parameterized,
     inputs: t.Iterable[InputPort],
     message: str | None = None,
+    sources: Callable[[str], list[str]] | None = None,
 ) -> tuple[Viewable, Callable[[], None] | None]:
     """Show a placeholder instead of *view* while a blocking input of *state* is None.
 
@@ -502,10 +503,16 @@ def gate_view(
     *state*, or *view* itself and ``None`` when no input can block. Otherwise
     *view* is built once and only its container is hidden, so toggling neither
     re-renders the view nor recreates its models.
+
+    *sources* returns the names of the nodes connected to an input, so the
+    placeholder of a connected input says it waits for them; the returned
+    view's ``refresh_gate`` says it again after the connections changed.
     """
     ports = _blocking_ports(state, inputs)
     if not ports:
         return view, None
+    labels = {p.name: _input_label(p) for p in ports}
+    requires = [{"key": p.name, "required": True, "blocking": True} for p in ports]
 
     placeholder = WaitingPlaceholder()
     # The view is wrapped rather than toggled itself, since a component may
@@ -513,10 +520,21 @@ def gate_view(
     body = pn.Column(view, margin=0, sizing_mode="stretch_both")
 
     def update(*_):
-        missing = missing_inputs(state, ports)
+        missing_keys = {u["key"] for u in check_requirements(state, requires)}
+        missing_ports = [p for p in ports if p.name in missing_keys]
+        missing = [labels[p.name] for p in missing_ports]
+        waiting_on: list[str] = []
+        if missing and sources is not None:
+            unconnected = False
+            for port in missing_ports:
+                connected = sources(port.name) or []
+                unconnected = unconnected or not connected
+                waiting_on.extend(n for n in connected if n not in waiting_on)
+            if unconnected:
+                waiting_on = []
         with pn.io.hold():
             if missing:
-                placeholder.show(missing, message)
+                placeholder.show(missing, message, waiting_on)
             placeholder.visible = bool(missing)
             body.visible = not missing
 
@@ -525,6 +543,7 @@ def gate_view(
     # with the rest of the node's wiring when the node is removed.
     watcher = state.param.watch(update, [p.name for p in ports])
     gated = pn.Column(placeholder, body, margin=0, sizing_mode="stretch_both")
+    gated.refresh_gate = update
     return gated, partial(state.param.unwatch, watcher)
 
 
@@ -586,8 +605,8 @@ def page_dialog() -> pmui.Dialog | None:
 
     The dialog is created on first use and released with the session. It must
     be laid out once to be visible: ``FlowDashApp`` places it in every page
-    layout and ``FlowDash`` in its workspace, so only code that builds its own page
-    around a ``FlowDash(include_page_dialog=False)`` needs to call this.
+    layout and ``FlowDash`` in its top-level dialog host, so only code that builds
+    its own page around a ``FlowDash(include_page_dialog=False)`` needs to call this.
 
     Returns ``None`` outside a served session, where there is no document to
     own it.
@@ -598,7 +617,12 @@ def page_dialog() -> pmui.Dialog | None:
     with _dialogs_lock:
         dialog = _dialogs.get(doc)
         if dialog is None:
-            dialog = _dialogs[doc] = pmui.Dialog(open=False)
+            from panel_flowdash.ui.dialogs import DialogFocus, watch_open
+
+            dialog = _dialogs[doc] = pmui.Dialog(
+                open=False, show_close_button=True, sizing_mode="stretch_width"
+            )
+            watch_open(dialog, DialogFocus())
             pn.state.on_session_destroyed(lambda _context: _release_dialog(doc))
     return dialog
 
@@ -615,8 +639,36 @@ def _session_dialog(title: str) -> pmui.Dialog | None:
     return dialog
 
 
+def _width_option(width: str | bool) -> str | bool:
+    from panel_flowdash.ui.dialogs import DIALOG_SIZES
+
+    return DIALOG_SIZES.get(width, width) if isinstance(width, str) else width
+
+
+def _dialog_objects(dialog: pmui.Dialog, content: t.Any) -> list:
+    from panel_flowdash.ui.dialogs import dialog_body, focus_of
+
+    objects = [] if content is None else [dialog_body(content)]
+    focus = focus_of(dialog)
+    return objects if focus is None else [*objects, focus]
+
+
+def _refocus(dialog: pmui.Dialog, was_open: bool) -> None:
+    """Focus the first field of content that replaced an already open dialog's."""
+    from panel_flowdash.ui.dialogs import focus_of
+
+    focus = focus_of(dialog)
+    if was_open and focus is not None:
+        focus.opened += 1
+
+
 def open_dialog(
-    title: str, content: t.Any, *, width: str | bool = "sm", full_width: bool = False
+    title: str,
+    content: t.Any,
+    *,
+    width: str | bool = "medium",
+    full_width: bool = True,
+    actions: list | None = None,
 ) -> None:
     """Show *content* in the session's page dialog, replacing whatever it shows.
 
@@ -633,26 +685,32 @@ def open_dialog(
     content
         Anything Panel can render.
     width
-        Maximum width of the dialog, one of ``"xs"``, ``"sm"``, ``"md"``,
-        ``"lg"``, ``"xl"``, or ``False`` for no limit.
+        Width of the dialog: ``"small"``, ``"medium"`` or ``"large"`` (see
+        :data:`panel_flowdash.ui.dialogs.DIALOG_SIZES`), a panel-material-ui
+        ``width_option`` such as ``"lg"``, or ``False`` for no limit.
     full_width
-        Whether the dialog takes its whole maximum width rather than its content's.
+        Whether the dialog takes its whole width rather than its content's.
+    actions
+        Buttons for the dialog's footer, best ordered by
+        :func:`panel_flowdash.ui.dialogs.dialog_actions`.
     """
     dialog = _session_dialog(title)
     if dialog is None:
         return
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     dialog.param.update(
         title=title,
-        objects=[content],
+        objects=_dialog_objects(dialog, content),
         open=True,
-        actions=[],
+        actions=list(actions or []),
         close_on_click=True,
         close_on_escape=True,
         show_close_button=True,
-        width_option=width,
+        width_option=_width_option(width),
         sizing_mode="stretch_width" if full_width else None,
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()
 
 
@@ -672,7 +730,8 @@ def confirm(
     on_cancel: Callable[[t.Any], t.Any] | None = None,
     confirm_label: str = "Confirm",
     cancel_label: str = "Cancel",
-    width: str | bool = "sm",
+    destructive: bool = False,
+    width: str | bool = "small",
 ) -> None:
     """Ask the user to confirm an action in the session's page dialog.
 
@@ -680,10 +739,10 @@ def confirm(
     dialog and then calls ``on_confirm(event)``; clicking *Cancel* closes it and
     calls ``on_cancel(event)`` if one is given. Either handler may be a
     coroutine function, which Panel schedules. Only the first click counts, so
-    a double click cannot run the action twice. A confirmation cannot be
-    dismissed with Escape or a click outside; if it closes without an answer
-    anyway, for example through :func:`close_dialog`, that counts as *Cancel*
-    and ``on_cancel`` is called with the change event of the dialog's ``open``.
+    a double click cannot run the action twice. A click outside does not
+    dismiss a confirmation; closing it without an answer, with Escape, its
+    close button or :func:`close_dialog`, counts as *Cancel* and ``on_cancel``
+    is called with the change event of the dialog's ``open``.
 
     Replacing the dialog (another :func:`open_dialog` or :func:`confirm`) before
     the user answers also counts as *Cancel*: ``on_cancel`` is called with
@@ -706,15 +765,21 @@ def confirm(
         ``open`` event when it closed without an answer, or with ``None`` when
         another dialog replaced it.
     confirm_label, cancel_label
-        Button labels.
+        Button labels. Name the confirming one for what it does, such as
+        "Delete dashboard".
+    destructive
+        Whether confirming destroys something, which shows its button in the
+        error colour.
     width
         See :func:`open_dialog`.
     """
     dialog = _session_dialog(title)
     if dialog is None:
         return
-    cancel = pmui.Button(label=cancel_label, variant="text")
-    accept = pmui.Button(label=confirm_label, color="primary")
+    from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
+
+    cancel = cancel_button(cancel_label)
+    accept = primary_button(confirm_label, destructive=destructive)
     # A lock rather than unwatching the buttons: under threaded Panel two clicks can
     # be dispatched concurrently, and only one of them may run a handler.
     answered = threading.Lock()
@@ -760,6 +825,7 @@ def confirm(
     accept.on_click(answer_with(on_confirm))
 
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     watcher = dialog.param.watch(
         answer_with(on_cancel, lambda event: not event.new, close=False), "open"
     )
@@ -767,12 +833,14 @@ def confirm(
         _confirmations[dialog] = (watcher, withdraw)
     dialog.param.update(
         title=title,
-        objects=[] if content is None else [content],
-        actions=[cancel, accept],
+        objects=_dialog_objects(dialog, content),
+        actions=dialog_actions(accept, cancel),
         open=True,
         close_on_click=False,
-        close_on_escape=False,
-        show_close_button=False,
-        width_option=width,
+        close_on_escape=True,
+        show_close_button=True,
+        width_option=_width_option(width),
+        sizing_mode="stretch_width",
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()

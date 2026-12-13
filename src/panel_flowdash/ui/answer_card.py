@@ -97,17 +97,78 @@ def frame_text(frame: t.Any, sep: str = "\t", max_rows: int | None = None) -> st
 MENTION_PATTERN = r'@(?P<label>"(?:[^"\\]|\\.)*"|[^\s"]\S*)(?:\s*\((?P<node>[^()\s]+)\))?'
 
 
-def derive_title(question: str | None, limit: int = 60) -> str | None:
-    """Return a card title made from the question asked: its first sentence, capitalised, without the question mark."""
+def _request_text(question: str | None) -> str:
     text = " ".join((question or "").split())
     # A refined follow-up starts with the mentions of what it builds on.
-    text = re.sub(rf"^(?:{MENTION_PATTERN}\s*)+", "", text)
-    if not text:
-        return None
-    text = re.split(r"(?<=[.?!])\s", text)[0].rstrip("?.! ")
+    return re.sub(rf"^(?:{MENTION_PATTERN}\s*)+", "", text)
+
+
+def _truncate(text: str, limit: int) -> str:
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "…"
+    return text
+
+
+def derive_title(question: str | None, limit: int = 60) -> str | None:
+    """Return a card title made from the question asked: its first sentence, capitalised, without the question mark."""
+    text = re.split(r"(?<=[.?!])\s", _request_text(question))[0].rstrip("?.! ")
+    text = _truncate(text, limit)
     return text[:1].upper() + text[1:] if text else None
+
+
+_QUESTION_WORDS = frozenset(
+    "what which who whom whose where when why how is are was were do does did can could "
+    "should would will has have may".split()
+)
+
+
+def asks(question: str | None) -> bool:
+    """Whether *question* asks something, rather than reporting a problem or giving an instruction."""
+    text = _request_text(question)
+    if not text:
+        return False
+    first = re.split(r"[^\w']", text, maxsplit=1)[0].lower()
+    return "?" in text or first in _QUESTION_WORDS
+
+
+def shown_title(config: t.Mapping[str, t.Any] | None) -> str | None:
+    """Return the title a node's config gives what it shows: its ``title``, or its chart spec's."""
+    config = config or {}
+    title = config.get("title")
+    spec = config.get("spec")
+    if not (isinstance(title, str) and title.strip()) and isinstance(spec, t.Mapping):
+        title = spec.get("title")
+        if isinstance(title, t.Mapping):
+            title = title.get("text")
+        if isinstance(title, list):
+            title = " ".join(line for line in title if isinstance(line, str) and line.strip())
+    return " ".join(title.split()) if isinstance(title, str) and title.strip() else None
+
+
+def answer_title(
+    config: t.Mapping[str, t.Any] | None,
+    question: str | None,
+    node: str,
+    *,
+    follow_up: bool = False,
+    limit: int = 60,
+) -> str | None:
+    """Return an answer card's title: the node's own, else the question, else what it shows.
+
+    A follow-up that asks nothing, e.g. "That chart is empty" or "Use bars",
+    would make a poor title, so its answer is titled by what it shows: the
+    title of its chart, else its node's name.
+    """
+    title = (config or {}).get("title")
+    if isinstance(title, str) and title.strip():
+        return title
+    if not follow_up or asks(question):
+        if (derived := derive_title(question, limit)) is not None:
+            return derived
+    if (shown := shown_title(config)) is not None:
+        return _truncate(shown, limit)
+    name = " ".join(node.replace("_", " ").split())
+    return name[:1].upper() + name[1:] if name else None
 
 
 def answer_kind(title: str, component_id: str, role: str | None, tabular: bool) -> str:
@@ -514,12 +575,15 @@ __all__ = [
     "AddToMenu",
     "AnswerCard",
     "answer_kind",
+    "answer_title",
+    "asks",
     "card_time",
     "derive_title",
     "find_sql",
     "format_value",
     "frame_text",
     "humanize",
+    "shown_title",
     "sql_html",
     "table_html",
 ]

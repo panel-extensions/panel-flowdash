@@ -12,6 +12,13 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from panel_flowdash.ui.chips import chip, style_chip
     from panel_flowdash.ui.code_field import register_formatter
+    from panel_flowdash.ui.column_types import (
+        COLUMN_ICON_CSS,
+        column_html,
+        column_icon_html,
+        column_label,
+        column_type,
+    )
     from panel_flowdash.ui.dashboard_bar import (
         EDIT_COMPACT_BREAKPOINT,
         ICON_ONLY_WHEN_COMPACT,
@@ -47,6 +54,7 @@ if TYPE_CHECKING:
 _NAMES = {
     "BAR_CONTAINER_STYLE": "tokens",
     "BREAKPOINTS": "tokens",
+    "COLUMN_ICON_CSS": "column_types",
     "DataTable": "data_table",
     "EDIT_COMPACT_BREAKPOINT": "dashboard_bar",
     "ICON_ONLY_WHEN_COMPACT": "dashboard_bar",
@@ -62,6 +70,10 @@ _NAMES = {
     "WIDTH": "tokens",
     "PreviewCaller": "node_preview",
     "chip": "chips",
+    "column_html": "column_types",
+    "column_icon_html": "column_types",
+    "column_label": "column_types",
+    "column_type": "column_types",
     "escape_markdown": "text",
     "icon_only_below": "dashboard_bar",
     "m": "tokens",
@@ -93,6 +105,7 @@ def __dir__() -> list[str]:
 __all__ = [
     "BAR_CONTAINER_STYLE",
     "BREAKPOINTS",
+    "COLUMN_ICON_CSS",
     "EDIT_COMPACT_BREAKPOINT",
     "ICON_ONLY_WHEN_COMPACT",
     "MUI_SPACING_UNIT",
@@ -108,6 +121,10 @@ __all__ = [
     "SpacingError",
     "TypeStep",
     "chip",
+    "column_html",
+    "column_icon_html",
+    "column_label",
+    "column_type",
     "escape_markdown",
     "icon_only_below",
     "m",

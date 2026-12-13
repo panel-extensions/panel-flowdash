@@ -14,6 +14,7 @@ import panel_material_ui as pmui
 import param
 
 from panel_flowdash.auth import Permission
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import m
 
@@ -272,8 +273,8 @@ class SettingsDialog(param.Parameterized):
             sx={"color": "text.secondary"},
             align="center",
         )
-        self._cancel_button = pmui.Button(label="Cancel", variant="text", align="center")
-        self._save_button = pmui.Button(label="Save settings", color="primary", align="center")
+        self._cancel_button = cancel_button(align="center")
+        self._save_button = primary_button("Save settings", align="center")
         self._cancel_button.on_click(lambda _event: self.dialog.param.update(open=False))
         self._save_button.on_click(self._on_save)
         body = pmui.FlexBox(
@@ -284,19 +285,14 @@ class SettingsDialog(param.Parameterized):
             margin=0,
             sx={"rowGap": 2},
         )
-        self.dialog = pmui.Dialog(
-            objects=[self._subtitle, body],
-            actions=[
-                self._footer_note,
-                pn.layout.HSpacer(),
-                self._cancel_button,
-                self._save_button,
-            ],
+        self.dialog = make_dialog(
+            self._subtitle,
+            body,
             title="Dashboard settings",
-            open=False,
-            show_close_button=True,
-            width_option="md",
-            sx={"& .MuiDialog-paper": {"minWidth": "min(760px, 100%)"}},
+            size="large",
+            primary=self._save_button,
+            cancel=self._cancel_button,
+            extra=[self._footer_note],
         )
         self.dialog.param.watch(self._on_open, "open")
         editor.param.watch(self._sync_inspect, "inspect_outputs")

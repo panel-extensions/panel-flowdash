@@ -98,7 +98,7 @@ class TestRenameDialog:
         dash = _dashboard(app)
         app._open_rename_dialog(dash.asset_id, "Sales")
         assert app._dialog.title == "Rename dashboard"
-        assert app._dialog_confirm_button.label == "Rename"
+        assert app._dialog_confirm_button.label == "Rename dashboard"
         assert app._dialog_confirm_button.color == "primary"
 
 
@@ -146,7 +146,7 @@ class TestCreateDialog:
     async def test_title_and_action(self, app):
         app._open_create_dialog()
         assert app._dialog.title == "Create dashboard"
-        assert app._dialog_confirm_button.label == "Create"
+        assert app._dialog_confirm_button.label == "Create dashboard"
         assert app._dialog_name_input.visible is True
         assert app._dialog_delete_input.visible is False
 

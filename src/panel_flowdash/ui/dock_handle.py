@@ -20,6 +20,7 @@ class DockHandle(JSComponent):
     within ``max_ratio`` of the window as the window narrows, and comes back
     as the window widens again.
 
+    It takes no room in the layout: the bar lies over the layout's edge.
     The bar is a separator reporting the layout's size, and with
     :attr:`region` it names the layout as a region it controls.
     """
@@ -59,16 +60,20 @@ class DockHandle(JSComponent):
         docked to the left, which grows as the bar is dragged right.""",
     )
 
+    # The host takes no room in its layout, so the panel's content starts at its
+    # border; the bar straddles that border, a few pixels either side, and shows
+    # a line in the theme's primary color on hover, focus or drag.
     _stylesheets: t.ClassVar[list[str]] = [
         """
-        :host { cursor: row-resize; }
-        :host(.fd-dock-vertical) { cursor: col-resize; }
-        .fd-dock-handle { height: 7px; display: flex; align-items: center; justify-content: center;
+        :host { height: 0; flex: none; overflow: visible; z-index: 10; }
+        :host(.fd-dock-vertical) { width: 0; height: auto; }
+        .fd-dock-handle { position: absolute; left: 0; right: 0; top: -3px; height: 6px; cursor: row-resize;
           touch-action: none; outline: none; }
-        .fd-dock-handle.vertical { height: 100%; width: 7px; }
-        .fd-dock-handle::after { content: ""; width: 32px; height: 3px; border-radius: var(--fd-radius-full, 999px);
-          background: var(--mui-palette-divider, rgba(0, 0, 0, 0.2)); }
-        .fd-dock-handle.vertical::after { width: 3px; height: 32px; }
+        .fd-dock-handle.vertical { top: 0; bottom: 0; left: -3px; right: auto; width: 6px; height: auto;
+          cursor: col-resize; }
+        .fd-dock-handle::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; height: 2px;
+          background: transparent; transition: background-color 120ms; }
+        .fd-dock-handle.vertical::after { top: 0; bottom: 0; left: 2px; right: auto; width: 2px; height: auto; }
         .fd-dock-handle:hover::after, .fd-dock-handle:focus-visible::after, .fd-dock-handle.dragging::after {
           background: var(--mui-palette-primary-main, #0072b5); }
         """

@@ -235,9 +235,10 @@ function MenuList({anchor, items, onClose, onPick, right = false}) {
         >
           {item.icon ? (
             <ListItemIcon sx={item.color === "error" ? {color: "inherit"} : undefined}>
-              <MIcon fontSize="small">{item.icon}</MIcon>
+              <MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon>
             </ListItemIcon>
           ) : null}
+          {!item.icon && items.some((other) => other && other.icon) ? <ListItemIcon/> : null}
           <ListItemText>{item.label}</ListItemText>
         </MenuItem>
       )))}

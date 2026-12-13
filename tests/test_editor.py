@@ -2521,6 +2521,37 @@ class TestRequiredInputPlaceholder:
 
         assert placeholder.headline.object == "This tile needs Region"
 
+    async def test_a_connected_input_waits_for_its_source_rather_than_a_connection(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        placeholder, _ = editor._tile_objects[1]
+        assert placeholder.headline.object == "This tile needs Company"
+
+        editor.connect(source, "company", target, "company")
+
+        name = editor.node_name(source)
+        assert placeholder.headline.object == "Waiting for Company"
+        assert placeholder.hint.object == f"It appears once {name} has a value."
+        assert "connected in the editor" not in placeholder.hint.object
+
+        editor.disconnect(source, "company", target, "company")
+
+        assert placeholder.headline.object == "This tile needs Company"
+        assert "connected in the editor" in placeholder.hint.object
+
+    async def test_a_restored_tile_waits_for_its_connected_source(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        editor.connect(source, "company", target, "company")
+        model = editor.to_model()
+        editor.load_model(model)
+
+        index = next(
+            i for i, item in enumerate(editor._tile_items) if item["instance_id"] == target
+        )
+        placeholder, _ = editor._tile_objects[index]
+        assert placeholder.headline.object == "Waiting for Company"
+
     async def test_viewer_message_uses_the_param_label(self, editor):
         editor.add_component("Demo/viewer")
         placeholder, _ = editor._tile_objects[0]
@@ -4689,3 +4720,102 @@ class TestSubscriptionLifetime:
             editor.add_component("Demo/failing")
         editor.param.trigger("refresh")
         assert Watcher.refreshes == []
+
+
+class TestComponentExtensionDeduplication:
+    def test_load_component_extensions_dedupes_and_tracks_curdoc(self, monkeypatch):
+        """Repeated FlowDash sessions register curdoc extensions without growing _loaded_extensions."""
+        from bokeh.core.has_props import _default_resolver
+        from bokeh.resources import Resources
+        from panel.config import panel_extension
+        from panel.io.resources import bundle_resources, extension_declared
+        from panel.models.ace import AcePlot
+        from panel.models.tabulator import DataTabulator
+        from panel.reactive import ReactiveHTMLMetaclass
+
+        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
+        monkeypatch.setattr(ReactiveHTMLMetaclass, "_loaded_extensions", set())
+
+        calls: list[tuple[str, ...]] = []
+        orig_ext = pn.extension
+
+        def spy_ext(*args, **kwargs):
+            calls.append(args)
+            return orig_ext(*args, **kwargs)
+
+        monkeypatch.setattr(pn, "extension", spy_ext)
+        monkeypatch.setattr(pn.config, "notifications", True)
+
+        editors = []
+        docs: list[Document] = []
+        expected_exts = ["codeeditor", "deckgl", "tabulator", "vega"]
+        expected_doc_exts = [*expected_exts, "notifications"]
+        try:
+            doc1 = Document()
+            docs.append(doc1)
+            with set_curdoc(doc1):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == expected_exts
+                assert pn.state._extensions_[doc1] == expected_doc_exts
+
+                # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == expected_exts
+                assert pn.state._extensions_[doc1] == expected_doc_exts
+
+            # New Document session gets curdoc extensions registered without duplicating _loaded_extensions.
+            doc2 = Document()
+            docs.append(doc2)
+            with set_curdoc(doc2):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == expected_exts
+                assert pn.state._extensions_[doc2] == expected_doc_exts
+                assert extension_declared(DataTabulator)
+                assert extension_declared(AcePlot)
+                tab = pn.widgets.Tabulator(pd.DataFrame({"a": [1]}))
+                bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
+                assert any("tabulator" in str(url) for url in bundle.js_files)
+
+            # Headless (no curdoc) repeat calls must not duplicate _loaded_extensions.
+            with set_curdoc(None):
+                editors.append(FlowDash({}, notifications=False))
+                assert len(calls) == 1
+                assert panel_extension._loaded_extensions == expected_exts
+        finally:
+            for ed in editors:
+                ed.dispose()
+            for doc in docs:
+                pn.state._extensions_.pop(doc, None)
+            assert "panel.models.tabulator.DataTabulator" in _default_resolver.known_models
+
+    def test_load_component_extensions_falls_back_when_panel_internals_missing(self, monkeypatch):
+        """Missing Panel private attributes fall back to pn.extension(*extensions) instead of failing."""
+        from panel.config import panel_extension
+
+        calls: list[tuple[str, ...]] = []
+        monkeypatch.setattr(pn, "extension", lambda *args, **kwargs: calls.append(args))
+        monkeypatch.delattr(panel_extension, "_loaded_extensions")
+
+        editor = FlowDash({}, notifications=False)
+        try:
+            assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
+        finally:
+            editor.dispose()
+
+    def test_load_component_extensions_falls_back_when_state_extensions_missing(self, monkeypatch):
+        """Missing pn.state._extensions_ falls back to pn.extension(*extensions) during curdoc tracking."""
+        editor = FlowDash({}, notifications=False)
+        calls: list[tuple[str, ...]] = []
+        monkeypatch.setattr(pn, "extension", lambda *args, **kwargs: calls.append(args))
+        monkeypatch.delattr(type(pn.state), "_extensions_")
+
+        doc = Document()
+        try:
+            with set_curdoc(doc):
+                editor._load_component_extensions()
+            assert calls == [("codeeditor", "deckgl", "tabulator", "vega")]
+        finally:
+            editor.dispose()

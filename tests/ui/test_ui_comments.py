@@ -61,6 +61,13 @@ def _threads(store, dashboard):
     return _as_owner(store).threads(dashboard.asset_id)
 
 
+def _type(drawer, text):
+    """Type *text* into the comment composer."""
+    drawer.locator(".fd-comment-input .CodeMirror").click()
+    expect(drawer.locator(".fd-comment-input .CodeMirror-focused")).to_be_visible()
+    drawer.page.keyboard.type(text)
+
+
 def test_a_comment_on_a_tile_shows_its_count_until_resolved(page):
     store, dashboard = _plant(resolve_identity(None).user)
     _serve(page, store)
@@ -72,7 +79,7 @@ def test_a_comment_on_a_tile_shows_its_count_until_resolved(page):
 
     drawer = page.locator(".fd-comments-panel")
     expect(drawer.get_by_text("On Gauge")).to_be_visible()
-    drawer.locator(".fd-comment-input textarea").first.fill("Is this reading calibrated? @erin")
+    _type(drawer, "Is this reading calibrated? @erin")
     drawer.get_by_role("button", name="Comment", exact=True).click()
     expect(drawer.locator(".fd-comment-thread")).to_have_count(1)
     expect(drawer.locator(".fd-comment-mention")).to_have_text("@erin")
@@ -103,7 +110,7 @@ def test_a_reply_joins_the_thread_from_the_comments_button(page):
     expect(thread).to_contain_text("Looks off this week")
     thread.get_by_role("button", name="Reply").click()
     expect(drawer.get_by_text("Replying to")).to_be_visible()
-    drawer.locator(".fd-comment-input textarea").first.fill("Sensor was swapped on Monday")
+    _type(drawer, "Sensor was swapped on Monday")
     drawer.get_by_role("button", name="Reply", exact=True).last.click()
     expect(thread.locator(".fd-comment")).to_have_count(2)
     wait_until(lambda: len(_threads(store, dashboard)[0].replies) == 1, page)
@@ -137,3 +144,54 @@ def test_the_report_counts_a_nodes_open_comments(page):
     drawer = page.locator(".fd-comments-panel")
     expect(drawer.get_by_text("On Gauge")).to_be_visible()
     expect(drawer.get_by_text("Check the units")).to_be_visible()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_comments_are_written_in_markdown_and_posted_with_mod_enter(page, scheme):
+    store, dashboard = _plant(resolve_identity(None).user)
+    _as_owner(store).add(dashboard.asset_id, "Typed as plain text\nover two lines")
+    page.emulate_media(color_scheme=scheme)
+    _serve(page, store, page_options={"dark_theme": scheme == "dark"})
+
+    page.get_by_role("button", name="Comments").click()
+    drawer = page.locator(".fd-comments-panel")
+    first = drawer.locator(".fd-comment-body").first
+    expect(first).to_have_text("Typed as plain text\nover two lines", use_inner_text=True)
+
+    _type(drawer, "Use **bold**, `code` and [docs](https://example.com) <img src=x> @erin")
+    page.keyboard.press("ControlOrMeta+Enter")
+    expect(drawer.locator(".fd-comment-thread")).to_have_count(2)
+    wait_until(lambda: len(_threads(store, dashboard)) == 2, page)
+    body = drawer.locator(".fd-comment-thread").first.locator(".fd-comment-body")
+    expect(body.locator("strong")).to_have_text("bold")
+    expect(body.locator("code")).to_have_text("code")
+    expect(body.get_by_role("link", name="docs")).to_have_attribute("target", "_blank")
+    expect(body.locator(".fd-comment-mention")).to_have_text("@erin")
+    expect(body.locator("img")).to_have_count(0)
+    expect(body).to_contain_text("<img src=x>")
+    # Posting empties the composer.
+    expect(drawer.locator(".fd-comment-input .CodeMirror-line")).to_have_text([""])
+
+    # Escape cancels a reply.
+    drawer.locator(".fd-comment-thread").first.get_by_role("button", name="Reply").click()
+    expect(drawer.get_by_text("Replying to")).to_be_visible()
+    _type(drawer, "Never mind")
+    page.keyboard.press("Escape")
+    # Escape also closes the drawer; the composer is what is left when it opens again.
+    expect(drawer).to_be_hidden()
+    page.get_by_role("button", name="Comments", exact=True).click()
+    expect(drawer.get_by_text("Replying to")).to_be_hidden()
+    expect(drawer.locator(".fd-comment-input .CodeMirror-line")).to_have_text([""])
+    assert all(not th.replies for th in _threads(store, dashboard))
+
+
+def test_escape_keeps_the_draft_of_a_new_comment(page):
+    store, _dashboard = _plant(resolve_identity(None).user)
+    _serve(page, store)
+    page.get_by_role("button", name="Comments").click()
+    drawer = page.locator(".fd-comments-panel")
+    _type(drawer, "Half written")
+    page.keyboard.press("Escape")
+    expect(drawer).to_be_hidden()
+    page.get_by_role("button", name="Comments", exact=True).click()
+    expect(drawer.locator(".fd-comment-input .CodeMirror-line")).to_have_text(["Half written"])

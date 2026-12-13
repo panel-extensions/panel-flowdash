@@ -46,6 +46,7 @@ from panel_flowdash import auto_layout, freshness
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    DASHBOARD_KIND,
     KINDS,
     REPORT_KIND,
     AssetConflictError,
@@ -55,7 +56,10 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    decode_output_schema,
+    extract_frame_schema,
     new_node_uid,
+    normalize_description,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -173,6 +177,12 @@ from panel_flowdash.ui.dashboard_bar import (
     fullscreen_toolbar,
     hide_on_phone,
 )
+from panel_flowdash.ui.dialogs import (
+    cancel_button,
+    dialog_actions,
+    make_dialog,
+    primary_button,
+)
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.drag_guard import GRID_DRAG_CSS, DragGuard
 from panel_flowdash.ui.global_filters import GlobalFilters
@@ -188,7 +198,13 @@ from panel_flowdash.ui.inspect_sheet import (
     value_status,
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
-from panel_flowdash.ui.layout_panel import GRID_EDIT_CSS, LayoutPanel
+from panel_flowdash.ui.layout_panel import (
+    BAND_EDGES_MARKER,
+    GRID_EDIT_CSS,
+    LayoutPanel,
+    band_edges_css,
+)
+from panel_flowdash.ui.move_dialog import MoveDialog
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
     CARD_WIDTH,
@@ -256,7 +272,12 @@ from panel_flowdash.ui.text import (
     text_typography,
 )
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
-from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
+from panel_flowdash.ui.tile_bands import (
+    band_labels,
+    band_max_width,
+    base_band,
+    reference_width,
+)
 from panel_flowdash.ui.tile_drag import TileDrag
 from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
@@ -267,6 +288,7 @@ from panel_flowdash.util import (
     is_async,
     is_async_gen,
     is_failure,
+    is_skipped,
     missing_inputs,
     notify,
     open_dialog,
@@ -334,8 +356,6 @@ MAX_NAME_LENGTH = 64
 
 _EMPTY_GRID_CONFIG = {"breakpoints": [], "responsive_layouts": {}, "reference_width": None}
 
-# Set on the tile grid while it previews a band without TileGrid's frame around it.
-_UNFRAMED_BAND = "fd-unframed-band"
 # Set on the tile grid in the Split tab, which shows the dashboard at the pane's width.
 _SPLIT_PREVIEW = "fd-split-preview"
 
@@ -923,7 +943,11 @@ def export_model(
         }
         data["items"] = [
             {
-                **{k: v for k, v in item.items() if k not in ("inputs", "uid", "copied_from")},
+                **{
+                    k: v
+                    for k, v in item.items()
+                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
+                },
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -1075,6 +1099,14 @@ def _placing(reason: PlacementReason):
         yield
     finally:
         _PLACING.reset(token)
+
+
+# The tile menu's Move to… and Copy to…, by the node action key they are sent as.
+_MOVE_MODES = {"flowdash:move": "move", "flowdash:copy": "copy"}
+_MOVE_ACTIONS = (
+    ("flowdash:move", "Move to…", "drive_file_move"),
+    ("flowdash:copy", "Copy to…", "file_copy"),
+)
 
 
 def copy_context(context: t.Mapping[str, t.Any]) -> dict[str, t.Any]:
@@ -1846,11 +1878,11 @@ class FlowDash(Viewer):
         default=True,
         doc="""
         Whether a node an agent's request created offers "How was this
-        made?", in its tile's More menu and in the inspector, opening a side
-        sheet with that request: its question, model calls, tool calls and
-        the versions it published, from the run the node's origin turn
-        names. People who may not edit the dashboard see the request's
-        shape without its content.""",
+        made?", in its tile's More menu and in the inspector, showing that
+        request: its question, model calls, tool calls and the versions it
+        published, from the run the node's origin turn names. Where it opens
+        is up to :meth:`show_how_made`. People who may not edit the
+        dashboard see the request's shape without its content.""",
     )
 
     project = param.ClassSelector(
@@ -1899,6 +1931,26 @@ class FlowDash(Viewer):
         The ids of the pending turns whose question is being run, from the
         click on Run until the request answering it ends. Their Run buttons
         show that they are running and cannot be pressed again.""",
+    )
+
+    ask_report = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called when an editor submits an inline Ask AI prompt in the Report
+        view: ``ask_report(prompt, index, model_id=..., on_progress=...,
+        on_done=..., on_error=..., on_cancel=...)``, returning an optional
+        cancel callable. None, the default without an agent, disables Ask AI
+        in the report insert bar.""",
+    )
+
+    ask_report_models = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with no arguments to return ``(models, model_id, runner,
+        remember, actions)`` for the report insert bar's inline model picker
+        when the app offers several models, or None.""",
     )
 
     show_in_editor = param.Callable(
@@ -2111,6 +2163,7 @@ class FlowDash(Viewer):
         self._inspected_id: str | None = None
         self._span_view = None
         self._how_made_shown: tuple[str, str | None] | None = None
+        self._turn_how_made_shown: tuple[str, str | None] | None = None
         self._how_made_caption: str | None = None
         self._own_runs: set[str] = set()
         # Responsive grid settings waiting to be applied; empty values must also be
@@ -2205,6 +2258,11 @@ class FlowDash(Viewer):
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
+        # Moves made in this session by their history version id, so undo can reach their target.
+        self._moves: dict[str, t.Any] = {}
+        self._separate_uids = True
+        # Whether the tiles' menus were last offered Move to… and Copy to…, see `_sync_move_actions`.
+        self._offered_move: bool | None = None
         # Defaults set while an edit rewired an input, by node, keys and `_edit_count` then.
         self._pending_defaults: list[tuple[str, list[str], int]] = []
         # Defaults set off the session's event loop, applied on it, see `set_default`.
@@ -2249,6 +2307,8 @@ class FlowDash(Viewer):
         )
         self._component_instances: dict[str, Viewer] = {}
         self._component_wiring: dict[str, list[t.Callable[[], None]]] = {}
+        # What each gated tile calls to say again whether its inputs are connected.
+        self._gate_refreshes: dict[str, t.Callable[[], None]] = {}
         # The exception of each output whose latest run failed, by instance id and port.
         self._output_failures: dict[str, dict[str, Exception]] = {}
         self._transform_editors: dict[str, TransformEditor] = {}
@@ -2309,6 +2369,7 @@ class FlowDash(Viewer):
         for an editor created outside a session, call this yourself.
         """
         self._history.flush()
+        self._moves.clear()
         self._stop_refresh_timer()
         self._reset_canvas()
 
@@ -2362,6 +2423,7 @@ class FlowDash(Viewer):
         # The tile's status watchers are part of the wiring, so a grid rebuild
         # must frame the node's next view in a new tile rather than reuse this one.
         self._inspect_tiles.pop(instance_id, None)
+        self._gate_refreshes.pop(instance_id, None)
         releases = self._component_wiring.pop(instance_id, [])
         for release in releases:
             try:
@@ -2573,7 +2635,50 @@ class FlowDash(Viewer):
             # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
             | {"codeeditor", "tabulator"}
         )
-        if extensions:
+        if not extensions:
+            return
+        # Workaround for holoviz/panel#9305: skip already-loaded extensions and
+        # register them on curdoc so repeated sessions do not grow _loaded_extensions.
+        try:
+            from bokeh.core.has_props import _default_resolver
+            from panel.config import panel_extension
+            from panel.reactive import ReactiveHTMLMetaclass
+
+            loaded_imports = set(panel_extension._loaded_extensions)
+            loaded_reactive = ReactiveHTMLMetaclass._loaded_extensions
+            known_modules = {
+                getattr(m, "__module__", None) for m in _default_resolver.known_models.values()
+            }
+
+            missing_global: list[str] = []
+            for ext in extensions:
+                mod = panel_extension._imports.get(ext)
+                if mod is not None:
+                    if ext not in loaded_imports or mod not in known_modules:
+                        missing_global.append(ext)
+                elif ext not in loaded_reactive:
+                    missing_global.append(ext)
+
+            if pn.config.notifications and "notifications" not in loaded_reactive:
+                missing_global.append("notifications")
+
+            if missing_global or not panel_extension._loaded:
+                pn.extension(*(missing_global or extensions))
+
+            curdoc = pn.state.curdoc
+            if curdoc is not None:
+                doc_exts = pn.state._extensions_.get(curdoc)
+                if doc_exts is None:
+                    doc_exts = pn.state._extensions_[curdoc] = []
+                known_reactive = ReactiveHTMLMetaclass._loaded_extensions
+                for ext in extensions:
+                    if (
+                        ext in panel_extension._imports or ext in known_reactive
+                    ) and ext not in doc_exts:
+                        doc_exts.append(ext)
+                if pn.config.notifications and "notifications" not in doc_exts:
+                    doc_exts.append("notifications")
+        except (AttributeError, ImportError):
             pn.extension(*extensions)
 
     def _make_palette(self):
@@ -3123,8 +3228,15 @@ class FlowDash(Viewer):
             return
         self._sync_node_style(instance_id)
 
+    def _input_sources(self, instance_id: str, port: str) -> list[str]:
+        """Return the names of the nodes connected to the input *port* of *instance_id*."""
+        return [self.node_name(edge["source"]) for edge in self.node_inputs(instance_id, port)]
+
     def _sync_card_connections(self, instance_id: str):
         """Update a card's inputs: what they are connected to and whether a required one is missing."""
+        if (refresh := self._gate_refreshes.get(instance_id)) is not None:
+            # The tile's placeholder says whether its missing inputs are connected.
+            refresh()
         card = self._find_node_card(instance_id)
         if card is None or not card.inputs:
             return
@@ -3468,6 +3580,7 @@ class FlowDash(Viewer):
         )
         self._inspected_id = instance_id
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         self._inspect_dialog.param.update(objects=objects, open=True)
         reserve_space(self._ask_row, True)
@@ -3481,6 +3594,7 @@ class FlowDash(Viewer):
         """Close the sheet and let go of the values it shows, whose tile may be gone."""
         self._inspected_id = None
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         if self._inspect_dialog.open or self._inspect_dialog.objects:
             self._inspect_dialog.param.update(open=False, objects=[])
@@ -3566,6 +3680,11 @@ class FlowDash(Viewer):
         return action.run(NodeActionContext(self, instance_id))
 
     def _on_node_action(self, instance_id: str, key: str):
+        if key in _MOVE_MODES:
+            selected = list((self._flow.selection or {}).get("nodes") or ())
+            ids = selected if instance_id in selected else [instance_id]
+            self.offer_move(ids, _MOVE_MODES[key])
+            return
         try:
             self.run_node_action(instance_id, key)
         except PermissionError as exc:
@@ -3772,8 +3891,9 @@ class FlowDash(Viewer):
         It shows the request's span (question, model calls, tool calls and
         published versions) while :attr:`agent_state` holds the run's steps,
         and what the turn records otherwise, followed by the turns that
-        changed the node later. In edit mode it opens the sidecar's History tab
-        for the node; in view mode it opens the side sheet. Requests are
+        changed the node later. While the sidecar is on screen (editing the
+        workspace, or split beside Report or Explore) it opens the node's
+        History tab there; otherwise it opens the side sheet. Requests are
         redacted as :meth:`run_redacted` decides, and when the node's
         component is one the person may not use.
         """
@@ -3812,11 +3932,42 @@ class FlowDash(Viewer):
             body = [provenance_line(found[0]), *body]
         return caption, body, span
 
+    def show_turn_how_made(self, turn_id: str, title: str | None = None):
+        """Show the agent request that created a report block, by its origin *turn_id*."""
+        self._render_turn_how_made(turn_id, title, open_sheet=True)
+
+    def _render_turn_how_made(self, turn_id: str, title: str | None, *, open_sheet: bool):
+        if not self.provenance:
+            return
+        turn = next((t for t in self._turn_log.turns if t.id == turn_id), None)
+        if turn is None or turn.actor != "agent":
+            return
+        self._release_span()
+        state = self._run_state(turn.run)
+        redacted = self.run_redacted(turn.run)
+        body, self._span_view = provenance_objects(turn, state, redacted=redacted)
+        caption = "How this was made"
+        heading = title or "Report block"
+        objects = [sheet_header(heading, self._close_inspection_dialog, caption=caption), *body]
+        self._how_made_shown = None
+        self._turn_how_made_shown = (turn_id, title)
+        self._inspected_id = None
+        if not open_sheet:
+            current = self._inspect_dialog.objects
+            header = current[:1] if current and caption == self._how_made_caption else objects[:1]
+            self._how_made_caption = caption
+            self._inspect_dialog.objects = [*header, *body]
+            return
+        self._how_made_caption = caption
+        self._inspect_dialog.param.update(objects=objects, open=True)
+        reserve_space(self._ask_row, True)
+
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
-        # Over the Report view the side sheet shows it, as in view mode.
-        if self._inspector.visible and self.surface == "workspace":
+        # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
+        # show history there; otherwise use the side sheet.
+        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3825,6 +3976,7 @@ class FlowDash(Viewer):
         title = self._instance_title(instance_id)
         objects = [sheet_header(title, self._close_inspection_dialog, caption=caption), *body]
         self._how_made_shown = (instance_id, turn_id)
+        self._turn_how_made_shown = None
         self._inspected_id = instance_id
         if not open_sheet:
             # Re-rendering for new rights never reopens a sheet the person closed, and keeps
@@ -3839,9 +3991,17 @@ class FlowDash(Viewer):
         reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
+    def _close_sheet_on_view_mode(self):
+        # Leaving edit mode on the workspace closes the sheet; entering edit mode hands
+        # over from _apply_mode_state once _inspector.visible is set.
+        if not self.editable and self.surface == "workspace":
+            self._close_inspection_dialog()
+
     def _close_sheet_for_mode(self):
-        # The sheet belongs to the mode it was opened in: in edit mode it would cover
-        # the dashboard bar's Save and Done, so the sidecar takes over what it showed.
+        # On the workspace surface, edit mode's dashboard bar holds Save and Done under
+        # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
+        # keep using the sheet unless split docks the canvas and sidecar beside them;
+        # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
         was_open = self._inspect_dialog.open
         self._close_inspection_dialog()
@@ -3861,11 +4021,18 @@ class FlowDash(Viewer):
             self._sidecar.user_toggle(True)
         self._select_node(instance_id)
 
-    @param.depends("read_only", watch=True)
+    @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
+        # The History tab redacts and is offered as the sheet is.
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.refresh_history()
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
+            return
+        turn_shown = self._turn_how_made_shown
+        if turn_shown is not None and self._inspect_dialog.open:
+            self._render_turn_how_made(*turn_shown, open_sheet=False)
 
     def _can_inspect_tile(self, spec: ComponentSpec | None) -> bool:
         return bool(self._can_inspect() and spec and spec.outputs)
@@ -4014,13 +4181,20 @@ class FlowDash(Viewer):
             show_in_editor=show_in_editor,
             how_made=self.made_by_agent(instance_id),
             node_actions=[
-                (a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)
+                *((a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)),
+                *(_MOVE_ACTIONS if self.may_move() else ()),
             ],
         )
         tile.set_provenance(*self._provenance_notes(instance_id))
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor
+
+    @param.depends("dashboard", watch=True)
+    def _sync_move_actions(self):
+        """Offer Move to… and Copy to… in the tiles' menus once the dashboard is saved, and not before."""
+        if self.may_move() != self._offered_move:
+            self._sync_tile_actions()
 
     @param.depends(
         "editable",
@@ -4035,6 +4209,7 @@ class FlowDash(Viewer):
     def _sync_tile_actions(self, only: t.Collection[str] | None = None):
         """Offer each tile's actions and provenance anew, or only those of the nodes in *only*."""
         self._tile_signatures = self._node_signatures()
+        self._offered_move = self.may_move()
         mode = self._action_mode()
         admin = any(a.admin_only and mode in a.modes for a in node_actions()) and self.is_admin()
         for item in self._tile_items:
@@ -4268,11 +4443,17 @@ class FlowDash(Viewer):
         """Whether this session may inspect outputs: editors always, viewers if the dashboard allows."""
         return self.inspect_outputs and (not self.read_only or self.settings.viewers_can_inspect)
 
+    def _close_sheet_without_rights(self):
+        """Close the sheet if this session may no longer see what it shows."""
+        how_made = self._how_made_shown is not None or self._turn_how_made_shown is not None
+        allowed = self.provenance if how_made else self._can_inspect()
+        if self._inspect_dialog.open and not allowed:
+            self._close_inspection_dialog()
+
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
     def _sync_inspect_buttons(self):
         self._sync_tile_actions()
-        if not self._can_inspect() and self._how_made_shown is None:
-            self._close_inspection_dialog()
+        self._close_sheet_without_rights()
 
     def _show_inspection(self, key, title, value, position, flow, leftward=False):
         self._inspection_key = key
@@ -4775,6 +4956,9 @@ class FlowDash(Viewer):
         self._flow.on("node_moved", self._on_node_moved)
         self._tile_grid.param.watch(self._on_tile_layout_edited, ["layout", "responsive_layouts"])
         self._settings_dialog = self._build_settings_dialog()
+        self._move_dialog = MoveDialog(self)
+        # Opens another dashboard or report by id; the app sets it, e.g. for the move dialog's Open.
+        self.open_asset: t.Callable[[str], None] | None = None
         self._settings_button.on_click(lambda _event: self._settings_view.show("general"))
         self._palette_section = self._palette_panel
         # Specs registered after a lazy import replace the node types, and give
@@ -4790,9 +4974,8 @@ class FlowDash(Viewer):
         self._side_panel.css_classes = [*self._side_panel.css_classes, _SIDE_PANEL_CLASS]
         self._start_card = StartCard(editor=self)
         self._empty_hint = self._start_card.__panel__()
-        # No minimum inferred from its children, or the closed dialogs it holds (Clear
-        # canvas, a tile's full screen view) would keep the canvas their width, push
-        # the inspector off screen and keep the dashboard wider than a phone.
+        # No minimum inferred from its children, so wide content does not push the
+        # inspector off screen or keep the dashboard wider than a phone.
         self._workspace_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
@@ -4874,7 +5057,6 @@ class FlowDash(Viewer):
             max_ratio=ASK_MAX_RATIO,
             label="Resize Ask",
             region="Ask",
-            width=7,
             margin=0,
             sizing_mode="stretch_height",
         )
@@ -5577,8 +5759,8 @@ class FlowDash(Viewer):
                 self._mark_rearranged()
 
     def _build_clear_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Clear canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Clear canvas", destructive=True)
 
         def _on_confirm(_event):
             self._clear_dialog.open = False
@@ -5586,21 +5768,19 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._clear_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        return pmui.Dialog(
-            objects=[
-                markdown_pane(
-                    "Remove every component and connection from the canvas? "
-                    "Unsaved work will be lost."
-                ),
-            ],
-            actions=[cancel, confirm],
-            title="Clear canvas",
-            open=False,
+        return make_dialog(
+            markdown_pane(
+                "Remove every component and connection from the canvas? Unsaved work will be lost."
+            ),
+            title="Clear the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
 
     def _build_import_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Replace canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Replace canvas", destructive=True)
 
         def _on_confirm(_event):
             model, self._pending_import = self._pending_import, None
@@ -5615,13 +5795,12 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._import_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        dialog = pmui.Dialog(
-            objects=[
-                self._import_message,
-            ],
-            actions=[cancel, confirm],
-            title="Load dashboard file",
-            open=False,
+        dialog = make_dialog(
+            self._import_message,
+            title="Replace the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
         dialog.param.watch(_on_closed, "open")
         return dialog
@@ -5811,16 +5990,17 @@ class FlowDash(Viewer):
             return
         grid = self._tile_grid
         band = self._preview_band()
-        # The frame TileGrid draws around a previewed band marks a screen width;
-        # the widest band is not one.
-        labels = [label for label in grid.param.preview_band.objects if label is not None]
-        framed = band is not None and band != labels[-1]
-        classes = [c for c in grid.css_classes if c not in (_UNFRAMED_BAND, _SPLIT_PREVIEW)]
-        if band is not None and not framed:
-            classes.append(_UNFRAMED_BAND)
+        classes = [c for c in grid.css_classes if c != _SPLIT_PREVIEW]
         if self._is_split and self.surface == "workspace":
             classes.append(_SPLIT_PREVIEW)
-        grid.param.update(preview_band=band, css_classes=classes)
+        stylesheets = [
+            s
+            for s in grid.stylesheets
+            if not (isinstance(s, str) and s.startswith(BAND_EDGES_MARKER))
+        ]
+        if edges := band_edges_css(band_max_width(grid.breakpoints, band)):
+            stylesheets.append(edges)
+        grid.param.update(preview_band=band, css_classes=classes, stylesheets=stylesheets)
         layout_panel.sync_bands()
 
     # ------------------------------------------------------------------
@@ -6173,11 +6353,14 @@ class FlowDash(Viewer):
     @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
     def _sync_dialogs(self):
         """Host the modal dialogs and inspection sheet alongside every surface."""
+        # Closed before it may be unmounted below, so the span and reserved space are released.
+        self._close_sheet_without_rights()
         dialogs: list[Viewable] = [
             self._clear_dialog,
             self._import_dialog,
             self._settings_dialog,
             self._transform_offer.dialog,
+            self._move_dialog.dialog,
         ]
         shared_dialog = page_dialog() if self.include_page_dialog else None
         if shared_dialog is not None:
@@ -6355,7 +6538,7 @@ class FlowDash(Viewer):
         """The :class:`~panel_flowdash.ui.code_panel.CodePanel` docked under the canvas, made on first use."""
         if self._code_panel is None:
             panel = self._code_panel = CodePanel(editor=self, on_close=self.close_code_panel)
-            self._code_handle = DockHandle(sizing_mode="stretch_width", height=7, margin=0)
+            self._code_handle = DockHandle(sizing_mode="stretch_width", margin=0)
             self._code_handle.param.watch(self._on_code_dock_resized, "size")
             self._sync_code_dock_side()
             panel.param.watch(self._on_code_dock_moved, "dock")
@@ -7466,11 +7649,14 @@ class FlowDash(Viewer):
                     return True
         return False
 
-    def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
-        """Append a block showing node *instance_id* to the report, unless a block shows it.
+    def show_in_report(
+        self, instance_id: str, label: str | None = None, index: int | None = None
+    ) -> bool:
+        """Insert a block showing node *instance_id* into the report at *index* (end for None), unless shown.
 
-        This is how a standalone report shows what is added to it, as a
-        dashboard places a tile. Returns whether a block was added.
+        This is how a standalone report and inline report AI requests show what
+        is added to them, as a dashboard places a tile. Returns whether a block
+        was added.
         """
         if self.report_shows(instance_id):
             return False
@@ -7478,7 +7664,7 @@ class FlowDash(Viewer):
         if current is None:
             current = {"blocks": report_blocks(self).blocks}
         self.set_report(
-            insert_block(current, None, {"node": instance_id}),
+            insert_block(current, index, {"node": instance_id}),
             label=label or "Added a block to the report",
         )
         return True
@@ -8246,6 +8432,19 @@ class FlowDash(Viewer):
             self._deferred_tiles = set()
         self._deferring.add(run_id)
 
+    def _discard_tile_layout(self, run_id: str | None = None):
+        """Drop deferred tile layout for *run_id* without laying out or recording an edit."""
+        if run_id is not None and self._deferring - {run_id}:
+            self._deferring.discard(run_id)
+            dropped = self._deferred_by_run.pop(run_id, set())
+            if self._deferred_tiles is not None:
+                self._deferred_tiles -= dropped
+            return
+        self._deferred_tiles = None
+        self._deferred_rearrange = False
+        self._deferring.clear()
+        self._deferred_by_run.clear()
+
     def _release_tile_layout(self, run_id: str | None = None):
         """Lay out the tiles added while the layout was deferred.
 
@@ -8731,6 +8930,7 @@ class FlowDash(Viewer):
         instance_id: str | None = None,
         *,
         arrange: bool = False,
+        description: str | None = None,
         uid: str | None = None,
         copied_from: dict[str, str] | None = None,
     ) -> str:
@@ -8798,6 +8998,7 @@ class FlowDash(Viewer):
             instance_id or self._new_instance_id(component_id),
             config or {},
             position,
+            description=normalize_description(description),
             uid=uid,
             copied_from=copied_from,
         )
@@ -8897,8 +9098,7 @@ class FlowDash(Viewer):
         open_dialog(
             self.node_name(instance_id),
             pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
-            width="lg",
-            full_width=True,
+            width="xlarge",
         )
 
         def deliver(result):
@@ -8961,8 +9161,80 @@ class FlowDash(Viewer):
                 min_width=_POPOUT_MIN_WIDTH,
                 margin=0,
             ),
-            width="lg",
-            full_width=True,
+            width="xlarge",
+        )
+
+    def node_description(self, instance_id: str) -> str:
+        """Return the one-line description stored on node *instance_id*, or ``""``."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return ""
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return ""
+        return item.get("description", "")
+
+    def set_node_description(self, instance_id: str, description: str | None) -> None:
+        """Set the one-line description of node *instance_id*, as one edit."""
+        if self.read_only:
+            raise PermissionError("You may only view this dashboard, so it cannot be changed.")
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None:
+            raise KeyError(f"Unknown node '{instance_id}'.")
+        if "placeholder" in item or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            raise PermissionError(f"You may not edit '{instance_id}'.")
+        cleaned = normalize_description(description)
+        if cleaned == item.get("description", ""):
+            return
+        item["description"] = cleaned
+        name = self.node_name(instance_id)
+        self._record_edit(
+            f"Described {name}" if cleaned else f"Cleared description of {name}",
+            op="set_description",
+            args={"name": name},
+        )
+
+    def node_output_schema(self, instance_id: str) -> dict[str, list[dict[str, str]]]:
+        """Return a copy of the cached ``{port: [{"name", "type"}]}`` schema for *instance_id*."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return {}
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return {}
+        return copy.deepcopy(item.get("output_schema") or {})
+
+    def _capture_port_schema(self, instance_id: str, port: str, value: t.Any) -> None:
+        if is_failure(value) or is_skipped(value):
+            return
+        if port in self._output_failures.get(instance_id, {}):
+            return
+        cols = extract_frame_schema(value)
+        if cols is None:
+            return
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or "placeholder" in item:
+            return
+        current = item.get("output_schema") or {}
+        if current.get(port) == cols:
+            return
+        item["output_schema"] = {**current, port: cols}
+
+    def _watch_output_schema(self, instance_id: str, spec, node_state) -> None:
+        ports = [p.name for p in spec.outputs if p.name in node_state.param]
+        if not ports:
+            return
+        for port in ports:
+            self._capture_port_schema(instance_id, port, getattr(node_state, port, None))
+        editor_ref = weakref.ref(self)
+
+        def on_output(*events):
+            if (owner := editor_ref()) is None:
+                return
+            for event in events:
+                owner._capture_port_schema(instance_id, event.name, event.new)
+
+        watcher = node_state.param.watch(on_output, ports)
+        self._component_wiring.setdefault(instance_id, []).append(
+            partial(node_state.param.unwatch, watcher)
         )
 
     def _place(
@@ -8974,6 +9246,8 @@ class FlowDash(Viewer):
         *,
         preview_output: str | None = None,
         collapsed: bool = False,
+        description: str = "",
+        output_schema: dict[str, list[dict[str, str]]] | None = None,
         uid: str | None = None,
         copied_from: dict[str, str] | None = None,
     ) -> str:
@@ -9035,9 +9309,16 @@ class FlowDash(Viewer):
         self._track_subscriptions(instance_id, before)
         # The component is instantiated even while blocked, so it can subscribe
         # and publish outputs; only what the tile displays is gated.
-        view, release = gate_view(view, node_state, spec.inputs, entry.metadata.placeholder)
+        view, release = gate_view(
+            view,
+            node_state,
+            spec.inputs,
+            entry.metadata.placeholder,
+            sources=_EditorCall(self, "_input_sources", instance_id),
+        )
         if release is not None:
             self._component_wiring.setdefault(instance_id, []).append(release)
+            self._gate_refreshes[instance_id] = view.refresh_gate
         # Over the placeholder too: a failure upstream is what keeps an input unset.
         failures = self._dataflow_graph.get_failures(instance_id)
         if self.propagate_failures:
@@ -9084,11 +9365,14 @@ class FlowDash(Viewer):
             "instance_id": instance_id,
             "component_id": component_id,
             "config": dict(config),
+            "description": normalize_description(description),
+            "output_schema": decode_output_schema(output_schema),
             "uid": uid or new_node_uid(),
         }
         if copied_from is not None:
             tile_item["copied_from"] = copy.deepcopy(copied_from)
         self._tile_items.append(tile_item)
+        self._watch_output_schema(instance_id, spec, node_state)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
         if self.propagate_failures:
@@ -10105,7 +10389,7 @@ class FlowDash(Viewer):
                 component_id=item["component_id"],
                 x=positions.get(item["instance_id"], (0, 0))[0],
                 y=positions.get(item["instance_id"], (0, 0))[1],
-                config=item.get("config", {}),
+                config=copy.deepcopy(item.get("config", {})),
                 origin=self._origins.get(item["instance_id"]),
                 inputs=copy.deepcopy(item.get("inputs") or {}),
                 preview_output=(
@@ -10118,6 +10402,8 @@ class FlowDash(Viewer):
                     if item["instance_id"] in cards and "placeholder" not in item
                     else bool(item.get("collapsed", False))
                 ),
+                description=item.get("description", ""),
+                output_schema=copy.deepcopy(item.get("output_schema") or {}),
                 uid=item.get("uid") or new_node_uid(),
                 copied_from=copy.deepcopy(item.get("copied_from")),
             )
@@ -10265,7 +10551,12 @@ class FlowDash(Viewer):
     def _hydrate(self, model: AssetModel, keep_open_turns: bool):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
         grid = self._holding_tile_grid() if self._loading_tiles else nullcontext()
-        with self._holding_controls(), self._inputs_applied_once(), grid:
+        with (
+            self._holding_controls(),
+            self._global_filters.hold(),
+            self._inputs_applied_once(),
+            grid,
+        ):
             self._hydrate_items(model, keep_open_turns)
 
     @contextmanager
@@ -10421,6 +10712,8 @@ class FlowDash(Viewer):
                             {"x": item.x, "y": item.y},
                             preview_output=item.preview_output,
                             collapsed=item.collapsed,
+                            description=item.description,
+                            output_schema=item.output_schema,
                             uid=item.uid,
                             copied_from=item.copied_from,
                         )
@@ -10577,6 +10870,8 @@ class FlowDash(Viewer):
             "inputs": copy.deepcopy(item.inputs),
             "preview_output": item.preview_output,
             "collapsed": item.collapsed,
+            "description": item.description,
+            "output_schema": copy.deepcopy(item.output_schema),
             "uid": item.uid,
             "placeholder": placeholder,
         }
@@ -10832,6 +11127,254 @@ class FlowDash(Viewer):
         self.param.trigger("saved")
         return model
 
+    def move_to(
+        self,
+        node_ids: t.Iterable[str],
+        target: str | None = None,
+        *,
+        kind: str = DASHBOARD_KIND,
+        title: str = "",
+        mode: str = "move",
+        downstream: str | None = None,
+    ):
+        """Move or copy nodes, with the upstream they need, to another dashboard or report.
+
+        *target* is the id of a dashboard or report the user may edit; None
+        creates a new one of *kind* titled *title*. With *mode* ``"move"``
+        the nodes leave this dashboard, keeping their uids, as one edit that
+        :meth:`undo` takes back, out of the target too as long as nobody has
+        edited it since; both dashboards are saved. *downstream* decides what
+        happens to a node left behind that reads from a moved node, one of
+        ``"copy"``, ``"include"`` or ``"disconnect"``, see
+        :func:`panel_flowdash.graph_ops.plan_move`. With *mode* ``"copy"``
+        this dashboard is left as it is.
+
+        Returns the :class:`panel_flowdash.move.Transfer`.
+
+        Raises
+        ------
+        RuntimeError
+            If :attr:`read_only` is set, or, for a move, :attr:`authorize_dashboard`
+            no longer grants edit access to this dashboard (which also sets
+            :attr:`read_only`).
+        PermissionError
+            If the user may not edit the target, or may no longer view this dashboard.
+        ValueError
+            If there is no store or saved dashboard, it is a chat, or there is nothing to move.
+        """
+        from panel_flowdash import move
+        from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM
+
+        if self.read_only:
+            raise _ReadOnlyEditorError("This dashboard is read-only.")
+        if self.store is None or self.dashboard is None:
+            raise ValueError("Only a saved dashboard or report can send nodes to another one.")
+        if self.dashboard.kind == CHAT_KIND:
+            raise ValueError("Nodes cannot be moved or copied out of a chat.")
+        stored = self.store._load_any(self.dashboard.asset_id)
+        if stored is None:
+            raise ValueError("This dashboard is no longer stored, so nothing can leave it.")
+        if not self._dashboard_authorized(stored, "view"):
+            raise PermissionError("You no longer have access to this dashboard.")
+        if mode == move.MOVE and not self._dashboard_authorized(stored, "edit"):
+            self.read_only = True
+            raise _ReadOnlyEditorError(
+                "You no longer have edit access to this dashboard, so nothing moved."
+            )
+        if mode == move.MOVE and stored.revision != self.dashboard.revision:
+            raise ValueError(
+                f"{stored.title} was changed elsewhere since you opened it. "
+                "Reload it before moving nodes out of it."
+            )
+        self._apply_queued_defaults()
+        self._record_defaults()
+        self._history.flush()
+        model = self.to_model()
+        uids = {item.instance_id: item.uid for item in model.nodes()}
+        done = move.transfer(
+            self,
+            model,
+            node_ids,
+            move.Target(target, kind, title),
+            mode=mode,
+            downstream=downstream or DEFAULT_DOWNSTREAM,
+        )
+        if mode != move.MOVE:
+            return done
+        uid_map = done.result.uid_map
+        args = {
+            "target": done.target.asset_id,
+            "nodes": len(done.result.plan.moved),
+            "uids": {
+                iid: [uids[iid], uid_map.get(uids[iid], uids[iid])]
+                for iid in done.result.plan.moved
+                if iid in uids
+            },
+        }
+        try:
+            # Atomic: a source that cannot save is put back as it was, with no version of the move.
+            with self._history.grouped(atomic=True):
+                with self._quiet_history():
+                    self.load_model(model)
+                self._record_edit(done.label, op=move.MOVE_OP, args=args)
+                self.save()
+        except BaseException:
+            move.revert(self, done)
+            raise
+        applied = self._history.artifact.applied_version if self._history.artifact else None
+        if applied is not None:
+            self._moves[applied.metadata.get("version_id")] = done
+        try:
+            move.settle(self, done)
+        except Exception:
+            # The move is saved in both assets; leftover thread copies in the source are harmless.
+            logger.warning("Could not drop the moved threads from the source", exc_info=True)
+        return done
+
+    def may_move(self) -> bool:
+        """Whether Move to… and Copy to… are offered: a saved dashboard or report the user may edit.
+
+        Also in view mode, where a tile's menu offers them.
+        """
+        return (
+            not self.read_only
+            and self.store is not None
+            and self.dashboard is not None
+            and self.dashboard.kind != CHAT_KIND
+        )
+
+    def offer_move(
+        self,
+        node_ids: t.Iterable[str],
+        mode: str = "move",
+        *,
+        target: str | None = None,
+        title: str = "",
+        downstream: str | None = None,
+    ):
+        """Open the Move to… dialog for *node_ids*, preset to *mode* ``"move"`` or ``"copy"``.
+
+        *target* preselects a dashboard or report by id, or ``"new:dashboard"``
+        or ``"new:report"`` with *title*. Nothing changes until the person confirms.
+        """
+        self._move_dialog.offer(node_ids, mode, target=target, title=title, downstream=downstream)
+
+    def _applied_move(self):
+        artifact = self._history.artifact if self._history.active else None
+        applied = artifact.applied_version if artifact is not None else None
+        return self._moves.get(applied.metadata.get("version_id")) if applied else None
+
+    def _move_source_writable(self) -> bool:
+        """Whether this dashboard, the source of a move, is stored, editable and unchanged elsewhere."""
+        if self.read_only or self.store is None or self.dashboard is None:
+            return False
+        stored = self.store._load_any(self.dashboard.asset_id)
+        return (
+            stored is not None
+            and self._dashboard_authorized(stored, "view")
+            and self._dashboard_authorized(stored, "edit")
+            and stored.revision == self.dashboard.revision
+        )
+
+    def _separate_moved_uids(self, model: AssetModel) -> list[tuple[str, str, dict[str, str]]]:
+        """Give nodes of *model* that a move left in its target a uid of their own; return the changes.
+
+        A node a move sent to another asset keeps its uid there. When a
+        version from before the move, or one after an undo that left the
+        target as it was, puts the node back here, it gets a uid derived from
+        the original and this dashboard, the same every time, and
+        ``copied_from`` pointing at the node the target holds, so no two
+        nodes share a uid whichever versions are restored, in this session
+        or a later one.
+        """
+        from panel_flowdash import move
+
+        artifact = self._history.artifact if self._history.active else None
+        if self.store is None or artifact is None or not self._separate_uids:
+            return []
+        changes = []
+        held: dict[str, set[str]] = {}
+        for version in artifact.versions:
+            metadata = version.metadata
+            args = metadata.get("args") or {}
+            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
+                continue
+            target_id = args.get("target")
+            if target_id not in held:
+                other = self.store._load_any(target_id)
+                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+            for iid, (uid, target_uid) in args["uids"].items():
+                item = model.node(iid)
+                if item is None or item.uid != uid or uid not in held[target_id]:
+                    continue
+                item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
+                item.copied_from = {"asset": target_id, "uid": target_uid}
+                changes.append((iid, item.uid, item.copied_from))
+        return changes
+
+    def _separate_canvas_uids(self) -> None:
+        """Apply :meth:`_separate_moved_uids` to the canvas without making an edit of it."""
+        for iid, uid, copied_from in self._separate_moved_uids(self.to_model()):
+            self._set_item_identity(iid, uid=uid, copied_from=copied_from)
+        self._history._head = self._history.snapshot()[1]
+
+    def _take_back_move(self, done) -> bool:
+        """Put the nodes of an undone move back here, and take them out of its target if it is unchanged.
+
+        The source is saved first, so a source that refuses leaves the target
+        alone; returns False, with nothing changed, when it does.
+        """
+        from panel_flowdash import move
+
+        if not self._move_source_writable():
+            return False
+        keeps = not move.can_take_back(self, done)
+        if keeps:
+            self._separate_canvas_uids()
+        try:
+            self.save()
+        except (AssetStoreError, RuntimeError, PermissionError):
+            return False
+        if keeps or not move.take_back(self, done):
+            if not keeps:
+                self._separate_canvas_uids()
+                self.save()
+            self._notify(
+                "warning",
+                f"{done.target.title} was changed after the move, so it keeps its copy of the nodes.",
+            )
+        else:
+            self._notify("info", f"Took the nodes back out of {done.target.title}.")
+        return True
+
+    def _put_back_move(self, done) -> bool:
+        """Put a redone move's nodes back in its target; return whether they went.
+
+        When the source or the target was changed, or can no longer be edited,
+        since the undo, the redo is undone again here so the nodes stay in
+        this dashboard rather than in neither. Nothing is written to the
+        target before the source is known to accept the move, and a source
+        that refuses to save gets the target put back as it was.
+        """
+        from panel_flowdash import move
+
+        warning = None
+        if not self._move_source_writable():
+            warning = f"{self.dashboard.title} can no longer be changed, so the nodes stay here."
+        elif not move.give_again(self, done):
+            warning = f"{done.target.title} was changed after the undo, so the nodes stay here."
+        else:
+            try:
+                self.save()
+                move.settle(self, done)
+                return True
+            except (AssetStoreError, RuntimeError, PermissionError):
+                move.take_back(self, done)
+                warning = f"{self.dashboard.title} could not be saved, so the nodes stay here."
+        self._history.undo()
+        self._notify("warning", warning)
+        return False
+
     # ------------------------------------------------------------------
     # Edit history
     # ------------------------------------------------------------------
@@ -10873,7 +11416,22 @@ class FlowDash(Viewer):
         PermissionError
             If undoing would bring back such a node; nothing changes.
         """
-        return self._history.undo(whole_runs=whole_runs)
+        moved = self._applied_move()
+        # The target may still be taken back, so the nodes keep their uids until it is known.
+        self._separate_uids = moved is None
+        try:
+            undone = self._history.undo(whole_runs=whole_runs)
+        finally:
+            self._separate_uids = True
+        if undone and moved is not None and self._applied_move() is not moved:
+            if not self._take_back_move(moved):
+                self._history.redo()
+                self._notify(
+                    "warning",
+                    f"{self.dashboard.title} can no longer be changed, so the move was not undone.",
+                )
+                return False
+        return undone
 
     def redo(self) -> bool:
         """Redo what the last :meth:`undo` undid, all of it, and return whether anything was redone.
@@ -10885,7 +11443,10 @@ class FlowDash(Viewer):
         PermissionError
             As for :meth:`undo`.
         """
-        return self._history.redo()
+        redone = self._history.redo()
+        if redone and (moved := self._applied_move()) is not None:
+            return self._put_back_move(moved)
+        return redone
 
     def _restore_version(self, text: str):
         """Make the canvas match a version of its history, as undo, redo and reverting do.
@@ -10896,6 +11457,7 @@ class FlowDash(Viewer):
         dashboard was opened, and never with what the version says of it.
         """
         model = self._restore_model(text)
+        self._separate_moved_uids(model)
         title = self._renamed_title(model.title)
         model.title = self.dashboard.title if self.dashboard is not None else title
         # Loading the whole model replaces the dashboard, whose stored title stays as it was.
@@ -10995,12 +11557,17 @@ class FlowDash(Viewer):
                     {"x": item.x, "y": item.y},
                     preview_output=item.preview_output,
                     collapsed=item.collapsed,
+                    description=item.description,
+                    output_schema=item.output_schema,
                     uid=item.uid,
                     copied_from=item.copied_from,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
                 tile = next(i for i in self._tile_items if i["instance_id"] == iid)
+                tile["description"] = after[iid].description
+                if after[iid].output_schema:
+                    tile["output_schema"] = copy.deepcopy(after[iid].output_schema)
                 tile["uid"] = after[iid].uid
                 if after[iid].copied_from is not None:
                     tile["copied_from"] = copy.deepcopy(after[iid].copied_from)
@@ -11941,9 +12508,9 @@ class FlowDash(Viewer):
 
     def _show_save_conflict(self):
         """Offer to reload the stored dashboard or save the canvas as a copy."""
-        keep = pmui.Button(label="Keep editing", variant="text")
-        reload = pmui.Button(label="Reload", color="danger", variant="outlined")
-        copy = pmui.Button(label="Save as copy", color="primary")
+        keep = cancel_button("Keep editing")
+        reload = pmui.Button(label="Reload", color="error", variant="text")
+        copy = primary_button("Save as copy")
         # Under threaded Panel two clicks can be dispatched concurrently, and a
         # second "Save as copy" must not create a second copy.
         answered = threading.Lock()
@@ -11968,9 +12535,9 @@ class FlowDash(Viewer):
                     "and shows the latest version. **Save as copy** keeps your "
                     "changes in a new dashboard."
                 ),
-                pn.Row(pn.layout.HSpacer(), keep, reload, copy, sizing_mode="stretch_width"),
                 sizing_mode="stretch_width",
             ),
+            actions=dialog_actions(copy, keep, extra=[reload]),
         )
 
     def _dashboard_authorized(self, model: AssetModel, access: str) -> bool:

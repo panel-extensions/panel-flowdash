@@ -66,8 +66,8 @@ from panel_flowdash.ui.answer_card import (
     AddTarget,
     AnswerCard,
     answer_kind,
+    answer_title,
     card_time,
-    derive_title,
     find_sql,
 )
 from panel_flowdash.ui.answer_feedback import AnswerFeedback
@@ -81,6 +81,8 @@ from panel_flowdash.ui.chat_page import (
     answers_meta,
 )
 from panel_flowdash.ui.chat_steps import AnswerChat
+from panel_flowdash.ui.dialogs import make_dialog
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import BREAKPOINTS, SURFACE_CARD, m
 from panel_flowdash.util import is_failure
@@ -477,11 +479,12 @@ class ExploreFeed(Viewer):
             self._chat_column, self.outline, margin=0, sizing_mode="stretch_both"
         )
         self._trace_body = pn.Column(margin=0, sizing_mode="stretch_width")
-        self._trace = pmui.Dialog(
+        self._trace = make_dialog(
             self._trace_body,
             title="The trace of this answer",
+            size="large",
+            focus=False,
             close_on_click=True,
-            width=900,
             css_classes=["fd-answer-trace"],
         )
         editor.param.watch(self._on_dashboard, "dashboard")
@@ -1321,9 +1324,16 @@ class ExploreFeed(Viewer):
                 )
                 if p
             )
-        title = (item.get("config") or {}).get("title")
-        if not isinstance(title, str) or not title.strip():
-            title = derive_title(question) or entry_title
+        runs = exploration.runs()
+        title = (
+            answer_title(
+                item.get("config"),
+                question,
+                names.get(node, node),
+                follow_up=bool(runs) and run_id != runs[0],
+            )
+            or entry_title
+        )
         builds_on = self._builds_on(question, node, title)
         answer = (run_id, node)
         may_add = self._answer_placement(answer) is not None
@@ -2241,7 +2251,10 @@ class ExploreFeed(Viewer):
             items += [None, {"label": "Delete chat", "icon": "delete", "action": "delete"}]
         while items and items[0] is None:
             items.pop(0)
-        bar.menu.param.update(items=items, visible=bool(items))
+        deletes = bool(items) and items[-1].get("action") == "delete"
+        bar.menu.param.update(
+            items=items, visible=bool(items), stylesheets=menu_stylesheets(danger_last=deletes)
+        )
         self.outline.items = [
             {"label": title, "icon": _ANSWER_ICONS.get(kind, "insights"), "key": aid}
             for aid, title, kind in answers

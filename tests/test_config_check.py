@@ -602,6 +602,75 @@ class TestInspectorDraft:
         ]
         assert alerts == []
 
+    def _stored_editor(self, by_agent):
+        from panel_flowdash import MemoryAssetStore
+        from panel_flowdash.turns import agent_edits
+
+        editor = FlowDash(
+            COMPONENTS,
+            include_builtin_components=False,
+            notifications=False,
+            store=MemoryAssetStore(),
+            user="alice",
+        )
+        editor.new_dashboard("Checks")
+        if by_agent:
+            with agent_edits(run="run-1", question="Query it"):
+                query = editor.add_component(QUERY)
+        else:
+            query = editor.add_component(QUERY)
+        assert editor.made_by_agent(query) == by_agent
+        return editor, query
+
+    @pytest.mark.parametrize("by_agent", [False, True], ids=["human", "agent"])
+    async def test_save_waits_for_a_check_running_as_provenance_is_turned_off(self, by_agent):
+        editor, query = self._stored_editor(by_agent)
+        try:
+            form = self._form(editor, query)
+            await _checked(editor)
+            form._widgets["sql"].value = "SELECT 6"
+            await _checked(editor)
+            editor.save()
+            draft = editor._inspector._draft
+            form._widgets["sql"].value = "SELECT 42 SLOW"
+            await _check_started("SELECT 42 SLOW")
+            editor.provenance = False
+            assert editor._inspector._draft is draft and draft.busy
+            assert ("History" in editor._inspector._tab_labels) is False
+            editor._save_from_button()
+            assert await draft.settle(10)
+            await _settle(0.2)
+            stored = editor.store.load_asset(editor.user, editor.dashboard.asset_id)
+            assert stored.items[0].config["sql"] == "SELECT 42 SLOW"
+            assert not editor.dirty
+        finally:
+            editor.dispose()
+
+    @pytest.mark.parametrize("by_agent", [False, True], ids=["human", "agent"])
+    @pytest.mark.parametrize("change", ["provenance", "read_only"])
+    async def test_a_held_back_edit_survives_a_change_of_history_rights(self, by_agent, change):
+        editor, query = self._stored_editor(by_agent)
+        try:
+            form = self._form(editor, query)
+            await _checked(editor)
+            inspector = editor._inspector
+            draft = inspector._draft
+            form._widgets["sql"].value = "DROP t"
+            await _checked(editor)
+            assert inspector._status_info == ("Edit not applied", "warning")
+            setattr(editor, change, change == "read_only")
+            assert inspector._draft is draft
+            assert form._widgets["sql"].value == "DROP t"
+            assert inspector._status_info == ("Edit not applied", "warning")
+            alerts = [
+                a
+                for a in pn.Column(*inspector._body).select()
+                if "fd-config-check-alert" in getattr(a, "css_classes", [])
+            ]
+            assert len(alerts) == 1 and "Only SELECT statements are allowed." in alerts[0].object
+        finally:
+            editor.dispose()
+
     async def test_a_change_from_elsewhere_reaches_the_draft(self, editor):
         query = editor.add_component(QUERY)
         form = self._form(editor, query)

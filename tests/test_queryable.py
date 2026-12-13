@@ -42,6 +42,7 @@ from panel_flowdash.global_filters import (
 from panel_flowdash.port_types import port_types_compatible, single_number
 from panel_flowdash.queryable import (
     _ADAPTERS,
+    _implements_queryable,
     deliver_for_port,
     queryable_dataset,
     queryable_span,
@@ -960,8 +961,8 @@ class TestFlowDashQueryableIntegration:
         ops.connect("src.data", "md.table")
 
         md = editor._component_instances[ops._instance("md")]
-        assert isinstance(md.table, pd.DataFrame)
-        assert "Value: 99" in md._pane.object
+        assert md.table is source_q
+        assert "Value: 99" in md._editor.html
         editor.dispose()
 
     def test_failing_queryable_delivery_is_isolated_and_disposes_cleanly(self):
@@ -1014,3 +1015,97 @@ class TestFlowDashQueryableIntegration:
 
         # Dispose must not crash even with a failing Queryable wired into a pandas consumer.
         editor.dispose()
+
+    def test_is_queryable_fast_paths(self):
+        for scalar in (None, 0, 42, 3.14, True, "hello", b"bytes", {"a": 1}, [1, 2]):
+            assert not is_queryable(scalar)
+            assert try_as_queryable(scalar) is None
+        assert is_queryable(FLEET_PD)
+        q = NarwhalsQueryable(FLEET_PD)
+        assert is_queryable(q)
+        assert try_as_queryable(q) is q
+
+        class RegisteredQueryable:
+            pass
+
+        Queryable.register(RegisteredQueryable)
+        virt = RegisteredQueryable()
+        assert _implements_queryable(virt)
+        assert is_queryable(virt)
+        assert try_as_queryable(virt) is virt
+
+        class DynamicQueryable:
+            def __init__(self):
+                self.schema = dict
+                self.distinct_values = lambda col, limit=200: []
+                self.apply_filters = lambda predicates: (self, [])
+                self.to_frame = lambda *, limit=None: nw.from_native(FLEET_PD)
+
+        dyn = DynamicQueryable()
+        assert _implements_queryable(dyn)
+        assert is_queryable(dyn)
+        assert try_as_queryable(dyn) is dyn
+
+        class MixedQueryable:
+            def __init__(self):
+                self.schema = dict
+                self.distinct_values = lambda col, limit=200: []
+                self.to_frame = lambda *, limit=None: nw.from_native(FLEET_PD)
+
+            def apply_filters(self, predicates):
+                return self, []
+
+        mixed = MixedQueryable()
+        assert _implements_queryable(mixed)
+        assert is_queryable(mixed)
+        assert try_as_queryable(mixed) is mixed
+
+        class RaisingGetAttr:
+            def __getattr__(self, name):
+                raise RuntimeError(f"unexpected lookup {name!r}")
+
+        obj = RaisingGetAttr()
+        assert not _implements_queryable(obj)
+        assert not is_queryable(obj)
+        assert try_as_queryable(obj) is None
+
+    def test_combined_narwhals_predicates(self):
+        q = NarwhalsQueryable(FLEET_PD)
+        filtered_q, unapplied = q.apply_filters(
+            [
+                Predicate("state", "in", ("TX", "CA")),
+                Predicate("year", "range", (2005, 2020)),
+                Predicate("year", "range", ("not-a-number", "still-bad")),
+            ]
+        )
+        assert len(unapplied) == 1
+        assert unapplied[0].column == "year"
+        assert filtered_q.to_frame()["mw"].to_list() == [3.0, 4.0]
+
+        clean_q, clean_unapplied = q.apply_filters(
+            [
+                Predicate("state", "in", ("TX", "CA")),
+                Predicate("year", "range", (2005, 2020)),
+            ]
+        )
+        assert clean_unapplied == []
+        assert clean_q.to_frame()["mw"].to_list() == [3.0, 4.0]
+
+    def test_combined_narwhals_predicates_fallback_attributes_backend_error(self):
+        df = pd.DataFrame({"a": [1, 2, 3], "m": pd.Series([1, "x", 2.5], dtype=object)})
+        preds = [Predicate("a", "range", (1, 2)), Predicate("m", "range", (1, 2))]
+
+        q = NarwhalsQueryable(df)
+        filtered_q, unapplied = q.apply_filters(preds)
+        assert filtered_q.to_frame()["a"].to_list() == [1, 2]
+        assert unapplied == [
+            UnappliedFilter("m", "holds values the filter's cannot be compared with")
+        ]
+
+        # Result matches applying each predicate one by one.
+        step_q, step_unapplied = q, []
+        for pred in preds:
+            step_q, one_unapplied = step_q.apply_filters([pred])
+            step_unapplied.extend(one_unapplied)
+        assert filtered_q.to_frame()["a"].to_list() == step_q.to_frame()["a"].to_list()
+        assert unapplied == step_unapplied

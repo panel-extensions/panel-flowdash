@@ -8,6 +8,7 @@ only. The options of one tile are in the sidecar's Tile tab, see
 
 from __future__ import annotations
 
+import math
 import typing as t
 
 import panel as pn
@@ -86,7 +87,7 @@ GRID_EDIT_CSS = """
   outline: 2px solid var(--mui-palette-primary-main, #0072b5);
   outline-offset: 5px;
 }
-:host(.fd-unframed-band) .muuri-grid.muuri-constrained { box-shadow: none; }
+.muuri-grid.muuri-constrained { outline: none; border-radius: 0; }
 :host(.fd-split-preview) .muuri-handle { display: none !important; }
 :host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
 """
@@ -94,6 +95,42 @@ GRID_EDIT_CSS = """
 
 # The components off the grid listed at most, so a large dashboard's list stays quick to build.
 MAX_OFF_GRID = 20
+
+
+# Starts the stylesheet band_edges_css returns, so the editor can find and replace it.
+BAND_EDGES_MARKER = "/* fd-band-edges */"
+
+
+def band_edges_css(width: float | None) -> str:
+    """Return the stylesheet marking the edges of a screen *width* pixels wide on the tile grid.
+
+    TileGrid narrows the grid to a previewed band's widest screen and frames it
+    with a ring in the primary colour, which reads as a selection and, when the
+    band is at least as wide as the pane, outlines the whole dashboard. Instead
+    a faint line marks each side of the screen down the full height of the
+    pane, and only while the pane is wider than the screen, so there is an
+    edge to see. panel-tiles#32 makes this TileGrid's own default; this can go
+    once FlowDash requires a panel-tiles release with it.
+    """
+    # Breakpoints from an imported dashboard file are not type checked, and
+    # the width goes into a stylesheet, so anything but a positive number is dropped.
+    if (
+        isinstance(width, bool)
+        or not isinstance(width, (int, float))
+        or not math.isfinite(width)
+        or width <= 0
+    ):
+        return ""
+    edge = "var(--mui-palette-divider, rgba(127, 127, 127, 0.3))"
+    return f"""{BAND_EDGES_MARKER}
+.tile-grid {{ container-type: inline-size; }}
+@container (width > {width:g}px) {{
+  .muuri-grid.muuri-constrained {{
+    min-height: 100%;
+    box-shadow: -1px 0 0 0 {edge}, 1px 0 0 0 {edge};
+  }}
+}}
+"""
 
 
 def _caption(text: str, **kwargs) -> pmui.Typography:
