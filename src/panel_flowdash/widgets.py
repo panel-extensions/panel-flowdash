@@ -1062,14 +1062,16 @@ def _kpi_data_problems(config, inputs):
     schema = q.schema()
     meta = schema.get(column)
     if meta is None:
-        return [
-            f"The data has no column {column!r}. Its columns are: {', '.join(map(str, schema))}."
-        ]
+        names = list(map(str, schema))
+        listed = ", ".join(names[:20])
+        if len(names) > 20:
+            listed += f" and {len(names) - 20} more"
+        return [f"The data has no column {column!r}. Its columns are: {listed}."]
     aggregation = config.get("aggregation") or "first"
     if (
         aggregation in ("sum", "mean", "median")
         and meta.kind is not None
-        and meta.kind not in ("integer", "number")
+        and meta.kind not in ("integer", "number", "boolean")
     ):
         return [
             f"{aggregation} needs a numeric column, but {column!r} is {meta.kind or meta.dtype}."
