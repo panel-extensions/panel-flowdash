@@ -122,7 +122,11 @@ def submit_on_enter(button: pmui.Button, *objects: t.Any) -> None:
             source = field_ref()
             if source is not None:
                 typed = getattr(source, "value_input", None)
-                if typed is not None and source.value != typed:
+                if (
+                    isinstance(source.param["value"], param.String)
+                    and typed is not None
+                    and source.value != typed
+                ):
                     source.value = typed
             if target is not None:
                 _press(target)

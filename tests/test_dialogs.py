@@ -98,6 +98,24 @@ class TestMakeDialog:
         name.param.trigger("enter_pressed")
         assert seen == ["new"]
 
+    def test_enter_commits_a_password_nested_in_rows(self):
+        password = pmui.PasswordInput(label="Password", value="")
+        create = primary_button("Save")
+        seen = []
+        create.on_click(lambda _event: seen.append(password.value))
+        make_dialog(pn.Column(pn.Row(password)), title="T", primary=create)
+        password._process_events({"value_input": "secret"})
+        password.param.trigger("enter_pressed")
+        assert seen == ["secret"]
+
+    def test_enter_leaves_a_parsed_field_value_alone(self):
+        field = pmui.LiteralInput(value=3)
+        create = primary_button("Save")
+        make_dialog(field, title="T", primary=create)
+        field._process_events({"value_input": "not parsed"})
+        field.param.trigger("enter_pressed")
+        assert field.value == 3
+
     def test_enter_in_a_text_area_adds_a_line(self):
         note = pmui.TextAreaInput(label="Note")
         send = primary_button("Send feedback")
