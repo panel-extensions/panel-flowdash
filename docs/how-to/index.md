@@ -24,6 +24,8 @@ For the [analyst path](../paths/analyst.md). Background:
 - [Ask and Explore](enable-the-agent.md#ask-and-explore) on a dashboard
 - [Comment on Dashboards, Reports and Answers](comments.md): threads,
   mentions and resolving
+- [Move or Copy Nodes to Another Dashboard or Report](move-nodes.md): split
+  a dashboard or send part of it elsewhere
 
 ## Build Dashboards
 

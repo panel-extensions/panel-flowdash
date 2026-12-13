@@ -1537,6 +1537,8 @@ class Inspector(Viewer):
         action = item.get("action") if isinstance(item, dict) else None
         if action == "duplicate":
             self._duplicate_component(instance_id)
+        elif action in ("move", "copy"):
+            self.editor.offer_move([instance_id], action)
         elif action == "remove":
             self.editor.remove_component(instance_id)
         elif isinstance(action, str) and action.startswith("node:"):
@@ -1573,6 +1575,26 @@ class Inspector(Viewer):
         )
         button.on_click(lambda _event: self._group(instance_ids))
         objects.append(button)
+        if editor.may_move():
+            move_button = pmui.Button(
+                label="Move to…",
+                icon="drive_file_move",
+                variant="outlined",
+                margin=(8, 8, 0, 0),
+                sx={"textTransform": "none"},
+                css_classes=["fd-selection-move"],
+            )
+            copy_button = pmui.Button(
+                label="Copy to…",
+                icon="file_copy",
+                variant="outlined",
+                margin=(8, 0, 0, 0),
+                sx={"textTransform": "none"},
+                css_classes=["fd-selection-copy"],
+            )
+            move_button.on_click(lambda _event: editor.offer_move(instance_ids, "move"))
+            copy_button.on_click(lambda _event: editor.offer_move(instance_ids, "copy"))
+            objects.append(pn.Row(move_button, copy_button, margin=0))
         objects.append(
             _caption(
                 f"{len(grouped)} of them already belong to a group. Ungroup them first."
@@ -1678,6 +1700,13 @@ class Inspector(Viewer):
         menu_items: list[dict] = [
             {"label": "Duplicate", "icon": "content_copy", "action": "duplicate"}
         ]
+        if editor.may_move():
+            menu_items.extend(
+                [
+                    {"label": "Move to…", "icon": "drive_file_move", "action": "move"},
+                    {"label": "Copy to…", "icon": "file_copy", "action": "copy"},
+                ]
+            )
         menu_items.extend(
             {"label": action.label, "icon": action.icon, "action": f"node:{action.key}"}
             for action in editor.node_actions(instance_id)

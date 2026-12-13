@@ -46,6 +46,7 @@ from panel_flowdash import auto_layout, freshness
 from panel_flowdash._deprecated import accepts_dashboard_id
 from panel_flowdash.asset_store import (
     CHAT_KIND,
+    DASHBOARD_KIND,
     KINDS,
     REPORT_KIND,
     AssetConflictError,
@@ -203,6 +204,7 @@ from panel_flowdash.ui.layout_panel import (
     LayoutPanel,
     band_edges_css,
 )
+from panel_flowdash.ui.move_dialog import MoveDialog
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
     CARD_WIDTH,
@@ -1097,6 +1099,14 @@ def _placing(reason: PlacementReason):
         yield
     finally:
         _PLACING.reset(token)
+
+
+# The tile menu's Move to… and Copy to…, by the node action key they are sent as.
+_MOVE_MODES = {"flowdash:move": "move", "flowdash:copy": "copy"}
+_MOVE_ACTIONS = (
+    ("flowdash:move", "Move to…", "drive_file_move"),
+    ("flowdash:copy", "Copy to…", "file_copy"),
+)
 
 
 def copy_context(context: t.Mapping[str, t.Any]) -> dict[str, t.Any]:
@@ -2248,6 +2258,11 @@ class FlowDash(Viewer):
         self._recording_edit = False
         # Counts recorded edits, so a default knows whether an edit took it in.
         self._edit_count = 0
+        # Moves made in this session by their history version id, so undo can reach their target.
+        self._moves: dict[str, t.Any] = {}
+        self._separate_uids = True
+        # Whether the tiles' menus were last offered Move to… and Copy to…, see `_sync_move_actions`.
+        self._offered_move: bool | None = None
         # Defaults set while an edit rewired an input, by node, keys and `_edit_count` then.
         self._pending_defaults: list[tuple[str, list[str], int]] = []
         # Defaults set off the session's event loop, applied on it, see `set_default`.
@@ -2354,6 +2369,7 @@ class FlowDash(Viewer):
         for an editor created outside a session, call this yourself.
         """
         self._history.flush()
+        self._moves.clear()
         self._stop_refresh_timer()
         self._reset_canvas()
 
@@ -3664,6 +3680,11 @@ class FlowDash(Viewer):
         return action.run(NodeActionContext(self, instance_id))
 
     def _on_node_action(self, instance_id: str, key: str):
+        if key in _MOVE_MODES:
+            selected = list((self._flow.selection or {}).get("nodes") or ())
+            ids = selected if instance_id in selected else [instance_id]
+            self.offer_move(ids, _MOVE_MODES[key])
+            return
         try:
             self.run_node_action(instance_id, key)
         except PermissionError as exc:
@@ -4160,13 +4181,20 @@ class FlowDash(Viewer):
             show_in_editor=show_in_editor,
             how_made=self.made_by_agent(instance_id),
             node_actions=[
-                (a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)
+                *((a.key, a.label, a.icon) for a in self.node_actions(instance_id, admin=admin)),
+                *(_MOVE_ACTIONS if self.may_move() else ()),
             ],
         )
         tile.set_provenance(*self._provenance_notes(instance_id))
         if isinstance(tile.view, FailureOverlay):
             for button in tile.view.actions:
                 button.visible = show_in_editor
+
+    @param.depends("dashboard", watch=True)
+    def _sync_move_actions(self):
+        """Offer Move to… and Copy to… in the tiles' menus once the dashboard is saved, and not before."""
+        if self.may_move() != self._offered_move:
+            self._sync_tile_actions()
 
     @param.depends(
         "editable",
@@ -4181,6 +4209,7 @@ class FlowDash(Viewer):
     def _sync_tile_actions(self, only: t.Collection[str] | None = None):
         """Offer each tile's actions and provenance anew, or only those of the nodes in *only*."""
         self._tile_signatures = self._node_signatures()
+        self._offered_move = self.may_move()
         mode = self._action_mode()
         admin = any(a.admin_only and mode in a.modes for a in node_actions()) and self.is_admin()
         for item in self._tile_items:
@@ -4927,6 +4956,9 @@ class FlowDash(Viewer):
         self._flow.on("node_moved", self._on_node_moved)
         self._tile_grid.param.watch(self._on_tile_layout_edited, ["layout", "responsive_layouts"])
         self._settings_dialog = self._build_settings_dialog()
+        self._move_dialog = MoveDialog(self)
+        # Opens another dashboard or report by id; the app sets it, e.g. for the move dialog's Open.
+        self.open_asset: t.Callable[[str], None] | None = None
         self._settings_button.on_click(lambda _event: self._settings_view.show("general"))
         self._palette_section = self._palette_panel
         # Specs registered after a lazy import replace the node types, and give
@@ -6328,6 +6360,7 @@ class FlowDash(Viewer):
             self._import_dialog,
             self._settings_dialog,
             self._transform_offer.dialog,
+            self._move_dialog.dialog,
         ]
         shared_dialog = page_dialog() if self.include_page_dialog else None
         if shared_dialog is not None:
@@ -11094,6 +11127,254 @@ class FlowDash(Viewer):
         self.param.trigger("saved")
         return model
 
+    def move_to(
+        self,
+        node_ids: t.Iterable[str],
+        target: str | None = None,
+        *,
+        kind: str = DASHBOARD_KIND,
+        title: str = "",
+        mode: str = "move",
+        downstream: str | None = None,
+    ):
+        """Move or copy nodes, with the upstream they need, to another dashboard or report.
+
+        *target* is the id of a dashboard or report the user may edit; None
+        creates a new one of *kind* titled *title*. With *mode* ``"move"``
+        the nodes leave this dashboard, keeping their uids, as one edit that
+        :meth:`undo` takes back, out of the target too as long as nobody has
+        edited it since; both dashboards are saved. *downstream* decides what
+        happens to a node left behind that reads from a moved node, one of
+        ``"copy"``, ``"include"`` or ``"disconnect"``, see
+        :func:`panel_flowdash.graph_ops.plan_move`. With *mode* ``"copy"``
+        this dashboard is left as it is.
+
+        Returns the :class:`panel_flowdash.move.Transfer`.
+
+        Raises
+        ------
+        RuntimeError
+            If :attr:`read_only` is set, or, for a move, :attr:`authorize_dashboard`
+            no longer grants edit access to this dashboard (which also sets
+            :attr:`read_only`).
+        PermissionError
+            If the user may not edit the target, or may no longer view this dashboard.
+        ValueError
+            If there is no store or saved dashboard, it is a chat, or there is nothing to move.
+        """
+        from panel_flowdash import move
+        from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM
+
+        if self.read_only:
+            raise _ReadOnlyEditorError("This dashboard is read-only.")
+        if self.store is None or self.dashboard is None:
+            raise ValueError("Only a saved dashboard or report can send nodes to another one.")
+        if self.dashboard.kind == CHAT_KIND:
+            raise ValueError("Nodes cannot be moved or copied out of a chat.")
+        stored = self.store._load_any(self.dashboard.asset_id)
+        if stored is None:
+            raise ValueError("This dashboard is no longer stored, so nothing can leave it.")
+        if not self._dashboard_authorized(stored, "view"):
+            raise PermissionError("You no longer have access to this dashboard.")
+        if mode == move.MOVE and not self._dashboard_authorized(stored, "edit"):
+            self.read_only = True
+            raise _ReadOnlyEditorError(
+                "You no longer have edit access to this dashboard, so nothing moved."
+            )
+        if mode == move.MOVE and stored.revision != self.dashboard.revision:
+            raise ValueError(
+                f"{stored.title} was changed elsewhere since you opened it. "
+                "Reload it before moving nodes out of it."
+            )
+        self._apply_queued_defaults()
+        self._record_defaults()
+        self._history.flush()
+        model = self.to_model()
+        uids = {item.instance_id: item.uid for item in model.nodes()}
+        done = move.transfer(
+            self,
+            model,
+            node_ids,
+            move.Target(target, kind, title),
+            mode=mode,
+            downstream=downstream or DEFAULT_DOWNSTREAM,
+        )
+        if mode != move.MOVE:
+            return done
+        uid_map = done.result.uid_map
+        args = {
+            "target": done.target.asset_id,
+            "nodes": len(done.result.plan.moved),
+            "uids": {
+                iid: [uids[iid], uid_map.get(uids[iid], uids[iid])]
+                for iid in done.result.plan.moved
+                if iid in uids
+            },
+        }
+        try:
+            # Atomic: a source that cannot save is put back as it was, with no version of the move.
+            with self._history.grouped(atomic=True):
+                with self._quiet_history():
+                    self.load_model(model)
+                self._record_edit(done.label, op=move.MOVE_OP, args=args)
+                self.save()
+        except BaseException:
+            move.revert(self, done)
+            raise
+        applied = self._history.artifact.applied_version if self._history.artifact else None
+        if applied is not None:
+            self._moves[applied.metadata.get("version_id")] = done
+        try:
+            move.settle(self, done)
+        except Exception:
+            # The move is saved in both assets; leftover thread copies in the source are harmless.
+            logger.warning("Could not drop the moved threads from the source", exc_info=True)
+        return done
+
+    def may_move(self) -> bool:
+        """Whether Move to… and Copy to… are offered: a saved dashboard or report the user may edit.
+
+        Also in view mode, where a tile's menu offers them.
+        """
+        return (
+            not self.read_only
+            and self.store is not None
+            and self.dashboard is not None
+            and self.dashboard.kind != CHAT_KIND
+        )
+
+    def offer_move(
+        self,
+        node_ids: t.Iterable[str],
+        mode: str = "move",
+        *,
+        target: str | None = None,
+        title: str = "",
+        downstream: str | None = None,
+    ):
+        """Open the Move to… dialog for *node_ids*, preset to *mode* ``"move"`` or ``"copy"``.
+
+        *target* preselects a dashboard or report by id, or ``"new:dashboard"``
+        or ``"new:report"`` with *title*. Nothing changes until the person confirms.
+        """
+        self._move_dialog.offer(node_ids, mode, target=target, title=title, downstream=downstream)
+
+    def _applied_move(self):
+        artifact = self._history.artifact if self._history.active else None
+        applied = artifact.applied_version if artifact is not None else None
+        return self._moves.get(applied.metadata.get("version_id")) if applied else None
+
+    def _move_source_writable(self) -> bool:
+        """Whether this dashboard, the source of a move, is stored, editable and unchanged elsewhere."""
+        if self.read_only or self.store is None or self.dashboard is None:
+            return False
+        stored = self.store._load_any(self.dashboard.asset_id)
+        return (
+            stored is not None
+            and self._dashboard_authorized(stored, "view")
+            and self._dashboard_authorized(stored, "edit")
+            and stored.revision == self.dashboard.revision
+        )
+
+    def _separate_moved_uids(self, model: AssetModel) -> list[tuple[str, str, dict[str, str]]]:
+        """Give nodes of *model* that a move left in its target a uid of their own; return the changes.
+
+        A node a move sent to another asset keeps its uid there. When a
+        version from before the move, or one after an undo that left the
+        target as it was, puts the node back here, it gets a uid derived from
+        the original and this dashboard, the same every time, and
+        ``copied_from`` pointing at the node the target holds, so no two
+        nodes share a uid whichever versions are restored, in this session
+        or a later one.
+        """
+        from panel_flowdash import move
+
+        artifact = self._history.artifact if self._history.active else None
+        if self.store is None or artifact is None or not self._separate_uids:
+            return []
+        changes = []
+        held: dict[str, set[str]] = {}
+        for version in artifact.versions:
+            metadata = version.metadata
+            args = metadata.get("args") or {}
+            if metadata.get("op") != move.MOVE_OP or not args.get("uids"):
+                continue
+            target_id = args.get("target")
+            if target_id not in held:
+                other = self.store._load_any(target_id)
+                held[target_id] = {i.uid for i in other.nodes()} if other is not None else set()
+            for iid, (uid, target_uid) in args["uids"].items():
+                item = model.node(iid)
+                if item is None or item.uid != uid or uid not in held[target_id]:
+                    continue
+                item.uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"{model.asset_id}:{uid}"))
+                item.copied_from = {"asset": target_id, "uid": target_uid}
+                changes.append((iid, item.uid, item.copied_from))
+        return changes
+
+    def _separate_canvas_uids(self) -> None:
+        """Apply :meth:`_separate_moved_uids` to the canvas without making an edit of it."""
+        for iid, uid, copied_from in self._separate_moved_uids(self.to_model()):
+            self._set_item_identity(iid, uid=uid, copied_from=copied_from)
+        self._history._head = self._history.snapshot()[1]
+
+    def _take_back_move(self, done) -> bool:
+        """Put the nodes of an undone move back here, and take them out of its target if it is unchanged.
+
+        The source is saved first, so a source that refuses leaves the target
+        alone; returns False, with nothing changed, when it does.
+        """
+        from panel_flowdash import move
+
+        if not self._move_source_writable():
+            return False
+        keeps = not move.can_take_back(self, done)
+        if keeps:
+            self._separate_canvas_uids()
+        try:
+            self.save()
+        except (AssetStoreError, RuntimeError, PermissionError):
+            return False
+        if keeps or not move.take_back(self, done):
+            if not keeps:
+                self._separate_canvas_uids()
+                self.save()
+            self._notify(
+                "warning",
+                f"{done.target.title} was changed after the move, so it keeps its copy of the nodes.",
+            )
+        else:
+            self._notify("info", f"Took the nodes back out of {done.target.title}.")
+        return True
+
+    def _put_back_move(self, done) -> bool:
+        """Put a redone move's nodes back in its target; return whether they went.
+
+        When the source or the target was changed, or can no longer be edited,
+        since the undo, the redo is undone again here so the nodes stay in
+        this dashboard rather than in neither. Nothing is written to the
+        target before the source is known to accept the move, and a source
+        that refuses to save gets the target put back as it was.
+        """
+        from panel_flowdash import move
+
+        warning = None
+        if not self._move_source_writable():
+            warning = f"{self.dashboard.title} can no longer be changed, so the nodes stay here."
+        elif not move.give_again(self, done):
+            warning = f"{done.target.title} was changed after the undo, so the nodes stay here."
+        else:
+            try:
+                self.save()
+                move.settle(self, done)
+                return True
+            except (AssetStoreError, RuntimeError, PermissionError):
+                move.take_back(self, done)
+                warning = f"{self.dashboard.title} could not be saved, so the nodes stay here."
+        self._history.undo()
+        self._notify("warning", warning)
+        return False
+
     # ------------------------------------------------------------------
     # Edit history
     # ------------------------------------------------------------------
@@ -11135,7 +11416,22 @@ class FlowDash(Viewer):
         PermissionError
             If undoing would bring back such a node; nothing changes.
         """
-        return self._history.undo(whole_runs=whole_runs)
+        moved = self._applied_move()
+        # The target may still be taken back, so the nodes keep their uids until it is known.
+        self._separate_uids = moved is None
+        try:
+            undone = self._history.undo(whole_runs=whole_runs)
+        finally:
+            self._separate_uids = True
+        if undone and moved is not None and self._applied_move() is not moved:
+            if not self._take_back_move(moved):
+                self._history.redo()
+                self._notify(
+                    "warning",
+                    f"{self.dashboard.title} can no longer be changed, so the move was not undone.",
+                )
+                return False
+        return undone
 
     def redo(self) -> bool:
         """Redo what the last :meth:`undo` undid, all of it, and return whether anything was redone.
@@ -11147,7 +11443,10 @@ class FlowDash(Viewer):
         PermissionError
             As for :meth:`undo`.
         """
-        return self._history.redo()
+        redone = self._history.redo()
+        if redone and (moved := self._applied_move()) is not None:
+            return self._put_back_move(moved)
+        return redone
 
     def _restore_version(self, text: str):
         """Make the canvas match a version of its history, as undo, redo and reverting do.
@@ -11158,6 +11457,7 @@ class FlowDash(Viewer):
         dashboard was opened, and never with what the version says of it.
         """
         model = self._restore_model(text)
+        self._separate_moved_uids(model)
         title = self._renamed_title(model.title)
         model.title = self.dashboard.title if self.dashboard is not None else title
         # Loading the whole model replaces the dashboard, whose stored title stays as it was.
