@@ -21,8 +21,9 @@ pytestmark = [pytest.mark.ui, pytest.mark.filterwarnings("ignore:reference alrea
 TIMEOUT = 10000
 CLEAR = "rgba(0, 0, 0, 0)"
 
-# The Assistant drawer's border, the left edge of its content (the frame's
-# child other than the handle) and the colour of the handle's line.
+# The Assistant drawer's edge (the outside of its border), the inside of its
+# border, the left edge of its content (the frame's child other than the handle)
+# and the colour of the handle's line.
 _DRAWER = """() => {
   const all = (sel, root = document, out = []) => {
     root.querySelectorAll("*").forEach((el) => {
@@ -43,6 +44,7 @@ _DRAWER = """() => {
     .find((el) => el && el !== host)
   const box = paper.getBoundingClientRect()
   return {
+    edge: box.left,
     border: box.left + parseFloat(getComputedStyle(paper).borderLeftWidth),
     content: content.getBoundingClientRect().left,
     line: getComputedStyle(bar, "::after").backgroundColor,
@@ -89,25 +91,30 @@ def test_the_assistant_drawers_content_starts_at_its_border(page, scheme):
     edges = page.evaluate(_DRAWER)
     assert abs(edges["content"] - edges["border"]) <= 1
     assert edges["line"] == CLEAR
+    # The handle is centred on the border and hit on both sides of it.
     box = handle.bounding_box()
-    assert abs(box["x"] - edges["border"]) <= 1 and box["width"] <= 8
+    edge = edges["edge"]
+    assert abs(box["x"] + box["width"] / 2 - (edge + edges["border"]) / 2) <= 1
+    assert box["width"] <= 8
+    y = box["y"] + box["height"] / 2
+    wait_until(lambda: _hit(page, edge, y) == "Resize Assistant", page, timeout=TIMEOUT)
+    assert _hit(page, edge - 2, y) == _hit(page, edge + 2, y) == "Resize Assistant"
 
-    # Hovered, it shows a line and the resize cursor, and dragging it still resizes the drawer.
-    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
-    wait_until(lambda: _hit(page, x, y) == "Resize Assistant", page, timeout=TIMEOUT)
-    page.mouse.move(x, y)
+    # Hovered, it shows a line and the resize cursor, and dragging it from the
+    # drawer's edge moves that edge as far as the pointer.
+    page.mouse.move(edge, y)
     wait_until(lambda: page.evaluate(_DRAWER)["line"] != CLEAR, page, timeout=TIMEOUT)
     assert handle.evaluate("el => getComputedStyle(el).cursor") == "col-resize"
     width = drawer.width
     page.mouse.down()
-    page.mouse.move(x - 100, y, steps=6)
+    page.mouse.move(edge - 100, y, steps=6)
     page.mouse.up()
     wait_until(lambda: abs(drawer.width - (width + 100)) <= 2, page, timeout=TIMEOUT)
     wait_until(
-        lambda: abs(page.evaluate(_DRAWER)["content"] - page.evaluate(_DRAWER)["border"]) <= 1,
-        page,
-        timeout=TIMEOUT,
+        lambda: abs(page.evaluate(_DRAWER)["edge"] - (edge - 100)) <= 2, page, timeout=TIMEOUT
     )
+    edges = page.evaluate(_DRAWER)
+    assert abs(edges["content"] - edges["border"]) <= 1
 
 
 def test_the_side_panels_handle_takes_no_room_beside_the_canvas(page):

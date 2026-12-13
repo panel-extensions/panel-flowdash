@@ -208,9 +208,7 @@ def test_a_press_between_tiles_selects_no_text_but_tile_text_stays_selectable(pa
     )
     assert page.evaluate(_SELECTED) == ""
 
-    text = stable_box(tiles.nth(1).get_by_text("Lorem ipsum").first, page)
-    _drag(page, (text["x"] + 20, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
-    assert "ipsum" in page.evaluate(_SELECTED)
+    _select_tile_text(page, tiles)
 
 
 def test_a_selection_made_before_dragging_another_tile_is_kept(page, browser_name):
