@@ -13,8 +13,8 @@ arrange them in the browser, ask questions about the data, and serve the project
 to your team.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/hero-dark.webp">
-  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/hero-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/hero-dark.webp">
+  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/hero-light.webp">
 </picture>
 
 ## Why FlowDash
@@ -65,12 +65,12 @@ wires it to a second component.
 
 <table>
   <tr>
-    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
-    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
+    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
-    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
+    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/1587cd16bd2738726b44558473a8d9bd6652c25c/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
   </tr>
 </table>
 
