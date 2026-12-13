@@ -322,9 +322,9 @@ _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
-# The code panel in the Spec tab takes the sidecar's height below its header and tabs.
+# The code panel in the Spec tab fills its page below the tabs; a short page scrolls to it.
 _SPEC_TAB_CSS = """
-:host { height: max(420px, calc(100dvh - 178px)); }
+:host { min-height: 360px; }
 :host(.fd-in-sheet) { height: max(320px, calc(85dvh - 120px)); }
 .fd-code-panel { min-width: 0 !important; }
 """
@@ -936,15 +936,18 @@ class Inspector(Viewer):
         self.collapse_button.on_click(lambda _event: self.fold(True))
         self.expand_button.on_click(lambda _event: self.fold(False))
         # A Material UI column follows its contents' height as a form grows, e.g. by
-        # a row of thresholds, so what follows the tabs moves down with it.
-        self._body = pmui.Column(sizing_mode="stretch_width", margin=(0, 16, 16, 16))
+        # a row of thresholds, so what follows the tabs moves down with it. Beside
+        # the canvas it fills the panel's height: a component's header and tabs stay
+        # put while its tab scrolls, and any other view scrolls here.
+        self._body = pmui.Column(
+            sizing_mode="stretch_both", scroll="y-auto", margin=(0, 16, 16, 16)
+        )
         self._panel = pmui.Column(
             self.collapse_button,
             self._body,
             self.expand_button,
             width=self.width,
             sizing_mode="stretch_height",
-            scroll="y-auto",
             margin=0,
             sx=_PANEL_SX,
         )
@@ -1785,7 +1788,7 @@ class Inspector(Viewer):
         if self._has_spec_tab(instance_id, spec):
             self._spec_column = pn.Column(
                 margin=0,
-                sizing_mode="stretch_width",
+                sizing_mode="stretch_width" if self.sheet else "stretch_both",
                 css_classes=["fd-spec-tab", "fd-in-sheet"] if self.sheet else ["fd-spec-tab"],
                 stylesheets=[_SPEC_TAB_CSS],
             )
@@ -1805,10 +1808,10 @@ class Inspector(Viewer):
         if tab not in self._tab_labels:
             tab = SETTINGS
         tabs = pmui.Tabs(
-            *pages,
+            *((label, self._tab_page(page)) for label, page in pages),
             active=self._tab_labels.index(tab),
             dynamic=True,
-            sizing_mode="stretch_width",
+            sizing_mode="stretch_width" if self.sheet else "stretch_both",
             margin=0,
             sx=_TABS_SX,
             css_classes=["fd-sidecar-tabs"],
@@ -1862,6 +1865,21 @@ class Inspector(Viewer):
         if tab == HISTORY:
             self._fill_history()
         return [header, description_field, provenance, tabs]
+
+    def _tab_page(self, page: Viewable) -> Viewable:
+        """Hold a tab's content, scrolling on its own beside the canvas.
+
+        In a sheet the sheet scrolls as a whole instead.
+        """
+        if self.sheet:
+            return page
+        return pn.Column(
+            page,
+            margin=0,
+            sizing_mode="stretch_both",
+            scroll="y-auto",
+            css_classes=["fd-tab-page"],
+        )
 
     def _description_field(self, instance_id: str) -> Viewable:
         """Small one-line text input under the header for editing the node's description."""
@@ -2775,9 +2793,11 @@ class Inspector(Viewer):
             self._panel.param.update(
                 width=None, sizing_mode="stretch_width", sx={"bgcolor": "background.paper"}
             )
+            self._body.param.update(sizing_mode="stretch_width", scroll=False)
             self._frame.sizing_mode = "stretch_width"
         else:
             self._panel.param.update(sizing_mode="stretch_height", sx=_PANEL_SX)
+            self._body.param.update(sizing_mode="stretch_both", scroll="y-auto")
             self._frame.sizing_mode = "stretch_height"
         self._sync_collapsed()
         # The header's buttons follow the sheet's touch target size.
