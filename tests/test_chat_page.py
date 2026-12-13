@@ -8,6 +8,7 @@ import pytest
 from panel_agents import RunState, events as ev
 from panel_agents.components import step_list as pa_step_list
 
+from panel_flowdash.agent.chrome import TOOL_LABELS
 from panel_flowdash.agent.step_text import (
     NOTICE_ACTIONS,
     NOTICES,
@@ -23,7 +24,7 @@ from panel_flowdash.agent.step_text import (
 )
 from panel_flowdash.home import DataChip
 from panel_flowdash.ui.chat_page import ChatBar, ChatOutline, ScopeChip, answers_meta
-from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid
+from panel_flowdash.ui.chat_steps import AnswerChat, Notice, WhatIDid, step_data
 
 STEP_LIST_SOURCE = pathlib.Path(pa_step_list.__file__).with_suffix(".jsx")
 
@@ -170,14 +171,9 @@ _STEP_ARGS = {
 @pytest.mark.parametrize("status", ["failed", "denied", "stopped"])
 @pytest.mark.parametrize(
     "tool",
-    sorted(
-        {*STEP_TEXT, *__import__("panel_flowdash.agent.chrome", fromlist=["x"]).TOOL_LABELS}
-        | {"frobnicate_rows"}
-    ),
+    sorted({*STEP_TEXT, *TOOL_LABELS, "frobnicate_rows"}),
 )
 def test_a_step_that_did_not_finish_says_what_it_could_not_do(tool, status):
-    from panel_flowdash.ui.chat_steps import step_data
-
     call = _state_call(
         tool, dict(_STEP_ARGS), None, "failed" if status != "stopped" else "running"
     )
@@ -189,9 +185,23 @@ def test_a_step_that_did_not_finish_says_what_it_could_not_do(tool, status):
     assert verb == verb.lower(), label
 
 
-def test_a_host_words_what_its_step_could_not_do():
-    from panel_flowdash.ui.chat_steps import step_data
+@pytest.mark.parametrize(
+    ("args", "label"),
+    [
+        ({"component": "Test/sql", "config": {"sql": "SELECT 1"}}, "Couldn't run the query"),
+        ({"component": "Sources/table"}, "Couldn't look at table"),
+        ({"component": "Views/kpi"}, "Couldn't draw kpi"),
+        ({"component": "Transforms/filter"}, "Couldn't shape the data with filter"),
+        ({"component": "Widgets/select"}, "Couldn't add select"),
+    ],
+    ids=["sql", "sources", "views", "transforms", "other"],
+)
+def test_a_node_that_could_not_be_added_says_what_kind_it_was(args, label):
+    call = _state_call("add_node", {"name": "q", **args}, None, "failed")
+    assert step_data(call)["label"] == label
 
+
+def test_a_host_words_what_its_step_could_not_do():
     register_step_text(
         {
             "add_metric": lambda args, _result: StepText(

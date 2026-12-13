@@ -17,12 +17,14 @@ from panel.tests.util import async_wait_until
 
 from panel_flowdash import FlowDash, MemoryAssetStore
 from panel_flowdash.app import FlowDashApp
+from panel_flowdash.component_spec import InputPort
 from panel_flowdash.util import (
     _confirmations,
     _dialogs,
     call_locked,
     close_dialog,
     confirm,
+    gate_view,
     open_dialog,
     page_dialog,
     run_locked,
@@ -728,3 +730,22 @@ async def test_run_locked_finishes_when_a_real_session_is_destroyed_mid_wait(ser
     gate.set()
     assert await asyncio.wait_for(task, 10) == "done"
     assert seen == [True, False]
+
+
+def test_a_gated_view_waits_on_the_source_of_its_missing_input_when_labels_repeat():
+    class Inputs(param.Parameterized):
+        primary = param.Parameter()
+        secondary = param.Parameter(default="literal")
+
+    state = Inputs()
+    ports = [InputPort("primary", label="Data"), InputPort("secondary", label="Data")]
+    sources = {"primary": ["query_a"], "secondary": []}
+    gated, _ = gate_view(pn.pane.Markdown("view"), state, ports, sources=sources.__getitem__)
+    placeholder, body = gated
+    assert placeholder.headline.object == "Waiting for Data"
+    assert placeholder.hint.object == "It appears once query_a has a value."
+    assert not body.visible
+
+    state.primary = "rows"
+
+    assert body.visible and not placeholder.visible

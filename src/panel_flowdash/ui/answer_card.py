@@ -103,17 +103,17 @@ def _request_text(question: str | None) -> str:
     return re.sub(rf"^(?:{MENTION_PATTERN}\s*)+", "", text)
 
 
-def _short_title(text: str, limit: int) -> str | None:
-    text = re.split(r"(?<=[.?!])\s", text)[0].rstrip("?.! ")
+def _truncate(text: str, limit: int) -> str:
     if len(text) > limit:
         text = text[:limit].rsplit(" ", 1)[0].rstrip(",;: ") + "…"
-    return text[:1].upper() + text[1:] if text else None
+    return text
 
 
 def derive_title(question: str | None, limit: int = 60) -> str | None:
     """Return a card title made from the question asked: its first sentence, capitalised, without the question mark."""
-    text = _request_text(question)
-    return _short_title(text, limit) if text else None
+    text = re.split(r"(?<=[.?!])\s", _request_text(question))[0].rstrip("?.! ")
+    text = _truncate(text, limit)
+    return text[:1].upper() + text[1:] if text else None
 
 
 _QUESTION_WORDS = frozenset(
@@ -141,7 +141,7 @@ def shown_title(config: t.Mapping[str, t.Any] | None) -> str | None:
         if isinstance(title, t.Mapping):
             title = title.get("text")
         if isinstance(title, list):
-            title = " ".join(str(line) for line in title)
+            title = " ".join(line for line in title if isinstance(line, str) and line.strip())
     return " ".join(title.split()) if isinstance(title, str) and title.strip() else None
 
 
@@ -166,8 +166,8 @@ def answer_title(
         if (derived := derive_title(question, limit)) is not None:
             return derived
     if (shown := shown_title(config)) is not None:
-        return _short_title(shown, limit)
-    name = node.replace("_", " ").strip()
+        return _truncate(shown, limit)
+    name = " ".join(node.replace("_", " ").split())
     return name[:1].upper() + name[1:] if name else None
 
 

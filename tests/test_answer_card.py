@@ -125,6 +125,34 @@ def test_a_follow_up_that_asks_nothing_is_titled_by_its_chart_else_its_node():
     )
 
 
+@pytest.mark.parametrize(
+    "chart_title",
+    [
+        "Avg. Fraud Rate by Merchant",
+        "Q4 vs. Q3 Fraud Rate",
+        "U.S. Merchant Fraud",
+        "iOS vs Android",
+    ],
+)
+def test_a_chart_title_keeps_its_abbreviations_and_casing(chart_title):
+    spec = {"spec": {"title": chart_title}}
+    assert answer_title(spec, "Use bars", "x", follow_up=True) == chart_title
+
+
+def test_a_long_chart_title_is_shortened_at_a_word():
+    spec = {"spec": {"title": "Fraud rate by merchant category, card network and issuing bank"}}
+    assert answer_title(spec, "Use bars", "x", follow_up=True, limit=30) == (
+        "Fraud rate by merchant…"
+    )
+
+
+def test_a_node_name_title_has_single_spaces_and_skips_blank_chart_lines():
+    assert answer_title({}, "Use bars", "rates__chart_", follow_up=True) == "Rates chart"
+    blank = {"spec": {"title": [None, " ", "Fraud rate"]}}
+    assert answer_title(blank, "Use bars", "x", follow_up=True) == "Fraud rate"
+    assert answer_title({"spec": {"title": [None]}}, "Use bars", "x", follow_up=True) == "X"
+
+
 def test_an_answers_kind():
     assert answer_kind("Line chart", "Test/line", "view", False) == "chart"
     assert answer_kind("KPI", "Test/kpi", "view", False) == "number"

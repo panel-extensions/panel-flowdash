@@ -512,6 +512,7 @@ def gate_view(
     if not ports:
         return view, None
     labels = {p.name: _input_label(p) for p in ports}
+    requires = [{"key": p.name, "required": True, "blocking": True} for p in ports]
 
     placeholder = WaitingPlaceholder()
     # The view is wrapped rather than toggled itself, since a component may
@@ -519,13 +520,13 @@ def gate_view(
     body = pn.Column(view, margin=0, sizing_mode="stretch_both")
 
     def update(*_):
-        missing = missing_inputs(state, ports)
+        missing_keys = {u["key"] for u in check_requirements(state, requires)}
+        missing_ports = [p for p in ports if p.name in missing_keys]
+        missing = [labels[p.name] for p in missing_ports]
         waiting_on: list[str] = []
         if missing and sources is not None:
             unconnected = False
-            for port in ports:
-                if labels[port.name] not in missing:
-                    continue
+            for port in missing_ports:
                 connected = sources(port.name) or []
                 unconnected = unconnected or not connected
                 waiting_on.extend(n for n in connected if n not in waiting_on)

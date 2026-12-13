@@ -1309,7 +1309,10 @@ class ExploreFeed(Viewer):
         runs = exploration.runs()
         title = (
             answer_title(
-                item.get("config"), question, node, follow_up=bool(runs) and run_id != runs[0]
+                item.get("config"),
+                question,
+                names.get(node, node),
+                follow_up=bool(runs) and run_id != runs[0],
             )
             or entry_title
         )

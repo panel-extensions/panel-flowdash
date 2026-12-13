@@ -3128,11 +3128,7 @@ class FlowDash(Viewer):
 
     def _input_sources(self, instance_id: str, port: str) -> list[str]:
         """Return the names of the nodes connected to the input *port* of *instance_id*."""
-        return [
-            self.node_name(edge["source"])
-            for edge in self._dataflow_graph.edges
-            if edge["target"] == instance_id and edge["target_port"] == port
-        ]
+        return [self.node_name(edge["source"]) for edge in self.node_inputs(instance_id, port)]
 
     def _sync_card_connections(self, instance_id: str):
         """Update a card's inputs: what they are connected to and whether a required one is missing."""

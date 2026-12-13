@@ -179,6 +179,21 @@ async def test_a_follow_up_that_asks_nothing_is_titled_by_what_it_shows(
     assert feed._answer_card(exploration, runner.run_id, "five_times").title == "Five times"
 
 
+async def test_an_unnamed_follow_up_node_is_titled_by_its_name_not_its_id(
+    store, monkeypatch, tmp_path
+):
+    _, chat_id, _ = await _ask(store, monkeypatch)
+    store = _reopened(store, tmp_path)
+    app, feed = _open(store, monkeypatch, chat_id, _agent(("add_node", {"component": "T/number"})))
+    runner = app._agent_session.explore_runner
+    await runner.run("Add another number")
+    exploration = app._agent_session.explorations.exploration()
+    (node,) = exploration.made_by(runner.run_id)
+    assert node.startswith("T__number")
+    title = feed._answer_card(exploration, runner.run_id, node).title
+    assert title.startswith("Number ") and "T " not in title and "  " not in title
+
+
 async def test_saving_a_chat_from_its_editor_keeps_its_answers(store, monkeypatch, tmp_path):
     app, chat_id, _ = await _ask(store, monkeypatch)
     app._editor.save(title="Renamed")
