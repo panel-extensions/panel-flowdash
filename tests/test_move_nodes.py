@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib.util
+
 import pytest
 
 from panel_flowdash import AssetEdge, AssetItem, AssetModel
@@ -14,6 +16,10 @@ from panel_flowdash.graph_ops import (
 )
 from panel_flowdash.groups import DashboardGroup
 from panel_flowdash.parameters import DashboardParameter
+
+needs_pydantic_ai = pytest.mark.skipif(
+    importlib.util.find_spec("pydantic_ai") is None, reason="needs pydantic_ai"
+)
 
 
 def _item(iid, component="comp", y=0, **config):
@@ -584,6 +590,7 @@ class _Ctx:
         self.tool_call_approved = approved
 
 
+@needs_pydantic_ai
 def test_the_agent_only_proposes_until_the_person_confirms(editor, store):
     from pydantic_ai.exceptions import ApprovalRequired
 
@@ -601,6 +608,7 @@ def test_the_agent_only_proposes_until_the_person_confirms(editor, store):
     assert [m.title for m in store.all_assets("report")] == ["Doubles"]
 
 
+@needs_pydantic_ai
 def test_a_proposal_naming_an_unknown_node_or_target_fails_before_asking(editor, store):
     from panel_flowdash.agent.ops import OperationError
     from panel_flowdash.agent.tools import copy_nodes as copy_tool
@@ -672,6 +680,7 @@ def test_other_approvals_keep_their_own_card(editor):
     assert isinstance(card, ApprovalCard)
 
 
+@needs_pydantic_ai
 def test_agent_tools_are_offered_where_assets_are_edited():
     from panel_flowdash.agent.tools import PROFILE_TOOLS
 
