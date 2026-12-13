@@ -43,6 +43,7 @@ from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.input_editor import LiteralEditor
 from panel_flowdash.ui.input_rows import InputRows, IssueList
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.node_card import (
     STATUS_TEXT,
     component_icon,
@@ -96,7 +97,6 @@ if t.TYPE_CHECKING:
     from panel_flowdash.component_spec import ComponentSpec
 
 INSPECTOR_WIDTH = SIDECAR_WIDTH
-HANDLE_WIDTH = 7
 
 SETTINGS, SPEC, DATA, TILE, HISTORY = "Settings", "Spec", "Data", "Tile", "History"
 
@@ -319,17 +319,6 @@ _PANEL_SX = {"borderLeft": 1, "borderColor": "divider", "bgcolor": "background.p
 # In a bottom sheet on a touch screen the header's buttons are 44 px touch targets.
 _SHEET_TARGET_SX = {"width": "44px", "height": "44px", "minWidth": "44px"}
 
-# MenuButton items take no colour, so the destructive last entry is styled by position.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type {
-  color: var(--mui-palette-error-main);
-}
-li.MuiMenuItem-root:last-of-type:not(:first-of-type) {
-  border-top: 1px solid var(--mui-palette-divider);
-  margin-top: 4px;
-  padding-top: 8px;
-}
-"""
 
 _SECTION_SX = {"color": "text.secondary", "fontWeight": 500}
 
@@ -959,15 +948,13 @@ class Inspector(Viewer):
             margin=0,
             sx=_PANEL_SX,
         )
-        # It resizes the frame holding it and the panel, so its sizes count itself.
         self.handle = DockHandle(
             orientation="vertical",
-            min_size=SIDECAR_MIN_WIDTH + HANDLE_WIDTH,
-            max_size=SIDECAR_MAX_WIDTH + HANDLE_WIDTH,
+            min_size=SIDECAR_MIN_WIDTH,
+            max_size=SIDECAR_MAX_WIDTH,
             max_ratio=0.5,
             label="Resize the side panel",
             sizing_mode="stretch_height",
-            width=HANDLE_WIDTH,
             margin=0,
         )
         self.handle.param.watch(self._on_resized, "size")
@@ -1016,7 +1003,7 @@ class Inspector(Viewer):
 
     def _on_resized(self, event):
         if event.new:
-            width = int(event.new) - HANDLE_WIDTH
+            width = int(event.new)
             self.width = max(SIDECAR_MIN_WIDTH, min(SIDECAR_MAX_WIDTH, width))
 
     @property
@@ -1024,7 +1011,7 @@ class Inspector(Viewer):
         """The width the panel takes beside the canvas: open, folded or 0 when hidden."""
         if not self.visible:
             return 0
-        return FOLDED_WIDTH if self.collapsed else self.width + HANDLE_WIDTH
+        return FOLDED_WIDTH if self.collapsed else self.width
 
     def open_tab(self, instance_id: str, tab: str, turn_id: str | None = None):
         """Show *tab* of the component *instance_id*, now if it is shown or else once selected.
@@ -1381,14 +1368,14 @@ class Inspector(Viewer):
                 icon="more_vert",
                 icon_size="18px",
                 description="More actions",
-                items=menu_items,
+                items=with_danger_last(menu_items),
                 size="small",
                 variant="text",
                 color="default",
                 margin=0,
                 align="center",
                 sx={**_OVERFLOW_SX, **_SHEET_TARGET_SX} if self.sheet else _OVERFLOW_SX,
-                stylesheets=[_DANGER_LAST_ITEM],
+                stylesheets=menu_stylesheets(danger_last=True),
                 css_classes=["fd-inspector-menu"],
             )
             if on_menu is not None:
@@ -2728,7 +2715,7 @@ class Inspector(Viewer):
         self.expand_button.visible = collapsed
         self.handle.visible = not collapsed
         self._panel.width = FOLDED_WIDTH if collapsed else self.width
-        width = FOLDED_WIDTH if collapsed else self.width + HANDLE_WIDTH
+        width = FOLDED_WIDTH if collapsed else self.width
         self._frame.styles = {"flex": "none", "width": f"{width}px", "min-width": f"{width}px"}
         self._sync_badge()
 

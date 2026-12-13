@@ -176,6 +176,12 @@ from panel_flowdash.ui.dashboard_bar import (
     fullscreen_toolbar,
     hide_on_phone,
 )
+from panel_flowdash.ui.dialogs import (
+    cancel_button,
+    dialog_actions,
+    make_dialog,
+    primary_button,
+)
 from panel_flowdash.ui.dock_handle import DockHandle
 from panel_flowdash.ui.drag_guard import GRID_DRAG_CSS, DragGuard
 from panel_flowdash.ui.global_filters import GlobalFilters
@@ -191,7 +197,12 @@ from panel_flowdash.ui.inspect_sheet import (
     value_status,
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
-from panel_flowdash.ui.layout_panel import GRID_EDIT_CSS, LayoutPanel
+from panel_flowdash.ui.layout_panel import (
+    BAND_EDGES_MARKER,
+    GRID_EDIT_CSS,
+    LayoutPanel,
+    band_edges_css,
+)
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
     CARD_WIDTH,
@@ -259,7 +270,12 @@ from panel_flowdash.ui.text import (
     text_typography,
 )
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
-from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
+from panel_flowdash.ui.tile_bands import (
+    band_labels,
+    band_max_width,
+    base_band,
+    reference_width,
+)
 from panel_flowdash.ui.tile_drag import TileDrag
 from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
@@ -338,8 +354,6 @@ MAX_NAME_LENGTH = 64
 
 _EMPTY_GRID_CONFIG = {"breakpoints": [], "responsive_layouts": {}, "reference_width": None}
 
-# Set on the tile grid while it previews a band without TileGrid's frame around it.
-_UNFRAMED_BAND = "fd-unframed-band"
 # Set on the tile grid in the Split tab, which shows the dashboard at the pane's width.
 _SPLIT_PREVIEW = "fd-split-preview"
 
@@ -5011,7 +5025,6 @@ class FlowDash(Viewer):
             max_ratio=ASK_MAX_RATIO,
             label="Resize Ask",
             region="Ask",
-            width=7,
             margin=0,
             sizing_mode="stretch_height",
         )
@@ -5714,8 +5727,8 @@ class FlowDash(Viewer):
                 self._mark_rearranged()
 
     def _build_clear_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Clear canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Clear canvas", destructive=True)
 
         def _on_confirm(_event):
             self._clear_dialog.open = False
@@ -5723,21 +5736,19 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._clear_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        return pmui.Dialog(
-            objects=[
-                markdown_pane(
-                    "Remove every component and connection from the canvas? "
-                    "Unsaved work will be lost."
-                ),
-            ],
-            actions=[cancel, confirm],
-            title="Clear canvas",
-            open=False,
+        return make_dialog(
+            markdown_pane(
+                "Remove every component and connection from the canvas? Unsaved work will be lost."
+            ),
+            title="Clear the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
 
     def _build_import_dialog(self):
-        cancel = pmui.Button(label="Cancel", variant="text")
-        confirm = pmui.Button(label="Replace canvas", color="danger")
+        cancel = cancel_button()
+        confirm = primary_button("Replace canvas", destructive=True)
 
         def _on_confirm(_event):
             model, self._pending_import = self._pending_import, None
@@ -5752,13 +5763,12 @@ class FlowDash(Viewer):
 
         cancel.on_click(lambda _event: self._import_dialog.param.update(open=False))
         confirm.on_click(_on_confirm)
-        dialog = pmui.Dialog(
-            objects=[
-                self._import_message,
-            ],
-            actions=[cancel, confirm],
-            title="Load dashboard file",
-            open=False,
+        dialog = make_dialog(
+            self._import_message,
+            title="Replace the canvas?",
+            size="small",
+            primary=confirm,
+            cancel=cancel,
         )
         dialog.param.watch(_on_closed, "open")
         return dialog
@@ -5948,16 +5958,17 @@ class FlowDash(Viewer):
             return
         grid = self._tile_grid
         band = self._preview_band()
-        # The frame TileGrid draws around a previewed band marks a screen width;
-        # the widest band is not one.
-        labels = [label for label in grid.param.preview_band.objects if label is not None]
-        framed = band is not None and band != labels[-1]
-        classes = [c for c in grid.css_classes if c not in (_UNFRAMED_BAND, _SPLIT_PREVIEW)]
-        if band is not None and not framed:
-            classes.append(_UNFRAMED_BAND)
+        classes = [c for c in grid.css_classes if c != _SPLIT_PREVIEW]
         if self._is_split and self.surface == "workspace":
             classes.append(_SPLIT_PREVIEW)
-        grid.param.update(preview_band=band, css_classes=classes)
+        stylesheets = [
+            s
+            for s in grid.stylesheets
+            if not (isinstance(s, str) and s.startswith(BAND_EDGES_MARKER))
+        ]
+        if edges := band_edges_css(band_max_width(grid.breakpoints, band)):
+            stylesheets.append(edges)
+        grid.param.update(preview_band=band, css_classes=classes, stylesheets=stylesheets)
         layout_panel.sync_bands()
 
     # ------------------------------------------------------------------
@@ -6494,7 +6505,7 @@ class FlowDash(Viewer):
         """The :class:`~panel_flowdash.ui.code_panel.CodePanel` docked under the canvas, made on first use."""
         if self._code_panel is None:
             panel = self._code_panel = CodePanel(editor=self, on_close=self.close_code_panel)
-            self._code_handle = DockHandle(sizing_mode="stretch_width", height=7, margin=0)
+            self._code_handle = DockHandle(sizing_mode="stretch_width", margin=0)
             self._code_handle.param.watch(self._on_code_dock_resized, "size")
             self._sync_code_dock_side()
             panel.param.watch(self._on_code_dock_moved, "dock")
@@ -9054,8 +9065,7 @@ class FlowDash(Viewer):
         open_dialog(
             self.node_name(instance_id),
             pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
-            width="lg",
-            full_width=True,
+            width="xlarge",
         )
 
         def deliver(result):
@@ -9118,8 +9128,7 @@ class FlowDash(Viewer):
                 min_width=_POPOUT_MIN_WIDTH,
                 margin=0,
             ),
-            width="lg",
-            full_width=True,
+            width="xlarge",
         )
 
     def node_description(self, instance_id: str) -> str:
@@ -12199,9 +12208,9 @@ class FlowDash(Viewer):
 
     def _show_save_conflict(self):
         """Offer to reload the stored dashboard or save the canvas as a copy."""
-        keep = pmui.Button(label="Keep editing", variant="text")
-        reload = pmui.Button(label="Reload", color="danger", variant="outlined")
-        copy = pmui.Button(label="Save as copy", color="primary")
+        keep = cancel_button("Keep editing")
+        reload = pmui.Button(label="Reload", color="error", variant="text")
+        copy = primary_button("Save as copy")
         # Under threaded Panel two clicks can be dispatched concurrently, and a
         # second "Save as copy" must not create a second copy.
         answered = threading.Lock()
@@ -12226,9 +12235,9 @@ class FlowDash(Viewer):
                     "and shows the latest version. **Save as copy** keeps your "
                     "changes in a new dashboard."
                 ),
-                pn.Row(pn.layout.HSpacer(), keep, reload, copy, sizing_mode="stretch_width"),
                 sizing_mode="stretch_width",
             ),
+            actions=dialog_actions(copy, keep, extra=[reload]),
         )
 
     def _dashboard_authorized(self, model: AssetModel, access: str) -> bool:

@@ -62,8 +62,8 @@ def test_create_validates_after_typing_and_submits_on_enter(page):
     page.get_by_role("button", name="New", exact=True).click()
     page.get_by_role("menuitem", name="Dashboard").click()
     dialog = page.get_by_role("dialog")
-    expect(dialog.get_by_text("Create dashboard")).to_be_visible()
-    create = dialog.get_by_role("button", name="Create", exact=True)
+    expect(dialog.get_by_role("heading", name="Create dashboard")).to_be_visible()
+    create = dialog.get_by_role("button", name="Create dashboard", exact=True)
     expect(create).to_be_disabled()
     expect(dialog.get_by_text("Name cannot be empty.")).to_have_count(0)
 
@@ -86,12 +86,12 @@ def test_rename_accepts_the_unchanged_name(page):
     store = _serve_launcher(page)
 
     dialog = _card_action(page, "Rename")
-    expect(dialog.get_by_text("Rename dashboard")).to_be_visible()
+    expect(dialog.get_by_role("heading", name="Rename dashboard")).to_be_visible()
     expect(dialog.get_by_label("Name", exact=True)).to_have_value("Sales")
     expect(dialog.get_by_text("A dashboard with this name already exists.")).to_have_count(0)
 
     cancel = dialog.get_by_role("button", name="Cancel")
-    rename = dialog.get_by_role("button", name="Rename", exact=True)
+    rename = dialog.get_by_role("button", name="Rename dashboard", exact=True)
     expect(rename).to_be_enabled()
     assert cancel.bounding_box()["x"] < rename.bounding_box()["x"]
 

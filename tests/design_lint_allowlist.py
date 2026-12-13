@@ -85,11 +85,6 @@ SPACING = {
         "margin=(4, 12, 4, 10)": 1,
         "margin=(8, 10)": 1,
     },
-    "ui/transform_offer.py": {
-        # The text lines up with the dialog's inputs at their default margin.
-        "margin=(0, 10, 8, 10)": 1,
-        "margin=(4, 10, 0, 10)": 1,
-    },
 }
 
 # Viewport breakpoints off BREAKPOINTS: none left.

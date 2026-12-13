@@ -62,6 +62,7 @@ from panel_flowdash.ui.controls_bar import (
     _row_width,
 )
 from panel_flowdash.ui.flush_tables import FLUSH_TABLES_CLASS
+from panel_flowdash.ui.menus import menu_stylesheets, with_danger_last
 from panel_flowdash.ui.report_editing import (
     KIND_LABELS,
     MIN_BLOCK_HEIGHT,
@@ -420,11 +421,6 @@ class _EditItem:
     updating: bool = False
     extras: dict = field(default_factory=dict)
 
-
-# The destructive last entry of a block's menu, in the error colour.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type { color: var(--mui-palette-error-main); }
-"""
 
 _MENU_SX = {
     "minWidth": 0,
@@ -2259,7 +2255,7 @@ class ReportView(Viewer):
             margin=0,
             align="start",
             sx=_MENU_SX,
-            stylesheets=[_DANGER_LAST_ITEM],
+            stylesheets=menu_stylesheets(danger_last=True),
             css_classes=["fd-report-block-menu"],
         )
         page_break = pn.pane.HTML(
@@ -2603,7 +2599,7 @@ class ReportView(Viewer):
         if index < count - 1:
             items.append({"label": "Move down", "icon": "arrow_downward", "action": "down"})
         items.append({"label": "Remove from report", "icon": "delete", "action": "remove"})
-        return items
+        return with_danger_last(items)
 
     def _can_show_table(self, instance_id: str) -> bool:
         """Whether a node shows its view by default and has an output a table could show instead."""

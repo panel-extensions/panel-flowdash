@@ -208,9 +208,7 @@ def test_a_press_between_tiles_selects_no_text_but_tile_text_stays_selectable(pa
     )
     assert page.evaluate(_SELECTED) == ""
 
-    text = stable_box(tiles.nth(1).get_by_text("Lorem ipsum").first, page)
-    _drag(page, (text["x"] + 5, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
-    assert "ipsum" in page.evaluate(_SELECTED)
+    _select_tile_text(page, tiles)
 
 
 def test_a_selection_made_before_dragging_another_tile_is_kept(page, browser_name):
@@ -243,8 +241,10 @@ def test_a_selection_made_before_dragging_another_tile_is_kept(page, browser_nam
 
 
 def _select_tile_text(page, tiles):
+    # Pressed well inside the line: Chromium starts no selection from the first
+    # few pixels of a line at a fractional x, next to the tile's unselectable frame.
     text = stable_box(tiles.nth(1).get_by_text("Lorem ipsum").first, page)
-    _drag(page, (text["x"] + 5, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
+    _drag(page, (text["x"] + 20, text["y"] + 8), (text["x"] + text["width"] - 10, text["y"] + 30))
     assert "ipsum" in page.evaluate(_SELECTED)
 
 
