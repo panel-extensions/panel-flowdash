@@ -8,6 +8,7 @@ from __future__ import annotations
 import typing as t
 
 from pydantic_ai import Agent, RunContext
+from pydantic_ai.capabilities import Capability
 
 from panel_flowdash.asset_store import CHAT_KIND, REPORT_KIND
 from panel_flowdash.home import scope_instructions
@@ -453,6 +454,14 @@ def create_agent(
             + (_REPORT if writes_report else "")
         )
 
+    # Written at the start of each run, so the rules about tools name only those the run's
+    # profile offers, and sent as literal text, so the provider's prompt cache keeps them:
+    # pydantic-ai places the instructions' cache breakpoint after the literal parts only,
+    # and an instructions function's part never counts as one. They change only when the
+    # tools offered do, and those come first in the prompt, so the cache is cold then anyway.
+    def general(ctx: RunContext[FlowDashDeps]) -> Capability[FlowDashDeps]:
+        return Capability(instructions=text_for(ctx.deps).strip())
+
     agent = Agent(
         model,
         deps_type=FlowDashDeps,
@@ -461,14 +470,10 @@ def create_agent(
             dashboard_toolset(tools, max_retries=tool_retries, local_filter=local_filter),
             *kwargs.pop("toolsets", []),
         ],
+        capabilities=[general, *kwargs.pop("capabilities", [])],
         model_settings=model_settings,
         **kwargs,
     )
-
-    # Written at each run, so the rules about tools name only those the run's profile offers.
-    @agent.instructions
-    def general(ctx: RunContext[FlowDashDeps]) -> str:
-        return text_for(ctx.deps).strip()
 
     if catalogue != "none":
         compact = catalogue == "compact"
