@@ -2521,6 +2521,37 @@ class TestRequiredInputPlaceholder:
 
         assert placeholder.headline.object == "This tile needs Region"
 
+    async def test_a_connected_input_waits_for_its_source_rather_than_a_connection(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        placeholder, _ = editor._tile_objects[1]
+        assert placeholder.headline.object == "This tile needs Company"
+
+        editor.connect(source, "company", target, "company")
+
+        name = editor.node_name(source)
+        assert placeholder.headline.object == "Waiting for Company"
+        assert placeholder.hint.object == f"It appears once {name} has a value."
+        assert "connected in the editor" not in placeholder.hint.object
+
+        editor.disconnect(source, "company", target, "company")
+
+        assert placeholder.headline.object == "This tile needs Company"
+        assert "connected in the editor" in placeholder.hint.object
+
+    async def test_a_restored_tile_waits_for_its_connected_source(self, editor):
+        source = editor.add_component("Demo/source")
+        target = editor.add_component("Demo/viewer")
+        editor.connect(source, "company", target, "company")
+        model = editor.to_model()
+        editor.load_model(model)
+
+        index = next(
+            i for i, item in enumerate(editor._tile_items) if item["instance_id"] == target
+        )
+        placeholder, _ = editor._tile_objects[index]
+        assert placeholder.headline.object == "Waiting for Company"
+
     async def test_viewer_message_uses_the_param_label(self, editor):
         editor.add_component("Demo/viewer")
         placeholder, _ = editor._tile_objects[0]

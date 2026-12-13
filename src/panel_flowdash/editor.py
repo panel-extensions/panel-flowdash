@@ -55,7 +55,10 @@ from panel_flowdash.asset_store import (
     AssetStore,
     AssetStoreError,
     BaseAssetStore,
+    decode_output_schema,
+    extract_frame_schema,
     new_node_uid,
+    normalize_description,
 )
 from panel_flowdash.auth import Permission
 from panel_flowdash.component_library import normalize_components
@@ -267,6 +270,7 @@ from panel_flowdash.util import (
     is_async,
     is_async_gen,
     is_failure,
+    is_skipped,
     missing_inputs,
     notify,
     open_dialog,
@@ -923,7 +927,11 @@ def export_model(
         }
         data["items"] = [
             {
-                **{k: v for k, v in item.items() if k not in ("inputs", "uid", "copied_from")},
+                **{
+                    k: v
+                    for k, v in item.items()
+                    if k not in ("inputs", "uid", "copied_from", "description", "output_schema")
+                },
                 "component_id": RESTRICTED_COMPONENT_ID,
                 "config": {},
             }
@@ -1846,11 +1854,11 @@ class FlowDash(Viewer):
         default=True,
         doc="""
         Whether a node an agent's request created offers "How was this
-        made?", in its tile's More menu and in the inspector, opening a side
-        sheet with that request: its question, model calls, tool calls and
-        the versions it published, from the run the node's origin turn
-        names. People who may not edit the dashboard see the request's
-        shape without its content.""",
+        made?", in its tile's More menu and in the inspector, showing that
+        request: its question, model calls, tool calls and the versions it
+        published, from the run the node's origin turn names. Where it opens
+        is up to :meth:`show_how_made`. People who may not edit the
+        dashboard see the request's shape without its content.""",
     )
 
     project = param.ClassSelector(
@@ -2249,6 +2257,8 @@ class FlowDash(Viewer):
         )
         self._component_instances: dict[str, Viewer] = {}
         self._component_wiring: dict[str, list[t.Callable[[], None]]] = {}
+        # What each gated tile calls to say again whether its inputs are connected.
+        self._gate_refreshes: dict[str, t.Callable[[], None]] = {}
         # The exception of each output whose latest run failed, by instance id and port.
         self._output_failures: dict[str, dict[str, Exception]] = {}
         self._transform_editors: dict[str, TransformEditor] = {}
@@ -2362,6 +2372,7 @@ class FlowDash(Viewer):
         # The tile's status watchers are part of the wiring, so a grid rebuild
         # must frame the node's next view in a new tile rather than reuse this one.
         self._inspect_tiles.pop(instance_id, None)
+        self._gate_refreshes.pop(instance_id, None)
         releases = self._component_wiring.pop(instance_id, [])
         for release in releases:
             try:
@@ -3166,8 +3177,15 @@ class FlowDash(Viewer):
             return
         self._sync_node_style(instance_id)
 
+    def _input_sources(self, instance_id: str, port: str) -> list[str]:
+        """Return the names of the nodes connected to the input *port* of *instance_id*."""
+        return [self.node_name(edge["source"]) for edge in self.node_inputs(instance_id, port)]
+
     def _sync_card_connections(self, instance_id: str):
         """Update a card's inputs: what they are connected to and whether a required one is missing."""
+        if (refresh := self._gate_refreshes.get(instance_id)) is not None:
+            # The tile's placeholder says whether its missing inputs are connected.
+            refresh()
         card = self._find_node_card(instance_id)
         if card is None or not card.inputs:
             return
@@ -3815,8 +3833,9 @@ class FlowDash(Viewer):
         It shows the request's span (question, model calls, tool calls and
         published versions) while :attr:`agent_state` holds the run's steps,
         and what the turn records otherwise, followed by the turns that
-        changed the node later. In edit mode it opens the sidecar's History tab
-        for the node; in view mode it opens the side sheet. Requests are
+        changed the node later. While the sidecar is on screen (editing the
+        workspace, or split beside Report or Explore) it opens the node's
+        History tab there; otherwise it opens the side sheet. Requests are
         redacted as :meth:`run_redacted` decides, and when the node's
         component is one the person may not use.
         """
@@ -3858,8 +3877,9 @@ class FlowDash(Viewer):
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
-        # Over the Report view the side sheet shows it, as in view mode.
-        if self._inspector.visible and self.surface == "workspace":
+        # When the sidecar is on screen (workspace edit, or split beside Report/Explore),
+        # show history there; otherwise use the side sheet.
+        if self._inspector.visible and (self.surface == "workspace" or self._is_split):
             self._close_inspection_dialog()
             self._show_in_sidecar(instance_id, HISTORY, turn_id)
             return
@@ -3882,9 +3902,17 @@ class FlowDash(Viewer):
         reserve_space(self._ask_row, True)
 
     @param.depends("editable", watch=True)
+    def _close_sheet_on_view_mode(self):
+        # Leaving edit mode on the workspace closes the sheet; entering edit mode hands
+        # over from _apply_mode_state once _inspector.visible is set.
+        if not self.editable and self.surface == "workspace":
+            self._close_inspection_dialog()
+
     def _close_sheet_for_mode(self):
-        # The sheet belongs to the mode it was opened in: in edit mode it would cover
-        # the dashboard bar's Save and Done, so the sidecar takes over what it showed.
+        # On the workspace surface, edit mode's dashboard bar holds Save and Done under
+        # the sheet's edge, so the sidecar takes over what it showed. Report and Explore
+        # keep using the sheet unless split docks the canvas and sidecar beside them;
+        # both callers only get here once the sidecar is on screen.
         shown, inspected = self._how_made_shown, self._inspected_id
         was_open = self._inspect_dialog.open
         self._close_inspection_dialog()
@@ -3904,8 +3932,11 @@ class FlowDash(Viewer):
             self._sidecar.user_toggle(True)
         self._select_node(instance_id)
 
-    @param.depends("read_only", watch=True)
+    @param.depends("read_only", "provenance", watch=True)
     def _reshow_how_made(self):
+        # The History tab redacts and is offered as the sheet is.
+        if (inspector := getattr(self, "_inspector", None)) is not None:
+            inspector.refresh_history()
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
@@ -4311,11 +4342,16 @@ class FlowDash(Viewer):
         """Whether this session may inspect outputs: editors always, viewers if the dashboard allows."""
         return self.inspect_outputs and (not self.read_only or self.settings.viewers_can_inspect)
 
+    def _close_sheet_without_rights(self):
+        """Close the sheet if this session may no longer see what it shows."""
+        allowed = self.provenance if self._how_made_shown is not None else self._can_inspect()
+        if self._inspect_dialog.open and not allowed:
+            self._close_inspection_dialog()
+
     @param.depends("read_only", "settings.viewers_can_inspect", watch=True)
     def _sync_inspect_buttons(self):
         self._sync_tile_actions()
-        if not self._can_inspect() and self._how_made_shown is None:
-            self._close_inspection_dialog()
+        self._close_sheet_without_rights()
 
     def _show_inspection(self, key, title, value, position, flow, leftward=False):
         self._inspection_key = key
@@ -4833,9 +4869,8 @@ class FlowDash(Viewer):
         self._side_panel.css_classes = [*self._side_panel.css_classes, _SIDE_PANEL_CLASS]
         self._start_card = StartCard(editor=self)
         self._empty_hint = self._start_card.__panel__()
-        # No minimum inferred from its children, or the closed dialogs it holds (Clear
-        # canvas, a tile's full screen view) would keep the canvas their width, push
-        # the inspector off screen and keep the dashboard wider than a phone.
+        # No minimum inferred from its children, so wide content does not push the
+        # inspector off screen or keep the dashboard wider than a phone.
         self._workspace_area = pn.Column(
             sizing_mode="stretch_both",
             scroll="y-auto",
@@ -6216,6 +6251,8 @@ class FlowDash(Viewer):
     @param.depends("include_page_dialog", "inspect_outputs", "provenance", watch=True)
     def _sync_dialogs(self):
         """Host the modal dialogs and inspection sheet alongside every surface."""
+        # Closed before it may be unmounted below, so the span and reserved space are released.
+        self._close_sheet_without_rights()
         dialogs: list[Viewable] = [
             self._clear_dialog,
             self._import_dialog,
@@ -8774,6 +8811,7 @@ class FlowDash(Viewer):
         instance_id: str | None = None,
         *,
         arrange: bool = False,
+        description: str | None = None,
         uid: str | None = None,
         copied_from: dict[str, str] | None = None,
     ) -> str:
@@ -8841,6 +8879,7 @@ class FlowDash(Viewer):
             instance_id or self._new_instance_id(component_id),
             config or {},
             position,
+            description=normalize_description(description),
             uid=uid,
             copied_from=copied_from,
         )
@@ -9008,6 +9047,79 @@ class FlowDash(Viewer):
             full_width=True,
         )
 
+    def node_description(self, instance_id: str) -> str:
+        """Return the one-line description stored on node *instance_id*, or ``""``."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return ""
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return ""
+        return item.get("description", "")
+
+    def set_node_description(self, instance_id: str, description: str | None) -> None:
+        """Set the one-line description of node *instance_id*, as one edit."""
+        if self.read_only:
+            raise PermissionError("You may only view this dashboard, so it cannot be changed.")
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None:
+            raise KeyError(f"Unknown node '{instance_id}'.")
+        if "placeholder" in item or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            raise PermissionError(f"You may not edit '{instance_id}'.")
+        cleaned = normalize_description(description)
+        if cleaned == item.get("description", ""):
+            return
+        item["description"] = cleaned
+        name = self.node_name(instance_id)
+        self._record_edit(
+            f"Described {name}" if cleaned else f"Cleared description of {name}",
+            op="set_description",
+            args={"name": name},
+        )
+
+    def node_output_schema(self, instance_id: str) -> dict[str, list[dict[str, str]]]:
+        """Return a copy of the cached ``{port: [{"name", "type"}]}`` schema for *instance_id*."""
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or item.get("component_id") == RESTRICTED_COMPONENT_ID:
+            return {}
+        if (placeholder := item.get("placeholder")) is not None and placeholder.private:
+            return {}
+        return copy.deepcopy(item.get("output_schema") or {})
+
+    def _capture_port_schema(self, instance_id: str, port: str, value: t.Any) -> None:
+        if is_failure(value) or is_skipped(value):
+            return
+        if port in self._output_failures.get(instance_id, {}):
+            return
+        cols = extract_frame_schema(value)
+        if cols is None:
+            return
+        item = next((i for i in self._tile_items if i["instance_id"] == instance_id), None)
+        if item is None or "placeholder" in item:
+            return
+        current = item.get("output_schema") or {}
+        if current.get(port) == cols:
+            return
+        item["output_schema"] = {**current, port: cols}
+
+    def _watch_output_schema(self, instance_id: str, spec, node_state) -> None:
+        ports = [p.name for p in spec.outputs if p.name in node_state.param]
+        if not ports:
+            return
+        for port in ports:
+            self._capture_port_schema(instance_id, port, getattr(node_state, port, None))
+        editor_ref = weakref.ref(self)
+
+        def on_output(*events):
+            if (owner := editor_ref()) is None:
+                return
+            for event in events:
+                owner._capture_port_schema(instance_id, event.name, event.new)
+
+        watcher = node_state.param.watch(on_output, ports)
+        self._component_wiring.setdefault(instance_id, []).append(
+            partial(node_state.param.unwatch, watcher)
+        )
+
     def _place(
         self,
         component_id,
@@ -9017,6 +9129,8 @@ class FlowDash(Viewer):
         *,
         preview_output: str | None = None,
         collapsed: bool = False,
+        description: str = "",
+        output_schema: dict[str, list[dict[str, str]]] | None = None,
         uid: str | None = None,
         copied_from: dict[str, str] | None = None,
     ) -> str:
@@ -9078,9 +9192,16 @@ class FlowDash(Viewer):
         self._track_subscriptions(instance_id, before)
         # The component is instantiated even while blocked, so it can subscribe
         # and publish outputs; only what the tile displays is gated.
-        view, release = gate_view(view, node_state, spec.inputs, entry.metadata.placeholder)
+        view, release = gate_view(
+            view,
+            node_state,
+            spec.inputs,
+            entry.metadata.placeholder,
+            sources=_EditorCall(self, "_input_sources", instance_id),
+        )
         if release is not None:
             self._component_wiring.setdefault(instance_id, []).append(release)
+            self._gate_refreshes[instance_id] = view.refresh_gate
         # Over the placeholder too: a failure upstream is what keeps an input unset.
         failures = self._dataflow_graph.get_failures(instance_id)
         if self.propagate_failures:
@@ -9127,11 +9248,14 @@ class FlowDash(Viewer):
             "instance_id": instance_id,
             "component_id": component_id,
             "config": dict(config),
+            "description": normalize_description(description),
+            "output_schema": decode_output_schema(output_schema),
             "uid": uid or new_node_uid(),
         }
         if copied_from is not None:
             tile_item["copied_from"] = copy.deepcopy(copied_from)
         self._tile_items.append(tile_item)
+        self._watch_output_schema(instance_id, spec, node_state)
         self._tile_objects.append(view)
         card.edit = self._spec_to_edit(instance_id)
         if self.propagate_failures:
@@ -10148,7 +10272,7 @@ class FlowDash(Viewer):
                 component_id=item["component_id"],
                 x=positions.get(item["instance_id"], (0, 0))[0],
                 y=positions.get(item["instance_id"], (0, 0))[1],
-                config=item.get("config", {}),
+                config=copy.deepcopy(item.get("config", {})),
                 origin=self._origins.get(item["instance_id"]),
                 inputs=copy.deepcopy(item.get("inputs") or {}),
                 preview_output=(
@@ -10161,6 +10285,8 @@ class FlowDash(Viewer):
                     if item["instance_id"] in cards and "placeholder" not in item
                     else bool(item.get("collapsed", False))
                 ),
+                description=item.get("description", ""),
+                output_schema=copy.deepcopy(item.get("output_schema") or {}),
                 uid=item.get("uid") or new_node_uid(),
                 copied_from=copy.deepcopy(item.get("copied_from")),
             )
@@ -10308,7 +10434,12 @@ class FlowDash(Viewer):
     def _hydrate(self, model: AssetModel, keep_open_turns: bool):
         # Built once, from the tiles shown while loading, so none leaves the grid in between.
         grid = self._holding_tile_grid() if self._loading_tiles else nullcontext()
-        with self._holding_controls(), self._inputs_applied_once(), grid:
+        with (
+            self._holding_controls(),
+            self._global_filters.hold(),
+            self._inputs_applied_once(),
+            grid,
+        ):
             self._hydrate_items(model, keep_open_turns)
 
     @contextmanager
@@ -10464,6 +10595,8 @@ class FlowDash(Viewer):
                             {"x": item.x, "y": item.y},
                             preview_output=item.preview_output,
                             collapsed=item.collapsed,
+                            description=item.description,
+                            output_schema=item.output_schema,
                             uid=item.uid,
                             copied_from=item.copied_from,
                         )
@@ -10620,6 +10753,8 @@ class FlowDash(Viewer):
             "inputs": copy.deepcopy(item.inputs),
             "preview_output": item.preview_output,
             "collapsed": item.collapsed,
+            "description": item.description,
+            "output_schema": copy.deepcopy(item.output_schema),
             "uid": item.uid,
             "placeholder": placeholder,
         }
@@ -11038,12 +11173,17 @@ class FlowDash(Viewer):
                     {"x": item.x, "y": item.y},
                     preview_output=item.preview_output,
                     collapsed=item.collapsed,
+                    description=item.description,
+                    output_schema=item.output_schema,
                     uid=item.uid,
                     copied_from=item.copied_from,
                 )
                 self._set_inputs(iid, item.inputs)
             for iid in kept:
                 tile = next(i for i in self._tile_items if i["instance_id"] == iid)
+                tile["description"] = after[iid].description
+                if after[iid].output_schema:
+                    tile["output_schema"] = copy.deepcopy(after[iid].output_schema)
                 tile["uid"] = after[iid].uid
                 if after[iid].copied_from is not None:
                     tile["copied_from"] = copy.deepcopy(after[iid].copied_from)
