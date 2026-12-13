@@ -82,12 +82,17 @@ def _opened(store, **params):  # noqa: F811
 
 
 def test_nodes_in_placement_order(ops):
-    assert ops.nodes() == [
-        {"name": "base", "component": "T/number"},
-        {"name": "twice", "component": "T/doubler"},
-        {"name": "frame", "component": "T/frame"},
-        {"name": "waits", "component": "T/needs"},
+    nodes = ops.nodes()
+    assert [(n["name"], n["component"]) for n in nodes] == [
+        ("base", "T/number"),
+        ("twice", "T/doubler"),
+        ("frame", "T/frame"),
+        ("waits", "T/needs"),
     ]
+    assert nodes[2]["output_schema"] == {
+        "df": [{"name": "a", "type": nodes[2]["output_schema"]["df"][0]["type"]}]
+    }
+    assert "output_schema" not in nodes[0]
     assert ops.nodes("T/doubler") == [{"name": "twice", "component": "T/doubler"}]
 
 

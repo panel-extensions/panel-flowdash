@@ -17,7 +17,7 @@ import re
 import time
 import typing as t
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import panel as pn
 import param
@@ -408,6 +408,25 @@ def _block_label(verb: str, block: t.Any) -> str:
     return f"{verb} {noun} {where} the report"
 
 
+@dataclass
+class ReportInsertion:
+    """Insertion cursor for an inline Ask AI request in the Report view.
+
+    While active on :attr:`DashboardOps.report_insert`, nodes added by the
+    agent and ``edit_report`` inserts without an explicit index land at
+    :attr:`cursor` in order instead of at the end of the report.
+    """
+
+    index: int
+    inserted: int = 0
+    explicit_blocks: bool = False
+    auto_nodes: list[str] = field(default_factory=list)
+
+    @property
+    def cursor(self) -> int:
+        return self.index + self.inserted
+
+
 class DashboardOps:
     """Read and edit dashboards through an editor, with its user's rights.
 
@@ -464,6 +483,10 @@ class DashboardOps:
         self.last_check: CheckResult = CheckResult()
         # Whether the latest add_node appended a block to a standalone report.
         self.last_report_block: bool = False
+        # Block index of the latest auto-inserted report block, when inserting inline.
+        self.last_report_block_index: int | None = None
+        # Active insertion context during an inline Ask AI request in the Report view.
+        self.report_insert: ReportInsertion | None = None
         # The tile sizes place_tile set in the current request, by instance id,
         # which arrange_tiles keeps.
         self.sized_tiles: dict[str, dict[str, float]] = {}
@@ -700,7 +723,7 @@ class DashboardOps:
             if editor._dashboard_authorized(model, "view")
         ]
 
-    def nodes(self, component: str | None = None) -> list[dict[str, str]]:
+    def nodes(self, component: str | None = None) -> list[dict[str, t.Any]]:
         """List the nodes of the editor's dashboard in the order they were placed.
 
         Parameters
@@ -711,7 +734,8 @@ class DashboardOps:
         Returns
         -------
         list of dict
-            ``name`` and ``component`` of each node. A node of a component
+            ``name`` and ``component`` of each node, plus ``description`` and
+            cached ``output_schema`` when present. A node of a component
             the user may not use is listed as ``flowdash:restricted``, as
             :meth:`get_dashboard` writes it, and never matches *component*.
 
@@ -735,7 +759,12 @@ class DashboardOps:
                 continue
             resolved = self.editor._resolve_component_id(item["component_id"])
             if wanted is None or resolved == wanted:
-                listed.append({"name": name, "component": item["component_id"]})
+                entry: dict[str, t.Any] = {"name": name, "component": item["component_id"]}
+                if item.get("description"):
+                    entry["description"] = item["description"]
+                if item.get("output_schema"):
+                    entry["output_schema"] = copy.deepcopy(item["output_schema"])
+                listed.append(entry)
         return listed
 
     def node_config(self, name: str) -> dict[str, t.Any]:
@@ -898,6 +927,87 @@ class DashboardOps:
                 "Only people who can edit this dashboard may read its definition."
             )
 
+    def _is_open_dashboard(self, dashboard_id: str | None) -> bool:
+        return dashboard_id is None or (
+            self.has_open_dashboard
+            and self.editor.dashboard is not None
+            and dashboard_id == self.editor.dashboard.asset_id
+        )
+
+    def _stored_exported(
+        self, dashboard_id: str
+    ) -> tuple[dict[str, t.Any], list[dict[str, t.Any]], set[str], str]:
+        model = self._stored(dashboard_id)
+        if not self._can_read_source(model):
+            raise PermissionError(
+                "Only people who can edit this dashboard may read its definition."
+            )
+        restricted = self.editor._restricted_ids(model)
+        hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
+        return export_model(model, restricted=restricted), hidden, restricted, model.asset_id
+
+    def _schemas_from_items(
+        self, items: list[dict[str, t.Any]], *, restricted: set[str] | None = None
+    ) -> dict[str, dict[str, list[dict[str, str]]]]:
+        names = node_names(items)
+        if restricted is None:
+            live = {i["instance_id"]: i for i in self.editor._tile_items}
+            schemas: dict[str, dict[str, list[dict[str, str]]]] = {}
+            for item in items:
+                iid = item["instance_id"]
+                placeholder = live.get(iid, {}).get("placeholder")
+                if placeholder is not None and placeholder.private:
+                    continue
+                if item.get("output_schema"):
+                    schemas[names[iid]] = copy.deepcopy(item["output_schema"])
+            return schemas
+        return {
+            names[item["instance_id"]]: copy.deepcopy(item["output_schema"])
+            for item in items
+            if item["instance_id"] not in restricted and item.get("output_schema")
+        }
+
+    def dashboard_with_schemas(
+        self, dashboard_id: str | None = None
+    ) -> tuple[str, dict[str, dict[str, list[dict[str, str]]]]]:
+        """Return a dashboard's YAML together with cached node output schemas.
+
+        The YAML matches :meth:`get_dashboard` (including the ``# revision:``
+        header for the open dashboard). Schemas are returned for visible nodes
+        only as ``{node_name: {port: [{"name", "type"}]}}``.
+
+        Parameters
+        ----------
+        dashboard_id
+            A stored dashboard. Defaults to the dashboard in the editor, with
+            its unsaved changes.
+
+        Returns
+        -------
+        tuple[str, dict[str, dict[str, list[dict[str, str]]]]]
+            ``(yaml_text, output_schemas)`` for the dashboard.
+
+        Raises
+        ------
+        NotFound
+            If there is no such dashboard or the user may not open it.
+        PermissionError
+            If the user may view it but it hides its components from viewers,
+            as Download does.
+        """
+        if dashboard_id is None:
+            self._require_open_dashboard()
+        if self._is_open_dashboard(dashboard_id):
+            self._require_source()
+            text = dashboard_to_yaml(self.editor)
+            yaml_text = f"# revision: {_revision(text)}\n{text}"
+            return yaml_text, self._schemas_from_items(self._export()["items"])
+        exported, hidden, restricted, asset_id = self._stored_exported(dashboard_id)
+        return (
+            dashboard_to_yaml(exported, hidden, asset_id=asset_id),
+            self._schemas_from_items(exported["items"], restricted=restricted),
+        )
+
     def get_dashboard(self, dashboard_id: str | None = None) -> str:
         """Return a dashboard as YAML.
 
@@ -921,24 +1031,12 @@ class DashboardOps:
         """
         if dashboard_id is None:
             self._require_open_dashboard()
-        if dashboard_id is None or (
-            self.has_open_dashboard
-            and self.editor.dashboard is not None
-            and dashboard_id == self.editor.dashboard.asset_id
-        ):
+        if self._is_open_dashboard(dashboard_id):
             self._require_source()
             text = dashboard_to_yaml(self.editor)
             return f"# revision: {_revision(text)}\n{text}"
-        model = self._stored(dashboard_id)
-        if not self._can_read_source(model):
-            raise PermissionError(
-                "Only people who can edit this dashboard may read its definition."
-            )
-        restricted = self.editor._restricted_ids(model)
-        hidden = [e.to_dict() for e in model.all_edges() if {e.source, e.target} & restricted]
-        return dashboard_to_yaml(
-            export_model(model, restricted=restricted), hidden, asset_id=model.asset_id
-        )
+        exported, hidden, _, asset_id = self._stored_exported(dashboard_id)
+        return dashboard_to_yaml(exported, hidden, asset_id=asset_id)
 
     def revision(self) -> str:
         """Return a token identifying the editor's canvas as it is now."""
@@ -1719,6 +1817,7 @@ class DashboardOps:
         config: dict[str, t.Any] | None = None,
         position: tuple[float, float] | None = None,
         name: str | None = None,
+        description: str | None = None,
     ) -> str:
         """Place a component and return the name of its node.
 
@@ -1739,6 +1838,8 @@ class DashboardOps:
             ``__``, is at most 64 characters long, and no node on the
             dashboard may have it. Defaults to a
             generated name like ``kpi_3fa2c1``.
+        description
+            An optional one-line description of what this node computes or shows.
 
         Raises
         ------
@@ -1760,7 +1861,7 @@ class DashboardOps:
             timeout=self.check_timeout,
         )
         _refuse_config(f"'{spec.title}' was not placed", problems)
-        name = self._place_node(spec, config, position, name)
+        name = self._place_node(spec, config, position, name, description=description)
         self.last_check = problems
         return self._show_in_report(name)
 
@@ -1770,6 +1871,7 @@ class DashboardOps:
         config: dict[str, t.Any] | None = None,
         position: tuple[float, float] | None = None,
         name: str | None = None,
+        description: str | None = None,
     ) -> str:
         """Like :meth:`add_node`, running the component's config check off the event loop."""
         spec, resolved = self._new_node(component, config)
@@ -1784,12 +1886,12 @@ class DashboardOps:
         self._check_still_open(dashboard_id)
         _refuse_config(f"'{spec.title}' was not placed", problems)
         self._require_edit()
-        name = self._place_node(spec, config, position, name)
+        name = self._place_node(spec, config, position, name, description=description)
         self.last_check = problems
         return self._show_in_report(name)
 
     def _show_in_report(self, name: str) -> str:
-        """Append a block showing node *name* to a standalone report, as adding one in the app does.
+        """Insert a block showing node *name* in a standalone report or active inline report request.
 
         A report has no tile grid, so without a block nothing the agent adds
         to it is seen. Only what a dashboard shows as a tile gets one: data
@@ -1799,14 +1901,25 @@ class DashboardOps:
         from panel_flowdash.ui import tile_layout
 
         self.last_report_block = False
+        self.last_report_block_index = None
         editor = self.editor
-        if editor.is_report:
+        insert = self.report_insert
+        if editor.is_report or insert is not None:
             instance_id = self._instance(name)
             on_grid = any(i["instance_id"] == instance_id for i in tile_layout.grid_tiles(editor))
             if on_grid and not editor._plumbing([instance_id]):
-                self.last_report_block = editor.show_in_report(
-                    instance_id, label=f"Added {name} to the report"
+                at = (
+                    min(insert.cursor, len(report_blocks(editor).blocks))
+                    if insert is not None
+                    else None
                 )
+                self.last_report_block = editor.show_in_report(
+                    instance_id, label=f"Added {name} to the report", index=at
+                )
+                if self.last_report_block and insert is not None:
+                    insert.inserted += 1
+                    insert.auto_nodes.append(instance_id)
+                    self.last_report_block_index = at
         return name
 
     def _check_still_open(self, dashboard_id: str | None):
@@ -1839,6 +1952,7 @@ class DashboardOps:
         config,
         position,
         name,
+        description: str | None = None,
         *,
         uid: str | None = None,
         copied_from: dict[str, str] | None = None,
@@ -1850,6 +1964,7 @@ class DashboardOps:
                 position,
                 instance_id=name,
                 arrange=True,
+                description=description,
                 uid=uid,
                 copied_from=copied_from,
             )
@@ -2537,7 +2652,49 @@ class DashboardOps:
             group_id = self.editor.group_nodes(ids, label, group_id=name)
         except ValueError as exc:
             raise OperationError(str(exc)) from exc
+        self._group_auto_report_nodes(group_id, ids)
         return self.group(group_id)
+
+    def _group_auto_report_nodes(self, group_id: str, instance_ids: list[str]):
+        """Collapse auto-inserted report node blocks from an inline Ask AI run into their new group."""
+        from panel_flowdash.report import group_members
+
+        insert = self.report_insert
+        if insert is None:
+            return
+        grouped = set(instance_ids) & set(insert.auto_nodes)
+        current = self.editor.report
+        if grouped and current is not None:
+            blocks = list(current["blocks"])
+            indices = [i for i, b in enumerate(blocks) if b.get("node") in grouped]
+            if indices:
+                first = indices[0]
+                new_blocks: list[dict[str, t.Any]] = []
+                for i, block in enumerate(blocks):
+                    if i == first:
+                        new_blocks.append({"group": group_id})
+                    elif i not in indices:
+                        new_blocks.append(block)
+                self.editor.set_report(
+                    {**current, "blocks": new_blocks},
+                    label=f"Grouped {group_id} in the report",
+                    coalesce=False,
+                )
+                insert.inserted = max(0, insert.inserted - (len(indices) - 1))
+                insert.auto_nodes = [iid for iid in insert.auto_nodes if iid not in grouped]
+                return
+        if group_members(self.editor, group_id):
+            base = (
+                current if current is not None else {"blocks": report_blocks(self.editor).blocks}
+            )
+            if not any(b.get("group") == group_id for b in base["blocks"]):
+                at = min(insert.cursor, len(base["blocks"]))
+                self.editor.set_report(
+                    insert_block(base, at, {"group": group_id}),
+                    label=f"Added group {group_id} to the report",
+                    coalesce=False,
+                )
+                insert.inserted += 1
 
     def group(self, name: str) -> dict[str, t.Any]:
         """Return a group's label, nodes, whether it is collapsed, and its ports."""
@@ -3237,16 +3394,126 @@ class DashboardOps:
             raise OperationError("operations: give a list of at least one operation.")
         report = self.report()
         report.pop("derived", None)
+        insert = self.report_insert
+        # Track tentative cursor changes on a copy so a refused edit leaves `report_insert` intact.
+        pending_insert = (
+            ReportInsertion(
+                index=insert.index,
+                inserted=insert.inserted,
+                explicit_blocks=insert.explicit_blocks,
+                auto_nodes=list(insert.auto_nodes),
+            )
+            if insert is not None
+            else None
+        )
         labels: list[str] = []
         for i, operation in enumerate(operations):
             try:
+                if pending_insert is not None and isinstance(operation, dict):
+                    operation = self._prepare_insert_op(report, operation, pending_insert)
                 operation = self._anchor_insert(report, operation)
                 report, label = _report_operation(report, operation)
+                if pending_insert is not None and isinstance(operation, dict):
+                    self._note_insert_op(operation, pending_insert)
             except ReportError as exc:
                 raise OperationError(f"operations[{i}].{exc.key}: {exc.reason}") from None
             if label not in labels:
                 labels.append(label)
-        return self._apply_report(report, labels)
+        warnings = self._apply_report(report, labels)
+        if insert is not None and pending_insert is not None:
+            insert.index = pending_insert.index
+            insert.inserted = pending_insert.inserted
+            insert.explicit_blocks = pending_insert.explicit_blocks
+            insert.auto_nodes = pending_insert.auto_nodes
+        return warnings
+
+    def _prepare_insert_op(
+        self,
+        report: dict[str, t.Any],
+        operation: dict[str, t.Any],
+        insert: ReportInsertion,
+    ) -> dict[str, t.Any]:
+        """Default omitted insert indices to the inline cursor and deduplicate auto-inserted nodes."""
+        if operation.get("op") != "insert":
+            return operation
+        blocks = report.get("blocks") or []
+        block = operation.get("block")
+        if isinstance(block, dict) and insert.auto_nodes:
+            names = self._names()
+            drop_ids: set[str] = set()
+            if isinstance(block.get("node"), str):
+                target_name = block["node"]
+                drop_ids = {iid for iid in insert.auto_nodes if names.get(iid) == target_name}
+            elif isinstance(block.get("group"), str):
+                from panel_flowdash.report import group_members
+
+                members = set(group_members(self.editor, block["group"]))
+                drop_ids = {iid for iid in insert.auto_nodes if iid in members}
+            if drop_ids:
+                drop_names = {names.get(iid, iid) for iid in drop_ids}
+                explicit_idx = operation.get("index")
+                removed_before = 0
+                removed_above = 0
+                kept: list[dict[str, t.Any]] = []
+                removed = 0
+                for idx, existing in enumerate(blocks):
+                    if existing.get("node") in drop_names:
+                        removed += 1
+                        if idx < insert.index:
+                            removed_above += 1
+                        if isinstance(explicit_idx, int) and idx < explicit_idx:
+                            removed_before += 1
+                    else:
+                        kept.append(existing)
+                if removed:
+                    report["blocks"] = kept
+                    blocks = kept
+                    insert.index = max(0, insert.index - removed_above)
+                    insert.inserted = max(0, insert.inserted - (removed - removed_above))
+                    insert.auto_nodes = [iid for iid in insert.auto_nodes if iid not in drop_ids]
+                    if isinstance(explicit_idx, int):
+                        operation = {**operation, "index": max(0, explicit_idx - removed_before)}
+        if not any(k in operation for k in ("index", "before", "after")):
+            operation = {**operation, "index": min(insert.cursor, len(blocks))}
+        return operation
+
+    @staticmethod
+    def _note_insert_op(operation: dict[str, t.Any], insert: ReportInsertion):
+        op = operation.get("op")
+        block = operation.get("block")
+        if op == "insert":
+            idx = operation.get("index")
+            if isinstance(idx, int):
+                if idx < insert.index:
+                    insert.index += 1
+                elif idx <= insert.cursor:
+                    insert.inserted += 1
+                    if isinstance(block, dict) and ("text" in block or "heading" in block):
+                        insert.explicit_blocks = True
+        elif (
+            op == "update" and isinstance(block, dict) and ("text" in block or "heading" in block)
+        ):
+            insert.explicit_blocks = True
+        elif op == "remove":
+            idx = operation.get("index")
+            if isinstance(idx, int):
+                if idx < insert.index:
+                    insert.index = max(0, insert.index - 1)
+                elif idx < insert.cursor:
+                    insert.inserted = max(0, insert.inserted - 1)
+        elif op == "move":
+            src, dst = operation.get("index"), operation.get("to")
+            if isinstance(src, int) and isinstance(dst, int) and src != dst:
+                was_above = src < insert.index
+                was_inside = insert.index <= src < insert.cursor
+                if was_above:
+                    insert.index = max(0, insert.index - 1)
+                elif was_inside:
+                    insert.inserted = max(0, insert.inserted - 1)
+                if dst < insert.index or (not was_inside and dst == insert.index):
+                    insert.index += 1
+                elif (was_inside and dst <= insert.cursor) or (insert.index < dst < insert.cursor):
+                    insert.inserted += 1
 
     def set_report(self, blocks_yaml: str) -> list[Issue]:
         """Replace the report with YAML: a list of blocks, or a mapping with ``title`` and ``blocks``.
@@ -3279,7 +3546,10 @@ class DashboardOps:
                 "blocks_yaml: give a list of blocks, or a mapping with title and blocks."
             )
         label = "Wrote the report" if derived else "Rewrote the report"
-        return self._apply_report(report, [label])
+        warnings = self._apply_report(report, [label])
+        if self.report_insert is not None:
+            self.report_insert.explicit_blocks = True
+        return warnings
 
     def ask_in_report(self, question: str, after: int | None = None) -> str:
         """Add a question to the report, not run yet, and return its turn id.
