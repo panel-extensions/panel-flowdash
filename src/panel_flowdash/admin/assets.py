@@ -41,6 +41,7 @@ from panel_flowdash.lineage import Dependents
 from panel_flowdash.project import Problem, Project, ProjectError, ProjectSection
 from panel_flowdash.ui.chips import chip as role_chip, style_chip
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, what_breaks_markup, what_breaks_pane
 from panel_flowdash.value_text import error_text
 
@@ -613,11 +614,11 @@ class AssetsAdmin(Viewer):
         self._dialog_alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button(margin=0)
         cancel.on_click(lambda _event: self.cancel())
-        self._confirm = pmui.Button(label="Confirm", variant="contained", margin=0)
+        self._confirm = primary_button("Confirm", margin=0)
         self._confirm.on_click(lambda _event: self.confirm())
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._dialog_alert,
                 self._dialog_text,
@@ -630,9 +631,9 @@ class AssetsAdmin(Viewer):
                 sizing_mode="stretch_width",
                 styles={"gap": "12px"},
             ),
-            actions=[cancel, self._confirm],
             title="",
-            open=False,
+            primary=self._confirm,
+            cancel=cancel,
             close_on_click=True,
             css_classes=["flowdash-admin-confirm"],
         )

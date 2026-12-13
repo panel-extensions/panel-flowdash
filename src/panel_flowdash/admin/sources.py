@@ -49,6 +49,7 @@ from panel_flowdash.sources import (
     validate_values,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.lineage import show, used_by_icons, what_breaks_markup, what_breaks_pane
 from panel_flowdash.util import run_locked
 from panel_flowdash.value_text import error_text, redact_secrets
@@ -585,17 +586,13 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-sources-test"],
         )
         self._test_button.on_click(lambda _event: self._execute(self.test))
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button(margin=0)
         cancel.on_click(lambda _event: self.close_dialog())
-        self._save_button = pmui.Button(
-            label="Connect",
-            variant="contained",
-            margin=0,
-            disabled=True,
-            css_classes=["flowdash-sources-save"],
+        self._save_button = primary_button(
+            "Connect", margin=0, disabled=True, css_classes=["flowdash-sources-save"]
         )
         self._save_button.on_click(lambda _event: self._execute(self.save))
-        self._dialog = pmui.Dialog(
+        self._dialog = make_dialog(
             pn.Column(
                 self._kind,
                 self._kind_description,
@@ -608,13 +605,10 @@ class SourcesAdmin(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-sources-dialog"],
             ),
-            actions=[self._test_button, pn.layout.HSpacer(), cancel, self._save_button],
             title="Connect a source",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._save_button,
+            cancel=cancel,
+            extra=[self._test_button],
         )
         self._dialog.param.watch(self._on_dialog_open, "open")
 
@@ -880,30 +874,20 @@ class SourcesAdmin(Viewer):
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
         )
         self._used_by = what_breaks_pane(css_classes=["flowdash-sources-used-by"])
-        cancel = pmui.Button(label="Cancel", variant="text", color="default", margin=0)
+        cancel = cancel_button(margin=0)
         cancel.on_click(lambda _event: setattr(self._remove_dialog, "open", False))
-        self._remove_button = pmui.Button(
-            label="Disconnect",
-            variant="contained",
-            color="error",
-            margin=0,
-            css_classes=["flowdash-sources-remove"],
+        self._remove_button = primary_button(
+            "Disconnect", destructive=True, margin=0, css_classes=["flowdash-sources-remove"]
         )
         self._remove_button.on_click(lambda _event: self._execute(self.disconnect, self._removing))
-        self._remove_dialog = pmui.Dialog(
-            pn.Column(
-                self._remove_text,
-                self._used_by,
-                margin=0,
-                sizing_mode="stretch_width",
-                styles={"gap": "12px"},
-            ),
-            actions=[pn.layout.HSpacer(), cancel, self._remove_button],
+        self._remove_dialog = make_dialog(
+            self._remove_text,
+            self._used_by,
             title="Disconnect the source?",
-            title_variant="h5",
-            open=False,
-            width_option="xs",
-            sizing_mode="stretch_width",
+            size="small",
+            primary=self._remove_button,
+            cancel=cancel,
+            gap=12,
         )
 
     def used_by(self, name: str) -> list[str]:

@@ -376,7 +376,7 @@ class NodeActionContext:
         """Show a notification; *kind* is ``"success"``, ``"info"``, ``"warning"`` or ``"error"``."""
         self._editor._notify(kind, message)
 
-    def open_dialog(self, title: str, content: t.Any, *, width: str | bool = "sm") -> None:
+    def open_dialog(self, title: str, content: t.Any, *, width: str | bool = "medium") -> None:
         """Show *content* in the session's page dialog, see ``panel_flowdash.util.open_dialog``."""
         from panel_flowdash.util import open_dialog
 

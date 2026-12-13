@@ -22,6 +22,7 @@ from panel.viewable import Viewer
 from panel_flowdash.admin.kit import caption, cell, toolbar
 from panel_flowdash.auth import Permission
 from panel_flowdash.project import Problem
+from panel_flowdash.ui.dialogs import make_dialog
 from panel_flowdash.ui.tokens import m
 
 _SPLIT = re.compile(r"[,\n]+")
@@ -536,13 +537,7 @@ class PermissionDialog(Viewer):
             "flowdash-permission-editor",
             *css_classes,
         ]
-        self._dialog = pmui.Dialog(
-            self.editor,
-            title=title,
-            open=False,
-            show_close_button=True,
-            width_option="sm",
-        )
+        self._dialog = make_dialog(self.editor, title=title)
 
     @property
     def is_open(self) -> bool:

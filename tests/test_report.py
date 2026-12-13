@@ -687,7 +687,7 @@ class TestAuthoringView:
         slots = [o for o in view._edit_blocks.objects if "fd-report-insert" in o.css_classes]
         assert len(slots) == len(_blocks(author)) + 1
         node = view._edit_items[2]
-        labels = [entry["label"] for entry in node.menu.items]
+        labels = [entry["label"] for entry in node.menu.items if entry]
         assert labels == [
             "Show as chart",
             "Remove caption",
@@ -831,7 +831,7 @@ class TestAuthoringView:
 
         view._on_menu(solo, {"action": "reset_height"})
         assert "height" not in _blocks(author)[2]
-        assert "Reset height" not in [entry["label"] for entry in solo.menu.items]
+        assert "Reset height" not in [entry["label"] for entry in solo.menu.items if entry]
         assert "default height" in solo.resize.description
         assert author.undo(whole_runs=False)
         assert _blocks(author)[2]["height"] == MIN_BLOCK_HEIGHT

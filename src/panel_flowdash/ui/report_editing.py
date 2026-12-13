@@ -20,6 +20,7 @@ import param
 from panel.custom import JSComponent
 from panel.viewable import Viewer
 
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.tokens import m
 
 if t.TYPE_CHECKING:
@@ -548,6 +549,7 @@ class TextBlockEditor(Viewer):
             margin=0,
             sx={"textTransform": "none"},
             css_classes=["fd-insert-value"],
+            stylesheets=menu_stylesheets(),
         )
         self.insert_value.on_click(self._on_value)
         self.done = pmui.Button(

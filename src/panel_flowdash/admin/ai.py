@@ -76,6 +76,7 @@ from panel_flowdash.secret_store import (
     storage_blocked,
 )
 from panel_flowdash.ui.data_table import DataTable
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.util import models_changed
 from panel_flowdash.value_text import error_text
 
@@ -1091,14 +1092,14 @@ class AISettings(Viewer):
         )
         self._key_test = pmui.Button(label="Test", icon="refresh", variant="text", margin=0)
         self._key_test.on_click(lambda _event: pn.state.execute(self.test_typed))
-        cancel = pmui.Button(label="Cancel", variant="outlined", color="default", margin=0)
+        cancel = cancel_button(margin=0)
         cancel.on_click(lambda _event: self.close_key_dialog())
-        self._key_save = pmui.Button(label="Save key", variant="contained", margin=0)
+        self._key_save = primary_button("Save key", margin=0)
         self._key_save.on_click(lambda _event: self.save_key())
         self._use_env.param.watch(lambda _event: self._sync_key_dialog(), "value")
         for widget in (self._key, self._env_name):
             widget.param.watch(self._on_key_typed, ["value", "value_input"])
-        self._key_dialog = pmui.Dialog(
+        self._key_dialog = make_dialog(
             pn.Column(
                 self._key_head,
                 self._use_env,
@@ -1111,13 +1112,10 @@ class AISettings(Viewer):
                 styles={"gap": "16px"},
                 css_classes=["flowdash-admin-key-dialog"],
             ),
-            actions=[self._key_test, pn.layout.HSpacer(), cancel, self._key_save],
             title="Replace the key",
-            title_variant="h5",
-            show_close_button=True,
-            open=False,
-            width_option="sm",
-            sizing_mode="stretch_width",
+            primary=self._key_save,
+            cancel=cancel,
+            extra=[self._key_test],
         )
         self._key_dialog.param.watch(self._on_key_dialog_open, "open")
 
