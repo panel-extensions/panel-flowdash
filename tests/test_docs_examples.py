@@ -128,17 +128,6 @@ def test_quickstart_wiring_in_python(project):
     assert namespace["editor"].graph.edges
 
 
-def test_index_component_publishes_its_selection():
-    namespace = run(snippets(DOCS / "index.md")[0])
-    editor = FlowDash({"Analytics/selector": namespace["app"]})
-    selector = editor.add_component("Analytics/selector")
-    assert editor.graph.get_state(selector).company == "ACME"
-
-    (select,) = tile_view(editor, selector).select(pmui.Select)
-    select.value = "Globex"
-    assert editor.graph.get_state(selector).company == "Globex"
-
-
 @pytest.mark.parametrize("page", ["README.md", "docs/index.md"])
 def test_project_selector_publishes_its_selection(project, page):
     editor = FlowDash(str(project(ROOT / page)), store=MemoryAssetStore())

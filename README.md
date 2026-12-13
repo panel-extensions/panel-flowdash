@@ -3,7 +3,7 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/panel-extensions/panel-flowdash/ci.yml?style=flat-square&branch=main)](https://github.com/panel-extensions/panel-flowdash/actions/workflows/ci.yml)
 [![pypi-version](https://img.shields.io/pypi/v/panel-flowdash.svg?logo=pypi&logoColor=white&style=flat-square)](https://pypi.org/project/panel-flowdash)
 [![docs](https://img.shields.io/badge/docs-panel--extensions.github.io-1B7F5B?style=flat-square)](https://panel-extensions.github.io/panel-flowdash/)
-[![license](https://img.shields.io/badge/license-BSD--3-blue?style=flat-square)](LICENSE.txt)
+[![license](https://img.shields.io/badge/license-BSD--3-blue?style=flat-square)](https://github.com/panel-extensions/panel-flowdash/blob/main/LICENSE.txt)
 
 **Dashboards, reports and a chat over your data, built from plain Python components.**
 
@@ -13,8 +13,8 @@ arrange them in the browser, ask questions about the data, and serve the project
 to your team.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/hero-dark.webp">
-  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/hero-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/hero-dark.webp">
+  <img alt="The Global Overview dashboard of the Energy Transition Tracker example: KPIs, a world map and a ranking, with Year and Metric controls in the sidebar" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/hero-light.webp">
 </picture>
 
 ## Why FlowDash
@@ -65,12 +65,12 @@ wires it to a second component.
 
 <table>
   <tr>
-    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
-    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
+    <td width="50%"><img alt="The dataflow canvas in edit mode with the World Map node selected and its settings in the inspector" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/build-light.webp"><br><b>Wire</b> components on the canvas and set them up in the inspector.</td>
+    <td width="50%"><img alt="Ask beside the dashboard, answering a question with a table and an Add to this dashboard button" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/ask-light.webp"><br><b>Ask</b> about the data and add the answer to the dashboard.</td>
   </tr>
   <tr>
-    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
-    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/7e261743286d4b88bf8d530a576f896135ae1007/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
+    <td width="50%"><img alt="The dashboard's report view, with live numbers filled into the prose" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/report-light.webp"><br><b>Report</b> on the same outputs, with numbers that follow the controls.</td>
+    <td width="50%"><img alt="The admin view's General settings: administrators, assets and Explore defaults" src="https://raw.githubusercontent.com/panel-extensions/panel-flowdash/d65f60821724681a345ff53d4ba6e1f95ca2eca4/docs/assets/images/landing/admin-light.webp"><br><b>Administer</b> sign-in, models, permissions and the audit log.</td>
   </tr>
 </table>
 
@@ -81,7 +81,7 @@ wires it to a second component.
 - [Register components](https://panel-extensions.github.io/panel-flowdash/how-to/register-components/), including `Viewer` classes, and [embed the editor](https://panel-extensions.github.io/panel-flowdash/how-to/embed-the-editor/) in your own Panel app
 - [Serve a project](https://panel-extensions.github.io/panel-flowdash/how-to/serve-project/) and the [command line reference](https://panel-extensions.github.io/panel-flowdash/reference/generated/cli/)
 
-[Lumen](https://github.com/holoviz/lumen) is the data and AI layer built on FlowDash: sources such as DuckDB, Snowflake and BigQuery, SQL pipelines and analyses, and `lumen serve --flowdash` to open Explore over your own data.
+[Lumen 2.0](https://github.com/holoviz/lumen/tree/branch_2.0), in development, is the data and AI layer built on FlowDash: sources such as DuckDB, Snowflake and BigQuery, SQL pipelines and analyses, and `lumen serve --flowdash` to open Explore over your own data.
 
 ## Contributing
 

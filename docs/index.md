@@ -181,9 +181,9 @@ covers the API, the [project file](reference/project-file.md), the
 
 <div class="grid cards" markdown>
 
--   :material-database-search-outline: **[Lumen](https://lumen.holoviz.org)**
+-   :material-database-search-outline: **[Lumen 2.0](https://github.com/holoviz/lumen/tree/branch_2.0)**
 
-    The data and AI layer built on FlowDash: sources, SQL pipelines and
+    In development, the data and AI layer built on FlowDash: sources, SQL pipelines and
     `lumen serve --flowdash` for Explore over your own data.
 
 -   :fontawesome-brands-github: **[GitHub](https://github.com/panel-extensions/panel-flowdash)**
