@@ -20,7 +20,7 @@ import dataclasses
 import typing as t
 from collections.abc import Collection, Iterable
 
-from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetModel, AssetStoreError
 from panel_flowdash.graph_ops import (
     DEFAULT_DOWNSTREAM,
     DOWNSTREAM_CHOICES,
@@ -78,6 +78,8 @@ class Transfer:
     label: str
     target_before: AssetModel | None
     comments: list[str]
+    # Each moved thread's root id, with its anchor node id in the source and in the target.
+    threads: dict[str, tuple[str, str]] = dataclasses.field(default_factory=dict)
     target_label: str = ""
     # The target as undo left it, for redo to check nobody changed it since.
     taken_back: AssetModel | None = None
@@ -270,42 +272,64 @@ def save_target(editor: FlowDash, model: AssetModel, label: str) -> AssetModel:
         scratch.dispose()
 
 
-def _move_comments(
-    store, source_id: str, target_id: str, moved: Collection[str], id_map
+def _shift_comments(
+    store, from_id: str, to_id: str, anchors: dict[str, str] | None, roots: Collection[str]
 ) -> list[str]:
-    """Move the comment threads anchored to the nodes *moved* to the target; return their ids."""
-    taken: list[dict] = []
+    """Copy the threads rooted at *roots* from one asset to the other, then drop them from the first.
 
-    def take(document: dict) -> dict:
-        comments = document.get("comments") or []
-        roots = {
-            c["id"]
-            for c in comments
-            if not c.get("thread")
-            and (c.get("anchor") or {}).get("kind") == "node"
-            and c["anchor"].get("id") in moved
-        }
-        keep = []
-        for comment in comments:
-            if comment.get("id") in roots or comment.get("thread") in roots:
-                taken.append(copy.deepcopy(comment))
-            else:
-                keep.append(comment)
-        return {**document, "comments": keep}
-
-    def give(document: dict) -> dict:
-        comments = list(document.get("comments") or [])
-        for comment in taken:
-            anchor = comment.get("anchor")
-            if anchor and anchor.get("kind") == "node" and anchor.get("id") in id_map:
-                comment["anchor"] = {**anchor, "id": id_map[anchor["id"]]}
-            comments.append(comment)
-        return {**document, "comments": comments}
-
-    if not moved or store.update_comments(source_id, take) is None or not taken:
+    *anchors* maps a root id to the node id its thread is anchored to
+    afterwards. The copy is written before anything is removed, so a failure
+    leaves the threads in at least one of the assets. Returns the root ids moved.
+    """
+    wanted = set(roots)
+    if not wanted:
         return []
-    store.update_comments(target_id, give)
+    document = store.load_comments(from_id) or {}
+    taken = [
+        copy.deepcopy(c)
+        for c in document.get("comments") or []
+        if c.get("id") in wanted or c.get("thread") in wanted
+    ]
+    if not taken:
+        return []
+    for comment in taken:
+        anchor = comment.get("anchor")
+        if anchors and comment.get("id") in anchors and anchor:
+            comment["anchor"] = {**anchor, "id": anchors[comment["id"]]}
+    ids = {c["id"] for c in taken}
+
+    def give(doc: dict) -> dict:
+        existing = list(doc.get("comments") or [])
+        have = {c.get("id") for c in existing}
+        return {**doc, "comments": existing + [c for c in taken if c["id"] not in have]}
+
+    def drop(doc: dict) -> dict:
+        return {
+            **doc,
+            "comments": [c for c in doc.get("comments") or [] if c.get("id") not in ids],
+        }
+
+    if store.update_comments(to_id, give) is None:
+        return []
+    store.update_comments(from_id, drop)
     return [c["id"] for c in taken if not c.get("thread")]
+
+
+def _anchored_roots(store, asset_id: str, nodes: Collection[str]) -> dict[str, str]:
+    """Return root comment id to anchor node id for the threads anchored to *nodes*."""
+    document = store.load_comments(asset_id) or {}
+    return {
+        c["id"]: c["anchor"]["id"]
+        for c in document.get("comments") or []
+        if not c.get("thread")
+        and (c.get("anchor") or {}).get("kind") == "node"
+        and c["anchor"].get("id") in nodes
+    }
+
+
+def _comment_roots(store, asset_id: str) -> set[str]:
+    document = store.load_comments(asset_id) or {}
+    return {c["id"] for c in document.get("comments") or [] if not c.get("thread")}
 
 
 def transfer(
@@ -379,13 +403,18 @@ def transfer(
         if target.new:
             store.delete_asset(model.user_id, model.asset_id)
         raise
-    comments = (
-        _move_comments(
-            store, source.asset_id, saved.asset_id, set(result.plan.moved), result.id_map
+    comments: list[str] = []
+    threads: dict[str, tuple[str, str]] = {}
+    if mode == MOVE and source.asset_id and result.plan.moved:
+        found = _anchored_roots(store, source.asset_id, set(result.plan.moved))
+        threads = {root: (node, result.id_map.get(node, node)) for root, node in found.items()}
+        comments = _shift_comments(
+            store,
+            source.asset_id,
+            saved.asset_id,
+            {root: after for root, (_, after) in threads.items()},
+            threads,
         )
-        if mode == MOVE and source.asset_id
-        else []
-    )
     label = f"{verb} {nodes} to {saved.title}"
     return Transfer(
         source=source,
@@ -394,8 +423,31 @@ def transfer(
         label=label,
         target_before=before,
         comments=comments,
+        threads=threads,
         target_label=target_label,
     )
+
+
+def can_take_back(editor: FlowDash, done: Transfer) -> bool:
+    """Whether :func:`take_back` would take *done* out of its target now.
+
+    False when the target was edited since, can no longer be edited, is a
+    created target someone else now owns, or is a created target that has
+    discussions of its own by now.
+    """
+    store = editor.store
+    current = store.get_asset(done.target.asset_id) if store is not None else None
+    if current is None or current.revision != done.target.revision:
+        return False
+    if not _may_edit(editor, current):
+        return False
+    if done.target_before is None:
+        if current.owner != done.target.owner:
+            return False
+        # Comments do not change the revision, so look for threads the move did not bring.
+        if _comment_roots(store, current.asset_id) - set(done.threads):
+            return False
+    return True
 
 
 def take_back(editor: FlowDash, done: Transfer) -> bool:
@@ -404,29 +456,34 @@ def take_back(editor: FlowDash, done: Transfer) -> bool:
     A target created by the move is deleted; an existing one gets its
     version from before the move back, as a new version of its history, and
     the moved comments go back to the source. Nothing happens when the
-    person may no longer edit the target, or no longer owns a target the
-    move created.
+    person may no longer edit the target, no longer owns a target the move
+    created, or the target has discussions of its own since, or the store
+    refuses.
     """
+    if not can_take_back(editor, done):
+        return False
     store = editor.store
-    current = store.get_asset(done.target.asset_id) if store is not None else None
-    if current is None or current.revision != done.target.revision:
-        return False
-    if not _may_edit(editor, current):
-        return False
+    current = store.get_asset(done.target.asset_id)
+    back = {root: before for root, (before, _) in done.threads.items()}
+    source_id = done.source.asset_id
     created = done.target_before is None
-    if created and current.owner != done.target.owner:
-        return False
-    if not created:
-        restored = copy.deepcopy(done.target_before)
-        restored.revision = current.revision
-        done.taken_back = save_target(editor, restored, f"Undid: {done.target_label}")
-    if done.comments and done.source.asset_id:
-        moved = set(done.result.plan.moved)
-        back = {v: k for k, v in done.result.id_map.items() if k in moved}
-        _move_comments(store, current.asset_id, done.source.asset_id, set(back), back)
     if created:
-        store.delete_asset(current.user_id, current.asset_id)
+        if source_id:
+            _shift_comments(store, current.asset_id, source_id, back, back)
+        if not store.delete_asset(current.user_id, current.asset_id):
+            if source_id:
+                _shift_comments(store, source_id, current.asset_id, None, back)
+            return False
         done.taken_back = None
+        return True
+    restored = copy.deepcopy(done.target_before)
+    restored.revision = current.revision
+    try:
+        done.taken_back = save_target(editor, restored, f"Undid: {done.target_label}")
+    except (AssetStoreError, RuntimeError, PermissionError, ValueError):
+        return False
+    if source_id:
+        _shift_comments(store, current.asset_id, source_id, back, back)
     return True
 
 
@@ -449,10 +506,13 @@ def give_again(editor: FlowDash, done: Transfer) -> bool:
         if current.revision != done.taken_back.revision or not _may_edit(editor, current):
             return False
         model.revision = current.revision
-        saved = save_target(editor, model, done.target_label)
-    if done.comments and done.source.asset_id:
-        moved = set(done.result.plan.moved)
-        _move_comments(store, done.source.asset_id, saved.asset_id, moved, done.result.id_map)
+        try:
+            saved = save_target(editor, model, done.target_label)
+        except (AssetStoreError, RuntimeError, PermissionError, ValueError):
+            return False
+    if done.threads and done.source.asset_id:
+        forward = {root: after for root, (_, after) in done.threads.items()}
+        _shift_comments(store, done.source.asset_id, saved.asset_id, forward, forward)
     done.target = saved
     done.taken_back = None
     return True
@@ -466,6 +526,7 @@ __all__ = [
     "MOVE_OP",
     "Target",
     "Transfer",
+    "can_take_back",
     "describe",
     "give_again",
     "plan",

@@ -1006,3 +1006,142 @@ def test_a_kind_the_app_does_not_offer_is_no_target(editor, store):
     with pytest.raises(OperationError):
         DashboardOps(editor).plan_move(["double"], "move", new="report")
     assert [m.asset_id for m in store.all_assets("report")] == [report.asset_id]
+
+
+def _comment(cid, node, body="hi", thread=None):
+    comment = {
+        "id": cid,
+        "author": "alice",
+        "body": body,
+        "created": "2026-12-13T00:00:00Z",
+    }
+    if thread:
+        comment["thread"] = thread
+    else:
+        comment["anchor"] = {"kind": "node", "id": node}
+    return comment
+
+
+def _add_comments(store, asset_id, *comments):
+    store.update_comments(
+        asset_id, lambda doc: {**doc, "comments": [*doc.get("comments", []), *comments]}
+    )
+
+
+def _comment_ids(store, asset_id):
+    return sorted(c["id"] for c in store.load_comments(asset_id).get("comments", []))
+
+
+def test_undo_with_a_source_no_longer_editable_changes_nothing(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    source_id = editor.dashboard.asset_id
+    editor.authorize_dashboard = _deny(source_id, "edit")
+
+    assert not editor.undo()
+
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+    assert _stored_ids(store, source_id) == ["other", "src"]
+    assert "double" not in {item.instance_id for item in editor.to_model().nodes()}
+    assert editor.can_undo
+
+
+def test_undo_with_a_source_changed_elsewhere_changes_nothing(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    source_id = editor.dashboard.asset_id
+    newer = store.get_asset(source_id)
+    newer.title = "Sales, elsewhere"
+    store.save_asset(newer)
+
+    assert not editor.undo()
+
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+
+
+def test_redo_with_a_source_no_longer_editable_leaves_the_target_alone(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    assert editor.undo()
+    source_id = editor.dashboard.asset_id
+    _add_comments(store, source_id, _comment("c1", "double"))
+    editor.authorize_dashboard = _deny(source_id, "edit")
+
+    assert not editor.redo()
+
+    assert _stored_ids(store, target.asset_id) == []
+    assert _stored_ids(store, source_id) == ["double", "other", "src"]
+    assert _comment_ids(store, source_id) == ["c1"]
+    assert _comment_ids(store, target.asset_id) == []
+
+
+def test_undo_keeps_a_target_it_cannot_edit_with_a_fresh_uid_in_the_source(editor, store):
+    uid = editor.to_model().node("double").uid
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    editor.authorize_dashboard = _deny(target.asset_id, "edit")
+
+    assert editor.undo()
+
+    kept = store.get_asset(target.asset_id).node("double")
+    restored = store.get_asset(editor.dashboard.asset_id).node("double")
+    assert kept.uid == uid
+    assert restored.uid != uid
+    assert restored.copied_from == {"asset": target.asset_id, "uid": uid}
+
+
+def test_undo_restores_the_original_uid_when_the_target_gives_the_nodes_back(editor, store):
+    uid = editor.to_model().node("double").uid
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+
+    assert editor.undo()
+
+    assert store.get_asset(editor.dashboard.asset_id).node("double").uid == uid
+
+
+def test_undo_leaves_the_target_discussions_of_a_reused_node_there(editor, store):
+    source_id = editor.dashboard.asset_id
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["src"], target.asset_id, mode="copy")
+    _add_comments(store, target.asset_id, _comment("t1", "src", "target only"))
+    _add_comments(store, source_id, _comment("s1", "double", "in the source"))
+
+    done = editor.move_to(["double", "other"], target.asset_id)
+    assert done.comments == ["s1"]
+    assert _comment_ids(store, target.asset_id) == ["s1", "t1"]
+
+    assert editor.undo()
+
+    assert _comment_ids(store, source_id) == ["s1"]
+    assert _comment_ids(store, target.asset_id) == ["t1"]
+
+    assert editor.redo()
+
+    assert _comment_ids(store, source_id) == []
+    assert _comment_ids(store, target.asset_id) == ["s1", "t1"]
+
+
+def test_undo_keeps_a_created_target_with_new_discussions(editor, store):
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    _add_comments(store, done.target.asset_id, _comment("n1", "double", "started later"))
+
+    assert editor.undo()
+
+    assert _stored_ids(store, done.target.asset_id) == ["double", "src"]
+    assert _comment_ids(store, done.target.asset_id) == ["n1"]
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+
+
+def test_undo_keeps_the_threads_when_the_store_refuses_to_delete_the_target(
+    editor, store, monkeypatch
+):
+    source_id = editor.dashboard.asset_id
+    _add_comments(store, source_id, _comment("c1", "double"))
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    monkeypatch.setattr(store, "delete_asset", lambda *args: False)
+
+    assert editor.undo()
+
+    assert _comment_ids(store, done.target.asset_id) == ["c1"]
+    assert _comment_ids(store, source_id) == []

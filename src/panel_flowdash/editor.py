@@ -10983,39 +10983,85 @@ class FlowDash(Viewer):
         applied = artifact.applied_version if artifact is not None else None
         return self._moves.get(applied.metadata.get("version_id")) if applied else None
 
-    def _take_back_move(self, done) -> None:
-        """Take what an undone move put in its target back out, if nobody edited the target since."""
+    def _move_source_writable(self) -> bool:
+        """Whether this dashboard, the source of a move, is stored, editable and unchanged elsewhere."""
+        if self.read_only or self.store is None or self.dashboard is None:
+            return False
+        stored = self.store._load_any(self.dashboard.asset_id)
+        return (
+            stored is not None
+            and self._dashboard_authorized(stored, "view")
+            and self._dashboard_authorized(stored, "edit")
+            and stored.revision == self.dashboard.revision
+        )
+
+    def _detach_moved(self, done) -> None:
+        """Give the nodes an undone move put back here fresh uids, as its target keeps the originals."""
+        for iid in done.result.plan.moved:
+            for item in self._tile_items:
+                if item["instance_id"] == iid and item.get("uid"):
+                    self._set_item_identity(
+                        iid,
+                        uid=new_node_uid(),
+                        copied_from={"asset": done.target.asset_id, "uid": item["uid"]},
+                    )
+                    break
+
+    def _take_back_move(self, done) -> bool:
+        """Put the nodes of an undone move back here, and take them out of its target if it is unchanged.
+
+        The source is saved first, so a source that refuses leaves the target
+        alone; returns False, with nothing changed, when it does.
+        """
         from panel_flowdash import move
 
-        if move.take_back(self, done):
-            self._notify("info", f"Took the nodes back out of {done.target.title}.")
-        else:
+        if not self._move_source_writable():
+            return False
+        keeps = not move.can_take_back(self, done)
+        if keeps:
+            self._detach_moved(done)
+        try:
+            self.save()
+        except (AssetStoreError, RuntimeError, PermissionError):
+            return False
+        if keeps or not move.take_back(self, done):
+            if not keeps:
+                self._detach_moved(done)
+                self.save()
             self._notify(
                 "warning",
                 f"{done.target.title} was changed after the move, so it keeps its copy of the nodes.",
             )
-        if self.store is not None and self.dashboard is not None:
-            self.save()
+        else:
+            self._notify("info", f"Took the nodes back out of {done.target.title}.")
+        return True
 
     def _put_back_move(self, done) -> bool:
         """Put a redone move's nodes back in its target; return whether they went.
 
-        When the target was changed or can no longer be edited since the
-        undo, the redo is undone again here so the nodes stay in this
-        dashboard rather than in neither.
+        When the source or the target was changed, or can no longer be edited,
+        since the undo, the redo is undone again here so the nodes stay in
+        this dashboard rather than in neither. Nothing is written to the
+        target before the source is known to accept the move, and a source
+        that refuses to save gets the target put back as it was.
         """
         from panel_flowdash import move
 
-        if not move.give_again(self, done):
-            self._history.undo()
-            self._notify(
-                "warning",
-                f"{done.target.title} was changed after the undo, so the nodes stay here.",
-            )
-            return False
-        if self.store is not None and self.dashboard is not None:
-            self.save()
-        return True
+        warning = None
+        if not self._move_source_writable():
+            warning = f"{self.dashboard.title} can no longer be changed, so the nodes stay here."
+        elif not move.give_again(self, done):
+            warning = f"{done.target.title} was changed after the undo, so the nodes stay here."
+        else:
+            try:
+                self.save()
+                return True
+            except (AssetStoreError, RuntimeError, PermissionError):
+                move.take_back(self, done)
+                warning = f"{self.dashboard.title} could not be saved, so the nodes stay here."
+        self._history.undo()
+        self._notify("warning", warning)
+        return False
 
     # ------------------------------------------------------------------
     # Edit history
@@ -11061,7 +11107,13 @@ class FlowDash(Viewer):
         moved = self._applied_move()
         undone = self._history.undo(whole_runs=whole_runs)
         if undone and moved is not None and self._applied_move() is not moved:
-            self._take_back_move(moved)
+            if not self._take_back_move(moved):
+                self._history.redo()
+                self._notify(
+                    "warning",
+                    f"{self.dashboard.title} can no longer be changed, so the move was not undone.",
+                )
+                return False
         return undone
 
     def redo(self) -> bool:
