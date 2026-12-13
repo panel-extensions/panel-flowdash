@@ -404,6 +404,7 @@ def test_split_on_derived_report_links_selection(page):
     serve_component(page, editor)
     expect(page.locator(".gutter")).to_be_visible()
     expect(page.locator(".fd-report-node")).to_have_count(2)
+    assert editor.report is None
 
     page.locator(f".react-flow__node[data-id='{chart_id}']").click()
     wait_until(
@@ -411,19 +412,20 @@ def test_split_on_derived_report_links_selection(page):
     )
     chart_key = editor.report_view._node_key(chart_id)
     map_key = editor.report_view._node_key(map_id)
-    chart_node = page.locator(f".fd-report-node.{chart_key}")
-    map_node = page.locator(f".fd-report-node.{map_key}")
-    expect(chart_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
-    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    chart_block = page.locator(f".fd-report-block-node.{chart_key}")
+    map_block = page.locator(f".fd-report-block-node.{map_key}")
+    expect(chart_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(map_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
 
-    map_node.click()
+    map_block.locator(".fd-report-block-header").click()
     wait_until(lambda: (editor._flow.selection or {}).get("nodes") == [map_id], page, timeout=8000)
-    expect(map_node).to_have_class(re.compile(r"\bfd-report-selected\b"))
-    expect(chart_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    assert editor.report is None
+    expect(map_block).to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(chart_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
 
     page.get_by_role("button", name=SPLIT_BUTTON).click()
     wait_until(lambda: editor.surface == "report" and not editor.split, page, timeout=8000)
-    expect(map_node).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
+    expect(map_block).not_to_have_class(re.compile(r"\bfd-report-selected\b"))
 
 
 def test_split_on_explore_shows_canvas_beside_feed(page):

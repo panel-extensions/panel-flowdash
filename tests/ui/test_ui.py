@@ -285,7 +285,7 @@ def test_downloaded_dashboard_recreated_by_dropping_it(page, tmp_path):
 
     with page.expect_download() as download:
         page.get_by_role("button", name="More actions").click()
-        page.get_by_role("menuitem", name=re.compile(r"Download$")).click()
+        page.get_by_role("menuitem", name=re.compile(r"Download as file$")).click()
     assert download.value.suggested_filename == "Wired_pair.json"
     path = tmp_path / "export.json"
     download.value.save_as(path)
@@ -478,7 +478,7 @@ class CustomMessageReport(CompanyReport):
 @pytest.mark.filterwarnings("ignore:reference already known")
 @pytest.mark.parametrize(
     ("report", "message"),
-    [(CompanyReport, "This tile needs Company"), (CustomMessageReport, "Pick a company to start")],
+    [(CompanyReport, "Waiting for Company"), (CustomMessageReport, "Pick a company to start")],
     ids=["default", "custom"],
 )
 def test_component_waits_for_required_input(page, report, message):

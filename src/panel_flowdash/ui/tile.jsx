@@ -135,6 +135,7 @@ function MoreMenu({items, label, onAction}) {
             onClick={() => { setAnchor(null); onAction(item.action) }}
           >
             {item.icon && <ListItemIcon><MIcon sx={{fontSize: "1.25rem"}}>{item.icon}</MIcon></ListItemIcon>}
+            {!item.icon && items.some((other) => other.icon) ? <ListItemIcon/> : null}
             <ListItemText>{item.label}</ListItemText>
           </MenuItem>
         ))}

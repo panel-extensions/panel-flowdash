@@ -97,7 +97,7 @@ def step_data(call: ToolCallState, live: bool = True, sql_link: bool = False) ->
     if running:
         title = f"{text.running}…"
     elif status in ("failed", "denied", "stopped"):
-        title = f"Tried to {text.running[:1].lower()}{text.running[1:]}"
+        title = text.failed
     else:
         title = text.title
     step: dict[str, t.Any] = {"id": call.tool_call_id, "status": status, "label": title}

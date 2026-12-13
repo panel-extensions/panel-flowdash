@@ -278,9 +278,9 @@ def test_the_sidecar_is_resized_by_dragging_or_the_keyboard_and_remembers_it(pag
     page.set_viewport_size(WIDE)
     serve_component(page, editor)
     handle = page.get_by_role("separator", name="Resize the side panel")
-    expect(handle).to_have_attribute("aria-valuenow", "367", timeout=TIMEOUT)
-    expect(handle).to_have_attribute("aria-valuemin", "307")
-    expect(handle).to_have_attribute("aria-valuemax", "567")
+    expect(handle).to_have_attribute("aria-valuenow", "360", timeout=TIMEOUT)
+    expect(handle).to_have_attribute("aria-valuemin", "300")
+    expect(handle).to_have_attribute("aria-valuemax", "560")
 
     box = handle.bounding_box()
     x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
@@ -289,7 +289,7 @@ def test_the_sidecar_is_resized_by_dragging_or_the_keyboard_and_remembers_it(pag
     page.mouse.move(x - 100, y, steps=8)
     page.mouse.up()
     wait_until(lambda: editor._inspector.width == 460, page, timeout=TIMEOUT)
-    wait_until(lambda: abs(_sidecar_box(page)["width"] - 467) <= 1, page, timeout=TIMEOUT)
+    wait_until(lambda: abs(_sidecar_box(page)["width"] - 460) <= 1, page, timeout=TIMEOUT)
 
     handle.focus()
     page.keyboard.press("ArrowLeft")
@@ -297,7 +297,7 @@ def test_the_sidecar_is_resized_by_dragging_or_the_keyboard_and_remembers_it(pag
     page.keyboard.press("ArrowRight")
     page.keyboard.press("ArrowRight")
     wait_until(lambda: editor._inspector.width == 436, page, timeout=TIMEOUT)
-    expect(handle).to_have_attribute("aria-valuenow", "443")
+    expect(handle).to_have_attribute("aria-valuenow", "436")
     # Never past its bounds.
     for _ in range(12):
         page.keyboard.press("ArrowRight")
@@ -308,7 +308,7 @@ def test_the_sidecar_is_resized_by_dragging_or_the_keyboard_and_remembers_it(pag
     # Kept across tabs.
     page.get_by_role("button", name="Layout").click()
     wait_until(lambda: editor.mode == "dashboard", page, timeout=TIMEOUT)
-    wait_until(lambda: abs(_sidecar_box(page)["width"] - 307) <= 1, page, timeout=TIMEOUT)
+    wait_until(lambda: abs(_sidecar_box(page)["width"] - 300) <= 1, page, timeout=TIMEOUT)
 
 
 def test_a_stored_sidecar_width_applies_in_a_new_session(page):
@@ -326,4 +326,4 @@ def test_a_stored_sidecar_width_applies_in_a_new_session(page):
     wait_until(
         lambda: len(editors) == 2 and editors[1]._inspector.width == 500, page, timeout=TIMEOUT
     )
-    wait_until(lambda: abs(_sidecar_box(page)["width"] - 507) <= 1, page, timeout=TIMEOUT)
+    wait_until(lambda: abs(_sidecar_box(page)["width"] - 500) <= 1, page, timeout=TIMEOUT)

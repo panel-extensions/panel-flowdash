@@ -316,6 +316,8 @@ class Exploration:
             if digest != mirror.config_hash:
                 ours[mirror.node]["config"] = copy.deepcopy(item.get("config") or {})
                 mirror.config_hash = digest
+            if ours[mirror.node].get("description", "") != item.get("description", ""):
+                ours[mirror.node]["description"] = item.get("description", "")
             if source.graph.get_state(mirror.source) is not mirror.state:
                 self._bind(mirror.node)
         taken = set(ours) | set(self.mirrors)
@@ -337,6 +339,8 @@ class Exploration:
                     component,
                     node,
                     copy.deepcopy(item.get("config") or {}),
+                    description=item.get("description", ""),
+                    output_schema=item.get("output_schema"),
                     uid=item.get("uid"),
                 )
             except Exception:
@@ -803,6 +807,7 @@ class ExplorationOps(DashboardOps):
                 copy.deepcopy(new_item.config),
                 instance_id=new,
                 arrange=True,
+                description=new_item.description or None,
                 uid=new_item.uid,
                 copied_from=new_item.copied_from,
             )
@@ -1271,6 +1276,7 @@ class ExplorationOps(DashboardOps):
                     config,
                     None,
                     name,
+                    description=item.get("description") or None,
                     uid=copied_item.uid if copied_item is not None else None,
                     copied_from=copied_item.copied_from if copied_item is not None else None,
                 )

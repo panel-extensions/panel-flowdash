@@ -16,6 +16,8 @@ import panel as pn
 import panel_material_ui as pmui
 import param
 
+from panel_flowdash.ui.menus import menu_stylesheets
+
 from .tokens import BREAKPOINTS
 
 # Menus longer than this open with a search field, matching NestedBreadcrumbs.
@@ -234,7 +236,7 @@ class Breadcrumb(pn.viewable.Viewer):
             min_width=0,
             align="center",
             sx=_BREADCRUMB_SX,
-            stylesheets=[_STRETCH if self.stretch else _SHRINK],
+            stylesheets=[_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()],
             visible=False,
         )
         self._widget.on_click(self._on_click)
@@ -279,7 +281,7 @@ class Breadcrumb(pn.viewable.Viewer):
             self._syncing_widget = False
 
     def _sync_options(self, *_events):
-        sheet = [_STRETCH if self.stretch else _SHRINK]
+        sheet = [_STRETCH if self.stretch else _SHRINK, *menu_stylesheets()]
         visible = self.visible and bool(self._widget.items)
         with pn.io.hold():
             updates: dict[str, t.Any] = {
