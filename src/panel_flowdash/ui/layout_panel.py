@@ -25,7 +25,7 @@ from panel_flowdash.ui.tile_bands import (
     base_band,
 )
 from panel_flowdash.ui.tile_layout import GRID, move_buttons, off_grid, update_tile
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import SURFACE_CARD, m
 
 if t.TYPE_CHECKING:
     from panel.viewable import Viewable
@@ -293,7 +293,7 @@ class LayoutPanel(Viewer):
             variant="outlined",
             margin=(0, 0, 8, 0),
             sizing_mode="stretch_width",
-            sx={"px": 1.5, "py": 1},
+            sx={"px": 1.5, "py": 1, "bgcolor": SURFACE_CARD},
         )
 
     def show_tile(self, instance_id: str):

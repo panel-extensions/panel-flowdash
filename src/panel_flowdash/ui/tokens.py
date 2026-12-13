@@ -86,6 +86,12 @@ Z = MappingProxyType({"raised": 1, "sticky": 2})
 #: MUI shadow levels: menus, popovers and drawers use ``overlay``, dialogs ``dialog``.
 SHADOW = MappingProxyType({"overlay": 8, "dialog": 24})
 
+#: How much white, in percent, a raised surface mixes into MUI's paper colour:
+#: the overlay MUI paints on a dark Paper at elevation 1 (a card) and 8 (an
+#: overlay). In dark mode a raised surface is so lighter than what it sits on,
+#: never darker; on light mode's white paper the mix changes nothing.
+SURFACE_LIFT = MappingProxyType({"card": 5, "overlay": 12})
+
 # The --fd-* colour aliases that components define for themselves today, with
 # the same values, so CSS outside those components can use them too. Keep in
 # sync with node_card._CARD_CSS and inspector._CHART_CSS; the alias sweep
@@ -250,6 +256,13 @@ def notice_sx(severity: str) -> dict[str, str | int]:
     }
 
 
+def _lifted(percent: int) -> str:
+    return (
+        f"color-mix(in srgb, var(--mui-palette-common-white, #fff) {percent}%, "
+        "var(--mui-palette-background-paper))"
+    )
+
+
 def css_variables() -> dict[str, str]:
     """Every token as a CSS custom property, name to value."""
     props = {f"--fd-space-{i}": f"{px}px" for i, px in enumerate(SPACE)}
@@ -266,8 +279,10 @@ def css_variables() -> dict[str, str]:
     props.update(
         {
             "--fd-surface-page": "var(--mui-palette-background-default)",
-            "--fd-surface-card": "var(--mui-palette-background-paper)",
-            "--fd-surface-overlay": "var(--mui-palette-background-paper)",
+            # Mixed rather than switched on a dark class: pmui does not always
+            # mark the document dark when the scheme changes after load.
+            "--fd-surface-card": _lifted(SURFACE_LIFT["card"]),
+            "--fd-surface-overlay": _lifted(SURFACE_LIFT["overlay"]),
             "--fd-surface-edge": "1px solid var(--mui-palette-divider)",
         }
     )
@@ -287,9 +302,6 @@ def _token_css() -> str:
         f"@media (min-width: {BREAKPOINTS['md']}px) {{\n"
         f"  :root {{ --fd-gutter: {GUTTER['wide']}px; }}\n"
         "}\n"
-        # In dark mode in-flow surfaces take the page colour; only overlays
-        # keep MUI's lighter paper.
-        ".dark {\n  --fd-surface-card: var(--mui-palette-background-default);\n}\n"
     )
 
 

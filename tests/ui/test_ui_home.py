@@ -26,7 +26,13 @@ from panel_flowdash.home import chat_scope
 from panel_flowdash.ui.chat_page import READING_WIDTH
 from panel_flowdash.ui.tokens import GUTTER
 
-from .util import DASHBOARD_LOAD_TIMEOUT, serve_component, wait_for_page
+from .util import (
+    DASHBOARD_LOAD_TIMEOUT,
+    brightness,
+    serve_component,
+    shown_background,
+    wait_for_page,
+)
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -316,6 +322,19 @@ def test_the_landing_holds_the_chips_and_picker_in_the_composer(page, ledger, sc
     expect(
         page.locator(".flowdash-home-data").get_by_text("turbines: 72,357 rows")
     ).to_be_visible()
+
+    # The composer, the suggestions and Your data are cards, lighter than the page in
+    # dark mode. Their backgrounds ease in after the scheme is applied on load.
+    page_bg = shown_background(page.locator("body"))
+    raised = [
+        composer.locator(".MuiOutlinedInput-root").first,
+        card,
+        page.locator(".flowdash-home-data .MuiPaper-root").first,
+    ]
+    first = raised[0]
+    wait_until(lambda: all(shown_background(s) == shown_background(first) for s in raised), page)
+    lift = brightness(shown_background(first)) - brightness(page_bg)
+    assert lift > 5 if scheme == "dark" else lift == 0
 
     card.click()
     wait_until(lambda: urlparse(page.url).path.startswith("/asset/"), page, timeout=10000)
