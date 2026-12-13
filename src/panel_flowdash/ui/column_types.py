@@ -62,14 +62,14 @@ COLUMN_ICON_CSS = """
   font-family: "Material Icons";
   font-weight: normal;
   font-style: normal;
-  font-size: 1.15em;
+  font-size: inherit;
   line-height: 1;
   letter-spacing: normal;
   text-transform: none;
   white-space: nowrap;
   font-feature-settings: "liga";
   -webkit-font-smoothing: antialiased;
-  vertical-align: -0.2em;
+  vertical-align: -0.125em;
   margin-right: 0.25em;
   user-select: none;
 }
