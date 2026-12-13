@@ -347,7 +347,7 @@ class CommentsPanel(Viewer):
         self.post_button.label = "Save"
 
     def _cancel_composer(self, _text: str = ""):
-        if self._reply_to or self._editing:
+        if self._reply_to is not None or self._editing is not None:
             self._reset_composer()
 
     def _reset_composer(self):
