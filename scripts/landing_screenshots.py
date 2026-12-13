@@ -22,8 +22,10 @@ skipped and the existing images stay as they are.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import io
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -43,7 +45,13 @@ WEBP_QUALITY = 80
 USER, PASSWORD = "admin", "demo"
 READY = "Electricity mix of the selected countries"
 ASK_ATTEMPTS = 4
-QUESTION = "Which five countries had the highest CO2 per person in 2023?"
+#: Pixels between the top of an answer card and its "5 rows" line, so the card title stays in view.
+ANSWER_CARD_HEADER = 110
+METRIC_HEADER = re.compile(r"CO2 per (person|capita)|co2_per_capita", re.IGNORECASE)
+QUESTION = (
+    "Which five countries had the highest CO2 per person in 2023? "
+    "Show only country and CO2 per person."
+)
 
 #: Left, top, right, bottom of each shot in CSS pixels; ``None`` keeps the whole viewport.
 CROPS: dict[str, tuple[int, int, int, int] | None] = {
@@ -153,6 +161,7 @@ def _build(page, base):
 
 def _ask_once(page, base) -> bool:
     """Ask the question and report whether the answer is the five-row table it should be."""
+    page.context.clear_cookies()
     _open_overview(page, base)
     page.get_by_role("button", name="Ask").first.click()
     page.wait_for_timeout(3000)
@@ -163,7 +172,9 @@ def _ask_once(page, base) -> bool:
     box.press("Enter")
     page.get_by_text("Add to this dashboard").filter(visible=True).first.wait_for(timeout=240_000)
     page.wait_for_timeout(8000)
-    return page.get_by_text("5 rows", exact=True).filter(visible=True).count() > 0
+    five_rows = page.get_by_text("5 rows", exact=True).filter(visible=True).count() > 0
+    metric = page.get_by_text(METRIC_HEADER).filter(visible=True).count() > 0
+    return five_rows and metric
 
 
 def _ask(page, base):
@@ -179,8 +190,10 @@ def _ask(page, base):
     page.mouse.move(760, 432, steps=5)
     page.mouse.up()
     page.wait_for_timeout(2500)
-    title = page.get_by_text(QUESTION.rstrip("?"), exact=False).filter(visible=True).last
-    title.evaluate("element => element.scrollIntoView({block: 'start'})")
+    rows = page.get_by_text("5 rows", exact=True).filter(visible=True).first
+    rows.evaluate("element => element.scrollIntoView({block: 'start'})")
+    page.mouse.move(300, 400)
+    page.mouse.wheel(0, -ANSWER_CARD_HEADER)
     page.wait_for_timeout(1000)
     return _both_themes(page, "ask")
 
@@ -259,8 +272,12 @@ def main(argv: list[str] | None = None) -> None:
     unknown = sorted(set(names) - set(SHOTS))
     if unknown:
         parser.error(f"unknown shots: {', '.join(unknown)}")
-    if "ask" in names and (args.no_ask or not os.environ.get("OPENROUTER_API_KEY")):
-        sys.stderr.write("skipping ask: needs OPENROUTER_API_KEY\n")
+    if "ask" in names and (
+        args.no_ask
+        or not os.environ.get("OPENROUTER_API_KEY")
+        or importlib.util.find_spec("openai") is None
+    ):
+        sys.stderr.write("skipping ask: needs OPENROUTER_API_KEY and the openai package\n")
         names = [name for name in names if name != "ask"]
     plain = [name for name in names if name != "admin"]
     admin = [name for name in names if name == "admin"]

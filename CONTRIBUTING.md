@@ -39,7 +39,7 @@ It serves a copy of the example, the admin shot from a second server behind
 basic auth, and crops each shot as `CROPS` in `scripts/landing_screenshots.py`
 says. The `ask` shot sends a real question to the example's model, so it
 needs `OPENROUTER_API_KEY` and the `openai` package in the environment, and is
-skipped without the key or with `--no-ask`.
+skipped without the key, without `openai` or with `--no-ask`.
 
 The README links the images by commit, so it renders on PyPI too. Put new
 images in a commit of their own and point the README's links at it. Branch
