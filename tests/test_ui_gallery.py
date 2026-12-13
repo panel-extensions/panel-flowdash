@@ -323,12 +323,17 @@ class TestFilters:
             FILTER,
             CHART,
             "Data/FilterBySelection",
-            "Text/Markdown",
-            "Text/Heading",
             "Models/Model",
             "Models/Row gate",
             "Tools/Tool",
         }
+        assert {"key": "queryable", "label": "Queryable"} in types
+        assert {
+            "Text/Markdown",
+            "Text/Heading",
+            "Widgets/KPI",
+            "Views/VegaLite",
+        } <= {e["id"] for e in gallery.browser.entries if "queryable" in e["input_types"]}
         gallery.browser._process_events({"accepts": None})
         assert gallery.accepts is None
 

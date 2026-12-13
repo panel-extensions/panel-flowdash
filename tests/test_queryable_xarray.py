@@ -1326,3 +1326,20 @@ def test_masked_distinct_span_empty_dim_validation_lazy_0d_and_object_var():
     f_when, u_when = q_ov.apply_filters([Predicate("when", "ge", dt.date(2024, 2, 1))])
     assert u_when == []
     assert f_when.to_dataset()["x"].values.tolist() == [1, 2]
+
+
+def test_projection_never_changes_the_row_count():
+    from panel_flowdash.queryable import queryable_frame
+
+    ds = xr.Dataset(
+        {
+            "a": (("time", "lat"), np.arange(6.0).reshape(3, 2)),
+            "b": (("time",), np.array([10.0, 20.0, 30.0])),
+        },
+        coords={"time": [0, 1, 2], "lat": [0.0, 1.0]},
+    )
+    q = XarrayQueryable(ds)
+    assert len(queryable_frame(q)) == 6
+    assert len(queryable_frame(q, columns=["time", "b"])) == 6
+    filtered, _unapplied = q.apply_filters([Predicate("a", "gt", 2.5)])
+    assert len(queryable_frame(filtered, columns=["time", "b"])) == len(queryable_frame(filtered))

@@ -1315,7 +1315,7 @@ class DashboardBar(Viewer):
             editor.surface = "workspace"
         editor.ask = show
 
-    def _edit(self):
+    def enter_edit(self):
         """Edit the output on screen: the report's blocks, or the dashboard."""
         editor = self.editor
         if editor.loading_view:
@@ -1327,6 +1327,9 @@ class DashboardBar(Viewer):
             editor.surface = "workspace"
         self.output_switch.edit()
         self.request_mode("edit")
+
+    def _edit(self):
+        self.enter_edit()
 
     def _choose_view(self, view: str):
         """Show a view picked in the phone menu: Ask's feed, the report, the dashboard, or edit it."""

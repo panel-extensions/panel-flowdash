@@ -448,6 +448,10 @@ class Queryable(t.Protocol):
     Implementations may optionally implement
     ``column_span(col: str) -> tuple[Any, Any] | None`` to supply numeric or
     temporal bounds for range filters without enumerating distinct values.
+    Implementations may also implement ``select(columns: Sequence[str]) ->
+    Queryable`` returning a new ``Queryable`` limited to those columns;
+    :func:`queryable_frame` calls it to project before fetching rows, so it must
+    not mean anything else (such as row selection).
     """
 
     def schema(self) -> dict[str, ColumnMeta]:
@@ -862,8 +866,8 @@ class NarwhalsQueryable:
         nw_schema = self._frame.collect_schema()
         meta_map = self.schema()
         current = self._frame
-        applied_any = False
         unapplied: list[UnappliedFilter] = []
+        prepared: list[tuple[Predicate, nw.Expr]] = []
         for p in predicates:
             if p.nearest:
                 unapplied.append(
@@ -889,10 +893,32 @@ class NarwhalsQueryable:
                 coerced = _coerce_values(p, kind, dtype, unordered_cat, string_cat=string_cat)
                 expr = _predicate_expr(p, coerced, kind)
                 if expr is not None:
-                    current = current.filter(expr)
-                    applied_any = True
+                    prepared.append((p, expr))
             except _FilterMismatch as exc:
                 unapplied.append(UnappliedFilter(p.column, str(exc)))
+            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+                unapplied.append(
+                    UnappliedFilter(
+                        p.column,
+                        "holds values the filter's cannot be compared with",
+                    )
+                )
+        if not prepared:
+            return self, unapplied
+        # Combine expressions so eager backends slice once instead of allocating per predicate.
+        if len(prepared) > 1:
+            combined = prepared[0][1]
+            for _, expr in prepared[1:]:
+                combined = combined & expr
+            try:
+                return NarwhalsQueryable(current.filter(combined)), unapplied
+            except (TypeError, ValueError, nw.exceptions.NarwhalsError):
+                pass
+        applied_any = False
+        for p, expr in prepared:
+            try:
+                current = current.filter(expr)
+                applied_any = True
             except (TypeError, ValueError, nw.exceptions.NarwhalsError):
                 unapplied.append(
                     UnappliedFilter(
@@ -904,11 +930,43 @@ class NarwhalsQueryable:
             return self, unapplied
         return NarwhalsQueryable(current), unapplied
 
-    def to_frame(self, *, limit: int | None = None) -> nw.DataFrame[t.Any]:
-        """Materialize as an eager Narwhals DataFrame, applying *limit* before collecting."""
+    def select(self, columns: Sequence[str]) -> NarwhalsQueryable:
+        """Return a new :class:`NarwhalsQueryable` projected to *columns* without collecting."""
+        nw_schema = self._frame.collect_schema()
+        keep = list(dict.fromkeys(str(c) for c in columns if str(c) in nw_schema))
+        if not keep or keep == list(nw_schema):
+            return self
+        return NarwhalsQueryable(self._frame.select(keep))
+
+    def sorted(self, order: Sequence[tuple[str, bool]]) -> NarwhalsQueryable:
+        """Return a new :class:`NarwhalsQueryable` sorted by ``(column, descending)`` pairs, nulls last."""
+        nw_schema = self._frame.collect_schema()
+        order = [(str(c), bool(d)) for c, d in order if str(c) in nw_schema]
+        if not order:
+            return self
+        return NarwhalsQueryable(
+            self._frame.sort(
+                [c for c, _ in order], descending=[d for _, d in order], nulls_last=True
+            )
+        )
+
+    def to_frame(
+        self,
+        *,
+        limit: int | None = None,
+        columns: Sequence[str] | None = None,
+    ) -> nw.DataFrame[t.Any]:
+        """Materialize as an eager Narwhals DataFrame, pushing *columns* and *limit* before collecting."""
         if limit is not None and limit < 0:
             raise ValueError(f"limit must be non-negative, got {limit!r}.")
-        frame = self._frame if limit is None else self._frame.head(limit)
+        frame = self._frame
+        if columns is not None:
+            nw_schema = frame.collect_schema()
+            keep = list(dict.fromkeys(str(c) for c in columns if str(c) in nw_schema))
+            if keep and keep != list(nw_schema):
+                frame = frame.select(keep)
+        if limit is not None:
+            frame = frame.head(limit)
         if isinstance(frame, nw.LazyFrame):
             return frame.collect()
         return frame
@@ -923,6 +981,30 @@ class NarwhalsQueryable:
 # ---------------------------------------------------------------------------
 
 _ADAPTERS: list[Callable[[t.Any], Queryable | None]] = []
+_SCALAR_NON_QUERYABLE_TYPES = (str, bytes, bytearray, int, float, bool, complex)
+_QUERYABLE_MEMBERS = ("schema", "distinct_values", "apply_filters", "to_frame")
+
+
+def _is_scalar(obj: t.Any) -> bool:
+    return obj is None or type(obj) in _SCALAR_NON_QUERYABLE_TYPES
+
+
+def _implements_queryable(obj: t.Any) -> bool:
+    # Protocol.__instancecheck__ walks the MRO via inspect.getattr_static on every miss,
+    # whereas issubclass() hits ABCMeta's cache and respects Queryable.register().
+    if _is_scalar(obj):
+        return False
+    cls = type(obj)
+    if cls is NarwhalsQueryable:
+        return True
+    if issubclass(cls, Queryable):
+        return True
+    try:
+        inst_dict = object.__getattribute__(obj, "__dict__")
+        has_member = not inst_dict.keys().isdisjoint(_QUERYABLE_MEMBERS)
+    except (AttributeError, TypeError):
+        return False
+    return isinstance(obj, Queryable) if has_member else False
 
 
 def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> None:
@@ -933,9 +1015,9 @@ def register_queryable_adapter(adapter: Callable[[t.Any], Queryable | None]) -> 
 
 def try_as_queryable(obj: t.Any) -> Queryable | None:
     """Return *obj* as a :class:`Queryable` if supported, otherwise ``None``."""
-    if obj is None:
+    if _is_scalar(obj):
         return None
-    if isinstance(obj, Queryable):
+    if _implements_queryable(obj):
         return obj
     for adapter in _ADAPTERS:
         adapted = adapter(obj)
@@ -948,7 +1030,18 @@ def try_as_queryable(obj: t.Any) -> Queryable | None:
 
 def is_queryable(obj: t.Any) -> bool:
     """Return whether *obj* is a :class:`Queryable` or can be adapted to one."""
-    return try_as_queryable(obj) is not None
+    if _is_scalar(obj):
+        return False
+    if (
+        _implements_queryable(obj)
+        or _is_pandas_dataframe(obj)
+        or isinstance(obj, (nw.DataFrame, nw.LazyFrame))
+    ):
+        return True
+    for adapter in _ADAPTERS:
+        if adapter(obj) is not None:
+            return True
+    return _wrap_narwhals(obj) is not None
 
 
 def as_queryable(obj: t.Any) -> Queryable:
@@ -991,6 +1084,136 @@ def queryable_span(q: Queryable, col: str) -> tuple[t.Any, t.Any] | None:
         return min(values), max(values)
     except TypeError:
         return None
+
+
+def _to_frame_accepts_columns(q: Queryable) -> bool:
+    import inspect
+
+    try:
+        sig = inspect.signature(q.to_frame)
+    except (TypeError, ValueError):
+        return False
+    return "columns" in sig.parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()
+    )
+
+
+def queryable_frame(
+    q: Queryable,
+    *,
+    columns: Sequence[str] | None = None,
+    limit: int | None = None,
+    sort: Sequence[tuple[str, bool]] | None = None,
+) -> nw.DataFrame[t.Any]:
+    """Materialize *q* as an eager Narwhals DataFrame, pushing *columns*, *sort* and *limit* down when supported.
+
+    *sort* is a sequence of ``(column, descending)`` pairs applied before *limit* when *q* has a
+    ``sorted`` method; queryables without one ignore it.
+    """
+    sorter = getattr(q, "sorted", None)
+    if sort and callable(sorter):
+        q = sorter(sort)
+    keep: list[str] | None = None
+    if columns is not None:
+        schema = q.schema()
+        keep = list(dict.fromkeys(str(c) for c in columns if str(c) in schema))
+        if not keep:
+            keep = None
+    if keep is not None:
+        selector = getattr(q, "select", None)
+        if callable(selector):
+            q = selector(keep)
+            df = q.to_frame(limit=limit)
+        elif _to_frame_accepts_columns(q):
+            df = q.to_frame(limit=limit, columns=keep)  # type: ignore[call-arg]
+        else:
+            df = q.to_frame(limit=limit)
+        present = [c for c in keep if c in df.columns]
+        if present and present != list(df.columns):
+            df = df.select(present)
+        return df
+    return q.to_frame(limit=limit)
+
+
+_AGGREGATIONS = ("first", "last", "sum", "mean", "median", "min", "max", "count", "nunique")
+
+
+def _narwhals_agg_expr(col: str, agg: str) -> nw.Expr:
+    expr = nw.col(col)
+    if agg == "sum":
+        return expr.sum()
+    if agg == "mean":
+        return expr.mean()
+    if agg == "median":
+        return expr.median()
+    if agg == "min":
+        return expr.min()
+    if agg == "max":
+        return expr.max()
+    if agg == "count":
+        return expr.count()
+    if agg == "nunique":
+        return expr.n_unique()
+    raise ValueError(
+        f"Unsupported aggregation {agg!r}; expected one of {', '.join(_AGGREGATIONS)}."
+    )
+
+
+def queryable_aggregate(
+    q: Queryable,
+    column: str | None = None,
+    agg: str = "first",
+) -> t.Any:
+    """Compute a single scalar from *q* on *column* using *agg*, pushing down lazily when possible."""
+    if agg not in _AGGREGATIONS:
+        raise ValueError(
+            f"Unsupported aggregation {agg!r}; expected one of {', '.join(_AGGREGATIONS)}."
+        )
+    schema = q.schema()
+    if not schema:
+        return None
+    if column:
+        if column not in schema:
+            return None
+        target = column
+    else:
+        target = next(
+            (name for name, meta in schema.items() if meta.kind in ("integer", "number")),
+            next(iter(schema)),
+        )
+
+    if agg == "first":
+        df = queryable_frame(q, columns=[target], limit=1)
+        if len(df) == 0:
+            return None
+        return _unwrap_scalar(df[target][0])
+
+    if isinstance(q, NarwhalsQueryable) and agg != "last":
+        try:
+            sub = q.frame.select(_narwhals_agg_expr(target, agg).alias("__v"))
+            if isinstance(sub, nw.LazyFrame):
+                sub = sub.collect()
+            if len(sub) == 0:
+                return None
+            return _unwrap_scalar(sub["__v"][0])
+        except Exception:
+            pass
+
+    if isinstance(q, NarwhalsQueryable) and agg == "last" and isinstance(q.frame, nw.DataFrame):
+        if len(q.frame) == 0:
+            return None
+        return _unwrap_scalar(q.frame.select(target).tail(1)[target][0])
+
+    df = queryable_frame(q, columns=[target])
+    if len(df) == 0:
+        return None
+    if agg == "last":
+        return _unwrap_scalar(df.tail(1)[target][0])
+    try:
+        res = df.select(_narwhals_agg_expr(target, agg).alias("__v"))
+    except Exception:
+        return None
+    return _unwrap_scalar(res["__v"][0]) if len(res) else None
 
 
 # ---------------------------------------------------------------------------
@@ -1072,7 +1295,7 @@ def to_pandas_frame(value: t.Any) -> pd.DataFrame:
     """Return *value* as a pandas DataFrame (zero-copy no-op if already pandas-backed)."""
     if _is_pandas_dataframe(value):
         return value
-    if isinstance(value, Queryable):
+    if _implements_queryable(value):
         return value.to_frame().to_pandas()
     if isinstance(value, nw.DataFrame):
         return value.to_pandas()
@@ -1272,7 +1495,9 @@ __all__ = [
     "deliver_for_port",
     "deliver_inputs",
     "is_queryable",
+    "queryable_aggregate",
     "queryable_dataset",
+    "queryable_frame",
     "queryable_span",
     "register_queryable_adapter",
     "to_pandas_frame",
