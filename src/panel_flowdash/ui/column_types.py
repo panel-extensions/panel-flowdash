@@ -68,7 +68,6 @@ COLUMN_ICON_CSS = """
 .MuiFormLabel-root .MuiIcon-colorFdmuted {
   vertical-align: -0.125em;
   margin-right: 0.25em;
-  font-size: 1.1em !important;
   line-height: 1;
 }
 .fd-column-icon {
