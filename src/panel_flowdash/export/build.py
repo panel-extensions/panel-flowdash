@@ -298,8 +298,16 @@ def _frame(value: t.Any, rows: int) -> tuple[t.Any, int] | None:
     except Exception:
         return None
     total = len(head)
-    if isinstance(q, NarwhalsQueryable) and isinstance(q.frame, nw.DataFrame):
-        total = len(q.frame)
+    if isinstance(q, NarwhalsQueryable):
+        try:
+            frame = q.frame
+            if isinstance(frame, nw.LazyFrame):
+                frame = frame.select(nw.len()).collect()
+                total = int(frame.item())
+            else:
+                total = len(frame)
+        except Exception:
+            total = len(head)
     elif hasattr(value, "__len__"):
         try:
             total = len(value)

@@ -127,7 +127,7 @@ class TestTableView:
             row_limit=2,
         )
         assert ("select", ("state", "turbines", "capacity", "active")) in spy.log
-        assert ("to_frame", 2) in spy.log
+        assert ("to_frame", 3) in spy.log
         assert len(view._rendered.value) == 2
         assert "secret_col" not in view._rendered.value.columns
         assert view._rendered.formatters["turbines"] == {
@@ -191,3 +191,70 @@ class TestTableView:
         assert "MW" in exported.columns
         assert len(exported.rows) == 1
         editor.dispose()
+
+
+class TestTableReviewFixes:
+    def test_sorters_apply_before_the_row_limit(self):
+        df = pl.DataFrame({"id": list(range(10)), "amount": [(i * 7) % 10 for i in range(10)]})
+        view = Table(
+            data=df.lazy(),
+            spec={"sorters": [{"field": "amount", "dir": "desc"}]},
+            row_limit=3,
+        )
+        assert view._rendered.value["amount"].tolist() == [9, 8, 7]
+
+    def test_sorted_columns_are_fetched_even_when_hidden(self):
+        spy = SpyQueryable(nw.from_native(_sample_df()))
+        view = Table(
+            data=spy,
+            spec={
+                "hidden_columns": ["secret_col", "turbines"],
+                "sorters": [{"field": "turbines", "dir": "desc"}],
+                "frozen_columns": ["state"],
+            },
+        )
+        selected = next(args for name, args in spy.log if name == "select")
+        assert "turbines" in selected
+        assert "secret_col" not in selected
+        assert view._rendered.hidden_columns == ["turbines"]
+
+    def test_truncation_is_reported_with_table_wording(self):
+        view = Table(data=_sample_df(), row_limit=2)
+        assert view._summary({}, view._last_frame) == (
+            "Table, first 2 rows (more not shown), 5 columns"
+        )
+        assert "sorting and column filters apply to those rows only" in view.truncation_note
+
+        captions = []
+
+        class Ctx:
+            def table(self, frame, caption=""):
+                captions.append(caption)
+
+        view.__export__(Ctx())
+        assert captions == [view.truncation_note]
+
+    def test_untruncated_table_has_no_note(self):
+        view = Table(data=_sample_df())
+        assert view.truncation_note is None
+        assert view._summary({}, view._last_frame).startswith("Table, 4 rows")
+
+    @pytest.mark.parametrize(
+        "titles",
+        [{"turbines": "state"}, {"turbines": "Count", "capacity": "Count"}],
+    )
+    def test_colliding_titles_are_rejected(self, titles):
+        with pytest.raises(ValueError, match=r"already a column|needs its own title"):
+            check_table({"titles": titles}, list(_sample_df().columns))
+
+    def test_integer_columns_come_from_the_frame(self):
+        view = Table(
+            data=pd.DataFrame({"a": [1, 2], "b": [1.5, 2.5]}),
+            spec={"formatters": {"a": "number", "b": "number"}},
+        )
+        assert view._rendered.formatters["a"]["precision"] == 0
+        assert view._rendered.formatters["b"]["precision"] == 2
+
+    def test_frozen_column_returns_the_first_of_several(self):
+        assert frozen_column({"frozen_columns": ["a", "b"]}) == "a"
+        assert frozen_column({}) is None

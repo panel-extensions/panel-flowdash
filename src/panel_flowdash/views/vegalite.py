@@ -139,11 +139,27 @@ def themed_spec(spec: dict[str, t.Any], scheme: str | None = None) -> dict[str, 
     return {**spec, "config": config}
 
 
+#: Output fields Vega-Lite creates when a transform omits ``as``.
+_DEFAULT_TRANSFORM_OUTPUTS = {
+    "density": ("value", "density"),
+    "fold": ("key", "value"),
+    "quantile": ("prob", "value"),
+}
+_DATUM_REFERENCE = re.compile(
+    r"""datum\s*(?:\.\s*([A-Za-z_$][\w$]*)|\[\s*(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")\s*\])"""
+)
+_BARE_DATUM = re.compile(r"\bdatum\b(?!\s*(?:\.|\[\s*['\"]))")
+_EXPRESSION_KEYS = ("calculate", "filter", "test", "expr")
+
+
 def _extract_as_keys(transforms: list[t.Any]) -> set[str]:
     names: set[str] = set()
     for step in transforms:
         if not isinstance(step, dict):
             continue
+        for key, outputs in _DEFAULT_TRANSFORM_OUTPUTS.items():
+            if key in step and "as" not in step:
+                names.update(outputs)
         as_val = step.get("as")
         if isinstance(as_val, str):
             names.add(as_val)
@@ -189,6 +205,79 @@ def _raw_field_references(spec: t.Any) -> set[str]:
 
     walk(spec)
     return refs
+
+
+def _all_strings(value: t.Any) -> list[str]:
+    if isinstance(value, str):
+        return [value]
+    if isinstance(value, dict):
+        return [s for v in value.values() for s in _all_strings(v)]
+    if isinstance(value, list):
+        return [s for v in value for s in _all_strings(v)]
+    return []
+
+
+def _expression_strings(spec: t.Any) -> list[str]:
+    found: list[str] = []
+    if isinstance(spec, dict):
+        for key, value in spec.items():
+            if key in _EXPRESSION_KEYS:
+                found.extend(_all_strings(value))
+            else:
+                found.extend(_expression_strings(value))
+    elif isinstance(spec, list):
+        for item in spec:
+            found.extend(_expression_strings(item))
+    return found
+
+
+def expression_fields(spec: t.Any) -> set[str] | None:
+    """Return columns read through ``datum`` in expressions, or None if they can't be known."""
+    names: set[str] = set()
+    for text in _expression_strings(spec):
+        if _BARE_DATUM.search(text):
+            return None
+        for ident, single, double in _DATUM_REFERENCE.findall(text):
+            names.add(ident or single or double)
+    return names
+
+
+def _has_transform(spec: t.Any, key: str) -> bool:
+    if isinstance(spec, dict):
+        steps = spec.get("transform")
+        if isinstance(steps, list) and any(isinstance(s, dict) and key in s for s in steps):
+            return True
+        return any(_has_transform(v, key) for v in spec.values())
+    if isinstance(spec, list):
+        return any(_has_transform(v, key) for v in spec)
+    return False
+
+
+def _transform_strings(spec: t.Any) -> set[str]:
+    """Return every string a transform step holds (except ``as``), as candidate column names."""
+    names: set[str] = set()
+    if isinstance(spec, dict):
+        steps = spec.get("transform")
+        if isinstance(steps, list):
+
+            def collect(node: t.Any) -> None:
+                if isinstance(node, str):
+                    names.add(node)
+                elif isinstance(node, dict):
+                    for key, value in node.items():
+                        if key != "as":
+                            collect(value)
+                elif isinstance(node, list):
+                    for item in node:
+                        collect(item)
+
+            collect(steps)
+        for value in spec.values():
+            names |= _transform_strings(value)
+    elif isinstance(spec, list):
+        for item in spec:
+            names |= _transform_strings(item)
+    return names
 
 
 def vegalite_fields(spec: t.Any) -> set[str]:
@@ -241,7 +330,7 @@ def check_vegalite(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.An
         raise ValueError(
             "The Vega-Lite spec must define a `mark`, `layer`, or composition (`hconcat`, `vconcat`, `concat`, `facet`, `repeat`)."
         )
-    if columns:
+    if columns and not _has_transform(spec, "pivot"):
         derived = _transform_fields(spec)
         references = {field_column(name) for name in _raw_field_references(spec)}
         # Allow GeoJSON property paths like properties.value when a geoshape mark is used.
@@ -904,7 +993,9 @@ def _apply_dark_text_default(spec: dict[str, t.Any], theme: str | None) -> dict[
     return {**spec, "config": {**config, "text": {**text, "color": "#ffffff"}}}
 
 
-def _chart_summary(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
+def _chart_summary(
+    spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None, truncated: int | None = None
+) -> str:
     title = _get_title(spec)
     mark = _get_mark_type(spec)
     prefix = (
@@ -915,7 +1006,8 @@ def _chart_summary(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) ->
     if frame is None:
         return prefix
     n = len(frame)
-    return f"{prefix}, {n:,} row{'' if n == 1 else 's'}"
+    text = f"{prefix}, {n:,} row{'' if n == 1 else 's'}"
+    return f"{prefix}, first {n:,} rows (more not shown)" if truncated else text
 
 
 @register_view(
@@ -980,6 +1072,12 @@ class VegaLite(SpecView):
         # Only project when every field is a concrete column (skip geoshape/properties.*).
         if any(f.startswith("properties.") for f in fields):
             return None
+        # Columns read inside expressions, or created by pivot, can't be told apart from
+        # derived fields, so a spec using them keeps every column.
+        in_expressions = expression_fields(spec)
+        if in_expressions is None or _has_transform(spec, "pivot"):
+            return None
+        fields = fields | in_expressions | _transform_strings(spec)
         keep = [c for c in schema if c in fields]
         return keep or None
 
@@ -1049,7 +1147,18 @@ class VegaLite(SpecView):
             return None
         export_spec, _ = self._render_spec(self._last_spec, self._last_frame, for_export=True)
         title = _get_title(self._last_spec)
-        return ctx.chart(export_spec, title=title if isinstance(title, str) else "")
+        return ctx.chart(
+            export_spec,
+            title=title if isinstance(title, str) else "",
+            caption=self.truncation_note or "",
+        )
+
+    def _truncated_caption(self, spec: dict[str, t.Any]) -> str:
+        title = _get_title(spec)
+        note = f"first {self._truncated:,} rows"
+        return (
+            f"{title} · {note}" if isinstance(title, str) and title.strip() else note.capitalize()
+        )
 
     def __flowdash_preview__(self, output: str | None = None) -> t.Any:
         """Return a chart preview dict when the host supports it, else a one-line summary."""
@@ -1060,12 +1169,13 @@ class VegaLite(SpecView):
         spec = self._last_spec or self.spec
         frame = self._last_frame
         if "chart" not in preview_kinds() or frame is None:
-            return _chart_summary(spec, frame)
+            return _chart_summary(spec, frame, self._truncated)
         return {
             PREVIEW_KIND_KEY: "chart",
             "format": "vega-lite",
             "spec": copy.deepcopy(spec),
             "data": frame_to_records(frame.head(PREVIEW_ROWS)),
+            **({"caption": self._truncated_caption(spec)} if self._truncated else {}),
         }
 
 

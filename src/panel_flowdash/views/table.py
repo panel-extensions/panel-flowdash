@@ -181,6 +181,18 @@ def check_table(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, 
     for column, title in (spec.get("titles") or {}).items():
         if not isinstance(title, str) or not _plain(title):
             raise ValueError(f"The title of {column!r} must be text without HTML.")
+    titles = spec.get("titles") or {}
+    names = set(columns)
+    seen: dict[str, str] = {}
+    for column, title in titles.items():
+        if title in names and title != column:
+            raise ValueError(f"The title of {column!r} is {title!r}, which is already a column.")
+        if title in seen and seen[title] != column:
+            raise ValueError(
+                f"The titles of {seen[title]!r} and {column!r} are both {title!r}; "
+                "each column needs its own title."
+            )
+        seen[title] = column
     for column, width in (spec.get("widths") or {}).items():
         if not _is_int(width) or width < 1:
             raise ValueError(
@@ -227,11 +239,9 @@ def tabulator_options(
 
 
 def frozen_column(spec: dict[str, t.Any]) -> t.Any:
-    """Return the single frozen column, or the list when multiple are set."""
+    """Return the first frozen column; the setting edits one column only."""
     frozen = spec.get("frozen_columns")
-    if isinstance(frozen, list) and len(frozen) == 1:
-        return frozen[0]
-    return frozen or None
+    return frozen[0] if isinstance(frozen, list) and frozen else None
 
 
 def set_frozen_column(spec: dict[str, t.Any], value: t.Any) -> None:
@@ -272,7 +282,7 @@ TABLE_SETTINGS: list[SpecSetting] = [
         restrict=False,
         get=frozen_column,
         set=set_frozen_column,
-        doc="A column kept in view while the table scrolls sideways.",
+        doc="A column kept in view while the table scrolls sideways. Only one can be set here.",
     ),
     SpecSetting(
         "show_index",
@@ -292,18 +302,7 @@ TABLE_SETTINGS: list[SpecSetting] = [
 ]
 
 
-def _whole_columns_from_frame(
-    frame: nw.DataFrame[t.Any],
-    schema: Mapping[str, ColumnMeta] | None = None,
-) -> tuple[str, ...]:
-    if schema:
-        from_schema = tuple(
-            name
-            for name, meta in schema.items()
-            if meta.kind == "integer" and name in frame.columns
-        )
-        if from_schema:
-            return from_schema
+def _whole_columns_from_frame(frame: nw.DataFrame[t.Any]) -> tuple[str, ...]:
     return tuple(str(c) for c in frame.columns if frame[c].dtype.is_integer())
 
 
@@ -343,7 +342,7 @@ class Table(SpecView):
         hidden = set(spec.get("hidden_columns") or ())
         if not hidden:
             return None
-        # Only push down column pruning when hidden columns are not needed by sorters or frozen_columns.
+        # Keep hidden columns that a sorter or frozen column still needs.
         pinned = set(spec.get("frozen_columns") or ()) | {
             s["field"] for s in spec.get("sorters") or () if isinstance(s, dict) and "field" in s
         }
@@ -353,13 +352,30 @@ class Table(SpecView):
         keep = [c for c in schema if c not in droppable]
         return keep or None
 
+    def _sort_order(self, spec: dict[str, t.Any]) -> list[tuple[str, bool]] | None:
+        return [
+            (s["field"], s.get("dir", "asc") == "desc")
+            for s in spec.get("sorters") or ()
+            if isinstance(s, dict) and "field" in s
+        ] or None
+
+    @property
+    def truncation_note(self) -> str | None:
+        """Say that sorting and column filters only see the rows that were loaded."""
+        if self._truncated is None:
+            return None
+        return (
+            f"Showing the first {self._truncated:,} rows; sorting and column filters "
+            "apply to those rows only."
+        )
+
     def _build_pane(
         self,
         spec: dict[str, t.Any],
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
     ) -> pn.widgets.Tabulator:
-        whole = _whole_columns_from_frame(frame, queryable.schema())
+        whole = _whole_columns_from_frame(frame)
         opts = tabulator_options(spec, whole)
         # Drop pruned hidden columns from Tabulator's hidden_columns list so it never warns on missing ones.
         if opts.get("hidden_columns"):
@@ -389,17 +405,17 @@ class Table(SpecView):
             return "Table"
         shown = [c for c in frame.columns if c not in set(spec.get("hidden_columns") or ())]
         rows = len(frame)
-        return (
-            f"Table, {rows:,} row{'' if rows == 1 else 's'}, "
-            f"{len(shown)} column{'' if len(shown) == 1 else 's'}"
-        )
+        cols = f"{len(shown)} column{'' if len(shown) == 1 else 's'}"
+        if self._truncated:
+            return f"Table, first {rows:,} rows (more not shown), {cols}"
+        return f"Table, {rows:,} row{'' if rows == 1 else 's'}, {cols}"
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the visible table columns with their configured titles via Narwhals."""
         if self._last_frame is None:
             return None
         display = self._display_frame(self._last_spec or self.spec or {}, self._last_frame)
-        return ctx.table(display)
+        return ctx.table(display, caption=self.truncation_note or "")
 
     def __flowdash_preview__(self, output: str | None = None) -> t.Any:
         """Return a bounded preview of the visible columns with configured titles."""

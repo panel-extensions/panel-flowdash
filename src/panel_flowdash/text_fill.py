@@ -236,6 +236,7 @@ def _step(value: t.Any, part: str | int, lookup: Lookup) -> t.Any:
         schema = value.queryable.schema()
         if part not in schema:
             return _no_column(value.queryable, part)
+        # A negative index counts from the end, so the whole column is fetched for this one cell.
         limit = value.index + 1 if value.index >= 0 else None
         df = queryable_frame(value.queryable, columns=[part], limit=limit)
         pos = _position(len(df), value.index)
