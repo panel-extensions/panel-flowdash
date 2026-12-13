@@ -494,6 +494,7 @@ def gate_view(
     state: param.Parameterized,
     inputs: t.Iterable[InputPort],
     message: str | None = None,
+    sources: Callable[[str], list[str]] | None = None,
 ) -> tuple[Viewable, Callable[[], None] | None]:
     """Show a placeholder instead of *view* while a blocking input of *state* is None.
 
@@ -502,10 +503,16 @@ def gate_view(
     *state*, or *view* itself and ``None`` when no input can block. Otherwise
     *view* is built once and only its container is hidden, so toggling neither
     re-renders the view nor recreates its models.
+
+    *sources* returns the names of the nodes connected to an input, so the
+    placeholder of a connected input says it waits for them; the returned
+    view's ``refresh_gate`` says it again after the connections changed.
     """
     ports = _blocking_ports(state, inputs)
     if not ports:
         return view, None
+    labels = {p.name: _input_label(p) for p in ports}
+    requires = [{"key": p.name, "required": True, "blocking": True} for p in ports]
 
     placeholder = WaitingPlaceholder()
     # The view is wrapped rather than toggled itself, since a component may
@@ -513,10 +520,21 @@ def gate_view(
     body = pn.Column(view, margin=0, sizing_mode="stretch_both")
 
     def update(*_):
-        missing = missing_inputs(state, ports)
+        missing_keys = {u["key"] for u in check_requirements(state, requires)}
+        missing_ports = [p for p in ports if p.name in missing_keys]
+        missing = [labels[p.name] for p in missing_ports]
+        waiting_on: list[str] = []
+        if missing and sources is not None:
+            unconnected = False
+            for port in missing_ports:
+                connected = sources(port.name) or []
+                unconnected = unconnected or not connected
+                waiting_on.extend(n for n in connected if n not in waiting_on)
+            if unconnected:
+                waiting_on = []
         with pn.io.hold():
             if missing:
-                placeholder.show(missing, message)
+                placeholder.show(missing, message, waiting_on)
             placeholder.visible = bool(missing)
             body.visible = not missing
 
@@ -525,6 +543,7 @@ def gate_view(
     # with the rest of the node's wiring when the node is removed.
     watcher = state.param.watch(update, [p.name for p in ports])
     gated = pn.Column(placeholder, body, margin=0, sizing_mode="stretch_both")
+    gated.refresh_gate = update
     return gated, partial(state.param.unwatch, watcher)
 
 

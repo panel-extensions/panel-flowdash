@@ -41,6 +41,18 @@ class Report(Viewer):
         return pn.pane.Markdown("report tile")
 
 
+@register(page=False, component=True, title="Pending frame")
+class PendingFrame(Viewer):
+    """A source whose frame has not arrived, as a query still running."""
+
+    @param.output(param.DataFrame)
+    def frame(self):
+        return None
+
+    def __panel__(self):
+        return pn.pane.Markdown("pending tile", height=120)
+
+
 @register(page=False, component=True, title="Divider")
 class Divider(Viewer):
     divisor = param.Number(default=1)
@@ -75,6 +87,7 @@ def _editor(**params):
         {
             "Test/turbines": Turbines,
             "Test/report": Report,
+            "Test/pending": PendingFrame,
             "Test/divider": Divider,
             "Test/guarded": Guarded,
         },
@@ -220,6 +233,22 @@ def test_waiting_tile_says_what_it_needs(page):
     expect(tile.get_by_text("This tile needs Frame")).to_be_visible()
     expect(tile.locator(".flowdash-tile-status")).to_have_text("Waiting")
     expect(tile.get_by_text("report tile")).to_be_hidden()
+
+
+def test_a_connected_waiting_tile_says_it_waits_for_its_source(page):
+    editor = _editor()
+    source = editor.add_component("Test/pending")
+    target = editor.add_component("Test/report")
+    assert editor.connect(source, "frame", target, "frame") is True
+    editor.editable = False
+    serve_component(page, editor)
+
+    tile = page.locator(".flowdash-tile").nth(1)
+    expect(tile.get_by_text("Waiting for Frame")).to_be_visible()
+    expect(
+        tile.get_by_text(f"It appears once {editor.node_name(source)} has a value.")
+    ).to_be_visible()
+    expect(tile.get_by_text("connected in the editor")).to_have_count(0)
 
 
 def test_more_menu_shows_the_component_in_the_editor(page):
