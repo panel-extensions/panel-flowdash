@@ -218,3 +218,27 @@ def test_a_text_tile_fills_from_a_table_and_follows_it(page):
     expect(tile.locator("strong", has_text="APAC")).to_be_visible()
     expect(tile.get_by_text("Leader: APAC at 61%")).to_be_visible()
     expect(tile.locator("li")).to_have_text(["APAC: 61%", "EMEA: 39%"])
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_headings_are_restrained_and_match_while_editing(page, scheme):
+    editor = FlowDash({}, notifications=False)
+    editor.add_component("Text/Markdown", config={"text": "# One\n\n## Two\n\n### Three\n\nBody"})
+    editor.mode = "dashboard"
+    page.emulate_media(color_scheme=scheme)
+    serve_component(page, editor)
+    tile = page.locator(".flowdash-tile")
+    expect(tile.locator(".fd-text-view h1")).to_be_visible()
+
+    def size(locator):
+        return locator.first.evaluate("e => parseFloat(getComputedStyle(e).fontSize)")
+
+    body = size(tile.locator(".fd-text-view p"))
+    rendered = [size(tile.locator(f".fd-text-view h{n}")) / body for n in (1, 2, 3)]
+    assert rendered[0] <= 1.6 and rendered[0] > rendered[1] > rendered[2] >= 1.0
+
+    _open(tile)
+    editing_body = size(tile.locator(".CodeMirror-line").nth(6))
+    editing = [size(tile.locator(f".cm-header-{n}")) / editing_body for n in (1, 2, 3)]
+    for before, after in zip(rendered, editing, strict=True):
+        assert after == pytest.approx(before, abs=0.05)

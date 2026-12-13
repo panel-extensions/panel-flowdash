@@ -96,6 +96,32 @@ def render_markdown_html(
     return md.renderer.render(tokens, md.options, {})
 
 
+_HEADING_SCALES = {
+    "body": (1.5, 1.3, 1.15, 1.0),
+    "small": (1.25, 1.15, 1.08, 1.0),
+}
+
+
+def heading_css(scale: str, rendered: str, editing: str = "") -> str:
+    """CSS for a restrained heading scale: *rendered* selects the HTML headings, *editing* the CodeMirror ones.
+
+    Sizes are in em so they follow the body text, and the editing and rendered
+    views share them so the text does not jump when the editor opens.
+    """
+    sizes = _HEADING_SCALES[scale]
+    levels = (*sizes, sizes[3], sizes[3])
+    rules = []
+    for n, size in enumerate(levels, 1):
+        rules.append(
+            f"{rendered} h{n} {{ font-size: {size}em; font-weight: 600; line-height: 1.3; margin: 0.6em 0 0.3em; }}"
+        )
+        if editing:
+            rules.append(
+                f"{editing} .cm-header-{n} {{ font-size: {size}em; line-height: 1.3; margin-bottom: 0; }}"
+            )
+    return "\n".join(rules)
+
+
 class RenderedText(JSComponent):
     """The rendered text an inline :class:`TextEditor` shows until it is clicked or entered."""
 
@@ -106,6 +132,8 @@ class RenderedText(JSComponent):
     editable = param.Boolean(default=True)
 
     label = param.String(default="Edit this text")
+
+    headings = param.Selector(default="body", objects=list(_HEADING_SCALES))
 
     _esm = """
     export function render({ model, el }) {
@@ -156,11 +184,15 @@ class RenderedText(JSComponent):
         }
       })
       model.on(["html", "placeholder", "editable", "label"], show)
+      model.on("headings", () => view.setAttribute("data-headings", model.headings))
+      view.setAttribute("data-headings", model.headings)
       show()
     }
     """
 
     _stylesheets: t.ClassVar[list[str]] = [
+        heading_css("body", ".fd-text-view"),
+        heading_css("small", '.fd-text-view[data-headings="small"]'),
         """
     :host { display: block; width: 100%; }
     .fd-text-view { border-radius: var(--fd-radius-sm, 4px); min-height: 1.5em; outline: 1px solid transparent; }
@@ -187,7 +219,7 @@ class RenderedText(JSComponent):
     }
     .fd-text-editable:hover::after, .fd-text-editable:focus-visible::after { opacity: 1; }
     .fd-text-empty { color: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.9)); font-style: italic; }
-    """
+    """,
     ]
 
     def __init__(self, on_open: Callable[[], None], **params):
@@ -203,6 +235,12 @@ _EDITOR_CSS = """
 :host { width: 100%; }
 .pnmde-root { font-size: var(--fd-text-lg, 0.875rem); }
 """
+
+
+def _editor_css(headings: str) -> str:
+    return _EDITOR_CSS + heading_css(
+        headings, ".pnmde-root .editor-preview", ".pnmde-root .cm-s-easymde"
+    )
 
 
 class TextEditor(Viewer):
@@ -229,6 +267,12 @@ class TextEditor(Viewer):
     )
 
     active = param.Boolean(default=False, doc="Whether an inline editor is open.")
+
+    headings = param.Selector(
+        default="body",
+        objects=list(_HEADING_SCALES),
+        doc="The heading scale relative to the body text; 'small' suits comments.",
+    )
 
     compact = param.Boolean(default=True, doc="A body font and a height growing with the text.")
 
@@ -270,6 +314,7 @@ class TextEditor(Viewer):
                 placeholder=self.placeholder,
                 editable=not self.disabled,
                 label=self.label,
+                headings=self.headings,
                 margin=0,
                 sizing_mode="stretch_width",
                 stylesheets=list(stylesheets or []),
@@ -311,7 +356,7 @@ class TextEditor(Viewer):
             spellcheck=True,
             margin=0,
             sizing_mode="stretch_width",
-            stylesheets=[_EDITOR_CSS],
+            stylesheets=[_editor_css(self.headings)],
         )
         self._editor.on_key("submit", lambda event: self._key(event, self._on_submit))
         self._editor.on_key("cancel", lambda event: self._key(event, self._on_cancel))

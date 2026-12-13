@@ -21,7 +21,7 @@ from panel_flowdash.comments import (
     anchor_key,
     open_counts,
 )
-from panel_flowdash.ui.text_editor import TextEditor, render_markdown_html
+from panel_flowdash.ui.text_editor import TextEditor, heading_css, render_markdown_html
 
 _BODY_CSS = """
 :host { width: 100%; }
@@ -42,9 +42,11 @@ _BODY_CSS = """
   background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.12));
 }
 .fd-comment-body pre code { padding: 0; background: none; }
+{headings}
 .fd-comment-mention { color: var(--mui-palette-primary-main); font-weight: 500; }
 .fd-comment-deleted { color: var(--mui-palette-text-secondary); font-style: italic; }
 """
+_BODY_CSS = _BODY_CSS.replace("{headings}", heading_css("small", ".fd-comment-body"))
 
 
 def comment_html(comment: Comment) -> str:
@@ -154,6 +156,7 @@ class CommentsPanel(Viewer):
             max_rows=12,
             on_submit=lambda _text: self.post(),
             on_cancel=self._cancel_composer,
+            headings="small",
             css_classes=["fd-comment-input"],
         )
         self.mention = pmui.AutocompleteInput(
