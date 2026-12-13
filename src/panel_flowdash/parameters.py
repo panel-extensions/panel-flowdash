@@ -118,7 +118,7 @@ class DashboardParameter:
         return data
 
     @classmethod
-    def from_dict(cls, data: t.Any) -> DashboardParameter:
+    def from_dict(cls, data: t.Any, *, _copy: bool = True) -> DashboardParameter:
         """Read a parameter, raising :class:`ParameterError` if it is malformed."""
         if not isinstance(data, Mapping):
             raise ParameterError("parameter", f"must be a mapping, not {type(data).__name__}.")
@@ -149,7 +149,15 @@ class DashboardParameter:
             field=path,
             type=kind,
             description=description,
-            expects=copy.deepcopy(dict(expects)) if expects is not None else None,
+            expects=(
+                (
+                    copy.deepcopy(dict(expects))
+                    if _copy
+                    else (expects if type(expects) is dict else dict(expects))
+                )
+                if expects is not None
+                else None
+            ),
         )
 
 
@@ -163,7 +171,7 @@ def check_name(name: t.Any) -> str:
     return name
 
 
-def decode_parameters(value: t.Any) -> dict[str, DashboardParameter]:
+def decode_parameters(value: t.Any, *, _copy: bool = True) -> dict[str, DashboardParameter]:
     """Return stored parameters, which may be missing (None), by name.
 
     Raises TypeError unless they are a mapping, and :class:`ParameterError`
@@ -174,7 +182,12 @@ def decode_parameters(value: t.Any) -> dict[str, DashboardParameter]:
         return {}
     if not isinstance(value, Mapping):
         raise TypeError(f"parameters must be a mapping, not {type(value).__name__}")
-    return {check_name(name): DashboardParameter.from_dict(data) for name, data in value.items()}
+    if not value:
+        return {}
+    return {
+        check_name(name): DashboardParameter.from_dict(data, _copy=_copy)
+        for name, data in value.items()
+    }
 
 
 def field_path(path: t.Any) -> list[str | int]:

@@ -1909,6 +1909,26 @@ class FlowDash(Viewer):
         show that they are running and cannot be pressed again.""",
     )
 
+    ask_report = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called when an editor submits an inline Ask AI prompt in the Report
+        view: ``ask_report(prompt, index, model_id=..., on_progress=...,
+        on_done=..., on_error=..., on_cancel=...)``, returning an optional
+        cancel callable. None, the default without an agent, disables Ask AI
+        in the report insert bar.""",
+    )
+
+    ask_report_models = param.Callable(
+        default=None,
+        allow_None=True,
+        doc="""
+        Called with no arguments to return ``(models, model_id, runner,
+        remember, actions)`` for the report insert bar's inline model picker
+        when the app offers several models, or None.""",
+    )
+
     show_in_editor = param.Callable(
         default=None,
         allow_None=True,
@@ -2119,6 +2139,7 @@ class FlowDash(Viewer):
         self._inspected_id: str | None = None
         self._span_view = None
         self._how_made_shown: tuple[str, str | None] | None = None
+        self._turn_how_made_shown: tuple[str, str | None] | None = None
         self._how_made_caption: str | None = None
         self._own_runs: set[str] = set()
         # Responsive grid settings waiting to be applied; empty values must also be
@@ -2584,7 +2605,50 @@ class FlowDash(Viewer):
             # The inspector edits code fields in Panel's CodeEditor and card pop-outs use Tabulator.
             | {"codeeditor", "tabulator"}
         )
-        if extensions:
+        if not extensions:
+            return
+        # Workaround for holoviz/panel#9305: skip already-loaded extensions and
+        # register them on curdoc so repeated sessions do not grow _loaded_extensions.
+        try:
+            from bokeh.core.has_props import _default_resolver
+            from panel.config import panel_extension
+            from panel.reactive import ReactiveHTMLMetaclass
+
+            loaded_imports = set(panel_extension._loaded_extensions)
+            loaded_reactive = ReactiveHTMLMetaclass._loaded_extensions
+            known_modules = {
+                getattr(m, "__module__", None) for m in _default_resolver.known_models.values()
+            }
+
+            missing_global: list[str] = []
+            for ext in extensions:
+                mod = panel_extension._imports.get(ext)
+                if mod is not None:
+                    if ext not in loaded_imports or mod not in known_modules:
+                        missing_global.append(ext)
+                elif ext not in loaded_reactive:
+                    missing_global.append(ext)
+
+            if pn.config.notifications and "notifications" not in loaded_reactive:
+                missing_global.append("notifications")
+
+            if missing_global or not panel_extension._loaded:
+                pn.extension(*(missing_global or extensions))
+
+            curdoc = pn.state.curdoc
+            if curdoc is not None:
+                doc_exts = pn.state._extensions_.get(curdoc)
+                if doc_exts is None:
+                    doc_exts = pn.state._extensions_[curdoc] = []
+                known_reactive = ReactiveHTMLMetaclass._loaded_extensions
+                for ext in extensions:
+                    if (
+                        ext in panel_extension._imports or ext in known_reactive
+                    ) and ext not in doc_exts:
+                        doc_exts.append(ext)
+                if pn.config.notifications and "notifications" not in doc_exts:
+                    doc_exts.append("notifications")
+        except (AttributeError, ImportError):
             pn.extension(*extensions)
 
     def _make_palette(self):
@@ -3486,6 +3550,7 @@ class FlowDash(Viewer):
         )
         self._inspected_id = instance_id
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         self._inspect_dialog.param.update(objects=objects, open=True)
         reserve_space(self._ask_row, True)
@@ -3499,6 +3564,7 @@ class FlowDash(Viewer):
         """Close the sheet and let go of the values it shows, whose tile may be gone."""
         self._inspected_id = None
         self._how_made_shown = None
+        self._turn_how_made_shown = None
         self._release_span()
         if self._inspect_dialog.open or self._inspect_dialog.objects:
             self._inspect_dialog.param.update(open=False, objects=[])
@@ -3831,6 +3897,36 @@ class FlowDash(Viewer):
             body = [provenance_line(found[0]), *body]
         return caption, body, span
 
+    def show_turn_how_made(self, turn_id: str, title: str | None = None):
+        """Show the agent request that created a report block, by its origin *turn_id*."""
+        self._render_turn_how_made(turn_id, title, open_sheet=True)
+
+    def _render_turn_how_made(self, turn_id: str, title: str | None, *, open_sheet: bool):
+        if not self.provenance:
+            return
+        turn = next((t for t in self._turn_log.turns if t.id == turn_id), None)
+        if turn is None or turn.actor != "agent":
+            return
+        self._release_span()
+        state = self._run_state(turn.run)
+        redacted = self.run_redacted(turn.run)
+        body, self._span_view = provenance_objects(turn, state, redacted=redacted)
+        caption = "How this was made"
+        heading = title or "Report block"
+        objects = [sheet_header(heading, self._close_inspection_dialog, caption=caption), *body]
+        self._how_made_shown = None
+        self._turn_how_made_shown = (turn_id, title)
+        self._inspected_id = None
+        if not open_sheet:
+            current = self._inspect_dialog.objects
+            header = current[:1] if current and caption == self._how_made_caption else objects[:1]
+            self._how_made_caption = caption
+            self._inspect_dialog.objects = [*header, *body]
+            return
+        self._how_made_caption = caption
+        self._inspect_dialog.param.update(objects=objects, open=True)
+        reserve_space(self._ask_row, True)
+
     def _render_how_made(self, instance_id: str, turn_id: str | None, *, open_sheet: bool):
         if not self.made_by_agent(instance_id):
             return
@@ -3845,6 +3941,7 @@ class FlowDash(Viewer):
         title = self._instance_title(instance_id)
         objects = [sheet_header(title, self._close_inspection_dialog, caption=caption), *body]
         self._how_made_shown = (instance_id, turn_id)
+        self._turn_how_made_shown = None
         self._inspected_id = instance_id
         if not open_sheet:
             # Re-rendering for new rights never reopens a sheet the person closed, and keeps
@@ -3897,6 +3994,10 @@ class FlowDash(Viewer):
         shown = self._how_made_shown
         if shown is not None and self._inspect_dialog.open and self._inspected_id == shown[0]:
             self._render_how_made(*shown, open_sheet=False)
+            return
+        turn_shown = self._turn_how_made_shown
+        if turn_shown is not None and self._inspect_dialog.open:
+            self._render_turn_how_made(*turn_shown, open_sheet=False)
 
     def _can_inspect_tile(self, spec: ComponentSpec | None) -> bool:
         return bool(self._can_inspect() and spec and spec.outputs)
@@ -4301,7 +4402,8 @@ class FlowDash(Viewer):
 
     def _close_sheet_without_rights(self):
         """Close the sheet if this session may no longer see what it shows."""
-        allowed = self.provenance if self._how_made_shown is not None else self._can_inspect()
+        how_made = self._how_made_shown is not None or self._turn_how_made_shown is not None
+        allowed = self.provenance if how_made else self._can_inspect()
         if self._inspect_dialog.open and not allowed:
             self._close_inspection_dialog()
 
@@ -7503,11 +7605,14 @@ class FlowDash(Viewer):
                     return True
         return False
 
-    def show_in_report(self, instance_id: str, label: str | None = None) -> bool:
-        """Append a block showing node *instance_id* to the report, unless a block shows it.
+    def show_in_report(
+        self, instance_id: str, label: str | None = None, index: int | None = None
+    ) -> bool:
+        """Insert a block showing node *instance_id* into the report at *index* (end for None), unless shown.
 
-        This is how a standalone report shows what is added to it, as a
-        dashboard places a tile. Returns whether a block was added.
+        This is how a standalone report and inline report AI requests show what
+        is added to them, as a dashboard places a tile. Returns whether a block
+        was added.
         """
         if self.report_shows(instance_id):
             return False
@@ -7515,7 +7620,7 @@ class FlowDash(Viewer):
         if current is None:
             current = {"blocks": report_blocks(self).blocks}
         self.set_report(
-            insert_block(current, None, {"node": instance_id}),
+            insert_block(current, index, {"node": instance_id}),
             label=label or "Added a block to the report",
         )
         return True
@@ -8282,6 +8387,19 @@ class FlowDash(Viewer):
         if self._deferred_tiles is None:
             self._deferred_tiles = set()
         self._deferring.add(run_id)
+
+    def _discard_tile_layout(self, run_id: str | None = None):
+        """Drop deferred tile layout for *run_id* without laying out or recording an edit."""
+        if run_id is not None and self._deferring - {run_id}:
+            self._deferring.discard(run_id)
+            dropped = self._deferred_by_run.pop(run_id, set())
+            if self._deferred_tiles is not None:
+                self._deferred_tiles -= dropped
+            return
+        self._deferred_tiles = None
+        self._deferred_rearrange = False
+        self._deferring.clear()
+        self._deferred_by_run.clear()
 
     def _release_tile_layout(self, run_id: str | None = None):
         """Lay out the tiles added while the layout was deferred.

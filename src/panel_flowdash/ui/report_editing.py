@@ -460,6 +460,8 @@ class TextBlockEditor(Viewer):
 
     values = param.List(default=[], doc="The values Insert value offers.")
 
+    disabled = param.Boolean(default=False, doc="Whether editing this text block is disabled.")
+
     def __init__(
         self,
         text: str,
@@ -525,10 +527,15 @@ class TextBlockEditor(Viewer):
         self.editor.param.watch(self._on_value_synced, "value")
         self.editor.param.watch(self._on_active, "active")
         self._sync_values()
+        self._sync_disabled()
 
     def __panel__(self):
         """Render the editor."""
         return self._layout
+
+    @param.depends("disabled", watch=True)
+    def _sync_disabled(self):
+        self.editor.disabled = self.disabled
 
     @param.depends("values", watch=True)
     def _sync_values(self):
@@ -567,23 +574,82 @@ class TextBlockEditor(Viewer):
             self.editor.insert(f"{{{{ {ref} }}}}")
 
 
+class AskPromptKeys(JSComponent):
+    """Focuses the inline Ask AI field when opened and cancels the insert bar on Escape."""
+
+    active = param.Boolean(default=False)
+
+    _esm = (
+        _FIND_JS
+        + """
+    export function render({ model }) {
+      const focusInput = () => {
+        if (!model.active) { return }
+        requestAnimationFrame(() => {
+          const bar = find(document, ".fd-report-insert-bar")
+          const field = bar && find(bar.shadowRoot ?? bar, ".fd-insert-ask-input")
+          const input = field && find(field.shadowRoot ?? field, "input")
+          if (input) { input.focus() }
+        })
+      }
+      const onKey = (event) => {
+        if (!model.active || event.key !== "Escape") { return }
+        const path = event.composedPath()
+        if (path.some((el) => el.classList?.contains("MuiMenu-root")
+            || el.classList?.contains("MuiPopover-root")
+            || el.classList?.contains("pa-model-menu"))) {
+          return
+        }
+        if (path.some((el) => el.classList?.contains("fd-report-insert-bar"))) {
+          event.preventDefault()
+          event.stopPropagation()
+          model.send_msg({ cancel: true })
+        }
+      }
+      document.addEventListener("keydown", onKey, true)
+      model.on("active", focusInput)
+      model.on("remove", () => document.removeEventListener("keydown", onKey, true))
+      focusInput()
+    }
+    """
+    )
+
+    _stylesheets: t.ClassVar[list[str]] = [":host { display: none !important; }"]
+
+    def __init__(self, on_cancel: Callable[[], None] | None = None, **params):
+        params.setdefault("margin", 0)
+        params.setdefault("width", 0)
+        params.setdefault("height", 0)
+        super().__init__(**params)
+        self._on_cancel = on_cancel
+
+    def _handle_msg(self, msg):
+        if isinstance(msg, dict) and msg.get("cancel") and self.active and self._on_cancel:
+            self._on_cancel()
+
+
 class InsertBar(Viewer):
     """The kinds of block that can be inserted at a place in a report, and the pickers for them.
 
-    ``on_insert(block)`` inserts a block; ``on_ask(question)`` adds a question
-    not run yet; ``on_close()`` closes the bar. ``nodes`` lists the nodes the
-    picker offers, each a dict with ``id``, ``title``, ``name``, ``kind`` and
-    ``on_dashboard``; ``groups`` the groups, with ``id``, ``label`` and ``size``.
+    ``on_insert(block)`` inserts a block; ``on_ask(prompt, model_id)`` runs an
+    inline Ask AI prompt at this position; ``on_close()`` closes the bar.
+    ``nodes`` lists the nodes the picker offers, each a dict with ``id``,
+    ``title``, ``name``, ``kind`` and ``on_dashboard``; ``groups`` the groups,
+    with ``id``, ``label`` and ``size``.
     """
 
     nodes = param.List(default=[])
 
     groups = param.List(default=[])
 
+    ask_enabled = param.Boolean(
+        default=True, doc="Whether Ask AI is enabled (requires an assistant)."
+    )
+
     def __init__(
         self,
         on_insert: Callable[[dict], None],
-        on_ask: Callable[[str], None],
+        on_ask: Callable[..., None],
         on_close: Callable[[], None],
         **params,
     ):
@@ -591,13 +657,14 @@ class InsertBar(Viewer):
         self._on_insert = on_insert
         self._on_ask = on_ask
         self._on_close = on_close
+        self._picker: t.Any = None
         kinds = []
         for kind, icon, label in (
             ("heading", "title", "Heading"),
             ("text", "notes", "Text"),
             ("node", "insert_chart", "Node"),
             ("group", "workspaces", "Group"),
-            ("ask", "help_outline", "Ask a question"),
+            ("ask", "auto_awesome", "Ask AI"),
         ):
             button = pmui.Button(
                 label=label,
@@ -630,22 +697,34 @@ class InsertBar(Viewer):
             items=[], dense=True, margin=0, sizing_mode="stretch_width", on_click=self._on_group
         )
         self.question = pmui.TextInput(
-            label="Question",
-            placeholder="What should the report answer?",
+            placeholder="Describe what to add to the report…",
             size="small",
             margin=0,
             sizing_mode="stretch_width",
+            css_classes=["fd-insert-ask-input"],
         )
         self.question.param.watch(lambda _event: self._ask(), "enter_pressed")
+        self._model_slot = pn.Row(margin=0, visible=False, css_classes=["fd-insert-ask-model"])
+        ask_cancel = pmui.Button(
+            label="Cancel",
+            size="small",
+            variant="text",
+            margin=0,
+            sx={"textTransform": "none"},
+            css_classes=["fd-insert-ask-cancel"],
+        )
+        ask_cancel.on_click(lambda _event: self._on_close())
         ask = pmui.Button(
-            label="Add question",
+            label="Ask",
+            icon="auto_awesome",
             size="small",
             variant="contained",
             margin=0,
-            align="end",
+            sx={"textTransform": "none", "whiteSpace": "nowrap"},
             css_classes=["fd-insert-ask-add"],
         )
         ask.on_click(lambda _event: self._ask())
+        self.ask_keys = AskPromptKeys(on_cancel=self._on_close)
         self.empty = pmui.Typography(
             "", variant="body2", margin=(4, 0), sx={"color": "text.secondary"}
         )
@@ -655,14 +734,22 @@ class InsertBar(Viewer):
         self._group_panel = pn.Column(
             self.group_list, margin=0, sizing_mode="stretch_width", visible=False
         )
-        self._ask_panel = pn.FlexBox(
+        self._ask_panel = pn.Column(
             self.question,
-            ask,
-            flex_wrap="nowrap",
-            align_items="flex-end",
-            gap="8px",
+            pn.FlexBox(
+                self._model_slot,
+                pn.Spacer(height=0, margin=0, styles={"flex": "1 1 auto"}),
+                ask_cancel,
+                ask,
+                flex_wrap="wrap",
+                align_items="center",
+                gap="8px",
+                margin=0,
+                sizing_mode="stretch_width",
+            ),
             margin=0,
             sizing_mode="stretch_width",
+            styles={"gap": "8px"},
             visible=False,
         )
         self._layout = pmui.Paper(
@@ -675,7 +762,7 @@ class InsertBar(Viewer):
                 close,
                 align_items="center",
                 flex_wrap="wrap",
-                gap="6px",
+                gap="8px",
                 margin=0,
                 sizing_mode="stretch_width",
             ),
@@ -689,10 +776,33 @@ class InsertBar(Viewer):
             sx={"p": 1.5, "gap": "8px", "borderColor": "primary.main", "borderStyle": "dashed"},
             css_classes=["fd-report-insert-bar"],
         )
+        self._sync_ask_enabled()
 
     def __panel__(self):
         """Render the editor."""
         return self._layout
+
+    @param.depends("ask_enabled", watch=True)
+    def _sync_ask_enabled(self):
+        button = self._kinds["ask"]
+        button.disabled = not self.ask_enabled
+        button.description = None if self.ask_enabled else "Ask AI requires an assistant"
+        if not self.ask_enabled and self._ask_panel.visible:
+            self._show(None)
+
+    def set_model_picker(self, picker: t.Any | None):
+        """Show *picker* in the inline Ask AI panel when the app offers several models."""
+        self._picker = picker
+        if picker is None:
+            self._model_slot.objects = []
+            self._model_slot.visible = False
+        else:
+            self._model_slot.objects = [picker.__panel__()]
+            self._model_slot.visible = True
+
+    @property
+    def selected_model_id(self) -> str | None:
+        return self._picker.value if self._picker is not None else None
 
     def reset(self):
         """Show the kinds of block only, closing any picker."""
@@ -706,6 +816,7 @@ class InsertBar(Viewer):
         self._node_panel.visible = panel == "node"
         self._group_panel.visible = panel == "group"
         self._ask_panel.visible = panel == "ask"
+        self.ask_keys.active = panel == "ask"
         self.empty.object = ""
         for kind, button in self._kinds.items():
             button.variant = "contained" if kind == panel else "outlined"
@@ -721,7 +832,7 @@ class InsertBar(Viewer):
         elif kind == "group":
             self._show("group")
             self._sync_groups()
-        else:
+        elif self.ask_enabled:
             self._show("ask")
 
     @param.depends("nodes", watch=True)
@@ -778,7 +889,7 @@ class InsertBar(Viewer):
     def _ask(self):
         text = (self.question.value_input or self.question.value or "").strip()
         if text:
-            self._on_ask(text)
+            self._on_ask(text, self.selected_model_id)
 
 
-__all__ = ["BlockDrag", "BlockResize", "InsertBar", "TextBlockEditor"]
+__all__ = ["AskPromptKeys", "BlockDrag", "BlockResize", "InsertBar", "TextBlockEditor"]

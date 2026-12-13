@@ -966,7 +966,16 @@ async def add_node(
     if getattr(ops, "last_report_block", False):
         if not message.endswith((".", "!", "?")):
             message += "."
-        message += " The report shows it in a new last block; move it with edit_report."
+        if (
+            getattr(ops, "report_insert", None) is not None
+            and getattr(ops, "last_report_block_index", None) is not None
+        ):
+            message += (
+                f" The report shows it at block {ops.last_report_block_index}; "
+                "edit or move it with edit_report."
+            )
+        else:
+            message += " The report shows it in a new last block; move it with edit_report."
     message = await _settle(ops, message, name)
     return _artifact(ops, message)
 
@@ -1982,7 +1991,15 @@ PROFILE_TOOLS: dict[str, tuple[str, ...]] = {
         name
         for name in _TOOL_NAMES
         if name
-        in (*ASKING_TOOLS, "remove_node", "disconnect", "get_report", "report_text", "edit_report")
+        in (
+            *ASKING_TOOLS,
+            "remove_node",
+            "disconnect",
+            "group_nodes",
+            "get_report",
+            "report_text",
+            "edit_report",
+        )
     ),
 }
 

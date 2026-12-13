@@ -167,11 +167,26 @@ class RenderedText(JSComponent):
     .fd-text-view { border-radius: var(--fd-radius-sm, 4px); min-height: 1.5em; outline: 1px solid transparent; }
     .fd-text-view > :first-child { margin-top: 0; }
     .fd-text-view > :last-child { margin-bottom: 0; }
-    .fd-text-editable { cursor: text; margin: -4px -8px; padding: 4px 8px; }
-    .fd-text-editable:hover { outline-color: var(--mui-palette-divider, rgba(127, 127, 127, 0.25)); }
+    .fd-text-editable { position: relative; cursor: text; margin: -4px -8px; padding: 4px 8px; transition: background-color 120ms, outline-color 120ms; }
+    .fd-text-editable:hover {
+      background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
+      outline: 1px dashed var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5));
+    }
     .fd-text-editable:focus-visible {
+      background: var(--mui-palette-action-hover, rgba(127, 127, 127, 0.08));
       outline: 2px solid var(--mui-palette-primary-main, var(--panel-primary-color, #0072b5));
     }
+    .fd-text-editable::after {
+      content: "Click to edit";
+      position: absolute; top: 4px; right: 8px; padding: 0 4px;
+      border-radius: var(--fd-radius-sm, 4px);
+      font-family: var(--mui-typography-fontFamily, Roboto, sans-serif);
+      font-size: var(--fd-text-xs, 0.6875rem); line-height: 1.6;
+      color: var(--mui-palette-text-secondary, #666);
+      background: var(--mui-palette-background-paper, #fff);
+      opacity: 0; pointer-events: none; transition: opacity 120ms;
+    }
+    .fd-text-editable:hover::after, .fd-text-editable:focus-visible::after { opacity: 1; }
     .fd-text-empty { color: var(--mui-palette-text-secondary, rgba(127, 127, 127, 0.9)); font-style: italic; }
     """
     ]

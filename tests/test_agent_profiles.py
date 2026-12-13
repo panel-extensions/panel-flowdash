@@ -17,6 +17,7 @@ from panel_flowdash.agent.extensions import (
     ExtensionTools,
     as_profiles,
 )
+from panel_flowdash.agent.ops import ReportInsertion
 from panel_flowdash.agent.tools import (
     PROFILE_TOOLS,
     REPORT_TOOLS,
@@ -69,7 +70,7 @@ MATRIX = {
         "new_dashboard_from_template",
     },
     "report_insert": ASKING
-    | {"remove_node", "disconnect", "get_report", "report_text", "edit_report"},
+    | {"remove_node", "disconnect", "group_nodes", "get_report", "report_text", "edit_report"},
 }
 
 PALETTE = {"list_commands", "run_command"}
@@ -228,7 +229,7 @@ async def test_a_report_session_offers_the_report_tools_and_no_others(monkeypatc
 async def test_inserting_into_a_report_offers_no_lifecycle_or_palette_tools(monkeypatch):
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
-    session.ops.report_insert = object()
+    session.ops.report_insert = ReportInsertion(index=0)
     try:
         await session.runner.run("A paragraph on the trend")
     finally:
@@ -244,7 +245,7 @@ async def test_an_insertion_waiting_on_the_runner_offers_no_palette(monkeypatch)
     # toolsets are chosen.
     seen = {}
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=create_agent(_seeing(seen)))
-    session.runner.report_insert = object()
+    session.runner.report_insert = ReportInsertion(index=0)
     try:
         await session.runner.run("A paragraph on the trend")
     finally:
@@ -258,7 +259,7 @@ async def test_the_report_note_names_only_a_writer_the_run_offers(monkeypatch):
     _, _, session = _open(monkeypatch, REPORT_KIND, agent=agent)
     await session.runner.run("Hi")
     assert "about it with set_report" in seen["instructions"]
-    session.ops.report_insert = object()
+    session.ops.report_insert = ReportInsertion(index=0)
     try:
         await session.runner.run("A paragraph")
     finally:
