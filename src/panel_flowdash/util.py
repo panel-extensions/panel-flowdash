@@ -526,7 +526,7 @@ def gate_view(
             for port in ports:
                 if labels[port.name] not in missing:
                     continue
-                connected = sources(port.name)
+                connected = sources(port.name) or []
                 unconnected = unconnected or not connected
                 waiting_on.extend(n for n in connected if n not in waiting_on)
             if unconnected:

@@ -9054,7 +9054,7 @@ class FlowDash(Viewer):
             node_state,
             spec.inputs,
             entry.metadata.placeholder,
-            sources=partial(self._input_sources, instance_id),
+            sources=_EditorCall(self, "_input_sources", instance_id),
         )
         if release is not None:
             self._component_wiring.setdefault(instance_id, []).append(release)
