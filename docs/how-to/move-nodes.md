@@ -85,8 +85,10 @@ A move is one step in the history of the dashboard you moved from. **Undo**
 in the dialog right after the move, or undo in the editor later in the same
 session, brings the nodes back and takes them out of the target again, or
 deletes a dashboard or report the move created. If someone has changed the
-target since, it keeps its nodes and the undo only brings them back to the
-source.
+target since, or you may no longer edit it, it keeps its nodes and the undo
+only brings them back to the source. Redo sends them to the target again,
+unless the target changed after the undo, in which case they stay where they
+are.
 
 ## From Python
 

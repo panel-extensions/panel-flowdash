@@ -34,6 +34,7 @@ from panel_flowdash.graph_ops import (
     plan_copy,
     plan_move,
 )
+from panel_flowdash.ui.text import escape_markdown
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -93,7 +94,7 @@ def _names(editor: FlowDash | None, ids: Iterable[str]) -> list[str]:
 
 
 def _quoted(names: list[str]) -> str:
-    quoted = [f"*{name}*" for name in names]
+    quoted = [f"*{escape_markdown(name)}*" for name in names]
     if len(quoted) <= 2:
         return " and ".join(quoted)
     return ", ".join(quoted[:-1]) + f" and {quoted[-1]}"
@@ -124,8 +125,11 @@ def describe(
     """Return the sentences that preview *step*, e.g. ``"4 nodes move to *Merchant compromise*."``.
 
     *target* is the existing asset the nodes go to, None for a new one.
+    Titles and node names are escaped, so the sentences are safe to show in
+    a Markdown pane.
     """
-    title = target_title or "the new asset"
+    title = escape_markdown(target_title or "the new asset")
+    source_title = escape_markdown(source.title)
     lines = []
     if step.mode == COPY:
         n = len(step.selected)
@@ -133,7 +137,7 @@ def describe(
         lines.append(
             f"{_count(n, 'node')} {'is' if n == 1 else 'are'} copied to *{title}*"
             + (f", with the {_count(upstream, 'upstream node')} needed" if upstream else "")
-            + f". *{source.title}* stays as it is."
+            + f". *{source_title}* stays as it is."
         )
     else:
         verb = "moves" if len(step.moved) == 1 else "move"
@@ -177,7 +181,9 @@ def describe(
         and target.permission != source.permission
         and not target.permission.is_empty()
     ):
-        lines.append(f"Everyone who can open *{target.title}* will see these outputs.")
+        lines.append(
+            f"Everyone who can open *{escape_markdown(target.title)}* will see these outputs."
+        )
     return lines
 
 
@@ -194,14 +200,21 @@ def _users_of(source: AssetModel, step: MovePlan) -> list[str]:
     )
 
 
-def targets(editor: FlowDash, kinds: Collection[str] = TARGET_KINDS) -> list[AssetModel]:
+def target_kinds(editor: FlowDash) -> list[str]:
+    """Return the kinds of asset nodes can go to in *editor*: those of :data:`TARGET_KINDS` it offers."""
+    return [kind for kind in TARGET_KINDS if kind in editor.asset_kinds]
+
+
+def targets(editor: FlowDash, kinds: Collection[str] | None = None) -> list[AssetModel]:
     """Return the dashboards and reports the person may send nodes to, by title.
 
-    These are their own and those shared with them to edit, never the open asset.
+    These are their own and those shared with them to edit, never the open
+    asset, of *kinds* (by default :func:`target_kinds`).
     """
     store = editor.store
     if store is None:
         return []
+    kinds = target_kinds(editor) if kinds is None else kinds
     current = editor.dashboard.asset_id if editor.dashboard is not None else None
     found = []
     for kind in kinds:
@@ -213,10 +226,11 @@ def targets(editor: FlowDash, kinds: Collection[str] = TARGET_KINDS) -> list[Ass
 
 
 def _may_edit(editor: FlowDash, model: AssetModel) -> bool:
-    if not (
-        editor._dashboard_authorized(model, "view") and editor._dashboard_authorized(model, "edit")
-    ):
-        return False
+    if editor.authorize_dashboard is not None:
+        # The app's check covers owners, user and group grants, deny rules and admins.
+        return editor._dashboard_authorized(model, "view") and editor._dashboard_authorized(
+            model, "edit"
+        )
     user = editor.user
     return model.owner == user or user in model.permission.allow_edit_users
 
@@ -244,13 +258,16 @@ def _scratch(editor: FlowDash) -> FlowDash:
 def save_target(editor: FlowDash, model: AssetModel, label: str) -> AssetModel:
     """Save *model* over its stored version as one edit labelled *label* in its history."""
     scratch = _scratch(editor)
-    stored = editor.store.get_asset(model.asset_id)
-    if stored is not None:
-        scratch.load_model(stored)
-    with scratch._quiet_history():
-        scratch.load_model(model)
-    scratch._record_edit(label, op=MOVE_OP)
-    return scratch.save()
+    try:
+        stored = editor.store.get_asset(model.asset_id)
+        if stored is not None:
+            scratch.load_model(stored)
+        with scratch._quiet_history():
+            scratch.load_model(model)
+        scratch._record_edit(label, op=MOVE_OP)
+        return scratch.save()
+    finally:
+        scratch.dispose()
 
 
 def _move_comments(
@@ -322,10 +339,12 @@ def transfer(
     if downstream not in DOWNSTREAM_CHOICES:
         raise ValueError(f"downstream must be one of {', '.join(DOWNSTREAM_CHOICES)}.")
     plan(source, node_ids, mode, downstream)
+    kinds = target_kinds(editor)
     before: AssetModel | None = None
     if target.new:
-        if target.kind not in TARGET_KINDS:
-            raise ValueError(f"A new asset is a dashboard or a report, not {target.kind!r}.")
+        if target.kind not in kinds:
+            names = " or ".join(f"a {KIND_NAMES[kind]}" for kind in kinds) or "nothing"
+            raise ValueError(f"A new asset here is {names}, not {target.kind!r}.")
         title = target.title.strip() or f"Untitled {KIND_NAMES[target.kind]}"
         kinded = {} if target.kind == DASHBOARD_KIND else {"kind": target.kind}
         model = store.create_asset(editor.user, title, **kinded)
@@ -337,6 +356,8 @@ def transfer(
             raise KeyError(f"No dashboard or report {target.asset_id!r}.")
         if model.asset_id == source.asset_id:
             raise ValueError("Nodes can only be moved or copied to another asset.")
+        if model.kind not in kinds:
+            raise ValueError(f"Nodes cannot be moved or copied to {model.title}.")
         if not _may_edit(editor, model):
             raise PermissionError(f"You may not edit {model.title}.")
         before = copy.deepcopy(model)
@@ -382,23 +403,30 @@ def take_back(editor: FlowDash, done: Transfer) -> bool:
 
     A target created by the move is deleted; an existing one gets its
     version from before the move back, as a new version of its history, and
-    the moved comments go back to the source.
+    the moved comments go back to the source. Nothing happens when the
+    person may no longer edit the target, or no longer owns a target the
+    move created.
     """
     store = editor.store
     current = store.get_asset(done.target.asset_id) if store is not None else None
     if current is None or current.revision != done.target.revision:
         return False
+    if not _may_edit(editor, current):
+        return False
+    created = done.target_before is None
+    if created and current.owner != done.target.owner:
+        return False
+    if not created:
+        restored = copy.deepcopy(done.target_before)
+        restored.revision = current.revision
+        done.taken_back = save_target(editor, restored, f"Undid: {done.target_label}")
     if done.comments and done.source.asset_id:
         moved = set(done.result.plan.moved)
         back = {v: k for k, v in done.result.id_map.items() if k in moved}
         _move_comments(store, current.asset_id, done.source.asset_id, set(back), back)
-    if done.target_before is None:
+    if created:
         store.delete_asset(current.user_id, current.asset_id)
         done.taken_back = None
-    else:
-        restored = copy.deepcopy(done.target_before)
-        restored.revision = current.revision
-        done.taken_back = save_target(editor, restored, f"Undid: {done.target_label}")
     return True
 
 
@@ -418,7 +446,7 @@ def give_again(editor: FlowDash, done: Transfer) -> bool:
     else:
         if current is None or done.taken_back is None:
             return False
-        if current.revision != done.taken_back.revision:
+        if current.revision != done.taken_back.revision or not _may_edit(editor, current):
             return False
         model.revision = current.revision
         saved = save_target(editor, model, done.target_label)
@@ -442,6 +470,7 @@ __all__ = [
     "give_again",
     "plan",
     "take_back",
+    "target_kinds",
     "targets",
     "transfer",
 ]

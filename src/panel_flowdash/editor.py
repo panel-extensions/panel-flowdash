@@ -2323,6 +2323,7 @@ class FlowDash(Viewer):
         for an editor created outside a session, call this yourself.
         """
         self._history.flush()
+        self._moves.clear()
         self._stop_refresh_timer()
         self._reset_canvas()
 
@@ -10890,11 +10891,13 @@ class FlowDash(Viewer):
         Raises
         ------
         RuntimeError
-            If :attr:`read_only` is set.
+            If :attr:`read_only` is set, or, for a move, :attr:`authorize_dashboard`
+            no longer grants edit access to this dashboard (which also sets
+            :attr:`read_only`).
         PermissionError
-            If the user may not edit the target.
+            If the user may not edit the target, or may no longer view this dashboard.
         ValueError
-            If there is no store or saved dashboard, or nothing to move.
+            If there is no store or saved dashboard, it is a chat, or there is nothing to move.
         """
         from panel_flowdash import move
         from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM
@@ -10903,8 +10906,19 @@ class FlowDash(Viewer):
             raise _ReadOnlyEditorError("This dashboard is read-only.")
         if self.store is None or self.dashboard is None:
             raise ValueError("Only a saved dashboard or report can send nodes to another one.")
-        stored = self.store.get_asset(self.dashboard.asset_id)
-        if mode == move.MOVE and stored is not None and stored.revision != self.dashboard.revision:
+        if self.dashboard.kind == CHAT_KIND:
+            raise ValueError("Nodes cannot be moved or copied out of a chat.")
+        stored = self.store._load_any(self.dashboard.asset_id)
+        if stored is None:
+            raise ValueError("This dashboard is no longer stored, so nothing can leave it.")
+        if not self._dashboard_authorized(stored, "view"):
+            raise PermissionError("You no longer have access to this dashboard.")
+        if mode == move.MOVE and not self._dashboard_authorized(stored, "edit"):
+            self.read_only = True
+            raise _ReadOnlyEditorError(
+                "You no longer have edit access to this dashboard, so nothing moved."
+            )
+        if mode == move.MOVE and stored.revision != self.dashboard.revision:
             raise ValueError(
                 f"{stored.title} was changed elsewhere since you opened it. "
                 "Reload it before moving nodes out of it."
@@ -10983,12 +10997,25 @@ class FlowDash(Viewer):
         if self.store is not None and self.dashboard is not None:
             self.save()
 
-    def _put_back_move(self, done) -> None:
-        """Put a redone move's nodes back in its target."""
+    def _put_back_move(self, done) -> bool:
+        """Put a redone move's nodes back in its target; return whether they went.
+
+        When the target was changed or can no longer be edited since the
+        undo, the redo is undone again here so the nodes stay in this
+        dashboard rather than in neither.
+        """
         from panel_flowdash import move
 
-        if move.give_again(self, done):
+        if not move.give_again(self, done):
+            self._history.undo()
+            self._notify(
+                "warning",
+                f"{done.target.title} was changed after the undo, so the nodes stay here.",
+            )
+            return False
+        if self.store is not None and self.dashboard is not None:
             self.save()
+        return True
 
     # ------------------------------------------------------------------
     # Edit history
@@ -11049,7 +11076,7 @@ class FlowDash(Viewer):
         """
         redone = self._history.redo()
         if redone and (moved := self._applied_move()) is not None:
-            self._put_back_move(moved)
+            return self._put_back_move(moved)
         return redone
 
     def _restore_version(self, text: str):

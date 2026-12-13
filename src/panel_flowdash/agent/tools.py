@@ -934,18 +934,26 @@ async def add_node(
     return _artifact(ops, message)
 
 
-def _propose_move(
+async def _propose_move(
     ctx: RunContext[FlowDashDeps], mode: str, nodes: list[str], **proposal: t.Any
 ) -> str:
-    ops = ctx.deps.ops
+    deps = ctx.deps
+    ops = deps.ops
     if not ctx.tool_call_approved:
         # Checked first, so a wrong name fails here rather than in front of the person.
         ops.plan_move(nodes, mode, **proposal)
         raise ApprovalRequired()
+    if mode == "move":
+        # Taken only once confirmed, so the lock is not held while the person decides.
+        refusal = await deps.wait_to_edit(current_run_id() or ctx.run_id)
+        if refusal is None:
+            refusal = deps.check_pin(ctx.run_id)
+        if refusal is not None:
+            return refusal
     return ops.move_nodes(nodes, mode, **proposal)
 
 
-def move_nodes(
+async def move_nodes(
     ctx: RunContext[FlowDashDeps],
     nodes: list[str],
     target: str | None = None,
@@ -969,12 +977,12 @@ def move_nodes(
             keeps a copy of what they read (the default), "include" moves them too,
             "disconnect" leaves them without input.
     """
-    return _propose_move(
+    return await _propose_move(
         ctx, "move", nodes, target=target, new=new, title=title, downstream=downstream
     )
 
 
-def copy_nodes(
+async def copy_nodes(
     ctx: RunContext[FlowDashDeps],
     nodes: list[str],
     target: str | None = None,
@@ -992,7 +1000,7 @@ def copy_nodes(
         new: Make a new "dashboard" or "report" instead of naming a target.
         title: The title of the new dashboard or report.
     """
-    return _propose_move(ctx, "copy", nodes, target=target, new=new, title=title)
+    return await _propose_move(ctx, "copy", nodes, target=target, new=new, title=title)
 
 
 def remove_node(ctx: RunContext[FlowDashDeps], name: str) -> t.Any:

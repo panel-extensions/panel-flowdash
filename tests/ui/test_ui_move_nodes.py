@@ -119,7 +119,7 @@ def _shot(page, name):
     expect(page.locator(".fd-move-confirm button")).to_be_enabled()
     if SHOTS:
         page.locator(".fd-move-dialog .MuiDialog-paper").screenshot(
-            path=os.path.join(SHOTS, f"{name}.png")
+            path=os.path.join(SHOTS, f"{name}.png"), animations="disabled"
         )
 
 

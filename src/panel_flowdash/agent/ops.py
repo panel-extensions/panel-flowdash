@@ -25,7 +25,7 @@ import yaml
 
 from panel_flowdash import auto_layout
 from panel_flowdash._deprecated import warn_deprecated
-from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel
+from panel_flowdash.asset_store import DASHBOARD_KIND, AssetModel, AssetStoreError
 from panel_flowdash.config_check import (
     CHECK_TIMEOUT,
     CheckResult,
@@ -1903,8 +1903,9 @@ class DashboardOps:
                     "Use list_dashboards, or new to make one."
                 )
             kind, target_id = match.kind, match.asset_id
-        elif new not in move.TARGET_KINDS:
-            raise OperationError("new must be 'dashboard' or 'report'.")
+        elif new not in move.target_kinds(editor):
+            kinds = " or ".join(repr(kind) for kind in move.target_kinds(editor))
+            raise OperationError(f"new must be {kinds or 'one of the kinds this app offers'}.")
         else:
             kind = new
         return {
@@ -1919,14 +1920,21 @@ class DashboardOps:
     def move_nodes(self, names: t.Sequence[str], mode: str = "move", **proposal) -> str:
         """Move or copy nodes to another asset as :meth:`plan_move` resolves them; return what happened."""
         planned = self.plan_move(names, mode, **proposal)
-        done = self.editor.move_to(
-            planned["ids"],
-            planned["target"],
-            kind=planned["kind"],
-            title=planned["title"],
-            mode=planned["mode"],
-            downstream=planned["downstream"],
-        )
+        try:
+            done = self.editor.move_to(
+                planned["ids"],
+                planned["target"],
+                kind=planned["kind"],
+                title=planned["title"],
+                mode=planned["mode"],
+                downstream=planned["downstream"],
+            )
+        except _ReadOnlyEditorError as exc:
+            raise PermissionError(str(exc)) from exc
+        except KeyError as exc:
+            raise OperationError(str(exc.args[0] if exc.args else exc)) from exc
+        except (ValueError, AssetStoreError) as exc:
+            raise OperationError(str(exc)) from exc
         return f"{done.label}."
 
     def remove_node(self, name: str) -> None:

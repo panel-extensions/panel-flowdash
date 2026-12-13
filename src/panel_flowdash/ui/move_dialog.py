@@ -16,9 +16,9 @@ import panel_material_ui as pmui
 from panel.viewable import Viewer
 
 from panel_flowdash import move
-from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND
+from panel_flowdash.asset_store import DASHBOARD_KIND, REPORT_KIND, AssetStoreError
 from panel_flowdash.graph_ops import DEFAULT_DOWNSTREAM
-from panel_flowdash.ui.text import markdown_pane
+from panel_flowdash.ui.text import escape_markdown, markdown_pane, text_typography
 
 if t.TYPE_CHECKING:
     from panel_flowdash.editor import FlowDash
@@ -29,6 +29,12 @@ NEW_DASHBOARD = "new:dashboard"
 NEW_REPORT = "new:report"
 _NEW = {NEW_DASHBOARD: DASHBOARD_KIND, NEW_REPORT: REPORT_KIND}
 _NEW_LABELS = {NEW_DASHBOARD: "New dashboard", NEW_REPORT: "New report"}
+
+#: The agent tools whose approval is shown as a :class:`MoveProposalCard`, and the mode of each.
+MOVE_TOOLS = {"move_nodes": move.MOVE, "copy_nodes": move.COPY}
+
+# The start of the reason a proposal changed in the dialog is denied with.
+_CHANGED = "Changed"
 
 
 class MoveDialog(Viewer):
@@ -70,7 +76,7 @@ class MoveDialog(Viewer):
         self.preview = markdown_pane(
             "", css_classes=["fd-move-preview"], sizing_mode="stretch_width"
         )
-        self.status = pmui.Typography(
+        self.status = text_typography(
             "", variant="body2", visible=False, css_classes=["fd-move-status"]
         )
         self.cancel = pmui.Button(label="Cancel", variant="text")
@@ -124,7 +130,7 @@ class MoveDialog(Viewer):
         return self._done
 
     def _target_options(self) -> dict[str, str]:
-        kinds = [k for k in move.TARGET_KINDS if k in self._editor.asset_kinds]
+        kinds = move.target_kinds(self._editor)
         options = {}
         for key, kind in _NEW.items():
             if kind in kinds:
@@ -200,7 +206,7 @@ class MoveDialog(Viewer):
         try:
             step = move.plan(source, self._nodes, mode, self.downstream.value)
         except ValueError as exc:
-            self.preview.object = str(exc)
+            self.preview.object = escape_markdown(exc)
             self.confirm.disabled = True
             return
         self.downstream.visible = mode == move.MOVE and bool(step.readers)
@@ -235,18 +241,21 @@ class MoveDialog(Viewer):
                 mode=self.mode.value,
                 downstream=self.downstream.value,
             )
-        except (PermissionError, ValueError, KeyError) as exc:
-            self.status.param.update(object=str(exc), visible=True, sx={"color": "error.main"})
+        except KeyError as exc:
+            self._fail(exc.args[0] if exc.args else exc)
             return
-        except Exception as exc:
+        except (PermissionError, ValueError, AssetStoreError) as exc:
+            self._fail(exc)
+            return
+        except Exception:
             logger.exception("Could not move nodes")
-            self.status.param.update(
-                object=f"Nothing changed: {exc}", visible=True, sx={"color": "error.main"}
-            )
+            self._fail("Nothing changed. See the server log for details.")
             return
         finally:
             self.confirm.loading = False
-        self.status.param.update(object=f"{self._done.label}.", visible=True, sx={})
+        self.status.param.update(
+            object=escape_markdown(f"{self._done.label}."), visible=True, sx={}
+        )
         self.confirm.visible = False
         self.cancel.label = "Close"
         for widget in (self.target, self.title, self.mode, self.downstream):
@@ -256,6 +265,11 @@ class MoveDialog(Viewer):
             visible=self._editor.open_asset is not None,
         )
         self.undo_button.visible = self._done.result.plan.mode == move.MOVE
+
+    def _fail(self, message):
+        self.status.param.update(
+            object=escape_markdown(message), visible=True, sx={"color": "error.main"}
+        )
 
     def undo(self):
         """Take the move back, out of the target too if nobody has edited it since."""
@@ -273,10 +287,6 @@ class MoveDialog(Viewer):
             self._editor.open_asset(self._done.target.asset_id)
 
 
-#: The agent tools whose approval is shown as a :class:`MoveProposalCard`, and the mode of each.
-MOVE_TOOLS = {"move_nodes": move.MOVE, "copy_nodes": move.COPY}
-
-
 class MoveProposalCard(Viewer):
     """The agent's proposal to move or copy nodes, inline in the chat: Confirm, Change or Cancel.
 
@@ -291,7 +301,7 @@ class MoveProposalCard(Viewer):
         self._mode = MOVE_TOOLS.get(request.tool_name, move.MOVE)
         self._planned: dict | None = None
         self.preview = markdown_pane("", css_classes=["fd-move-proposal-preview"], margin=(0, 8))
-        self.outcome = pmui.Typography(
+        self.outcome = text_typography(
             "",
             variant="body2",
             color="text.secondary",
@@ -343,7 +353,7 @@ class MoveProposalCard(Viewer):
         try:
             self._planned = DashboardOps(self._editor).plan_move(names, self._mode, **args)
         except (OperationError, PermissionError, ValueError) as exc:
-            self.preview.object = str(exc)
+            self.preview.object = escape_markdown(exc)
             self.confirm.disabled = self.change.disabled = True
             return
         planned = self._planned
@@ -359,7 +369,7 @@ class MoveProposalCard(Viewer):
         )
         verb = "Move" if self._mode == move.MOVE else "Copy"
         where = "" if existing is not None else f"new {move.KIND_NAMES[planned['kind']]} "
-        lines = [f"**{verb} to {where}*{title}*?**"]
+        lines = [f"**{verb} to {where}*{escape_markdown(title)}*?**"]
         lines += move.describe(source, step, title, target=existing, editor=self._editor)
         self.preview.object = "\n\n".join(lines)
 
@@ -397,7 +407,7 @@ class MoveProposalCard(Viewer):
                 user=pn.state.user or self._editor.user,
             )
         except (PermissionError, ValueError) as exc:
-            self.outcome.param.update(object=str(exc), visible=True)
+            self.outcome.param.update(object=escape_markdown(exc), visible=True)
             return
         if change and self._planned is not None:
             planned = self._planned
@@ -408,9 +418,6 @@ class MoveProposalCard(Viewer):
                 title=planned["title"],
                 downstream=planned["downstream"],
             )
-
-
-_CHANGED = "Changed"
 
 
 def move_approvals(editor: FlowDash, fallback: t.Callable | None = None) -> t.Callable:

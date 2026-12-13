@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 
 import pytest
@@ -580,14 +581,27 @@ def test_preview_explains_shared_upstream():
     assert lines[1] == "1 upstream node is copied because *table* still uses it."
 
 
-class _Ctx:
-    def __init__(self, editor, approved=False):
-        from types import SimpleNamespace
-
+class _Deps:
+    def __init__(self, editor, refusal=None):
         from panel_flowdash.agent.ops import DashboardOps
 
-        self.deps = SimpleNamespace(ops=DashboardOps(editor))
+        self.ops = DashboardOps(editor)
+        self.refusal = refusal
+        self.waited = []
+
+    async def wait_to_edit(self, run_id=None):
+        self.waited.append(run_id)
+        return self.refusal
+
+    def check_pin(self, run_id):
+        return None
+
+
+class _Ctx:
+    def __init__(self, editor, approved=False, refusal=None):
+        self.deps = _Deps(editor, refusal)
         self.tool_call_approved = approved
+        self.run_id = "run"
 
 
 @needs_pydantic_ai
@@ -597,14 +611,16 @@ def test_the_agent_only_proposes_until_the_person_confirms(editor, store):
     from panel_flowdash.agent.tools import move_nodes as move_tool
 
     with pytest.raises(ApprovalRequired):
-        move_tool(_Ctx(editor), ["double"], new="report", title="Doubles")
+        asyncio.run(move_tool(_Ctx(editor), ["double"], new="report", title="Doubles"))
 
     assert store.all_assets("report") == []
     assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
 
-    message = move_tool(_Ctx(editor, approved=True), ["double"], new="report", title="Doubles")
+    ctx = _Ctx(editor, approved=True)
+    message = asyncio.run(move_tool(ctx, ["double"], new="report", title="Doubles"))
 
     assert message == "Moved 1 node to Doubles."
+    assert ctx.deps.waited == ["run"]
     assert [m.title for m in store.all_assets("report")] == ["Doubles"]
 
 
@@ -614,9 +630,34 @@ def test_a_proposal_naming_an_unknown_node_or_target_fails_before_asking(editor,
     from panel_flowdash.agent.tools import copy_nodes as copy_tool
 
     with pytest.raises(OperationError):
-        copy_tool(_Ctx(editor), ["nope"], new="dashboard")
+        asyncio.run(copy_tool(_Ctx(editor), ["nope"], new="dashboard"))
     with pytest.raises(OperationError, match="No dashboard or report"):
-        copy_tool(_Ctx(editor), ["double"], target="Nowhere")
+        asyncio.run(copy_tool(_Ctx(editor), ["double"], target="Nowhere"))
+
+
+@needs_pydantic_ai
+def test_a_confirmed_move_waits_for_the_edit_lock(editor, store):
+    from panel_flowdash.agent.tools import move_nodes as move_tool
+
+    ctx = _Ctx(editor, approved=True, refusal="Another request is editing this dashboard.")
+    message = asyncio.run(move_tool(ctx, ["double"], new="report", title="Doubles"))
+
+    assert message == "Another request is editing this dashboard."
+    assert store.all_assets("report") == []
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+
+@needs_pydantic_ai
+def test_a_confirmed_move_out_of_a_stale_dashboard_is_an_operation_error(editor, store):
+    from panel_flowdash.agent.ops import DashboardOps, OperationError
+
+    stored = store.get_asset(editor.dashboard.asset_id)
+    stored.title = "Sales, renamed"
+    store.save_asset(stored)
+
+    with pytest.raises(OperationError, match="changed elsewhere"):
+        DashboardOps(editor).move_nodes(["double"], "move", new="report", title="Doubles")
+    assert store.all_assets("report") == []
 
 
 class _State:
@@ -757,3 +798,211 @@ def test_moved_uids_survive_the_yaml_format():
         "asset": "src",
         "uid": default_node_uid("src", "sql"),
     }
+
+
+def _chain(**kwargs):
+    """``sql -> chart`` and nothing else, so ``sql`` moves along with ``chart``."""
+    return AssetModel(
+        asset_id="src",
+        user_id="u",
+        title="Source",
+        items=[_item("sql", "sql", query="select 1"), _item("chart", y=100)],
+        edges=[_edge("sql", "chart")],
+        tile_layout=[{"instance_id": "chart", "index": 0}],
+        **kwargs,
+    )
+
+
+def test_a_moved_upstream_node_reuses_an_equivalent_one_in_the_target():
+    source = _chain()
+    target = _target(items=[_item("orders", "sql", query="select 1")])
+
+    result = move_nodes(source, ["chart"], target)
+
+    assert set(result.plan.moved) == {"chart", "sql"}
+    assert result.id_map["sql"] == "orders"
+    assert sorted(_ids(target)) == ["chart", "orders"]
+    assert _ids(source) == []
+
+
+def test_copy_into_always_adds_the_selection_even_when_the_target_has_its_equal():
+    source = _chain()
+    target = _target(
+        items=[_item("orders", "sql", query="select 1"), _item("chart", y=100)],
+        edges=[_edge("orders", "chart")],
+    )
+
+    result = copy_into(source, ["chart"], target)
+
+    assert result.id_map["sql"] == "orders"
+    assert result.id_map["chart"] == "chart_2"
+    assert [item.instance_id for item in result.items] == ["chart_2"]
+    assert sorted(_ids(target)) == ["chart", "chart_2", "orders"]
+    assert [entry["instance_id"] for entry in target.tile_layout] == ["chart_2"]
+
+
+def test_a_node_kept_by_a_copy_downstream_keeps_its_tile_block_and_group():
+    source = AssetModel(
+        asset_id="src",
+        user_id="u",
+        title="Source",
+        items=[_item("slider", "slider"), _item("chart", y=100)],
+        edges=[_edge("slider", "chart")],
+        tile_layout=[
+            {"instance_id": "slider", "index": 0, "area": "top", "width": 300},
+            {"instance_id": "chart", "index": 1},
+        ],
+        responsive_layouts={"md": [{"instance_id": "slider", "index": 0}]},
+        report={"blocks": [{"node": "slider"}, {"node": "chart"}]},
+        groups=[DashboardGroup(id="controls", nodes=["slider"])],
+    )
+    target = _target()
+
+    result = move_nodes(source, ["slider"], target, downstream="copy")
+
+    assert result.plan.kept == ["slider"]
+    assert _ids(source) == ["slider", "chart"]
+    assert source.tile_layout[0] == {
+        "instance_id": "slider",
+        "index": 0,
+        "area": "top",
+        "width": 300,
+    }
+    assert source.responsive_layouts["md"] == [{"instance_id": "slider", "index": 0}]
+    assert [b.get("node") for b in source.report["blocks"]] == ["slider", "chart"]
+    assert [g.nodes for g in source.groups] == [["slider"]]
+
+
+_HOSTILE = "<img src=x onerror=alert(1)> $$x$$"
+
+
+def test_the_preview_escapes_titles_node_names_and_filter_labels():
+    source = _source(filters=[{"column": "region", "label": "<b>Region</b>"}])
+    source.title = _HOSTILE
+    step = move_mod.plan(source, ["chart"])
+    lines = move_mod.describe(source, step, _HOSTILE)
+    copied = move_mod.describe(source, move_mod.plan(source, ["chart"], "copy"), _HOSTILE)
+
+    for text in ("\n".join(lines), "\n".join(copied)):
+        assert "<img" not in text
+        assert "<b>" not in text
+        assert "$$" not in text
+        assert "&lt;img" in text
+
+
+def test_the_dialog_and_card_escape_what_they_show(editor, store):
+    target = store.create_asset("alice", _HOSTILE)
+    dialog = editor._move_dialog
+    editor.offer_move(["double"], "copy", target=target.asset_id)
+
+    assert "<img" not in dialog.preview.object
+    dialog.submit()
+    assert "<img" not in dialog.status.object
+    assert "&lt;img" in dialog.status.object
+
+    card, _ = _proposal(editor, "copy_nodes", nodes=["double"], target=target.asset_id)
+    assert "<img" not in card.preview.object
+    assert "&lt;img" in card.preview.object
+
+
+def _deny(asset_id, *accesses):
+    def authorize(model, access):
+        return not (model.asset_id == asset_id and access in accesses)
+
+    return authorize
+
+
+def test_a_move_out_of_a_dashboard_no_longer_editable_changes_nothing(editor, store):
+    source_id = editor.dashboard.asset_id
+    target = store.create_asset("alice", "Existing")
+    editor.authorize_dashboard = _deny(source_id, "edit")
+
+    with pytest.raises(RuntimeError, match="no longer have edit access"):
+        editor.move_to(["double"], target.asset_id)
+
+    assert editor.read_only
+    assert _stored_ids(store, target.asset_id) == []
+    assert _stored_ids(store, source_id) == ["double", "other", "src"]
+
+
+def test_a_copy_out_of_a_dashboard_no_longer_viewable_is_refused(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.authorize_dashboard = _deny(editor.dashboard.asset_id, "view", "edit")
+
+    with pytest.raises(PermissionError):
+        editor.move_to(["double"], target.asset_id, mode="copy")
+
+    assert _stored_ids(store, target.asset_id) == []
+
+
+def test_nothing_moves_out_of_a_chat(editor, store):
+    editor.dashboard.kind = "chat"
+
+    with pytest.raises(ValueError, match="chat"):
+        editor.move_to(["double"], kind="dashboard", title="Doubles")
+
+    assert [m.title for m in store.all_assets("dashboard")] == ["Sales"]
+
+
+def test_undo_leaves_a_target_no_longer_editable(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    editor.authorize_dashboard = _deny(target.asset_id, "edit")
+
+    assert editor.undo()
+
+    assert _stored_ids(store, target.asset_id) == ["double", "src"]
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+
+
+def test_undo_keeps_a_created_target_given_to_someone_else(editor, store):
+    from panel_flowdash.asset_store import AssetStoreError
+
+    done = editor.move_to(["double"], kind="dashboard", title="Doubles")
+    try:
+        store.set_owner(done.target.asset_id, "bob")
+    except AssetStoreError:
+        pytest.skip("This store cannot change owners.")
+    editor.authorize_dashboard = lambda model, access: True
+
+    assert editor.undo()
+
+    assert _stored_ids(store, done.target.asset_id) == ["double", "src"]
+
+
+def test_redo_into_a_target_changed_since_the_undo_keeps_the_nodes_here(editor, store):
+    target = store.create_asset("alice", "Existing")
+    editor.move_to(["double"], target.asset_id)
+    assert editor.undo()
+    edited = store.get_asset(target.asset_id)
+    edited.title = "Existing, renamed"
+    store.save_asset(edited)
+
+    assert not editor.redo()
+
+    assert "double" in {item.instance_id for item in editor.to_model().nodes()}
+    assert _stored_ids(store, editor.dashboard.asset_id) == ["double", "other", "src"]
+    assert _stored_ids(store, target.asset_id) == []
+
+
+def test_targets_trust_the_apps_authorization(editor, store):
+    shared = store.create_asset("bob", "Shared with my group")
+    editor.authorize_dashboard = lambda model, access: True
+
+    assert shared.asset_id in [m.asset_id for m in move_mod.targets(editor)]
+
+
+def test_a_kind_the_app_does_not_offer_is_no_target(editor, store):
+    from panel_flowdash.agent.ops import DashboardOps, OperationError
+
+    report = store.create_asset("alice", "A report", kind="report")
+    editor.asset_kinds = ["dashboard"]
+
+    assert report.asset_id not in [m.asset_id for m in move_mod.targets(editor)]
+    with pytest.raises(ValueError):
+        editor.move_to(["double"], kind="report", title="Doubles")
+    with pytest.raises(ValueError):
+        editor.move_to(["double"], report.asset_id)
+    with pytest.raises(OperationError):
+        DashboardOps(editor).plan_move(["double"], "move", new="report")
+    assert [m.asset_id for m in store.all_assets("report")] == [report.asset_id]

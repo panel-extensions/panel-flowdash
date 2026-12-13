@@ -33,6 +33,18 @@ from panel_flowdash.asset_store import (
 
 _UNSET: t.Any = object()
 
+DOWNSTREAM_COPY = "copy"
+DOWNSTREAM_INCLUDE = "include"
+DOWNSTREAM_DISCONNECT = "disconnect"
+DOWNSTREAM_CHOICES = (DOWNSTREAM_COPY, DOWNSTREAM_INCLUDE, DOWNSTREAM_DISCONNECT)
+
+# What a move does with a node left behind that reads from a moved node: the
+# source keeps a copy of the moved node, so both assets keep working.
+DEFAULT_DOWNSTREAM = DOWNSTREAM_COPY
+
+# Vertical gap between a target's canvas and the nodes placed below it.
+_CANVAS_GAP = 160
+
 
 @dataclasses.dataclass
 class CopyResult:
@@ -270,6 +282,7 @@ def copy_nodes(
     record_provenance: bool = True,
     include_upstream: bool = True,
     keep_uids: Collection[str] = (),
+    no_deduplicate: Collection[str] = (),
 ) -> CopyResult:
     """Copy *node_ids* (and their needed upstream) from *source* into *target*.
 
@@ -317,8 +330,11 @@ def copy_nodes(
     keep_uids
         Source instance ids whose copies keep the original ``uid`` and record
         no ``copied_from``, for nodes that move rather than copy (see
-        :func:`move_nodes`). They are never deduplicated, and get a fresh uid
-        only if *target* already has a node with theirs.
+        :func:`move_nodes`). They get a fresh uid only if *target* already
+        has a node with theirs.
+    no_deduplicate
+        Source instance ids that are always added, never deduplicated onto an
+        equivalent node *target* already has.
     """
     # Snapshot source upfront so `source is target` works safely.
     source_list = source.nodes()
@@ -366,6 +382,7 @@ def copy_nodes(
     excluded = set(exclude_target_ids)
     taken: set[str] = set(taken_names or ())
     keep = set(keep_uids)
+    always_add = set(no_deduplicate)
 
     if target is not None:
         target_nodes = target.nodes()
@@ -423,7 +440,7 @@ def copy_nodes(
         src_item = source_items[src_iid]
         if (
             deduplicate
-            and src_iid not in keep
+            and src_iid not in always_add
             and not any(edge.source in created_src_ids for edge in incoming[src_iid])
         ):
             candidate_hash = _compute_node_hash(
@@ -509,18 +526,6 @@ def copy_nodes(
 # --------------------------------------------------------------------------
 # Moving and copying nodes between assets
 # --------------------------------------------------------------------------
-
-DOWNSTREAM_COPY = "copy"
-DOWNSTREAM_INCLUDE = "include"
-DOWNSTREAM_DISCONNECT = "disconnect"
-DOWNSTREAM_CHOICES = (DOWNSTREAM_COPY, DOWNSTREAM_INCLUDE, DOWNSTREAM_DISCONNECT)
-
-# What a move does with a node left behind that reads from a moved node: the
-# source keeps a copy of the moved node, so both assets keep working.
-DEFAULT_DOWNSTREAM = DOWNSTREAM_COPY
-
-# Vertical gap between a target's canvas and the nodes placed below it.
-_CANVAS_GAP = 160
 
 
 @dataclasses.dataclass
@@ -874,6 +879,7 @@ def _transfer(
         resolve_component=resolve_component,
         include_upstream=False,
         keep_uids=plan.moved,
+        no_deduplicate=plan.selected,
     )
     _place_canvas(existing, copied.items)
     created = {item.instance_id for item in copied.items}
@@ -909,21 +915,23 @@ def _remove_moved(source: AssetModel, target: AssetModel, plan: MovePlan) -> Non
         if item.instance_id in kept:
             item.copied_from = {"asset": target.asset_id, "uid": item.uid}
             item.uid = new_node_uid()
-    source.tile_layout = [e for e in source.tile_layout if e.get("instance_id") not in moved]
+    source.tile_layout = [e for e in source.tile_layout if e.get("instance_id") not in leaving]
     source.responsive_layouts = {
-        key: [e for e in entries if e.get("instance_id") not in moved]
+        key: [e for e in entries if e.get("instance_id") not in leaving]
         for key, entries in source.responsive_layouts.items()
     }
     if source.report is not None:
-        whole = {group.id for group in source.groups if group.nodes and set(group.nodes) <= moved}
-        report = report_without(source.report, moved)
+        whole = {
+            group.id for group in source.groups if group.nodes and set(group.nodes) <= leaving
+        }
+        report = report_without(source.report, leaving)
         source.report = {
             **report,
             "blocks": [b for b in report.get("blocks") or [] if b.get("group") not in whole],
         }
     groups = []
     for group in source.groups:
-        members = [iid for iid in group.nodes if iid not in moved]
+        members = [iid for iid in group.nodes if iid not in leaving]
         if members:
             groups.append(dataclasses.replace(group, nodes=members))
     source.groups = groups
@@ -964,7 +972,7 @@ def move_nodes(
     pointing at the moved node.
 
     Comments and edit history live in the store, not the models; see
-    :func:`panel_flowdash.move.transfer_nodes` for the whole operation.
+    :func:`panel_flowdash.move.transfer` for the whole operation.
 
     Raises
     ------
