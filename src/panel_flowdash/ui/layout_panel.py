@@ -86,9 +86,37 @@ GRID_EDIT_CSS = """
   outline: 2px solid var(--mui-palette-primary-main, #0072b5);
   outline-offset: 5px;
 }
-:host(.fd-unframed-band) .muuri-grid.muuri-constrained { box-shadow: none; }
+.muuri-grid.muuri-constrained { outline: none; }
 :host(.fd-split-preview) .muuri-handle { display: none !important; }
 :host(.fd-split-preview) .muuri-grid .muuri-grid-item:not(:hover):not(.muuri-selected) { outline: none; }
+"""
+
+
+# Starts the stylesheet band_edges_css returns, so the editor can find and replace it.
+BAND_EDGES_MARKER = "/* fd-band-edges */"
+
+
+def band_edges_css(width: int | None) -> str:
+    """Return the stylesheet marking the edges of a screen *width* pixels wide on the tile grid.
+
+    TileGrid narrows the grid to a previewed band's widest screen and frames it
+    with a ring in the primary colour, which reads as a selection and, when the
+    band is at least as wide as the pane, outlines the whole dashboard. Instead
+    a faint line marks each side of the screen down the full height of the
+    pane, and only while the pane is wider than the screen, so there is an
+    edge to see.
+    """
+    if width is None:
+        return ""
+    edge = "var(--mui-palette-divider, rgba(127, 127, 127, 0.3))"
+    return f"""{BAND_EDGES_MARKER}
+.tile-grid {{ container-type: inline-size; }}
+@container (width > {width}px) {{
+  .muuri-grid.muuri-constrained {{
+    min-height: 100%;
+    box-shadow: -1px 0 0 0 {edge}, 1px 0 0 0 {edge};
+  }}
+}}
 """
 
 

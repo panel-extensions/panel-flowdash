@@ -188,7 +188,12 @@ from panel_flowdash.ui.inspect_sheet import (
     value_status,
 )
 from panel_flowdash.ui.inspector import DATA, HISTORY, SPEC, TILE, Inspector
-from panel_flowdash.ui.layout_panel import GRID_EDIT_CSS, LayoutPanel
+from panel_flowdash.ui.layout_panel import (
+    BAND_EDGES_MARKER,
+    GRID_EDIT_CSS,
+    LayoutPanel,
+    band_edges_css,
+)
 from panel_flowdash.ui.node_card import (
     CARD_HEADER_HEIGHT,
     CARD_WIDTH,
@@ -256,7 +261,12 @@ from panel_flowdash.ui.text import (
     text_typography,
 )
 from panel_flowdash.ui.tile import TILE_KEY_PREFIX, Tile, UnshownView, resolve_framed
-from panel_flowdash.ui.tile_bands import band_labels, base_band, reference_width
+from panel_flowdash.ui.tile_bands import (
+    band_labels,
+    band_max_width,
+    base_band,
+    reference_width,
+)
 from panel_flowdash.ui.tile_drag import TileDrag
 from panel_flowdash.ui.tokens import m, space
 from panel_flowdash.ui.transform_offer import TransformOffer, bridge_kind
@@ -334,8 +344,6 @@ MAX_NAME_LENGTH = 64
 
 _EMPTY_GRID_CONFIG = {"breakpoints": [], "responsive_layouts": {}, "reference_width": None}
 
-# Set on the tile grid while it previews a band without TileGrid's frame around it.
-_UNFRAMED_BAND = "fd-unframed-band"
 # Set on the tile grid in the Split tab, which shows the dashboard at the pane's width.
 _SPLIT_PREVIEW = "fd-split-preview"
 
@@ -5811,16 +5819,17 @@ class FlowDash(Viewer):
             return
         grid = self._tile_grid
         band = self._preview_band()
-        # The frame TileGrid draws around a previewed band marks a screen width;
-        # the widest band is not one.
-        labels = [label for label in grid.param.preview_band.objects if label is not None]
-        framed = band is not None and band != labels[-1]
-        classes = [c for c in grid.css_classes if c not in (_UNFRAMED_BAND, _SPLIT_PREVIEW)]
-        if band is not None and not framed:
-            classes.append(_UNFRAMED_BAND)
+        classes = [c for c in grid.css_classes if c != _SPLIT_PREVIEW]
         if self._is_split and self.surface == "workspace":
             classes.append(_SPLIT_PREVIEW)
-        grid.param.update(preview_band=band, css_classes=classes)
+        stylesheets = [
+            s
+            for s in grid.stylesheets
+            if not (isinstance(s, str) and s.startswith(BAND_EDGES_MARKER))
+        ]
+        if edges := band_edges_css(band_max_width(grid.breakpoints, band)):
+            stylesheets.append(edges)
+        grid.param.update(preview_band=band, css_classes=classes, stylesheets=stylesheets)
         layout_panel.sync_bands()
 
     # ------------------------------------------------------------------
