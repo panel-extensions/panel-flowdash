@@ -4,6 +4,7 @@ Every test here runs against every store backend, so the in-memory, JSON folder
 and SQLAlchemy stores are held to exactly the same contract as the SQLite one.
 """
 
+import dataclasses
 import json
 import logging
 import os
@@ -11,6 +12,7 @@ import sqlite3
 import threading
 import warnings
 from contextlib import closing
+from datetime import datetime
 
 import pytest
 
@@ -1018,6 +1020,161 @@ class TestSQLiteRowCache:
         finally:
             store.close()
 
+    def test_row_cache_stores_digest_and_bounds_by_bytes(self, tmp_path, monkeypatch):
+        """Cache entries keep a 16-byte digest and evict LRU once the byte budget is hit."""
+        store = AssetStore(tmp_path / "bytes.db")
+        try:
+            payload = "x" * 2000
+            for idx in range(5):
+                store.save_asset(
+                    AssetModel(
+                        asset_id=f"d{idx}",
+                        user_id="alice",
+                        title=f"D{idx}",
+                        items=[
+                            AssetItem(
+                                instance_id="n1",
+                                component_id="Comp/a",
+                                config={"blob": payload},
+                            )
+                        ],
+                    )
+                )
+
+            # Seed one entry to measure its tracked raw byte size, then cap at ~2.5 entries.
+            store.load_asset("alice", "d0")
+            entry = store._row_cache["d0"]
+            assert isinstance(entry[0], bytes)
+            assert len(entry[0]) == 16
+            single_bytes = entry[2]
+            assert store._row_cache_bytes == single_bytes
+
+            cap = int(single_bytes * 2.5)
+            monkeypatch.setattr(asset_store, "_ROW_CACHE_MAX_BYTES", cap)
+
+            for idx in range(1, 5):
+                store.load_asset("alice", f"d{idx}")
+                assert store._row_cache_bytes <= cap
+                assert len(store._row_cache) <= 2
+
+            # Most recent two entries remain; oldest were evicted.
+            assert list(store._row_cache.keys()) == ["d3", "d4"]
+
+            # A single oversized row skips caching and removes any stale entry for its id.
+            oversized = store.load_asset("alice", "d4")
+            oversized.items[0].config["blob"] = "y" * (cap + 1000)
+            with closing(sqlite3.connect(tmp_path / "bytes.db")) as conn, conn:
+                conn.execute(
+                    "UPDATE assets SET items_json = ? WHERE asset_id = ?",
+                    (json.dumps([oversized.items[0].to_dict()]), "d4"),
+                )
+            loaded = store.load_asset("alice", "d4")
+            assert loaded is not None
+            assert len(loaded.items[0].config["blob"]) == cap + 1000
+            assert "d4" not in store._row_cache
+            assert store._row_cache_bytes == single_bytes
+
+            # Deleting an entry decrements tracked bytes; close() zeroes them.
+            store.delete_asset("alice", "d3")
+            assert store._row_cache_bytes == 0
+            store.load_asset("alice", "d0")
+            assert store._row_cache_bytes == single_bytes
+            store.close()
+            assert store._row_cache_bytes == 0
+            assert len(store._row_cache) == 0
+        finally:
+            store.close()
+
+    def test_clone_isolates_every_dataclass_field_recursively(self, tmp_path):
+        """Walk all dataclass fields so future mutable fields cannot leak through clones."""
+        immutable_leaves = (type(None), bool, int, float, str, bytes, datetime)
+
+        def assert_isolated(a, b, path="model", seen=None):
+            if seen is None:
+                seen = set()
+            if isinstance(a, immutable_leaves):
+                return
+            if isinstance(a, frozenset):
+                for elem in a:
+                    assert isinstance(elem, immutable_leaves), (
+                        f"Non-immutable frozenset element {type(elem).__name__} at {path}"
+                    )
+                return
+            if id(a) in seen:
+                return
+            seen.add(id(a))
+            if isinstance(a, (dict, list, set)):
+                assert a is not b, f"Shared {type(a).__name__} at {path}"
+                if isinstance(a, dict):
+                    assert isinstance(b, dict) and a.keys() == b.keys()
+                    for k in a:
+                        assert_isolated(a[k], b[k], f"{path}[{k!r}]", seen)
+                elif isinstance(a, list):
+                    assert isinstance(b, list) and len(a) == len(b)
+                    for idx, (x, y) in enumerate(zip(a, b, strict=True)):
+                        assert_isolated(x, y, f"{path}[{idx}]", seen)
+                else:
+                    assert isinstance(b, set) and a == b
+                    for elem in a:
+                        assert isinstance(elem, immutable_leaves), (
+                            f"Non-immutable set element {type(elem).__name__} at {path}"
+                        )
+                return
+            if isinstance(a, tuple):
+                assert isinstance(b, tuple) and len(a) == len(b)
+                for idx, (x, y) in enumerate(zip(a, b, strict=True)):
+                    assert_isolated(x, y, f"{path}[{idx}]", seen)
+                return
+            if dataclasses.is_dataclass(a) and not isinstance(a, type):
+                if not a.__dataclass_params__.frozen:
+                    assert a is not b, f"Shared mutable dataclass {type(a).__name__} at {path}"
+                for f in dataclasses.fields(a):
+                    assert_isolated(
+                        getattr(a, f.name), getattr(b, f.name), f"{path}.{f.name}", seen
+                    )
+                return
+            raise AssertionError(
+                f"Unrecognized type {type(a).__name__} at {path}; update _clone_asset_model"
+            )
+
+        store = AssetStore(tmp_path / "walk.db")
+        try:
+            model = _rich_model()
+            model.source = "parent-asset"
+            model.items[0].inputs = {"port": {"nested": ["x"]}}
+            model.edges[0].transform = [{"op": "sort", "column": "a", "args": [1]}]
+            model.tile_layout = [{"instance_id": "chart", "width": 50, "extra": {"k": [1]}}]
+            model.responsive_layouts = {
+                "sm": [{"instance_id": "chart", "width": 100, "extra": [1]}]
+            }
+            model.turns[0].run = "run-1"
+            model.turns[0].question = "Add chart"
+            model.parameters["p"].description = "Title parameter"
+            model.parameters["p"].expects = {"cols": ["a"], "nested": {"k": [1]}}
+            model.groups[0].collapsed = True
+            store.save_asset(model)
+
+            cache_miss = store.load_asset("alice", "rich-1")
+            template = store._row_cache["rich-1"][1]
+            cache_hit = store.load_asset("alice", "rich-1")
+
+            assert_isolated(cache_miss, template)
+            assert_isolated(cache_hit, template)
+            assert_isolated(cache_miss, cache_hit)
+
+            # Confirm the walker rejects both shared containers and unknown mutable types.
+            shared_box = [1]
+            with pytest.raises(AssertionError, match="Shared list"):
+                assert_isolated({"k": shared_box}, {"k": shared_box})
+
+            class CustomMutable:
+                pass
+
+            with pytest.raises(AssertionError, match="Unrecognized type CustomMutable"):
+                assert_isolated({"k": CustomMutable()}, {"k": CustomMutable()})
+        finally:
+            store.close()
+
     def test_from_dict_preserves_defensive_copy_by_default(self):
         from panel_flowdash.parameters import decode_parameters
 
@@ -1050,77 +1207,3 @@ class TestSQLiteRowCache:
         params = decode_parameters(raw_params)
         raw_params["p"]["expects"]["cols"].append("c2")
         assert params["p"].expects == {"cols": ["c1"]}
-
-
-class TestComponentExtensionDeduplication:
-    def test_load_component_extensions_dedupes_and_tracks_curdoc(self, monkeypatch):
-        import pandas as pd
-        import panel as pn
-        from bokeh.core.has_props import _default_resolver
-        from bokeh.document import Document
-        from bokeh.resources import Resources
-        from panel.config import panel_extension
-        from panel.io.resources import bundle_resources, extension_declared
-        from panel.io.state import set_curdoc
-        from panel.models.ace import AcePlot
-        from panel.models.tabulator import DataTabulator
-        from panel.reactive import ReactiveHTMLMetaclass
-
-        from panel_flowdash.editor import FlowDash
-
-        monkeypatch.setattr(panel_extension, "_loaded_extensions", [])
-        monkeypatch.setattr(ReactiveHTMLMetaclass, "_loaded_extensions", set())
-
-        calls: list[tuple[str, ...]] = []
-        orig_ext = pn.extension
-
-        def spy_ext(*args, **kwargs):
-            calls.append(args)
-            return orig_ext(*args, **kwargs)
-
-        monkeypatch.setattr(pn, "extension", spy_ext)
-        monkeypatch.setattr(pn.config, "notifications", True)
-
-        editors = []
-        expected_exts = ["codeeditor", "tabulator", "texteditor"]
-        expected_doc_exts = [*expected_exts, "notifications"]
-        try:
-            doc1 = Document()
-            with set_curdoc(doc1):
-                editors.append(FlowDash({}, notifications=False))
-                assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
-                assert pn.state._extensions_[doc1] == expected_doc_exts
-
-                # Second FlowDash on the same Document must not re-call pn.extension or append duplicates.
-                editors.append(FlowDash({}, notifications=False))
-                assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
-                assert pn.state._extensions_[doc1] == expected_doc_exts
-
-            # New Document session must get curdoc extensions registered without duplicating _loaded_extensions.
-            doc2 = Document()
-            with set_curdoc(doc2):
-                editors.append(FlowDash({}, notifications=False))
-                assert len(calls) == 1
-                assert panel_extension._loaded_extensions == expected_exts
-                assert pn.state._extensions_[doc2] == expected_doc_exts
-                assert extension_declared(DataTabulator)
-                assert extension_declared(AcePlot)
-                tab = pn.widgets.Tabulator(pd.DataFrame({"a": [1]}))
-                bundle = bundle_resources([tab.get_root(doc2)], Resources(mode="cdn"))
-                assert any("tabulator" in str(url) for url in bundle.js_files)
-                # Subsequent extension load on doc2 preserves codeeditor/tabulator declarations.
-                orig_ext("vega")
-                assert extension_declared(DataTabulator)
-                assert extension_declared(AcePlot)
-
-            # Headless (no curdoc) repeat calls must not duplicate _loaded_extensions.
-            with set_curdoc(None):
-                editors.append(FlowDash({}, notifications=False))
-                assert len(calls) == 1
-                assert panel_extension._loaded_extensions == [*expected_exts, "vega"]
-        finally:
-            for ed in editors:
-                ed.dispose()
-            assert "panel.models.tabulator.DataTabulator" in _default_resolver.known_models

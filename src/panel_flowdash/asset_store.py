@@ -5,6 +5,7 @@ from __future__ import annotations
 import collections
 import copy
 import functools
+import hashlib
 import inspect
 import json
 import logging
@@ -1307,86 +1308,67 @@ def _close_all(connections: list[_OpenConnection], lock: threading.Lock) -> None
         connections.clear()
 
 
-_ROW_CACHE_MAX = 1024
+_ROW_CACHE_MAX = 512
+_ROW_CACHE_MAX_BYTES = 8 * 1024 * 1024
 _EMPTY_PERMISSION = Permission()
 
 
-def _is_flat_dict(value: Any) -> bool:
-    if type(value) is not dict:
-        return False
-    for v in value.values():
-        t = type(v)
-        if t is dict or t is list:
-            return False
-    return True
-
-
-def _is_flat_dict_list(value: Any) -> bool:
-    if type(value) is not list:
-        return False
-    for item in value:
-        if not _is_flat_dict(item):
-            return False
-    return True
-
-
-def _clone_recipe(model: AssetModel) -> tuple[Any, ...]:
-    return (
-        tuple((_is_flat_dict(i.config), _is_flat_dict(i.inputs)) for i in model.items),
-        tuple(_is_flat_dict_list(e.transform) for e in model.edges),
-        _is_flat_dict_list(model.tile_layout),
-        type(model.responsive_layouts) is dict
-        and all(_is_flat_dict_list(v) for v in model.responsive_layouts.values()),
-        _is_flat_dict(model.settings),
-        _is_flat_dict_list(model.filters),
-    )
+def _row_fingerprint(row: sqlite3.Row) -> tuple[bytes, int]:
+    """Return a 16-byte row digest and summed raw byte length for cache validation."""
+    hasher = hashlib.blake2b(digest_size=16)
+    raw_bytes = 0
+    for val in row:
+        if type(val) is str:
+            encoded = val.encode("utf-8", "surrogatepass")
+            raw_bytes += len(encoded)
+            hasher.update(b"s")
+            hasher.update(len(encoded).to_bytes(8, "little"))
+            hasher.update(encoded)
+        elif val is None:
+            hasher.update(b"n")
+        elif type(val) is bytes:
+            raw_bytes += len(val)
+            hasher.update(b"b")
+            hasher.update(len(val).to_bytes(8, "little"))
+            hasher.update(val)
+        else:
+            encoded = str(val).encode("utf-8")
+            raw_bytes += len(encoded)
+            hasher.update(b"o")
+            hasher.update(len(encoded).to_bytes(8, "little"))
+            hasher.update(encoded)
+    return hasher.digest(), raw_bytes
 
 
 def _clone_json(value: Any) -> Any:
     """Copy a JSON-decoded dict/list tree without copy.deepcopy memo overhead."""
     kind = type(value)
     if kind is dict:
-        return {
-            k: (_clone_json(v) if type(v) is dict or type(v) is list else v)
-            for k, v in value.items()
-        }
+        return {k: (_clone_json(v) if type(v) in (dict, list) else v) for k, v in value.items()}
     if kind is list:
-        return [(_clone_json(v) if type(v) is dict or type(v) is list else v) for v in value]
+        return [_clone_json(v) if type(v) in (dict, list) else v for v in value]
     return value
 
 
-def _clone_item(item: AssetItem, cfg_flat: bool = False, inp_flat: bool = False) -> AssetItem:
+def _clone_item(item: AssetItem) -> AssetItem:
     cloned = AssetItem.__new__(AssetItem)
     d = item.__dict__.copy()
     cfg = d["config"]
-    d["config"] = (
-        cfg.copy()
-        if cfg_flat
-        else (_clone_json(cfg) if cfg else ({} if type(cfg) is dict else cfg))
-    )
+    d["config"] = _clone_json(cfg) if cfg else ({} if type(cfg) is dict else cfg)
     inp = d["inputs"]
-    d["inputs"] = inp.copy() if inp_flat else (_clone_json(inp) if inp else {})
+    d["inputs"] = _clone_json(inp) if inp else {}
     cf = d["copied_from"]
     if cf is not None:
         d["copied_from"] = cf.copy()
-    oschema = d.get("output_schema")
-    if oschema:
-        d["output_schema"] = {p: [col.copy() for col in cols] for p, cols in oschema.items()}
-    elif oschema is not None:
-        d["output_schema"] = {}
     cloned.__dict__ = d
     return cloned
 
 
-def _clone_edge(edge: AssetEdge, tr_flat: bool = False) -> AssetEdge:
+def _clone_edge(edge: AssetEdge) -> AssetEdge:
     cloned = AssetEdge.__new__(AssetEdge)
     d = edge.__dict__.copy()
     tr = d["transform"]
-    d["transform"] = (
-        [x.copy() for x in tr]
-        if (tr and tr_flat)
-        else (_clone_json(tr) if tr else ([] if type(tr) is list else tr))
-    )
+    d["transform"] = _clone_json(tr) if tr else ([] if type(tr) is list else tr)
     cloned.__dict__ = d
     return cloned
 
@@ -1408,46 +1390,18 @@ def _clone_group(group: DashboardGroup) -> DashboardGroup:
     return cloned
 
 
-def _clone_asset_model(model: AssetModel, recipe: tuple[Any, ...] | None = None) -> AssetModel:
+def _clone_asset_model(model: AssetModel) -> AssetModel:
     """Return a caller-isolated copy of a cached AssetModel template."""
     cloned = AssetModel.__new__(AssetModel)
     d = model.__dict__.copy()
-    if recipe is not None:
-        item_flags, edge_flags, tl_flat, rl_flat, settings_flat, filters_flat = recipe
-        d["items"] = [
-            _clone_item(item, cf, inf)
-            for item, (cf, inf) in zip(d["items"], item_flags, strict=True)
-        ]
-        d["edges"] = [
-            _clone_edge(edge, trf) for edge, trf in zip(d["edges"], edge_flags, strict=True)
-        ]
-        tl = d["tile_layout"]
-        d["tile_layout"] = [x.copy() for x in tl] if tl_flat else _clone_json(tl)
-        rl = d["responsive_layouts"]
-        d["responsive_layouts"] = (
-            {k: [x.copy() for x in v] for k, v in rl.items()} if rl_flat else _clone_json(rl)
-        )
-        settings = d["settings"]
-        d["settings"] = (
-            settings.copy()
-            if (settings and settings_flat)
-            else (_clone_json(settings) if settings else {})
-        )
-        filters = d["filters"]
-        d["filters"] = (
-            [x.copy() for x in filters]
-            if (filters and filters_flat)
-            else (_clone_json(filters) if filters else [])
-        )
-    else:
-        d["items"] = [_clone_item(item) for item in d["items"]]
-        d["edges"] = [_clone_edge(edge) for edge in d["edges"]]
-        d["tile_layout"] = _clone_json(d["tile_layout"])
-        d["responsive_layouts"] = _clone_json(d["responsive_layouts"])
-        settings = d["settings"]
-        d["settings"] = _clone_json(settings) if settings else {}
-        filters = d["filters"]
-        d["filters"] = _clone_json(filters) if filters else []
+    d["items"] = [_clone_item(item) for item in d["items"]]
+    d["edges"] = [_clone_edge(edge) for edge in d["edges"]]
+    d["tile_layout"] = _clone_json(d["tile_layout"])
+    d["responsive_layouts"] = _clone_json(d["responsive_layouts"])
+    settings = d["settings"]
+    d["settings"] = _clone_json(settings) if settings else {}
+    filters = d["filters"]
+    d["filters"] = _clone_json(filters) if filters else []
     bp = d["breakpoints"]
     d["breakpoints"] = list(bp) if type(bp) is list else _clone_json(bp)
     turns = d["turns"]
@@ -1478,9 +1432,10 @@ class AssetStore(BaseAssetStore):
         self._connections: list[_OpenConnection] = []
         self._lock = threading.Lock()
         self._warned: set[tuple[Any, Any]] = set()
-        self._row_cache: collections.OrderedDict[
-            str, tuple[tuple[Any, ...], AssetModel, tuple[Any, ...]]
-        ] = collections.OrderedDict()
+        self._row_cache: collections.OrderedDict[str, tuple[bytes, AssetModel, int]] = (
+            collections.OrderedDict()
+        )
+        self._row_cache_bytes = 0
         self._cache_lock = threading.Lock()
         weakref.finalize(self, _close_all, self._connections, self._lock)
         self._init_db()
@@ -1491,10 +1446,13 @@ class AssetStore(BaseAssetStore):
         self._local = threading.local()
         with self._cache_lock:
             self._row_cache.clear()
+            self._row_cache_bytes = 0
 
     def _invalidate_cache(self, asset_id: str) -> None:
         with self._cache_lock:
-            self._row_cache.pop(asset_id, None)
+            removed = self._row_cache.pop(asset_id, None)
+            if removed is not None:
+                self._row_cache_bytes -= removed[2]
 
     def _connection(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)
@@ -1870,18 +1828,20 @@ class AssetStore(BaseAssetStore):
 
     def _decode(self, row: sqlite3.Row) -> AssetModel | None:
         """Decode one row, or log (once per revision) and return None if it is malformed."""
-        row_key = tuple(row)
         asset_id = row["asset_id"]
+        row_digest: bytes | None = None
+        row_bytes = 0
         if isinstance(asset_id, str):
+            row_digest, row_bytes = _row_fingerprint(row)
             with self._cache_lock:
                 cached = self._row_cache.get(asset_id)
-                if cached is not None and cached[0] == row_key:
+                if cached is not None and cached[0] == row_digest:
                     self._row_cache.move_to_end(asset_id)
-                    template, recipe = cached[1], cached[2]
+                    template = cached[1]
                 else:
-                    template, recipe = None, None
+                    template = None
             if template is not None:
-                return _clone_asset_model(template, recipe)
+                return _clone_asset_model(template)
         try:
             model = self._row_to_model(row)
         except MALFORMED_ERRORS as exc:
@@ -1890,14 +1850,24 @@ class AssetStore(BaseAssetStore):
                 self._warned.add(key)
                 logger.warning("Skipping malformed dashboard row %r (%r)", asset_id, exc)
             return None
-        if isinstance(asset_id, str):
-            recipe = _clone_recipe(model)
+        if isinstance(asset_id, str) and row_digest is not None:
+            cached_model = False
             with self._cache_lock:
-                self._row_cache[asset_id] = (row_key, model, recipe)
-                self._row_cache.move_to_end(asset_id)
-                if len(self._row_cache) > _ROW_CACHE_MAX:
-                    self._row_cache.popitem(last=False)
-            return _clone_asset_model(model, recipe)
+                prev = self._row_cache.pop(asset_id, None)
+                if prev is not None:
+                    self._row_cache_bytes -= prev[2]
+                if row_bytes <= _ROW_CACHE_MAX_BYTES and _ROW_CACHE_MAX > 0:
+                    self._row_cache[asset_id] = (row_digest, model, row_bytes)
+                    self._row_cache_bytes += row_bytes
+                    while (
+                        len(self._row_cache) > _ROW_CACHE_MAX
+                        or self._row_cache_bytes > _ROW_CACHE_MAX_BYTES
+                    ):
+                        _, (_, _, evicted_bytes) = self._row_cache.popitem(last=False)
+                        self._row_cache_bytes -= evicted_bytes
+                    cached_model = True
+            if cached_model:
+                return _clone_asset_model(model)
         return model
 
     def _row_to_model(self, row: sqlite3.Row) -> AssetModel:
