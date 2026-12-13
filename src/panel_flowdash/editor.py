@@ -10903,6 +10903,12 @@ class FlowDash(Viewer):
             raise _ReadOnlyEditorError("This dashboard is read-only.")
         if self.store is None or self.dashboard is None:
             raise ValueError("Only a saved dashboard or report can send nodes to another one.")
+        stored = self.store.get_asset(self.dashboard.asset_id)
+        if mode == move.MOVE and stored is not None and stored.revision != self.dashboard.revision:
+            raise ValueError(
+                f"{stored.title} was changed elsewhere since you opened it. "
+                "Reload it before moving nodes out of it."
+            )
         self._apply_queued_defaults()
         self._record_defaults()
         self._history.flush()

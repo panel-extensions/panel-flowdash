@@ -639,3 +639,23 @@ def test_dialog_offers_the_downstream_choice_only_when_needed(editor):
     assert "keep reading from a copy left here" in dialog.preview.object
     dialog.mode.value = "copy"
     assert not dialog.downstream.visible
+
+
+def test_a_selected_node_the_source_report_leaves_out_still_gets_a_block():
+    source = _source(report={"blocks": [{"node": "table"}]})
+    target = _target(kind=REPORT_KIND, report={"blocks": []})
+
+    move_nodes(source, ["chart"], target)
+
+    assert target.report["blocks"] == [{"node": "chart"}]
+
+
+def test_a_move_out_of_a_dashboard_changed_elsewhere_is_refused(editor, store):
+    stored = store.get_asset(editor.dashboard.asset_id)
+    stored.title = "Sales, renamed"
+    store.save_asset(stored)
+
+    with pytest.raises(ValueError, match="changed elsewhere"):
+        editor.move_to(["double"], kind="dashboard", title="Doubles")
+
+    assert [m.title for m in store.all_assets("dashboard")] == ["Sales, renamed"]

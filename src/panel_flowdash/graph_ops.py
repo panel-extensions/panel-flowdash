@@ -767,6 +767,11 @@ def _carry_blocks(source: AssetModel, target: AssetModel, plan: MovePlan, id_map
             if (block_kind(block) == "node" and block["node"] in shown)
             or (block_kind(block) == "group" and block["group"] in groups)
         ]
+        # A selected node the source's report does not show still gets a block of its own.
+        covered = {b.get("node") for b in blocks} | {
+            iid for group in source.groups if group.id in groups for iid in group.nodes
+        }
+        blocks.extend({"node": iid} for iid in plan.selected if iid not in covered)
     else:
         rank = _layout_rank(source.tile_layout, [item.instance_id for item in source.nodes()])
         blocks = [{"node": iid} for iid in sorted(plan.selected, key=rank.__getitem__)]

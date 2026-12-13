@@ -352,18 +352,16 @@ def transfer(
             )
         else:
             result = copy_into(source, node_ids, model, resolve_component=resolve)
+        n = len(result.plan.moved if mode == MOVE else result.plan.selected)
+        nodes = _count(n, "node")
+        verb = "Moved" if mode == MOVE else "Copied"
+        target_label = f"{verb} {nodes} from {source.title}"
+        saved = save_target(editor, model, target_label)
     except Exception:
+        # Leave no empty dashboard or report behind for a move that did not happen.
         if target.new:
             store.delete_asset(model.user_id, model.asset_id)
         raise
-    n = len(result.plan.moved if mode == MOVE else result.plan.selected)
-    nodes = _count(n, "node")
-    target_label = (
-        f"Moved {nodes} from {source.title}"
-        if mode == MOVE
-        else f"Copied {nodes} from {source.title}"
-    )
-    saved = save_target(editor, model, target_label)
     comments = (
         _move_comments(
             store, source.asset_id, saved.asset_id, set(result.plan.moved), result.id_map
@@ -371,9 +369,7 @@ def transfer(
         if mode == MOVE and source.asset_id
         else []
     )
-    label = (
-        f"Moved {nodes} to {saved.title}" if mode == MOVE else f"Copied {nodes} to {saved.title}"
-    )
+    label = f"{verb} {nodes} to {saved.title}"
     return Transfer(
         source=source,
         target=saved,
