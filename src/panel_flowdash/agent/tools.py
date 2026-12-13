@@ -1953,7 +1953,15 @@ PROFILE_TOOLS: dict[str, tuple[str, ...]] = {
         name
         for name in _TOOL_NAMES
         if name
-        in (*ASKING_TOOLS, "remove_node", "disconnect", "get_report", "report_text", "edit_report")
+        in (
+            *ASKING_TOOLS,
+            "remove_node",
+            "disconnect",
+            "group_nodes",
+            "get_report",
+            "report_text",
+            "edit_report",
+        )
     ),
 }
 
