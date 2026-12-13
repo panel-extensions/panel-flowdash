@@ -275,7 +275,7 @@ def _select_slice(
         "providing to_dataset(), with lazy coordinate filter push-down, automatic striding, "
         "and box-selection output."
     ),
-    summary="Gridded Image/QuadMesh/Line view over xarray and Queryable datasets.",
+    summary="Image, mesh, contour or line view of gridded (xarray) data.",
     config=["debounce"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 400},

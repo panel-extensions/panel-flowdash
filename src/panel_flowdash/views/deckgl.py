@@ -650,7 +650,7 @@ class WebGLGuard(JSComponent):
         "projection, and row-limit push-down, automatic basemap theming, GeoDataFrame "
         "GeoJSON serialization, and WebGL-unavailable guard."
     ),
-    summary="deck.gl map with Queryable push-down, safe expression checks, and GeoJSON support.",
+    summary="deck.gl map from layer specs such as scatterplot, arc, hexagon or GeoJSON.",
     config=["row_limit"],
     default_size={"height": 420},
     min_size={"height": 240},
