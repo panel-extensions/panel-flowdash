@@ -74,9 +74,13 @@ def test_schedule_kind_labels_stay_on_one_line(page, tmp_path, dark):
     expect(buttons).to_have_count(2, timeout=DASHBOARD_LOAD_TIMEOUT)
     heights = [buttons.nth(i).bounding_box()["height"] for i in range(2)]
     lines = [
-        buttons.nth(i).evaluate("e => e.scrollHeight <= e.clientHeight + 1") for i in range(2)
+        buttons.nth(i).evaluate(
+            "e => { const r = document.createRange(); r.selectNodeContents(e);"
+            " return r.getClientRects().length }"
+        )
+        for i in range(2)
     ]
-    assert lines == [True, True]
+    assert lines == [1, 1], lines
     assert heights[0] == heights[1] and heights[0] < 50, heights
     width = dialog.locator(".flowdash-schedule-kind").bounding_box()["width"]
     assert width > 300, width

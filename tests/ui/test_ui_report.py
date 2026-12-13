@@ -1189,6 +1189,4 @@ def test_report_text_keeps_its_size_when_the_editor_opens(page):
         ]
 
     wait_until(lambda: measured() == pytest.approx(rendered, abs=0.5), page)
-    assert px(text.locator(".CodeMirror-line").nth(6), "lineHeight") == pytest.approx(
-        rendered_line, abs=1.5
-    )
+    assert px(body_line, "lineHeight") == pytest.approx(rendered_line, abs=1.5)
