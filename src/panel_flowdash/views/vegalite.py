@@ -927,7 +927,7 @@ def _chart_summary(spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) ->
         "projection, and row limit push-down, automatic chart design defaults, and selection "
         "linking."
     ),
-    summary="Vega-Lite chart with Queryable push-down, chart design defaults, and selection output.",
+    summary="Vega-Lite chart; its selection output can filter other views.",
     config=["debounce", "row_limit"],
     provides=[{"key": "selection", "type": SELECTION_TYPE}],
     default_size={"height": 380},

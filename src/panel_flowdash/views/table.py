@@ -315,7 +315,7 @@ def _whole_columns_from_frame(
         "A Tabulator table over any Narwhals frame or Queryable with global filter and row-limit "
         "push-down, paging, sorting, frozen/hidden columns, and typed safe formatters."
     ),
-    summary="Tabulator table with Queryable push-down, paging, sorting, and typed formatters.",
+    summary="Paged, sortable table with typed column formatters.",
     tags=["table"],
     config=["row_limit"],
     default_size={"height": 400},
