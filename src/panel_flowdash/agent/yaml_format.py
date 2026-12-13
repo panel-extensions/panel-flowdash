@@ -23,6 +23,7 @@ from panel_flowdash.asset_store import (
     MODEL_VERSION,
     AssetModel,
     default_node_uid,
+    normalize_description,
 )
 from panel_flowdash.auto_layout import NodeBox, arrange_graph
 from panel_flowdash.global_filters import FILTER_KEYS, FilterError, check_filters, map_filters
@@ -64,6 +65,7 @@ TOP_LEVEL_KEYS = (
 )
 NODE_KEYS = (
     "component",
+    "description",
     "uid",
     "copied_from",
     "origin",
@@ -340,6 +342,8 @@ def dashboard_to_dict(
     assert len(set(names.values())) == len(items), "two items share an instance id"
     for item in items:
         node: dict[str, t.Any] = {"component": item["component_id"]}
+        if item.get("description"):
+            node["description"] = item["description"]
         uid = item.get("uid")
         if isinstance(uid, str) and uid:
             if asset_id is None or uid != default_node_uid(asset_id, item["instance_id"]):
@@ -1055,6 +1059,13 @@ def dashboard_from_dict(doc: dict, *, base: AssetModel | dict | None = None) -> 
             if origin not in turn_ids:
                 _fail(f"{path}.origin", f"names no turn: {origin!r}.")
             item["origin"] = origin
+        description = node.get("description")
+        if description is not None:
+            if not isinstance(description, str):
+                _fail(f"{path}.description", f"must be a string, got {description!r}.")
+            cleaned_description = normalize_description(description)
+            if cleaned_description:
+                item["description"] = cleaned_description
         items.append(item)
 
     parameters = _parameters(doc.get("parameters"), ids)

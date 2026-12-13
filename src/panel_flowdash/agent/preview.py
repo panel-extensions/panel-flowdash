@@ -180,6 +180,18 @@ def node_health(editor: FlowDash, instance_id: str) -> tuple[str, str | None]:
     return "ok", None
 
 
+def _compact_schema(
+    schema: dict[str, list[dict[str, str]]],
+) -> dict[str, list[dict[str, str]]]:
+    return {
+        port: [
+            {"name": _scalar(col["name"]), "type": _scalar(col["type"])}
+            for col in cols[:_MAX_COLUMNS]
+        ]
+        for port, cols in schema.items()
+    }
+
+
 def preview_editor(
     editor: FlowDash,
     names: t.Mapping[str, str],
@@ -241,6 +253,8 @@ def preview_editor(
         spec = editor._component_specs.get(item["component_id"])
         state = graph.get_state(instance_id)
         entry: dict[str, t.Any] = {"component": item["component_id"], "status": "ok"}
+        if item.get("description"):
+            entry["description"] = item["description"]
         status, message = node_health(editor, instance_id)
         if status in ("ok", "pending") and (failed := output_failures(editor, instance_id)):
             status = "failed"
@@ -259,6 +273,16 @@ def preview_editor(
                 )
                 for port in spec.outputs
             }
+            if item.get("output_schema"):
+                cached_missing = _compact_schema(
+                    {
+                        port: cols
+                        for port, cols in item["output_schema"].items()
+                        if entry["outputs"].get(port, {}).get("type") != "DataFrame"
+                    }
+                )
+                if cached_missing:
+                    entry["output_schema"] = cached_missing
         nodes[name] = entry
     order = ["ok", "pending", "waiting", "missing", "restricted", "invalid", "failed", "error"]
     status = max((n["status"] for n in nodes.values()), key=order.index, default="ok")
@@ -268,10 +292,24 @@ def preview_editor(
     kept = [name for name in nodes if name in keep] if keep else []
     kept = kept or list(nodes)[-1:]
     trimmed = [name for name in nodes if name not in kept] + kept[:-1]
-    for entry in (nodes[name] for name in trimmed):
+    schemas_by_name = {
+        names.get(item["instance_id"], item["instance_id"]): item.get("output_schema")
+        for item in editor._tile_items
+        if "placeholder" not in item and item.get("output_schema")
+    }
+    for name in trimmed:
+        entry = nodes[name]
         if size <= _MAX_REPORT:
             break
         if "outputs" in entry:
             size -= len(json.dumps(entry["outputs"], default=str))
             entry["outputs"] = "omitted, the report is too long; preview fewer nodes"
+            if samples and name in schemas_by_name and "output_schema" not in entry:
+                compact = _compact_schema(schemas_by_name[name])
+                schema_size = len(json.dumps(compact, default=str))
+                if size + schema_size <= _MAX_REPORT:
+                    entry["output_schema"] = compact
+                    size += schema_size
+        if size > _MAX_REPORT and "output_schema" in entry:
+            size -= len(json.dumps(entry.pop("output_schema"), default=str))
     return {"status": status, "nodes": nodes}
