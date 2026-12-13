@@ -1300,7 +1300,7 @@ class TestOverlay:
 
 
 def _covered(app):
-    return "& .main-content::after" in app._page.sx
+    return app._navigation_progress.page_loading
 
 
 async def _until_uncovered(app):
@@ -1336,17 +1336,66 @@ class TestNavigationCover:
         gate.release.set()
         assert not _covered(app)
 
-    async def test_a_failed_load_still_uncovers_the_page(self, app, monkeypatch):
+    async def test_a_failed_load_uncovers_the_page_and_shows_the_error(self, app, monkeypatch):
         async def fail():
             raise RuntimeError("boom")
 
         monkeypatch.setattr(app, "_load_page_layout", fail)
-        app._navigation_requests = app._pending_navigation = 1
-        app._sync_page_sx()
-        assert _covered(app)
+        app._navigation_requests = app._loading_navigation = 1
+        app._navigation_progress.page_loading = True
+        await app._load_navigated_page(1)
+        assert not _covered(app)
+        shown = app._page.main[0]
+        assert "boom" in shown.object
+        assert app._navigation_progress in list(app._page.main)
+
+    async def test_a_stale_navigation_failing_leaves_the_latest_one_loading(
+        self, app, monkeypatch
+    ):
+        async def fail():
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(app, "_load_page_layout", fail)
+        app._navigation_requests = app._loading_navigation = 2
+        app._navigation_progress.page_loading = True
         with pytest.raises(RuntimeError):
             await app._load_navigated_page(1)
-        assert not _covered(app)
+        assert _covered(app)
+
+    async def test_the_browser_starting_a_navigation_is_confirmed(self, app):
+        progress = app._navigation_progress
+        progress.requests = 1
+        assert progress.acknowledged == 1
+        assert not progress.page_loading
+
+    async def test_the_unsaved_changes_question_ends_a_navigation_the_browser_started(
+        self, app, monkeypatch
+    ):
+        monkeypatch.setattr(app, "_has_unsaved_changes", lambda: True)
+        monkeypatch.setattr(app._unsaved_view, "show", lambda changes: None)
+        progress = app._navigation_progress
+        app._request_navigation(LAUNCHER_ROUTE)
+        progress.requests = 1
+        assert app._pending_navigation == (LAUNCHER_ROUTE, "")
+        assert progress.acknowledged == 1
+        assert not progress.page_loading
+
+    async def test_retry_loads_the_page_navigated_to_again(self, app):
+        slow = _dashboard(app, "Slow", "Analytics/selector")
+        gate = _GatedLoads(app, "Analytics/selector")
+        app._navigate_to(f"{ASSET_ROUTE_PREFIX}{slow.asset_id}")
+        await gate.started.wait()
+        gate.started.clear()
+        progress = app._navigation_progress
+        progress.param.update(requests=3, acknowledged=2)
+
+        progress._handle_msg({"type": "retry"})
+        assert progress.acknowledged == 3
+        await gate.started.wait()
+        assert _covered(app)
+        gate.release.set()
+        await _until_uncovered(app)
+        assert app._current_dashboard.asset_id == slow.asset_id
 
 
 @pytest.fixture(params=["rail", "left", "right"])
