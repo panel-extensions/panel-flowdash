@@ -4748,7 +4748,7 @@ class TestComponentExtensionDeduplication:
 
         editors = []
         docs: list[Document] = []
-        expected_exts = ["codeeditor", "tabulator"]
+        expected_exts = ["codeeditor", "tabulator", "vega"]
         expected_doc_exts = [*expected_exts, "notifications"]
         try:
             doc1 = Document()
@@ -4801,7 +4801,7 @@ class TestComponentExtensionDeduplication:
 
         editor = FlowDash({}, notifications=False)
         try:
-            assert calls == [("codeeditor", "tabulator")]
+            assert calls == [("codeeditor", "tabulator", "vega")]
         finally:
             editor.dispose()
 
@@ -4816,6 +4816,6 @@ class TestComponentExtensionDeduplication:
         try:
             with set_curdoc(doc):
                 editor._load_component_extensions()
-            assert calls == [("codeeditor", "tabulator")]
+            assert calls == [("codeeditor", "tabulator", "vega")]
         finally:
             editor.dispose()

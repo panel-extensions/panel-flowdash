@@ -302,7 +302,7 @@ def _signature(component: dict[str, t.Any]) -> str:
 
 
 # Characters of instructions the catalogue may take; past it only ids and titles are listed.
-CATALOGUE_LIMIT = 12_000
+CATALOGUE_LIMIT = 13_500
 
 
 def catalogue(ops: DashboardOps, compact: bool = False, lookup: bool = True) -> str:
