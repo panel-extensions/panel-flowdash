@@ -77,6 +77,11 @@ dependencies = [
     # Page.title/favicon/apple_touch_icon/leave_confirmation/breakpoint, Reveal settled
     # scrolling, RadioBoxGroup variant="card", and CommandPalette.
     "panel-material-ui >=0.18.0rc7",
+    # The one text editor of comments, report text and the Markdown and Notes tiles. Its theming,
+    # compact mode, key hooks and lazy mounting are on the flowdash-ready branch
+    # (panel-extensions/panel-mde#6); pinned to it until that is released.
+    # TODO: Replace with "panel-mde >=0.1.0a4" once released.
+    "panel-mde @ git+https://github.com/panel-extensions/panel-mde.git@flowdash-ready",
     # ReactFlow.fit_view, add_nodes/add_edges, graph validation and handle `top` arrived in
     # 0.6.0b1; 0.6.0b2 shows node views that arrive after their node; 0.6.0b6 reports a
     # connection dropped onto a handle that refuses it; 0.6.0b9 keeps the selection when the
@@ -234,6 +239,10 @@ artifacts = ["src/panel_flowdash/dist/**"]
 
 [tool.hatch.build.targets.sdist]
 artifacts = ["src/panel_flowdash/dist/**"]
+
+# panel-mde is pinned to a git branch until it is released.
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.version]
 source = "vcs"

@@ -529,7 +529,7 @@ def test_insert_each_kind_of_block(page):
     bar.get_by_role("button", name="Text").click()
     wait_until(lambda: _kinds(editor) == [*start, "text"], page)
     # The new text block opens for writing.
-    expect(report.locator(".fd-md-area").last).to_be_focused()
+    expect(report.locator(".CodeMirror-focused")).to_have_count(1)
     page.keyboard.press("Escape")
     in_session(page, editor, editor.undo)
     _shown(page, 4)
@@ -689,21 +689,21 @@ def test_edit_prose_and_insert_a_value(page):
     text = report.locator(".fd-report-block-text")
     expect(text.locator(".fd-report-value")).to_have_text("40")
 
-    text.locator(".fd-md-preview").click()
-    area = text.locator(".fd-md-area")
-    expect(area).to_be_focused()
-    expect(text.get_by_role("button", name="Bold")).to_be_visible()
-    area.fill("Output is ")
-    area.press("End")
+    text.locator(".fd-text-view").click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    expect(text.locator("button.bold")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("Output is ")
     _pick(page, None, "Level, selected", text.get_by_role("button", name="Insert value"))
     expected = "Output is {{ level.selected }}"
     wait_until(lambda: editor.report["blocks"][1]["text"] == expected, page)
-    expect(area).to_be_focused()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
 
-    area.press("ControlOrMeta+a")
-    text.get_by_role("button", name="Bold").click()
+    page.keyboard.press("ControlOrMeta+a")
+    text.locator("button.bold").click()
+    page.keyboard.press("ControlOrMeta+Enter")
     wait_until(lambda: editor.report["blocks"][1]["text"] == f"**{expected}**", page)
-    text.get_by_role("button", name="Done").click()
+    expect(text.locator(".CodeMirror")).to_have_count(0)
     expect(text.locator("strong .fd-report-value")).to_have_text("40")
     editor._component_instances["level"].value = 65
     expect(text.locator(".fd-report-value")).to_have_text("65")
@@ -778,4 +778,41 @@ def test_viewers_read_the_report(page):
     expect(report.locator(".fd-report-title-input")).to_be_hidden()
     expect(report.locator(".fd-report-title")).to_have_text("Plant review")
     report.locator(".fd-report-text").click()
-    expect(report.locator(".fd-md-area")).to_have_count(0)
+    expect(report.locator(".CodeMirror")).to_have_count(0)
+
+
+def test_text_is_committed_on_escape_blur_and_done(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    text = report.locator(".fd-report-block-text")
+    original = editor.report["blocks"][1]["text"]
+
+    # The keyboard reaches the rendered text and opens it with Enter.
+    text.locator(".fd-text-view").focus()
+    page.keyboard.press("Enter")
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" Escaped.")
+    page.keyboard.press("Escape")
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original + " Escaped.", page)
+    expect(text.locator(".CodeMirror")).to_have_count(0)
+    expect(text.locator(".fd-text-view")).to_contain_text("Escaped.")
+
+    # Clicking elsewhere commits while the block stays open; Done closes it.
+    text.locator(".fd-text-view").click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" Blurred.")
+    report.locator(".fd-report-heading-input input").first.click()
+    wait_until(lambda: editor.report["blocks"][1]["text"].endswith("Escaped. Blurred."), page)
+    expect(text.locator(".CodeMirror")).to_have_count(1)
+    text.get_by_role("button", name="Done").click()
+    expect(text.locator(".CodeMirror")).to_have_count(0)
+
+    # Each commit is a step of the edit history.
+    in_session(page, editor, editor.undo)
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original + " Escaped.", page)
+    in_session(page, editor, editor.undo)
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original, page)
