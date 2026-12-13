@@ -347,7 +347,7 @@ def _source_rows(registry: SourceRegistry | None) -> list[dict[str, t.Any]]:
 
 def _asset_sources(model: AssetModel) -> set[str]:
     found: set[str] = set()
-    for item in model.items:
+    for item in model.nodes():
         for key in SOURCE_KEYS:
             value = item.config.get(key)
             if isinstance(value, str) and value:
@@ -686,7 +686,7 @@ def _remapped(model: AssetModel, source_map: Mapping[str, str], owner: str | Non
             model.permission = dataclasses.replace(model.permission, allow_users=frozenset(users))
         model.user_id = owner
     if source_map:
-        for item in model.items:
+        for item in model.nodes():
             for key in SOURCE_KEYS:
                 value = item.config.get(key)
                 if isinstance(value, str) and value in source_map:
@@ -1297,11 +1297,10 @@ def apply_import(
 
                     copied = copy_nodes(
                         incoming,
-                        [item.instance_id for item in incoming.items],
+                        [item.instance_id for item in incoming.nodes()],
                         source_asset_id=model.asset_id,
                     )
-                    incoming.items = copied.items
-                    incoming.edges = copied.edges
+                    incoming.replace_nodes(copied.items, copied.edges)
                     incoming.asset_id = uuid.uuid4().hex[:12]
                     incoming.title = _unique_title(incoming.title, titles)
                     incoming.revision = None

@@ -186,7 +186,7 @@ class Exploration:
             else:
                 model = source.to_model()
                 model.turns = []
-                for item in model.items:
+                for item in model.nodes():
                     item.origin = None
                     self.mirrors[item.instance_id] = Mirror(
                         item.instance_id,
@@ -665,7 +665,7 @@ class ExplorationOps(DashboardOps):
             answers = exploration.editor.to_model()
             _merge_chat_graph(answers, stored, exploration.known_runs())
             revision = stored.revision
-            stored.items, stored.edges = answers.items, answers.edges
+            stored.replace_nodes(answers.nodes(), answers.all_edges())
             stored.turns, stored.groups = answers.turns, answers.groups
             stored.tile_layout, stored.responsive_layouts = [], {}
             store.save_asset(stored)
@@ -774,7 +774,7 @@ class ExplorationOps(DashboardOps):
         names = node_names(editor._tile_items)
         taken = set(items) | set(exploration.mirrors)
         source_model = editor.to_model()
-        for item in source_model.items:
+        for item in source_model.nodes():
             item.inputs = copy.deepcopy(editor.graph.literals(item.instance_id))
         reuse = {
             **copies,
@@ -1156,11 +1156,11 @@ class ExplorationOps(DashboardOps):
             else {}
         )
         source_model = source.to_model()
-        for item in source_model.items:
+        for item in source_model.nodes():
             item.inputs = copy.deepcopy(source._dataflow_graph.literals(item.instance_id))
         target_model = target.editor.to_model()
         placeholders = {i["instance_id"] for i in target.editor._tile_items if "placeholder" in i}
-        for item in target_model.items:
+        for item in target_model.nodes():
             if item.instance_id not in placeholders:
                 item.inputs = copy.deepcopy(
                     target.editor._dataflow_graph.literals(item.instance_id)
@@ -1184,7 +1184,7 @@ class ExplorationOps(DashboardOps):
         created_ids = {item.instance_id for item in copied.items}
         dst_to_src = {dst: src for src, dst in copied.id_map.items() if dst in created_ids}
         if not exploration.chat and exploration.asset_id:
-            source_uids = {item.instance_id: item.uid for item in source_model.items}
+            source_uids = {item.instance_id: item.uid for item in source_model.nodes()}
             for item in copied.items:
                 src_iid = dst_to_src[item.instance_id]
                 if (
@@ -1770,16 +1770,16 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     if not foreign:
         return
     origins = {turn.id for turn in foreign}
-    stored_items = {item.instance_id: item for item in stored.items}
-    mine = {item.instance_id for item in answers.items}
+    stored_items = {item.instance_id: item for item in stored.nodes()}
+    mine = {item.instance_id for item in answers.nodes()}
     taken = set(mine)
     kept = [iid for iid, item in stored_items.items() if item.origin in origins]
     queue = list(kept)
     while queue:
         node = queue.pop()
-        for edge in stored.edges:
+        for edge in stored.edges_into(node):
             source = edge.source
-            if edge.target == node and source not in kept and source in stored_items:
+            if source not in kept and source in stored_items:
                 if source not in mine:
                     kept.append(source)
                     queue.append(source)
@@ -1791,13 +1791,13 @@ def _merge_chat_graph(answers: AssetModel, stored: AssetModel, known: set[str]):
     for iid in kept:
         item = copy.deepcopy(stored_items[iid])
         item.instance_id = renamed.get(iid, iid)
-        answers.items.append(item)
-    for edge in stored.edges:
+        answers.add_node(item)
+    for edge in stored.all_edges():
         if edge.target in kept and (edge.source in kept or edge.source in mine):
             edge = copy.deepcopy(edge)
             edge.source = renamed.get(edge.source, edge.source)
             edge.target = renamed.get(edge.target, edge.target)
-            answers.edges.append(edge)
+            answers.add_edge(edge)
     group_ids = {group.id for group in answers.groups}
     for group in stored.groups:
         if group.id not in group_ids and group.nodes and set(group.nodes) <= set(kept):

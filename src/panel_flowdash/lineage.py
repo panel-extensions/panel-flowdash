@@ -89,7 +89,7 @@ ReadsHook = Callable[[AssetModel], Iterable[t.Any]]
 def config_reads(model: AssetModel) -> list[DataRead]:
     """Return what the nodes of *model* read by the ``source`` and ``table`` strings of their config."""
     reads = []
-    for item in model.items:
+    for item in model.nodes():
         source = item.config.get("source")
         if isinstance(source, str) and source:
             table = item.config.get("table")
@@ -212,18 +212,8 @@ class Dependents:
 
 def _downstream(model: AssetModel, start: Iterable[str]) -> list[str]:
     """Return the instance ids of *start* and every node fed by them along the edges, in item order."""
-    targets: dict[str, list[str]] = {}
-    for edge in model.edges:
-        targets.setdefault(edge.source, []).append(edge.target)
-    seen = set()
-    stack = list(start)
-    while stack:
-        node = stack.pop()
-        if node in seen:
-            continue
-        seen.add(node)
-        stack.extend(targets.get(node, ()))
-    return [item.instance_id for item in model.items if item.instance_id in seen]
+    seen = model.downstream(start)
+    return [item.instance_id for item in model.nodes() if item.instance_id in seen]
 
 
 def asset_reads(
@@ -234,7 +224,7 @@ def asset_reads(
     """Work out what *model* reads; see the module docstring."""
     from panel_flowdash.agent.yaml_format import node_names
 
-    names = node_names({"instance_id": item.instance_id} for item in model.items)
+    names = node_names({"instance_id": item.instance_id} for item in model.nodes())
     aliases = aliases or {}
     try:
         found = [r for r in map(_as_read, (reads or config_reads)(model)) if r is not None]
@@ -258,7 +248,7 @@ def asset_reads(
         affected = [] if key in whole and not start else _downstream(model, start)
         nodes[key] = tuple(names.get(iid, iid) for iid in affected)
     components: dict[str, list[str]] = {}
-    for item in model.items:
+    for item in model.nodes():
         cid = aliases.get(item.component_id, item.component_id)
         components.setdefault(cid, []).append(names.get(item.instance_id, item.instance_id))
     for cid, ids in components.items():
@@ -372,7 +362,13 @@ class LineageIndex:
         memo: dict[str, tuple[t.Any, AssetReads]] = {}
         for model in models:
             # Renaming and re-owning keep the revision, so the title and owner are in the key too.
-            key = (model.revision, model.updated_at, model.title, model.user_id, len(model.items))
+            key = (
+                model.revision,
+                model.updated_at,
+                model.title,
+                model.user_id,
+                len(model.nodes()),
+            )
             cached = self._memo.get(model.asset_id)
             reads = (
                 cached[1]

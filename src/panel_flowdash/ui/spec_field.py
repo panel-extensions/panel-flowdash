@@ -76,7 +76,14 @@ NOT_SET = "Not set"
 SET_IN_SPEC = "Set in the spec"
 
 # Hides a control's own label from sight but not from assistive technology.
+# MUI offsets NotchedOutline to top: -5px expecting an 11px <legend> to push
+# the painted border back down, and panel-material-ui reserves 9px of top
+# margin for floating outlined labels; reset both so the outline stays flush
+# with the input and centred beside the row label.
 _HIDDEN_LABEL_CSS = """
+.MuiFormControl-root {
+  margin-top: 0 !important;
+}
 .MuiInputLabel-root, .MuiFormLabel-root {
   position: absolute !important;
   width: 1px;
@@ -84,6 +91,9 @@ _HIDDEN_LABEL_CSS = """
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+.MuiOutlinedInput-notchedOutline {
+  top: 0 !important;
 }
 fieldset > legend { display: none !important; }
 """
@@ -366,6 +376,7 @@ class SpecEditor(CompositeWidget):
         # its own, hidden, so it is named for assistive technology.
         common: dict[str, t.Any] = {
             "margin": 0,
+            "align": "center",
             "label": setting.title,
             "css_classes": ["fd-spec-setting", f"fd-spec-{_css_name(setting.key)}"],
         }
