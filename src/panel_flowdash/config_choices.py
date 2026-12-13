@@ -111,9 +111,14 @@ def as_choices(value: t.Any) -> Choices | None:
 
 
 def _dtype_name(dtype: t.Any) -> str:
-    kind = getattr(dtype, "kind", None)
+    # pandas extension dtypes (geometry, period, PyArrow lists and structs) all
+    # have kind "O", and PyArrow dates kind "M": their names say more.
+    name = str(dtype)
     if type(dtype).__name__ == "CategoricalDtype":
         return "categorical"
+    if name.startswith(("date32", "date64")):
+        return "date"
+    kind = getattr(dtype, "kind", None)
     if kind == "b":
         return "boolean"
     if kind in ("i", "u"):
@@ -124,7 +129,9 @@ def _dtype_name(dtype: t.Any) -> str:
         return "datetime"
     if kind == "m":
         return "duration"
-    return "string" if kind in ("O", "U", "S") or str(dtype) == "string" else str(dtype)
+    if kind in ("U", "S") or name == "object" or type(dtype).__name__ == "StringDtype":
+        return "string"
+    return name
 
 
 def columns_of(value: t.Any, port_type: str | None = None) -> list[tuple[str, str | None]] | None:

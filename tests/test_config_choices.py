@@ -1,6 +1,7 @@
 """Tests for the choices config fields offer, from declared columns and the config_choices hook."""
 
 import asyncio
+import datetime as dt
 import enum
 import json
 import time
@@ -28,7 +29,7 @@ from panel_flowdash.ui.choice_widgets import (
     choice_widget,
     plain_widget,
 )
-from panel_flowdash.ui.column_types import icon_token
+from panel_flowdash.ui.column_types import column_type, icon_token
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 NUMBER = icon_token("number")
@@ -218,6 +219,26 @@ class TestColumns:
             ("b", "boolean"),
             ("t", "datetime"),
         ]
+
+    def test_columns_of_extension_dtypes_keep_their_names(self):
+        pa = pytest.importorskip("pyarrow")
+        frame = pd.DataFrame(
+            {
+                "p": pd.Series([pd.Period("2020-01", "M")]),
+                "l": pd.Series([[1]], dtype=pd.ArrowDtype(pa.list_(pa.int64()))),
+                "r": pd.Series([{"a": 1}], dtype=pd.ArrowDtype(pa.struct([("a", pa.int64())]))),
+                "d": pd.Series([dt.date(2020, 1, 1)], dtype=pd.ArrowDtype(pa.date32())),
+                "o": pd.Series([{"a": 1}], dtype=object),
+            }
+        )
+        types = dict(columns_of(frame))
+        assert {name: column_type(kind) for name, kind in types.items()} == {
+            "p": "date",
+            "l": "list",
+            "r": "struct",
+            "d": "date",
+            "o": "text",
+        }
 
     def test_columns_of_a_value_that_is_not_tabular(self):
         assert columns_of(None) is None

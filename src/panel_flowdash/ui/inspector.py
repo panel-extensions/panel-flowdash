@@ -728,7 +728,9 @@ def summarize_input_html(value: t.Any, port_type: str | None = None) -> str:
         )
     if _is_table(value):
         cols = [safe_str(c) for c in value.columns]
-        return _table_summary_html(int(value.shape[0]), cols, list(value.dtypes))
+        dtypes = getattr(value, "dtypes", None)
+        types = list(dtypes) if dtypes is not None else None
+        return _table_summary_html(int(value.shape[0]), cols, types)
 
     try:
         cols_info = columns_of(value, port_type)

@@ -8,11 +8,12 @@ of a few column types, each with a Material icon and a name for its tooltip.
 
 Selects and menus show the icon through panel-material-ui's
 ``:material/<icon>:`` tokens in an option's label (:func:`column_label`);
-elsewhere :func:`column_icon` renders it as HTML with a tooltip.
+elsewhere :func:`column_icon_html` renders it as HTML with a tooltip.
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import html
 import re
 import typing as t
@@ -80,7 +81,7 @@ _NAMES: dict[str, ColumnType] = {}
 for _type, _names in {
     "number": (
         "floating mixed-integer-float integer-na decimal128 decimal256 "
-        "integer int int8 int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 "
+        "integer int int16 int32 int64 int128 uint8 uint16 uint32 uint64 uint128 "
         "tinyint smallint mediumint bigint hugeint utinyint usmallint uinteger ubigint "
         "uhugeint varint long short byte float float16 float32 float64 double real "
         "decimal numeric number complex complex64 complex128 money serial bigserial "
@@ -101,8 +102,8 @@ for _type, _names in {
     "duration": "duration timedelta timedelta64 interval",
     "geometry": "geometry geography geo point linestring polygon multipolygon wkb",
     "list": "list array large_list fixed_size_list tuple set",
-    "struct": "struct object map json jsonb dict record row variant mapping",
-    "unknown": "other unknown null void none mixed empty binary blob bytea bytes",
+    "struct": "struct map json jsonb dict record row variant mapping",
+    "unknown": "object other unknown null void none mixed empty binary blob bytea bytes",
 }.items():
     for _name in _names.split():
         _NAMES[_name] = t.cast(ColumnType, _type)
@@ -124,6 +125,17 @@ _KINDS: dict[str, ColumnType] = {
 # ``DECIMAL(18,3)``, ``datetime64[ns, UTC]`` or ``TIMESTAMP WITH TIME ZONE``.
 _HEAD = re.compile(r"^[a-z_][a-z0-9_]*")
 
+# Sized or prefixed spellings not listed in _NAMES, e.g. ``uint256``, ``float128``,
+# ``varchar2``, ``longtext`` or ``timestamp_tz``.
+_SHAPES: tuple[tuple[re.Pattern[str], ColumnType], ...] = (
+    (re.compile(r"^u?(?:tiny|small|medium|big|huge)?int\d*$"), "number"),
+    (re.compile(r"^(?:float|decimal|numeric)\d*$"), "number"),
+    (re.compile(r"^(?:datetime|timestamp)(?:\d+|_[a-z]+)?$"), "datetime"),
+    (re.compile(r"^(?:n?var|bp|n)?char\d*$"), "text"),
+    (re.compile(r"^(?:tiny|medium|long)?text$"), "text"),
+    (re.compile(r"^(?:large_)?string(?:_view)?$"), "text"),
+)
+
 
 def _from_name(name: str) -> ColumnType | None:
     text = name.strip().lower()
@@ -137,22 +149,10 @@ def _from_name(name: str) -> ColumnType | None:
     if head is None:
         return None
     word = head.group(0)
-    if word in ("timestamp", "datetime") or text.startswith("timestamp "):
-        return "datetime"
-    if word == "time" and "zone" in text:
-        return "time"
     found = _NAMES.get(word)
     if found is not None:
         return found
-    if word.startswith(("int", "uint")) or word.endswith("int"):
-        return "number"
-    if word.startswith(("float", "decimal")):
-        return "number"
-    if word.startswith(("datetime", "timestamp")):
-        return "datetime"
-    if word.endswith(("char", "text")) or word.startswith("string"):
-        return "text"
-    return None
+    return next((kind for shape, kind in _SHAPES if shape.match(word)), None)
 
 
 def _from_schema(schema: Mapping[str, t.Any]) -> ColumnType | None:
@@ -167,6 +167,8 @@ def _from_schema(schema: Mapping[str, t.Any]) -> ColumnType | None:
         return t.cast(ColumnType, fmt)
     if kind == "string" and schema.get("enum"):
         return "categorical"
+    if kind == "object":
+        return "struct"
     if isinstance(kind, str):
         return _from_name(kind)
     return None
@@ -186,10 +188,7 @@ def column_type(value: t.Any) -> ColumnType:
 
 def known_type(value: t.Any) -> ColumnType | None:
     """Return the column type *value* names, None when it names none, e.g. ``"table"``."""
-    found = _column_type(value)
-    if found is None and isinstance(value, str) and value.strip().lower() in _NAMES:
-        return "unknown"
-    return found
+    return _column_type(value)
 
 
 def _column_type(value: t.Any) -> ColumnType | None:
@@ -232,15 +231,14 @@ def _sampled(series: t.Any) -> ColumnType:
     try:
         import pandas as pd
 
-        inferred = pd.api.types.infer_dtype(series.head(50), skipna=True)
-    except Exception:
+        sample = series.iloc[:50] if hasattr(series, "iloc") else series[:50]
+        inferred = pd.api.types.infer_dtype(sample, skipna=True)
+    except (TypeError, ValueError, AttributeError):
         return "text"
     return _from_name(inferred) or "unknown"
 
 
 def _from_python_type(cls: type) -> ColumnType | None:
-    import datetime as dt
-
     if issubclass(cls, bool):
         return "boolean"
     if issubclass(cls, (int, float, complex)):

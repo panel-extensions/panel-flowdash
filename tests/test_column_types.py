@@ -189,6 +189,37 @@ def test_queryable_column_kinds(kind, expected):
     assert column_type(ColumnMeta(name="c", dtype="?", kind=kind)) == expected
 
 
+def test_an_object_column_without_values_is_unknown():
+    nw = pytest.importorskip("narwhals")
+    assert column_type("Object") == "unknown"
+    assert column_type(nw.Object()) == "unknown"
+    assert column_type(ColumnMeta(name="c", dtype="Object", kind="other")) == "unknown"
+
+
+def test_an_object_array_of_dates_is_read_from_its_values():
+    assert column_type(np.array([dt.date(2024, 1, 1)], dtype=object)) == "date"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        ("uint256", "number"),
+        ("float128", "number"),
+        ("varchar2", "text"),
+        ("longtext", "text"),
+        ("string_view", "text"),
+        ("timestamp_tz", "datetime"),
+    ],
+)
+def test_sized_spellings(name, expected):
+    assert column_type(name) == expected
+
+
+@pytest.mark.parametrize("word", ["internal", "endpoint", "hint", "context", "stringify"])
+def test_words_that_only_look_like_types_are_not_types(word):
+    assert known_type(word) is None
+
+
 def test_a_column_meta_of_kind_other_is_read_from_its_dtype():
     assert column_type(ColumnMeta(name="c", dtype="Duration(time_unit='us')", kind="other")) == (
         "duration"

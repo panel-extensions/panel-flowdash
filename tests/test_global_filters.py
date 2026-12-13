@@ -789,6 +789,26 @@ class TestSharedChips:
         assert [iid for iid, _ in notes(ops, "a")[0]] == [ops._instance("recent")]
         editor.dispose()
 
+    def test_the_bar_reads_the_column_schemas_once_per_sync(self, ops, monkeypatch):
+        from panel_flowdash.ui.global_filters import FilterBar
+
+        filters = ops.editor._global_filters
+        ops.editor.set_filters([{"column": "state", "value": ["TX"]}, {"column": "mw"}])
+        bar = FilterBar(filters=filters, editable=True)
+        calls = []
+        original = type(filters).column_schemas
+        monkeypatch.setattr(
+            type(filters), "column_schemas", lambda self: calls.append(1) or original(self)
+        )
+        monkeypatch.setattr(
+            type(filters), "column_meta", lambda self, column: pytest.fail("read per column")
+        )
+        bar._widgets.clear()
+        bar.sync()
+        assert calls == [1]
+        labels = {w.label for w, _ in bar._widgets.values()}
+        assert any(label.endswith(" mw") and "numbers" in label for label in labels)
+
     def test_notes_reuse_one_pass_over_the_views(self, ops, monkeypatch):
         filters = ops.editor._global_filters
         calls = []

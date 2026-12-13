@@ -667,7 +667,7 @@ class TransformEditor(Viewer):
             "sizing_mode": "stretch_width",
             "margin": (4, 0),
         }
-        if name == "column":
+        if name in ("column", "by"):
             if not isinstance(value, pd.DataFrame):
                 return None
             dtypes = {str(column): dtype for column, dtype in value.dtypes.items()}

@@ -188,7 +188,8 @@ def test_the_add_filter_menu_shows_the_type_of_each_column(page):
     editor = _editor(editable=True)
     editor.set_filters([])
     serve_component(page, editor)
-    editor.mode = "dashboard"
+    page.get_by_role("button", name="Layout", exact=True).click()
+    wait_until(lambda: editor.mode == "dashboard", page)
     add = page.locator(".fd-filter-add").get_by_role("button")
     expect(add).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
     add.click()
@@ -207,7 +208,13 @@ def test_the_add_filter_menu_shows_the_type_of_each_column(page):
     assert muted != text
     year.click()
     wait_until(lambda: [f["column"] for f in editor.filters] == ["year"], page)
-    expect(page.locator(".fd-filter-widget").locator(".MuiIcon-root")).to_have_text("numbers")
+    widgets = page.locator(".fd-filter-widget")
+    expect(widgets.locator(".MuiIcon-root")).to_have_text("numbers")
+    add.click()
+    page.get_by_role("menuitem", name="state", exact=True).click()
+    wait_until(lambda: [f["column"] for f in editor.filters] == ["year", "state"], page)
+    expect(widgets).to_have_count(2)
+    expect(widgets.nth(1).locator(".MuiIcon-root")).to_have_text("text_fields")
 
 
 def test_the_assistant_adds_a_global_filter_that_filters_the_tiles(page):

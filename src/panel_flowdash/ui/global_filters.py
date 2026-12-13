@@ -199,11 +199,16 @@ class GlobalFilters(param.Parameterized):
     def entry(self, column: str) -> dict | None:
         return next((f for f in self.filters if f["column"] == column), None)
 
-    def widget(self, entry: dict) -> str:
-        """Return the widget of *entry*: its own, or the one the type of its column gives."""
+    def widget(self, entry: dict, schemas: dict[str, ColumnMeta] | None = None) -> str:
+        """Return the widget of *entry*: its own, or the one the type of its column gives.
+
+        *schemas*, from :meth:`column_schemas`, saves reading the views' schemas again.
+        """
         if entry.get("widget"):
             return entry["widget"]
-        return widget_for(entry, self.column_meta(entry["column"]))
+        column = entry["column"]
+        meta = schemas.get(column) if schemas is not None else self.column_meta(column)
+        return widget_for(entry, meta)
 
     def column_meta(self, column: str) -> ColumnMeta | None:
         """Return what the first view's data holding *column* says of it, None if none does."""
@@ -212,6 +217,14 @@ class GlobalFilters(param.Parameterized):
             if column in schema:
                 return schema[column]
         return None
+
+    def column_schemas(self) -> dict[str, ColumnMeta]:
+        """Return what the first view's data holding each column says of it, by column."""
+        schemas: dict[str, ColumnMeta] = {}
+        for q in self.queryables():
+            for column, meta in q.schema().items():
+                schemas.setdefault(column, meta)
+        return schemas
 
     def active(self) -> dict[str, Predicate]:
         """Return the predicates of the filters with a value, by column."""
@@ -768,14 +781,16 @@ class FilterBar(Viewer):
         state = self.filters
         objects = []
         live = set()
+        schemas = state.column_schemas()
         for entry in state.filters:
             column = entry["column"]
             live.add(column)
-            kind = state.widget(entry)
-            key = (kind, filter_label(entry), column_type(state.column_meta(column)))
+            kind = state.widget(entry, schemas)
+            meta = schemas.get(column)
+            key = (kind, filter_label(entry), column_type(meta))
             cached = self._widgets.get(column)
             if cached is None or getattr(cached[0], "_fd_key", None) != key:
-                widget = self._make_widget(entry, kind)
+                widget = self._make_widget(entry, kind, meta)
                 widget._fd_key = key
                 remove = pmui.IconButton(
                     icon="close",
@@ -812,7 +827,7 @@ class FilterBar(Viewer):
         for column in [c for c in self._widgets if c not in live]:
             del self._widgets[column]
         available = state.available_columns() if self.editable else []
-        self._add.items = [self._add_item(column) for column in available]
+        self._add.items = [self._add_item(column, schemas.get(column)) for column in available]
         self._add.visible = bool(available)
         if self._add.visible:
             objects.append(self._add)
@@ -821,11 +836,11 @@ class FilterBar(Viewer):
             self._row[:] = objects
         self.has_content = bool(objects)
 
-    def _add_item(self, column: str) -> dict:
+    def _add_item(self, column: str, meta: ColumnMeta | None) -> dict:
         """Return the Add filter menu's item for *column*, its type's icon before it."""
         # No tooltip: MUI names a menu item by its tooltip while it shows, so
         # moving through the menu would read out types instead of columns.
-        return {"label": column_label(column, self.filters.column_meta(column)), "column": column}
+        return {"label": column_label(column, meta), "column": column}
 
     def _shared_chips(self, shared: list) -> list:
         """Return a chip for each Filter node feeding every view, reusing those already made."""
@@ -846,9 +861,9 @@ class FilterBar(Viewer):
         self._chips = {key: c for key, c in self._chips.items() if key in set(map(tuple, shared))}
         return chips
 
-    def _make_widget(self, entry: dict, kind: str):
+    def _make_widget(self, entry: dict, kind: str, meta: ColumnMeta | None):
         column = entry["column"]
-        label = column_label(filter_label(entry), self.filters.column_meta(column))
+        label = column_label(filter_label(entry), meta)
         if kind == "range":
             span = self.filters.span(column)
             dates = span is not None and isinstance(span[0], (dt.date, pd.Timestamp))
