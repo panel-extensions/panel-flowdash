@@ -98,6 +98,8 @@ python-duckdb = "*"
 # Gridded Queryable adapter tests (xarray stays optional at runtime).
 xarray = "*"
 dask-core = "*"
+# GeoDataFrame input to the DeckGL view.
+geopandas = "*"
 
 [feature.test.pypi-dependencies]
 pytest-asyncio = ">=0.23"

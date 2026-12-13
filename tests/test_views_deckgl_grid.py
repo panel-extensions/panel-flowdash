@@ -155,7 +155,7 @@ class TestDeckGLView:
         spy = SpyQueryable(nw.from_native(pdf))
         view = DeckGL(data=spy, spec=spec, row_limit=2)
         assert ("select", ("lon", "lat", "capacity")) in spy.log
-        assert ("to_frame", 2) in spy.log
+        assert ("to_frame", 3) in spy.log
         assert len(view._pane.object["layers"][0]["data"]) == 2
 
     def test_deckgl_geojson_layer_without_geometry_errors_cleanly(self):
@@ -169,6 +169,59 @@ class TestDeckGLView:
         }
         view = DeckGL(data=_geo_points_df(), spec=spec)
         assert "needs geometry" in view._error
+
+    def test_deckgl_summary_and_warning_when_rows_exceed_row_limit(self):
+        spec = {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}
+        pdf = pd.concat([_geo_points_df()] * 3, ignore_index=True)
+        view = DeckGL(data=pdf, spec=spec, row_limit=5)
+        assert len(view._pane.object["layers"][0]["data"]) == 5
+        assert view.truncation_note is not None
+        assert (
+            view.__flowdash_preview__()
+            == "Scatterplot map of lon and lat, first 5 rows (more not shown)"
+        )
+        view.row_limit = 12
+        assert view.truncation_note is None
+        assert "more not shown" not in view.__flowdash_preview__()
+
+    def test_deckgl_explicit_basemap_is_kept_and_unset_follows_theme(self):
+        spec = {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}
+        explicit = DeckGL(data=_geo_points_df(), spec={**spec, "mapStyle": BASEMAPS["light"]})
+        explicit._follow_theme(True)
+        assert explicit._pane.object["mapStyle"] == BASEMAPS["light"]
+        auto = DeckGL(data=_geo_points_df(), spec=spec)
+        auto._follow_theme(True)
+        assert auto._pane.object["mapStyle"] == BASEMAPS["dark"]
+
+    def test_geojson_tooltip_reads_properties(self):
+        layer = {"@@type": "GeoJsonLayer", "getFillColor": "@@=properties.capacity"}
+        cols = ["name", "capacity"]
+        spec = {"layers": [layer], "tooltip": {"text": "{properties.name}"}}
+        assert check_deckgl(spec, cols)
+        assert deckgl_fields(spec) == {"name", "capacity"}
+        with pytest.raises(ValueError, match=r"\{properties\.name\}"):
+            check_deckgl({"layers": [layer], "tooltip": {"text": "{name}"}}, cols)
+        with pytest.raises(ValueError, match="does not have"):
+            check_deckgl({"layers": [layer], "tooltip": {"text": "{properties.nope}"}}, cols)
+        scatter = {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}
+        assert check_deckgl({**scatter, "tooltip": {"text": "{state}"}}, ["state", "lon", "lat"])
+
+    def test_deckgl_geodataframe_draws_geojson(self):
+        gpd = pytest.importorskip("geopandas")
+        shapely = pytest.importorskip("shapely")
+        gdf = gpd.GeoDataFrame(
+            {"name": ["a", "b"], "frame": [1, 2], "unused": [0, 0]},
+            geometry=[shapely.Point(0, 0).buffer(1), shapely.Point(5, 5).buffer(1)],
+        )
+        spec = {
+            "layers": [{"@@type": "GeoJsonLayer", "getFillColor": "@@=properties.frame"}],
+            "tooltip": {"text": "{properties.name}"},
+        }
+        view = DeckGL(data=gdf, spec=spec)
+        assert view._error == ""
+        data = view._pane.object["layers"][0]["data"]
+        assert data["type"] == "FeatureCollection" and len(data["features"]) == 2
+        assert "unused" not in data["features"][0]["properties"]
 
     def test_deckgl_global_filters_and_selection(self):
         spy = SpyQueryable(nw.from_native(_geo_points_df()))
@@ -254,6 +307,50 @@ class TestGridView:
         ds_1d = ds.isel(time=0, y=0)
         view_1d = Grid(data=ds_1d, spec={"variable": "temp", "x": "x", "kind": "line"})
         assert isinstance(view_1d._hv_obj, hv.Curve)
+
+    def test_grid_contourf_draws_filled_contours(self):
+        hv = pytest.importorskip("holoviews")
+        spec = {"variable": "temp", "x": "x", "y": "y", "kind": "contourf"}
+        view = Grid(data=_sample_dataset(), spec=spec)
+        assert view._error == ""
+        assert isinstance(view._hv_obj, hv.Polygons)
+
+    def test_grid_line_slices_the_other_dimensions(self):
+        hv = pytest.importorskip("holoviews")
+        ds = _sample_dataset()
+        for spec in (
+            {"variable": "temp", "x": "x", "y": "y", "kind": "line"},
+            {"variable": "temp", "x": "x", "kind": "line", "slices": {"time": 1, "y": 10.0}},
+        ):
+            view = Grid(data=ds, spec=spec)
+            assert view._error == ""
+            assert isinstance(view._hv_obj, hv.Curve)
+
+    def test_grid_export_follows_what_the_view_shows(self):
+        ctx = ExportContext(format="html", node="grid")
+        view = Grid(data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"})
+        assert view.__export__(ctx) is not None
+        view.spec = {"variable": "nope"}
+        assert view._error
+        assert view.__export__(ctx) is None
+        view.spec = {"variable": "temp", "x": "x", "y": "y"}
+        assert view.__export__(ctx) is not None
+        view.data = _sample_dataset().isel(x=slice(0, 0))
+        assert view.__export__(ctx) is None
+
+    def test_check_grid_rejects_bad_slice_values(self):
+        with pytest.raises(ValueError, match="slices"):
+            check_grid({"slices": {"time": [1, 2]}}, [])
+
+    def test_grid_box_selection_emits_selection(self):
+        hv = pytest.importorskip("holoviews")
+        view = Grid(
+            data=_sample_dataset(), spec={"variable": "temp", "x": "x", "y": "y"}, debounce=0
+        )
+        stream = next(s for s in view._hv_obj._streams if isinstance(s, hv.streams.BoundsXY))
+        stream.event(bounds=(1.0, 2.0, 5.0, 12.0))
+        fields = {p.field for p in view.selection.predicates}
+        assert fields == {"x", "y"}
 
     def test_grid_pushes_coordinate_filters_through_xarray_queryable_with_opt_out(self):
         pytest.importorskip("holoviews")

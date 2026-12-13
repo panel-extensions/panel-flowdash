@@ -108,6 +108,9 @@ def check_grid(spec: dict[str, t.Any] | None, columns: list[str]) -> dict[str, t
             raise ValueError("clim must be a [low, high] pair of finite numbers with low < high.")
     if "slices" in spec and spec["slices"] is not None and not isinstance(spec["slices"], dict):
         raise ValueError("slices must map dimension names to coordinate values.")
+    for dim, value in (spec.get("slices") or {}).items():
+        if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+            raise ValueError(f"slices[{dim!r}] must be a number or string, got {value!r}.")
     if "max_cells" in spec and spec["max_cells"] is not None:
         mc = spec["max_cells"]
         if not isinstance(mc, int) or isinstance(mc, bool) or mc < 1:
@@ -249,7 +252,9 @@ def _select_slice(
     y = spec.get("y")
     if not x and dims:
         x = dims[-1]
-    if not y and len(dims) >= 2:
+    if spec.get("kind") == "line":
+        y = None
+    elif not y and len(dims) >= 2:
         y = next((d for d in reversed(dims) if d != x), None)
     plotted = {d for d in (x, y) if d}
     slices = spec.get("slices") or {}
@@ -341,7 +346,10 @@ class Grid(SpecView):
         except ImportError as exc:
             raise ImportError("Views/Grid requires holoviews (`pip install holoviews`).") from exc
 
-        hv.extension("bokeh", logo=False)
+        self._hv_obj = None
+        if "bokeh" not in hv.Store.renderers:
+            hv.extension("bokeh", logo=False)
+        hv.Store.set_current_backend("bokeh")
         da, var, x, y = _select_slice(ds, spec)
         if any(da.sizes[d] == 0 for d in da.dims):
             from panel_flowdash.ui.text import markdown_pane
@@ -370,12 +378,9 @@ class Grid(SpecView):
                 element: t.Any = hv.Image((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
             elif resolved_kind == "contourf":
                 element = hv.QuadMesh((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
-                try:
-                    from holoviews.operation.contours import contours
+                from holoviews.operation import contours
 
-                    element = contours(element, filled=True)
-                except Exception:
-                    pass
+                element = contours(element, filled=True)
             else:
                 element = hv.QuadMesh((x_vals, y_vals, z_vals), kdims=[x, y], vdims=[var])
             opts: dict[str, t.Any] = {
@@ -433,7 +438,7 @@ class Grid(SpecView):
 
     def __export__(self, ctx: t.Any) -> t.Any:
         """Export the gridded HoloViews plot as a static image via matplotlib."""
-        if self._hv_obj is None:
+        if self._error or self._hv_obj is None:
             return None
         from panel_flowdash.export.build import _ViewReader
 

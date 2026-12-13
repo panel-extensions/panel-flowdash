@@ -269,6 +269,10 @@ def expression_names(expression: str, feature: bool = False) -> tuple[set[str], 
 
 def tooltip_fields(tooltip: t.Any) -> set[str]:
     """Return the column names interpolated in a ``{"text": "{col}"}`` tooltip."""
+    return {name.removeprefix("properties.") for name in _tooltip_names(tooltip)}
+
+
+def _tooltip_names(tooltip: t.Any) -> set[str]:
     text = tooltip.get("text") if isinstance(tooltip, dict) else None
     return {name.strip() for name in _TEMPLATE.findall(text)} if isinstance(text, str) else set()
 
@@ -370,7 +374,7 @@ def _check_expression(name: str, expression: str, feature: bool, columns: list[s
     _check_columns(name, fields, columns)
 
 
-def _check_tooltip(tooltip: t.Any, columns: list[str]) -> None:
+def _check_tooltip(tooltip: t.Any, columns: list[str], feature: bool = False) -> None:
     if isinstance(tooltip, bool):
         return
     if (
@@ -381,6 +385,13 @@ def _check_tooltip(tooltip: t.Any, columns: list[str]) -> None:
         raise ValueError(
             '`tooltip` is true, false or {"text": "..."} naming columns in braces, '
             'e.g. {"text": "{name}: {value}"}.'
+        )
+    if feature and (
+        bare := sorted(n for n in _tooltip_names(tooltip) if not n.startswith("properties."))
+    ):
+        raise ValueError(
+            "The tooltip of a GeoJsonLayer picks a GeoJSON Feature, so read columns as "
+            f"{{properties.<column>}}, e.g. {{properties.{bare[0]}}}, not {{{bare[0]}}}."
         )
     _check_columns("The tooltip", tooltip_fields(tooltip), columns)
 
@@ -426,11 +437,17 @@ def check_deckgl(spec: dict[str, t.Any], columns: list[str]) -> dict[str, t.Any]
         )
     for view in views:
         _check_value("A view", "views", view, top=True)
-    if "tooltip" in spec:
-        _check_tooltip(spec["tooltip"], columns)
     layers = spec.get("layers")
     if not isinstance(layers, list) or not layers:
         raise ValueError("The spec needs a `layers` list with at least one layer.")
+    if "tooltip" in spec:
+        _check_tooltip(
+            spec["tooltip"],
+            columns,
+            any(
+                isinstance(layer, dict) and layer_type(layer) == "GeoJsonLayer" for layer in layers
+            ),
+        )
     known = sorted(LAYER_TYPES)
     for index, layer in enumerate(layers):
         if not isinstance(layer, dict):
@@ -592,7 +609,7 @@ def fit_view_state(spec: Mapping[str, t.Any], frame: t.Any) -> dict[str, t.Any] 
     }
 
 
-def map_summary(spec: Mapping[str, t.Any], frame: t.Any) -> str:
+def map_summary(spec: Mapping[str, t.Any], frame: t.Any, truncated: bool = False) -> str:
     """Return a concise one-line summary of a deck.gl map and its row count."""
     layers = [layer for layer in spec.get("layers") or [] if isinstance(layer, dict)]
     kinds = list(
@@ -611,7 +628,10 @@ def map_summary(spec: Mapping[str, t.Any], frame: t.Any) -> str:
     if fields:
         text += f" of {' and '.join(fields)}"
     if frame is not None and hasattr(frame, "__len__"):
-        text += f", {len(frame):,} row{'' if len(frame) == 1 else 's'}"
+        if truncated:
+            text += f", first {len(frame):,} rows (more not shown)"
+        else:
+            text += f", {len(frame):,} row{'' if len(frame) == 1 else 's'}"
     return text
 
 
@@ -696,8 +716,7 @@ class DeckGL(SpecView):
         keep_set = deckgl_fields(spec)
         if not keep_set:
             return None
-        # Keep GeoDataFrame geometry column if present in schema.
-        raw = getattr(self.data, "frame", self.data)
+        raw = self.data if is_geodataframe(self.data) else getattr(self.data, "frame", self.data)
         native = getattr(raw, "to_native", lambda: raw)()
         geom = (
             getattr(getattr(native, "geometry", None), "name", None)
@@ -708,6 +727,8 @@ class DeckGL(SpecView):
         return keep or None
 
     def _style(self, dark: bool) -> dict[str, t.Any]:
+        # Panel's DeckGL only rerenders on a ``configuration`` change, so the value is
+        # toggled between two equivalent settings to apply the new basemap.
         return {
             "configuration": "{}" if dark else "",
             "stylesheets": [DARK_ATTRIBUTION] if dark else [],
@@ -731,16 +752,11 @@ class DeckGL(SpecView):
         frame: nw.DataFrame[t.Any],
         queryable: Queryable,
     ) -> t.Any:
-        if len(frame) > DECKGL_MAX_ROWS:
-            raise ValueError(
-                f"DeckGL cannot render {len(frame):,} rows; reduce the input to at most "
-                f"{DECKGL_MAX_ROWS:,} rows."
-            )
         rendered_spec = copy.deepcopy(spec)
         tooltip = rendered_spec.pop("tooltip", True)
         self._drawn_dark = None
         dark = self._dark if self._dark is not None else pn.config.theme == "dark"
-        if rendered_spec.get("mapStyle", BASEMAPS["light"]) in BASEMAPS.values():
+        if "mapStyle" not in rendered_spec:
             self._drawn_dark = dark
             rendered_spec["mapStyle"] = BASEMAPS["dark" if dark else "light"]
         if "initialViewState" not in rendered_spec:
@@ -793,7 +809,7 @@ class DeckGL(SpecView):
             pane.configuration = style["configuration"]
 
     def _summary(self, spec: dict[str, t.Any], frame: nw.DataFrame[t.Any] | None) -> str:
-        return map_summary(spec, frame)
+        return map_summary(spec, frame, truncated=bool(self._truncated))
 
 
 __all__ = [

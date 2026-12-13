@@ -12,10 +12,10 @@ from panel.viewable import Viewer
 from panel_flowdash.agent.ops import DashboardOps
 from panel_flowdash.editor import FlowDash
 from panel_flowdash.registry import register
-from panel_flowdash.views.deckgl import DECKGL_ID
+from panel_flowdash.views.deckgl import BASEMAPS, DECKGL_ID
 from panel_flowdash.views.grid import GRID_ID
 
-from .util import serve_component
+from .util import serve_component, wait_until
 
 pytest.importorskip("playwright")
 expect = pytest.importorskip("playwright.sync_api").expect
@@ -98,6 +98,12 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
         name="map",
     )
     ops.add_node(
+        DECKGL_ID,
+        {"spec": {"layers": [{"@@type": "ScatterplotLayer", "getPosition": "@@=[lon, lat]"}]}},
+        name="themed_map",
+    )
+    ops.connect("pts.data", "themed_map.data")
+    ops.add_node(
         GRID_ID,
         {"spec": {"variable": "temp", "x": "x", "y": "y", "title": "Temperature Field"}},
         name="grid_view",
@@ -111,12 +117,24 @@ def test_deckgl_and_grid_views_render_with_queryable_filters(page):
     assert grid_inst._error == "", f"grid error: {grid_inst._error}"
     page_errors: list[str] = []
     page.on("pageerror", lambda err: page_errors.append(str(err)))
+    themed_inst = editor._component_instances[ops._instance("themed_map")]
     editor.mode = "dashboard"
     serve_component(page, editor)
 
     # Grid view renders Bokeh canvas and DeckGL mounts without error alert or page errors
     expect(page.locator(".bk-Canvas").first).to_be_visible(timeout=20000)
-    assert page.locator(".flowdash-tile").count() >= 2
+    assert page.locator(".flowdash-tile").count() >= 3
+    deck_canvases = (
+        "els => els.filter(c => c.getRootNode().host?.className === "
+        "'bk-panel-models-deckgl-DeckGLPlot').length"
+    )
+    wait_until(
+        lambda: page.locator("canvas").evaluate_all(deck_canvases) >= 2, page, timeout=20000
+    )
+    assert len(map_inst._pane.object["layers"][0]["data"]) == 1
+    wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["light"], page)
+    themed_inst._rendered.dark_theme = True
+    wait_until(lambda: themed_inst._pane.object["mapStyle"] == BASEMAPS["dark"], page)
     assert page.locator(".alert-danger").count() == 0
     assert not page_errors, f"Unexpected page errors: {page_errors}"
     # Grid has no 'state' column, so GlobalFilters reports State as unapplied
