@@ -31,6 +31,7 @@ from panel_flowdash.component_library import ComponentLibraryError
 from panel_flowdash.database import DATABASE_ENV, DatabaseConfig, database_config, stores
 from panel_flowdash.project import PROJECT_FILE, ProjectError, find_project, load_project
 from panel_flowdash.registry import PackageResolutionError, build_registry
+from panel_flowdash.routing import claim_components_endpoints
 
 log = logging.getLogger(__name__)
 
@@ -577,6 +578,8 @@ class Serve(_PanelServe):
 
     def customize_server(self, server):
         server = super().customize_server(server)
+        if (tornado_app := getattr(server, "_tornado", None)) is not None:
+            claim_components_endpoints(tornado_app)
         if self._schedule_params is not None:
             FlowDashApp.start_schedules(**self._schedule_params)
         if self._admin_link_prefix is not None:

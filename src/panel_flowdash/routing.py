@@ -11,9 +11,20 @@ notebook) they fall back to the location's ``pathname``.
 
 from __future__ import annotations
 
+import re
+
 import panel as pn
 import param
 from panel.io.location import Location
+from panel.io.server import ComponentResourceHandler
+from tornado.routing import PathMatches, Rule
+
+# The component gallery's page, whose path Panel's component resources share.
+COMPONENTS_PAGE = "components"
+# A route capturing the subpath below an app, as Panel compiles ``{subpath:path}``.
+_SUBPATH_GROUP = re.compile(r"\(\?:/\(\?P<(?P<name>\w+)>\.\*\)\)\?")
+# The endpoints Bokeh serves below the page an app is loaded on.
+_PAGE_ENDPOINTS = ("ws$", "metadata$", "autoload.js$")
 
 
 class Route(param.Parameterized):
@@ -80,3 +91,40 @@ def navigate(path: str, search: str = "", replace: bool = False) -> None:
         location.navigate(path, query=(search or "").lstrip("?"), replace=replace)
     else:
         location.param.update(pathname=path, search=search or "")
+
+
+def claim_components_endpoints(tornado_app) -> None:
+    """Hand the websocket, metadata and autoload.js of the ``/components`` page to its app.
+
+    Panel serves component resources on ``/components/...`` and matches that
+    route before an app served on its subpaths, so the page at ``/components``
+    would lose its websocket, ``/components/ws``, to it. Copies of the app's
+    endpoint routes restricted to that page go first. Calling it again does
+    nothing.
+    """
+    rules = tornado_app.wildcard_router.rules
+    if getattr(tornado_app, "_flowdash_components_endpoints", False):
+        return
+    resources = next(
+        (i for i, rule in enumerate(rules) if rule.target is ComponentResourceHandler), None
+    )
+    if resources is None:
+        return
+    claimed = []
+    for rule in rules:
+        pattern = getattr(rule.matcher, "regex", None)
+        pattern = pattern.pattern if pattern is not None else ""
+        if not pattern.endswith(_PAGE_ENDPOINTS) or not _SUBPATH_GROUP.search(pattern):
+            continue
+        page = _SUBPATH_GROUP.sub(rf"/(?P<\g<name>>{COMPONENTS_PAGE})", pattern, count=1)
+        claimed.append(Rule(PathMatches(page), rule.target, rule.target_kwargs, rule.name))
+    rules[resources:resources] = claimed
+    tornado_app._flowdash_components_endpoints = True
+
+
+def claim_served_components_endpoints() -> None:
+    """Apply :func:`claim_components_endpoints` to the servers ``pn.serve`` started."""
+    for server, *_ in list(pn.state._servers.values()):
+        tornado_app = getattr(server, "_tornado", None)
+        if tornado_app is not None:
+            claim_components_endpoints(tornado_app)

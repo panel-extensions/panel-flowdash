@@ -102,7 +102,15 @@ from panel_flowdash.project import (
     load_project,
 )
 from panel_flowdash.registry import RegistryEntry, build_registry
-from panel_flowdash.routing import Route, navigate, relative_route, route_path, sync_route
+from panel_flowdash.routing import (
+    COMPONENTS_PAGE,
+    Route,
+    claim_served_components_endpoints,
+    navigate,
+    relative_route,
+    route_path,
+    sync_route,
+)
 from panel_flowdash.schedules import (
     ReportScheduler,
     ScheduleContext,
@@ -210,7 +218,7 @@ if t.TYPE_CHECKING:
 
 
 ACCESS_DENIED_ROUTE = "/access-denied"
-COMPONENTS_ROUTE = "/components"
+COMPONENTS_ROUTE = f"/{COMPONENTS_PAGE}"
 #: Opens a dashboard, chat or other asset by id: ``/asset/<id>``.
 ASSET_ROUTE_PREFIX = "/asset/"
 #: The route assets had before; its links redirect to ``/asset/<id>`` until 0.2.0.
@@ -1452,6 +1460,8 @@ class FlowDashApp(Viewer):
         self._route = Route()
         if not sync_route(self._route):
             return
+        # Before the page loads and opens its websocket.
+        claim_served_components_endpoints()
         pn.state.location.param.watch(self._on_history, ["pathname", "search"])
         if not self._is_route(route_path()):
             pn.state.set_response_status(404)

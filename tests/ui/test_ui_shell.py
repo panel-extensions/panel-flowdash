@@ -196,6 +196,8 @@ def test_the_launcher_stays_reachable_with_a_home_dashboard(page):
     page.locator(".pmui-command-palette-trigger").first.click()
     dialog = page.get_by_role("dialog")
     dialog.get_by_role("combobox").fill("Dashboards")
+    # Enter runs the option selected, once the search has narrowed the list to it.
+    expect(dialog.get_by_role("option").first).to_contain_text("Dashboards")
     dialog.get_by_role("combobox").press("Enter")
     wait_until(lambda: _path(page) == "/dashboards", page, timeout=10000)
     expect(page.locator(".flowdash-browse-header h1")).to_have_text("Dashboards")
