@@ -22,6 +22,7 @@ from panel_agents import ApprovalPolicy, ApprovalRule, current_run_id, register_
 from panel_agents.adapters.pydantic_ai import artifact_return
 from panel_agents.artifacts import Change, StructuredDiff, register_diff
 from pydantic_ai import BinaryContent, FunctionToolset, ModelRetry, RunContext
+from pydantic_ai.exceptions import ApprovalRequired
 from pydantic_ai.tools import ToolDefinition
 
 from panel_flowdash._deprecated import warn_deprecated
@@ -980,6 +981,75 @@ async def add_node(
     return _artifact(ops, message)
 
 
+async def _propose_move(
+    ctx: RunContext[FlowDashDeps], mode: str, nodes: list[str], **proposal: t.Any
+) -> str:
+    deps = ctx.deps
+    ops = deps.ops
+    if not ctx.tool_call_approved:
+        # Checked first, so a wrong name fails here rather than in front of the person.
+        ops.plan_move(nodes, mode, **proposal)
+        raise ApprovalRequired()
+    if mode == "move":
+        # Taken only once confirmed, so the lock is not held while the person decides.
+        refusal = await deps.wait_to_edit(current_run_id() or ctx.run_id)
+        if refusal is None:
+            refusal = deps.check_pin(ctx.run_id)
+        if refusal is not None:
+            return refusal
+    return ops.move_nodes(nodes, mode, **proposal)
+
+
+async def move_nodes(
+    ctx: RunContext[FlowDashDeps],
+    nodes: list[str],
+    target: str | None = None,
+    new: t.Literal["dashboard", "report"] | None = None,
+    title: str | None = None,
+    downstream: t.Literal["copy", "include", "disconnect"] | None = None,
+) -> str:
+    """Propose moving nodes, with the upstream they need, to another dashboard or report.
+
+    The user sees a card in the chat with a preview and confirms, changes or
+    cancels it; nothing moves until they confirm. Upstream that nodes left
+    here still use is copied rather than moved. Use it when the user asks to
+    split a dashboard or send part of it elsewhere.
+
+    Args:
+        nodes: The names of the nodes to move, from the dashboard YAML.
+        target: An existing dashboard or report the user may edit, by id or title.
+        new: Make a new "dashboard" or "report" instead of naming a target.
+        title: The title of the new dashboard or report.
+        downstream: What happens to nodes left here that read from moved ones: "copy"
+            keeps a copy of what they read (the default), "include" moves them too,
+            "disconnect" leaves them without input.
+    """
+    return await _propose_move(
+        ctx, "move", nodes, target=target, new=new, title=title, downstream=downstream
+    )
+
+
+async def copy_nodes(
+    ctx: RunContext[FlowDashDeps],
+    nodes: list[str],
+    target: str | None = None,
+    new: t.Literal["dashboard", "report"] | None = None,
+    title: str | None = None,
+) -> str:
+    """Propose copying nodes, with the upstream they need, to another dashboard or report.
+
+    The user sees a card in the chat with a preview and confirms, changes or
+    cancels it; this dashboard stays as it is.
+
+    Args:
+        nodes: The names of the nodes to copy, from the dashboard YAML.
+        target: An existing dashboard or report the user may edit, by id or title.
+        new: Make a new "dashboard" or "report" instead of naming a target.
+        title: The title of the new dashboard or report.
+    """
+    return await _propose_move(ctx, "copy", nodes, target=target, new=new, title=title)
+
+
 def remove_node(ctx: RunContext[FlowDashDeps], name: str) -> t.Any:
     """Remove a node, with its edges and tile, from the open dashboard.
 
@@ -1861,7 +1931,7 @@ LOCKED_TOOLS = (
 #: The tools that run one at a time, alone, when the model calls several at once: those that
 #: change the dashboard or the app, so parallel calls do not interleave their changes of the graph.
 #: view_dashboard is one too, since it may show the user another view while it takes the picture.
-SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard, view_dashboard)
+SEQUENTIAL_TOOLS = (*LOCKED_TOOLS, open_dashboard, view_dashboard, move_nodes, copy_nodes)
 
 TOOLS = (
     list_components,
@@ -1889,6 +1959,8 @@ TOOLS = (
     declare_parameter,
     remove_parameter,
     replace_dashboard,
+    move_nodes,
+    copy_nodes,
     get_report,
     report_text,
     edit_report,

@@ -140,6 +140,7 @@ from panel_flowdash.ui.dashboards import (
     DASHBOARDS_SECTION_ID,
     dashboards_section,
 )
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.gallery import ComponentGallery
 from panel_flowdash.ui.home import (
     HOME_BROWSE,
@@ -1240,6 +1241,9 @@ class FlowDashApp(Viewer):
         # The editor owns the canvas, tile grid and persistence; this class adds
         # routing, navigation, pages and authorization on top of it.
         self._editor = self._build_editor()
+        self._editor.open_asset = lambda did: self._request_navigation(
+            f"{ASSET_ROUTE_PREFIX}{did}"
+        )
         self._editor.context[MODELS_CONTEXT_KEY] = models = app_service(self)
         self._editor.context[TOOLS_CONTEXT_KEY] = app_tool_service(self, models)
         self._editor.context[FEEDBACK_CONTEXT_KEY] = FeedbackService(
@@ -5269,7 +5273,7 @@ class FlowDashApp(Viewer):
         binding = picker.step == "bind" and picker.template is not None
         self._dialog_back_button.visible = binding
         self._dialog_name_input.visible = not binding
-        label = "Next" if picker.template is not None and not binding else "Create"
+        label = "Next" if picker.template is not None and not binding else "Create dashboard"
         self._dialog_confirm_button.param.update(label=label, disabled=not self._dialog_valid())
         self._dialog.title = (
             f"Create dashboard: {picker.template.name}" if binding else "Create dashboard"
@@ -5385,10 +5389,11 @@ class FlowDashApp(Viewer):
         if action != "create":
             self._template_picker.visible = False
         self._dialog_back_button.visible = False
+        kind = context.get("kind", DASHBOARD_KIND)
         label, color = {
-            "create": ("Create", "primary"),
-            "rename": ("Rename", "primary"),
-            "delete": (f"Delete {context.get('kind', DASHBOARD_KIND)}", "error"),
+            "create": (f"Create {kind}", "primary"),
+            "rename": (f"Rename {kind}", "primary"),
+            "delete": (f"Delete {kind}", "error"),
         }[action]
         self._dialog_confirm_button.param.update(
             label=label, color=color, disabled=not self._dialog_valid()
@@ -5485,7 +5490,7 @@ class FlowDashApp(Viewer):
         self._dialog_delete_input = pmui.TextInput(
             label="Type the name to confirm", sizing_mode="stretch_width", visible=False
         )
-        self._dialog_confirm_button = pmui.Button(label="Create", color="primary", disabled=True)
+        self._dialog_confirm_button = primary_button("Create dashboard", disabled=True)
         self._dialog_back_button = pmui.Button(label="Back", variant="text", visible=False)
         self._template_picker = TemplatePicker(
             self._editor,
@@ -5495,26 +5500,24 @@ class FlowDashApp(Viewer):
         self._template_picker.param.watch(self._on_template_picked, "selected")
         self._template_picker.param.watch(self._sync_dialog_step, ["selected", "step", "valid"])
         self._dialog_back_button.on_click(lambda _: self._template_picker.back())
-        cancel_btn = pmui.Button(label="Cancel", variant="text")
+        cancel_btn = cancel_button()
         for widget in (self._dialog_name_input, self._dialog_delete_input):
             widget.param.watch(self._on_dialog_name_changed, "value_input")
+            # Enter also explains why an invalid name cannot be used, so it is not left to the button.
             widget.param.watch(self._on_dialog_confirm, "enter_pressed")
         self._dialog_confirm_button.on_click(self._on_dialog_confirm)
         cancel_btn.on_click(lambda _: setattr(self._dialog, "open", False))
-        self._dialog = pmui.Dialog(
-            objects=[
-                pn.Column(
-                    self._dialog_message,
-                    self._dialog_breaks,
-                    self._dialog_name_input,
-                    self._template_picker,
-                    self._dialog_delete_input,
-                    sizing_mode="stretch_width",
-                )
-            ],
-            actions=[cancel_btn, self._dialog_back_button, self._dialog_confirm_button],
+        self._dialog = make_dialog(
+            self._dialog_message,
+            self._dialog_breaks,
+            self._dialog_name_input,
+            self._template_picker,
+            self._dialog_delete_input,
             title="Dashboard",
-            open=False,
+            primary=self._dialog_confirm_button,
+            cancel=cancel_btn,
+            extra=[self._dialog_back_button],
+            submit=False,
         )
 
     def _build_share_dialog(self):

@@ -962,7 +962,7 @@ class TestFlowDashQueryableIntegration:
 
         md = editor._component_instances[ops._instance("md")]
         assert md.table is source_q
-        assert "Value: 99" in md._pane.object
+        assert "Value: 99" in md._editor.html
         editor.dispose()
 
     def test_failing_queryable_delivery_is_isolated_and_disposes_cleanly(self):

@@ -16,9 +16,11 @@ from panel.viewable import Viewer
 
 from panel_flowdash.asset_store import DASHBOARD_KIND
 from panel_flowdash.ui.chips import chip, chip_sx
+from panel_flowdash.ui.dialogs import cancel_button, dialog_actions, primary_button
 from panel_flowdash.ui.health import DashboardHealth
 from panel_flowdash.ui.health_popover import HealthPopover
 from panel_flowdash.ui.lineage import lineage_pane, show as show_lineage
+from panel_flowdash.ui.menus import menu_stylesheets
 from panel_flowdash.ui.text import escape_markdown, markdown_pane
 from panel_flowdash.ui.tokens import BAR_CONTAINER, BAR_CONTAINER_STYLE, BREAKPOINTS, bar_below
 from panel_flowdash.util import close_dialog, confirm, open_dialog
@@ -36,13 +38,6 @@ _OVERFLOW_SX = {
     "& .MuiButton-endIcon": {"display": "none"},
 }
 
-# MenuButton items take no colour, but the menu is portaled into the button's
-# own shadow root, so a stylesheet colours the destructive last entry.
-_DANGER_LAST_ITEM = """
-li.MuiMenuItem-root:last-of-type {
-  color: var(--mui-palette-error-main);
-}
-"""
 
 # Below these widths of the top bar its labelled actions show only their
 # icons, so the actions, search, assistant and theme toggle fit one row: the
@@ -663,7 +658,7 @@ class DashboardBar(Viewer):
                 "whiteSpace": "nowrap",
                 "color": "text.secondary",
             },
-            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, HIDE_ON_PHONE, *menu_stylesheets()],
         )
         self.refresh_period.on_click(self._on_period_chosen)
         # The browser handles the click, as full screen needs the user's gesture.
@@ -787,7 +782,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             sx=_OVERFLOW_SX,
             css_classes=["fd-more-actions"],
-            stylesheets=[PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS],
+            stylesheets=[PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS, *menu_stylesheets()],
         )
         self.overflow.on_click(self._on_overflow)
         self._divider = pmui.Divider(
@@ -1303,7 +1298,9 @@ class DashboardBar(Viewer):
         items = self._overflow_items()
         self.overflow.param.update(
             items=items,
-            stylesheets=[_DANGER_LAST_ITEM] if items and items[-1] is _CLEAR else [],
+            # Leaves out PHONE_TOUCH_CSS and PASSIVE_TOOLTIP_CSS as before: a 44 px
+            # button here truncates a phone's title.
+            stylesheets=menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR),
         )
 
     def _active_tab(self) -> str | None:
@@ -1567,9 +1564,9 @@ class DashboardBar(Viewer):
 
     def _confirm_leave(self):
         """Ask what to do with unsaved changes before returning to view mode."""
-        keep = pmui.Button(label="Keep editing", variant="text")
-        discard = pmui.Button(label="Discard", color="error", variant="outlined")
-        save = pmui.Button(label="Save", color="primary")
+        keep = cancel_button("Keep editing")
+        discard = pmui.Button(label="Leave without saving", color="error", variant="text")
+        save = primary_button("Save and leave")
         answered = threading.Lock()
 
         def answer_with(handler):
@@ -1592,12 +1589,9 @@ class DashboardBar(Viewer):
         discard.on_click(answer_with(discard_and_view))
         save.on_click(answer_with(save_and_view))
         open_dialog(
-            "Unsaved changes",
-            pn.Column(
-                markdown_pane("Save your changes before returning to the dashboard?"),
-                pn.Row(pn.layout.HSpacer(), keep, discard, save, sizing_mode="stretch_width"),
-                sizing_mode="stretch_width",
-            ),
+            "Save changes before leaving?",
+            markdown_pane("Save your changes before returning to the dashboard?"),
+            actions=dialog_actions(save, keep, extra=[discard]),
         )
 
     def _confirm_discard(self):
@@ -1606,6 +1600,7 @@ class DashboardBar(Viewer):
             "Your changes since the last save are lost and the saved dashboard is reloaded.",
             on_confirm=lambda _event: self.discard(),
             confirm_label="Discard changes",
+            destructive=True,
         )
 
     def discard(self):
@@ -1632,7 +1627,7 @@ class DashboardBar(Viewer):
     def open_import(self):
         """Ask for a dashboard file to replace the canvas with."""
         chooser = pmui.FileInput(
-            label="Choose file",
+            label="Choose a file",
             accept=".json,.yaml,.yml",
             icon="upload_file",
             variant="outlined",
@@ -1651,7 +1646,7 @@ class DashboardBar(Viewer):
 
         chooser.param.watch(_on_file, "value")
         open_dialog(
-            "Import dashboard file",
+            "Import a file",
             pn.Column(
                 markdown_pane(
                     "Choose a downloaded dashboard file. You can also drop one onto the canvas."
@@ -1659,6 +1654,7 @@ class DashboardBar(Viewer):
                 chooser,
                 sizing_mode="stretch_width",
             ),
+            width="small",
         )
 
     def __panel__(self):
@@ -1666,9 +1662,9 @@ class DashboardBar(Viewer):
         return self._bar
 
 
-_DOWNLOAD = {"label": "Download", "icon": "download", "action": "download"}
+_DOWNLOAD = {"label": "Download as file", "icon": "download", "action": "download"}
 _DOWNLOAD_YAML = {"label": "Download as YAML", "icon": "data_object", "action": "download_yaml"}
-_IMPORT = {"label": "Import file", "icon": "upload_file", "action": "import"}
+_IMPORT = {"label": "Import a file", "icon": "upload_file", "action": "import"}
 _SETTINGS = {"label": "Settings", "icon": "tune", "action": "settings"}
 _CREATE_REPORT = {
     "label": "Create report from this dashboard",

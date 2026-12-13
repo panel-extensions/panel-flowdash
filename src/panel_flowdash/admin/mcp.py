@@ -105,7 +105,7 @@ from panel_flowdash.secret_store import (
     env_reference,
     storage_blocked,
 )
-from panel_flowdash.ui.tokens import m
+from panel_flowdash.ui.tokens import SURFACE_CARD, m
 from panel_flowdash.value_text import error_text, redact_secrets
 
 logger = logging.getLogger(__name__)
@@ -779,6 +779,7 @@ class MCPSettings(Viewer):
             styles={"flex": "1 1 320px", "min-width": "280px", "max-width": "480px"},
             sx={
                 "p": 2,
+                "bgcolor": SURFACE_CARD,
                 **({"borderColor": "error.main"} if status.error and self.editable else {}),
             },
             css_classes=["flowdash-mcp-card", f"flowdash-mcp-card-{server.name}"],

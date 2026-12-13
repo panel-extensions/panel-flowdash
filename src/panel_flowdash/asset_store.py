@@ -852,6 +852,26 @@ class BaseAssetStore(ABC):
     def delete_asset(self, user_id: str, asset_id: str) -> bool:
         """Delete a dashboard owned by *user_id*. Returns whether one was removed."""
 
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        """Delete a dashboard owned by *user_id* unless it has comment threads.
+
+        With *expected_revision*, a dashboard saved since is kept. Returns
+        whether one was removed. Stores that can check and delete
+        in one transaction override this, so a comment written meanwhile is
+        never deleted unseen.
+        """
+        with _memory_comments_lock:
+            document = self.load_comments(asset_id) or {}
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            if expected_revision is not None:
+                model = self._load_any(asset_id)
+                if model is None or model.revision != expected_revision:
+                    return False
+            return self.delete_asset(user_id, asset_id)
+
     @abstractmethod
     def rename_asset(self, user_id: str, asset_id: str, new_title: str) -> bool:
         """Retitle a dashboard owned by *user_id*. Returns whether one was updated."""
@@ -1889,6 +1909,29 @@ class AssetStore(BaseAssetStore):
                 conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
         if cursor.rowcount > 0:
             self._invalidate_cache(asset_id)
+        return cursor.rowcount > 0
+
+    def delete_asset_unless_discussed(
+        self, user_id: str, asset_id: str, expected_revision: int | None = None
+    ) -> bool:
+        with self._get_conn() as conn:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT document_json FROM asset_comments WHERE asset_id = ?", (asset_id,)
+            ).fetchone()
+            document = _decode_comments(row["document_json"] if row else None)
+            if any(not c.get("thread") for c in document.get("comments") or []):
+                return False
+            query = "DELETE FROM assets WHERE asset_id = ? AND user_id = ?"
+            params: tuple = (asset_id, user_id)
+            if expected_revision is not None:
+                query += " AND revision = ?"
+                params += (expected_revision,)
+            cursor = conn.execute(query, params)
+            if cursor.rowcount > 0:
+                conn.execute("DELETE FROM asset_history WHERE asset_id = ?", (asset_id,))
+                conn.execute("DELETE FROM asset_comments WHERE asset_id = ?", (asset_id,))
         return cursor.rowcount > 0
 
     def set_owner(self, asset_id: str, owner: str) -> bool:

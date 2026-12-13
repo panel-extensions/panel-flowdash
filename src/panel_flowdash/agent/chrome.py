@@ -44,6 +44,8 @@ TOOL_LABELS: dict[str, str | t.Callable[[dict], str]] = {
     "list_dashboards": "List dashboards",
     "get_dashboard": "Read the dashboard",
     "open_dashboard": "Open a dashboard",
+    "move_nodes": "Propose moving nodes",
+    "copy_nodes": "Propose copying nodes",
     "validate_dashboard": "Check the dashboard",
     "preview_dashboard": "Preview the dashboard",
     "view_dashboard": lambda args: (

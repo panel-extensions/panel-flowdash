@@ -63,7 +63,7 @@ from panel_flowdash.secret_store import (
     resolve_secret,
     storage_blocked,
 )
-from panel_flowdash.ui.tokens import WIDTH, m
+from panel_flowdash.ui.tokens import SURFACE_CARD, WIDTH, m
 from panel_flowdash.value_text import error_text
 
 if t.TYPE_CHECKING:
@@ -868,7 +868,7 @@ class AIStep(WizardStep):
             variant="outlined",
             margin=0,
             sizing_mode="stretch_width",
-            sx={"p": 2},
+            sx={"p": 2, "bgcolor": SURFACE_CARD},
             styles={"flex": "1 1 360px", "min-width": "0", "max-width": "520px"},
             css_classes=["flowdash-wizard-provider"],
         )
@@ -1425,7 +1425,7 @@ class SetupWizard(Viewer):
             ],
             variant="outlined",
             margin=0,
-            sx={"p": 2},
+            sx={"p": 2, "bgcolor": SURFACE_CARD},
             styles={"flex": "1 1 220px", "min-width": "0"},
             css_classes=["flowdash-wizard-card", f"flowdash-wizard-card-{i}"],
         )

@@ -649,6 +649,27 @@ class CommandPaletteController:
                             "keywords": "arrange layout tidy auto tiles grid",
                         }
                     )
+                if editor.may_move() and self._selected_nodes():
+                    count = len(self._selected_nodes())
+                    what = "the selected node" if count == 1 else f"the {count} selected nodes"
+                    actions.append(
+                        {
+                            "id": "action:move_to",
+                            "label": "Move to…",
+                            "description": f"Move {what} to another dashboard or report",
+                            "icon": "drive_file_move",
+                            "keywords": "move send selection nodes tiles dashboard report",
+                        }
+                    )
+                    actions.append(
+                        {
+                            "id": "action:copy_to",
+                            "label": "Copy to…",
+                            "description": f"Copy {what} to another dashboard or report",
+                            "icon": "file_copy",
+                            "keywords": "copy duplicate selection nodes tiles dashboard report",
+                        }
+                    )
                 actions.extend(self._canvas_view_items())
                 actions.append(
                     {
@@ -947,6 +968,12 @@ class CommandPaletteController:
             return
         editor._on_inspect_clicked(instance_id, tile, None)
 
+    def _selected_nodes(self) -> list[str]:
+        editor = self._app._editor
+        present = {item["instance_id"] for item in editor._tile_items}
+        selected = (editor._flow.selection or {}).get("nodes") or ()
+        return [iid for iid in selected if iid in present]
+
     def _run_action(self, action: str):
         app, editor = self._app, self._editor
         dashboard = self._dashboard()
@@ -979,6 +1006,8 @@ class CommandPaletteController:
             editor.arrange_canvas()
         elif action == "arrange_layout" and editor.editable and not editor.read_only:
             editor.arrange_layout()
+        elif action in ("move_to", "copy_to") and editor.may_move() and self._selected_nodes():
+            editor.offer_move(self._selected_nodes(), "move" if action == "move_to" else "copy")
         elif action == "save" and editor.editable:
             app._save_current_dashboard()
         elif action in ("undo", "redo") and editor.editable and not editor.read_only:

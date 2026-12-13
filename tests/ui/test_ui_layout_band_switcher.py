@@ -121,3 +121,49 @@ def test_edits_under_desktop_go_to_the_main_layout(page):
     wait_until(lambda: _order(editor._tile_grid.layout) != before, page, timeout=8000)
     assert editor._tile_grid.responsive_layouts == {}
     assert editor._tile_grid.reference_width >= 1200
+
+
+_GRID_FRAME = """grid => {
+  const probe = document.createElement("div");
+  grid.parentElement.appendChild(probe);
+  const color = name => {
+    probe.style.color = `var(${name})`;
+    return getComputedStyle(probe).color;
+  };
+  const colors = {primary: color("--mui-palette-primary-main"), divider: color("--mui-palette-divider")};
+  probe.remove();
+  const style = getComputedStyle(grid);
+  return {outline: style.outlineStyle, shadow: style.boxShadow, ...colors};
+}"""
+
+
+def test_only_a_screen_narrower_than_the_pane_shows_its_edges(page):
+    editor, _ids = _editor()
+    _open_layout(page, editor)
+    grid = page.locator(".muuri-grid")
+
+    # Desktop fills the pane: nothing outlines the dashboard.
+    frame = grid.evaluate(_GRID_FRAME)
+    assert frame["outline"] == "none"
+    assert frame["shadow"] == "none"
+
+    # A phone is narrower than the pane: a divider-coloured line marks each side.
+    _band_button(page, "Phone").click()
+    wait_until(lambda: editor._tile_grid.preview_band == "xs", page, timeout=8000)
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] != "none", page, timeout=8000)
+    frame = grid.evaluate(_GRID_FRAME)
+    assert frame["outline"] == "none"
+    assert frame["divider"] in frame["shadow"]
+    assert frame["primary"] not in frame["shadow"]
+
+    # In a pane narrower than a phone the screen fills it, so there are no edges to mark.
+    page.set_viewport_size({"width": 1000, "height": 1000})
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)
+    assert editor._tile_grid.preview_band == "xs"
+
+    # Back on Desktop in a wide pane, the edges go again.
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] != "none", page, timeout=8000)
+    _band_button(page, "Desktop").click()
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)
+    assert grid.evaluate(_GRID_FRAME)["outline"] == "none"

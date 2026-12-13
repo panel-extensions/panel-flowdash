@@ -25,7 +25,8 @@ from panel_flowdash.ai import (
     model_fingerprint,
     select_model,
 )
-from panel_flowdash.explore import EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.explore import COMPOSER_CSS, EXPLORE_RUN_PREFIX, is_explore_run
+from panel_flowdash.ui.move_dialog import move_approvals
 from panel_flowdash.ui.split_view import ASK_MAX_RATIO, ASK_MIN_WIDTH
 from panel_flowdash.ui.text import text_typography
 from panel_flowdash.util import confirm
@@ -283,6 +284,8 @@ class AgentSession:
         chat_params = {"models": list(models), "model_id": model, **actions} if models else {}
         if len(models or ()) > 1:
             chat_params["remember_model"] = MODEL_KEY
+        # The agent's Move to… and Copy to… proposals are confirmed in a card of their own.
+        chat_params["approval_factory"] = move_approvals(editor)
         preferences = editor._split_view.preferences
         # Resized within the same bounds as Ask's panel in view mode.
         bounds = {"min_resize_width": ASK_MIN_WIDTH, "max_resize_ratio": ASK_MAX_RATIO}
@@ -297,6 +300,8 @@ class AgentSession:
             redact_runs=editor.run_redacted,
             chat_params=chat_params,
         )
+        composer = self.drawer.chat.feed.active_widget
+        composer.stylesheets = [*composer.stylesheets, COMPOSER_CSS]
         _overlay_resize_handle(self.drawer)
         if self.explore_runner is not None:
             if explore_models is not None:
@@ -1149,6 +1154,7 @@ class AgentSession:
             on_cancel=decide(False),
             confirm_label="Apply and drop changes",
             cancel_label="Keep my changes",
+            destructive=True,
         )
         return await answer
 

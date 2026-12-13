@@ -9,6 +9,7 @@ import typing as t
 import panel_material_ui as pmui
 import param
 
+from panel_flowdash.ui.dialogs import cancel_button, make_dialog, primary_button
 from panel_flowdash.ui.launcher import build_downloader
 
 if t.TYPE_CHECKING:
@@ -61,21 +62,17 @@ class ReportExport(param.Parameterized):
         self._note = pmui.Typography(
             EXPORT_NOTE, variant="body2", margin=0, sx={"color": "text.secondary"}
         )
-        self._cancel = pmui.Button(label="Cancel", variant="text")
+        self._cancel = cancel_button()
         self._cancel.on_click(lambda _event: self.close())
-        self._confirm = pmui.Button(
-            label="Export", variant="contained", css_classes=["fd-report-export-confirm"]
-        )
+        self._confirm = primary_button("Export", css_classes=["fd-report-export-confirm"])
         self._confirm.on_click(self._on_export)
-        self.dialog = pmui.Dialog(
-            objects=[
-                self._format,
-                self._pending,
-                self._note,
-            ],
-            actions=[self._cancel, self._confirm],
+        self.dialog = make_dialog(
+            self._format,
+            self._pending,
+            self._note,
             title="Export report",
-            open=False,
+            primary=self._confirm,
+            cancel=self._cancel,
             css_classes=["fd-report-export-dialog"],
         )
         # The editor mounts the dialog and the download beside its views.
