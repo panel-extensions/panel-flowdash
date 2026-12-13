@@ -10,7 +10,7 @@ import typing as t
 import panel as pn
 import panel_material_ui as pmui
 
-from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_icon_html
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_icon_html
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tile import status_chip_sx
 from panel_flowdash.ui.tokens import m

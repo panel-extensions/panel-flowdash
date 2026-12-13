@@ -34,7 +34,7 @@ from panel_flowdash.spec_settings import (
     unknown_paths,
 )
 from panel_flowdash.ui.choice_widgets import plain_widget
-from panel_flowdash.ui.column_label import icon_token
+from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.spec_field import SpecEditor
 from panel_flowdash.ui.status_bar import select_on_canvas
 

@@ -28,7 +28,7 @@ from panel_flowdash.transforms import (
     Transform,
     parse_transform,
 )
-from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_label
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.ui.text import escape_markdown, text_typography
 from panel_flowdash.ui.tokens import SURFACE_CARD, m, notice_sx, px

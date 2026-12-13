@@ -15,7 +15,7 @@ from collections.abc import Callable
 import param
 from panel.custom import Children
 
-from .column_label import COLUMN_ICON_CSS
+from .column_types import COLUMN_ICON_CSS
 from .compiled import DIST_PATH, CompiledComponent
 
 #: Styles the one-line value summaries of :func:`panel_flowdash.ui.inspector.summarize_input_html`.

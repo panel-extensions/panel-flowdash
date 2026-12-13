@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from panel_flowdash.queryable import ColumnMeta, NarwhalsQueryable
-from panel_flowdash.ui.column_label import (
+from panel_flowdash.ui.column_types import (
     COLUMN_TYPES,
     column_html,
     column_icon_html,
@@ -248,3 +248,16 @@ def test_html_names_the_type_and_escapes_the_column():
     assert 'aria-label="Date"' in icon and 'title="Date"' in icon
     assert ">calendar_today<" in icon
     assert column_html("<b>", "VARCHAR").endswith("&lt;b&gt;")
+
+
+def test_a_type_name_reads_as_itself():
+    for kind in COLUMN_TYPES:
+        assert column_type(kind) == kind
+
+
+def test_the_helpers_are_public():
+    import panel_flowdash.ui as ui
+
+    assert ui.column_label is column_label
+    assert ui.column_icon_html is column_icon_html
+    assert "COLUMN_ICON_CSS" in ui.__all__

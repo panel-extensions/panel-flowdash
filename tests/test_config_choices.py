@@ -28,7 +28,7 @@ from panel_flowdash.ui.choice_widgets import (
     choice_widget,
     plain_widget,
 )
-from panel_flowdash.ui.column_label import icon_token
+from panel_flowdash.ui.column_types import icon_token
 from panel_flowdash.ui.status_bar import select_on_canvas
 
 NUMBER = icon_token("number")

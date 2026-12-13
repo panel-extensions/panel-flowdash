@@ -64,7 +64,7 @@ from panel_flowdash.queryable import (
     try_as_queryable,
 )
 from panel_flowdash.ui.chips import chip as role_chip
-from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_label, column_type
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label, column_type
 from panel_flowdash.ui.controls_bar import _INLINE, _full_row_on_phone, compact_inputs
 
 logger = logging.getLogger(__name__)

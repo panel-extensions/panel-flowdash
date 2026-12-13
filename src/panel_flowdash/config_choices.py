@@ -59,7 +59,7 @@ class Choices:
         suggests them while accepting other text.
     types
         A short type name per value, e.g. ``{"year": "integer"}`` for columns.
-        A column type, see :func:`~panel_flowdash.ui.column_label.column_type`,
+        A column type, see :func:`~panel_flowdash.ui.column_types.column_type`,
         is shown as an icon before the value, any other name beside it.
     schema
         The JSON schema of a field that holds a mapping, e.g. a Tool node's
@@ -75,7 +75,7 @@ class Choices:
         """Return the options as ``{label: value}``, each label showing the value's type if known.
 
         A widget showing the labels needs
-        :data:`~panel_flowdash.ui.column_label.COLUMN_ICON_CSS` to mute their icons.
+        :data:`~panel_flowdash.ui.column_types.COLUMN_ICON_CSS` to mute their icons.
         """
         if isinstance(self.options, dict):
             return dict(self.options)
@@ -88,7 +88,7 @@ class Choices:
 
 
 def _typed_label(value: t.Any, type_name: str | None) -> str:
-    from panel_flowdash.ui.column_label import column_label, known_type
+    from panel_flowdash.ui.column_types import column_label, known_type
 
     if not type_name:
         return str(value)

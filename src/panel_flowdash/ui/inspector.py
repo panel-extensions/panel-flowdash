@@ -37,7 +37,7 @@ from panel_flowdash.input_literals import takes_literal
 from panel_flowdash.transforms import parse_transform, summarize_transform
 from panel_flowdash.ui.choice_widgets import form_widgets, setting_choices, widgets_key
 from panel_flowdash.ui.code_field import CodeField
-from panel_flowdash.ui.column_label import column_icon_html
+from panel_flowdash.ui.column_types import column_icon_html
 from panel_flowdash.ui.config_draft import ConfigDraft
 from panel_flowdash.ui.dashboard_bar import PHONE_TOUCH_CSS
 from panel_flowdash.ui.dock_handle import DockHandle

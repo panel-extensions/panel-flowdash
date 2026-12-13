@@ -21,7 +21,7 @@ from panel.viewable import Viewer
 from panel_flowdash.config_choices import columns_of
 from panel_flowdash.port_types import ANY, conversion, normalize_port_type
 from panel_flowdash.transforms import apply_transform, parse_transform
-from panel_flowdash.ui.column_label import COLUMN_ICON_CSS, column_label
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS, column_label
 from panel_flowdash.ui.node_card import port_label
 from panel_flowdash.value_text import error_text, safe_repr
 

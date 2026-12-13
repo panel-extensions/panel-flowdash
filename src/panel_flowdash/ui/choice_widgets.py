@@ -10,7 +10,7 @@ import param
 from panel_flowdash.component_spec import widget_hint
 from panel_flowdash.spec_settings import declared_settings
 from panel_flowdash.ui.code_field import CodeField, code_language
-from panel_flowdash.ui.column_label import COLUMN_ICON_CSS
+from panel_flowdash.ui.column_types import COLUMN_ICON_CSS
 from panel_flowdash.ui.number_widgets import (
     FORMAT_WIDGET,
     THRESHOLDS_WIDGET,
@@ -48,7 +48,7 @@ class _KeepValue:
 
 
 class _ColumnIcons:
-    """Mutes the type icons of the column choices among the options, see :mod:`.column_label`."""
+    """Mutes the type icons of the column choices among the options, see :mod:`.column_types`."""
 
     def __init__(self, **params):
         params["stylesheets"] = [*params.get("stylesheets", []), COLUMN_ICON_CSS]
