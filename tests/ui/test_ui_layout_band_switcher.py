@@ -160,3 +160,10 @@ def test_only_a_screen_narrower_than_the_pane_shows_its_edges(page):
     page.set_viewport_size({"width": 1000, "height": 1000})
     wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)
     assert editor._tile_grid.preview_band == "xs"
+
+    # Back on Desktop in a wide pane, the edges go again.
+    page.set_viewport_size({"width": 1600, "height": 1000})
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] != "none", page, timeout=8000)
+    _band_button(page, "Desktop").click()
+    wait_until(lambda: grid.evaluate(_GRID_FRAME)["shadow"] == "none", page, timeout=8000)
+    assert grid.evaluate(_GRID_FRAME)["outline"] == "none"

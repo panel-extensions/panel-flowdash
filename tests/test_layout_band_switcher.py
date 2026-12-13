@@ -4,7 +4,7 @@ import pytest
 from panel_tiles import TileGrid
 
 from panel_flowdash.editor import FlowDash
-from panel_flowdash.ui.layout_panel import BAND_EDGES_MARKER
+from panel_flowdash.ui.layout_panel import BAND_EDGES_MARKER, band_edges_css
 from panel_flowdash.ui.tile_bands import (
     AUTOMATIC,
     BASE,
@@ -185,6 +185,21 @@ class TestSwitcher:
         editor.mode = "split"
         assert editor._tile_grid.preview_band is None
         assert edges() == []
+
+    def test_band_edges_take_only_a_positive_number(self):
+        assert "(width > 768px)" in band_edges_css(768)
+        assert "(width > 767.5px)" in band_edges_css(767.5)
+        for width in (
+            None,
+            "768px) {} :host { background: red; } @container (width > 1",
+            "768",
+            True,
+            0,
+            -10,
+            float("nan"),
+            float("inf"),
+        ):
+            assert band_edges_css(width) == ""
 
 
 class TestCustomArrangements:
