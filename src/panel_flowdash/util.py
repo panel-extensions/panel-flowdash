@@ -622,8 +622,7 @@ def page_dialog() -> pmui.Dialog | None:
             dialog = _dialogs[doc] = pmui.Dialog(
                 open=False, show_close_button=True, sizing_mode="stretch_width"
             )
-            dialog._focus = DialogFocus()
-            watch_open(dialog, dialog._focus)
+            watch_open(dialog, DialogFocus())
             pn.state.on_session_destroyed(lambda _context: _release_dialog(doc))
     return dialog
 
@@ -647,10 +646,20 @@ def _width_option(width: str | bool) -> str | bool:
 
 
 def _dialog_objects(dialog: pmui.Dialog, content: t.Any) -> list:
-    from panel_flowdash.ui.dialogs import dialog_body
+    from panel_flowdash.ui.dialogs import dialog_body, focus_of
 
     objects = [] if content is None else [dialog_body(content)]
-    return [*objects, dialog._focus] if hasattr(dialog, "_focus") else objects
+    focus = focus_of(dialog)
+    return objects if focus is None else [*objects, focus]
+
+
+def _refocus(dialog: pmui.Dialog, was_open: bool) -> None:
+    """Focus the first field of content that replaced an already open dialog's."""
+    from panel_flowdash.ui.dialogs import focus_of
+
+    focus = focus_of(dialog)
+    if was_open and focus is not None:
+        focus.opened += 1
 
 
 def open_dialog(
@@ -689,6 +698,7 @@ def open_dialog(
     if dialog is None:
         return
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     dialog.param.update(
         title=title,
         objects=_dialog_objects(dialog, content),
@@ -700,6 +710,7 @@ def open_dialog(
         width_option=_width_option(width),
         sizing_mode="stretch_width" if full_width else None,
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()
 
 
@@ -814,6 +825,7 @@ def confirm(
     accept.on_click(answer_with(on_confirm))
 
     withdraw_replaced = _replace_confirmation(dialog)
+    was_open = dialog.open
     watcher = dialog.param.watch(
         answer_with(on_cancel, lambda event: not event.new, close=False), "open"
     )
@@ -830,4 +842,5 @@ def confirm(
         width_option=_width_option(width),
         sizing_mode="stretch_width",
     )
+    _refocus(dialog, was_open)
     withdraw_replaced()

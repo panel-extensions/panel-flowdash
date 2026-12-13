@@ -404,7 +404,7 @@ class TestCardBehavior:
         _click(editor, src, "popout")
         title, content, width = shown[-1]
         assert title == "turbines.table"
-        assert width == "large"
+        assert width == "xlarge"
         (table,) = content.select(pn.widgets.Tabulator)
         assert len(table.value) == 100
         assert table.disabled is True

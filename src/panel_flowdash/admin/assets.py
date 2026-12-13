@@ -614,9 +614,9 @@ class AssetsAdmin(Viewer):
         self._dialog_alert = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.cancel())
-        self._confirm = primary_button("Confirm", margin=0)
+        self._confirm = primary_button("Confirm")
         self._confirm.on_click(lambda _event: self.confirm())
         self._dialog = make_dialog(
             pn.Column(

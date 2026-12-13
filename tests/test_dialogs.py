@@ -7,6 +7,7 @@ from panel_flowdash.ui.dialogs import (
     DIALOG_SIZES,
     PRIMARY_CLASS,
     DialogFocus,
+    _single_line_fields,
     cancel_button,
     dialog_actions,
     dialog_content,
@@ -87,15 +88,23 @@ class TestMakeDialog:
         name.param.trigger("enter_pressed")
         assert clicks == []
 
+    def test_enter_commits_the_typed_text_before_the_primary_action_runs(self):
+        name = pmui.TextInput(label="Name", value="old")
+        create = primary_button("Create")
+        seen = []
+        create.on_click(lambda _event: seen.append(name.value))
+        make_dialog(name, title="T", primary=create)
+        name._process_events({"value_input": "new"})
+        name.param.trigger("enter_pressed")
+        assert seen == ["new"]
+
     def test_enter_in_a_text_area_adds_a_line(self):
         note = pmui.TextAreaInput(label="Note")
         send = primary_button("Send feedback")
         clicks = []
         send.on_click(clicks.append)
         make_dialog(note, title="T", primary=send)
-        if "enter_pressed" in note.param:
-            note.param.trigger("enter_pressed")
-        assert clicks == []
+        assert list(_single_line_fields([note])) == []
 
 
 class TestMenus:

@@ -562,7 +562,7 @@ class CodeField(CompositeWidget):
         self._dialog = make_dialog(
             self._large,
             title=self.label or "",
-            size="large",
+            size="xlarge",
             primary=done,
             focus=False,
             submit=False,

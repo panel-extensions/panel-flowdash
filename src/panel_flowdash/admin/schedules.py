@@ -235,11 +235,9 @@ class ScheduleDialog(Viewer):
             margin=0,
             css_classes=["flowdash-schedule-message"],
         )
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        self._save = primary_button(
-            "Save schedule", margin=0, css_classes=["flowdash-schedule-save"]
-        )
+        self._save = primary_button("Save schedule", css_classes=["flowdash-schedule-save"])
         self._save.on_click(lambda _event: self.save())
         self._kind.param.watch(lambda *_e: self._sync(), "value")
         self._frequency.param.watch(lambda *_e: self._sync(), "value")
@@ -432,9 +430,9 @@ class EmailSettingsDialog(Viewer):
         self._message = pmui.Alert(
             object="", severity="error", visible=False, sizing_mode="stretch_width", margin=0
         )
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close())
-        save = primary_button("Save settings", margin=0, css_classes=["flowdash-smtp-save"])
+        save = primary_button("Save settings", css_classes=["flowdash-smtp-save"])
         save.on_click(lambda _event: self.save())
         self._stored_password: t.Any = None
         self._dialog = make_dialog(

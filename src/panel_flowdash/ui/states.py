@@ -783,8 +783,8 @@ class UnsavedChangesDialog(Viewer):
         self.leave_button = pmui.Button(
             label="Leave without saving", color="error", variant="text", margin=0
         )
-        self.stay_button = cancel_button("Keep editing", margin=0)
-        self.save_button = primary_button("Save and leave", margin=0)
+        self.stay_button = cancel_button("Keep editing")
+        self.save_button = primary_button("Save and leave")
         self._answered = threading.Lock()
         self.leave_button.on_click(self._answer_with("on_leave"))
         self.stay_button.on_click(self._answer_with("on_stay"))

@@ -1161,7 +1161,7 @@ class DashboardBar(Viewer):
         items = self._overflow_items()
         self.overflow.param.update(
             items=items,
-            # Leaves out PHONE_TOUCH_CSS as before: a 44 px button here truncates a phone's title.
+            # Leaves out PHONE_TOUCH_CSS and PASSIVE_TOOLTIP_CSS as before: a 44 px button here truncates a phone's title.
             stylesheets=menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR),
         )
 

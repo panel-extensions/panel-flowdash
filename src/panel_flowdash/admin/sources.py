@@ -586,10 +586,10 @@ class SourcesAdmin(Viewer):
             css_classes=["flowdash-sources-test"],
         )
         self._test_button.on_click(lambda _event: self._execute(self.test))
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close_dialog())
         self._save_button = primary_button(
-            "Connect", margin=0, disabled=True, css_classes=["flowdash-sources-save"]
+            "Connect", disabled=True, css_classes=["flowdash-sources-save"]
         )
         self._save_button.on_click(lambda _event: self._execute(self.save))
         self._dialog = make_dialog(
@@ -874,10 +874,10 @@ class SourcesAdmin(Viewer):
             "", margin=0, css_classes=["flowdash-sources-remove-text"]
         )
         self._used_by = what_breaks_pane(css_classes=["flowdash-sources-used-by"])
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: setattr(self._remove_dialog, "open", False))
         self._remove_button = primary_button(
-            "Disconnect", destructive=True, margin=0, css_classes=["flowdash-sources-remove"]
+            "Disconnect", destructive=True, css_classes=["flowdash-sources-remove"]
         )
         self._remove_button.on_click(lambda _event: self._execute(self.disconnect, self._removing))
         self._remove_dialog = make_dialog(

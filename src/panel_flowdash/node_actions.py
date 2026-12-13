@@ -380,7 +380,7 @@ class NodeActionContext:
         """Show *content* in the session's page dialog, see ``panel_flowdash.util.open_dialog``."""
         from panel_flowdash.util import open_dialog
 
-        open_dialog(title, content, width=width, full_width=True)
+        open_dialog(title, content, width=width, full_width=False)
 
     def close_dialog(self) -> None:
         """Close the session's page dialog."""

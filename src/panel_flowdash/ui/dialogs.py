@@ -29,14 +29,16 @@ from panel.custom import JSComponent
 
 #: The three dialog widths, as panel-material-ui ``width_option`` values:
 #: small (444 px) for confirmations and one-field prompts, medium (600 px) for
-#: forms, large (900 px) for multi-section settings, editors and traces.
-DIALOG_SIZES: dict[str, str] = {"small": "xs", "medium": "sm", "large": "md"}
+#: forms, large (900 px) for multi-section settings, editors and traces, and
+#: xlarge (1200 px) for viewers of wide content such as a popped-out table.
+DIALOG_SIZES: dict[str, str] = {"small": "xs", "medium": "sm", "large": "md", "xlarge": "lg"}
 
 #: panel-material-ui's dialog insets its content by this much and expects each
 #: object's own margin to add as much again; it is not a FlowDash spacing step.
 _PMUI_OBJECT_INSET = 10
 
-#: CSS class of every dialog's primary action, which Enter runs.
+#: Styling and test hook on every dialog's primary action. Enter is wired server-side by
+#: :func:`submit_on_enter`, not through this class.
 PRIMARY_CLASS = "fd-dialog-primary"
 
 
@@ -110,13 +112,25 @@ def submit_on_enter(button: pmui.Button, *objects: t.Any) -> None:
     # session outlived the session (test_session_callback_does_not_keep_the_editor_alive).
     ref = weakref.ref(button)
 
-    def _enter(_event):
-        target = ref()
-        if target is not None:
-            _press(target)
+    def _enter_in(field):
+        # The field's browser model sends "enter" before it commits the typed text, so
+        # handlers reading ``value`` would otherwise see the previous input.
+        field_ref = weakref.ref(field)
+
+        def _enter(_event):
+            target = ref()
+            source = field_ref()
+            if source is not None:
+                typed = getattr(source, "value_input", None)
+                if typed is not None and source.value != typed:
+                    source.value = typed
+            if target is not None:
+                _press(target)
+
+        return _enter
 
     for field in _single_line_fields(objects):
-        field.param.watch(_enter, "enter_pressed")
+        field.param.watch(_enter_in(field), "enter_pressed")
 
 
 def flush(obj: t.Any) -> t.Any:
@@ -155,8 +169,22 @@ def dialog_body(*objects: t.Any, gap: int | None = None, **params) -> pn.Column:
     )
 
 
+_focusers: weakref.WeakKeyDictionary[pmui.Dialog, DialogFocus] = weakref.WeakKeyDictionary()
+
+
+def register_focus(dialog: pmui.Dialog, focus: DialogFocus) -> None:
+    """Remember *focus* as the helper that focuses *dialog*'s first field."""
+    _focusers[dialog] = focus
+
+
+def focus_of(dialog: pmui.Dialog) -> DialogFocus | None:
+    """Return the helper registered for *dialog*, if any."""
+    return _focusers.get(dialog)
+
+
 def watch_open(dialog: pmui.Dialog, focus: DialogFocus) -> None:
     """Bump *focus* each time *dialog* opens."""
+    register_focus(dialog, focus)
 
     def _opened(event):
         if event.new:
@@ -240,5 +268,8 @@ def make_dialog(
 
 
 def dialog_content(dialog: pmui.Dialog) -> pn.Column:
-    """Return the content column of a dialog built by :func:`make_dialog`."""
+    """Return the content column of a dialog built by :func:`make_dialog`.
+
+    Meant for tests and for code that extends a dialog after building it.
+    """
     return dialog.objects[0]

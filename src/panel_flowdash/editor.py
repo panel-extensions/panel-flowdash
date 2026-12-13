@@ -8920,7 +8920,7 @@ class FlowDash(Viewer):
         open_dialog(
             self.node_name(instance_id),
             pmui.LinearProgress(variant="indeterminate", sizing_mode="stretch_width"),
-            width="large",
+            width="xlarge",
         )
 
         def deliver(result):
@@ -8983,7 +8983,7 @@ class FlowDash(Viewer):
                 min_width=_POPOUT_MIN_WIDTH,
                 margin=0,
             ),
-            width="large",
+            width="xlarge",
         )
 
     def node_description(self, instance_id: str) -> str:

@@ -63,7 +63,9 @@ MENU_CSS = f"""
 }}
 """
 
-#: Shows a menu's last entry, its destructive one, in the error colour.
+#: Shows a menu's last entry, its destructive one, in the error colour. It assumes the
+#: entries are buttons, not links: pmui renders an item with an ``href`` as ``<a>``,
+#: which ``last-of-type`` would count separately.
 DANGER_LAST_CSS = """
 .MuiMenu-list .MuiMenuItem-root:last-of-type,
 .MuiMenu-list .MuiMenuItem-root:last-of-type > .MuiIcon-root:first-child,
@@ -86,7 +88,11 @@ def with_danger_last(items: list) -> list:
 
 
 def menu_button(*, danger_last: bool = False, **params) -> pmui.MenuButton:
-    """Make a :class:`panel_material_ui.MenuButton` whose menu follows the shared conventions."""
+    """Make a :class:`panel_material_ui.MenuButton` whose menu follows the shared conventions.
+
+    Not used by the existing menus, which share :func:`menu_stylesheets`; it is the
+    way for new menus (such as move and copy) to adopt the conventions.
+    """
     params["stylesheets"] = [
         *menu_stylesheets(danger_last=danger_last),
         *params.get("stylesheets", []),

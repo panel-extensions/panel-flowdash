@@ -1092,9 +1092,9 @@ class AISettings(Viewer):
         )
         self._key_test = pmui.Button(label="Test", icon="refresh", variant="text", margin=0)
         self._key_test.on_click(lambda _event: pn.state.execute(self.test_typed))
-        cancel = cancel_button(margin=0)
+        cancel = cancel_button()
         cancel.on_click(lambda _event: self.close_key_dialog())
-        self._key_save = primary_button("Save key", margin=0)
+        self._key_save = primary_button("Save key")
         self._key_save.on_click(lambda _event: self.save_key())
         self._use_env.param.watch(lambda _event: self._sync_key_dialog(), "value")
         for widget in (self._key, self._env_name):

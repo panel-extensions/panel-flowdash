@@ -95,9 +95,7 @@ def _serve_dialog(page):
     create = primary_button("Create copy")
     cancel = cancel_button()
     created = []
-    create.on_click(
-        lambda _event: (created.append(name.value_input), dialog.param.update(open=False))
-    )
+    create.on_click(lambda _event: (created.append(name.value), dialog.param.update(open=False)))
     cancel.on_click(lambda _event: dialog.param.update(open=False))
     dialog = make_dialog(note, name, title="Copy the dashboard", primary=create, cancel=cancel)
     opener = pmui.Button(label="Open dialog")
