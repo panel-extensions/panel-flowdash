@@ -334,8 +334,9 @@ node gets a fresh uid and a `copied_from` link to its original, and the
 report's `source` names the dashboard it came from, which its top bar links
 to as **Dashboard: <title>**. A dashboard saved with a report of its own still
 loads; the first time someone who may edit it opens that report from the
-menu, it moves into a report asset with the dashboard's owner and sharing. A duplicated or imported report does not keep
-`source`. The same copy is made in Python by
+menu, it moves into a report asset with the dashboard's owner and sharing. A
+duplicated or imported report does not keep `source`. The same copy is made in
+Python by
 `panel_flowdash.standalone_report.standalone_report(source, blocks, asset_id=..., user_id=..., title=...)`.
 
 Every built-in store persists `source`: the SQLite store gains a

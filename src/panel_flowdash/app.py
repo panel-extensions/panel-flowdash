@@ -4132,7 +4132,8 @@ class FlowDashApp(Viewer):
         # Promotion moves shared content out of the dashboard, so the report stays
         # with the dashboard's owner and audience rather than becoming private to
         # whichever editor happened to open it first.
-        chosen = unique_title(self.store, source.user_id, base_title, REPORT_KIND)
+        owner = source.user_id or self._user_id
+        chosen = unique_title(self.store, owner, base_title, REPORT_KIND)
 
         def _clear_embedded(model: AssetModel) -> None:
             prev_report = copy.deepcopy(self._editor.report)
@@ -4173,7 +4174,7 @@ class FlowDashApp(Viewer):
             ),
             after_save=_clear_embedded,
             restored_report=original_report,
-            owner=source.user_id,
+            owner=owner,
         )
 
     def _duplicate_current_asset(self) -> AssetModel | None:
