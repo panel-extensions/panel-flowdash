@@ -2,7 +2,11 @@
 
 import pytest
 from panel.tests.util import wait_until
-from playwright.sync_api import expect
+
+pytest.importorskip("playwright")
+pytest.importorskip("pydantic_ai")
+expect = pytest.importorskip("playwright.sync_api").expect
+
 from pydantic_ai import Agent
 
 from panel_flowdash.agent.tools import FlowDashDeps, dashboard_toolset
