@@ -1,4 +1,4 @@
-"""Built-in text components: Markdown, rich text notes, headings and dividers."""
+"""Built-in text components: Markdown, Markdown notes, headings and dividers."""
 
 from __future__ import annotations
 
@@ -377,13 +377,14 @@ img {
 # The rendered text of a tile fills it, so a click anywhere on the tile opens the editor.
 _IN_PLACE_CSS = """
 :host { overflow: visible; }
-.fd-text-view {
+:host > div:not(.fd-text-view) { padding: 0; }
+.fd-text-view,
+.fd-text-editable {
   box-sizing: border-box;
   margin: 0;
   padding: 0 12px;
   min-height: 100%;
 }
-.fd-text-editable { padding: 4px 12px; }
 .fd-text-editable:hover { outline-offset: -1px; }
 """
 
@@ -880,7 +881,7 @@ class _NotesSanitizer(HTMLParser):
 
 
 def sanitize_notes(markup: str) -> str:
-    """Return *markup* reduced to the elements, links and classes the Notes editor produces."""
+    """Return HTML notes reduced to the elements, links and classes the old Notes editor produced."""
     sanitizer = _NotesSanitizer()
     sanitizer.feed(markup or "")
     sanitizer.close()
@@ -894,9 +895,9 @@ _INDENT = re.compile(r"^ql-indent-(\d)$")
 
 
 class _NotesLines(HTMLParser):
-    """Split sanitized notes into the lines the editor shows, with their formats.
+    """Split sanitized HTML notes into the lines Quill showed, with their formats, to convert them to Markdown.
 
-    Quill rewrites the HTML it is given into its own form: it joins blocks
+    Notes were HTML edited with Quill before they were Markdown. Quill rewrites the HTML it is given into its own form: it joins blocks
     without whitespace, collapses spaces, splits a paragraph at each line break,
     drops trailing empty paragraphs, nests indented list items and wraps
     loose text in a paragraph. Two
@@ -999,7 +1000,7 @@ class _NotesLines(HTMLParser):
 
 
 def notes_lines(markup: str) -> list[tuple]:
-    """Return the lines *markup* shows in the Notes editor, to compare notes regardless of form."""
+    """Return the lines HTML notes showed in the old Notes editor, to compare them regardless of form."""
     parser = _NotesLines()
     parser.feed(sanitize_notes(markup))
     parser.close()
