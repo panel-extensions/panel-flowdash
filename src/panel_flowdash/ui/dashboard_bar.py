@@ -717,7 +717,7 @@ class DashboardBar(Viewer):
             margin=(0, 4),
             sx=_OVERFLOW_SX,
             css_classes=["fd-more-actions"],
-            stylesheets=self._overflow_stylesheets(),
+            stylesheets=[PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS, *menu_stylesheets()],
         )
         self.overflow.on_click(self._on_overflow)
         self._divider = pmui.Divider(
@@ -1157,15 +1157,12 @@ class DashboardBar(Viewer):
         """Forget an Edit click deferred by `_edit`, as the asset it was meant for is not shown after all."""
         self._edit_when_ready = False
 
-    @staticmethod
-    def _overflow_stylesheets(danger_last: bool = False) -> list[str]:
-        return [PASSIVE_TOOLTIP_CSS, PHONE_TOUCH_CSS, *menu_stylesheets(danger_last=danger_last)]
-
     def _sync_overflow(self):
         items = self._overflow_items()
         self.overflow.param.update(
             items=items,
-            stylesheets=self._overflow_stylesheets(bool(items) and items[-1] is _CLEAR),
+            # Leaves out PHONE_TOUCH_CSS as before: a 44 px button here truncates a phone's title.
+            stylesheets=menu_stylesheets(danger_last=bool(items) and items[-1] is _CLEAR),
         )
 
     def _sync_switchers(self, *_events):

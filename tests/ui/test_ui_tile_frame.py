@@ -43,7 +43,7 @@ def _pick(page, label, option, current):
 def _done(page, editor):
     page.get_by_role("button", name="Done").click()
     if editor.dirty:
-        page.get_by_role("dialog").get_by_role("button", name="Save", exact=True).click()
+        page.get_by_role("dialog").get_by_role("button", name="Save and leave", exact=True).click()
     wait_until(lambda: not editor.editable, timeout=8000)
 
 
