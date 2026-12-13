@@ -54,6 +54,7 @@ def test_table_view_renders_typed_formatters_titles_and_filters_lazyframe(page):
             "spec": {
                 "page_size": 10,
                 "hidden_columns": ["internal_id"],
+                "sorters": [{"field": "turbines", "dir": "asc"}],
                 "titles": {"capacity": "Capacity (MW)"},
                 "formatters": {
                     "turbines": "number",
@@ -75,3 +76,4 @@ def test_table_view_renders_typed_formatters_titles_and_filters_lazyframe(page):
     expect(page.get_by_text("$2,500.5")).to_be_visible(timeout=20000)
     assert page.get_by_text("internal_id").count() == 0
     assert page.locator(".tabulator-cell", has_text="NY").count() == 0
+    assert page.locator(".tabulator-row").first.inner_text().startswith("CA")

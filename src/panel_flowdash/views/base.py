@@ -393,6 +393,10 @@ class SpecView(Viewer):
         """Return columns to push down via projection, or None to fetch all columns."""
         return None
 
+    def _sort_order(self, spec: dict[str, t.Any]) -> list[tuple[str, bool]] | None:
+        """Return ``(column, descending)`` pairs to sort by before the row limit, or None."""
+        return None
+
     def _materialize(
         self,
         q: Queryable,
@@ -402,10 +406,11 @@ class SpecView(Viewer):
         """Materialize *q* with projection and row limit push-down."""
         cols = self._needed_columns(spec, schema)
         limit = self.row_limit
+        sort = self._sort_order(spec)
         if not limit:
             self._truncated = None
-            return queryable_frame(q, columns=cols, limit=limit)
-        frame = queryable_frame(q, columns=cols, limit=limit + 1)
+            return queryable_frame(q, columns=cols, limit=limit, sort=sort)
+        frame = queryable_frame(q, columns=cols, limit=limit + 1, sort=sort)
         if len(frame) > limit:
             self._truncated = limit
             return frame.head(limit)
