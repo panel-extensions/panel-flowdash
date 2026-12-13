@@ -538,7 +538,7 @@ def test_insert_each_kind_of_block(page):
     bar.get_by_role("button", name="Text").click()
     wait_until(lambda: _kinds(editor) == [*start, "text"], page)
     # The new text block opens for writing.
-    expect(report.locator(".fd-md-area").last).to_be_focused()
+    expect(report.locator(".CodeMirror-focused")).to_have_count(1)
     page.keyboard.press("Escape")
     in_session(page, editor, editor.undo)
     _shown(page, 4)
@@ -688,21 +688,21 @@ def test_edit_prose_and_insert_a_value(page):
     text = report.locator(".fd-report-block-text")
     expect(text.locator(".fd-report-value")).to_have_text("40")
 
-    text.locator(".fd-md-preview").click()
-    area = text.locator(".fd-md-area")
-    expect(area).to_be_focused()
-    expect(text.get_by_role("button", name="Bold")).to_be_visible()
-    area.fill("Output is ")
-    area.press("End")
+    text.locator(".fd-text-view").click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    expect(text.locator("button.bold")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("Output is ")
     _pick(page, None, "Level, selected", text.get_by_role("button", name="Insert value"))
     expected = "Output is {{ level.selected }}"
     wait_until(lambda: editor.report["blocks"][1]["text"] == expected, page)
-    expect(area).to_be_focused()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
 
-    area.press("ControlOrMeta+a")
-    text.get_by_role("button", name="Bold").click()
+    page.keyboard.press("ControlOrMeta+a")
+    text.locator("button.bold").click()
+    page.keyboard.press("ControlOrMeta+Enter")
     wait_until(lambda: editor.report["blocks"][1]["text"] == f"**{expected}**", page)
-    text.get_by_role("button", name="Done").click()
+    expect(text.locator(".CodeMirror")).to_have_count(0)
     expect(text.locator("strong .fd-report-value")).to_have_text("40")
     editor._component_instances["level"].value = 65
     expect(text.locator(".fd-report-value")).to_have_text("65")
@@ -777,7 +777,9 @@ def test_viewers_read_the_report(page):
     expect(report.locator(".fd-report-title-input")).to_be_hidden()
     expect(report.locator(".fd-report-title")).to_have_text("Plant review")
     report.locator(".fd-report-text").click()
-    expect(report.locator(".fd-md-area")).to_have_count(0)
+    expect(report.locator(".CodeMirror")).to_have_count(0)
+
+    expect(report.locator(".CodeMirror")).to_have_count(0)
 
 
 # --------------------------------------------------------------------------
@@ -1050,15 +1052,52 @@ def test_inline_ask_ai_shows_model_picker_with_multiple_models(page):
     )
 
 
+def test_text_is_committed_on_escape_blur_and_done(page):
+    editor = _author()
+    serve_component(page, editor)
+    _open_report(page)
+    report = _report(page)
+    text = report.locator(".fd-report-block-text")
+    original = editor.report["blocks"][1]["text"]
+
+    # The keyboard reaches the rendered text and opens it with Enter.
+    text.locator(".fd-text-view").focus()
+    page.keyboard.press("Enter")
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" Escaped.")
+    page.keyboard.press("Escape")
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original + " Escaped.", page)
+    expect(text.locator(".CodeMirror")).to_have_count(0)
+    expect(text.locator(".fd-text-view")).to_contain_text("Escaped.")
+
+    # Clicking elsewhere commits while the block stays open; Done closes it.
+    text.locator(".fd-text-view").click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    page.keyboard.press("ControlOrMeta+End")
+    page.keyboard.type(" Blurred.")
+    report.locator(".fd-report-heading-input input").first.click()
+    wait_until(lambda: editor.report["blocks"][1]["text"].endswith("Escaped. Blurred."), page)
+    expect(text.locator(".CodeMirror")).to_have_count(1)
+    text.get_by_role("button", name="Done").click()
+    expect(text.locator(".CodeMirror")).to_have_count(0)
+
+    # Each commit is a step of the edit history.
+    in_session(page, editor, editor.undo)
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original + " Escaped.", page)
+    in_session(page, editor, editor.undo)
+    wait_until(lambda: editor.report["blocks"][1]["text"] == original, page)
+
+
 def test_text_block_shows_editable_affordance_on_hover(page):
     editor = _author()
     serve_component(page, editor)
     _open_report(page)
     report = _report(page)
-    preview = report.locator(".fd-report-block-text .fd-md-preview")
-    expect(preview).to_be_visible()
-    preview.hover()
-    outline = preview.evaluate("el => getComputedStyle(el).outlineStyle")
+    view = report.locator(".fd-report-block-text .fd-text-view")
+    expect(view).to_be_visible()
+    view.hover()
+    outline = view.evaluate("el => getComputedStyle(el).outlineStyle")
     assert outline == "dashed"
 
 
@@ -1096,17 +1135,15 @@ def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
     progress = report.locator(".fd-report-ask-progress")
     expect(progress).to_be_visible(timeout=10000)
 
-    preview = report.locator(".fd-report-block-text .fd-md-preview")
-    area = report.locator(".fd-report-block-text .fd-md-area")
-    expect(preview).to_have_attribute("aria-disabled", "true")
-    expect(preview).to_have_attribute("tabindex", "-1")
-    expect(area).to_be_hidden()
-    expect(area).to_be_disabled()
+    view = report.locator(".fd-report-block-text .fd-text-view")
+    editor_box = report.locator(".fd-report-block-text .CodeMirror")
+    expect(view).not_to_have_attribute("tabindex", "0")
+    expect(editor_box).to_have_count(0)
 
-    # Clicking or pressing Enter on the disabled preview must not open the editor.
-    preview.click(force=True)
-    preview.dispatch_event("keydown", {"key": "Enter"})
-    expect(area).to_be_hidden()
+    # Clicking or pressing Enter on the disabled text must not open the editor.
+    view.click(force=True)
+    view.dispatch_event("keydown", {"key": "Enter"})
+    expect(editor_box).to_have_count(0)
 
     insert_buttons = report.locator(".fd-report-insert button")
     assert insert_buttons.count() > 0
@@ -1116,11 +1153,36 @@ def test_inline_ask_ai_locks_text_blocks_and_insert_buttons_while_running(page):
     progress.get_by_role("button", name="Cancel").click()
     expect(progress).to_have_count(0)
 
-    expect(preview).to_have_attribute("aria-disabled", "false")
-    expect(preview).to_have_attribute("tabindex", "0")
+    expect(view).to_have_attribute("tabindex", "0")
     for idx in range(insert_buttons.count()):
         expect(insert_buttons.nth(idx)).to_be_enabled()
 
-    preview.click()
-    expect(area).to_be_visible()
-    expect(area).to_be_enabled()
+    view.click()
+    expect(editor_box).to_have_count(1)
+
+
+def test_report_text_keeps_its_size_when_the_editor_opens(page):
+    editor = _author()
+    editor.set_report({"blocks": [{"text": "# One\n\n## Two\n\n### Three\n\nBody"}]})
+    serve_component(page, editor)
+    _open_report(page)
+    text = _report(page).locator(".fd-report-block-text")
+
+    def px(locator, prop="fontSize"):
+        return locator.first.evaluate(f"e => parseFloat(getComputedStyle(e).{prop})")
+
+    view = text.locator(".fd-text-view")
+    expect(view.locator("h1")).to_be_visible()
+    rendered = [px(view.locator(sel)) for sel in ("p", "h1", "h2", "h3")]
+    rendered_line = px(view.locator("p"), "lineHeight")
+
+    view.click()
+    expect(text.locator(".CodeMirror-focused")).to_be_visible()
+    editing = [
+        px(text.locator(".CodeMirror-line").nth(6)),
+        *(px(text.locator(f".cm-header-{n}")) for n in (1, 2, 3)),
+    ]
+    assert editing == pytest.approx(rendered, abs=0.5)
+    assert px(text.locator(".CodeMirror-line").nth(6), "lineHeight") == pytest.approx(
+        rendered_line, abs=1.5
+    )

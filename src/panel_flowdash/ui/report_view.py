@@ -1016,8 +1016,8 @@ class ReportView(Viewer):
                 pane.object = rendered
         for text_editor, text in self._editors:
             rendered = render_report_text(self.editor, text, VALUE_CLASS)
-            if text_editor.area.html != rendered:
-                text_editor.area.html = rendered
+            if text_editor.editor.html != rendered:
+                text_editor.editor.html = rendered
         meta = self._meta_html()
         if self._meta.object != meta:
             self._meta.object = meta

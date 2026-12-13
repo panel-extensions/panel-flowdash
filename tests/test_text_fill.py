@@ -338,11 +338,11 @@ class TestTiles:
         md = Markdown(
             text="{{ table.region }} {{#each table}}{{ .share:.0% }} {{/each}}", table=TABLE
         )
-        assert _text(md._pane.object).strip() == "EMEA 26% 50% 24%"
+        assert _text(md._editor.html).strip() == "EMEA 26% 50% 24%"
         md.table = TABLE.iloc[::-1].reset_index(drop=True)
-        assert _text(md._pane.object).strip() == "AMER 24% 50% 26%"
+        assert _text(md._editor.html).strip() == "AMER 24% 50% 26%"
         md.table = None
-        assert _text(md._pane.object).strip() == ""
+        assert _text(md._editor.html).strip() == ""
 
     def test_markdown_exports_the_filled_text(self):
         md = Markdown(text="**{{ table.region[1] }}** {{ table.rgion }}", table=TABLE)
@@ -352,18 +352,18 @@ class TestTiles:
     def test_a_failed_input_shows_unavailable(self):
         md = Markdown(text="{{ table.region }} {{#each table}}x{{/each}}", table=TABLE)
         md.__flowdash_input_failed__("table", True)
-        assert md._pane.object.count('<span class="fd-text-missing">[unavailable]</span>') == 2
-        assert "EMEA" not in md._pane.object
+        assert md._editor.html.count('<span class="fd-text-missing">[unavailable]</span>') == 2
+        assert "EMEA" not in md._editor.html
         md.__flowdash_input_failed__("table", False)
-        assert _text(md._pane.object).strip() == "EMEA xxx"
-        assert "fd-text-missing" in md._pane.stylesheets[0]
+        assert _text(md._editor.html).strip() == "EMEA xxx"
+        assert "fd-text-missing" in md._editor._view.stylesheets[0]
 
     @pytest.mark.failures
     def test_a_failure_value_shows_unavailable(self):
         md = Markdown(
             text="{{ value }} {{ table.region }}", value=param.ReactiveError(ValueError())
         )
-        assert _text(md._pane.object).strip() == "[unavailable]"
+        assert _text(md._editor.html).strip() == "[unavailable]"
 
     def test_heading_reads_the_table(self):
         heading = Heading(
@@ -389,10 +389,10 @@ class TestTiles:
                 "Text/Markdown", config={"text": "{{#each table}}- {{ .region }}\n{{/each}}"}
             )
             assert editor.connect(source, "data", node, "table") is True
-            pane = editor._component_instances[node]._pane
-            assert _text(pane.object).split() == ["R0", "R1"]
+            pane = editor._component_instances[node]._editor
+            assert _text(pane.html).split() == ["R0", "R1"]
             editor.graph.get_state(source).data = pd.DataFrame({"region": ["R0", "R1", "R2"]})
-            assert _text(pane.object).split() == ["R0", "R1", "R2"]
+            assert _text(pane.html).split() == ["R0", "R1", "R2"]
         finally:
             editor.dispose()
 
@@ -405,11 +405,11 @@ class TestTiles:
             source = editor.add_component("T/failing")
             node = editor.add_component("Text/Markdown", config={"text": "{{ table.region }}"})
             assert editor.connect(source, "data", node, "table") is True
-            pane = editor._component_instances[node]._pane
-            assert _text(pane.object).strip() == "R0"
+            pane = editor._component_instances[node]._editor
+            assert _text(pane.html).strip() == "R0"
             editor._component_instances[source].fail = True
-            assert _text(pane.object).strip() == "[unavailable]"
+            assert _text(pane.html).strip() == "[unavailable]"
             editor._component_instances[source].fail = False
-            assert _text(pane.object).strip() == "R0"
+            assert _text(pane.html).strip() == "R0"
         finally:
             editor.dispose()

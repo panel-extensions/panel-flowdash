@@ -729,10 +729,10 @@ class TestAuthoringView:
         view._open_insert(0)
         view._insert({"text": ""})
         text = view._edit_items[0].text
-        assert text.area.active
-        text.area.value = "Total is {{ m.total }}"
+        assert text.editor.active
+        text.editor.value = "Total is {{ m.total }}"
         assert _blocks(author)[0] == {"text": "Total is {{ m.total }}"}
-        assert "1,234,567.891" in text.area.html
+        assert "1,234,567.891" in text.editor.html
 
         view._on_menu(view._edit_items[0], {"action": "remove"})
         assert _blocks(author)[0] == {"heading": "Summary", "level": 1}
@@ -1133,7 +1133,7 @@ class TestAuthoringView:
         view.sync()
         text_item = next(item for item in view._edit_items if item.kind == "text")
         text_item.text.open()
-        assert text_item.text.area.active
+        assert text_item.text.editor.active
 
         view._open_insert(1)
         view._ask("Summarize the revenue")
@@ -1144,7 +1144,7 @@ class TestAuthoringView:
         assert all(btn.disabled for _slot, btn in view._slots)
         assert all(item.handle.disabled and item.menu.disabled for item in view._edit_items)
         assert text_item.text.disabled
-        assert not text_item.text.area.active
+        assert not text_item.text.editor.active
 
         # Editing actions are ignored while running.
         before = author.report
