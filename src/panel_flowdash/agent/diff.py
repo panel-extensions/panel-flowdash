@@ -129,6 +129,16 @@ def dashboard_changes(old: str | _Doc | None, new: str | _Doc | None) -> list[Da
                     node.get("component"),
                 )
             )
+        if (previous.get("description") or "") != (node.get("description") or ""):
+            changes.append(
+                DashboardChange(
+                    "change",
+                    ("nodes", name, "description"),
+                    f"{name}: description changed",
+                    previous.get("description"),
+                    node.get("description"),
+                )
+            )
         changes += _mapping_changes(
             previous.get("config") or {},
             node.get("config") or {},

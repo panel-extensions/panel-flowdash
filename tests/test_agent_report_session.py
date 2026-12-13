@@ -101,7 +101,9 @@ async def test_the_agent_is_told_it_edits_a_report_and_has_no_tile_tools(monkeyp
     assert ("The open asset is the report 'Notes'" in seen["instructions"]) is report
     assert ("place_tile" in seen["tools"]) is not report
     assert ("arrange_tiles" in seen["tools"]) is not report
-    assert {"add_node", "edit_report", "set_report"} <= seen["tools"]
+    assert "add_node" in seen["tools"]
+    # A dashboard without a report of its own is not offered the report's tools.
+    assert ({"edit_report", "set_report"} <= seen["tools"]) is report
 
 
 async def test_an_explore_agent_is_not_told_about_the_report(monkeypatch):

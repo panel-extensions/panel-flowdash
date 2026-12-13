@@ -478,7 +478,7 @@ class CustomMessageReport(CompanyReport):
 @pytest.mark.filterwarnings("ignore:reference already known")
 @pytest.mark.parametrize(
     ("report", "message"),
-    [(CompanyReport, "This tile needs Company"), (CustomMessageReport, "Pick a company to start")],
+    [(CompanyReport, "Waiting for Company"), (CustomMessageReport, "Pick a company to start")],
     ids=["default", "custom"],
 )
 def test_component_waits_for_required_input(page, report, message):

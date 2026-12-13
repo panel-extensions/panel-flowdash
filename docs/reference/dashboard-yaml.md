@@ -252,6 +252,7 @@ and the other gets a short hash of its id appended.
 | Key | Required | Meaning |
 | --- | --- | --- |
 | `component` | yes | The id of a registered component, e.g. `Views/kpi`. A former id the component declares in `aliases` also works. |
+| `description` | no | One line on what the node computes or shows; line breaks are joined and surrounding space stripped. |
 | `origin` | no | The `id` of the turn that created the node. It must name a turn of the file. |
 | `group` | no | The name of the group the node is in. It must name a group of the file. |
 | `config` | no | Design-time configuration, keyed by the component's config fields. Omitted fields take the component's defaults. |

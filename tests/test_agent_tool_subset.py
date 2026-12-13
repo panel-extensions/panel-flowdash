@@ -20,14 +20,14 @@ from panel_flowdash.agent.assistant import (
     create_agent,
 )
 from panel_flowdash.agent.live import LiveDashboardOps
-from panel_flowdash.agent.tools import TOOLS, approval_policy, dashboard_toolset
+from panel_flowdash.agent.tools import REPORT_TOOLS, TOOLS, approval_policy, dashboard_toolset
 from panel_flowdash.editor import FlowDash
 
 from .test_agent_ops import _editor
 from .test_agent_tools import _app, _resolve, ops, scripted, store  # noqa: F401
 
 
-async def _request(**params):
+async def _request(surface="report", **params):
     seen = {}
 
     def respond(messages, info):
@@ -36,6 +36,8 @@ async def _request(**params):
         return ModelResponse(parts=[TextPart("ok")])
 
     editor = FlowDash()
+    # On its report the dashboard is offered every tool, the report's too.
+    editor.surface = surface
     try:
         agent = create_agent(FunctionModel(respond), **params)
         await agent.run("Hi", deps=FlowDashDeps(DashboardOps(editor)))
@@ -63,6 +65,19 @@ async def test_default_agent_offers_every_tool_and_the_full_instructions():
     instructions, catalogue = seen["instructions"].split("\n\nComponents you may place", 1)
     assert instructions + "\n" == INSTRUCTIONS
     assert "in(" in catalogue or "out(" in catalogue
+
+
+async def test_a_dashboard_without_a_report_is_offered_no_report_tools_nor_their_rules():
+    seen = await _request(surface="workspace")
+    assert seen["tools"] == [
+        func.__name__
+        for func in TOOLS
+        if func.__name__ != "view_dashboard" and func.__name__ not in REPORT_TOOLS
+    ]
+    instructions = seen["instructions"].split("\n\nComponents you may place", 1)[0]
+    assert instructions + "\n" == INSTRUCTIONS.replace(_REPORT, "")
+    own = await _request(surface="workspace", default_instructions=False, catalogue="none")
+    assert own["instructions"] == (SAFETY + _REVISION + _TITLE + _FILTERS).strip()
 
 
 async def test_subset_keeps_tool_order_and_collapses_duplicates():
