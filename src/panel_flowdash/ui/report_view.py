@@ -142,6 +142,10 @@ _HIDE_BELOW_LG = f"@media {below('lg')} {{ :host {{ display: none !important; }}
 # it is in; blocks, sections and frames take the height of their content instead.
 _HOST_FITS_CONTENT = ":host { height: auto !important; flex: 0 0 auto !important; }"
 
+# A block given a height keeps its content inside it: what is taller, such as an image
+# scaled to the width, scrolls in the block rather than painting over the caption below.
+_BOUNDED = ":host { overflow: auto; }"
+
 # A block's optional frame: a line around content that sits on the sheet, not
 # a second surface on it.
 _FRAME_SX = {"p": 1, "gap": "8px", "overflow": "hidden", "bgcolor": "transparent"}
@@ -1701,10 +1705,20 @@ class ReportView(Viewer):
                 margin=0,
                 sizing_mode="stretch_width",
                 css_classes=[SIZED_CLASS],
+                stylesheets=[_BOUNDED],
             )
             return self._shown_later(column), kind
         if block.get("height"):
-            return pn.Column(view, height=int(height), margin=0, sizing_mode="stretch_width"), kind
+            return (
+                pn.Column(
+                    view,
+                    height=int(height),
+                    margin=0,
+                    sizing_mode="stretch_width",
+                    stylesheets=[_BOUNDED],
+                ),
+                kind,
+            )
         # KPIs and text take the height of their content.
         return (
             pn.Column(

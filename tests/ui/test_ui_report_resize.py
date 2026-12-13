@@ -1,4 +1,7 @@
-"""UI tests of resizing a chart block of the report by the handle on its bottom edge."""
+"""UI tests of a report block's height: resizing a chart block by its handle, and content taller than the block."""
+
+import struct
+import zlib
 
 import panel as pn
 import pytest
@@ -22,18 +25,46 @@ def chart(config):
     return pn.pane.Markdown("sales chart", sizing_mode="stretch_both")
 
 
-def _serve(page):
+def _png(width, height):
+    """Return a plain grey PNG of *width* by *height* pixels."""
+
+    def chunk(kind, data):
+        body = kind + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body))
+
+    rows = b"".join(b"\x00" + b"\x80" * width for _ in range(height))
+    header = struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", header)
+        + chunk(b"IDAT", zlib.compress(rows))
+        + chunk(b"IEND", b"")
+    )
+
+
+@register(page=False, component=True, title="Tall figure")
+def figure(config):
+    # A figure that keeps its aspect at the block's width, whatever height it is given.
+    return pn.Column(
+        pn.pane.PNG(_png(100, 200), sizing_mode="scale_width"), sizing_mode="stretch_both"
+    )
+
+
+def _serve(page, component="Test/chart", block=None):
     """Serve a dashboard whose report shows a chart, open the report and return the session's apps."""
     store = MemoryAssetStore()
     model = store.create_asset(resolve_identity().user, "Sales")
-    model.items = [AssetItem(instance_id="sales", component_id="Test/chart")]
-    model.report = {"title": "Sales review", "blocks": [{"heading": "Sales"}, {"node": "sales"}]}
+    model.items = [AssetItem(instance_id="sales", component_id=component)]
+    model.report = {
+        "title": "Sales review",
+        "blocks": [{"heading": "Sales"}, {"node": "sales", **(block or {})}],
+    }
     store.save_asset(model)
     apps = []
 
     def factory():
         app = FlowDashApp(
-            registry=normalize_components({"Test/chart": chart}),
+            registry=normalize_components({"Test/chart": chart, "Test/figure": figure}),
             store=store,
             notifications=False,
         )
@@ -132,3 +163,39 @@ def test_keyboard_resize_and_double_click_reset(page):
     handle.dblclick()
     wait_until(lambda: _stored(apps) is None, page, timeout=10000)
     wait_until(lambda: _height(page) == 320, page)
+
+
+# The part of an element's box left visible by the ancestors that clip it, across shadow roots.
+_VISIBLE_BOX = """
+(el) => {
+  let {top, bottom} = el.getBoundingClientRect();
+  for (let node = el; node; ) {
+    node = node.parentElement || node.getRootNode().host;
+    if (node && getComputedStyle(node).overflowY !== "visible") {
+      const box = node.getBoundingClientRect();
+      top = Math.max(top, box.top);
+      bottom = Math.min(bottom, box.bottom);
+    }
+  }
+  return {top, bottom};
+}
+"""
+
+
+def test_a_view_taller_than_its_block_stays_above_the_caption(page):
+    caption = "Sales by region"
+    _serve(page, "Test/figure", {"height": 300, "caption": caption})
+    sized = _sized(page)
+    image = sized.locator("img")
+    expect(image).to_be_visible(timeout=DASHBOARD_LOAD_TIMEOUT)
+    text = page.locator(".flowdash-report").get_by_text(caption)
+    expect(text).to_be_visible()
+    # The image, scaled to the block's width, is far taller than the block.
+    wait_until(lambda: image.bounding_box()["height"] > 600, page)
+    assert _height(page) == 300
+
+    shown = image.evaluate(_VISIBLE_BOX)
+    caption_top = text.bounding_box()["y"]
+    assert shown["bottom"] <= caption_top
+    # What does not fit scrolls inside the block.
+    assert sized.evaluate("(el) => el.scrollHeight > el.clientHeight + 300")
