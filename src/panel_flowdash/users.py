@@ -1499,8 +1499,8 @@ class AccessGate:
 
     *directory* returns the `UserDirectory` (None when nowhere is configured)
     and is called with ``create``, *settings_section* the project file's ``users``
-    section, *is_admin* whether the current request's person is an admin the
-    project file or the server names, and *audit* the audit log. Each is
+    section, *is_admin* whether the current request's person is an admin (named by the
+    project file or the server, or in an admin group), and *audit* the audit log. Each is
     called on every request, so changes apply to the next one. *is_admin*
     raising refuses everyone; any other of them failing refuses everyone but
     those admins (``unavailable``). *key* names what the decision depends on
@@ -1614,8 +1614,9 @@ class AccessGate:
             logger.exception("Could not read who is an admin; refusing %s", user)
             return Decision(False, "unavailable", email=email)
         if admin:
-            # Named in the project file or FLOWDASH_ADMINS, both read without the
-            # directory, so an admin can get in to repair one that can't be read.
+            # Named admins are checked before any group, without the directory, so
+            # they get in to repair one that can't be read; a directory read error
+            # refuses only those an admin group would have let in.
             return Decision(True, "admin", ADMIN, email=email)
         if not email and provider in EMAIL_REQUIRED_PROVIDERS:
             return Decision(False, "no_email")

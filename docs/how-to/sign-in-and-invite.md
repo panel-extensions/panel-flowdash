@@ -82,7 +82,10 @@ people in them admins, and admins always get in, whatever the mode. A group
 counts wherever it comes from: the sign-in provider's claims (as
 `group_claims` and `group_map` say), a trusted proxy's group header, the
 `resolve_groups` callback, `permissions.people` or `user_groups`, or the
-groups given in Admin › Users. The admin groups and the person's groups are
+groups given in Admin › Users. The one exception is the sign-in gate itself:
+it runs before a page exists, so a proxy's group header can't count there, and
+with access limited to invites a header admin group doesn't let anyone in who
+has no membership. The admin groups and the person's groups are
 worked out again from their sign-in, with the permissions as the file says
 now, when they sign in, when a page opens and before every change in Admin ›
 Users: a group taken away, a claim no longer in `group_claims` or a header no
@@ -200,6 +203,8 @@ revoked in Users, since they would keep their access. Remove them from the
 group where it is given. The groups the provider gave are those recorded at
 the person's last sign-in. Someone made admin by a group given in Users is
 made a member by taking the group away, as long as another admin remains.
+Someone with the Admin role keeps it whatever groups they have, so their
+groups can change freely and **Make member** demotes them as usual.
 
 ## Change roles and revoke access
 

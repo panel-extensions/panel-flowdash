@@ -398,6 +398,26 @@ def test_the_last_admin_keeps_the_group_that_makes_them_one(tmp_path):
     assert directory.person("tom@example.com").groups == ("ops",)
 
 
+def test_a_role_admin_in_an_admin_group_keeps_their_role_controls(tmp_path):
+    (tmp_path / PROJECT_FILE).write_text("permissions:\n  admin_groups: [ops]\n")
+    app = _app(tmp_path)
+    app._is_admin = app._admin_by_token = True
+    section = app._admin_view(f"{ADMIN_ROUTE}/users").view("users")
+    directory = section.directory(create=True)
+    directory.add_member("ann@example.com", users.ADMIN, ["ops"])
+    directory.add_member("tom@example.com", users.ADMIN)
+    section.refresh()
+    row = _row(section, "ann@example.com")
+    assert row["role"]["label"] == "Admin"
+    assert "member" in [item["action"] for item in row["menu"]]
+    directory.revoke("tom@example.com")
+    section.refresh()
+    # Their role keeps them admin, so the group can go even when they are the only admin.
+    assert section.set_groups("ann@example.com", [])
+    assert directory.person("ann@example.com").groups == ()
+    assert _row(section, "ann@example.com")["role"]["label"] == "Admin"
+
+
 def test_unreadable_permissions_change_nothing_in_users(section, project):
     directory = section.directory(create=True)
     directory.add_member("tom@example.com")

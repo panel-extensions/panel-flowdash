@@ -323,7 +323,7 @@ class Serve(_PanelServe):
     _ssl = False
     _schedule_params: dict | None = None
     _oauth_patterns: list | None = None
-    _current_auth_config: Callable[[], AuthConfig] | None = None
+    _current_auth_config: Callable[..., AuthConfig] | None = None
 
     name = "serve"
     help = "Launch the FlowDash dashboard server from a project directory."

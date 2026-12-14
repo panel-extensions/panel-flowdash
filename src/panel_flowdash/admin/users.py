@@ -411,7 +411,7 @@ class UsersAdmin(Viewer):
                 )
             member = person.role is not None and person.revoked_at is None
             via = None
-            if where is None and member and mine & admin_groups:
+            if where is None and member and person.role != users.ADMIN and mine & admin_groups:
                 via = f"Admin through the group {', '.join(sorted(mine & admin_groups))}"
             # Let in by an open mode, with no membership: they need an invite once it is limited.
             visitor = where is None and person.role is None

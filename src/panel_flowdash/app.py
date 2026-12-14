@@ -6645,7 +6645,8 @@ class FlowDashApp(Viewer):
         def is_admin_now() -> bool:
             # The admins named by the project file and FLOWDASH_ADMINS, then the admin
             # groups, each read as it is now: one that can't be read raises, refusing
-            # everyone it could have let in.
+            # everyone it could have let in. The gate runs before a page exists, so
+            # there is no request to read a proxy's group header from.
             user = pn.state.user
             if not user:
                 return False
@@ -6654,7 +6655,7 @@ class FlowDashApp(Viewer):
             config = auth_now()
             if not config.admin_groups:
                 return False
-            identity = resolve_identity(config, trusted_proxies=proxies, with_directory=False)
+            identity = resolve_identity(config, with_directory=False)
             if identity.in_groups(config.admin_groups):
                 return True
             in_directory = gate.groups_for(pn.state.user_info, user, strict=True)
