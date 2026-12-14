@@ -182,6 +182,9 @@ def test_the_access_mode_is_saved_from_the_dialog(page, tmp_path):
 class _Refusing:
     url_prefix = ""
 
+    def oauth_provider(self):
+        return "google"
+
     def decide(self, *args, **kwargs):
         return users.Decision(False, "not_invited")
 
