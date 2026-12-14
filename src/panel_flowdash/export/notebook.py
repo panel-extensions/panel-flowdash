@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 
 from panel_flowdash.export.build import ExportUnavailable
 from panel_flowdash.export.document import (
@@ -24,6 +25,8 @@ from panel_flowdash.export.document import (
 )
 from panel_flowdash.export.markdown import _block as markdown_block, provenance_markdown
 
+_CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
 
 def _nbformat():
     try:
@@ -36,7 +39,20 @@ def _nbformat():
 
 
 def _string_literal(text: str) -> str:
-    """Return *text* as a Python expression: one ``repr``'d string per line, in parentheses."""
+    """Return *text* as a Python expression that reads as the text itself.
+
+    That is a triple-quoted string, raw when *text* holds backslashes. A raw
+    string cannot open with a line continuation, so its text starts on the
+    opening line. Text a triple-quoted string cannot hold verbatim (``\"\"\"``,
+    a quote or backslash before the closing quotes, carriage returns or NUL, which
+    the parser would change or reject, or other control characters, which would
+    be invisible in the cell) is written as one ``repr``'d string per line, in
+    parentheses, instead.
+    """
+    if not ('"""' in text or text.endswith(('"', "\\")) or _CONTROL_CHARS.search(text)):
+        if "\\" in text:
+            return f'r"""{text}"""'
+        return f'"""\\\n{text}"""'
     lines = text.splitlines(keepends=True) or [""]
     return "(\n" + "".join(f"    {line!r}\n" for line in lines) + ")"
 
