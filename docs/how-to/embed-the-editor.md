@@ -265,6 +265,20 @@ The hook is called once per output port while the sheet is built, on the live co
 
 ---
 
+## Labelling columns
+
+The built-in views show a column under its name unless their spec gives it a
+title. Set `column_labels` to a callable taking a column name and returning the
+words to show instead, or None to keep the name, for example from your data
+catalog's descriptions. A table uses the label as the column's header and a
+chart as its axis, legend and tooltip title; the labels are applied when the
+view draws and never saved in its spec, so changing `column_labels` redraws
+the views with the new labels.
+
+```python
+editor = FlowDash(components, column_labels={"cap_mw": "Capacity (MW)"}.get)
+```
+
 ## Fitting it into your own layout
 
 The dashboard bar runs across the top of the editor. In view mode (`editable=False`) it shows the dashboard title, its health, the *Dashboard*/*Report* switch, *Ask*, *Edit* (unless the editor is `read_only`), *Refresh* with the auto-refresh period, full screen and a menu with *Download*, *Download as YAML* and *Settings*. In edit mode it shows the title with the save state (*Unsaved changes*, *Saved 16:24* or *Read-only*), the same *Dashboard*/*Report* switch, the *Dataflow*/*Layout*/*Split* tabs that switch `mode`, *Settings*, a menu with *Download*, *Download as YAML*, *Import file* (JSON or YAML) and *Clear canvas*, and *Discard* (reloads the saved dashboard after asking), *Save* (enabled while there are unsaved changes) and *Done*, which returns to view mode and asks first when there are unsaved changes. Hide the bar with `toolbar=False`, leaving only the component palette, or extend it with your own controls through `toolbar_extra`, which places them in the bar's actions in both modes. Small text buttons match the built-in actions:
